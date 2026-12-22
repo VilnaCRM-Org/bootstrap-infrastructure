@@ -58,11 +58,13 @@ GATEWAY_NAME = "api-gateway"
 GATEWAY_CONTROL = "ingress-gateway-control"
 ARGO_API = "argoproj.io/v1alpha1"
 POLICY_API = "networking.k8s.io/v1"
+RBAC_GROUP = "rbac.authorization.k8s.io"
+EDGE_BINDING = "edge-traefik"
 NAME_LABEL = "kubernetes.io/metadata.name"
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 SYNC_VALUE = "Prune=false,Delete=false"
 CHART_NAME = "vilna-tenancy"
-KINDS = ("Namespace", "NetworkPolicy", "ResourceQuota", "LimitRange")
+KINDS = ("Namespace", "NetworkPolicy", "ResourceQuota", "LimitRange", "RoleBinding")
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
 SHARED_NAMESPACES = frozenset({"edge", "observability", "kube-system"})
@@ -154,7 +156,7 @@ CHART_ENTRIES = frozenset(
 TEMPLATE_FILES = frozenset(
     {
         "_helpers.tpl", "namespaces.yaml", "networkpolicies.yaml",
-        "resourcequotas.yaml", "limitranges.yaml",
+        "resourcequotas.yaml", "edge-access.yaml", "limitranges.yaml",
     }
 )  # fmt: skip
 TEMPLATE_NAME = re.compile(r"vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*")
@@ -227,6 +229,7 @@ TENANCY_WHITELIST = [
     {"group": "networking.k8s.io", "kind": "NetworkPolicy"},
     {"group": "", "kind": "ResourceQuota"},
     {"group": "", "kind": "LimitRange"},
+    {"group": RBAC_GROUP, "kind": "RoleBinding"},
 ]
 FAMILY_RULES = (
     ("default-deny", "TN004"),
@@ -239,6 +242,7 @@ KIND_RULES = {
     "NetworkPolicy": "TN005",
     "ResourceQuota": "TN010",
     "LimitRange": "TN010",
+    "RoleBinding": "TN006",
 }
 
 
@@ -648,6 +652,32 @@ def _ingress_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any
     return out
 
 
+def _edge_bindings(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
+    """The read access of the edge's Traefik in a namespace that the edge serves.
+
+    The edge add-on creates the ClusterRole only for its own environment, so the
+    binding of the other environment grants nothing in that cluster.
+    """
+    if tenant["ingress"]["from"] != "edge":
+        return []
+    namespace = _env_ns(tenant["name"], env)
+    role = {
+        "apiGroup": RBAC_GROUP,
+        "kind": "ClusterRole",
+        "name": f"{EDGE_BINDING}-{env}",
+    }
+    subject = {"kind": "ServiceAccount", "name": "traefik", "namespace": "edge"}
+    return [
+        {
+            "apiVersion": f"{RBAC_GROUP}/v1",
+            "kind": "RoleBinding",
+            "metadata": {"name": EDGE_BINDING, "namespace": namespace},
+            "roleRef": role,
+            "subjects": [subject],
+        }
+    ]
+
+
 def _egress_policy(
     cls: str, namespace: str, env: str, node_cidrs: Sequence[str]
 ) -> dict[str, Any]:
@@ -767,6 +797,7 @@ def expected_objects(
         size = values["sizes"][tenant["size"]][env]
         found.append(_namespace_object(tenant, env))
         found += _base_policies(namespace) + _ingress_policies(tenant, env)
+        found += _edge_bindings(tenant, env)
         found += [
             _egress_policy(c, namespace, env, node_cidrs) for c in tenant["egress"]
         ]
@@ -1707,9 +1738,10 @@ def _header(name: str) -> str:
         return (
             "# Project of the tenancy Applications (ApplicationSet tenancy). It writes "
             "only\n"
-            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota and "
-            "LimitRange, and\n"
-            "# only in the namespaces of catalog tenants (platform/tenancy/tenants).\n"
+            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange "
+            "and the\n"
+            "# RoleBinding of the edge, and only in the namespaces of catalog tenants\n"
+            "# (platform/tenancy/tenants).\n"
         )
     return ""
 
@@ -2042,7 +2074,10 @@ GENERATED_FIXTURES = {
 }
 RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
 RELABEL_TENANT = "probe-svc"
-LIVE_KINDS = "namespaces,networkpolicies.networking.k8s.io,resourcequotas,limitranges"
+LIVE_KINDS = (
+    "namespaces,networkpolicies.networking.k8s.io,resourcequotas,limitranges,"
+    "rolebindings.rbac.authorization.k8s.io"
+)
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
     ("t24-kafka.yaml", "fixture-t24-kafka"),
@@ -2485,10 +2520,17 @@ def _canonical(spec: Any) -> Any:
     return spec
 
 
+def _binding_problem(want: Mapping[str, Any], live: Any) -> str:
+    same = all(live.get(key) == want[key] for key in ("roleRef", "subjects"))
+    return "" if same else "role or subjects differ"
+
+
 def _live_problem(want: Mapping[str, Any], live: Any) -> str:
     """Describe how the live object differs from the contracted one, or ``""``."""
     if want["kind"] == "Namespace":
         return "" if _labels(want) == _labels(live) else "labels differ"
+    if want["kind"] == "RoleBinding":
+        return _binding_problem(want, live)
     exact = want["kind"] in ("NetworkPolicy", "LimitRange")
     wanted, found = _canonical(want["spec"]), _canonical(pt._dig(live, "spec"))
     path = _mismatch(wanted, found, ".spec", exact)

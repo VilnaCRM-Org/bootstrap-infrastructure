@@ -1,12 +1,13 @@
 enabled: false
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+environment: prod
 gateway:
-  hostnames:
-    apex: vilnacrm.com
-    www: www.vilnacrm.com
-    app: app.vilnacrm.com
-  routeNamespaces: [holding-page, website]
+  # Only the holding page may own `app` until crm has its first release.
+  listeners:
+    apex: {hostname: vilnacrm.com, namespaces: [holding-page, website]}
+    www: {hostname: www.vilnacrm.com, namespaces: [holding-page, website]}
+    app: {hostname: app.vilnacrm.com, namespaces: [holding-page]}
 traefik:
   providers:
     kubernetesGateway:

@@ -12,13 +12,15 @@ nothing, the Gateway API CRDs included.
 
 ## Contract for routes
 
-| Field | Test | Prod |
-| --- | --- | --- |
-| Gateway | `edge` in namespace `edge` | the same |
-| Listener `apex` | `vilnacrmtest.com` | `vilnacrm.com` |
-| Listener `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` |
-| Listener `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` |
-| Namespaces that may attach | `holding-page`, `website-test` | `holding-page`, `website` |
+The Gateway is `edge` in namespace `edge`, in both environments.
+
+| Listener | Host in test | Host in prod | Namespaces that may attach |
+| --- | --- | --- | --- |
+| `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
+| `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
+| `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` |
+
+The website namespace is `website-test` in test and `website` in prod.
 
 - Only `HTTPRoute` may attach. Leave `sectionName` out: the route then attaches
   to each listener whose host is in its `hostnames`.
@@ -26,10 +28,15 @@ nothing, the Gateway API CRDs included.
   `gateway.backendPorts`, because the edge egress is limited to it.
 - The backend's own NetworkPolicy must admit pods labelled
   `app.kubernetes.io/name: traefik` in namespace `edge`.
-- A new route namespace needs three changes: `gateway.routeNamespaces` and
-  `traefik.providers.kubernetesGateway.namespaces` in the values, the
-  destination in `platform/projects/addon-edge.yaml`, and
-  `ADDON_EXTRA_NAMESPACES` in `scripts/platform_tree.py`.
+- **Remaining overlap.** The holding page and the website may both claim the apex
+  and `www`. For equal matches Gateway API lets the older route win, so the
+  holding page keeps a host until it is removed from its `hostnames`
+  ([holding page](holding-page.md), "Hand over to the website"). A more specific
+  path of either route wins at once. When the hand-over is done for good, remove
+  `holding-page` from the two listeners.
+- A new route namespace needs its name in the listener's `namespaces` and in
+  `traefik.providers.kubernetesGateway.namespaces`, and a binding in that
+  namespace (see "Access of Traefik").
 
 ## Client address
 
@@ -68,9 +75,21 @@ Security level `baseline` or `restricted`, which both forbid hostPort.
 ## Access of Traefik
 
 - **Kubernetes API.** The Traefik chart grants read access to every Secret in the
-  cluster, so its RBAC is off. Traefik can list Secrets only in `edge` and in
-  the route namespaces. It does not start without that right, also when no
-  route uses TLS.
+  cluster, so its RBAC is off. Here Traefik lists and watches; it writes only the
+  status of the Gateway and the HTTPRoutes.
+- **Route namespaces.** The project `addon-edge` writes only in `edge`. The owner
+  of a route namespace creates the RoleBinding `edge-traefik` there, to the
+  ClusterRole `edge-traefik-<environment>`: the tenancy chart for the website,
+  the holding-page chart for its own namespace. A second cluster-wide role for
+  Services and EndpointSlices would not replace it, because of the next point.
+- **Secrets.** That role includes list and watch on Secrets, although no listener
+  uses TLS. Traefik v3.8.3 always starts a Secret watch in every namespace it
+  watches, and loads no route from any namespace until all watches have synced
+  ([`WatchAll`](https://github.com/traefik/traefik/blob/v3.8.3/pkg/provider/kubernetes/gateway/client.go)).
+  Routes and backends must be in watched namespaces, so `edge` alone is not
+  enough, and RBAC cannot narrow a list to some Secrets. Whether to accept this
+  is a decision for the owner. Until then, keep Secrets out of the route
+  namespaces: the holding page and the static website need none.
 - **Network.** Egress is limited to kube-dns, the API server (TCP 6443 on the
   WireGuard address of each k3s server, `apiServer.cidrs`) and TCP 8080 in the
   route namespaces. A new server needs an entry there.
@@ -91,6 +110,21 @@ to a DaemonSet `svclb-traefik-*` with the labels of Service `edge/traefik`.
 Labels alone are refused. Someone who can create a DaemonSet in `kube-system`
 could still imitate one, but that right already means control of the cluster.
 
+**Exemptions.** A DaemonSet on the node network, such as a node exporter, gets an
+entry in `hostPortPolicy.exemptions` in the same pull request that adds it:
+
+```yaml
+hostPortPolicy:
+  exemptions:
+    - {namespace: observability, daemonSet: node-exporter, ports: [9100]}
+```
+
+The change needs the CODEOWNERS review of `/platform/`. A pod passes only when the
+DaemonSet controller creates it for exactly that DaemonSet, in that namespace and
+only with those TCP ports. A workload cannot claim this with a label, a name or an
+owner reference of its own. Use it only in a namespace where no tenant can create
+DaemonSets. Other workload kinds cannot be exempted.
+
 Running pods are not touched, but a pod that breaks the rule cannot be created
 again after a restart. List them before the first enable:
 
@@ -105,7 +139,7 @@ kubectl get pods --all-namespaces -o json | jq -r '.items[]
 Look for ServiceLB pods of other Services (`svclb-*`), node exporters and other
 monitoring agents on the node network, and storage or upgrade agents. None is
 expected today, but nobody has checked the live clusters. A pod that must stay
-needs its own reviewed exemption in the policy first.
+needs a reviewed exemption first.
 
 `hostPortPolicy.enabled: false` removes only this policy.
 
@@ -117,23 +151,24 @@ Before the start:
 
 - the NetworkPolicy rule that lets `cloudflared` reach Traefik is on `main`;
 - the owner has accepted ADR-52;
-- the namespaces `edge` and `holding-page` exist. The add-on `namespaces` (S4.3)
-  creates them once both are listed there and enabled for the environment;
-  `website-test` and `website` come from the tenancy chart. A missing one makes
-  the sync fail.
+- the namespaces `edge` and `holding-page` exist. Turn `edge` on in the add-on
+  `namespaces` for the environment; `holding-page` still needs its entry there.
+  `website-test` and `website` come from the tenancy chart;
+- the holding-page chart creates the RoleBinding `edge-traefik`. Traefik loads no
+  route until the binding exists in every route namespace.
 
 | Step | Action | Check |
 | --- | --- | --- |
 | 1 | List the hostPort pods with the command above | The list is empty, or each pod has an exemption |
-| 2 | Set `enabled: true` in `values-<env>.yaml` | Application `edge` is Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; prod has two pods on two nodes |
+| 2 | In one change, set `enabled: true` in `values-<env>.yaml` of the edge and of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two pods on two nodes |
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
-| 4 | Enable the holding page | Its HTTPRoute reports `Accepted=True` and `ResolvedRefs=True` |
-| 5 | Route the public hosts to the edge on the ingress tunnel (#416) | Each host answers over HTTPS |
-| 6 | Send a request with a forged `CF-Connecting-IP` through Cloudflare to a backend that shows its headers | The backend sees the real address |
+| 4 | Route the public hosts to the edge on the ingress tunnel (#416) | Each host answers over HTTPS |
+| 5 | Send a request with a forged `CF-Connecting-IP` through Cloudflare to a backend that shows its headers | The backend sees the real address |
 
 If the pods run but the Gateway never gets `Programmed`, read the Traefik log:
-a refused list call points to the RoleBindings, a timeout to the API server
-egress.
+a refused list call points to a missing RoleBinding, a timeout to the API server
+egress. The holding page syncs only after the edge has installed the Gateway API
+CRDs; Argo CD retries it.
 
 To withdraw the edge, first take the hosts off the tunnel, then set
 `enabled: false`. Argo CD does not empty an Application by itself, so sync it

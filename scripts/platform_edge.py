@@ -2,7 +2,7 @@
 """Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, although
-the committed values keep it off, and reports rules ED001 to ED007. ``e2e`` is a
+the committed values keep it off, and reports rules ED001 to ED008. ``e2e`` is a
 phase of ``platform_tree.py e2e``: it installs the test render on the disposable
 k3d or kind cluster, sends requests through the Gateway and tries the pods that
 the hostPort policy must refuse or admit. The cluster is deleted afterwards, so
@@ -36,6 +36,7 @@ SYNC_WAVE_KEY = "argocd.argoproj.io/sync-wave"
 CONNECTOR = {"app.kubernetes.io/name": "cloudflared"}
 CONNECTOR_NAMESPACE = "cloudflared"
 CRD_KIND = "CustomResourceDefinition"
+READ_VERBS = {"list", "watch"}
 CLUSTER_KINDS = pt.ADDON_CLUSTER_KINDS[ADDON]
 
 Docs = Sequence[dict[str, Any]]
@@ -180,22 +181,43 @@ def _network_problems(docs: Docs) -> Iterator[str]:
         yield f"ingress must be only TCP {WEB_PORT} from the cloudflared pods"
 
 
+def _role_problems(role: Mapping[str, Any], cluster_wide: bool) -> Iterator[str]:
+    name = _dig(role, "metadata", "name")
+    for rule in _list(role.get("rules")):
+        resources = set(_list(rule.get("resources")))
+        if cluster_wide and {"secrets", "*"} & resources:
+            yield f"{name} reads Secrets cluster-wide"
+        status = all(str(item).endswith("/status") for item in resources)
+        if set(_list(rule.get("verbs"))) - ({"update"} if status else READ_VERBS):
+            yield f"{name} may do more than read and update status"
+
+
 def _access_problems(docs: Docs) -> Iterator[str]:
-    """ED005: no role that is bound for the whole cluster reads Secrets."""
+    """ED005: no cluster-wide Secret access, and no writes except to status."""
     bound = {
         _dig(doc, "roleRef", "name")
         for doc in docs
         if doc.get("kind") == "ClusterRoleBinding"
     }
     for doc in docs:
-        if (
-            doc.get("kind") != "ClusterRole"
-            or _dig(doc, "metadata", "name") not in bound
-        ):
-            continue
-        for rule in _list(doc.get("rules")):
-            if {"secrets", "*"} & set(_list(rule.get("resources"))):
-                yield f"{_dig(doc, 'metadata', 'name')} reads Secrets cluster-wide"
+        if doc.get("kind") == "ClusterRole":
+            yield from _role_problems(doc, _dig(doc, "metadata", "name") in bound)
+
+
+def _owner_problems(docs: Docs) -> Iterator[str]:
+    """ED008: a host admits only the holding page and, but for app, the website."""
+    listeners = _list(_dig(_find(docs, "Gateway", ADDON), "spec", "listeners"))
+    if sorted(str(item.get("name")) for item in listeners) != ["apex", "app", "www"]:
+        yield "the Gateway needs exactly the listeners apex, app and www"
+    for item in listeners:
+        rules = _dig(item, "allowedRoutes", "namespaces", "selector")
+        expressions = _list(_dig(rules, "matchExpressions"))
+        names = [name for rule in expressions for name in _list(rule.get("values"))]
+        website = {"website", "website-test"} & set(names)
+        if item.get("name") == "app" and website:
+            yield "the website may not attach to the listener app"
+        if not names or set(names) - {"holding-page", *website}:
+            yield f"listener {item.get('name')} admits {sorted(map(str, names))}"
 
 
 def _bundle_problems(docs: Docs) -> Iterator[str]:
@@ -245,6 +267,7 @@ def findings(env: str, docs: Docs, pin: Any, project: Any) -> list[pt.Finding]:
         ("ED004", _network_problems(docs)),
         ("ED005", _access_problems(docs)),
         ("ED006", _bundle_problems(docs)),
+        ("ED008", _owner_problems(docs)),
     ]
     if env == "prod":
         # Prod holds every kind; test has no PodDisruptionBudget.
@@ -282,6 +305,8 @@ FORGED_HEADERS = (
     "Forwarded",
 )
 ROUTE_NAMESPACE = "website-test"
+HOLDING_NAMESPACE = "holding-page"
+EXEMPTION = {"namespace": "default", "daemonSet": "edge-agent", "ports": [9100]}
 ECHO = "edge-echo"
 EDGE_HOST = f"{TRAEFIK}.{ADDON}.svc.cluster.local"
 DENIED = "hostPort is allowed only for TCP 80 and 443"
@@ -334,9 +359,25 @@ def _api_server(session: Session) -> list[str]:
     return [f"{item['ip']}/32" for item in subset["addresses"]]
 
 
+def _bind_holding_page(session: Session) -> None:
+    """Stand in for the binding that the holding-page chart creates."""
+    source = session.kube.json(
+        "--namespace", ROUTE_NAMESPACE, "get", "rolebinding", tpt.EDGE_BINDING
+    )
+    binding = {
+        key: source[key] for key in ("apiVersion", "kind", "roleRef", "subjects")
+    }
+    meta = {"name": tpt.EDGE_BINDING, "namespace": HOLDING_NAMESPACE}
+    _apply(session, [{**binding, "metadata": meta}])
+
+
 def _install(session: Session) -> Docs:
     """Install the test render: the CRDs first, then the rest."""
-    values = {"enabled": True, "apiServer": {"cidrs": _api_server(session)}}
+    values = {
+        "enabled": True,
+        "apiServer": {"cidrs": _api_server(session)},
+        "hostPortPolicy": {"exemptions": [EXEMPTION]},
+    }
     docs = render(session.helm, session.repo, "test", values, session.kube.runner)
     crds = [doc for doc in docs if doc.get("kind") == CRD_KIND]
     _apply(session, crds)
@@ -459,25 +500,71 @@ class PolicyCase:
     host_port: int = 0
     host_network: bool = False
     service: str = ""
+    daemon_set: str = ""
     controller: bool = False
 
 
+SVCLB = "svclb-traefik-00000000"
 POLICY_CASES = (
     PolicyCase("hostPort 80 outside edge", False, "default", 80),
     PolicyCase("hostNetwork port outside edge", False, "default", 0, True),
     PolicyCase("no hostPort", True, "default"),
     PolicyCase("hostPort 443 in edge", True, ADDON, 443),
     PolicyCase("hostPort 8080 in edge", False, ADDON, 8080),
-    PolicyCase("ServiceLB labels alone", False, "kube-system", 80, False, ADDON),
-    PolicyCase("ServiceLB of the edge", True, "kube-system", 80, False, ADDON, True),
     PolicyCase(
-        "ServiceLB of another Service", False, "kube-system", 80, False, "website", True
+        "ServiceLB labels alone",
+        False,
+        "kube-system",
+        80,
+        service=ADDON,
+        daemon_set=SVCLB,
+    ),
+    PolicyCase(
+        "ServiceLB of the edge",
+        True,
+        "kube-system",
+        80,
+        service=ADDON,
+        daemon_set=SVCLB,
+        controller=True,
+    ),
+    PolicyCase(
+        "ServiceLB of another Service",
+        False,
+        "kube-system",
+        80,
+        service="website",
+        daemon_set=SVCLB,
+        controller=True,
+    ),
+    PolicyCase(
+        "exempt DaemonSet",
+        True,
+        "default",
+        9100,
+        daemon_set="edge-agent",
+        controller=True,
+    ),
+    PolicyCase(
+        "exempt DaemonSet on another port",
+        False,
+        "default",
+        9101,
+        daemon_set="edge-agent",
+        controller=True,
+    ),
+    PolicyCase(
+        "owner name of an exempt DaemonSet alone",
+        False,
+        "default",
+        9100,
+        daemon_set="edge-agent",
     ),
 )
 
 
 def policy_pod(case: PolicyCase, image: str) -> dict[str, Any]:
-    """The pod of one case; ``service`` gives it all marks of a ServiceLB pod."""
+    """The pod of one case, with the ServiceLB labels and the owner it claims."""
     port: dict[str, Any] = {"containerPort": 80}
     if case.host_port:
         port["hostPort"] = case.host_port
@@ -492,11 +579,12 @@ def policy_pod(case: PolicyCase, image: str) -> dict[str, Any]:
             f"{prefix}/svcname": TRAEFIK,
             f"{prefix}/svcnamespace": case.service,
         }
+    if case.daemon_set:
         meta["ownerReferences"] = [
             {
                 "apiVersion": "apps/v1",
                 "kind": "DaemonSet",
-                "name": "svclb-traefik-00000000",
+                "name": case.daemon_set,
                 "uid": "00000000-0000-0000-0000-000000000000",
                 "controller": True,
             }
@@ -550,10 +638,11 @@ def _diagnose(session: Session) -> None:
 def run_e2e(session: Session) -> None:
     """Install the edge on the disposable cluster and probe it."""
     values = pt._load_yaml_file(session.repo / CHART / "values-test.yaml")
-    host = _dig(values, "gateway", "hostnames", "www")
-    spaces = [ADDON, CONNECTOR_NAMESPACE, *_dig(values, "gateway", "routeNamespaces")]
+    host = _dig(values, "gateway", "listeners", "www", "hostname")
+    spaces = [ADDON, CONNECTOR_NAMESPACE, HOLDING_NAMESPACE]
     try:
         _ensure_namespaces(session, spaces)
+        _bind_holding_page(session)
         _install(session)
         _start(session, host)
         _check_requests(session, host)

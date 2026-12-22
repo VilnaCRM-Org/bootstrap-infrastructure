@@ -39,7 +39,7 @@ spec:
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
     - to:
-        {{- range .Values.gateway.routeNamespaces }}
+        {{- range (include "edge.routeNamespaces" . | fromJsonArray) }}
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ . }}

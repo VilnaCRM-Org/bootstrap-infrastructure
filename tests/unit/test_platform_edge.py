@@ -41,6 +41,16 @@ def pod_template() -> dict[str, Any]:
     return {"metadata": {"labels": {**LABELS, "x": "y"}}, "spec": spec}
 
 
+def rule(resource: str, *verbs: str) -> dict[str, Any]:
+    return {"resources": [resource], "verbs": list(verbs or ("list", "watch"))}
+
+
+def listener(name: str, *namespaces: str) -> dict[str, Any]:
+    expression = {"key": "k", "operator": "In", "values": list(namespaces)}
+    selector = {"matchExpressions": [expression]}
+    return {"name": name, "allowedRoutes": {"namespaces": {"selector": selector}}}
+
+
 def documents() -> list[dict[str, Any]]:
     """A minimal prod render without findings."""
     rbac = "rbac.authorization.k8s.io/v1"
@@ -63,6 +73,11 @@ def documents() -> list[dict[str, Any]]:
             {"from": [connector], "ports": [{"protocol": "TCP", "port": 8000}]}
         ],
     }
+    listeners = [
+        listener("apex", "holding-page", "website"),
+        listener("app", "holding-page"),
+        listener("www", "holding-page", "website"),
+    ]
     service = {
         "type": "ClusterIP",
         "selector": dict(LABELS),
@@ -77,12 +92,22 @@ def documents() -> list[dict[str, Any]]:
         obj("apps/v1", "Deployment", spec={"replicas": 2, "template": pod_template()}),
         obj("policy/v1", "PodDisruptionBudget", spec=budget),
         obj("networking.k8s.io/v1", "NetworkPolicy", spec=policy),
-        obj(rbac, "ClusterRole", "cluster", rules=[{"resources": ["namespaces"]}]),
-        obj(rbac, "ClusterRole", "per-namespace", rules=[{"resources": ["secrets"]}]),
+        obj(rbac, "ClusterRole", "cluster", rules=[rule("namespaces")]),
+        obj(
+            rbac,
+            "ClusterRole",
+            "per-namespace",
+            rules=[rule("secrets"), rule("gateways/status", "update")],
+        ),
         obj(rbac, "ClusterRoleBinding", "cluster", roleRef={"name": "cluster"}),
         obj(rbac, "RoleBinding", "edge", roleRef={"name": "per-namespace"}),
         obj("gateway.networking.k8s.io/v1", "GatewayClass"),
-        obj("gateway.networking.k8s.io/v1", "Gateway", "edge"),
+        obj(
+            "gateway.networking.k8s.io/v1",
+            "Gateway",
+            "edge",
+            spec={"listeners": listeners},
+        ),
         obj(admission, "ValidatingAdmissionPolicy", "hostports"),
         obj(admission, "ValidatingAdmissionPolicyBinding", "hostports"),
     ]
@@ -115,6 +140,11 @@ def drop(kind: str) -> Callable[[Any], None]:
         docs[:] = [doc for doc in docs if doc["kind"] != kind]
 
     return change
+
+
+def role(docs: Any, name: str) -> Any:
+    found = (d for d in docs if d["kind"] == "ClusterRole")
+    return next(d for d in found if d["metadata"]["name"] == name)
 
 
 def budget(**fields: Any) -> Callable[[Any], None]:
@@ -193,8 +223,27 @@ CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
     ),
     "cluster-wide Secret access": (
         "ED005",
-        lambda d: next(x for x in d if x["metadata"]["name"] == "cluster").update(
-            rules=[{"resources": ["secrets"]}]
+        lambda d: role(d, "cluster").update(rules=[rule("secrets")]),
+    ),
+    "write access": (
+        "ED005",
+        lambda d: role(d, "per-namespace").update(rules=[rule("services", "patch")]),
+    ),
+    "missing listener": ("ED008", lambda d: spec(d, "Gateway")["listeners"].pop()),
+    "website on the app host": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].__setitem__(
+            1, listener("app", "holding-page", "website")
+        ),
+    ),
+    "listener for every namespace": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].__setitem__(0, listener("apex")),
+    ),
+    "listener for another namespace": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"].__setitem__(
+            0, listener("apex", "holding-page", "crm")
         ),
     ),
     "no CRDs": ("ED006", drop(pe.CRD_KIND)),
@@ -257,6 +306,13 @@ HOST = "www.vilnacrmtest.com"
 ENDPOINTS = {
     "subsets": [{"addresses": [{"ip": "10.0.0.9"}], "ports": [{"port": 6443}]}]
 }
+BINDING = {
+    "apiVersion": "rbac.authorization.k8s.io/v1",
+    "kind": "RoleBinding",
+    "metadata": {"name": "edge-traefik", "uid": "1"},
+    "roleRef": {"name": "edge-traefik-test"},
+    "subjects": [{"name": "traefik"}],
+}
 OK = f"HTTP/1.1 200 OK\r\n\r\nCf-Connecting-Ip: {pe.CLIENT_ADDRESS}|"
 
 
@@ -273,7 +329,7 @@ class Cluster:
         self.calls: list[list[str]] = []
         self.values: Any = None
         self.applied: list[Any] = []
-        self.namespaces = {"website-test"}
+        self.namespaces = {"website-test", "cloudflared"}
         self.answers = ["", OK]
         self.unknown = "HTTP/1.1 404 Not Found\r\n\r\n"
         self.intruder = "blocked\n"
@@ -289,16 +345,14 @@ class Cluster:
 
     @staticmethod
     def expected(pod: Any, controller: bool) -> bool:
-        case = next(
+        image = pod["spec"]["containers"][0]["image"]
+        matches = [
             item
             for item in pe.POLICY_CASES
-            if pe.policy_pod(item, "x")["metadata"] == pod["metadata"]
-            and item.controller == controller
-            and pe.policy_pod(item, "x")["spec"]["containers"][0]["ports"]
-            == pod["spec"]["containers"][0]["ports"]
-            and item.host_network == pod["spec"].get("hostNetwork", False)
-        )
-        return not case.admitted
+            if pe.policy_pod(item, image) == pod and item.controller == controller
+        ]
+        assert len(matches) == 1
+        return not matches[0].admitted
 
     def __call__(self, argv: Any, *, timeout: float, input_text: Any, env: Any) -> Any:
         self.calls.append(list(argv))
@@ -314,6 +368,8 @@ class Cluster:
             return done(f"namespace/{args[2]}\n" if args[2] in self.namespaces else "")
         if args[:2] == ["create", "namespace"]:
             self.namespaces.add(args[2])
+        if "rolebinding" in args:
+            return done(json.dumps(BINDING))
         if "endpoints" in args:
             return done(json.dumps(ENDPOINTS))
         if args[0] == "apply":
@@ -369,8 +425,14 @@ def test_e2e_installs_the_enabled_test_render_with_crds_first(cluster: Cluster) 
     assert cluster.values == {
         "enabled": True,
         "apiServer": {"cidrs": ["10.0.0.9/32"]},
+        "hostPortPolicy": {"exemptions": [pe.EXEMPTION]},
     }
-    first, second, probes = cluster.applied
+    binding, first, second, probes = cluster.applied
+    assert binding[0]["metadata"] == {
+        "name": "edge-traefik",
+        "namespace": "holding-page",
+    }
+    assert binding[0]["roleRef"] == BINDING["roleRef"]
     assert {doc["kind"] for doc in first} == {pe.CRD_KIND}
     assert pe.CRD_KIND not in {doc["kind"] for doc in second}
     route = next(doc for doc in probes if doc["kind"] == "HTTPRoute")

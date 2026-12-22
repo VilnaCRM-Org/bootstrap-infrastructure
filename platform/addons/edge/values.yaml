@@ -7,11 +7,14 @@ edge:
   # render fails when the `traefik` values below do not match the mode.
   mode: tunnel
 
+# test or prod. It names the ClusterRole `edge-traefik-<environment>` that the owner
+# of each route namespace binds to Traefik (docs/edge.md, "Access of Traefik").
+environment: ""
+
 gateway:
-  # Listener name -> the one hostname it serves. Set per environment.
-  hostnames: {}
-  # Namespaces whose HTTPRoutes may attach. The edge may also read and reach them.
-  routeNamespaces: []
+  # Listener name -> its one hostname and the namespaces whose HTTPRoutes may
+  # attach to it. Set per environment. Traefik watches and reaches these namespaces.
+  listeners: {}
   # Pod ports that Traefik may reach in those namespaces.
   backendPorts: [8080]
 
@@ -23,6 +26,11 @@ hostPortPolicy:
   # Cluster-wide: hostPort only for 80 and 443, only in this namespace. List the
   # live pods named in docs/edge.md before the first enable.
   enabled: true
+  # Reviewed exemptions, for example a node exporter on the node network:
+  #   - {namespace: observability, daemonSet: node-exporter, ports: [9100]}
+  # A pod passes only when the DaemonSet controller creates it for exactly this
+  # DaemonSet, so no label or name that a workload sets for itself is enough.
+  exemptions: []
 
 # Argo CD order: the CRDs, then access rules, then Traefik (no wave), then the
 # Gateway. The CRDs are never pruned or deleted, because deleting a CRD deletes
@@ -71,7 +79,8 @@ traefik:
     kubernetesGateway:
       enabled: true
       gatewayClass: traefik
-      # `edge` plus gateway.routeNamespaces; the render fails when they differ.
+      # `edge` plus the namespaces of gateway.listeners; the render fails when they
+      # differ.
       namespaces: [edge]
       gateways:
         - name: edge
@@ -109,6 +118,10 @@ traefik:
   service:
     spec:
       type: ClusterIP
+  # The probe answers before the routes are loaded, so a new pod gets no traffic for
+  # the first seconds.
+  readinessProbe:
+    initialDelaySeconds: 10
   deployment:
     replicas: 1
     revisionHistoryLimit: 3

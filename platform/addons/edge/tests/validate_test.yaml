@@ -91,11 +91,27 @@ tests:
     set: {traefik: {ports: {websecure: {exposedPort: 8443}}}}
     asserts:
       - failedTemplate: {errorPattern: "websecure.exposedPort must be 443"}
-  - it: no hostnames fails the render
-    set: {gateway: {hostnames: null}}
+  - it: no listeners fails the render
+    set: {gateway: {listeners: null}}
     asserts:
-      - failedTemplate: {errorPattern: "must be set"}
-  - it: a route namespace that Traefik does not watch fails the render
-    set: {gateway: {routeNamespaces: [website]}}
+      - failedTemplate: {errorPattern: "gateway.listeners must be set"}
+  - it: a listener without namespaces fails the render
+    set: {gateway: {listeners: {www: {namespaces: null}}}}
     asserts:
-      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be edge, website"}
+      - failedTemplate: {errorPattern: "listeners.www needs a hostname and its namespaces"}
+  - it: a namespace that Traefik does not watch fails the render
+    set: {gateway: {listeners: {app: {namespaces: [crm]}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be crm, edge, holding-page, website"}
+  - it: no environment fails the render
+    set: {environment: ""}
+    asserts:
+      - failedTemplate: {errorPattern: "environment must be test or prod"}
+  - it: an exemption without ports fails the render
+    set: {hostPortPolicy: {exemptions: [{namespace: a, daemonSet: b}]}}
+    asserts:
+      - failedTemplate: {errorPattern: "entry needs its ports"}
+  - it: an exemption without a DaemonSet fails the render
+    set: {hostPortPolicy: {exemptions: [{namespace: a, ports: [1]}]}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs a namespace and a daemonSet name"}

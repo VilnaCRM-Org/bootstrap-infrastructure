@@ -1,6 +1,6 @@
 {{- if .Values.enabled }}
-# One listener per public host, so a route can claim no other host. The listener
-# port is the Traefik entry point port, not the Service port.
+# One listener per public host, and each admits only the namespaces that may own
+# its host. The listener port is the Traefik entry point port, not the Service port.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata:
@@ -13,11 +13,11 @@ metadata:
 spec:
   gatewayClassName: {{ .Values.traefik.gatewayClass.name }}
   listeners:
-    {{- range $name, $host := .Values.gateway.hostnames }}
+    {{- range $name, $listener := .Values.gateway.listeners }}
     - name: {{ $name }}
       protocol: HTTP
       port: {{ $.Values.traefik.ports.web.port }}
-      hostname: {{ $host | quote }}
+      hostname: {{ $listener.hostname | quote }}
       allowedRoutes:
         kinds:
           - group: gateway.networking.k8s.io
@@ -29,6 +29,6 @@ spec:
               - key: kubernetes.io/metadata.name
                 operator: In
                 values:
-                  {{- toYaml $.Values.gateway.routeNamespaces | nindent 18 }}
+                  {{- toYaml $listener.namespaces | nindent 18 }}
     {{- end }}
 {{- end }}

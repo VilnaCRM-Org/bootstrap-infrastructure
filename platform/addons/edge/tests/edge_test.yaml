@@ -31,6 +31,12 @@ tests:
                     - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page, website]}
       - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrm.com}
       - equal: {path: "spec.listeners[?(@.name == 'app')].hostname", value: app.vilnacrm.com}
+  - it: only the holding page may own the app host
+    template: templates/gateway.yaml
+    asserts:
+      - equal:
+          path: "spec.listeners[?(@.name == 'app')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [holding-page]
   - it: the test Gateway serves the test hosts and admits website-test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/gateway.yaml
@@ -39,8 +45,11 @@ tests:
       - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrmtest.com}
       - equal: {path: "spec.listeners[?(@.name == 'app')].hostname", value: app.vilnacrmtest.com}
       - equal:
-          path: spec.listeners[0].allowedRoutes.namespaces.selector.matchExpressions[0].values
+          path: "spec.listeners[?(@.name == 'www')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
           value: [holding-page, website-test]
+      - equal:
+          path: "spec.listeners[?(@.name == 'app')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [holding-page]
 
   - it: the NetworkPolicy admits only the connector and limits egress
     template: templates/networkpolicy.yaml
@@ -91,8 +100,15 @@ tests:
           path: rules
           value:
             - {apiGroups: [""], resources: [namespaces], verbs: [list, watch]}
-            - {apiGroups: [gateway.networking.k8s.io], resources: [gatewayclasses], verbs: [get, list, watch]}
+            - {apiGroups: [gateway.networking.k8s.io], resources: [gatewayclasses], verbs: [list, watch]}
             - {apiGroups: [gateway.networking.k8s.io], resources: [gatewayclasses/status], verbs: [update]}
+
+  - it: the add-on binds Traefik only in its own namespace
+    template: templates/rbac.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: edge}
+      - equal: {path: roleRef.name, value: edge-traefik-prod}
 
   - it: every Gateway API object is applied first and never pruned or deleted
     template: templates/gateway-api.yaml
@@ -123,6 +139,23 @@ tests:
     template: templates/hostport-policy.yaml
     asserts:
       - hasDocuments: {count: 0}
+
+  - it: without exemptions the hostPort policy exempts nothing
+    template: templates/hostport-policy.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.variables[?(@.name == 'exempt')].expression", value: "false"}
+  - it: an exemption names a namespace, a DaemonSet and its ports
+    set: {hostPortPolicy: {exemptions: [{namespace: observability, daemonSet: node-exporter, ports: [9100]}]}}
+    template: templates/hostport-policy.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: "spec.variables[?(@.name == 'exempt')].expression"
+          pattern: "request.namespace == 'observability' && 'node-exporter' in variables.daemonSets"
+      - matchRegex:
+          path: "spec.variables[?(@.name == 'exempt')].expression"
+          pattern: "p.hostPort in \\[9100\\]"
 
   - it: hostPort mode renders with its values
     values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]

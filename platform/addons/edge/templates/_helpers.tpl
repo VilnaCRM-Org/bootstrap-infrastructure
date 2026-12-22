@@ -10,6 +10,37 @@ app.kubernetes.io/name: traefik
 app.kubernetes.io/instance: {{ .Release.Name }}-{{ .Release.Namespace }}
 {{- end -}}
 
+{{/* JSON list of every namespace that a listener admits, sorted and unique. */}}
+{{- define "edge.routeNamespaces" -}}
+{{- $found := list -}}
+{{- range .Values.gateway.listeners -}}
+{{- $found = concat $found (.namespaces | default list) -}}
+{{- end -}}
+{{- $found | uniq | sortAlpha | toJson -}}
+{{- end -}}
+
+{{/* CEL test for the reviewed hostPort exemptions; `false` when there is none. */}}
+{{- define "edge.hostPortExemptions" -}}
+false
+{{- range .Values.hostPortPolicy.exemptions }}
+{{- range $name := list .namespace .daemonSet }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" (toString $name)) }}
+{{- fail "each hostPortPolicy.exemptions entry needs a namespace and a daemonSet name" }}
+{{- end }}
+{{- end }}
+{{- if not .ports }}
+{{- fail "each hostPortPolicy.exemptions entry needs its ports" }}
+{{- end }}
+{{- $ports := list }}
+{{- range .ports }}
+{{- $ports = append $ports (int .) }}
+{{- end }}
+|| (request.namespace == '{{ .namespace }}' && '{{ .daemonSet }}' in variables.daemonSets &&
+variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
+(!has(p.protocol) || p.protocol == 'TCP'))))
+{{- end }}
+{{- end -}}
+
 {{/* Fails the render when the Traefik values do not match `edge.mode`. */}}
 {{- define "edge.validate" -}}
 {{- $mode := .Values.edge.mode -}}
@@ -81,10 +112,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}-{{ .Release.Namespace }}
 {{- fail "edge.mode=serviceLB allows no hostPort on the Traefik pods" -}}
 {{- end -}}
 {{- end -}}
-{{- if or (not .Values.gateway.hostnames) (not .Values.gateway.routeNamespaces) -}}
-{{- fail "gateway.hostnames and gateway.routeNamespaces must be set" -}}
+{{- $_ := include "edge.hostPortExemptions" . -}}
+{{- if not (has .Values.environment (list "test" "prod")) -}}
+{{- fail "environment must be test or prod" -}}
 {{- end -}}
-{{- $want := prepend .Values.gateway.routeNamespaces .Release.Namespace | sortAlpha -}}
+{{- if not .Values.gateway.listeners -}}
+{{- fail "gateway.listeners must be set" -}}
+{{- end -}}
+{{- range $name, $listener := .Values.gateway.listeners -}}
+{{- if or (not $listener.hostname) (not $listener.namespaces) -}}
+{{- fail (printf "gateway.listeners.%s needs a hostname and its namespaces" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- $want := prepend (include "edge.routeNamespaces" . | fromJsonArray) .Release.Namespace | sortAlpha -}}
 {{- if ne (toJson $want) (toJson (sortAlpha $t.providers.kubernetesGateway.namespaces)) -}}
 {{- fail (printf "traefik.providers.kubernetesGateway.namespaces must be %s" (join ", " $want)) -}}
 {{- end -}}

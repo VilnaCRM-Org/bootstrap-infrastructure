@@ -1,9 +1,9 @@
 # Project of the add-on Application `edge` (Traefik behind the tunnel, issue 407).
 # It may write the cluster-scoped kinds of its render: the Gateway API CRDs, its
-# GatewayClass, two ClusterRoles with one binding, and the hostPort policy. The
-# namespaces other than `edge` receive one RoleBinding each, so that Traefik reads
-# Secrets only there and not in the whole cluster. ClusterRole and CRD writes can
-# escalate; CODEOWNERS review of /platform/ is the control, as for addon-argocd.
+# GatewayClass, two ClusterRoles with one ClusterRoleBinding, and the hostPort
+# policy. It writes namespaced objects only in `edge`; the owner of each route
+# namespace binds Traefik there. ClusterRole and CRD writes can escalate;
+# CODEOWNERS review of /platform/ is the control, as for addon-argocd.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -16,12 +16,6 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: edge
-    - server: https://kubernetes.default.svc
-      namespace: holding-page
-    - server: https://kubernetes.default.svc
-      namespace: website
-    - server: https://kubernetes.default.svc
-      namespace: website-test
   clusterResourceWhitelist:
     - group: apiextensions.k8s.io
       kind: CustomResourceDefinition
