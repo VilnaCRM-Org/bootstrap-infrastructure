@@ -15,10 +15,16 @@ pinned Traefik image. A good release answers 200 and a bad one 502, both are rea
 3. Without the metrics of Traefik the canary pauses and is never promoted. The alert
    for a waiting canary starts, and a person promotes the bad release.
 4. The aborted release is applied again and must be measured again.
-5. The commit that restores the good release brings it to all requests at once.
+5. The commit that restores the good release brings it to all requests at once, with
+   ``fastRollbackMinutes`` above 0.
 6. A release that was left without an abort must be measured again as well, after
    another one was promoted. In between, a changed path, header and host of the
    route arrive during and after a canary.
+7. With ``fastRollbackMinutes`` at 0, as the website has it, the old release comes back
+   as a full, measured canary.
+
+Cases 1, 2 and 7 have the values of the website, the others a fast rollback. The run
+prints the seconds from the commit to the end of each case.
 
 The Application has the ``ignoreDifferences`` and the ``syncPolicy`` of the
 ApplicationSet ``services``, so these cases prove them, too.
@@ -72,6 +78,7 @@ RATES = (
     "service:http_error_ratio:rate5m",
     "service:http_server_request_duration_seconds:p95_5m",
 )
+TRAEFIK_UP = 'up{job="traefik-metrics"}'
 STATIC_CONFIG = {
     "global": {"checkNewVersion": False, "sendAnonymousUsage": False},
     "entryPoints": {"web": {"address": ":8080"}},
@@ -95,19 +102,23 @@ class Release:
     """One release of the stand-in website; a bad one answers 502.
 
     ``moved`` changes its route only: another rule with a header, and one host less.
+    ``fast_rollback`` is ``canary.fastRollbackMinutes``.
     """
 
     name: str
     good: bool
     moved: bool = False
+    fast_rollback: int = 0
 
 
 V1 = Release("v1", True)
 V2 = Release("v2", True)
 V3 = Release("v3-bad", False)
-V4 = Release("v4-bad", False)
-V5 = Release("v5-bad", False)
-V6 = Release("v6", True)
+V4 = Release("v4-bad", False, fast_rollback=FAST_ROLLBACK_MINUTES)
+V5 = Release("v5-bad", False, fast_rollback=FAST_ROLLBACK_MINUTES)
+V6 = Release("v6", True, fast_rollback=FAST_ROLLBACK_MINUTES)
+V2_FAST = replace(V2, fast_rollback=FAST_ROLLBACK_MINUTES)
+V3_FAST = replace(V3, fast_rollback=FAST_ROLLBACK_MINUTES)
 
 
 @dataclass(frozen=True)
@@ -190,7 +201,7 @@ def chart_values(image: str, release: Release) -> dict[str, Any]:
             "rules": rules,
         },
         "canary": {
-            "fastRollbackMinutes": FAST_ROLLBACK_MINUTES,
+            "fastRollbackMinutes": release.fast_rollback,
             "trafficRouting": {"enabled": True},
             "steps": [{"setWeight": 50}, {"analysis": judge}],
         },
@@ -517,6 +528,10 @@ def _check_network(run: Run) -> None:
 # ---------------------------------------------------------------- the cases
 
 
+def _took(run: Run, start: float, what: str) -> None:
+    _note(f"{what}: {run.kube.monotonic() - start:.0f} s after the commit")
+
+
 def _sync(run: Run, message: str) -> None:
     """Commit and wait until Argo CD has synced exactly this commit."""
     sha = pt.commit_served(run.session.root, run.kube.runner, message)
@@ -559,8 +574,7 @@ def _move(run: Run, moved: bool, weights: tuple[int, int]) -> None:
         raise pt.E2EError(f"the change of the route did not arrive: {text}")
     what = f"the changed route has the weights {weights} again"
     _wait(run, what, lambda _ro: _weights(run) == {weights}, VERDICT_SECONDS)
-    seconds = run.kube.monotonic() - start
-    _note(f"route change: {seconds:.0f} s from the commit to the weights")
+    _took(run, start, f"route change arrived with the weights {weights}")
 
 
 def _halfway(run: Run, release: Release) -> str:
@@ -580,15 +594,23 @@ def _halfway(run: Run, release: Release) -> str:
     return checksum
 
 
-def _good(run: Run) -> str:
-    """Case 1: the metrics promote a good release; return its pod hash."""
-    checksum = _halfway(run, V2)
-    _sync_other(run)
+def _promoted(run: Run, checksum: str, start: float, what: str) -> Any:
+    """Wait until the metrics promote v2; return the Rollout."""
 
     def promoted(rollout: Any) -> bool:
         return _stable(rollout, checksum) and _weights(run) == {ALL}
 
     done = _wait(run, "v2 was promoted by the metrics", promoted, VERDICT_SECONDS)
+    _took(run, start, what)
+    return done
+
+
+def _good(run: Run) -> str:
+    """Case 1: the metrics promote a good release; return its pod hash."""
+    start = run.kube.monotonic()
+    checksum = _halfway(run, V2)
+    _sync_other(run)
+    done = _promoted(run, checksum, start, "promotion")
     pod_hash = str(_hashes(done)[0])
     phase, metrics = _step_run(run, pod_hash)
     if phase != "Successful" or set(metrics.values()) != {"Successful"}:
@@ -601,6 +623,7 @@ def _good(run: Run) -> str:
 
 def _bad(run: Run, good: str) -> None:
     """Case 2: the metrics abort a bad release."""
+    start = run.kube.monotonic()
     _halfway(run, V3)
 
     def aborted(rollout: Any) -> bool:
@@ -608,6 +631,7 @@ def _bad(run: Run, good: str) -> None:
         return abort and _weights(run) == {ALL}
 
     done = _wait(run, "v3-bad was aborted by the metrics", aborted, VERDICT_SECONDS)
+    _took(run, start, "abort of a bad release")
     stable, current = _hashes(done)
     phase, metrics = _step_run(run, str(current))
     if stable != good or phase != "Failed" or metrics.get("error-rate") != "Failed":
@@ -619,14 +643,15 @@ def _unmeasured(run: Run, good: str) -> None:
     """Case 3: without metrics nobody is promoted, and a person can decide."""
     _targets(run, ROLLOUTS_TARGET)
     pe._sync(run.session, "remove the metrics of Traefik", [OBSERVABILITY])
-    up = 'up{job="traefik-metrics"}'
-    _wait_query(run, up, False, "the metrics of Traefik are gone")
+    _wait_query(run, TRAEFIK_UP, False, "the metrics of Traefik are gone")
+    start = run.kube.monotonic()
     checksum = _halfway(run, V4)
 
     def paused(rollout: Any) -> bool:
         return _dig(rollout, "status", "phase") == "Paused"
 
     done = _wait(run, "v4-bad waits for a person", paused, VERDICT_SECONDS)
+    _took(run, start, "pause without metrics")
     stable, current = _hashes(done)
     phase, metrics = _step_run(run, str(current))
     if stable != good or phase != "Inconclusive":
@@ -649,23 +674,22 @@ def _promote(run: Run, release: Release, checksum: str) -> None:
 def _restore(run: Run, good: str) -> None:
     """Case 5: the commit of the old release brings it back; measure the time."""
     start = run.kube.monotonic()
-    checksum = _release(run, V2)
+    checksum = _release(run, V2_FAST)
 
     def back(rollout: Any) -> bool:
         ready = _stable(rollout, checksum) and _weights(run) == {ALL}
         return ready and _visit(run) == ("200", V2.name)
 
     done = _wait(run, "v2 has all requests again", back)
-    seconds = run.kube.monotonic() - start
     if _hashes(done)[0] != good:
         raise pt.E2EError("the old release came back with new pods")
-    _note(f"fast rollback: {seconds:.0f} s from the commit to all requests")
+    _took(run, start, "fast rollback")
 
 
 def _left(run: Run) -> None:
     """Case 6: a release that nobody aborted is measured again, too."""
     _halfway(run, V5)
-    checksum = _release(run, V2)
+    checksum = _release(run, V2_FAST)
 
     def back(rollout: Any) -> bool:
         return _stable(rollout, checksum) and _weights(run) == {ALL}
@@ -677,6 +701,17 @@ def _left(run: Run) -> None:
     _move(run, False, ALL)
     _halfway(run, V5)
     _note("v5-bad did not skip the analysis after v6 was promoted")
+
+
+def _measured_rollback(run: Run) -> None:
+    """Case 7: with the values of the website a rollback is a full canary."""
+    _targets(run, ROLLOUTS_TARGET, EDGE_TARGET)
+    pe._sync(run.session, "bring back the metrics of Traefik", [OBSERVABILITY])
+    _wait_query(run, TRAEFIK_UP, True, "the metrics of Traefik are back")
+    start = run.kube.monotonic()
+    checksum = _halfway(run, V2)
+    _promoted(run, checksum, start, "rollback with fastRollbackMinutes 0")
+    _expect_visitor(run, V2)
 
 
 def _diagnose(run: Run) -> None:
@@ -711,10 +746,11 @@ def run_e2e(run: Run) -> None:
         _bad(run, good)
         _unmeasured(run, good)
         # Case 4: v3-bad is older than the stable v4-bad now.
-        _halfway(run, V3)
+        _halfway(run, V3_FAST)
         _note("v3-bad did not skip the analysis after v4-bad was promoted")
         _restore(run, good)
         _left(run)
+        _measured_rollback(run)
     except (pt.E2EError, pt.ToolError):
         _diagnose(run)
         raise

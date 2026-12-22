@@ -58,7 +58,8 @@ class Cluster:
         self.release = self.stable = self.checksum = ""
         self.started = 0.0
         self.promoted = False
-        self.fast = {"v1", "v2"}
+        self.fast = {"v2"}
+        self.ungated = False
         self.selector: dict[str, str] = {ce.HASH: "x"}
         self.phase = "Succeeded"
         self.synced: dict[str, Any] = {}
@@ -102,7 +103,12 @@ class Cluster:
         rules = yaml.safe_load(text)["vilna-service"]["httpRoute"]
         pod = {"securityContext": {}, "containers": [{}]}
         template = {"metadata": {"annotations": note}, "spec": pod}
-        rollout = {"kind": "Rollout", "spec": {"template": template}}
+        minutes = yaml.safe_load(text)["vilna-service"]["canary"]["fastRollbackMinutes"]
+        strategy = {"canary": {"fast": minutes}}
+        rollout = {
+            "kind": "Rollout",
+            "spec": {"template": template, "strategy": strategy},
+        }
         budget = {"kind": "PodDisruptionBudget", "metadata": {}}
         route = {"kind": "HTTPRoute", "spec": rules}
         return "---\n" + yaml.safe_dump_all([rollout, budget, route])
@@ -121,8 +127,9 @@ class Cluster:
         self.release, self.checksum = notes["X-Release"], notes[ce.CHECKSUM]
         self.history.append(self.release)
         self.started, self.promoted = self.now, False
-        if self.release in self.fast or not self.stable:
-            self.stable = self.release if len(self.history) != 2 else self.stable
+        fast = rollout["spec"]["strategy"]["canary"]["fast"] or self.ungated
+        if (fast and self.release in self.fast) or not self.stable:
+            self.stable = self.release
 
     @property
     def measured(self) -> bool:
@@ -275,17 +282,18 @@ def test_every_case_passes_in_order(cluster: Cluster, capsys: Any) -> None:
         "a person promoted v4-bad",
         "a visitor gets 502 from v4-bad",
         "v3-bad did not skip the analysis after v4-bad was promoted",
-        "fast rollback: ",
+        "canary: fast rollback: ",
         "v5-bad was left without an abort",
         "the changed route has the weights (50, 50) again",
         "a person promoted v6",
         "the changed route has the weights (100, 0) again",
         "v5-bad did not skip the analysis after v6 was promoted",
+        "canary: rollback with fastRollbackMinutes 0: ",
         "canary: passed",
     )
     places = [out.index(line) for line in lines]
     assert places == sorted(places)
-    order = "v1 v2 v3-bad v4-bad v3-bad v2 v5-bad v2 v6 v5-bad"
+    order = "v1 v2 v3-bad v4-bad v3-bad v2 v5-bad v2 v6 v5-bad v2"
     assert cluster.history == order.split()
 
 
@@ -371,9 +379,10 @@ CHANGES: list[tuple[dict[str, Any], str]] = [
     ({"series": [*series(), *FOREIGN]}, "recorded series of another namespace"),
     ({"series": series()[1:]}, "series that the analysis reads are missing"),
     ({"new_hash": True}, "the old release came back with new pods"),
-    ({"fast": {"v1", "v2", "v3-bad"}}, "v3-bad became stable without an analysis"),
-    ({"fast": {"v1", "v2", "v5-bad"}}, "v5-bad became stable without an analysis"),
-    ({"fast": {"v1"}}, "never reached: v2 has all requests again"),
+    ({"fast": {"v2", "v3-bad"}}, "v3-bad became stable without an analysis"),
+    ({"fast": {"v2", "v5-bad"}}, "v5-bad became stable without an analysis"),
+    ({"fast": set()}, "never reached: v2 has all requests again"),
+    ({"ungated": True}, "v2 became stable without an analysis"),
 ]
 
 
