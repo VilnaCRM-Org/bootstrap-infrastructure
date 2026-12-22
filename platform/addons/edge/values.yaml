@@ -40,7 +40,7 @@ syncAnnotations:
     argocd.argoproj.io/sync-wave: "1"
 
 gatewayApi:
-  # sha256 of files/gateway-api-standard-install.yaml, the unchanged v1.7.0 asset.
+  # sha256 of vendor/gateway-api-standard-install.yaml, the unchanged v1.7.0 asset.
   sha256: 4e2602c4cbe1afbc394d86f4ac6522e1a5263b01133bba1e40a6d1a549e753a1
 
 traefik:

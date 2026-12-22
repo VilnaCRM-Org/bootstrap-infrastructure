@@ -140,7 +140,7 @@ purpose, and the Application shows OutOfSync because of them.
 
 ## Gateway API CRDs
 
-The add-on owns the CRDs of the cluster. `files/gateway-api-standard-install.yaml`
+The add-on owns the CRDs of the cluster. `vendor/gateway-api-standard-install.yaml`
 is the unchanged v1.7.0 release asset, checked by sha256 at every render. Argo
 CD applies it in wave -3, before Traefik, and never prunes or deletes it,
 because deleting a CRD deletes every Gateway and HTTPRoute. No other add-on may
