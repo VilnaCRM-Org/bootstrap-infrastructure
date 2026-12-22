@@ -1720,7 +1720,7 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
             guard.is_placeholder(n.wireguard_public_key) for n in config.nodes
         )
     assert [(n.reinstall_generation, n.reinstall_role) for n in main.nodes] == [
-        (1, "init"),
+        (2, "init"),
         (1, "join"),
         (1, "join"),
     ]
@@ -1729,8 +1729,8 @@ def test_committed_stack_files_carry_the_reinstall_inputs() -> None:
     ]
     # Public values from the S1.4/S1.9 generator; each stack has its own.
     assert main.sealing_key_fingerprint != rehearsal.sealing_key_fingerprint
-    # Issue 751: the rebuild guard lands before any reviewed rebuild sets the key.
-    assert (main.cluster_rebuild, rehearsal.cluster_rebuild) == (None, None)
+    # Issue 751: rebuild 1 of the main cluster; rehearsal never takes the key.
+    assert (main.cluster_rebuild, rehearsal.cluster_rebuild) == (1, None)
 
 
 def test_check_nodes_refuses_a_public_key_used_twice() -> None:

@@ -36,16 +36,24 @@ config:
   # and Zone WAF Write; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeTls:
     enabled: false
+  # One-time main cluster rebuild (issue 751; docs/k3s-node-bootstrap.md,
+  # "Rebuilding the main cluster"). Rebuild 1 re-creates the cluster so every
+  # node gets its Cloudflare host connector: main-1 inits a new cluster, then
+  # main-2 and main-3 join it, one reviewed PR each. Keep the key until all
+  # three nodes are verified; the ledger keeps the rebuild in force after.
+  contabo-clusters:clusterRebuild: 1
   contabo-clusters:nodes:
     - name: main-1
       importId: "203850598"
       wireguardIp: 10.89.0.1
       wireguardPublicKey: 5gqImiLq67BPNZ0R2RPU8uoQlKkTicHM6wnjP90G03Y=
-      # Rollout step 2 (docs/k3s-node-bootstrap.md): reinstall main-1 as the
-      # init node of the main cluster. DESTRUCTIVE: wipes the disk. Needs the
-      # label allow-destructive-infra-change and the reinstall-run approval.
+      # Rebuild 1 step 1 (docs/k3s-node-bootstrap.md): reinstall main-1 as the
+      # init node of a new main cluster. DESTRUCTIVE: wipes the disk and ends
+      # the old cluster's control plane quorum. Needs the label
+      # allow-destructive-infra-change and the reinstall-run approval.
+      # Generation 1 was the first rollout.
       reinstall:
-        generation: 1
+        generation: 2
         role: init
     - name: main-2
       importId: "203859931"
