@@ -52,6 +52,7 @@ class Cluster:
             name: [] for name in (*self.namespaces, "holding-page")
         }
         self.inactive_for = 0
+        self.existing: set[str] = set()
         self.broken = ""
         self.calls: list[str] = []
         self.now = 0.0
@@ -92,6 +93,8 @@ class Cluster:
         if self.inactive_for:
             self.inactive_for -= 1
             policy = ""
+        if not policy and item["metadata"]["name"] in self.existing:
+            return 1, "Error from server (AlreadyExists): it already exists"
         if not policy:
             return 0, ""
         if self.mode == "Audit":
@@ -220,6 +223,24 @@ def test_a_refusal_by_another_policy_or_another_reason_does_not_count(
     case = next(item for item in pa.cases() if item.policy == pa.RBAC_POLICY)
     cluster = Cluster()
     cluster.verdicts[key(case.object)] = pa.IPS_POLICY
+    assert cluster.main("e2e") == 1
+    assert "expected a refusal by vilna-tenancy-rbac" in capsys.readouterr().err
+
+
+def test_an_object_that_exists_already_passed_the_policies(capsys: Any) -> None:
+    cluster = Cluster()
+    cluster.existing = {"edge-traefik"}
+    assert cluster.main("e2e") == 0
+    assert "RoleBinding of Traefik for test admitted" in capsys.readouterr().out
+
+
+def test_an_existing_object_does_not_count_as_a_refusal(capsys: Any) -> None:
+    case = next(
+        c for c in pa.cases() if c.name == "RoleBinding of Traefik with no subject"
+    )
+    cluster = Cluster()
+    cluster.existing = {"edge-traefik"}
+    cluster.verdicts[key(case.object)] = ""
     assert cluster.main("e2e") == 1
     assert "expected a refusal by vilna-tenancy-rbac" in capsys.readouterr().err
 
