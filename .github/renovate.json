@@ -49,6 +49,11 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon admission-policies",
+      "matchDepTypes": ["admission-policies"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon argo-rollouts",
       "matchDepTypes": ["argo-rollouts"],
       "matchFileNames": ["platform/versions.yaml"]

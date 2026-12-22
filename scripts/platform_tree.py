@@ -108,7 +108,15 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "argo-rollouts": frozenset({CLUSTER_KIND_CRD}),
+    "admission-policies": frozenset(
+        {
+            ("admissionregistration.k8s.io", "ValidatingAdmissionPolicy"),
+            ("admissionregistration.k8s.io", "ValidatingAdmissionPolicyBinding"),
+        }
+    ),
 }
+# Local add-ons that run no pod, so their pin has no image (PT009).
+ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
 # writes one Role and RoleBinding in the namespace whose Rollouts it runs.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
@@ -602,8 +610,9 @@ def _local_image_problem(image: Any, images: Sequence[Any]) -> str | None:
 
 
 def _has_no_image(name: str, base: Mapping[Any, Any], pin: Mapping[Any, Any]) -> bool:
-    """Whether this is the add-on ``namespaces``, the only one without an image."""
-    return name == NAMESPACES_ADDON and not pin.get("images") and "image" not in base
+    """Whether this is a reviewed add-on without an image, in its pin and values."""
+    reviewed = name in ADDONS_WITHOUT_IMAGE
+    return reviewed and not pin.get("images") and "image" not in base
 
 
 def _check_local_values(ck: Checker, name: str, pin: Mapping[Any, Any]) -> None:
@@ -2435,6 +2444,14 @@ def _tenancy_e2e(
     _phase(deps, "tenancy e2e", argv, cfg.timeout * 8)
 
 
+def _admission_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove the admission policies of the service namespaces (S6.5)."""
+    script = cfg.repo / "scripts" / "platform_admission.py"
+    argv = [sys.executable, str(script), "e2e", "--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--timeout", str(cfg.timeout)]
+    _phase(deps, "admission e2e", argv, cfg.timeout * 4)
+
+
 def _rollouts_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     """Prove the Roles of the argo-rollouts add-on on the same cluster (S4.3)."""
     script = cfg.repo / "scripts" / "platform_rollouts_smoke.py"
@@ -2490,6 +2507,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _print_evidence(apps, names, workloads)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
+    _admission_e2e(cfg, deps, state)
     _rollouts_smoke(cfg, deps, state)
     _chart_smoke(cfg, deps, state)
     _edge_e2e(cfg, deps, state)

@@ -1565,6 +1565,33 @@ def test_rollouts_smoke_runs_after_tenancy(k3d: Harness, capsys: Any) -> None:
     assert flags["--timeout"] == "10"
 
 
+def test_admission_e2e_runs_between_tenancy_and_rollouts(
+    k3d: Harness, capsys: Any
+) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    order = [
+        next(i for i, call in enumerate(joined) if f"{name}.py e2e" in call)
+        for name in (
+            "platform_tenancy",
+            "platform_admission",
+            "platform_rollouts_smoke",
+        )
+    ]
+    assert order == sorted(order)
+    argv = k3d.fake.calls[order[1]]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--kubectl"].endswith("/tools/bin/kubectl")
+    assert flags["--timeout"] == "10" and "--kubeconfig" in flags
+
+
+def test_admission_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_admission.py e2e"] = done("", 1, "policy boom")
+    assert k3d.run() == 1
+    assert "admission e2e exited 1: policy boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
 def test_rollouts_smoke_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
     k3d.fake.fail["platform_rollouts_smoke.py e2e"] = done("", 1, "rbac boom")
     assert k3d.run() == 1
