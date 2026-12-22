@@ -73,6 +73,7 @@ class Cluster:
         self.answer: str | None = None
         self.store: str | None = None
         self.alert = True
+        self.stale = False
         self.open: set[tuple[str, str]] = set()
         self.new_hash = False
         self.no_logs = False
@@ -248,6 +249,7 @@ class Cluster:
         if "/series?" in url:
             return json.dumps({"data": self.series})
         found = self.alert if "ALERTS" in url else self.measured
+        found = self.stale if "error_ratio" in url else found
         return json.dumps({"data": {"result": [{}] if found else []}})
 
     def run(self) -> int:
@@ -288,12 +290,13 @@ def test_every_case_passes_in_order(cluster: Cluster, capsys: Any) -> None:
         "a person promoted v6",
         "the changed route has the weights (100, 0) again",
         "v5-bad did not skip the analysis after v6 was promoted",
+        "the errors of v5-bad left the window",
         "canary: rollback with fastRollbackMinutes 0: ",
         "canary: passed",
     )
     places = [out.index(line) for line in lines]
     assert places == sorted(places)
-    order = "v1 v2 v3-bad v4-bad v3-bad v2 v5-bad v2 v6 v5-bad v2"
+    order = "v1 v2 v3-bad v4-bad v3-bad v2 v5-bad v2 v6 v5-bad v6 v2"
     assert cluster.history == order.split()
 
 
@@ -378,6 +381,7 @@ def test_the_stand_in_is_the_pinned_traefik_image() -> None:
 FOREIGN = [{**series()[0], "namespace": "website-test"}]
 CHANGES: list[tuple[dict[str, Any], str]] = [
     ({"alert": False}, "never reached: the alert for a waiting canary has started"),
+    ({"stale": True}, "never reached: the errors of v5-bad left the window"),
     ({"answer": ""}, "a visitor got ('', ''), expected ('200', 'v1')"),
     ({"answer": "HTTP/1.1 200 OK\r\n\r\n"}, "a visitor got ('200', '')"),
     ({"open": {(ce.WEB_POD, ce.PROBES[5][2])}}, "traefik-load.edge.svc.cluster.local"),
