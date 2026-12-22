@@ -1574,9 +1574,15 @@ def test_check_cli_exits_2_without_a_pinned_kube_version(
     assert code == 2 and "cannot load" in err
 
 
+# Options of the chart that a service behind the edge cannot use: its project refuses
+# these kinds on purpose. They are off by default.
+REFUSED_BEHIND_THE_EDGE = {"CronJob", "PrometheusRule", "ServiceMonitor"}
+
+
 def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
     templates = (ROOT / "charts/vilna-service/templates").glob("*.tpl")
     text = "\n".join(path.read_text(encoding="utf-8") for path in templates)
     rendered = set(re.findall(r"^kind: (\w+)$", text, re.MULTILINE))
     allowed = {item["kind"] for item in tpt.EDGE_WHITELIST}
-    assert rendered == allowed - {"AnalysisTemplate"}
+    assert rendered - allowed == REFUSED_BEHIND_THE_EDGE
+    assert allowed <= rendered
