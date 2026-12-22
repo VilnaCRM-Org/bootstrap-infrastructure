@@ -1,0 +1,548 @@
+"""Unit tests for the release pull request helper (S6.3, issue 438).
+
+GitHub and the registry are in-memory fakes behind the real clients' methods.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import sys
+from collections.abc import Sequence
+from dataclasses import asdict, replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import _release_http as web  # noqa: E402
+import _release_signatures as sig  # noqa: E402
+import release_pr as rp  # noqa: E402
+import release_record as rr  # noqa: E402
+
+BOT = "release-app[bot]"
+REPO = "VilnaCRM-Org/website"
+# Commits of the service main, oldest first: C1 is released, C4 is the head.
+C1, C2, C3, C4 = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
+ELSEWHERE = "9" * 40
+IMAGE = "sha256:" + "b" * 64
+CHART = "sha256:" + "c" * 64
+
+
+def record(sha: str = C1, **overrides: str) -> rr.ReleaseRecord:
+    values = {
+        "service": "website",
+        "source_sha": sha,
+        "image_digest": IMAGE,
+        "chart_version": "1.2.3",
+        "chart_digest": CHART,
+        **overrides,
+    }
+    return rr.ReleaseRecord(**values)
+
+
+class FakeGitHub:
+    """The parts of the GitHub API that the helper uses, for one repository."""
+
+    def __init__(self, release: str | None) -> None:
+        self.history = [C1, C2, C3, C4]
+        self.files: dict[str, dict[str, str]] = {"main": {}}
+        if release is not None:
+            self.files["main"][rr.RELEASE_PATH] = release
+        self.pulls: list[dict[str, Any]] = []
+        self.writes: list[str] = []
+        self.comments: list[tuple[int, str]] = []
+        self.extra_file: str | None = None
+        self.error: tuple[str, int] | None = None
+
+    def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
+        assert repo == REPO and path == rr.RELEASE_PATH
+        text = self.files.get(ref, {}).get(path)
+        return None if text is None else (text, f"blob-{ref}")
+
+    def add_pull(self, sha: str, **overrides: Any) -> int:
+        branch = overrides.pop("branch", f"release/{sha}")
+        number = len(self.pulls) + 1
+        pull = {
+            "number": number,
+            "state": "open",
+            "user": {"login": BOT},
+            "head": {"ref": branch, "repo": {"full_name": REPO}},
+            "commits": 1,
+            **overrides,
+        }
+        self.pulls.append(pull)
+        self.files[branch] = {rr.RELEASE_PATH: record(sha).render()}
+        return number
+
+    def call(self, method: str, path: str, payload: Any = None) -> Any:
+        if self.error and self.error[0] in f"{method} {path}":
+            raise web.HttpError(self.error[1], path)
+        if method != "GET":
+            self.writes.append(f"{method} {path}")
+        tail = path.removeprefix(f"repos/{REPO}/")
+        return getattr(self, f"_{method.lower()}")(tail, payload)
+
+    def _get(self, path: str, _payload: Any) -> Any:
+        if path.startswith("compare/"):
+            return self._compare(*path.removeprefix("compare/").split("..."))
+        if path.startswith("commits?"):
+            return [{"sha": item} for item in reversed(self.history)]
+        if path == "commits/main":
+            return {"sha": self.history[-1]}
+        if path == "git/ref/heads/main":
+            return {"object": {"sha": self.history[-1]}}
+        if path.startswith("pulls?"):
+            query = path.removeprefix("pulls?").split("&")
+            assert "base=main" in query and "per_page=100" in query
+            pulls = self.pulls
+            if "state=open" in query:
+                pulls = [item for item in pulls if item["state"] == "open"]
+            for part in query:
+                if part.startswith("head="):
+                    branch = part.removeprefix("head=VilnaCRM-Org:")
+                    pulls = [item for item in pulls if item["head"]["ref"] == branch]
+            return pulls
+        number = int(path.split("/")[1])
+        if path.endswith("/files"):
+            names = [rr.RELEASE_PATH, *([self.extra_file] if self.extra_file else [])]
+            return [{"filename": name} for name in names]
+        return self.pulls[number - 1]
+
+    def _compare(self, base: str, head: str) -> dict[str, str]:
+        if base not in self.history or head not in self.history:
+            raise web.HttpError(404, "compare")
+        order = self.history.index(head) - self.history.index(base)
+        names = {0: "identical", 1: "ahead", -1: "behind"}
+        return {"status": names[(order > 0) - (order < 0)]}
+
+    def _post(self, path: str, payload: Any) -> Any:
+        if path == "git/refs":
+            branch = payload["ref"].removeprefix("refs/heads/")
+            assert payload["sha"] == self.history[-1] and branch not in self.files
+            self.files[branch] = dict(self.files["main"])
+            return None
+        if path == "pulls":
+            assert payload["maintainer_can_modify"] is False
+            sha = payload["head"].removeprefix("release/")
+            text = self.files[payload["head"]]
+            number = self.add_pull(sha)
+            self.files[payload["head"]] = text
+            return {"number": number}
+        number = int(path.split("/")[1])
+        self.comments.append((number, payload["body"]))
+        return None
+
+    def _put(self, path: str, payload: Any) -> None:
+        assert path == f"contents/{rr.RELEASE_PATH}"
+        assert payload["sha"] == "blob-main"
+        text = base64.b64decode(payload["content"]).decode()
+        self.files[payload["branch"]][rr.RELEASE_PATH] = text
+
+    def _patch(self, path: str, payload: Any) -> None:
+        self.pulls[int(path.split("/")[1]) - 1].update(payload)
+
+    def _delete(self, path: str, _payload: Any) -> None:
+        branch = path.removeprefix("git/refs/heads/")
+        if branch not in self.files:
+            raise web.HttpError(422, path)
+        del self.files[branch]
+
+
+class FakeRegistry:
+    """Tags of the image and the chart package."""
+
+    def __init__(self, *published: str) -> None:
+        self.image = {f"source-{sha}" for sha in published}
+        self.chart = set(self.image)
+        self.notes: dict[str, str] | None = {
+            rp.TITLE_ANNOTATION: "website",
+            rp.VERSION_ANNOTATION: "1.2.3",
+        }
+        self.private: set[str] = set()
+
+    def token(self, repository: str) -> str | None:
+        return None if repository in self.private else f"token:{repository}"
+
+    def manifest(self, repository: str, tag: str, token: str) -> web.Manifest | None:
+        assert token == f"token:{repository}"
+        if repository == "vilnacrm-org/website":
+            return web.Manifest(IMAGE, {}) if tag in self.image else None
+        assert repository == "vilnacrm-org/charts/website"
+        document = {} if self.notes is None else {"annotations": self.notes}
+        return web.Manifest(CHART, document) if tag in self.chart else None
+
+
+class FakeVerifier:
+    """Records what was verified; refuses when told to."""
+
+    def __init__(self, error: str = "") -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self.error = error
+
+    def verify(self, *args: str) -> None:
+        self.calls.append(args)
+        if self.error:
+            raise sig.SignatureError(self.error)
+
+
+def planner(
+    github: FakeGitHub, registry: FakeRegistry, verifier: FakeVerifier | None = None
+) -> rp.Planner:
+    return rp.Planner(github, registry, verifier or FakeVerifier())  # type: ignore[arg-type]
+
+
+def released(sha: str = C1) -> FakeGitHub:
+    return FakeGitHub(record(sha).render())
+
+
+# Plan
+
+
+def test_the_newest_finished_publish_is_verified_and_planned() -> None:
+    registry = FakeRegistry(C2, C3, C4)
+    registry.chart.discard(f"source-{C4}")  # still publishing
+    verifier = FakeVerifier()
+    plan = planner(released(), registry, verifier).plan("website")
+    assert plan == rp.Plan("website", "open", "verified", C1, asdict(record(C3)))
+    assert verifier.calls == [
+        (
+            "website",
+            C3,
+            "ghcr.io/vilnacrm-org/website",
+            IMAGE,
+            f"ghcr.io/vilnacrm-org/charts/website@{CHART}",
+        )
+    ]
+
+
+def test_the_first_release_replaces_the_placeholder() -> None:
+    github = FakeGitHub(rr.placeholder("website"))
+    plan = planner(github, FakeRegistry(C1)).plan("website")
+    assert plan.action == "open" and plan.current is None
+    assert plan.record is not None and plan.record["source_sha"] == C1
+
+
+@pytest.mark.parametrize(
+    ("github", "registry", "reason"),
+    [
+        (FakeGitHub(None), FakeRegistry(C4), "does not exist"),
+        (released(), FakeRegistry(), "no newer published commit"),
+        (released(C4), FakeRegistry(C1, C2, C3, C4), "no newer published commit"),
+        (released(C3), FakeRegistry(C1, C2, C3), "no newer published commit"),
+    ],
+)
+def test_nothing_is_planned_without_a_newer_publish(
+    github: FakeGitHub, registry: FakeRegistry, reason: str
+) -> None:
+    verifier = FakeVerifier()
+    plan = planner(github, registry, verifier).plan("website")
+    assert plan.action == "none" and reason in plan.reason
+    assert verifier.calls == []
+
+
+@pytest.mark.parametrize("name", ["website", "charts/website"])
+def test_an_unreadable_package_is_named_and_not_released(name: str) -> None:
+    registry = FakeRegistry(C4)
+    registry.private = {f"vilnacrm-org/{name}"}
+    plan = planner(released(), registry).plan("website")
+    assert plan.action == "none" and "not public" in plan.reason
+
+
+def test_an_artifact_that_is_not_proven_is_refused() -> None:
+    # Cross-service, wrong signer, missing attestation: all of them end here.
+    with pytest.raises(sig.SignatureError, match="not proven"):
+        verifier = FakeVerifier("not proven")
+        planner(released(), FakeRegistry(C4), verifier).plan("website")
+
+
+def test_a_release_that_does_not_descend_from_the_current_one_is_refused() -> None:
+    for github in (released(C4), released(ELSEWHERE)):
+        verifier = FakeVerifier()
+        with pytest.raises(rp.RefusedError, match="does not descend"):
+            planner(github, FakeRegistry(C2), verifier).plan("website", C2)
+        assert verifier.calls == []
+
+
+def test_a_rewritten_main_is_refused() -> None:
+    # The released commit is no longer in the history of main.
+    with pytest.raises(rp.RefusedError, match="does not descend"):
+        planner(released(ELSEWHERE), FakeRegistry(C4)).plan("website")
+
+
+def test_other_compare_errors_are_not_taken_for_an_answer() -> None:
+    github = released()
+    github.error = ("GET repos/VilnaCRM-Org/website/compare", 502)
+    with pytest.raises(web.HttpError):
+        planner(github, FakeRegistry(C4)).plan("website")
+
+
+def test_a_maintainer_may_name_an_older_commit_of_main() -> None:
+    plan = planner(released(), FakeRegistry(C2, C4)).plan("website", C2)
+    assert plan.forced and plan.record is not None
+    assert plan.record["source_sha"] == C2
+    head = planner(released(), FakeRegistry(C4)).plan("website", C4)
+    assert head.record is not None and head.record["source_sha"] == C4
+
+
+@pytest.mark.parametrize(
+    ("sha", "reason"),
+    [
+        (ELSEWHERE, "is not a commit of main"),
+        ("main", "must be a full lowercase SHA"),
+        (C2[:12], "must be a full lowercase SHA"),
+        (C2 + "?x", "must be a full lowercase SHA"),
+    ],
+)
+def test_a_named_commit_must_be_on_main(sha: str, reason: str) -> None:
+    with pytest.raises(rp.RefusedError, match=reason):
+        planner(released(), FakeRegistry(sha)).plan("website", sha)
+
+
+@pytest.mark.parametrize(
+    ("notes", "reason"),
+    [
+        (None, "not named like the service"),
+        (
+            {rp.TITLE_ANNOTATION: "crm", rp.VERSION_ANNOTATION: "1.2.3"},
+            "not named like the service",
+        ),
+        ({rp.TITLE_ANNOTATION: "website"}, "invalid chart version"),
+        (
+            {rp.TITLE_ANNOTATION: "website", rp.VERSION_ANNOTATION: "latest"},
+            "invalid chart version",
+        ),
+    ],
+)
+def test_the_chart_must_name_the_service_and_a_version(
+    notes: dict[str, str] | None, reason: str
+) -> None:
+    registry = FakeRegistry(C4)
+    registry.notes = notes
+    with pytest.raises((rp.RefusedError, rr.RecordError), match=reason):
+        planner(released(), registry).plan("website")
+
+
+def test_an_edited_release_file_stops_the_service() -> None:
+    github = FakeGitHub(record().render() + "extra: 1\n")
+    with pytest.raises(rr.RecordError, match="not in a canonical form"):
+        planner(github, FakeRegistry(C4)).plan("website")
+
+
+# Open
+
+
+def open_plan(sha: str = C3, **overrides: Any) -> rp.Plan:
+    plan = rp.Plan("website", "open", "verified", C1, asdict(record(sha)))
+    return replace(plan, **overrides)
+
+
+def publish(github: FakeGitHub, plan: rp.Plan) -> str:
+    return rp.Publisher(github, BOT).open(plan)  # type: ignore[arg-type]
+
+
+def test_the_pull_request_changes_only_the_release_file() -> None:
+    github = released()
+    assert publish(github, open_plan()) == "release pull request #1 is open"
+    pull = github.pulls[0]
+    assert pull["state"] == "open" and pull["head"]["ref"] == f"release/{C3}"
+    assert github.files[f"release/{C3}"] == {rr.RELEASE_PATH: record(C3).render()}
+    assert github.writes == [
+        f"DELETE repos/{REPO}/git/refs/heads/release/{C3}",
+        f"POST repos/{REPO}/git/refs",
+        f"PUT repos/{REPO}/contents/{rr.RELEASE_PATH}",
+        f"POST repos/{REPO}/pulls",
+    ]
+
+
+def test_a_second_run_changes_nothing() -> None:
+    github = released()
+    publish(github, open_plan())
+    github.writes.clear()
+    assert "is open" in publish(github, open_plan())
+    assert github.writes == []
+
+
+def test_older_release_pull_requests_are_superseded_and_others_are_left() -> None:
+    github = released()
+    old = github.add_pull(C2)
+    newer = github.add_pull(C4)
+    human = github.add_pull(C2, user={"login": "someone"})
+    fork = github.add_pull(C2, head={"ref": f"release/{C2}", "repo": None})
+    other = github.add_pull(C2, branch="feature")
+    publish(github, open_plan(C3))
+    states = {item["number"]: item["state"] for item in github.pulls}
+    assert states.pop(old) == "closed"
+    assert states.pop(6) == "open"
+    assert states == {number: "open" for number in (newer, human, fork, other)}
+    assert github.comments == [(old, "Superseded by #6.")]
+    assert f"release/{C2}" not in github.files
+
+
+def test_a_closed_release_is_reopened_only_for_a_maintainer() -> None:
+    github = released()
+    github.add_pull(C3, state="closed")
+    assert "nothing to do" in publish(github, open_plan())
+    assert github.writes == [] and len(github.pulls) == 1
+    assert "#2 is open" in publish(github, open_plan(forced=True))
+
+
+def test_a_pull_request_with_anything_else_is_closed() -> None:
+    def more_files(github: FakeGitHub) -> None:
+        github.extra_file = "src/index.ts"
+
+    def more_commits(github: FakeGitHub) -> None:
+        github.pulls[0]["commits"] = 2
+
+    def other_content(github: FakeGitHub) -> None:
+        github.files[f"release/{C3}"] = {rr.RELEASE_PATH: record(C4).render()}
+
+    def no_file(github: FakeGitHub) -> None:
+        github.files[f"release/{C3}"] = {}
+
+    for change in (more_files, more_commits, other_content, no_file):
+        github = released()
+        github.add_pull(C3)
+        change(github)
+        with pytest.raises(rp.RefusedError, match="not exactly the release"):
+            publish(github, open_plan())
+        assert github.pulls[0]["state"] == "closed"
+        assert f"release/{C3}" not in github.files
+
+
+@pytest.mark.parametrize("current", [None, rr.placeholder("website"), "C2"])
+def test_a_release_that_happened_meanwhile_stops_the_run(current: str | None) -> None:
+    github = FakeGitHub(record(C2).render() if current == "C2" else current)
+    with pytest.raises(rp.RefusedError, match="changed after the plan"):
+        publish(github, open_plan())
+    assert github.writes == []
+
+
+def test_a_plan_without_a_release_opens_nothing() -> None:
+    for plan in (open_plan(action="none"), open_plan(record=None)):
+        with pytest.raises(rp.RefusedError, match="no release"):
+            publish(released(), plan)
+
+
+def test_a_failed_branch_deletion_stops_the_run() -> None:
+    github = released()
+    github.error = ("DELETE", 403)
+    with pytest.raises(web.HttpError):
+        publish(github, open_plan())
+
+
+# Command line
+
+
+def catalog(root: Path, *names: str) -> Path:
+    directory = root / rp.TENANTS_DIR
+    directory.mkdir(parents=True)
+    for name in names:
+        (directory / f"{name}.yaml").write_text("tenant: {}\n", encoding="utf-8")
+    return root
+
+
+def test_the_catalog_of_this_repository_is_the_allow_list(tmp_path: Path) -> None:
+    assert rp.catalog_services(ROOT) == ["website"]
+    with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
+        rp.catalog_services(tmp_path)
+    with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
+        rp.catalog_services(catalog(tmp_path, "Bad_Name"))
+
+
+def run_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *argv: str
+) -> tuple[int, dict[str, Any]]:
+    outcomes: dict[str, Any] = {
+        "crm": rp.RefusedError("no"),
+        "website": rp.Plan("website", "open", "verified", C1, asdict(record(C3))),
+        "zeta": rp.Plan("zeta", "none", "no newer published commit"),
+    }
+
+    def plan(self: rp.Planner, service: str, source_sha: str | None = None) -> rp.Plan:
+        assert self.github.token == "read-token"
+        assert source_sha == (C3 if "--source-sha" in argv else None)
+        outcome = outcomes[service]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(rp.Planner, "plan", plan)
+    output = tmp_path / "github-output"
+    code = rp.main(
+        [
+            "--root",
+            str(catalog(tmp_path / "root", *outcomes)),
+            "plan",
+            "--output-dir",
+            str(tmp_path / "plans"),
+            "--github-output",
+            str(output),
+            *argv,
+        ],
+        env={"GH_TOKEN": "read-token"},
+    )
+    lines = output.read_text().splitlines() if output.exists() else []
+    return code, {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
+
+
+def test_plan_reports_open_and_refused_services(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, outputs = run_plan(tmp_path, monkeypatch)
+    assert code == 0 and outputs == {"open": ["website"], "refused": ["crm"]}
+    assert "::error::crm: no" in capsys.readouterr().out
+    assert [item.name for item in (tmp_path / "plans").iterdir()] == ["website.json"]
+    plan = rp.load_plan(tmp_path / "plans/website.json")
+    assert plan == open_plan()
+
+
+def test_plan_can_be_limited_to_one_service_and_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, outputs = run_plan(
+        tmp_path, monkeypatch, "--service", "website", "--source-sha", C3
+    )
+    assert code == 0 and outputs == {"open": ["website"], "refused": []}
+
+
+@pytest.mark.parametrize(
+    ("argv", "reason"),
+    [
+        (("--service", "unknown"), "not in the tenant catalog"),
+        (("--service", "../x"), "not in the tenant catalog"),
+        (("--source-sha", C3), "a source commit needs a service"),
+    ],
+)
+def test_plan_refuses_a_selection_outside_the_catalog(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    argv: tuple[str, ...],
+    reason: str,
+) -> None:
+    assert run_plan(tmp_path, monkeypatch, *argv) == (1, {})
+    assert reason in capsys.readouterr().err
+
+
+def test_open_reads_the_plan_and_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps(asdict(open_plan())), encoding="utf-8")
+    seen: list[Any] = []
+
+    def fake_open(self: rp.Publisher, plan: rp.Plan) -> str:
+        seen.append((self.bot, self.github.token, plan))
+        return "done"
+
+    monkeypatch.setattr(rp.Publisher, "open", fake_open)
+    argv: Sequence[str] = ["open", "--plan", str(path), "--bot", BOT]
+    assert rp.main(argv, env={"GH_TOKEN": "app-token"}) == 0
+    assert capsys.readouterr().out == "done\n"
+    assert seen == [(BOT, "app-token", open_plan())]
+    assert rp.main(argv, env={}) == 1
+    assert "GH_TOKEN is not set" in capsys.readouterr().err

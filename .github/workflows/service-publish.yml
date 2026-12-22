@@ -111,6 +111,9 @@ jobs:
     name: Build, attest and push
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Only a real publish enters the caller's environment `publish`, which holds the signing
+    # secrets and admits only main. Every other run gets no environment and no secret of it.
+    environment: ${{ inputs.target == 'ghcr' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'VilnaCRM-Org' && github.event.repository.fork == false && 'publish' || '' }}
     permissions:
       contents: read
       packages: write
@@ -1089,6 +1092,96 @@ jobs:
             fail "the decoy verification failed with an unexpected error"
           fi
           echo "Signed and verified $reference."
+
+      # The last step of a publish. release-pr.yml of bootstrap-infrastructure looks for these
+      # tags, so they exist only after everything was signed and verified. They are hints:
+      # that workflow verifies the digests behind them and trusts no tag.
+      - name: Tag the image and the chart with the source commit
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          CHART: ${{ steps.push.outputs.chart }}
+          CHART_DIGEST: ${{ steps.push.outputs.chart_digest }}
+          TARGET: ${{ steps.resolve.outputs.target }}
+          REGISTRY_TOKEN: ${{ steps.resolve.outputs.target == 'ghcr' && github.token || '' }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          INDEX = "application/vnd.oci.image.index.v1+json"
+          MANIFEST = "application/vnd.oci.image.manifest.v1+json"
+          env = os.environ
+
+
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              """The token must never follow a redirect to another host."""
+
+              def redirect_request(self, *_args, **_kwargs):
+                  return None
+
+
+          opener = urllib.request.build_opener(NoRedirect)
+
+
+          def call(url, headers, method="GET", data=None):
+              request = urllib.request.Request(url, data=data, method=method, headers=headers)
+              try:
+                  with opener.open(request, timeout=60) as response:
+                      return response.read()
+              except urllib.error.HTTPError as error:
+                  fail(f"{method} {url} answered HTTP {error.code}")
+              except OSError as error:
+                  fail(f"{method} {url} failed: {type(error).__name__}")
+
+
+          def authorization(host, name):
+              if env["TARGET"] == "local":
+                  return {}
+              login = f"{env['GITHUB_ACTOR']}:{env['REGISTRY_TOKEN']}".encode()
+              basic = {"Authorization": f"Basic {base64.b64encode(login).decode()}"}
+              scope = f"repository:{name}:pull,push"
+              answer = call(f"https://{host}/token?service={host}&scope={scope}", basic)
+              return {"Authorization": f"Bearer {json.loads(answer)['token']}"}
+
+
+          def tag(image, digest):
+              host, name = image.split("/", 1)
+              scheme = "http" if env["TARGET"] == "local" else "https"
+              base = f"{scheme}://{host}/v2/{name}/manifests"
+              headers = {"Accept": f"{INDEX}, {MANIFEST}", **authorization(host, name)}
+
+              def read(reference):
+                  body = call(f"{base}/{reference}", headers)
+                  if f"sha256:{hashlib.sha256(body).hexdigest()}" != digest:
+                      fail(f"{name}:{reference} does not have the digest {digest}")
+                  return body
+
+              body = read(digest)
+              # An index lists manifests; helm pushes a manifest with a config.
+              kind = INDEX if "manifests" in json.loads(body) else MANIFEST
+              source = f"source-{env['GITHUB_SHA']}"
+              # The same bytes under a tag keep their digest.
+              call(f"{base}/{source}", {**headers, "Content-Type": kind}, "PUT", body)
+              read(source)
+              print(f"Tagged {image} with {source}.")
+
+
+          tag(env["IMAGE"], env["DIGEST"])
+          tag(env["CHART"], env["CHART_DIGEST"])
+          PY
 
       - name: Write the job summary
         env:
