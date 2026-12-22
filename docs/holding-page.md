@@ -147,10 +147,9 @@ live unless the steps below are followed, in order, per environment:
      -p '{"operation":{"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
    ```
 
-   The "Withdraw" section of `docs/cloudflare-access.md` (PR 836, branch
-   `feat/751-ingress-connector-prod`) describes the same manual sync with prune
-   for `cloudflared`, but at the time of writing it names `argocd app sync
-   <app> --prune` and the UI, not this patch; link to it once it is on `main`.
+   The "Withdraw" section of [cloudflare-access.md](cloudflare-access.md) uses
+   the same manual sync with prune for `cloudflared`, and shows how to read the
+   result of the sync.
 3. Verify: `kubectl --context <cluster-context> -n holding-page get all,httproute,networkpolicy`
    shows no object of the add-on, and the hosts no longer answer with the
    holding page.
