@@ -13,6 +13,17 @@ kind: ServiceAccount
 metadata:
   name: vmagent
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vmalert
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vmalertmanager
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -36,7 +47,19 @@ rules:
     resources: [deployments, statefulsets]
     verbs: [create, delete, patch, update]
   - apiGroups: [operator.victoriametrics.com]
-    resources: [vmagents, vmagents/finalizers, vmagents/status, vmsingles, vmsingles/finalizers, vmsingles/status]
+    resources:
+      - vmagents
+      - vmagents/finalizers
+      - vmagents/status
+      - vmalertmanagers
+      - vmalertmanagers/finalizers
+      - vmalertmanagers/status
+      - vmalerts
+      - vmalerts/finalizers
+      - vmalerts/status
+      - vmsingles
+      - vmsingles/finalizers
+      - vmsingles/status
     verbs: [get, patch, update]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -52,7 +75,7 @@ subjects:
     name: victoria-metrics-operator
     namespace: {{ $ns }}
 ---
-# The sidecar of vmagent reads the generated configuration.
+# The sidecars of vmagent and Alertmanager read the generated configuration.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -74,6 +97,29 @@ roleRef:
 subjects:
   - kind: ServiceAccount
     name: vmagent
+    namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: vmalertmanager-config
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [vmalertmanager-metrics-config]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: vmalertmanager-config
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: vmalertmanager-config
+subjects:
+  - kind: ServiceAccount
+    name: vmalertmanager
     namespace: {{ $ns }}
 {{- range $name := fromJsonArray (include "observability.namespaces" .) }}
 ---
@@ -104,17 +150,35 @@ rules:
     resources: [rolebindings, roles]
     verbs: [get, list, watch]
   - apiGroups: [monitoring.coreos.com]
-    resources: [servicemonitors]
+    resources: [prometheusrules, servicemonitors]
     verbs: [get, list, watch]
   - apiGroups: [monitoring.coreos.com]
-    resources: [servicemonitors/finalizers]
+    resources: [prometheusrules/finalizers, servicemonitors/finalizers]
     verbs: [update]
   - apiGroups: [operator.victoriametrics.com]
-    resources: [vmagents, vmnodescrapes, vmpodscrapes, vmprobes, vmscrapeconfigs, vmservicescrapes, vmsingles, vmstaticscrapes]
+    resources:
+      - vmagents
+      - vmalertmanagerconfigs
+      - vmalertmanagers
+      - vmalerts
+      - vmnodescrapes
+      - vmpodscrapes
+      - vmprobes
+      - vmrules
+      - vmscrapeconfigs
+      - vmservicescrapes
+      - vmsingles
+      - vmstaticscrapes
     verbs: [get, list, watch]
-  # The converted ServiceMonitors.
+  # The converted PrometheusRules and ServiceMonitors.
   - apiGroups: [operator.victoriametrics.com]
-    resources: [vmservicescrapes, vmservicescrapes/finalizers, vmservicescrapes/status]
+    resources:
+      - vmrules
+      - vmrules/finalizers
+      - vmrules/status
+      - vmservicescrapes
+      - vmservicescrapes/finalizers
+      - vmservicescrapes/status
     verbs: [create, delete, patch, update]
   - apiGroups: [""]
     resources: [events]

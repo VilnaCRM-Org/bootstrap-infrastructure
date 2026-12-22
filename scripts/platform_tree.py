@@ -112,13 +112,18 @@ MONITORING_CRDS_ADDON = "monitoring-crds"
 MONITORING_GROUP = "monitoring.coreos.com"
 MONITORING_PLURALS = ("prometheusrules", "servicemonitors")
 OBSERVABILITY_ADDON = "observability"
-# Asks the store from inside its own pod, because its NetworkPolicy admits only
-# vmagent and the analysis of Argo Rollouts.
+# Is 1 when a target of a ServiceMonitor is up and vmalert has written an alert. It is
+# asked from inside the pod of the store, because the NetworkPolicy admits only
+# vmagent, vmalert and the analysis of Argo Rollouts.
+SCRAPE_EXPRESSION = (
+    'count(up{job="victoria-metrics-operator"} == 1)'
+    ' and count(up{job="kube-state-metrics"} == 1)'
+    ' and count(ALERTS{alertname="AlertsReachNobody"} == 1)'
+)
 SCRAPE_QUERY = (
     *("--namespace", OBSERVABILITY_ADDON, "exec", "deploy/vmsingle-metrics", "--"),
     *("wget", "-qO-"),
-    "http://127.0.0.1:8428/api/v1/query"
-    "?query=up%7Bjob%3D%22victoria-metrics-operator%22%7D",
+    f"http://127.0.0.1:8428/api/v1/query?query={urllib.parse.quote(SCRAPE_EXPRESSION)}",
 )
 # The add-on that creates the namespaces of other add-ons. Its project may hold
 # the kind Namespace only with exact names (PT014). Argo CD 3.6 checks the name,
@@ -2397,7 +2402,7 @@ def _scrape_ok(text: str) -> bool:
 
 
 def _wait_scrape(kube: Kube, deps: Deps, addons: Sequence[str], timeout: float) -> None:
-    """Require that a ServiceMonitor was converted, scraped and stored (S9.1).
+    """Require that metrics are scraped and rules evaluated (S9.1, S9.2).
 
     Only for a tree that has the add-on ``observability``.
     """
@@ -2411,10 +2416,12 @@ def _wait_scrape(kube: Kube, deps: Deps, addons: Sequence[str], timeout: float) 
         except ToolError as exc:
             text = str(exc)
         if _scrape_ok(text):
-            print("e2e: a ServiceMonitor target is up in VictoriaMetrics", flush=True)
+            print(
+                "e2e: ServiceMonitor targets are up and vmalert evaluates", flush=True
+            )
             return
         if deps.monotonic() >= deadline:
-            raise E2EError(f"no scraped ServiceMonitor target: {text[-300:]}")
+            raise E2EError(f"no scraped target or no evaluated rule: {text[-300:]}")
         deps.sleep(POLL_SECONDS)
 
 

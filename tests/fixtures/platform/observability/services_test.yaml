@@ -1,0 +1,195 @@
+# vmalert-tool tests of the rules in platform/addons/observability/templates/rules.yaml,
+# rendered for the environment test. The label values have the form that Traefik v3.8.3
+# builds (docs/observability.md).
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: stable and canary are measured apart
+    interval: 1m
+    input_series:
+      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+590x30
+      - series: traefik_router_requests_total{namespace="edge",code="502",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+10x30
+      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+        values: 0+480x30
+      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+110x30
+      - series: traefik_service_requests_total{namespace="edge",code="502",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+10x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="0.01",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+        values: 0+480x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+        values: 0+480x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="0.01",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+0x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="0.1",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+120x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+120x30
+      - series: kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="website-test",exported_pod="website-aaaa-x1y2z",exported_container="website"}
+        values: 0x30
+      - series: kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="website-test",exported_pod="website-bbbb-q1w2e",exported_container="website"}
+        values: 0x19 1x5 2x5
+    metricsql_expr_test:
+      - expr: round(service:http_requests:rate5m, 0.01)
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_requests:rate5m{service="website",revision="all"}'
+            value: 10
+          - labels: 'service:http_requests:rate5m{service="website",revision="canary"}'
+            value: 2
+          - labels: 'service:http_requests:rate5m{service="website",revision="stable"}'
+            value: 8
+      - expr: round(service:http_error_ratio:rate5m, 0.0001)
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="all"}'
+            value: 0.0167
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="canary"}'
+            value: 0.0833
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable"}'
+            value: 0
+      - expr: round(service:http_server_request_duration_seconds:p95_5m, 0.0001)
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_server_request_duration_seconds:p95_5m{service="website",revision="canary"}'
+            value: 0.0955
+          - labels: 'service:http_server_request_duration_seconds:p95_5m{service="website",revision="stable"}'
+            value: 0.0095
+      - expr: service:container_restarts:increase15m
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:container_restarts:increase15m{service="website",pod_template_hash="aaaa"}'
+            value: 0
+          - labels: 'service:container_restarts:increase15m{service="website",pod_template_hash="bbbb"}'
+            value: 2
+
+  - name: counters that do not move are no data
+    interval: 1m
+    input_series:
+      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 500x30
+      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 500x30
+      - series: traefik_service_requests_total{namespace="edge",code="502",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 5x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="edge",le="+Inf",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 505x30
+    metricsql_expr_test:
+      - expr: '{__name__=~"service:.+"}'
+        eval_time: 28m
+        exp_samples: []
+
+  - name: no series at all is no data, and each missing source is reported
+    interval: 1m
+    input_series:
+      - series: up{job="kube-state-metrics"}
+        values: 0x30
+    metricsql_expr_test:
+      - expr: '{__name__=~"service:.+"}'
+        eval_time: 28m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 28m
+        groupname: monitoring
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: traefik-metrics
+            exp_annotations:
+              summary: No metrics from traefik-metrics; canaries of all services are inconclusive.
+          - exp_labels:
+              severity: warning
+              job: kube-state-metrics
+            exp_annotations:
+              summary: No metrics from kube-state-metrics; canaries of all services are inconclusive.
+
+  - name: a canary without a ready pod has no data, and the site shows the errors
+    interval: 1m
+    input_series:
+      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+80x30
+      - series: traefik_router_requests_total{namespace="edge",code="503",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+20x30
+      - series: traefik_service_requests_total{namespace="edge",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+        values: 0+80x30
+    metricsql_expr_test:
+      - expr: round(service:http_error_ratio:rate5m, 0.01)
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="all"}'
+            value: 0.2
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable"}'
+            value: 0
+
+  - name: a service cannot forge the request metrics of another one
+    interval: 1m
+    input_series:
+      - series: traefik_service_requests_total{namespace="other",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-1@kubernetesgateway"}
+        values: 0+100x30
+      - series: kube_pod_container_status_restarts_total{namespace="other",exported_namespace="website-test",exported_pod="website-aaaa-x1y2z"}
+        values: 0x30
+    metricsql_expr_test:
+      - expr: '{__name__=~"service:.+"}'
+        eval_time: 28m
+        exp_samples: []
+
+  - name: a missing receiver is itself an alert
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        groupname: monitoring
+        alertname: AlertsReachNobody
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Alertmanager has no receiver, so nobody is notified of any alert.
+
+  - name: both burn-rate alerts fire on lasting errors
+    interval: 1m
+    input_series:
+      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+90x400
+      - series: traefik_router_requests_total{namespace="edge",code="500",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+10x400
+    alert_rule_test:
+      - eval_time: 390m
+        groupname: website
+        alertname: ErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels:
+              service: website
+              severity: critical
+            exp_annotations:
+              summary: website answers too many requests with 5xx; at this rate the monthly error budget lasts 2 days.
+      - eval_time: 390m
+        groupname: website
+        alertname: ErrorBudgetBurnSlow
+        exp_alerts:
+          - exp_labels:
+              service: website
+              severity: warning
+            exp_annotations:
+              summary: website answers too many requests with 5xx; at this rate the monthly error budget lasts 5 days.
+
+  - name: a few failed requests of a quiet site fire nothing
+    interval: 1m
+    input_series:
+      - series: traefik_router_requests_total{namespace="edge",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+0x380 1x20
+      - series: traefik_router_requests_total{namespace="edge",code="500",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+0x385 1 2 3x15
+    alert_rule_test:
+      - eval_time: 390m
+        groupname: website
+        alertname: ErrorBudgetBurnFast
+        exp_alerts: []
+      - eval_time: 390m
+        groupname: website
+        alertname: ErrorBudgetBurnSlow
+        exp_alerts: []

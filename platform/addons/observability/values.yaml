@@ -45,6 +45,57 @@ agent:
     limits:
       memory: 192Mi
 
+# Services with recording rules and alerts. `name` is the name of the Rollout, of
+# the HTTPRoute and of the stable Service, `<name>-canary` that of the canary
+# Service, as the chart vilna-service renders them. kube-state-metrics reads the
+# pods of these namespaces. Without a namespace in `watch` for the edge there are no
+# request metrics, and every request rule stays without data.
+services: []
+
+rules:
+  # NFR-1: 99.5 percent availability, so 0.5 percent of the requests may fail.
+  errorBudget: 0.005
+  # Fewer requests than this in the long window of a burn-rate alert prove nothing.
+  minRequests: 50
+
+alertmanager:
+  # Who is notified. Empty is refused when the add-on is on. The only value today is
+  # `none`: nobody is told, and the alert AlertsReachNobody fires all the time as a
+  # reminder. See docs/observability.md, "Alerts reach nobody yet".
+  receiver: ""
+  image:
+    repository: docker.io/prom/alertmanager
+    tag: v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b
+  resources:
+    requests:
+      cpu: 5m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+
+alert:
+  evaluationInterval: 30s
+  image:
+    repository: docker.io/victoriametrics/vmalert
+    tag: v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 128Mi
+
+kubeStateMetrics:
+  image:
+    repository: registry.k8s.io/kube-state-metrics/kube-state-metrics
+    tag: v2.20.0@sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+  resources:
+    requests:
+      cpu: 5m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+
 # Sidecar that reloads a changed configuration (its image is set on the operator).
 reloader:
   resources:
@@ -100,15 +151,12 @@ victoria-metrics-operator:
       - AlertmanagerConfig
       - PodMonitor
       - Probe
-      - PrometheusRule
       - ScrapeConfig
       - VLAgent
       - VLCluster
       - VLDistributed
       - VLSingle
       - VLogs
-      - VMAlert
-      - VMAlertmanager
       - VMAlertmanagerConfig
       - VMAnomaly
       - VMAnomalyConfig
@@ -119,7 +167,6 @@ victoria-metrics-operator:
       - VMNodeScrape
       - VMPodScrape
       - VMProbe
-      - VMRule
       - VMScrapeConfig
       - VMStaticScrape
       - VMUser

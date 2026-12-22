@@ -5,3 +5,8 @@ apiServer:
   cidrs: [10.89.1.1/32]
 metrics:
   retention: 3d
+services:
+  - name: website
+    namespace: website-test
+alertmanager:
+  receiver: none

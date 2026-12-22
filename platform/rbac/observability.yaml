@@ -1,8 +1,10 @@
 # The exact RBAC that the add-on observability may render, per environment (PT015).
 # Labels and annotations are not compared. A namespace in `watch` adds the Roles
-# observability-operator and observability-scrape there, with the same rules as below.
-test: &all
-  - apiVersion: rbac.authorization.k8s.io/v1
+# observability-operator and observability-scrape there, with the same rules as below;
+# a service in `services` adds the Role kube-state-metrics in its namespace.
+test: &test
+  - &victoria-metrics-operator-role
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: victoria-metrics-operator, namespace: observability}
     rules:
@@ -22,9 +24,22 @@ test: &all
         resources: [deployments, statefulsets]
         verbs: [create, delete, patch, update]
       - apiGroups: [operator.victoriametrics.com]
-        resources: [vmagents, vmagents/finalizers, vmagents/status, vmsingles, vmsingles/finalizers, vmsingles/status]
+        resources:
+          - vmagents
+          - vmagents/finalizers
+          - vmagents/status
+          - vmalertmanagers
+          - vmalertmanagers/finalizers
+          - vmalertmanagers/status
+          - vmalerts
+          - vmalerts/finalizers
+          - vmalerts/status
+          - vmsingles
+          - vmsingles/finalizers
+          - vmsingles/status
         verbs: [get, patch, update]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &victoria-metrics-operator-binding
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: victoria-metrics-operator, namespace: observability}
     roleRef:
@@ -35,7 +50,8 @@ test: &all
       - kind: ServiceAccount
         name: victoria-metrics-operator
         namespace: observability
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &vmagent-config-role
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: vmagent-config, namespace: observability}
     rules:
@@ -43,7 +59,8 @@ test: &all
         resources: [secrets]
         resourceNames: [vmagent-metrics]
         verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &vmagent-config-binding
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: vmagent-config, namespace: observability}
     roleRef:
@@ -54,7 +71,29 @@ test: &all
       - kind: ServiceAccount
         name: vmagent
         namespace: observability
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &vmalertmanager-config-role
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: vmalertmanager-config, namespace: observability}
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [vmalertmanager-metrics-config]
+        verbs: [get, list, watch]
+  - &vmalertmanager-config-binding
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: vmalertmanager-config, namespace: observability}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: vmalertmanager-config
+    subjects:
+      - kind: ServiceAccount
+        name: vmalertmanager
+        namespace: observability
+  - &observability-operator-role
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: observability-operator, namespace: observability}
     rules:
@@ -77,21 +116,40 @@ test: &all
         resources: [rolebindings, roles]
         verbs: [get, list, watch]
       - apiGroups: [monitoring.coreos.com]
-        resources: [servicemonitors]
+        resources: [prometheusrules, servicemonitors]
         verbs: [get, list, watch]
       - apiGroups: [monitoring.coreos.com]
-        resources: [servicemonitors/finalizers]
+        resources: [prometheusrules/finalizers, servicemonitors/finalizers]
         verbs: [update]
       - apiGroups: [operator.victoriametrics.com]
-        resources: [vmagents, vmnodescrapes, vmpodscrapes, vmprobes, vmscrapeconfigs, vmservicescrapes, vmsingles, vmstaticscrapes]
+        resources:
+          - vmagents
+          - vmalertmanagerconfigs
+          - vmalertmanagers
+          - vmalerts
+          - vmnodescrapes
+          - vmpodscrapes
+          - vmprobes
+          - vmrules
+          - vmscrapeconfigs
+          - vmservicescrapes
+          - vmsingles
+          - vmstaticscrapes
         verbs: [get, list, watch]
       - apiGroups: [operator.victoriametrics.com]
-        resources: [vmservicescrapes, vmservicescrapes/finalizers, vmservicescrapes/status]
+        resources:
+          - vmrules
+          - vmrules/finalizers
+          - vmrules/status
+          - vmservicescrapes
+          - vmservicescrapes/finalizers
+          - vmservicescrapes/status
         verbs: [create, delete, patch, update]
       - apiGroups: ['']
         resources: [events]
         verbs: [create, patch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &observability-operator-binding
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: observability-operator, namespace: observability}
     roleRef:
@@ -99,14 +157,16 @@ test: &all
       kind: Role
       name: observability-operator
     subjects: *operator
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &observability-scrape-role
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: observability-scrape, namespace: observability}
     rules:
       - apiGroups: ['']
         resources: [endpoints, pods, services]
         verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &observability-scrape-binding
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: observability-scrape, namespace: observability}
     roleRef:
@@ -114,5 +174,42 @@ test: &all
       kind: Role
       name: observability-scrape
     subjects: *vmagent
-local: *all
-prod: *all
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: website-test}
+    rules: &pods
+      - apiGroups: ['']
+        resources: [pods]
+        verbs: [list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: website-test}
+    roleRef: &pods-ref
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: kube-state-metrics
+    subjects: &kube-state-metrics
+      - kind: ServiceAccount
+        name: kube-state-metrics
+        namespace: observability
+local: *test
+prod:
+  - *victoria-metrics-operator-role
+  - *victoria-metrics-operator-binding
+  - *vmagent-config-role
+  - *vmagent-config-binding
+  - *vmalertmanager-config-role
+  - *vmalertmanager-config-binding
+  - *observability-operator-role
+  - *observability-operator-binding
+  - *observability-scrape-role
+  - *observability-scrape-binding
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: website}
+    rules: *pods
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: website}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics

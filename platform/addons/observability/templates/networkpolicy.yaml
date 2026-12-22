@@ -59,6 +59,8 @@ spec:
           port: 8428
         - protocol: TCP
           port: 8429
+        - protocol: TCP
+          port: 9093
     {{- range .Values.watch }}
     {{- if .ports }}
     - to:
@@ -87,6 +89,9 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmalert" | nindent 14 }}
         {{- range .Values.metrics.clients }}
         - namespaceSelector:
             matchLabels:
@@ -98,4 +103,96 @@ spec:
       ports:
         - protocol: TCP
           port: 8428
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alert
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "observability.podLabels" "vmalert" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmsingle" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8428
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmalertmanager" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9093
+---
+# No way out but the API server, from which the sidecar reads the configuration. A
+# receiver outside the cluster needs one more rule here.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "observability.podLabels" "vmalertmanager" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmalert" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9093
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+{{- if .Values.services }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kube-state-metrics
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+{{- end }}
 {{- end }}

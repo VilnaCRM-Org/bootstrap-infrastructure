@@ -12,3 +12,9 @@ metrics:
       memory: 256Mi
     limits:
       memory: 512Mi
+services:
+  - name: website
+    namespace: website
+# Nobody is notified. The owner step of docs/observability.md comes before prod is on.
+alertmanager:
+  receiver: none

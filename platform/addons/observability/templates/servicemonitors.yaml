@@ -13,6 +13,19 @@ spec:
       app.kubernetes.io/name: victoria-metrics-operator
   endpoints:
     - port: http
+{{- if .Values.services }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kube-state-metrics
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+  endpoints:
+    - port: http
+{{- end }}
 {{- range .Values.watch }}
 {{- if eq .namespace "edge" }}
 ---

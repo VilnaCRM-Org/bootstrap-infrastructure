@@ -33,11 +33,17 @@ spec:
     - group: apps
       kind: Deployment
     - group: monitoring.coreos.com
+      kind: PrometheusRule
+    - group: monitoring.coreos.com
       kind: ServiceMonitor
     - group: networking.k8s.io
       kind: NetworkPolicy
     - group: operator.victoriametrics.com
       kind: VMAgent
+    - group: operator.victoriametrics.com
+      kind: VMAlert
+    - group: operator.victoriametrics.com
+      kind: VMAlertmanager
     - group: operator.victoriametrics.com
       kind: VMSingle
     - group: rbac.authorization.k8s.io

@@ -1,9 +1,10 @@
 # Observability
 
 `platform/addons/observability` stores the metrics that canaries and alerts are
-judged by: VictoriaMetrics (one node) and vmagent, both run by the VictoriaMetrics
-operator. `platform/addons/monitoring-crds` installs the two CRDs that service
-charts use, ServiceMonitor and PrometheusRule. Story: S9.1 (#468); choice: ADR-13
+judged by: VictoriaMetrics (one node), vmagent, vmalert and Alertmanager, all run by
+the VictoriaMetrics operator, and kube-state-metrics for container restarts.
+`platform/addons/monitoring-crds` installs the two CRDs that service
+charts use, ServiceMonitor and PrometheusRule. Stories: S9.1 (#468) and S9.2 (#469); choice: ADR-13
 in the [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
 
 Both add-ons are off in test and prod, and on in the local end-to-end run.
@@ -72,10 +73,57 @@ Its NetworkPolicy for the Traefik pods needs this ingress rule:
       port: 9100
 ```
 
+## Rules
+
+Each entry of `services` gets these series, with `service="<name>"`:
+
+| Series | Labels | Meaning |
+| --- | --- | --- |
+| `service:http_error_ratio:rate5m` | `revision` | Share of requests answered with 5xx |
+| `service:http_server_request_duration_seconds:p95_5m` | `revision` | 95th percentile of the latency |
+| `service:http_requests:rate5m` | `revision` | Requests per second; an analysis takes its minimum traffic from it |
+| `service:container_restarts:increase15m` | `pod_template_hash` | Container restarts in 15 minutes |
+
+`revision` is `all`, `stable` or `canary`. `all` counts at the router, so it includes
+requests that found no ready pod. The other two count at the Kubernetes Service. A
+canary is judged by its own restarts through the hash of its ReplicaSet.
+
+Two alerts per service watch the error budget of NFR-1 (99.5 percent):
+
+| Alert | Fires when the 5xx ratio is above | Severity |
+| --- | --- | --- |
+| `ErrorBudgetBurnFast` | 7.2 percent over 1 hour and over 5 minutes | critical |
+| `ErrorBudgetBurnSlow` | 3 percent over 6 hours and over 30 minutes | warning |
+
+Both need at least 50 requests in the long window. `MetricsSourceMissing` fires when
+Traefik or kube-state-metrics is not scraped for 10 minutes. Alerts are also stored
+as the series `ALERTS`, so an analysis can read them.
+
+vmalert sets the `namespace` label of every result to the namespace of its rule.
+Consumers must select `namespace="observability"`: a service may bring its own
+PrometheusRule, but it cannot produce that label.
+
+`make test-platform-tenancy` runs the rules with `vmalert-tool` on the fixtures in
+`tests/fixtures/platform/observability/`. The fixtures hold the label values as
+Traefik v3.8.3 builds them, so an upgrade of Traefik must compare them again.
+
+## Alerts reach nobody yet
+
+Alertmanager has the receiver `none`, which has no target. This does not affect the
+analysis of a canary, which reads the store. While it is so, the alert
+`AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
+to another name fails the render.
+
+Owner step, before prod is turned on: choose the Slack channel (ADR-30) and create an
+incoming webhook for it. The follow-up change then adds the receiver, the reference to
+a sealed Secret with the webhook address, and an egress rule for Alertmanager. The
+address must not be put in a values file.
+
 ## No data is never success
 
-A query without traffic returns nothing, and an analysis must treat that as
-inconclusive. A quiet site can stay below the minimum traffic for as long as a
+A query without traffic returns nothing, not 0, and an analysis must treat that as
+inconclusive. The fixtures prove it for counters that do not move, for missing series
+and for a canary without a ready pod. A quiet site can stay below the minimum traffic for as long as a
 canary runs, so something has to send requests:
 
 - **Test:** the synthetic load of S9.9.
@@ -93,7 +141,7 @@ canary runs, so something has to send requests:
   `namespace` label itself, so a service cannot report under another name. A
   `namespace` label of the target becomes `exported_namespace`.
 - **Network.** The store has no authentication; its NetworkPolicy is the only access
-  control. It admits vmagent and the Argo Rollouts controller, on port 8428. The
+  control. It admits vmagent, vmalert and the Argo Rollouts controller, on port 8428. The
   controller's own NetworkPolicy needs the matching egress rule. Nothing is exposed
   outside the cluster. To query by hand, run `wget` inside the pod
   `vmsingle-metrics`.
@@ -105,7 +153,10 @@ canary runs, so something has to send requests:
 | Operator | 64 MiB | 256 MiB | 64 MiB | 256 MiB |
 | VictoriaMetrics | 192 MiB | 384 MiB | 256 MiB | 512 MiB |
 | vmagent and its sidecar | 80 MiB | 256 MiB | 80 MiB | 256 MiB |
-| Total | 336 MiB | 896 MiB | 400 MiB | 1024 MiB |
+| vmalert and its sidecar | 64 MiB | 192 MiB | 64 MiB | 192 MiB |
+| Alertmanager and its sidecar | 48 MiB | 160 MiB | 48 MiB | 160 MiB |
+| kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
+| Total | 480 MiB | 1344 MiB | 544 MiB | 1472 MiB |
 
 The architecture plans about 3.0 GB for all platform components of the main
 cluster. These numbers are estimates until the add-on has run.
@@ -120,6 +171,9 @@ Do test first. In one pull request for the environment:
    only when it exists: `edge` with port 9100 after the edge is on, and a service
    namespace when its chart ships a ServiceMonitor. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.
+
+A new service needs an entry in `services` and, for its namespace, an entry in
+`ADDON_EXTRA_NAMESPACES`, in the project and in `platform/rbac/observability.yaml`.
 
 The sync of `observability` fails and is retried until the CRDs exist. That is
 intended: the operator looks for them only when it starts.
@@ -139,7 +193,7 @@ Turning the add-on off leaves the volume and the CRDs in place.
 - The CRDs of the operator chart accept any field under `spec`, so neither
   kubeconform nor the API server finds a misspelled one. The operator does: it sets
   `status.updateStatus: failed` and changes nothing. Before a change, validate
-  `VMSingle` and `VMAgent` against `config/crd/overlay/crd.yaml` of the operator
+  every `VM` object against `config/crd/overlay/crd.yaml` of the operator
   release, which has the full schema.
 - Rule PV020 does not see the images of custom resources; a unit test compares them
   with the pins.

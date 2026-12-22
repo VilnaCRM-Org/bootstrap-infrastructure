@@ -1,13 +1,18 @@
-"""The committed values of the add-on observability (S9.1, issue 468)."""
+"""The add-on observability: committed pins and the rule file (S9.1, S9.2)."""
 
 from __future__ import annotations
 
+import importlib
+import re
+import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
+from test_platform_tree_support import ROOT, pt
 
-ROOT = Path(__file__).resolve().parents[2]
+po = importlib.import_module("platform_observability")
 ADDON = ROOT / "platform/addons/observability"
 OPERATOR = "victoria-metrics-operator"
 
@@ -35,7 +40,10 @@ def pinned_refs() -> set[str]:
 def test_every_image_of_the_values_is_pinned() -> None:
     values = load(ADDON / "values.yaml")
     reloader = values[OPERATOR].pop("configReloader")["image"]
-    assert set(image_refs(values)) == pinned_refs()
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    tool = re.findall(r"^VMALERT_TOOL_IMAGE = (\S+)$", makefile, re.MULTILINE)
+    assert len(tool) == 1
+    assert {*image_refs(values), *tool} == pinned_refs()
     # PV004 cannot hold the tag of the reloader, so its pin is checked here.
     operator = values[OPERATOR]["image"]
     assert reloader["repository"] == operator["repository"]
@@ -47,3 +55,48 @@ def test_every_image_of_the_values_is_pinned() -> None:
 def test_no_environment_changes_an_image() -> None:
     for env in ("local", "test", "prod"):
         assert image_refs(load(ADDON / f"values-{env}.yaml")) == [], env
+
+
+def rule(*names: str) -> dict[str, Any]:
+    groups = [{"name": name, "rules": []} for name in names]
+    return {"kind": "PrometheusRule", "spec": {"groups": groups}}
+
+
+def run_rules(tmp_path: Path, text: str, code: int = 0) -> int:
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        assert argv[:3] == ["helm", "template", "observability"]
+        assert argv[-2:] == ["--set", "enabled=true"]
+        return subprocess.CompletedProcess(argv, code, stdout=text, stderr="broken")
+
+    argv = ["rules", "--helm", "helm", "--out", str(tmp_path / "out/rules.yaml")]
+    tests = tmp_path / "some_test.yaml"
+    tests.write_text("tests: []\n", encoding="utf-8")
+    return int(po.main([*argv, "--tests", str(tests)], pt.Deps(runner=runner)))
+
+
+def test_rules_of_every_prometheus_rule_reach_the_file(tmp_path: Path) -> None:
+    wrapped = {"kind": "List", "items": [rule("b", "c")]}
+    docs = [None, {"kind": "Service"}, rule("a"), wrapped]
+    assert run_rules(tmp_path, yaml.safe_dump_all(docs)) == 0
+    groups = load(tmp_path / "out/rules.yaml")["groups"]
+    assert [group["name"] for group in groups] == ["a", "b", "c"]
+    assert load(tmp_path / "out/some_test.yaml") == {"tests": []}
+
+
+def test_rules_without_a_tests_file(tmp_path: Path) -> None:
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        text = yaml.safe_dump(rule("a"))
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    argv = ["rules", "--helm", "helm", "--out", str(tmp_path / "rules.yaml")]
+    assert po.main(argv, pt.Deps(runner=runner)) == 0
+    assert [item.name for item in tmp_path.iterdir()] == ["rules.yaml"]
+
+
+@pytest.mark.parametrize(("code", "expected"), [(0, 1), (1, 3)])
+def test_no_rules_or_a_failed_render_fails(
+    tmp_path: Path, capsys: Any, code: int, expected: int
+) -> None:
+    assert run_rules(tmp_path, "kind: Service\n", code) == expected
+    assert "error: " in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()

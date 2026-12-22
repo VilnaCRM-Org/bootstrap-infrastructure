@@ -1,0 +1,81 @@
+{{- if and .Values.enabled .Values.services }}
+{{- $routers := "traefik_router_requests_total" }}
+{{- $budget := .Values.rules.errorBudget }}
+{{- $min := .Values.rules.minRequests }}
+# The recording rules of FR-48 with the labels `service` and `revision` (all, stable,
+# canary), and a fourth one that says how much traffic they rest on. No traffic means
+# no series. `all` counts at the router, so it includes the requests that found no
+# ready pod; `stable` and `canary` count at the Kubernetes Service of the backendRef.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: services
+spec:
+  groups:
+    {{- range $service := .Values.services }}
+    - name: {{ $service.name }}
+      rules:
+        {{- range $revision := list "all" "stable" "canary" }}
+        {{- $kind := ternary "router" "service" (eq $revision "all") }}
+        {{- $requests := printf "traefik_%s_requests_total" $kind }}
+        {{- $buckets := printf "traefik_%s_request_duration_seconds_bucket" $kind }}
+        {{- $selector := include "observability.selector" (dict "service" $service "revision" $revision) }}
+        - record: service:http_requests:rate5m
+          expr: {{ printf "sum(rate(%s{%s}[5m])) > 0" $requests $selector | toJson }}
+          labels:
+            service: {{ $service.name }}
+            revision: {{ $revision }}
+        - record: service:http_error_ratio:rate5m
+          expr: {{ include "observability.errorRatio" (dict "metric" $requests "selector" $selector "window" "5m") | toJson }}
+          labels:
+            service: {{ $service.name }}
+            revision: {{ $revision }}
+        - record: service:http_server_request_duration_seconds:p95_5m
+          expr: {{ printf "histogram_quantile(0.95, sum by (le) (rate(%s{%s}[5m]))) and on () (sum(rate(%s{%s}[5m])) > 0)" $buckets $selector $requests $selector | toJson }}
+          labels:
+            service: {{ $service.name }}
+            revision: {{ $revision }}
+        {{- end }}
+        # By the pod template hash of the Rollout, so that a canary is judged by its own
+        # restarts. A running pod without restarts gives 0; no pod gives no series.
+        - record: service:container_restarts:increase15m
+          expr: {{ printf "sum by (pod_template_hash) (label_replace(increase(kube_pod_container_status_restarts_total{namespace=\"observability\",exported_namespace=\"%s\",exported_pod=~\"%s-[0-9a-z]+-[0-9a-z]+\"}[15m]), \"pod_template_hash\", \"$1\", \"exported_pod\", \"%s-([0-9a-z]+)-[0-9a-z]+\"))" $service.namespace $service.name $service.name | toJson }}
+          labels:
+            service: {{ $service.name }}
+        {{- $selector := include "observability.selector" (dict "service" $service "revision" "all") }}
+        {{- range $alert := list (dict "name" "Fast" "factor" 14.4 "long" "1h" "short" "5m" "severity" "critical") (dict "name" "Slow" "factor" 6.0 "long" "6h" "short" "30m" "severity" "warning") }}
+        - alert: ErrorBudgetBurn{{ $alert.name }}
+          expr: >-
+            ({{ include "observability.errorRatio" (dict "metric" $routers "selector" $selector "window" $alert.long) }}) > {{ mulf $alert.factor $budget }}
+            and ({{ include "observability.errorRatio" (dict "metric" $routers "selector" $selector "window" $alert.short) }}) > {{ mulf $alert.factor $budget }}
+            and sum(increase({{ $routers }}{ {{- $selector }}}[{{ $alert.long }}])) >= {{ $min }}
+          for: 2m
+          labels:
+            service: {{ $service.name }}
+            severity: {{ $alert.severity }}
+          annotations:
+            summary: {{ $service.name }} answers too many requests with 5xx; at this rate the monthly error budget lasts {{ ternary "2 days" "5 days" (eq $alert.name "Fast") }}.
+        {{- end }}
+    {{- end }}
+    # Without these targets every rule above is silent.
+    - name: monitoring
+      rules:
+        {{- if eq .Values.alertmanager.receiver "none" }}
+        - alert: AlertsReachNobody
+          expr: vector(1)
+          labels:
+            severity: warning
+          annotations:
+            summary: Alertmanager has no receiver, so nobody is notified of any alert.
+        {{- end }}
+        {{- range $job := list "traefik-metrics" "kube-state-metrics" }}
+        - alert: MetricsSourceMissing
+          expr: absent(up{job="{{ $job }}"} == 1)
+          for: 10m
+          labels:
+            job: {{ $job }}
+            severity: warning
+          annotations:
+            summary: No metrics from {{ $job }}; canaries of all services are inconclusive.
+        {{- end }}
+{{- end }}
