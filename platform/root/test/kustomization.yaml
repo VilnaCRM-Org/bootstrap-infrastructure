@@ -12,3 +12,16 @@ patches:
       - op: replace
         path: /spec/template/spec/source/helm/valueFiles/1
         value: values-test.yaml
+  - target:
+      group: argoproj.io
+      kind: ApplicationSet
+      name: services
+    patch: |-
+      - op: replace
+        path: /spec/generators/0/matrix/generators/0/selector/matchExpressions/0/key
+        value: tenant.deploy.test
+      - op: replace
+        path: /spec/generators/0/matrix/generators/0/git/values
+        value:
+          env: test
+          revision: main

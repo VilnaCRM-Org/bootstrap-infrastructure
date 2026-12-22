@@ -102,6 +102,7 @@ ARGO_KINDS = frozenset({"AppProject", "Application", "ApplicationSet"})
 FORBIDDEN_PROJECT_KINDS = frozenset({("", "Namespace")})
 APPSET_NAME = "addons"
 TENANCY_APPSET_NAME = "tenancy"
+SERVICES_APPSET_NAME = "services"
 APPSET_NAMESPACE = "{{ .path.basename }}"
 APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
@@ -643,16 +644,58 @@ def _check_root_application(ck: Checker, env: str) -> None:
         ck.add("PT006", rel, "spec.syncPolicy", f"must be {SYNC_POLICY}")
 
 
-def _overlay_ops(patches: Any) -> Any:
+def services_overlay_ops(env: str) -> list[dict[str, Any]]:
+    """Return the JSON patch that points ApplicationSet ``services`` at ``env``.
+
+    The local cluster follows ``main`` like test does; the catalog has no switch
+    ``deploy.local``, so it never deploys a service.
+    """
+    base = "/spec/generators/0/matrix/generators/0"
+    revision = "deploy/prod" if env == "prod" else REVISION
+    return [
+        {
+            "op": "replace",
+            "path": f"{base}/selector/matchExpressions/0/key",
+            "value": f"tenant.deploy.{env}",
+        },
+        {
+            "op": "replace",
+            "path": f"{base}/git/values",
+            "value": {"env": env, "revision": revision},
+        },
+    ]
+
+
+def replace_at(document: Any, path: str, value: Any) -> None:
+    """Apply one JSON patch ``replace`` operation."""
+    *parents, last = path.strip("/").split("/")
+    node = document
+    for key in parents:
+        node = node[int(key) if isinstance(node, list) else key]
+    if last not in node:
+        raise KeyError(path)
+    node[last] = value
+
+
+def _expected_patches(env: str) -> list[tuple[str, list[dict[str, Any]]]]:
+    addons = {
+        "op": "replace",
+        "path": "/spec/template/spec/source/helm/valueFiles/1",
+        "value": f"values-{env}.yaml",
+    }
+    services = services_overlay_ops(env)
+    return [(APPSET_NAME, [addons]), (SERVICES_APPSET_NAME, services)]
+
+
+def _overlay_patch(patch: Any, name: str) -> Any:
+    """Return the operations of one patch when it targets ApplicationSet ``name``."""
     yaml = _yaml()
-    if not (isinstance(patches, list) and len(patches) == 1):
-        return None
-    patch = patches[0] if isinstance(patches[0], dict) else {}
-    target = patch.get("target")
-    if target != {"group": ARGOPROJ, "kind": "ApplicationSet", "name": APPSET_NAME}:
+    patch = patch if isinstance(patch, dict) else {}
+    target = {"group": ARGOPROJ, "kind": "ApplicationSet", "name": name}
+    if set(patch) != {"target", "patch"} or patch["target"] != target:
         return None
     try:
-        return yaml.safe_load(str(patch.get("patch")))
+        return yaml.safe_load(str(patch["patch"]))
     except yaml.YAMLError:
         return None
 
@@ -671,16 +714,16 @@ def _check_overlay(ck: Checker, env: str) -> None:
     for needed in ("../../projects", "../../applicationsets"):
         if needed not in resources:
             ck.add("PT006", rel, "resources", f"must include {needed}")
-    expected = [
-        {
-            "op": "replace",
-            "path": "/spec/template/spec/source/helm/valueFiles/1",
-            "value": f"values-{env}.yaml",
-        }
-    ]
-    if _overlay_ops(overlay.get("patches")) != expected:
-        message = f"must patch ApplicationSet addons valueFiles[1] to values-{env}.yaml"
+    patches = overlay.get("patches")
+    expected = _expected_patches(env)
+    if not (isinstance(patches, list) and len(patches) == len(expected)):
+        message = "must patch exactly the ApplicationSets addons and services"
         ck.add("PT006", rel, "patches", message)
+        return
+    for index, (name, ops) in enumerate(expected):
+        if _overlay_patch(patches[index], name) != ops:
+            message = f"must patch ApplicationSet {name} for {env} with {ops}"
+            ck.add("PT006", rel, f"patches[{index}]", message)
 
 
 def _manifest_files(root: Path) -> list[str]:
@@ -741,11 +784,17 @@ def _check_sources(ck: Checker) -> None:
     """PT007: only the canonical repository URL and the ``main`` revision.
 
     The ``sourceRepos`` of a tenant project are skipped here: they are the OCI
-    chart repository, which TN011 checks exactly.
+    chart repository, which TN011 checks exactly. ApplicationSet ``services`` reads
+    the service repositories; TN015 pins the whole object.
     """
     tenants = _tenant_projects(ck.root)
     for rel in _manifest_files(ck.root):
         for doc in ck.docs(rel) or []:
+            if (doc.get("kind"), _dig(doc, "metadata", "name")) == (
+                "ApplicationSet",
+                SERVICES_APPSET_NAME,
+            ):
+                continue
             exempt = doc.get("kind") == "AppProject" and _tenant_project(
                 str(_dig(doc, "metadata", "name")), tenants
             )
@@ -926,16 +975,16 @@ def _applicationsets(ck: Checker) -> list[tuple[str, dict[Any, Any]]]:
 
 
 def _check_applicationsets(ck: Checker) -> None:
-    """PT011: exactly the ApplicationSets ``addons`` (fixed shape) and ``tenancy``.
+    """PT011: exactly ``addons`` (fixed shape), ``services`` and ``tenancy``.
 
-    The shape of ``tenancy`` is owned by TN013 in ``platform_tenancy``.
+    TN013 and TN015 (``platform_tenancy.py check``) own the shapes of the others.
     """
     found = _applicationsets(ck)
     names = sorted(str(_dig(doc, "metadata", "name")) for _rel, doc in found)
-    if names != sorted([APPSET_NAME, TENANCY_APPSET_NAME]):
+    wanted = [APPSET_NAME, SERVICES_APPSET_NAME, TENANCY_APPSET_NAME]
+    if names != wanted:
         message = (
-            f"expected exactly the ApplicationSets {APPSET_NAME} and "
-            f"{TENANCY_APPSET_NAME}, got {names}"
+            f"expected exactly the ApplicationSets {', '.join(wanted)}, got {names}"
         )
         ck.add("PT011", APPSETS_DIR, "", message)
         return
@@ -981,7 +1030,7 @@ def _check_dir_manifests(ck: Checker, directory: str, kind: str) -> None:
 
 
 def _check_overlay_shape(ck: Checker, env: str) -> None:
-    """PT012: a root overlay has only its resources and the one expected patch."""
+    """PT012: a root overlay has only its resources and well-formed patches."""
     rel = f"{ROOT_DIR}/{env}/kustomization.yaml"
     overlay = ck.doc(rel) if (ck.root / rel).is_file() else None
     if overlay is None:
@@ -991,8 +1040,11 @@ def _check_overlay_shape(ck: Checker, env: str) -> None:
     if overlay.get("resources") != OVERLAY_RESOURCES:
         ck.add("PT012", rel, "resources", f"must be exactly {OVERLAY_RESOURCES}")
     patches = overlay.get("patches")
-    patch = patches[0] if isinstance(patches, list) and patches else {}
-    if not isinstance(patch, dict) or set(patch) != {"target", "patch"}:
+    patches = patches if isinstance(patches, list) and patches else [None]
+    if any(
+        not isinstance(patch, dict) or set(patch) != {"target", "patch"}
+        for patch in patches
+    ):
         ck.add("PT012", rel, "patches", "a patch has only target and patch")
 
 

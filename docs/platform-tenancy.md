@@ -7,7 +7,7 @@ One catalog file per service, `platform/tenancy/tenants/<name>.yaml`, is the
 only input. The ApplicationSet `tenancy` renders the chart once per catalog file
 into Application `tenancy-<name>` (project `platform-tenancy`).
 `scripts/platform_tenancy.py` checks the catalog and the render offline
-(TN001-TN014), generates the tenant AppProjects, and runs the e2e tenancy phase.
+(TN001-TN016), generates the tenant AppProjects, and runs the e2e tenancy phase.
 
 ## Catalog file
 
@@ -24,6 +24,9 @@ tenant:
   kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
   gateway: false        # true only for api-gateway (ingress.from must be edge)
   size: small           # a key of sizes in platform/tenancy/values.yaml
+  deploy:               # optional; without it the service is deployed nowhere
+    test: false
+    prod: false
 ```
 
 A file may hold only the key `tenant`, so a tenant cannot override `classes`,
@@ -251,6 +254,51 @@ runtime RBAC path is separate: a service project may write Roles and
 RoleBindings, so a Role granting write on `networkpolicies` would let its pods
 widen egress. The control is the ValidatingAdmissionPolicy `vilna-tenancy-rbac`
 of S6.5 (amended 2026-12-20); no TN rule claims it.
+
+## Service discovery
+
+The ApplicationSet `services` creates the Applications of the services (S8.1). Each
+cluster creates only its own: the test cluster `<service>-test`, the prod cluster
+`<service>-prod`. A service gets one when all of these hold:
+
+1. it is in the catalog, which is the allow-list;
+2. `deploy.<env>` is `true` in its catalog file;
+3. its repository holds a release record (`deploy/chart/release.yaml`, written by
+   `release-pr.yml` of issue 438) with a chart digest, on `main` for test and on
+   `deploy/prod` for prod;
+4. its AppProject exists: `<service>-test` in test, `<service>` in prod.
+
+| Taken from | What |
+| --- | --- |
+| The catalog | Name, repository, chart repository, project, namespace, environment |
+| `release.yaml` | Digests of the chart and the image, chart version (an annotation) |
+| The chart, by digest | Templates, `values.yaml`, `values-<env>.yaml` |
+
+The chart comes from the registry (`oci://ghcr.io/vilnacrm-org/charts/<service>`), not
+from git, and its digest is the `targetRevision`. Argo CD v3.6.3 supports that for OCI
+sources, so a chart with another digest cannot be deployed. The image digest is passed
+as the Helm value `vilna-service.image.digest`.
+
+`deploy.test: true` and `deploy.prod: true` are refused (TN016) until an add-on of that
+environment renders the policies `vilna-tenancy-rbac` and `vilna-tenancy-externalips`
+of S6.5, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
+and a tenant with `kafka: true` cannot be deployed until its second Application exists
+(S5.3).
+
+Create the branch `deploy/prod` before you set `deploy.prod: true`. A missing branch is
+an error of the whole ApplicationSet: Applications that exist keep running, but no
+service gets an update, and the root Application turns `Degraded`, which also stops a
+first boot. A missing or placeholder `release.yaml` is not an error.
+
+Setting a switch back to `false`, or deleting `release.yaml`, removes neither the
+Application nor its workloads (`create-update` and `preserveResourcesOnDeletion`).
+Delete the Application by hand after the switch is off.
+
+There is no credential for this in the cluster. The plan named the SCM Provider
+generator with a read-only App. It works in core mode, because the ApplicationSet
+controller runs there, but it needs the App key in both clusters: without one GitHub
+allows 60 requests per hour. It would only list repositories that must be in the catalog
+anyway. A private service repository would need a credential here.
 
 ## Adding a tenant
 

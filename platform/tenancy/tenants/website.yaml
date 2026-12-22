@@ -9,3 +9,6 @@ tenant:
   kafka: false
   gateway: false
   size: small
+  deploy:
+    test: false
+    prod: false

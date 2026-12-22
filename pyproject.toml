@@ -112,6 +112,7 @@ known_first_party = [
     "operator_seed_observation",
     "platform_library_chart",
     "platform_library_chart_crd",
+    "platform_services",
     "platform_tenancy",
     "platform_tree",
     "platform_versions",

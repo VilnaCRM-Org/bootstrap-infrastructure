@@ -1425,9 +1425,10 @@ def fixture_cases() -> list[str]:
 def test_t31_snapshot_order_and_tenancy_fixture_sources(k3d: Harness) -> None:
     assert k3d.run() == 0
     cases = fixture_cases()
+    apps = (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+    # "services" is the input of the discovery case, which builds its own objects.
     assert sorted([*cases, *tpt.GENERATED_FIXTURES]) == sorted(
-        path.stem
-        for path in (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+        ["services", *(path.stem for path in apps)]
     )
     assert k3d.fake.events == [
         f"stage rewritten=False cases={cases}",

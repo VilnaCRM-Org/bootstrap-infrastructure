@@ -15,6 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 pt = importlib.import_module("platform_tree")
+tps = importlib.import_module("platform_services")
 tpt = importlib.import_module("platform_tenancy")
 FIXTURES = ROOT / "tests/fixtures/platform/tenancy"
 
@@ -230,7 +231,15 @@ def overlay(env: str) -> dict[str, Any]:
                     "name": "addons",
                 },
                 "patch": patch,
-            }
+            },
+            {
+                "target": {
+                    "group": "argoproj.io",
+                    "kind": "ApplicationSet",
+                    "name": "services",
+                },
+                "patch": yaml.safe_dump(pt.services_overlay_ops(env)),
+            },
         ],
     }
 
@@ -268,9 +277,10 @@ def make_tree(root: Path) -> Path:
     )
     write(root, "platform/projects/platform-root.yaml", copy.deepcopy(ROOT_PROJECT))
     write(root, "platform/projects/addon-argocd.yaml", copy.deepcopy(ADDON_PROJECT))
-    appsets = {"resources": ["addons.yaml", "tenancy.yaml"]}
+    appsets = {"resources": ["addons.yaml", "services.yaml", "tenancy.yaml"]}
     write(root, "platform/applicationsets/kustomization.yaml", appsets)
     write(root, "platform/applicationsets/addons.yaml", copy.deepcopy(APPSET))
+    write(root, "platform/applicationsets/services.yaml", tps.expected_appset())
     write(root, "platform/applicationsets/tenancy.yaml", tpt.expected_appset())
     return root
 

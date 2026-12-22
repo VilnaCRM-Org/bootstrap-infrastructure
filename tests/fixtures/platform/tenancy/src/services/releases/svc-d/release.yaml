@@ -1,0 +1,9 @@
+# Written only by release-pr.yml of bootstrap-infrastructure. Do not edit.
+schemaVersion: 1
+service: svc-d
+source-sha: "dddddddddddddddddddddddddddddddddddddddd"
+image:
+  digest: sha256:ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd1
+chart:
+  version: "1.2.3"
+  digest: sha256:ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd2

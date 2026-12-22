@@ -320,35 +320,55 @@ def test_pt006_overlay_resources(tree: Path) -> None:
 
 def overlay_patch_cases() -> list[Any]:
     good = {"group": "argoproj.io", "kind": "ApplicationSet", "name": "addons"}
+    other_env = [
+        {
+            "op": "replace",
+            "path": "/spec/template/spec/source/helm/valueFiles/1",
+            "value": "values-prod.yaml",
+        }
+    ]
     return [
-        None,
-        [],
-        ["text"],
-        [{"target": {"kind": "Application"}, "patch": "[]"}],
-        [{"target": good, "patch": "- op: [unclosed"}],
-        [{"target": good, "patch": "- {op: add, path: /x}"}],
-        [
-            {
-                "target": good,
-                "patch": "- op: replace\n"
-                "  path: /spec/template/spec/source/helm/valueFiles/1\n"
-                "  value: values-prod.yaml\n",
-            }
-        ],
+        "text",
+        {"target": {"kind": "Application"}, "patch": "[]"},
+        {"target": good, "patch": "- op: [unclosed"},
+        {"target": good, "patch": "- {op: add, path: /x}"},
+        {"target": good, "patch": yaml.safe_dump(other_env)},
+        {"target": good},
     ]
 
 
-@pytest.mark.parametrize("patches", overlay_patch_cases())
-def test_pt006_overlay_patch(tree: Path, patches: Any) -> None:
-    edit(
-        tree,
-        "platform/root/local/kustomization.yaml",
-        lambda data: data.update(patches=patches),
+@pytest.mark.parametrize("patch", overlay_patch_cases())
+def test_pt006_overlay_patch(tree: Path, patch: Any) -> None:
+    rel = "platform/root/local/kustomization.yaml"
+    services = load(tree, rel)["patches"][1]
+    edit(tree, rel, lambda data: data.update(patches=[patch, services]))
+    found = findings(tree, "PT006")
+    assert len(found) == 1
+    assert found[0].startswith(
+        f"PT006 {rel} patches[0]: must patch ApplicationSet addons for local with "
     )
+
+
+@pytest.mark.parametrize("patches", [None, [], ["one"], ["a", "b", "c"]])
+def test_pt006_overlay_needs_both_patches(tree: Path, patches: Any) -> None:
+    rel = "platform/root/local/kustomization.yaml"
+    edit(tree, rel, lambda data: data.update(patches=patches))
     assert findings(tree, "PT006") == [
-        "PT006 platform/root/local/kustomization.yaml patches: must patch "
-        "ApplicationSet addons valueFiles[1] to values-local.yaml"
+        f"PT006 {rel} patches: must patch exactly the ApplicationSets addons "
+        "and services"
     ]
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_pt006_services_must_follow_their_own_environment(tree: Path, env: str) -> None:
+    rel = f"platform/root/{env}/kustomization.yaml"
+    other = "prod" if env == "test" else "test"
+    swapped = yaml.safe_dump(pt.services_overlay_ops(other))
+    edit(tree, rel, lambda data: data["patches"][1].update(patch=swapped))
+    found = findings(tree, "PT006")
+    assert len(found) == 1 and "patches[1]" in found[0]
+    revision = pt.services_overlay_ops(env)[1]["value"]["revision"]
+    assert revision == {"test": "main", "prod": "deploy/prod"}[env]
 
 
 def test_pt006_invalid_overlay_is_pt010(tree: Path) -> None:
@@ -759,7 +779,7 @@ def test_pt011_exactly_one_appset(tree: Path) -> None:
     write(tree, "platform/applicationsets/second.yaml", extra)
     assert findings(tree, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons and tenancy, got ['addons', 'second', 'tenancy']"
+        "addons, services, tenancy, got ['addons', 'second', 'services', 'tenancy']"
     ]
     (tree / "platform/applicationsets/second.yaml").unlink()
     (tree / "platform/applicationsets/addons.yaml").unlink()
@@ -858,7 +878,8 @@ def test_pt012_stray_appproject_in_applicationsets(tree: Path) -> None:
         "PT012 platform/applicationsets/evil.yaml kind: every document must be "
         "a ApplicationSet",
         "PT012 platform/applicationsets/kustomization.yaml resources: must list "
-        "exactly the local files ['addons.yaml', 'evil.yaml', 'tenancy.yaml']",
+        "exactly the local files ['addons.yaml', 'evil.yaml', 'services.yaml', "
+        "'tenancy.yaml']",
     ]
 
 
@@ -1652,7 +1673,7 @@ def test_pt011_third_applicationset_and_missing_tenancy(tenancy: Path) -> None:
     )
     assert findings(tenancy, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons and tenancy, got ['addons', 'tenancy', 'third']"
+        "addons, services, tenancy, got ['addons', 'services', 'tenancy', 'third']"
     ]
     (tenancy / "platform/applicationsets/third.yaml").unlink()
     (tenancy / "platform/applicationsets/tenancy.yaml").unlink()

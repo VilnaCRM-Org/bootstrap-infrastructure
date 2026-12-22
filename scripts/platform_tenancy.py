@@ -2,7 +2,7 @@
 """Check and generate the namespace and tenancy templates under platform/tenancy.
 
 ``check`` validates the tenant catalog, the rendered chart, the tenant AppProjects
-and the ``tenancy`` ApplicationSet (rules TN001-TN014). ``projects`` prints or
+and the ``tenancy`` ApplicationSet (rules TN001-TN016). ``projects`` prints or
 writes the AppProjects and kustomization entries derived from the catalog.
 Helm is called through an injected runner; PyYAML is imported lazily.
 """
@@ -27,6 +27,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+import platform_services as ps
 import platform_tree as pt
 
 CANONICAL_REPO = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git"
@@ -456,14 +457,15 @@ def tenant_problems(
     if not isinstance(tenant, dict):
         return [("tenant", "must be a mapping")]
     out: list[tuple[str, str]] = []
-    if set(tenant) != TENANT_KEYS:
-        out.append(("tenant", f"keys must be exactly {sorted(TENANT_KEYS)}"))
+    if set(tenant) - {"deploy"} != TENANT_KEYS:
+        message = f"keys must be exactly {sorted(TENANT_KEYS)}, and optionally deploy"
+        out.append(("tenant", message))
     out += _name_problems(stem, tenant.get("name"), reserved)
     out += _team_problems(tenant.get("team"))
     out += _ingress_problems(tenant)
     out += _port_problems("tenant.scrapePorts", tenant.get("scrapePorts"), 0)
     out += _egress_problems(tenant.get("egress"))
-    return out + _flag_problems(tenant, sizes)
+    return out + _flag_problems(tenant, sizes) + ps.deploy_problems(tenant)
 
 
 def _reserved(root: Path) -> frozenset[str]:
@@ -1600,13 +1602,23 @@ def _render_all(
     return rendered
 
 
+def _check_deploy(ck: Collector, tenants: Sequence[Tenant], render: Render) -> None:
+    """TN016, with a failed add-on render as a finding of its own."""
+    users = [(item.file, item.data) for item in tenants]
+    try:
+        ps.check_deploy(ck.root, users, render, ck.add)
+    except (CapabilityRenderError, RenderError, _yaml().YAMLError) as exc:
+        message = f"cannot render an admission policy add-on: {exc}"
+        ck.add("TN016", ADDONS_DIR, "", message)
+
+
 def run_check(
     root: Path,
     render: Render,
     extras: Sequence[Path] = (),
     kafka_ok: frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Run TN001-TN014 for the tree at ``root`` and the extra catalogs."""
+    """Run TN001-TN016 for the tree at ``root`` and the extra catalogs."""
     ck = Collector(root)
     values = _load_values(ck)
     _check_chart_layout(ck)
@@ -1617,6 +1629,8 @@ def run_check(
     _check_projects(ck, real)
     _check_tenancy_project(ck, real)
     _check_appset(ck)
+    ps.check_appset(_documents(ck, APPSETS_DIR), ck.add)
+    _check_deploy(ck, real, render)
     return list(dict.fromkeys(ck.findings))
 
 
@@ -3185,11 +3199,22 @@ def _write_artifacts(session: Session) -> None:
     (out / "netpol.txt").write_text("\n".join([head, *body]) + "\n", encoding="utf-8")
 
 
+def _discovery_case(session: Session) -> None:
+    """S8.1: the ApplicationSet turns the fixture catalog into Applications."""
+    base = session.args.repo / FIXTURE_REL / "src/services/releases"
+    records = {
+        path.parent.name: _yaml().safe_load(path.read_text(encoding="utf-8"))
+        for path in sorted(base.glob("*/release.yaml"))
+    }
+    ps.discovery_case(session, records)
+
+
 def _body(session: Session) -> None:
     _wait_tenancy(session)
     _check_identity(session)
     _ensure_namespaces(session)
     _project_cases(session)
+    _discovery_case(session)
     _assert_priority_classes(session)
     _admission(session)
     if session.args.cluster != "k3d":
