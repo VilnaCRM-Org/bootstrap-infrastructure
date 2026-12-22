@@ -5,6 +5,8 @@ resources:
   - addon-argocd.yaml
   - addon-argo-rollouts.yaml
   - addon-namespaces.yaml
+  - addon-monitoring-crds.yaml
+  - addon-observability.yaml
   - addon-cloudflared.yaml
   - platform-tenancy.yaml
   - website.yaml

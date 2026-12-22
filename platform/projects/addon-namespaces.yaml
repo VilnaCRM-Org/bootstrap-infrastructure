@@ -19,6 +19,9 @@ spec:
     - group: ''
       kind: Namespace
       name: argo-rollouts
+    - group: ''
+      kind: Namespace
+      name: observability
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

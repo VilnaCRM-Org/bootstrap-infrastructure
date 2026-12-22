@@ -1,0 +1,7 @@
+# Off until the steps of docs/observability.md are done.
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]
+metrics:
+  retention: 3d

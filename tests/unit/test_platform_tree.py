@@ -2274,12 +2274,46 @@ def test_cli_check_helm_renders_every_environment(
     runner = fake_helm(class_render())
     argv = ["check", "--root", str(tree), "--helm", str(helm)]
     assert pt.main(argv, pt.Deps(runner=runner)) == 0
-    assert len(runner.seen) == len(pt.ENVIRONMENTS)
+    # Every environment for PT013, then test and prod of the one add-on for PT015.
+    assert len(runner.seen) == len(pt.ENVIRONMENTS) + 2
     extra = {"kind": "PriorityClass", "metadata": {"name": "vilna-extra"}, "value": 5}
     bad = fake_helm(class_render(extra))
     assert pt.main(argv, pt.Deps(runner=bad)) == 1
     err = capsys.readouterr().err
     assert f"PT013 {ADDON} render[prod]: vilna-extra: PriorityClass" in err
+
+
+def crd(plural: str, group: str = pt.MONITORING_GROUP) -> dict[str, Any]:
+    spec = {"group": group, "names": {"plural": plural}}
+    return {"kind": "CustomResourceDefinition", "spec": spec}
+
+
+def test_pt015_only_the_two_reviewed_crds_of_one_addon() -> None:
+    both = [crd(plural) for plural in pt.MONITORING_PLURALS]
+    other = crd("vmagents", "operator.victoriametrics.com")
+
+    def problem(addon: str, *docs: Any) -> str | None:
+        return pt.monitoring_crd_problem(addon, yaml.safe_dump_all([None, *docs]))
+
+    assert problem("monitoring-crds", *both, other) is None
+    assert problem("observability", other) is None
+    for docs in (both[:1], [*both, crd("prometheuses")], [*both, both[0]], []):
+        assert "must be exactly" in str(problem("monitoring-crds", *docs))
+    assert "got ['prometheusrules', 'servicemonitors']" in str(problem("edge", *both))
+
+
+def test_pt015_an_operator_crd_in_any_enabled_addon_fails_the_check(
+    tree: Path, tmp_path: Path, capsys: Any
+) -> None:
+    helm = write(tmp_path, "helm", "#!/bin/sh\n")
+    runner = fake_helm(class_render(crd("prometheuses")))
+    argv = ["check", "--root", str(tree), "--helm", str(helm)]
+    assert pt.main(argv, pt.Deps(runner=runner)) == 1
+    err = capsys.readouterr().err
+    for env in ("test", "prod"):
+        assert f"PT015 {ADDON} render[{env}]: monitoring.coreos.com CRDs" in err
+    assert runner.seen[-1][-2:] == ["--set", "enabled=true"]
+    assert "--include-crds" in runner.seen[-1]
 
 
 def test_cli_check_helm_must_be_a_file(tree: Path, capsys: Any) -> None:
@@ -2300,5 +2334,5 @@ def test_cli_check_helm_keeps_pt010_when_the_class_file_cannot_load(
     runner = fake_helm(class_render())
     argv = ["check", "--root", str(tree), "--helm", str(helm)]
     assert pt.main(argv, pt.Deps(runner=runner)) == 1
-    assert runner.seen == []
+    assert len(runner.seen) == 2
     assert "PT010" in capsys.readouterr().err

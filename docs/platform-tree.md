@@ -20,6 +20,8 @@ platform/
 │       ├── values.yaml              # Argo CD core mode, digest-pinned images
 │       └── values-{local,test,prod}.yaml
 │   ├── namespaces/                  # creates the namespaces of the other add-ons
+│   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
+│   ├── observability/               # VictoriaMetrics and vmagent (see observability.md)
 │   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
 ├── projects/
 │   ├── kustomization.yaml
@@ -57,7 +59,8 @@ its own entry in a reviewed pull request. Wildcards are never allowed.
 `Namespace` is allowed only in `platform-tenancy` and, with exact names, in
 `addon-namespaces` (see [Namespaces of the add-ons](#namespaces-of-the-add-ons)).
 `argocd` may write `CustomResourceDefinition`, `ClusterRole`, `ClusterRoleBinding`
-and `scheduling.k8s.io/PriorityClass`; `argo-rollouts` may write the first three.
+and `scheduling.k8s.io/PriorityClass`; `argo-rollouts` may write the first three;
+`monitoring-crds` and `observability` may write only `CustomResourceDefinition`.
 
 `addon-argocd` is effectively cluster-admin: Argo CD manages itself, so a
 change to `platform/addons/argocd` can grant itself any permission. The control
@@ -179,6 +182,7 @@ targets.
 | PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons` and `tenancy` (the shape of `tenancy` is checked by TN013 in `platform_tenancy.py`), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
 | PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`); an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
+| PT015 | With `check --helm <helm>` only: an add-on rendered with `enabled: true` for test or prod contains a `monitoring.coreos.com` CRD, except the add-on `monitoring-crds`, which must contain exactly `servicemonitors` and `prometheusrules`. |
 | PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also the one expected `patches` entry), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails) also fails. |
 
 ## Local end-to-end run

@@ -155,6 +155,10 @@ from standalone-strict (CRDs) validate non-strictly against the
 non-standalone schema: types and required fields are checked, unknown fields
 are not. Every other kind still validates with `-strict`.
 
+A custom resource is validated against the CRDs that the renders themselves
+contain: `run_kubeconform` turns them into strict schemas in
+`kubeconform-cache/crd-schemas` and passes that directory as one more location.
+
 All six cluster and render tools are required in the real pin file; `syft`,
 `buildx` and `cosign` are optional in the schema (the workflow pin check PV014
 requires `cosign` in the real file). `k3d` and `kind` must carry a

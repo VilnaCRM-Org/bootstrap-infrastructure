@@ -4,6 +4,8 @@
 namespaces:
   argo-rollouts:
     enabled: false
+  observability:
+    enabled: false
 # Turning an entry off or removing it never deletes the live namespace.
 annotations:
   argocd.argoproj.io/sync-options: Prune=false,Delete=false

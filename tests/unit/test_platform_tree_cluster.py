@@ -1369,6 +1369,40 @@ def test_signal_group_reaches_forked_children(tmp_path: Path) -> None:
 # ----------------------------------------------------------------- signals
 
 
+def scrape(*values: str) -> str:
+    series = [{"metric": {}, "value": [1, value]} for value in values]
+    return json.dumps({"status": "success", "data": {"result": series}})
+
+
+@pytest.mark.parametrize("answer", [scrape(), scrape("1", "0"), "refused", "{}"])
+def test_scrape_check_never_accepts_a_missing_or_down_target(answer: str) -> None:
+    clock = Clock()
+    deps = pt.Deps(sleep=clock.sleep, monotonic=clock.monotonic)
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=answer, stderr="")
+
+    kube = pt.Kube("kubectl", None, runner, 5)
+    with pytest.raises(pt.E2EError, match="no scraped ServiceMonitor target"):
+        pt._wait_scrape(kube, deps, 12)
+    assert len(calls) > 1 and calls[0][1:3] == ["--namespace", "observability"]
+
+
+def test_scrape_check_retries_until_the_target_is_up(capsys: Any) -> None:
+    clock = Clock()
+    deps = pt.Deps(sleep=clock.sleep, monotonic=clock.monotonic)
+    answers = [(1, ""), (0, scrape("0")), (0, scrape("1"))]
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        code, text = answers.pop(0)
+        return subprocess.CompletedProcess(argv, code, stdout=text, stderr="down")
+
+    pt._wait_scrape(pt.Kube("kubectl", None, runner, 5), deps, 60)
+    assert answers == [] and "target is up" in capsys.readouterr().out
+
+
 def test_signal_handler_raises_system_exit() -> None:
     with pytest.raises(SystemExit) as raised:
         pt._on_signal(signal.SIGTERM, None)

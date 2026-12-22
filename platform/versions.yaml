@@ -138,7 +138,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:e3f5f131164f60b1c2c89e78bd9d4e035b9653612363e4787faa4bd35ab85b8f
+      digest: sha256:a8c8c1cd1c6f9d8f86c28e03949c3fffbef97598550e05c37603e1de513e5ed0
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -163,6 +163,41 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts
         tag: v0.18.0
         digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+  monitoring-crds:
+    chart:
+      name: prometheus-operator-crds
+      source: local
+      path: platform/addons/monitoring-crds
+      # renovate: datasource=helm registryUrl=https://prometheus-community.github.io/helm-charts depName=prometheus-operator-crds addon=monitoring-crds
+      version: 33.0.2
+      digest: sha256:6006c10e03ac9cf07b01e180cc351bcaa10d1eb936c43405aa06fcdf32b25a61
+    # Only CustomResourceDefinitions, so it has no image.
+    released: 2026-11-11
+    adopted: 2026-12-22
+    images: []
+  observability:
+    chart:
+      name: victoria-metrics-operator
+      source: local
+      path: platform/addons/observability
+      # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
+      version: 0.69.0
+      digest: sha256:a67327b9ba5b9a6a4a0d596129c23096a8cfac5c03560505b97668fa3bf14698
+    released: 2026-11-27
+    adopted: 2026-12-22
+    images:
+      - name: docker.io/victoriametrics/operator
+        # renovate: datasource=docker depName=docker.io/victoriametrics/operator addon=observability
+        tag: v0.76.0
+        digest: sha256:c0655485e33b4bcac00839f4842778fa807a9344d33729684a14f26e5a1e2755
+      - name: docker.io/victoriametrics/victoria-metrics
+        # renovate: datasource=docker depName=docker.io/victoriametrics/victoria-metrics addon=observability
+        tag: v1.157.0
+        digest: sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20
+      - name: docker.io/victoriametrics/vmagent
+        # renovate: datasource=docker depName=docker.io/victoriametrics/vmagent addon=observability
+        tag: v1.157.0
+        digest: sha256:cd0b125ac86821cbd6a020fc048908b2fc138d2ac121485c621a40ee63c93070
   cloudflared:
     chart:
       name: cloudflared

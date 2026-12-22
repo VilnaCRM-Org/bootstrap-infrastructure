@@ -1,0 +1,29 @@
+# Only ServiceMonitor and PrometheusRule. The VictoriaMetrics operator converts
+# them; the Prometheus operator itself is never installed. PT015 fails the check
+# when any other monitoring.coreos.com CRD renders in any add-on.
+enabled: false
+prometheus-operator-crds:
+  crds:
+    # Deleting a CRD deletes every object of its kind in the cluster.
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    alertmanagerconfigs:
+      enabled: false
+    alertmanagers:
+      enabled: false
+    podmonitors:
+      enabled: false
+    probes:
+      enabled: false
+    prometheusagents:
+      enabled: false
+    prometheuses:
+      enabled: false
+    prometheusrules:
+      enabled: true
+    scrapeconfigs:
+      enabled: false
+    servicemonitors:
+      enabled: true
+    thanosrulers:
+      enabled: false

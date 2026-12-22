@@ -1,0 +1,160 @@
+suite: observability
+templates:
+  - templates/metrics.yaml
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+  - templates/servicemonitors.yaml
+  - charts/victoria-metrics-operator/templates/server.yaml
+release:
+  name: observability
+  namespace: observability
+tests:
+  - it: is off with the base values and in prod and test
+    values: [../values.yaml]
+    template: templates/metrics.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    templates: [templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/servicemonitors.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in test
+    values: [../values.yaml, ../values-test.yaml]
+    templates: [templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/servicemonitors.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: test keeps metrics for 3 days (FR-50)
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/metrics.yaml
+    documentIndex: 0
+    asserts:
+      - isKind: {of: VMSingle}
+      - equal: {path: spec.retentionPeriod, value: 3d}
+  - it: prod keeps metrics for 7 days on a 10 GB volume (FR-50)
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/metrics.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.retentionPeriod, value: 7d}
+      - equal: {path: spec.storage.resources.requests.storage, value: 10Gi}
+      - equal: {path: spec.port, value: "8428"}
+      - equal: {path: spec.disableAutomountServiceAccountToken, value: true}
+  - it: a retention without a day unit does not render
+    values: [../values.yaml, ../values-local.yaml]
+    set: {metrics.retention: "7"}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: metrics.retention must be a number of days such as 7d}
+  - it: a ServiceMonitor counts for its own namespace only
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: VMAgent}
+      - equal: {path: spec.selectAllByDefault, value: true}
+      - equal: {path: spec.ignoreNamespaceSelectors, value: true}
+      - equal: {path: spec.enforcedNamespaceLabel, value: namespace}
+      - equal: {path: spec.overrideHonorLabels, value: true}
+      - equal: {path: spec.arbitraryFSAccessThroughSMs.deny, value: true}
+  - it: the operator watches exactly the namespaces of watch
+    values: [../values.yaml, ../values-local.yaml]
+    set: {watch: [{namespace: edge, ports: [9100]}]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: victoria-metrics-operator.watchNamespaces must be exactly ["observability","edge"]
+  - it: a namespace is watched once
+    values: [../values.yaml, ../values-local.yaml]
+    set: {watch: [{namespace: edge}, {namespace: edge}]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: watch must name each namespace once, and not the namespace of this add-on
+  - it: the edge brings the ServiceMonitor of Traefik into its own namespace
+    values: [../values.yaml, ../values-local.yaml]
+    set:
+      watch: [{namespace: edge, ports: [9100]}]
+      victoria-metrics-operator.watchNamespaces: [observability, edge]
+    template: templates/servicemonitors.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: metadata.namespace, value: edge}
+        documentIndex: 1
+      - equal: {path: 'spec.endpoints[0].port', value: metrics}
+        documentIndex: 1
+  - it: no account gets a cluster-wide role
+    values: [../values.yaml, ../values-local.yaml]
+    set:
+      watch: [{namespace: edge, ports: [9100]}]
+      victoria-metrics-operator.watchNamespaces: [observability, edge]
+    template: templates/rbac.yaml
+    asserts:
+      - matchRegex: {path: kind, pattern: ^(ServiceAccount|Role|RoleBinding)$}
+  - it: outside its own namespace the operator reads no Secret and no ConfigMap
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/rbac.yaml
+    documentIndex: 6
+    asserts:
+      - isKind: {of: Role}
+      - equal: {path: metadata.name, value: observability-operator}
+      - notContains: {path: 'rules[0].resources', content: secrets}
+      - notContains: {path: 'rules[0].resources', content: configmaps}
+      - lengthEqual: {path: rules, count: 12}
+  - it: vmagent reads one Secret, its own configuration
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/rbac.yaml
+    documentIndex: 4
+    asserts:
+      - isKind: {of: Role}
+      - equal: {path: metadata.name, value: vmagent-config}
+      - equal: {path: 'rules[0].resourceNames', value: [vmagent-metrics]}
+  - it: the store admits vmagent and the analysis of Argo Rollouts, on one port
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: metrics}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: vmagent
+                      app.kubernetes.io/instance: metrics
+                      managed-by: vm-operator
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: argo-rollouts}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: argo-rollouts}
+              ports: [{protocol: TCP, port: 8428}]
+      - notExists: {path: spec.egress}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+  - it: every other pod of the namespace is isolated
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: default-deny}
+    asserts:
+      - equal: {path: spec, value: {podSelector: {}, policyTypes: [Ingress, Egress]}}
+  - it: an enabled add-on without API server endpoints does not render
+    values: [../values.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: the operator converts ServiceMonitors and opens no webhook
+    values: [../values.yaml, ../values-local.yaml]
+    template: charts/victoria-metrics-operator/templates/server.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WATCH_NAMESPACE, value: observability}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VM_ENABLESTRICTSECURITY, value: "true"}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: --webhook.enable=true}
+      - notMatchRegex: {path: 'spec.template.spec.containers[0].args[3]', pattern: '[=,](ServiceMonitor|VMServiceScrape|VMAgent|VMSingle)(,|$)'}
+      - matchRegex: {path: 'spec.template.spec.containers[0].args[3]', pattern: ^--controller.disableReconcileFor=}

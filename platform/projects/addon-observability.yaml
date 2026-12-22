@@ -1,0 +1,53 @@
+# Project of the add-on Application `observability` (issue 468). Its only
+# cluster-scoped kind is CustomResourceDefinition (the operator's own kinds): the
+# add-on has no ClusterRole. The other namespaces receive the Roles by which the
+# operator and vmagent work there, and `edge` the ServiceMonitor of Traefik. A Role
+# write can escalate inside these namespaces; CODEOWNERS review of /platform/ is
+# the control. It may not write a Secret.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-observability
+  namespace: argocd
+spec:
+  description: Add-on observability (platform/addons/observability)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: observability
+    - server: https://kubernetes.default.svc
+      namespace: edge
+    - server: https://kubernetes.default.svc
+      namespace: website
+    - server: https://kubernetes.default.svc
+      namespace: website-test
+  clusterResourceWhitelist:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: operator.victoriametrics.com
+      kind: VMAgent
+    - group: operator.victoriametrics.com
+      kind: VMSingle
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

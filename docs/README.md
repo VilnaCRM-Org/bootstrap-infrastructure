@@ -280,6 +280,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Platform tenancy](platform-tenancy.md) describes the tenant catalog, the
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
+- [Observability](observability.md) describes the metrics store, where request
+  metrics come from and how to enable it.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind` and the Argo CD bump steps.

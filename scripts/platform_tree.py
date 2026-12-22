@@ -94,9 +94,26 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
     "argo-rollouts": frozenset(
         {CLUSTER_KIND_CRD, CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}
     ),
+    "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
+    "observability": frozenset({CLUSTER_KIND_CRD}),
 }
-# Extra destination namespaces per add-on dir (reviewed policy); none for now.
-ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {}
+# Extra destination namespaces per add-on dir (reviewed policy).
+ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
+    "observability": ("edge", "website", "website-test"),
+}
+# FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
+MONITORING_CRDS_ADDON = "monitoring-crds"
+OBSERVABILITY_ADDON = "observability"
+# Asks the store from inside its own pod, because its NetworkPolicy admits only
+# vmagent and the analysis of Argo Rollouts.
+SCRAPE_QUERY = (
+    *("--namespace", OBSERVABILITY_ADDON, "exec", "deploy/vmsingle-metrics", "--"),
+    *("wget", "-qO-"),
+    "http://127.0.0.1:8428/api/v1/query"
+    "?query=up%7Bjob%3D%22victoria-metrics-operator%22%7D",
+)
+MONITORING_GROUP = "monitoring.coreos.com"
+MONITORING_PLURALS = ("prometheusrules", "servicemonitors")
 # The add-on that creates the namespaces of other add-ons. Its project may hold
 # the kind Namespace only with exact names (PT014). Argo CD 3.6 checks the name,
 # and it refuses CreateNamespace=true in a project without the kind.
@@ -1306,6 +1323,20 @@ def rendered_priority_problems(
     return problems
 
 
+def monitoring_crd_problem(addon: str, rendered: str) -> str | None:
+    """Why the Prometheus operator CRDs of one render are not the reviewed set."""
+    got = sorted(
+        str(_dig(doc, "spec", "names", "plural"))
+        for doc in _yaml().safe_load_all(rendered)
+        if _dig(doc, "kind") == "CustomResourceDefinition"
+        and _dig(doc, "spec", "group") == MONITORING_GROUP
+    )
+    want = list(MONITORING_PLURALS) if addon == MONITORING_CRDS_ADDON else []
+    if got == want:
+        return None
+    return f"{MONITORING_GROUP} CRDs must be exactly {want}, got {got}"
+
+
 def _check_root(ck: Checker) -> None:
     for env in ENVIRONMENTS:
         _check_root_application(ck, env)
@@ -1647,6 +1678,22 @@ def render_argocd(
     with tempfile.TemporaryDirectory(prefix="platform-tree-helm-") as home:
         env_vars = _helm_env(Path(home))
         stdio = Stdio(env=env_vars)
+        result = _call(runner, argv, timeout=HELM_TIMEOUT_SECONDS, stdio=stdio)
+    return result.stdout
+
+
+def render_enabled_addon(
+    root: Path, name: str, env: str, helm: str, runner: Runner
+) -> str:
+    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed."""
+    chart = root / ADDONS_DIR / name
+    argv = [helm, "template", name, str(chart), "--namespace", name]
+    argv += ["--include-crds"]
+    for file in ("values.yaml", f"values-{env}.yaml"):
+        argv += ["--values", str(chart / file)]
+    argv += ["--set", "enabled=true"]
+    with tempfile.TemporaryDirectory(prefix="platform-tree-helm-") as home:
+        stdio = Stdio(env=_helm_env(Path(home)))
         result = _call(runner, argv, timeout=HELM_TIMEOUT_SECONDS, stdio=stdio)
     return result.stdout
 
@@ -2304,6 +2351,32 @@ def _wait_rejected(
         deps.sleep(POLL_SECONDS)
 
 
+def _scrape_ok(text: str) -> bool:
+    """Whether a query answer holds at least one series and every value is 1."""
+    try:
+        series = _dig(json.loads(text), "data", "result")
+    except ValueError:
+        return False
+    return bool(series) and all(_dig(item, "value")[1] == "1" for item in series)
+
+
+def _wait_scrape(kube: Kube, deps: Deps, timeout: float) -> None:
+    """Require that a ServiceMonitor was converted, scraped and stored (S9.1)."""
+    deadline = deps.monotonic() + timeout
+    text = ""
+    while True:
+        try:
+            text = kube.run(*SCRAPE_QUERY)
+        except ToolError as exc:
+            text = str(exc)
+        if _scrape_ok(text):
+            print("e2e: a ServiceMonitor target is up in VictoriaMetrics", flush=True)
+            return
+        if deps.monotonic() >= deadline:
+            raise E2EError(f"no scraped ServiceMonitor target: {text[-300:]}")
+        deps.sleep(POLL_SECONDS)
+
+
 def _negative_cases(cfg: E2EConfig, deps: Deps, kube: Kube, url: str) -> None:
     """Apply the escape fixtures and require each to be rejected."""
     for file, _name, _project, _needle in NEGATIVE_CASES:
@@ -2395,6 +2468,8 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     workloads = _assert_core_workloads(kube, _pinned_refs(cfg.srv))
     _assert_no_argo_objects(apps, addons)
     _print_evidence(apps, names, workloads)
+    if OBSERVABILITY_ADDON in addons:
+        _wait_scrape(kube, deps, cfg.timeout)
     _negative_cases(cfg, deps, kube, url)
     _tenancy_e2e(cfg, deps, state, (url, sha))
     _chart_smoke(cfg, deps, state)
@@ -2563,12 +2638,28 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
+def _monitoring_crd_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT015: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two."""
+    findings = []
+    for name in _addon_dirs(root):
+        for env in ("test", "prod"):
+            rendered = render_enabled_addon(root, name, env, helm, runner)
+            message = monitoring_crd_problem(name, rendered)
+            if message:
+                where = f"render[{env}]"
+                findings.append(
+                    Finding("PT015", f"{ADDONS_DIR}/{name}", where, message)
+                )
+    return findings
+
+
 def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
     findings = run_check(Path(args.root))
     if args.helm:
         if not Path(args.helm).is_file():
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
+        findings += _monitoring_crd_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0

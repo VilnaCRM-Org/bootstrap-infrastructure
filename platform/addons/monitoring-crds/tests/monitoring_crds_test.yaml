@@ -1,0 +1,13 @@
+suite: monitoring-crds
+templates:
+  - charts/prometheus-operator-crds/charts/crds/templates/crd-servicemonitors.yaml
+  - charts/prometheus-operator-crds/charts/crds/templates/crd-prometheusrules.yaml
+values: [../values.yaml, ../values-local.yaml]
+tests:
+  - it: the two CRDs survive a disabled or deleted add-on
+    asserts:
+      - isKind: {of: CustomResourceDefinition}
+      - equal: {path: spec.group, value: monitoring.coreos.com}
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-options"]
+          value: Prune=false,Delete=false

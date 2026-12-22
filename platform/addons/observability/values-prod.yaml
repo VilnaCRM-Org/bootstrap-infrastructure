@@ -1,0 +1,14 @@
+# Off until test is proven.
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+metrics:
+  retention: 7d
+  storage: 10Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 512Mi

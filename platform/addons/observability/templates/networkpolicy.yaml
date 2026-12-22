@@ -1,0 +1,101 @@
+{{- if .Values.enabled }}
+# Nothing here has a user interface that anyone may open, and the store has no
+# authentication, so these policies are its only access control. Kubelet probes
+# come from the node, which kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: operator
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-metrics-operator
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "observability.podLabels" "vmagent" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  # vmagent scrapes itself over the pod network.
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8429
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+    - to:
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8428
+        - protocol: TCP
+          port: 8429
+    {{- range .Values.watch }}
+    {{- if .ports }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+      ports:
+        {{- range .ports }}
+        - protocol: TCP
+          port: {{ int . }}
+        {{- end }}
+    {{- end }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "observability.podLabels" "vmsingle" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+        {{- range .Values.metrics.clients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8428
+{{- end }}
