@@ -48,6 +48,39 @@ What the check cannot see:
 - somebody with write access writes `release.yaml` without `release-pr.yml`. Such a record reaches **test** until S8.3, but
   not prod: the promotion repeats this check and the signature check.
 
+## Promotion to prod
+
+`.github/workflows/promote.yml` runs every 15 minutes, on its own switch `PROMOTION_AUTOMATION_ENABLED`. It selects the
+release that may go to prod and says why every newer one may not. It holds no key and moves nothing yet; the job that
+writes `deploy/prod` comes with S8.7.
+
+**What it observes.** The site answers `/version.json` with the commit it was built from. Each run asks both test hosts
+ten times. The site is healthy only if every answer is a `200` with `Cache-Control: no-store`, did not come from the
+Cloudflare cache (`CF-Cache-Status` is `DYNAMIC` or `BYPASS`, no `Age`) and names the same commit, and that commit is a
+release on `main`. During a canary two commits answer, so a running rollout is not healthy. The run stores the
+observations in its artifact `promotion-state-<service>`, and accepts only an artifact of `promote.yml` on `main`.
+
+A release passes when all of these are true:
+
+| Gate | Read from |
+| --- | --- |
+| No open issue with the label `hold-prod` | Issues of the service |
+| It is newer than everything that was ever on `deploy/prod`, also than what was rolled back | `deploy/prod` of the service |
+| Test served it for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes | The observations |
+| Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
+| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled` and a positive `analysis.minRequestRate`, in test **and** in prod | The chart at the released commit in Git |
+| `main` names one artifact for the commit, not two | `release.yaml` history |
+| [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
+
+A release that fails a check of the last row stops the run with an error. The other gates only skip the release, and an
+older one can still pass.
+
+**The first release needs two.** The first release that test ever serves has no canary, so it cannot pass. The second one
+can. **The first deployment to prod has no canary for the same reason:** its analysis ran only in test.
+
+To stop promotions, open an issue with the label `hold-prod` in the service repository, or set
+`PROMOTION_AUTOMATION_ENABLED` to anything but `true`.
+
 ## Manual run
 
 A maintainer can start the workflow with two optional inputs. `service` limits the run to one service. `source-sha`
@@ -59,10 +92,10 @@ There is no input for a digest.
 Do the steps in this order. Steps 1 to 3 change nothing that runs today. The exact settings and the reasons are in the
 design note, "Before the key exists".
 
-1. **Signing environment.** In `VilnaCRM-Org/website`, create the environment `publish`: deployment branches `main`
-   only, no required reviewer, administrators may not bypass. Do this before any signing key exists. GitHub creates a
-   missing environment on first use without protection.
-2. **Release environment.** In bootstrap-infrastructure, create the environment `release` with the same three settings.
+1. **Signing environment: done.** `publish` in `VilnaCRM-Org/website`: deployment branches `main` only, administrators
+   may not bypass, no secret yet.
+2. **Release environment: done.** `release` in bootstrap-infrastructure, and `library-chart-publish` for the library
+   chart, with the same settings.
 3. **Signing key (O1).** Follow [service-publish.md](service-publish.md#owner-key-set-up-human-only). Store
    `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` as environment secrets of `publish` in `website`. The library chart uses the
    same key in its own environment, see `docs/vilna-service-chart.md`.
@@ -76,7 +109,8 @@ design note, "Before the key exists".
    3. Create its private key, store it as the environment secret `RELEASE_APP_PRIVATE_KEY` of `release`, and delete the
       downloaded file. Set the repository variable `RELEASE_APP_CLIENT_ID` to its client ID.
 6. **Switch on.** Set the repository variable `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. Any
-   other value stops new runs at once.
+   other value stops new runs at once. For the selection, also set `PROMOTION_AUTOMATION_ENABLED` to `true`; it needs
+   none of the steps before.
 
 ### After the first release
 
@@ -105,6 +139,9 @@ of `website`.** Such a build is signed like any other. Only the check in
 | `does not descend from the released` | A downgrade, or `main` of the service was rewritten |
 | `is not on the list of mergers`, `has no merged pull request`, `is by an App and changes` | See [Who may merge released code](#who-may-merge-released-code) |
 | `is not in a canonical form` | Someone edited `release.yaml`. Restore the last file that the App wrote |
+| `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
+| `several commits answer` | A canary is running or paused in test |
+| `main names several artifacts for it` | One commit was published twice. Release a newer commit |
 | `changed after the plan was made` | Another release was merged meanwhile. The next run plans again |
 
 To stop trusting an old version of `service-publish.yml`, raise `SIGNER_FLOOR` in `scripts/_release_signatures.py`.

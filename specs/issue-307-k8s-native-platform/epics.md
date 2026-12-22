@@ -2283,6 +2283,7 @@ As a platform maintainer, I want Argo CD Notifications in the cluster posting `d
 - **Given** a stalled sync, **When** time passes, **Then** the status is pending or failure, never success
 - **Given** the credential of the notifications, **When** it is inspected, **Then** it is the `vilna-status` key held as a SealedSecret with statuses write only, no org App key is in the cluster, and `vilna-dispatch` has no statuses write
 - Amended by the owner, 2026-12-22 (S8.4, #460): no App `vilna-status` and no GitHub key in any cluster. Each cluster serves a read-only state page for its own services (service, source SHA, image and chart digest, health, since when), and `promote.yml` reads it. A missing, old or malformed page means "not healthy", and a false page alone can never promote something that was not signed and released. The two criteria above about statuses and the key of the notifications no longer apply. S8.5 and S8.7 use the App `vilna-release` where they name the org App.
+- Amended again, 2026-12-22 (S8.4, #460): there is no separate state page. `promote.yml` asks the site itself: `/version.json` names the commit of the image. An answer counts only when it is not cached (`no-store`, no Cloudflare hit) and every answer of all hosts names the same released commit. An unknown commit, a gap, a cached or an unclear answer means "not healthy". "The site answers" alone never promotes, see the amendment of S8.5.
 
 **Verification:** kind test with a GitHub mock
 
@@ -2304,6 +2305,7 @@ As a release manager, I want a promotion workflow that picks the newest release 
 - **Given** the statuses it gates on (`deploy/test` and `deploy/prod` created by `vilna-status`; `deploy/verify`, `deploy/test-e2e` and any other gate created by the org App), **When** it reads them, **Then** it verifies that each was created by its expected App and refuses to promote when a creator is another actor
 - **Given** a status forged by another actor (a `deploy/test=success` created by a user or by `vilna-dispatch`), **When** it runs, **Then** the commit is not eligible and nothing is promoted
 - **Given** a `deploy/prod=failure` status created by a user or by `vilna-dispatch`, **When** it runs, **Then** it does not count as a failure, nothing is promoted and an alert issue asks a human to review the status
+- Amended, 2026-12-22 (S8.5, #461): the gates are a soak of 2 hours seen from outside (S8.4), another release seen in test before it, canary analysis switched on for test and prod in the reviewed chart at the released commit, no open `hold-prod`, newer than everything ever deployed to prod, and the origin and signature checks of S6.3 once more. There are no commit statuses, so the criteria about their creator do not apply; the observations are accepted only from runs of `promote.yml` at a commit of `main`. `deploy/verify` and `deploy/test-e2e` stay out until S37.
 
 **Verification:** Python helper tests (100 percent branch coverage) with fixture histories, including a forged-status fixture that blocks promotion
 

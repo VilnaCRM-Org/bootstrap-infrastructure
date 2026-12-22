@@ -13,7 +13,7 @@ or a service repository**.
 | --- | --- | --- |
 | Org App that writes releases and `deploy/prod` | **Yes** | New App `vilna-release`, on `website` only, key in the environment `release` of this repository |
 | `vilna-release-trigger` | No | `release-pr.yml` looks for new builds on a schedule; nothing dispatches it from outside |
-| `vilna-status` | No | A read-only state page per cluster, which `promote.yml` reads |
+| `vilna-status` | No | `promote.yml` asks the site itself which commit it serves |
 | Read-only Argo CD App | No | The service repositories are public; discovery reads the tenant catalog (S8.1) |
 | `vilna-dispatch`, `vilna-hook-relay`, `vilna-qa` | No | Used only by the verify plugin, flags and QA hooks, which are not in M-WEB |
 
@@ -39,12 +39,18 @@ merge a pull request in `website` as the App. The owner closes this after the fi
 ### Reading the deploy state without a key
 
 S8.4 wanted Argo CD Notifications to post commit statuses with the App `vilna-status`. That would put one key into both
-clusters, so a compromised test cluster could also write prod statuses. Instead each cluster serves a small read-only
-page about its own services, and `promote.yml` reads it. There is nothing to steal, and the page shows what is public
-already, except the health.
+clusters, so a compromised test cluster could also write prod statuses. Instead `promote.yml` asks the website which
+commit it serves: `/version.json` comes from the image. There is nothing to steal and nothing to build in the cluster.
 
-A false "healthy" can only promote early. It cannot promote other code: `promote.yml` writes to `deploy/prod` only a
-release record from `main` whose signatures it verifies again. S8.4 designs how a page is checked for origin and age.
+| Question | Answer |
+| --- | --- |
+| How does it know that a rollout ended? | Both commits answer during a canary, and only the old one after an abort. One commit in 20 uncached answers means that the rollout of that commit ended |
+| How does it know that the analysis ran? | Not from the site. The reviewed chart at that commit must switch the analysis on, and rule VS26 of the library chart then refuses a canary without it. An analysis without enough traffic pauses the canary, and then two commits answer |
+| Who can lie? | Whoever controls the test cluster or the Cloudflare zone. A false answer can only promote early. It cannot promote other code: signatures and origin are checked again |
+| Where is the time kept? | In an artifact of the run. Only runs of this workflow at a commit of `main` are trusted, because a workflow on any branch may upload an artifact with the same name |
+
+**What this cannot see:** a pod that crashes after the rollout while the others answer, or a slow page. Those are the
+work of the analysis during the canary, and of S8.8 in prod.
 
 ### The one App, exactly
 
@@ -216,7 +222,7 @@ is a question for S8.3.
 | 4 | Merge the release PR | `website` | A person, or the App after S8.3 | Step 3 | S8.3 adds the shape check |
 | 5 | Deploy to test | Test cluster | Argo CD, no credential | The catalog (`deploy.test`), `release.yaml` on `main` | The chart is pulled from the registry by digest |
 | 6 | Canary and soak in test | Test cluster | None | The metrics of S9.1, S9.2 and S7.4 | AnalysisRuns |
-| 7 | Choose the newest soaked release | bootstrap `promote.yml`, on a schedule | `vilna-release` | The deploy state of test | No hold, no failure, soak at least 1 hour, signatures again |
+| 7 | Choose the newest soaked release | bootstrap `promote.yml`, every 15 minutes | None | `/version.json` of test, the chart in Git | No hold, never deployed before, soak of 2 hours after another release, analysis on in test and prod, origin and signatures again |
 | 8 | Commit the record to `deploy/prod`, tag `prod/<date>.<n>` | The same run | `vilna-release`, only bypass actor of the ruleset | Step 7 | The record is the one on `main`, and its source commit descends from the deployed one |
 | 9 | Deploy to prod | Main cluster | Argo CD, no credential | The catalog (`deploy.prod`), `release.yaml` on `deploy/prod` | The chart is pulled by digest |
 | 10 | Watch the canary; on failure restore the older record, hold | Cluster: Argo Rollouts. GitHub: the run of step 8 | `vilna-release` | The deploy state of prod | The abort does not need GitHub |
@@ -272,7 +278,7 @@ could dispatch `release-pr.yml` and get a pull request for a build that passes e
 | S6.4 (#439), signature check in the cluster | Not in M-WEB | Signatures are checked by our workflows, not by the cluster |
 | S7.11 (#840) | Draft | The website chart needs the published library chart |
 | S4.3 (#841), S7.4, S9.1, S9.2, S9.9 | Drafts or other agents | No canary, metrics or soak; `promote.yml` then finds nothing to promote |
-| `deploy/verify` and `deploy/test-e2e` gates of S8.5 | S37.x, not in M-WEB | The website has no org-wide e2e status. S8.5 must treat a missing required gate as "not eligible", so the gate list for the website needs an owner decision |
+| `deploy/verify` and `deploy/test-e2e` gates of S8.5 | S37.x, not in M-WEB | The website has no org-wide e2e status. Both gates stay out until S37 (decided on 2026-12-22) |
 
 ## Where the plan assumes one shared cluster
 
@@ -281,7 +287,7 @@ The implementation has two clusters: test is the rehearsal cluster, prod the mai
 - ADR-42 and strategy 3.4 put test and prod into one cluster as namespaces. Strategy 4.3, ADR-8 and FR-44 already say
   "each cluster runs its own Argo CD".
 - S8.1 says "Applications `<service>-<env>`" without saying where. Each cluster creates only its own.
-- S8.4 spoke of "the cluster" and one key. With two clusters the key would exist twice; the state page has none.
+- S8.4 spoke of "the cluster" and one key. With two clusters the key would exist twice; reading the site needs none.
 - S38.5 and FR-29 protect prod from test load inside one cluster. That protection is not needed between two clusters.
 - Both clusters still create both namespaces of every tenant (`website` and `website-test`). It is harmless and is not
   changed here.

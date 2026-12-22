@@ -123,6 +123,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_release_http",
         "_release_origin",
         "_release_signatures",
+        "_site_state",
+        "promote",
         "release_record",
         "reviewed_source_admission",
         "_script_support",

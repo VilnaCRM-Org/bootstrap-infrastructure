@@ -77,7 +77,7 @@ def catalog_services(root: Path) -> list[str]:
     return names
 
 
-def _descends(github: GitHub, repo: str, base: str, head: str) -> bool:
+def descends(github: GitHub, repo: str, base: str, head: str) -> bool:
     """Return whether ``head`` is a strict descendant of ``base``."""
     try:
         comparison = github.call("GET", f"repos/{repo}/compare/{base}...{head}")
@@ -114,7 +114,7 @@ class Planner:
         record = self._candidate(service, commits, tokens)
         if record is None:
             return Plan(service, "none", "no newer published commit", sha)
-        if sha is not None and not _descends(self.github, repo, sha, record.source_sha):
+        if sha is not None and not descends(self.github, repo, sha, record.source_sha):
             raise RefusedError(
                 f"{record.source_sha} does not descend from the released {sha}"
             )
@@ -133,7 +133,7 @@ class Planner:
         if not SHA_RE.fullmatch(source_sha):
             raise RefusedError("the source commit must be a full lowercase SHA")
         head = self.github.call("GET", f"repos/{repo}/commits/main")["sha"]
-        if head != source_sha and not _descends(self.github, repo, source_sha, head):
+        if head != source_sha and not descends(self.github, repo, source_sha, head):
             raise RefusedError(f"{source_sha} is not a commit of main")
 
     def _newer_commits(self, repo: str, current: str | None) -> list[str]:
@@ -299,7 +299,7 @@ class Publisher:
             match = BRANCH_RE.fullmatch(item["head"]["ref"])
             if item["number"] == number or match is None:
                 continue
-            if _descends(self.github, repo, match.group(1), source_sha):
+            if descends(self.github, repo, match.group(1), source_sha):
                 reason = f"Superseded by #{number}."
                 self._close(repo, item["number"], item["head"]["ref"], reason)
 
