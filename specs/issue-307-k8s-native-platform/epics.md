@@ -2227,6 +2227,7 @@ As a platform maintainer, I want an ApplicationSet matrix of the SCM Provider ge
 - **Given** a repository with a release file and an AppProject, **When** the set syncs, **Then** Application `<service>-<env>` exists with the chart version and digest
 - **Given** a repository without an AppProject, **When** the set syncs, **Then** it is rejected
 - Amended by S4.4 (#422), 2026-12-20: **Given** a service in the tenant catalog `platform/tenancy/tenants/`, **When** the set syncs, **Then** Application `<service>-prod` uses AppProject `<service>` and Application `<service>-test` uses AppProject `<service>-test`. **Given** a service with `kafka: true`, **When** the set syncs, **Then** a second Application per env holds only the Kafka provisioning objects (Job `provision-<service>`, its ConfigMap, SealedSecret `kafka-user-<service>`) in AppProject `<service>-kafka` or `<service>-test-kafka`, because Argo CD kind lists apply to a whole project, not per destination. The allow-list is the set of tenant project files, derived from the catalog.
+- Amended by S8.1 (#457), accepted by the owner on 2026-12-22: the first generator of the matrix is a git files generator over the tenant catalog, not the SCM Provider, so no App key enters a cluster. Each cluster creates only the Applications of its own environment (test and prod are separate clusters). A service is deployed only where its catalog file sets `deploy.<env>: true`, which CI refuses (TN016) until the Deny-mode policies of S6.5 render in that environment. The second Application of a `kafka: true` tenant follows with S5.3; until then such a tenant cannot be deployed.
 
 **Verification:** kind test with fixture repositories
 
@@ -2244,6 +2245,7 @@ As a platform maintainer, I want the `vilna.io/source-sha` and `vilna.io/artifac
 
 - **Given** an Application, **When** read, **Then** `vilna.io/source-sha` and `vilna.io/artifact-digest` equal the `source-sha` and the image digest in the deployed `release.yaml`, also when `main` holds a newer code commit whose release PR is not merged
 - **Given** a chart whose digest differs from `release.yaml`, **When** the PreSync check runs, **Then** the sync fails
+- Amended by S8.2 (#458), 2026-12-22: Argo CD v3.6.3 pins an OCI chart by digest, so there is no PreSync check. The e2e proves that a digest deploys exactly its chart after the version tag has moved, and that an unknown digest deploys nothing. The SCM filter does not exist any more (see S8.1); TN011 and TN015 keep the catalog, the AppProjects and the ApplicationSet equal.
 
 **Verification:** kind test; CI equality check
 
@@ -2267,6 +2269,8 @@ As a security reviewer, I want a required workflow that checks the author is the
 - **Given** a kill or release PR of an allowed shape authored by the org App, **When** the checks have passed, **Then** the App merges it without an approving review, and a human PR of any shape still needs its review
 - **Given** a service chart that renders 2 or more replicas without a PodDisruptionBudget, **When** `service-ci.yml` renders it, **Then** the render-time PDB check fails (FR-37)
 
+- Amended, 2026-12-22 (S8.3, #459): for M-WEB `service-ci.yml` holds only the release-PR shape check. The App is `vilna-release`, not the org App. The kill shape comes with the flags (S19), and the PodDisruptionBudget check with the first service that needs it: the library chart renders the budget itself. The placeholder of a new service may be added by a person. The rulesets are proposed in `docs/service-release.md` and set by the owner.
+
 **Verification:** Workflow tests on fixture PRs (including a kill PR of the allowed shape that passes, and kill PRs that enable a flag, set another variant or touch another file that fail, and a fixture with a human commit pushed onto an App PR branch that fails); ruleset export
 
 **Depends on:** S6.3, S0.2
@@ -2285,6 +2289,7 @@ As a platform maintainer, I want Argo CD Notifications in the cluster posting `d
 - **Given** a stalled sync, **When** time passes, **Then** the status is pending or failure, never success
 - **Given** the credential of the notifications, **When** it is inspected, **Then** it is the `vilna-status` key held as a SealedSecret with statuses write only, no org App key is in the cluster, and `vilna-dispatch` has no statuses write
 - Amended by the owner, 2026-12-22 (S8.4, #460): no App `vilna-status` and no GitHub key in any cluster. Each cluster serves a read-only state page for its own services (service, source SHA, image and chart digest, health, since when), and `promote.yml` reads it. A missing, old or malformed page means "not healthy", and a false page alone can never promote something that was not signed and released. The two criteria above about statuses and the key of the notifications no longer apply. S8.5 and S8.7 use the App `vilna-release` where they name the org App.
+- Amended again, 2026-12-22 (S8.4, #460): there is no separate state page. `promote.yml` asks the site itself: `/version.json` names the commit of the image. An answer counts only when it is not cached (`no-store`, no Cloudflare hit) and every answer of all hosts names the same released commit. An unknown commit, a gap, a cached or an unclear answer means "not healthy". "The site answers" alone never promotes, see the amendment of S8.5.
 
 **Verification:** kind test with a GitHub mock
 
@@ -2306,6 +2311,7 @@ As a release manager, I want a promotion workflow that picks the newest release 
 - **Given** the statuses it gates on (`deploy/test` and `deploy/prod` created by `vilna-status`; `deploy/verify`, `deploy/test-e2e` and any other gate created by the org App), **When** it reads them, **Then** it verifies that each was created by its expected App and refuses to promote when a creator is another actor
 - **Given** a status forged by another actor (a `deploy/test=success` created by a user or by `vilna-dispatch`), **When** it runs, **Then** the commit is not eligible and nothing is promoted
 - **Given** a `deploy/prod=failure` status created by a user or by `vilna-dispatch`, **When** it runs, **Then** it does not count as a failure, nothing is promoted and an alert issue asks a human to review the status
+- Amended, 2026-12-22 (S8.5, #461): only the release that `main` names now is a candidate, not an older soaked one, so a withdrawn release can never reach prod. The gates are a soak of the last 2 hours seen from outside (S8.4), another release seen in test before it, canary analysis switched on for test and prod in the reviewed chart at the released commit, no open `hold-prod`, newer than everything ever deployed to prod, and the origin and signature checks of S6.3 once more. There are no commit statuses, so the criteria about their creator do not apply; the observations are accepted only from runs of `promote.yml` at a commit of `main`. `deploy/verify` and `deploy/test-e2e` stay out until S37.
 
 **Verification:** Python helper tests (100 percent branch coverage) with fixture histories, including a forged-status fixture that blocks promotion
 
@@ -2341,6 +2347,8 @@ As a security reviewer, I want the org App as the only writer of `deploy/prod` (
 - **Given** an eligible commit, **When** promotion runs, **Then** `deploy/prod` fast-forwards and the tag is created
 - **Given** a human push to `deploy/prod`, **When** attempted, **Then** the ruleset rejects it
 
+**Amended on 2026-12-22 (#463):** `deploy/prod` is a record branch that holds only `deploy/chart/release.yaml`. A promotion or a rollback adds one commit and never moves the branch back. `service-rollback.yml` comes with this story. See `specs/issue-438-release-pr/architecture.md`.
+
 **Verification:** Ruleset export; workflow test
 
 **Depends on:** S8.5, S0.2
@@ -2358,6 +2366,15 @@ As an SRE, I want an abort to the stable ReplicaSet on analysis failure, `servic
 - **Given** a failed prod analysis, **When** abort and rollback run, **Then** `deploy/prod` returns to the previous tag within one Argo sync (under 3 minutes)
 - **Given** the failure status on a commit, **When** the next scheduled run starts, **Then** that commit and every earlier one are excluded and nothing promotes while a hold is open
 - **Given** a `hold-prod` issue closed by a human after a failure on commit X, **When** the next run starts, **Then** X and every earlier commit stay excluded and a newer release commit that passes the gates still promotes
+
+**Amended on 2026-12-22 (#464):** there is no commit status. The history of `deploy/prod` excludes a failed commit and every earlier one. A canary that has not finished after an hour, for example because metrics or load are missing, is rolled back like a failed one. A rollback is watched too, but never rolled back.
+
+The 3 minutes of the first criterion cannot hold from the failed analysis on, because `deploy/prod` is put back from outside the cluster. Two numbers replace them. Before prod, test measures the abort and the way of a commit into the cluster; a rollback itself is measured in prod during the second release, because test has none:
+
+- **In the cluster:** Argo Rollouts aborts a bad canary itself. All visitors get the stable version about a minute after the bad measurement.
+- **From outside:** `deploy/prod` names the version before about 10 minutes after an abort (5 minutes of answers, two jobs, and at most 90 seconds until Argo CD sees the commit). For a paused canary it is about 65 minutes. From the commit on, the change is in the cluster in under 3 minutes.
+
+See `docs/service-release.md`, "How fast a bad version is gone".
 
 **Verification:** Rehearsal in P2; unit tests
 

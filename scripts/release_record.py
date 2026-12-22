@@ -20,7 +20,8 @@ SHA_RE = re.compile(r"[0-9a-f]{40}")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
 SERVICE_RE = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?")
 # The tag grammar excludes the build metadata of semver (``+``).
-VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,63})?")
+# ``\d`` would also accept the digits of other scripts.
+VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z][0-9A-Za-z.-]{0,63})?")
 
 HEADER = "# Written only by release-pr.yml of bootstrap-infrastructure. Do not edit.\n"
 PLACEHOLDER = HEADER + "schemaVersion: {schema}\nservice: {service}\n"

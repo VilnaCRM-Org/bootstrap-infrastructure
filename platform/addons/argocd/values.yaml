@@ -33,6 +33,10 @@ argo-cd:
     replicas: 1
   repoServer:
     replicas: 1
+    # How old a cached list of branches may be. The default is 2 minutes; a rollback of
+    # a service must be out in 3 (docs/platform-tenancy.md, "How fast a release arrives").
+    extraArgs:
+      - --revision-cache-expiration=30s
   applicationSet:
     replicas: 1
   notifications:

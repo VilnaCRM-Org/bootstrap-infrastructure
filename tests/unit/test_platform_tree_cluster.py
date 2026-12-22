@@ -1460,9 +1460,10 @@ def fixture_cases() -> list[str]:
 def test_t31_snapshot_order_and_tenancy_fixture_sources(k3d: Harness) -> None:
     assert k3d.run() == 0
     cases = fixture_cases()
+    apps = (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+    # "services" is the input of the discovery case, which builds its own objects.
     assert sorted([*cases, *tpt.GENERATED_FIXTURES]) == sorted(
-        path.stem
-        for path in (ROOT / "tests/fixtures/platform/tenancy/apps").glob("*.yaml")
+        ["services", *(path.stem for path in apps)]
     )
     assert k3d.fake.events == [
         f"stage rewritten=False cases={cases}",
@@ -1624,6 +1625,26 @@ def test_admission_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
     k3d.fake.fail["platform_admission.py e2e"] = done("", 1, "policy boom")
     assert k3d.run() == 1
     assert "admission e2e exited 1: policy boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
+def test_digest_e2e_runs_after_tenancy(k3d: Harness, capsys: Any) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    tenancy = next(i for i, c in enumerate(joined) if "platform_tenancy.py e2e" in c)
+    digest = next(i for i, c in enumerate(joined) if "platform_digest_e2e.py" in c)
+    assert tenancy < digest
+    argv = k3d.fake.calls[digest]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--cluster"] == "k3d" and flags["--repo"] == str(k3d.repo)
+    assert flags["--helm"].endswith("/tools/bin/helm")
+    assert flags["--run-name"].startswith("ptree-")
+
+
+def test_digest_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_digest_e2e.py e2e"] = done("", 1, "digest boom")
+    assert k3d.run() == 1
+    assert "digest e2e exited 1: digest boom" in capsys.readouterr().err
     assert_cleaned(k3d)
 
 

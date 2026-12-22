@@ -13,7 +13,7 @@ spec:
   generators:
     - git:
         repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
-        revision: main
+        revision: refs/heads/main
         directories:
           - path: platform/addons/*
   syncPolicy:
@@ -26,7 +26,7 @@ spec:
       project: 'addon-{{ .path.basename }}'
       source:
         repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
-        targetRevision: main
+        targetRevision: refs/heads/main
         path: '{{ .path.path }}'
         helm:
           releaseName: '{{ .path.basename }}'

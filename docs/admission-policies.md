@@ -113,8 +113,10 @@ Test and prod start in `Audit`. The disposable k3d and kind clusters run in `Den
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 
-**No service may be deployed in an environment before it is in `Deny`.** S8.1 enforces
-that in CI (rule TN016 of issue 457).
+**No service may be deployed in an environment before it is in `Deny`.** CI enforces that:
+rule TN016 of `scripts/platform_tenancy.py check` renders this add-on with the values of the
+environment and refuses `deploy.test: true` or `deploy.prod: true` in the tenant catalog
+while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Changing an environment to Deny
 
