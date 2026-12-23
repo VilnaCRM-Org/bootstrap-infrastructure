@@ -274,7 +274,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:b06fcd2947fb78aa41f6b0f54cee20e659bc19e02bb5a81e0080828fd5d7a61b
+      digest: sha256:1068e6064d61486bc869acfe6d181560fbca417587531039e129f0bccc753be5
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -289,7 +289,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:87898114ca1ebb40a6cf807e5d8ce85da0f951b230a9a2e53f7288428127c449
+      digest: sha256:a14974cb2fd89453975e195ccbf63d6b0ecfe248a0d8ca51bd260d5488c26141
     released: 2026-11-15
     adopted: 2026-12-22
     images:
