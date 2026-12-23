@@ -10,7 +10,7 @@ the one source of truth for the zone. The caller passes the explicit
   nothing is declared and a warning is logged.
 * everything set: three zone settings (Always Use HTTPS on, minimum TLS 1.2,
   TLS 1.3 on) and one zone ruleset that executes the Cloudflare Free Managed
-  Ruleset for the apex and ``www`` hosts.
+  Ruleset on all requests of the zone, as Cloudflare does by default.
 
 Every resource is protected and retained on delete, so removing it from the
 program never reverts the live setting. HSTS and HTTP/2 are deliberately not
@@ -35,6 +35,9 @@ import pulumi
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 FREE_MANAGED_RULESET_ID = "77454fe2d30c4220b5701f6fdfb893ba"
 WAF_PHASE = "http_request_firewall_managed"
+# All requests of the zone. A free zone already runs the ruleset on every host, so a
+# list of hosts here would take the protection away from the others.
+WAF_EXPRESSION = "true"
 # (resource name, zone setting id, value); the pre-apply guard allows only these.
 ZONE_SETTINGS = (
     ("edge-always-use-https", "always_use_https", "on"),
@@ -59,22 +62,21 @@ def _protected(provider: Any) -> Any:
     )
 
 
-def _waf(stack: str, zone_id: str, hosts: list[str], provider: Any) -> None:
+def _waf(stack: str, zone_id: str, provider: Any) -> None:
     """Declare the zone ruleset that runs the Free Managed Ruleset."""
-    quoted = " ".join(f'"{host}"' for host in hosts)
     cloudflare.Ruleset(
         "edge-waf-managed",
         zone_id=zone_id,
         kind="zone",
         phase=WAF_PHASE,
         name=f"{stack} free managed WAF",
-        description="Cloudflare Free Managed Ruleset on the apex and www hosts",
+        description="Cloudflare Free Managed Ruleset on all requests of the zone",
         rules=[
             {
                 "action": "execute",
                 "action_parameters": {"id": FREE_MANAGED_RULESET_ID},
-                "expression": f"(http.host in {{{quoted}}})",
-                "description": "Cloudflare Free Managed Ruleset on apex and www",
+                "expression": WAF_EXPRESSION,
+                "description": "Cloudflare Free Managed Ruleset on all requests",
                 "enabled": True,
             }
         ],
@@ -109,10 +111,9 @@ def declare(
             value=value,
             opts=_protected(provider),
         )
-    hosts = [zone_name, f"www.{zone_name}"]
-    _waf(stack, zone_id, hosts, provider)
+    _waf(stack, zone_id, provider)
     return {
         "zoneId": zone_id,
         "settings": {setting_id: value for _, setting_id, value in ZONE_SETTINGS},
-        "wafHosts": hosts,
+        "wafExpression": WAF_EXPRESSION,
     }

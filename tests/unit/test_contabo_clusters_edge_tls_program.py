@@ -106,7 +106,7 @@ def test_enabled_declares_three_settings_and_one_ruleset(
     assert rule["action"] == "execute"
     assert rule["action_parameters"] == {"id": FREE_ID}
     assert rule["enabled"] is True
-    assert rule["expression"] == '(http.host in {"example.test" "www.example.test"})'
+    assert rule["expression"] == "true"
     assert rec.exports["edgeTls"] == {
         "zoneId": "zone-1",
         "settings": {
@@ -114,7 +114,7 @@ def test_enabled_declares_three_settings_and_one_ruleset(
             "min_tls_version": "1.2",
             "tls_1_3": "on",
         },
-        "wafHosts": ["example.test", "www.example.test"],
+        "wafExpression": "true",
     }
     assert rec.warnings == []
 
@@ -168,6 +168,5 @@ def test_expression_for_the_committed_zones(
     zero_trust = config["contabo-clusters:zeroTrust"] | {"zoneId": "zone-1"}
     rec = _run(monkeypatch, {"enabled": True}, zero_trust, stack=stack)
     ((_, ruleset),) = rec.of("Ruleset").items()
-    assert ruleset["rules"][0]["expression"] == (
-        f'(http.host in {{"{zone}" "www.{zone}"}})'
-    )
+    assert ruleset["zone_id"] == "zone-1"
+    assert ruleset["rules"][0]["expression"] == "true"

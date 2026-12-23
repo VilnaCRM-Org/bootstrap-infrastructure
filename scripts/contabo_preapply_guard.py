@@ -108,6 +108,8 @@ EDGE_ZONE_SETTINGS = frozenset(
 )
 FREE_MANAGED_RULESET_ID = "77454fe2d30c4220b5701f6fdfb893ba"
 WAF_PHASE = "http_request_firewall_managed"
+# Copy of WAF_EXPRESSION in pulumi/clusters/_edge_tls.py: all requests of the zone.
+WAF_EXPRESSION = "true"
 # Issue 694: the cache response rule of ``pulumi/clusters/_edge_cache.py``.
 CACHE_PHASE = "http_response_cache_settings"
 CACHE_STATIC_PATH = "/_next/static/"
@@ -1764,17 +1766,11 @@ def check_preview(document: object) -> GuardResult:
     return GuardResult("preview", tuple(findings))
 
 
-def waf_expression(zone_name: str) -> str:
-    """Return the exact managed-WAF rule expression of a zone."""
-    return f'(http.host in {{"{zone_name}" "www.{zone_name}"}})'
-
-
 def _wanted_expression(values: Mapping[str, Any], config: StackConfig) -> str:
     """Return the exact rule expression of the ruleset's phase and the zone."""
-    zone_name = str(config.zone_name)
     if values.get("phase") == CACHE_PHASE:
-        return cache_expression(zone_name)
-    return waf_expression(zone_name)
+        return cache_expression(str(config.zone_name))
+    return WAF_EXPRESSION
 
 
 def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
