@@ -27,15 +27,16 @@ wins. Tick a step only when you saw what the column "Must be seen" says. Otherwi
 
 ### The release that must not go to prod
 
-**Never promote a release that cannot render in prod.** Prod would never serve it, so `deploy/prod` has no verdict and
-refuses everything newer ([why](service-release.md#the-state-of-a-deployment)). The promotion does not check this.
+**Never promote a release that cannot render in prod.** The promotion does not check this. Until step 20 nobody watches
+prod, so `deploy/prod` gets no verdict and refuses everything newer
+([why](service-release.md#the-state-of-a-deployment)). Later the watch calls such a release failed after an hour.
 
 `2a43b00e` is such a release. It was built before step 5, so its chart does not have `missingChunksNotCached` for prod.
 The release that contains step 5 ([website#601](https://github.com/VilnaCRM-Org/website/pull/601)) must be promoted
 instead, before the prod deploy of step 16.
 
 Until then the issue [website#603](https://github.com/VilnaCRM-Org/website/issues/603) with the label `hold-prod` stops
-every promotion. Only the owner lifts it: after the release of step 8 is merged and test serves it, and before step 10.
+every promotion. Only the owner lifts it: as the first action of step 10, when test serves the release of step 8 and step 9 is good.
 Expect the full two hours in test after that: a run that finds a hold ends at once, and the schedule alone is often too
 late to count them.
 
@@ -112,15 +113,14 @@ Then go on with step 25 of the [release order](service-release.md#owner-steps) (
 
 ## The locks of step 11
 
-This step cannot be tried first, and it can wait, but steps 3, 4 and 12 wait with it, because they share one
-pull request and every prod preview shows it. Read this before you approve it.
+This step was applied on 2026-12-23. What it means from now on:
 
 - `key-escrow` gets a lock **without an end**. No object in it can be deleted or overwritten, also not by us.
   The pre-apply guard accepts a lock only as a create, so the pipeline can never change or remove it.
 - `log-archive` keeps every object for 400 days, `backups-copy-locked` for 30 days. The same guard rule applies.
 - All three buckets are empty at the start and cost nothing until something writes to them.
-- The apply is wrong if the preview shows another period, another bucket name or another account. The guard checks
-  all three ([R2 buckets](r2-buckets.md)). Compare the periods with your intention, because the guard cannot know it.
+- The apply would have been wrong with another period, another bucket name or another account. The guard checks
+  all three ([R2 buckets](r2-buckets.md)).
 
 ## Where older pages differ
 
