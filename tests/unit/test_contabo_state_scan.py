@@ -68,6 +68,35 @@ def test_each_kind_of_plain_secret_is_found_without_its_value(
         assert value not in text
 
 
+def test_the_fingerprint_ignores_only_the_ciphertext(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S39.6: a restore encrypts each secret again; anything else is a difference."""
+    path = tmp_path / "test.json"
+
+    def printed(outputs: dict[str, Any], **resource: Any) -> str:
+        path.write_text(json.dumps(_state(outputs, **resource)), "utf-8")
+        assert scan.main(["--fingerprint", str(path)]) == 0
+        return capsys.readouterr().out.strip()
+
+    first = printed({"key": _encrypted(), "list": [1, {"a": None}]})
+    assert len(first) == 64
+    again = {
+        "key": {**_encrypted(), "ciphertext": "v1:other"},
+        "list": [1, {"a": None}],
+    }
+    assert printed(again) == first
+    others = [
+        printed({"key": "plain", "list": [1, {"a": None}]}),
+        printed({"key": _encrypted(), "list": [2, {"a": None}]}),
+        printed({"key": _encrypted()}),
+        printed({"key": _encrypted(), "list": [1, {"a": None}]}, protect=True),
+    ]
+    assert len({first, *others}) == 5
+    path.write_text("{}", "utf-8")
+    assert scan.main(["--fingerprint", str(path)]) == 1
+
+
 def test_main_scans_a_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
