@@ -11,7 +11,7 @@ passed, or when the owner has accepted that nobody can see them.
 
 | Condition | Who |
 | --- | --- |
-| The checks of [Edge](edge.md#enable) have passed in test, also step 6 (weights and a Traefik restart under load), which needs no kube credentials. The client address check stays open without them. No backend in prod reads the address | Owner |
+| For pull request B, not for A, whose merge is the restart that is measured: the checks of [Edge](edge.md#enable) have passed in test, also step 6 (weights and a Traefik restart under load), which needs no kube credentials. The client address check stays open without them. No backend in prod reads the address | Owner |
 | A canary has run to its end in test. The first release of a service has none, so this is the second release of the website | Release |
 | No pod in prod breaks the hostPort policy ([Edge](edge.md#hostport-policy)). This needs kube credentials for prod. Without them the owner accepts the risk in writing: such a pod keeps running, but does not start again | Owner |
 | Alerts reach somebody ([Observability](observability.md#who-sees-an-alert)), or the owner accepts prod without it | Owner |
@@ -57,8 +57,8 @@ commit. In pull request B two Applications need the CRDs of another one: `holdin
 Application stays failed, and the next commit on `main`, of any content, repairs it. A failed
 one hurts nobody meanwhile, because no public host leads to the cluster.
 
-**Between B and C at least one other commit must reach `main`, 10 minutes after B or later.**
-Then the route of the holding page exists before that of the website. The older one wins when
+**Between B and C at least one other commit must reach `main`, 10 minutes after B or later. Wait
+10 minutes after that commit too, then merge C.** Then the route of the holding page exists before that of the website. The older one wins when
 both name a host, and the quick way back of step 18 of [Website launch](website-launch.md)
 needs that.
 
