@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
@@ -26,13 +27,19 @@ SECRET_NAMES = (
     "privatekey",
     "apikey",
     "userdata",
+    "oauth2pass",
 )
+HEX_32 = re.compile(r"[0-9a-f]{32}")
 
 
 def _encrypted(node: Mapping[str, Any]) -> bool:
-    """Return True for Pulumi's secret: a 32-digit signature and a ciphertext."""
-    signature = set(node) - {"ciphertext", "plaintext"}
-    return "ciphertext" in node and [len(key) for key in signature] == [32]
+    """Return True for Pulumi's secret: a hex signature pair and a ciphertext."""
+    rest = [item for item in node.items() if item[0] not in ("ciphertext", "plaintext")]
+    return (
+        isinstance(node.get("ciphertext"), str)
+        and len(rest) == 1
+        and all(HEX_32.fullmatch(str(part)) for part in rest[0])
+    )
 
 
 def strings(

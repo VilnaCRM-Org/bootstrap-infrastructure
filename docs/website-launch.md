@@ -31,7 +31,7 @@ that step.
 | Before | Question |
 | --- | --- |
 | Step 7 | The site reports its own health, and a rollback after a finished promotion takes about 11 to 22 minutes. Accept both? ([The risk that remains](service-release.md#the-risk-that-remains)) |
-| Step 13 | Has step 6 of [Edge](edge.md#enable) passed in test: weights, and a Traefik restart under load? It is a condition, not a choice |
+| Step 13 | Has step 6 of [Edge](edge.md#enable) passed in test: weights, and a Traefik restart under load? ADR-52 requires it, and it needs kube credentials for test |
 | Step 13 | Without kube credentials nobody can check that no prod pod breaks the hostPort policy ([Edge](edge.md#hostport-policy)). Accept the risk? Such a pod keeps running, but does not start again |
 | Step 13 | Make kube credentials for prod first ([Personal kube credentials](cloudflare-access.md#personal-kube-credentials), not tried yet, start with test), or accept that nobody can look into the cluster? Without them step 18 is the first proof of everything in prod |
 | Step 13 | No alert reaches a person yet. Choose a receiver first ([Observability](observability.md)), or accept it? |
@@ -110,5 +110,6 @@ preview. Read this before you approve it.
 | Page | What it says | What counts |
 | --- | --- | --- |
 | [Edge](edge.md#enable), step 4, and [Public hosts](cloudflare-access.md#public-hosts-s310) | Open all hosts with the holding page first, in two applies | Right for test. In prod the hosts open in steps 18 and 19, after the website runs, with `enabled` and `serve` in one apply |
+| [Edge](edge.md#enable) | Prod only after every check has passed in test, and the hostPort check is required for prod | That is the rule. Only the owner can waive a check that needs kube credentials (steps 5 and 6, hostPort), in writing, before step 13 |
 | `docs/runbooks/first-serve.md` of `website`, step 1 | Check the Service with `kubectl port-forward` before the hand-over | Only possible with kube credentials. Otherwise step 18 is the check |
 | The same page, "Open items" | The release flow accepts an image with a stale predecessor | It refuses it since 2026-12-23 ([why](service-release.md#an-image-keeps-the-files-of-the-last-release)) |

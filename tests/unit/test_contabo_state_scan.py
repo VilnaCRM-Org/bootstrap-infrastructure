@@ -52,6 +52,8 @@ def test_encrypted_values_and_ids_are_clean(outputs: dict[str, Any]) -> None:
         ({"auth": {"accessToken": {"value": "plain"}}}, "plain value under a secret"),
         ({"password": _encrypted(plaintext='"plain"')}, "plain value under a secret"),
         ({"secret": {"ciphertext": "plain"}}, "plain value under a secret name"),
+        ({"password": {"4" * 32: "plain", "ciphertext": "x"}}, "plain value under a"),
+        ({"oauth2Pass": "plain"}, "plain value under a secret name"),
         ({"a job-pass key": 1}, "value of PULUMI_CONFIG_PASSPHRASE"),
         ({"job-pass": {"note": PEM}}, "private key block"),
     ],
