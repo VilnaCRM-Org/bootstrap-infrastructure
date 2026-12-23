@@ -32,9 +32,10 @@ of `release.yaml` on `main`:
 **The usual cause is two pushes in a row:** the first is released after the second was built. **The way out is the next push
 to `main`.** To publish the same commit again does not help, because it reads the same `release.yaml`.
 
-**For an urgent fix** a maintainer starts **Release PR** with `service` and `allow-stale-predecessor`. All other checks stay. The
-pull request then says that the files of the last release are missing: an open page can fail to load a script until it is
-reloaded. A person merges it. The schedule does not try again to merge it, also with `RELEASE_AUTO_MERGE`.
+**For an urgent fix** a maintainer starts **Release PR** with `service` and `allow-stale-predecessor`. All other checks
+stay. The pull request then says that the files of the last release are missing: an open page can fail to load a script
+until it is reloaded. This run never merges it, also not with `RELEASE_AUTO_MERGE`: a person does. If a release pull
+request of the same commit was closed before, give `source-sha` too, or nothing is opened.
 
 **Not covered: prod can skip releases that only test had.** An image is sure to keep the files of the two builds before
 it, and older ones for 14 days (`docs/serving.md` of `website`). If prod is more than two releases **and** more than 14 days behind,

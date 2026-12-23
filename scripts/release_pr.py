@@ -290,7 +290,8 @@ class Publisher:
             number = self._create(repo, base, record, blob, plan.stale)
         head = self._verify(repo, number, base, record)
         self._supersede(repo, number, record.source_sha)
-        merged = self._merge(repo, number, head)
+        # A person reads the warning about the missing files before the merge.
+        merged = not plan.stale and self._merge(repo, number, head)
         return f"release pull request #{number} is {'merged' if merged else 'open'}"
 
     def _unchanged(self, repo: str, base: str, plan: Plan) -> str:

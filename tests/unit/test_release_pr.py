@@ -484,6 +484,14 @@ def publish(github: FakeGitHub, plan: rp.Plan) -> str:
     return rp.Publisher(github, BOT).open(plan)  # type: ignore[arg-type]
 
 
+def test_a_release_without_the_last_files_is_never_merged_by_the_app() -> None:
+    github = released()
+    publisher = rp.Publisher(github, BOT, True)  # type: ignore[arg-type]
+    assert publisher.open(open_plan(stale=True)) == "release pull request #1 is open"
+    assert not [item for item in github.writes if item.endswith("/merge")]
+    assert publisher.open(open_plan()) == "release pull request #1 is merged"
+
+
 @pytest.mark.parametrize("stale", [False, True])
 def test_the_pull_request_says_when_files_are_missing(
     monkeypatch: pytest.MonkeyPatch, stale: bool
