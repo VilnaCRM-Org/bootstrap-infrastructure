@@ -3665,15 +3665,13 @@ def test_public_record_is_refused_while_public_hosts_are_off() -> None:
 
 
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
-    """Both serve; prod opens with www alone, then with the M-WEB set (S3.10)."""
+    """Both stacks publish the M-WEB set (S3.10)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         committed = guard.parse_stack_config(text, name)
         everything = ("apex", "www", "app")
-        # docs/website-launch.md: step 18 opens www, step 19 the other two.
-        allowed = {everything} if name == "rehearsal" else {("www",), everything}
-        assert committed.public_hosts in allowed
+        assert committed.public_hosts == everything
         # Prod may go back with serve: false; the records stay (step 18, way back).
         assert committed.public_serve or name == "main"
         assert {
