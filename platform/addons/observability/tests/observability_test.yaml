@@ -17,8 +17,9 @@ tests:
     template: templates/metrics.yaml
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in prod
+  - it: is off with the switch
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: false}
     templates: [templates/alerting.yaml, templates/kube-state-metrics.yaml, templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/rules.yaml, templates/servicemonitors.yaml]
     asserts:
       - hasDocuments: {count: 0}

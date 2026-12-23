@@ -7,7 +7,7 @@ the VictoriaMetrics operator, and kube-state-metrics for container restarts.
 charts use, ServiceMonitor and PrometheusRule. Stories: S9.1 (#468) and S9.2 (#469); choice: ADR-13
 in the [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
 
-Both add-ons are on in test and in the local end-to-end run, and off in prod.
+Both add-ons are on in test, in prod and in the local end-to-end run.
 
 | Setting | Test | Prod |
 | --- | --- | --- |
