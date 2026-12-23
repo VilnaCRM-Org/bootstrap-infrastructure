@@ -1,0 +1,42 @@
+# kubernetes-replicator, off by default. It copies an object with the annotation
+# replicator.v1.mittwald.de/replicate-to from a trusted namespace into the namespaces that
+# the annotation names (docs/platform-tree.md).
+enabled: false
+
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+
+# The only namespaces that it can write to: it gets a Role in each. `edge` is for the
+# certificate of the HTTPS listener. No namespace with routes may be here, because Traefik
+# reads the Secrets of those (ADR-52).
+targets: [edge]
+
+kubernetes-replicator:
+  fullnameOverride: replicator
+  image:
+    repository: quay.io/mittwald/kubernetes-replicator
+    tag: v2.12.6@sha256:454b19e4db4e036e50e18753904cc768d31de40b7613ecf926890810409a98b1
+    pullPolicy: IfNotPresent
+  # Who may push. Whoever writes there writes to every target.
+  pushAllowedSourceNamespaces: [cert-manager]
+  # Secrets stay off until something needs them: the replicator has no option for single
+  # namespaces, so it would then read every Secret of the cluster, the sealing key and the
+  # keys of Argo CD included. Turning it on is a decision of its own.
+  replicationEnabled:
+    secrets: false
+    configMaps: true
+    roles: false
+    roleBindings: false
+    serviceAccounts: false
+  # templates/rbac.yaml has the account and its rights.
+  serviceAccount:
+    create: false
+    name: replicator
+  resources:
+    requests:
+      cpu: 5m
+      memory: 32Mi
+    limits:
+      memory: 96Mi

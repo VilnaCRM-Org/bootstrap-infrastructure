@@ -10,6 +10,9 @@ resources:
   - addon-admission-policies.yaml
   - addon-cloudflared.yaml
   - addon-edge.yaml
+  - addon-sealed-secrets.yaml
+  - addon-cert-manager.yaml
+  - addon-replicator.yaml
   - addon-holding-page.yaml
   - addon-status-page.yaml
   - platform-tenancy.yaml

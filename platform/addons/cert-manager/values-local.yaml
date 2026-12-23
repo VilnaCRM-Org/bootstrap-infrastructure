@@ -1,0 +1,8 @@
+enabled: true
+# The k3d and kind servers get an address from a Docker network.
+apiServer:
+  cidrs: [172.16.0.0/12, 192.168.0.0/16]
+# Proves the CRDs, the webhook and the signer in the e2e without a credential.
+issuers:
+  privateCa:
+    enabled: true

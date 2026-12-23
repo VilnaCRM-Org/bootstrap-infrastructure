@@ -1,0 +1,144 @@
+{{- if .Values.enabled }}
+{{- $issuers := .Values.issuers }}
+# Issuers of this namespace and no ClusterIssuers: for those the controller would need to
+# read the Secrets of every namespace.
+{{- $servers := dict
+  "staging" "https://acme-staging-v02.api.letsencrypt.org/directory"
+  "prod" "https://acme-v02.api.letsencrypt.org/directory" }}
+{{- if $issuers.cloudflareDns01.enabled }}
+{{- if not $issuers.cloudflareDns01.zones }}
+{{- fail "issuers.cloudflareDns01.zones must name the zones of the solver token" }}
+{{- end }}
+{{- $token := $issuers.cloudflareDns01.tokenSecret }}
+---
+# Strict scope: it unseals only under this name in this namespace, and only with the
+# sealing key of its cluster.
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: {{ required "issuers.cloudflareDns01.tokenSecret.name is required" $token.name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  encryptedData:
+    {{ required "issuers.cloudflareDns01.tokenSecret.key is required" $token.key }}: {{ required "issuers.cloudflareDns01.tokenSecret.encryptedValue is required" $token.encryptedValue }}
+  template:
+    metadata:
+      name: {{ $token.name }}
+      namespace: {{ $.Release.Namespace }}
+{{- range $env, $server := $servers }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt-{{ $env }}
+  annotations:
+    {{- toYaml $issuers.annotations | nindent 4 }}
+spec:
+  acme:
+    server: {{ $server }}
+    # Created by cert-manager: the key of its own ACME account.
+    privateKeySecretRef:
+      name: letsencrypt-{{ $env }}-account
+    solvers:
+      - selector:
+          dnsZones:
+            {{- toYaml $issuers.cloudflareDns01.zones | nindent 12 }}
+        dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: {{ $token.name }}
+              key: {{ $token.key }}
+{{- end }}
+{{- end }}
+{{- if $issuers.http01.enabled }}
+{{- range $env, $server := $servers }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt-http01-{{ $env }}
+  annotations:
+    {{- toYaml $issuers.annotations | nindent 4 }}
+spec:
+  acme:
+    server: {{ $server }}
+    # Created by cert-manager: the key of its own ACME account.
+    privateKeySecretRef:
+      name: letsencrypt-http01-{{ $env }}-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: {{ required "issuers.http01.ingressClassName is required" $issuers.http01.ingressClassName }}
+{{- end }}
+{{- end }}
+{{- if $issuers.privateCa.enabled }}
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: private-ca-root
+  annotations:
+    {{- toYaml $issuers.annotations | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: private-ca
+  annotations:
+    {{- toYaml $issuers.annotations | nindent 4 }}
+spec:
+  isCA: true
+  commonName: {{ $issuers.privateCa.commonName }}
+  secretName: private-ca
+  duration: 87600h
+  renewBefore: 8760h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Never
+  issuerRef:
+    name: private-ca-root
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: private-ca
+  annotations:
+    {{- toYaml $issuers.annotations | nindent 4 }}
+spec:
+  ca:
+    secretName: private-ca
+{{- end }}
+{{- with .Values.originCertificate }}
+{{- if .enabled }}
+{{- if not .dnsNames }}
+{{- fail "originCertificate.dnsNames must name the hosts" }}
+{{- end }}
+---
+# For the HTTPS listener of the edge. The replicator copies the Secret to `edge`.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: origin-tls
+  annotations:
+    {{- toYaml $issuers.annotations | nindent 4 }}
+spec:
+  secretName: origin-tls
+  secretTemplate:
+    annotations:
+      replicator.v1.mittwald.de/replicate-to: edge
+  dnsNames:
+    {{- toYaml .dnsNames | nindent 4 }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ required "originCertificate.issuer is required" .issuer }}
+    kind: Issuer
+{{- end }}
+{{- end }}
+{{- end }}

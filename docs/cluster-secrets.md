@@ -172,7 +172,7 @@ every peer node of the same stack: rotating one node's WireGuard key needs the
 new public key committed AND a reinstall of every peer, because each peer's
 `wg0.conf` embeds it. After rotating the sealing pair, commit the
 new `sealingCertSha256`, store a new custody row and re-seal every
-SealedSecret. Rotation of the k3s token takes effect on the next reinstall of
+SealedSecret ([how](platform-tree.md#switch-on-order)). Rotation of the k3s token takes effect on the next reinstall of
 every node.
 
 ## Deferred

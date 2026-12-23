@@ -121,6 +121,7 @@ known_first_party = [
     "platform_library_chart_crd",
     "platform_observability",
     "platform_rollouts_smoke",
+    "platform_secrets_e2e",
     "platform_services",
     "platform_tenancy",
     "platform_tree",

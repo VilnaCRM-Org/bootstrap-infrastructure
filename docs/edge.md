@@ -114,6 +114,39 @@ modes the NetworkPolicy admits every source, so `CF-Connecting-IP` must not be
 trusted there. `hostPort` mode also needs a namespace `edge` without the Pod
 Security level `baseline` or `restricted`, which both forbid hostPort.
 
+## HTTPS to the origin
+
+Off everywhere (S3.2). `gateway.tls.enabled` adds one HTTPS listener per host on port 8443, with
+the certificate in the Secret `origin-tls` of the namespace `edge`. Turn it on when a host
+leaves the tunnel or when the connector must use TLS to Traefik.
+
+- **TLS 1.2 is the lowest version**, and ALPN offers `h2` and `http/1.1`. Both are in the TLS
+  options `default` of the file provider, so Traefik needs no CRD of its own. The render fails
+  when they are missing.
+- **Headers are treated as on port 8000:** a name with other characters than letters, digits
+  and `-` is dropped or the request is refused.
+- The certificate is made in `cert-manager` and copied, so the token of the zone is never in
+  `edge`. **Traefik still may not read Secrets in other namespaces.**
+
+To turn it on, first take steps 1 to 6 of the
+[switch-on order](platform-tree.md#switch-on-order). Then, in one pull request:
+
+1. Merge `platform/addons/edge/tests/values/origin-tls.yaml` into the values of the
+   environment.
+2. In `platform/addons/cloudflared/templates/networkpolicy.yaml`, allow port 8443 next to 8000.
+   Otherwise the connector cannot reach the listener.
+3. In `platform/addons/observability/templates/_helpers.tpl`, extend the router name
+   `edge-ep-web` to `edge-ep-websecure`. Otherwise the alerts and a canary do not count the
+   requests over HTTPS.
+
+The hosts move only after that, when the address of their origin in the tunnel configuration
+changes to HTTPS on port 443 of `traefik.edge.svc.cluster.local`. Check: each host answers
+over HTTPS, and the certificate is one of Let's Encrypt.
+
+The e2e does the first step with a certificate of the private CA and checks with a client in
+place of the connector: TLS 1.2 and 1.3 work, TLS 1.1 fails in the handshake, both ALPN
+protocols are chosen, and forged and invalid headers do not reach the backend.
+
 ## Access of Traefik
 
 - **Kubernetes API.** The Traefik chart grants read access to every Secret in the
@@ -387,9 +420,9 @@ state of `main`.
   header is not met. The owner has not decided yet whether backends read
   `CF-Connecting-IP` instead (ADR-52, open point 1). Until then no backend may trust
   a client-address header.
-- There is no TLS listener and no certificate at the origin, and the website does not need
-  them: Cloudflare ends the TLS connection, redirects HTTP to HTTPS
+- The [HTTPS listeners](#https-to-the-origin) are off. The website does not need them:
+  Cloudflare ends the TLS connection, redirects HTTP to HTTPS
   ([Cloudflare edge TLS](cloudflare-edge-tls.md)), and the connector reaches Traefik inside
-  the cluster. S3.2 adds both with cert-manager when a host leaves the tunnel.
+  the cluster.
 - Not proven before the first enable: the API server egress on the WireGuard
   network, and two proxies on two real nodes.

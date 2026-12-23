@@ -110,6 +110,17 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "argo-rollouts": frozenset({CLUSTER_KIND_CRD}),
+    "cert-manager": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+        }
+    ),
+    "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
+    "replicator": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
     "observability": frozenset({CLUSTER_KIND_CRD}),
     "admission-policies": frozenset(
@@ -125,14 +136,32 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # writes one Role and RoleBinding in the namespace whose Rollouts it runs.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
+# `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
+# `replicator` writes its copies in `edge`.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
-    "observability": ("argo-rollouts", "edge", "website", "website-test"),
+    "observability": (
+        "argo-rollouts",
+        "cert-manager",
+        "edge",
+        "website",
+        "website-test",
+    ),
+    "replicator": ("edge",),
+    "sealed-secrets": ("kube-system", "cert-manager", "observability"),
     "status-page": ("edge", "holding-page", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
-RBAC_PINNED = ("argo-rollouts", "edge", "observability", "status-page")
+RBAC_PINNED = (
+    "argo-rollouts",
+    "cert-manager",
+    "edge",
+    "observability",
+    "replicator",
+    "sealed-secrets",
+    "status-page",
+)
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
 # PT017: only the test cluster may have the status page. Each entry is an add-on and the
@@ -2656,6 +2685,16 @@ def _chart_smoke(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     _phase(deps, "chart smoke", argv, cfg.timeout * 4)
 
 
+def _secrets_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
+    """Prove Sealed Secrets and the RBAC of cert-manager (S4.3, S4.11)."""
+    script = cfg.repo / "scripts" / "platform_secrets_e2e.py"
+    argv = [sys.executable, str(script), "e2e", "--cluster", cfg.cluster]
+    argv += ["--kubectl", state.tools["kubectl"]]
+    argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
+    argv += ["--root", str(cfg.srv), "--timeout", str(cfg.timeout)]
+    _phase(deps, "secrets e2e", argv, cfg.timeout * 8)
+
+
 def _edge_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     """Turn on the edge and the holding page through Argo CD and probe them.
 
@@ -2667,7 +2706,7 @@ def _edge_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
     argv += ["--kubectl", state.tools["kubectl"]]
     argv += ["--kubeconfig", str(cfg.kubeconfig), "--repo", str(cfg.repo)]
     argv += ["--root", str(cfg.srv), "--timeout", str(cfg.timeout)]
-    _phase(deps, "edge e2e", argv, cfg.timeout * 8)
+    _phase(deps, "edge e2e", argv, cfg.timeout * 12)
 
 
 def _canary_e2e(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
@@ -2709,6 +2748,7 @@ def _e2e_body(cfg: E2EConfig, deps: Deps, state: E2EState) -> None:
         _digest_e2e(cfg, deps, state)
         _rollouts_smoke(cfg, deps, state)
         _chart_smoke(cfg, deps, state)
+        _secrets_e2e(cfg, deps, state)
         _edge_e2e(cfg, deps, state)
     print(
         f"e2e: {cfg.cluster} passed at snapshot {sha} (source HEAD {source}, {flag})",

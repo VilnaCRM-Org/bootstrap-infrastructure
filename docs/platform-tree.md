@@ -387,6 +387,9 @@ in the Docker network of the cluster and proves that Argo CD deploys a chart by 
 (S8.2). The phase removes the container at its end; the teardown also removes everything with
 the run label.
 
+`scripts/platform_secrets_e2e.py` follows after the smoke tests, see
+[What the e2e proves](#what-the-e2e-proves).
+
 ## Adding an add-on
 
 1. Create `platform/addons/<dir>/` with `Chart.yaml`, the vendored chart,
@@ -434,16 +437,127 @@ permission check in `gitops-engine/pkg/sync/sync_context.go`), so every add-on
 project would need the kind `Namespace`, and an add-on could then change the Pod
 Security labels of its own namespace.
 
-## Core add-ons of S4.3 that are not here
+## Secrets and certificates
 
-- **metrics-server** is part of k3s (only `traefik` is disabled), so there is no
-  add-on for it.
-- **Sealed Secrets and kubernetes-replicator** are postponed (decided on 2026-12-22).
-  The website, the first service, has no in-cluster Secret and needs neither. Issue
-  421 stays open for them. Sealed Secrets comes first, before the first story that
-  needs a sealed value, such as the solver token of S3.2. It must run in
-  `kube-system`, where first boot puts the sealing key, with `--key-renew-period=0`,
-  and it must pass the unseal test of S4.3.
+Four parts bring secrets into a cluster (S4.3, S4.11, S3.2). **All of them are off in test
+and prod**, and the website needs none of them. The local e2e runs all four.
+
+| Part | What it does | On |
+| --- | --- | --- |
+| metrics-server | Part of k3s (only `traefik` is disabled), so there is no add-on for it. The k3d e2e waits until it measures the node | everywhere, by k3s |
+| `platform/addons/sealed-secrets` | Unseals a SealedSecret from Git into a Secret of its namespace | only in the e2e |
+| `platform/addons/cert-manager` | Issues certificates and renews them | `local`, with a private CA |
+| `platform/addons/replicator` | Copies a certificate from `cert-manager` to `edge` | only in the e2e |
+
+### Sealed Secrets
+
+- **One key per cluster, and it never renews.** First boot creates the Secret
+  `sealing-key-bootstrap` in `kube-system` ([Cluster secrets](cluster-secrets.md)).
+  `keyrenewperiod` is `"0"`, and the render fails on another value.
+- **The controller cannot make a key.** It runs in the namespace `sealed-secrets` and may
+  only read Secrets in `kube-system`. If the key is missing, it stops with an error. With
+  the upstream rights it would make a key that nobody has a copy of. Its rights include the
+  other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
+- **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
+  `observability`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
+  in one reviewed pull request. No namespace with routes may be in it (ADR-52). A namespace
+  must exist before the controller starts; it skips a missing one until its next start.
+- **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.
+
+### cert-manager
+
+- **It works in one namespace.** The upstream ClusterRoles read and write every Secret of the
+  cluster. `templates/rbac.yaml` replaces them with Roles in `cert-manager`, pinned in
+  `platform/rbac/cert-manager.yaml` (PT015).
+- **Therefore the issuers are `Issuer` objects and not ClusterIssuers.** A ClusterIssuer needs
+  the right to read Secrets in every namespace. All Certificates are in `cert-manager`.
+
+| Value | Issuers | Credential |
+| --- | --- | --- |
+| `issuers.cloudflareDns01` | `letsencrypt-staging`, `letsencrypt-prod` | the Cloudflare token, one SealedSecret for both |
+| `issuers.http01` (client switch) | `letsencrypt-http01-staging`, `letsencrypt-http01-prod` | none |
+| `issuers.privateCa` (client switch) | `private-ca` | none; cert-manager creates the CA |
+
+`privateKeySecretRef` in the ACME issuers is no credential to provide: cert-manager writes the
+key of its own ACME account there.
+
+- **Do not turn `enabled` back off** in `cert-manager` or `sealed-secrets` while their objects
+  exist. The upstream charts cannot protect their CRDs from Argo CD, so a sync with prune
+  deletes the CRDs, and with them every Certificate or every SealedSecret and the Secrets
+  that came from them. Set the replica count to 0 instead.
+- **Bump cert-manager before it is turned on in test.** v1.21.3 has the known bug
+  CVE-2026-97054. v1.21.4 of 2026-12-17 has the fix and is 14 days old on 2026-12-31.
+- To bump it, replace `charts/*.tgz`, then set the versions and the annotation in
+  `Chart.yaml`, the four images in `values.yaml` and the pins. Compare `templates/rbac.yaml`
+  with the upstream `rbac.yaml` files of the new version. `platform_tree.py vendor` does not
+  support this chart, because it writes tag and digest as one value.
+
+### Replicator
+
+It copies only from `cert-manager` and only to `edge`, and only an object with the annotation
+`replicator.v1.mittwald.de/replicate-to`. **`replicationEnabled.secrets` is `false`:** the
+replicator reads a kind in all namespaces and has no option for less. With Secrets on it could
+read every Secret of the cluster, the sealing key included. Step 6 below decides that.
+
+### Switch-on order
+
+Each step is one pull request with its digests in `platform/versions.yaml`. Merge a step only
+when the check of the step before has passed. Do test completely before prod. The files are
+those of the environment, for example `values-test.yaml`.
+
+| Step | Change | Check |
+| --- | --- | --- |
+| 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
+| 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs only step 1 | A test alert arrives |
+| 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
+| 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
+| 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |
+| 6. Replicator | `namespaces`: `replicator`. Then `enabled: true` and `kubernetes-replicator.replicationEnabled.secrets: true` in `replicator`, with `secrets` in the pinned ClusterRole and Role. **This one needs an explicit decision of the owner** | The Secret `origin-tls` exists in `edge` |
+| 7. HTTPS listener | [Edge](edge.md#https-to-the-origin) | There |
+
+A cluster that never leaves the tunnel needs steps 1 and 2 only.
+
+Owner steps, which no pull request and no agent does:
+
+1. Record the custody of the sealing key ([Cluster secrets](cluster-secrets.md)). A
+   SealedSecret is worth nothing after a rebuild without that key.
+2. Before step 4: in the Cloudflare dashboard, create an API token with the permissions Zone /
+   DNS / Edit and Zone / Zone / Read, for the one zone of the environment. Give it no account
+   permission. Use one token per cluster.
+3. Take the certificate, which is public, out of the escrow file and compare its fingerprint
+   with `sealingCertSha256` in `pulumi/clusters/Pulumi.rehearsal.yaml` (test) or
+   `Pulumi.main.yaml` (prod):
+
+   ```bash
+   openssl pkcs12 -in sealing-test-<prefix>.p12 -nokeys -clcerts -out sealing-test.crt
+   openssl x509 -in sealing-test.crt -outform DER | sha256sum
+   ```
+
+4. Seal the token. The command reads it from the terminal, so it is in no file and in no
+   shell history. End the input with Ctrl-D twice, without Enter:
+
+   ```bash
+   kubeseal --raw --scope strict --namespace cert-manager \
+     --name cloudflare-dns01-token --cert sealing-test.crt --from-file=/dev/stdin
+   ```
+
+   The output is not a secret. It is the value of `tokenSecret.encryptedValue`.
+5. Merge step 6 only after a decision that the replicator may read every Secret.
+
+After `ROTATE=sealing`, seal every value again with the new certificate.
+
+### What the e2e proves
+
+`scripts/platform_secrets_e2e.py` runs before the edge phase, on k3d and kind, with a key that
+it makes for that cluster:
+
+- without a key the controller stops and makes none; it may not create Secrets in `kube-system`;
+- a SealedSecret unseals, and its copy in another namespace does not;
+- a new controller unseals the SealedSecret that exists already, with the same single key;
+- cert-manager issues the private CA with its narrow Roles, and the API server refused it nothing.
+
+The edge phase then takes steps 6 and 7 with a certificate of the private CA. **Not proven:**
+DNS-01, Let's Encrypt and the real sealing key. They need the token and the owner.
 
 ## API server access of the add-ons
 
@@ -678,12 +792,14 @@ enable order and hostPort policy are in [edge](edge.md).
   repository, and waits until Argo CD has them Synced and Healthy. Then it requests
   all three hosts and expects the text of the holding page, sends forged address
   headers, checks that only the connector pod gets in (k3d only) and tries the pods
-  of the hostPort policy as server dry-runs. For these it stops the Argo CD
+  of the hostPort policy as server dry-runs. Before that it turns on the
+  [HTTPS listeners](edge.md#https-to-the-origin) and tries them. For the dry-runs it stops the Argo CD
   controller and lifts the profile `restricted` in `edge`.
 
 | Rule | Fails when |
 | --- | --- |
 | ED001 | The Traefik image is not the pinned one. |
+| ED002, ED004, ED008 with HTTPS | The HTTPS listeners break the rules below for their own port, or lack the TLS 1.2 floor, the two ALPN protocols or the certificate `origin-tls` of the namespace `edge`. Without the switch there is no port, listener or rule for HTTPS. |
 | ED002 | The Service is not a ClusterIP with only port 80, does not select the pods, or a pod uses a hostPort, the node network or another web port. Or the web entry point keeps request headers whose name has other characters than letters, digits and `-`, which a backend can take for a trusted header (`aliasHeadersStrategy: delete`; the edge chart demands the same of the load entry point). Or the metrics lack the route or Service labels or their own ClusterIP Service. |
 | ED003 | Prod has fewer than two replicas, no required hostname anti-affinity that selects its own pods, or no PodDisruptionBudget that selects them and allows one eviction. |
 | ED004 | The NetworkPolicy does not select the pods or admits anything but the connector pods on the web port and vmagent on 9100, or egress is more than kube-dns, single API servers on 6443 and port 8080 of the route namespaces. |
