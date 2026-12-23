@@ -1,0 +1,49 @@
+"""Serve the date of the last successful read of the flag files as a metric.
+
+The relay writes this date only to /info, as JSON. The standard library is enough.
+"""
+
+import http.server
+import json
+import urllib.request
+from datetime import datetime
+
+INFO = "http://127.0.0.1:1032/info"
+METRIC = "flags_last_refresh_timestamp_seconds"
+HELP = "Unix time of the last successful read of all flag files."
+
+
+def render(info: bytes) -> bytes:
+    """Return the metric for one answer of /info."""
+    stamp = datetime.fromisoformat(json.loads(info)["cacheRefresh"]).timestamp()
+    text = f"# HELP {METRIC} {HELP}\n# TYPE {METRIC} gauge\n{METRIC} {stamp:.0f}\n"
+    return text.encode()
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    """GET /metrics, and 503 when the relay does not answer."""
+
+    timeout = 5
+
+    def do_GET(self) -> None:
+        if self.path != "/metrics":
+            self.send_error(404)
+            return
+        try:
+            with urllib.request.urlopen(INFO, timeout=2) as answer:
+                body = render(answer.read(65536))
+        except (OSError, ValueError, KeyError, TypeError):
+            self.send_error(503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; version=0.0.4")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args: object) -> None:
+        """Write no line per scrape."""
+
+
+if __name__ == "__main__":
+    http.server.ThreadingHTTPServer(("", 9102), Handler).serve_forever()

@@ -1,0 +1,13 @@
+# The disposable clusters. They have no GitHub token, so the flag file is in the chart.
+enabled: false
+environment: test
+retriever:
+  kind: configmap
+  definitions:
+    example: |
+      example.enabled:
+        variations: {"on": true, "off": false}
+        defaultRule: {variation: "on"}
+      example.dark:
+        variations: {"on": true, "off": false}
+        defaultRule: {variation: "off"}

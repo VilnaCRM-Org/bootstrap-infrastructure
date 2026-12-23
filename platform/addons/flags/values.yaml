@@ -1,0 +1,68 @@
+# GO Feature Flag relay proxy. Disabled by default: an environment renders nothing
+# until a reviewed change enables it (docs/feature-flags.md, "Switch on").
+enabled: false
+# repository, tag and digest equal the pins of addons.flags (PT009).
+image:
+  repository: docker.io/gofeatureflag/go-feature-flag
+  tag: v1.59.1
+  digest: sha256:6491e4ff62e2f9cd6e9d26abb409c4d856ffb24c89977c34da841d42768a0f74
+refreshImage:
+  repository: docker.io/library/python
+  tag: 3.14.10-alpine3.24
+  digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+# test or prod. Only pods in service namespaces of this environment may ask for flags.
+environment: ""
+retriever:
+  # github: the relay reads each file of `sources` from the GitHub API.
+  # configmap: the files of `definitions` are in this chart, for a cluster that cannot
+  # reach GitHub.
+  kind: github
+  # A kill of a flag must work within 2 minutes (ADR-39), so at most 60.
+  pollingSeconds: 30
+  timeoutSeconds: 10
+  # Secret in this namespace with the key `token`: a GitHub token that may only read
+  # the repositories below. Created out of band. Without it GitHub allows 60 requests
+  # per hour, and the render fails when `sources` and `pollingSeconds` need more.
+  tokenSecret: ""
+  # One flag file per service: {repository: VilnaCRM-Org/website, branch: main,
+  # path: deploy/flags/test.yaml}. One file that cannot be read or parsed stops the
+  # updates of all of them (docs/feature-flags.md, "Limits").
+  sources: []
+  # For `configmap`: name of a service -> text of its flag file.
+  definitions: {}
+# Writes one JSON line per evaluation to the log, for a shipper to Kafka. The user key is
+# part of it, so the services must send a hashed one (docs/feature-flags.md).
+evaluationLog:
+  enabled: false
+networkPolicy:
+  # Not reachable on port 443, which GitHub needs. The first five entries equal the
+  # class `external` of platform/tenancy/values.yaml, the others its nodeCidrs.
+  externalExcept:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10
+    - 85.190.234.133/32
+    - 185.177.116.94/32
+    - 212.90.121.155/32
+    - 217.76.61.160/32
+# ServiceMonitor and alerts. They count only when the add-on observability has this
+# namespace in `watch` and `targets`.
+monitoring:
+  enabled: true
+  # The flags are stale after this long without a successful read.
+  staleSeconds: 300
+resources:
+  relay:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  refresh:
+    requests:
+      cpu: 5m
+      memory: 24Mi
+    limits:
+      memory: 48Mi

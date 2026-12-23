@@ -1,0 +1,76 @@
+# vmalert-tool tests of the rules in platform/addons/flags/templates/monitoring.yaml. The
+# clock of vmalert-tool starts at 2000-01-01, which is 946684800.
+rule_files:
+  - rules.yaml
+evaluation_interval: 30s
+tests:
+  - name: a relay that reads its flags is quiet
+    interval: 30s
+    input_series:
+      - series: up{namespace="flags",job="flags",endpoint="monitoring",pod="a"}
+        values: 1x40
+      - series: gofeatureflag_flag_loaded{namespace="flags",pod="a",flag_name="website.banner"}
+        values: 1x40
+      - series: flags_last_refresh_timestamp_seconds{namespace="flags",pod="a"}
+        values: 946684800+30x40
+    alert_rule_test:
+      - {eval_time: 18m, groupname: flags, alertname: FlagsRelayDown, exp_alerts: []}
+      - {eval_time: 18m, groupname: flags, alertname: FlagsNotLoaded, exp_alerts: []}
+      - {eval_time: 18m, groupname: flags, alertname: FlagsStale, exp_alerts: []}
+      - {eval_time: 18m, groupname: flags, alertname: MetricsSourceMissing, exp_alerts: []}
+
+  - name: flags that are not read again are reported after 5 minutes, also beside a fresh pod
+    interval: 30s
+    input_series:
+      - series: flags_last_refresh_timestamp_seconds{namespace="flags",pod="a"}
+        values: 946684800x40
+      - series: flags_last_refresh_timestamp_seconds{namespace="flags",pod="b"}
+        values: 946684800+30x40
+    alert_rule_test:
+      - {eval_time: 5m, groupname: flags, alertname: FlagsStale, exp_alerts: []}
+      - eval_time: 7m
+        groupname: flags
+        alertname: FlagsStale
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: The flag relay has read no flag file for 5 minutes; changes and kills of flags have no effect.
+
+  - name: a relay without any flag is reported
+    interval: 30s
+    input_series:
+      - series: up{namespace="flags",job="flags",endpoint="monitoring",pod="a"}
+        values: 1x40
+      # A series that another namespace makes up.
+      - series: gofeatureflag_flag_loaded{namespace="website",pod="a",flag_name="forged"}
+        values: 1x40
+    alert_rule_test:
+      - eval_time: 6m
+        groupname: flags
+        alertname: FlagsNotLoaded
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: flags, job: flags, endpoint: monitoring, pod: a}
+            exp_annotations:
+              summary: The flag relay runs without any flag; every service uses the defaults in its code.
+
+  - name: a relay that is gone is reported, and so is its missing date
+    interval: 30s
+    input_series:
+      - series: up{namespace="flags",job="flags",endpoint="monitoring",pod="a"}
+        values: 0x40
+    alert_rule_test:
+      - {eval_time: 4m, groupname: flags, alertname: FlagsRelayDown, exp_alerts: []}
+      - eval_time: 6m
+        groupname: flags
+        alertname: FlagsRelayDown
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: No flag relay answers for 5 minutes; every service uses the defaults in its code.
+      - eval_time: 11m
+        groupname: flags
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: flags, job: flags}
+            exp_annotations:
+              summary: No refresh date from the flag relay; nobody is told about stale flags.

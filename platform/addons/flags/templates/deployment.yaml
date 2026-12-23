@@ -1,0 +1,122 @@
+{{- if .Values.enabled }}
+{{- $r := .Values.retriever }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flags
+  labels:
+    {{- include "flags.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- include "flags.selector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "flags.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ print (include "flags.config" .) (.Files.Get "files/refresh_metrics.py") | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: relay
+          image: {{ include "flags.image" .Values.image | quote }}
+          command: [/go-feature-flag, --config=/etc/goff/goff-proxy.yaml]
+          {{- if $r.tokenSecret }}
+          env:
+            {{- range $index, $_ := $r.sources }}
+            - name: FLAGS_RETRIEVERS_{{ $index }}_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $r.tokenSecret | quote }}
+                  key: token
+            {{- end }}
+          {{- end }}
+          ports:
+            - name: ofrep
+              containerPort: 1031
+            - name: monitoring
+              containerPort: 1032
+          # The relay opens its ports after the first read of all flag files.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: monitoring
+            periodSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: monitoring
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: monitoring
+          securityContext:
+            {{- include "flags.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.relay | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/goff
+              readOnly: true
+            - name: state
+              mountPath: /state
+            {{- if eq $r.kind "configmap" }}
+            - name: definitions
+              mountPath: /definitions
+              readOnly: true
+            {{- end }}
+        # The relay has no metric for the age of its flags. This one reads the date from
+        # /info of the relay and has no token.
+        - name: refresh
+          image: {{ include "flags.image" .Values.refreshImage | quote }}
+          command: [python3, -I, -B, /app/refresh_metrics.py]
+          ports:
+            - name: refresh
+              containerPort: 9102
+          securityContext:
+            {{- include "flags.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.refresh | nindent 12 }}
+          volumeMounts:
+            - name: script
+              mountPath: /app
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: flags
+            items:
+              - key: goff-proxy.yaml
+                path: goff-proxy.yaml
+        - name: script
+          configMap:
+            name: flags
+            items:
+              - key: refresh_metrics.py
+                path: refresh_metrics.py
+        - name: state
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- if eq $r.kind "configmap" }}
+        - name: definitions
+          configMap:
+            name: flags-definitions
+        {{- end }}
+{{- end }}

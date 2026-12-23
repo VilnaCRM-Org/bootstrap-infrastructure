@@ -8,6 +8,8 @@ namespaces:
     enabled: false
   edge:
     enabled: false
+  flags:
+    enabled: false
   holding-page:
     enabled: false
   observability:

@@ -1,0 +1,268 @@
+suite: flags
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+  - templates/service.yaml
+  - templates/networkpolicy.yaml
+  - templates/monitoring.yaml
+tests:
+  - it: renders nothing in test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing in the disposable clusters
+    values: [../values.yaml, ../values-local.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: reads every flag file from GitHub, and the token is not in the configuration
+    values: [../values.yaml, ../values-prod.yaml]
+    set: &on
+      enabled: true
+      retriever.tokenSecret: flags-github
+      retriever.sources:
+        - {repository: VilnaCRM-Org/website, branch: main, path: deploy/flags/prod.yaml}
+        - {repository: VilnaCRM-Org/crm, branch: main, path: deploy/flags/prod.yaml}
+    template: templates/configmap.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal:
+          path: data["goff-proxy.yaml"]
+          value: |
+            server:
+              mode: http
+              port: 1031
+              monitoringPort: 1032
+            # Without a prefix the relay reads every environment variable as configuration.
+            envVariablePrefix: FLAGS_
+            hideBanner: true
+            disableVersionHeader: true
+            # The default is debug, which logs request bodies and turns profiling on.
+            logLevel: info
+            logFormat: json
+            enablePprof: false
+            swagger:
+              enabled: false
+            pollingInterval: 30000
+            # A new pod that cannot read the flags does not become ready, so the old one stays.
+            startWithRetrieverError: false
+            # A restarted container starts with the last flags when GitHub is down.
+            persistentFlagConfigurationFile: /state/flags.yaml
+            retrievers:
+              - kind: github
+                repositorySlug: "VilnaCRM-Org/website"
+                branch: "main"
+                path: "deploy/flags/prod.yaml"
+                timeout: 10000
+              - kind: github
+                repositorySlug: "VilnaCRM-Org/crm"
+                branch: "main"
+                path: "deploy/flags/prod.yaml"
+                timeout: 10000
+  - it: the committed values of test need only the switch
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex: {path: 'data["goff-proxy.yaml"]', pattern: 'path: "deploy/flags/test.yaml"'}
+  - it: gives the token to every retriever from the Secret
+    values: [../values.yaml, ../values-prod.yaml]
+    set: *on
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: FLAGS_RETRIEVERS_0_TOKEN
+              valueFrom: {secretKeyRef: {name: flags-github, key: token}}
+            - name: FLAGS_RETRIEVERS_1_TOKEN
+              valueFrom: {secretKeyRef: {name: flags-github, key: token}}
+      - notExists: {path: "spec.template.spec.containers[1].env"}
+  - it: runs one hardened pod that keeps serving until the next one has its flags
+    values: [../values.yaml, ../values-prod.yaml]
+    set: *on
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy.rollingUpdate, value: {maxUnavailable: 0, maxSurge: 1}}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.enableServiceLinks, value: false}
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - equal: {path: "spec.template.spec.containers[0].securityContext", value: &hardened {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}, seccompProfile: {type: RuntimeDefault}}}
+      - equal: {path: "spec.template.spec.containers[1].securityContext", value: *hardened}
+      - equal: {path: "spec.template.spec.containers[0].resources", value: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 128Mi}}}
+      - equal: {path: "spec.template.spec.containers[1].resources", value: {requests: {cpu: 5m, memory: 24Mi}, limits: {memory: 48Mi}}}
+  - it: a changed configuration rolls the pod
+    values: [../values.yaml, ../values-prod.yaml]
+    set: *on
+    template: templates/deployment.yaml
+    asserts:
+      - matchRegex: {path: 'spec.template.metadata.annotations["checksum/config"]', pattern: "^[0-9a-f]{64}$"}
+  - it: the service is not public
+    values: [../values.yaml, ../values-prod.yaml]
+    set: *on
+    template: templates/service.yaml
+    asserts:
+      - equal: {path: spec.type, value: ClusterIP}
+
+  - it: denies everything that no policy names
+    values: [../values.yaml, ../values-prod.yaml]
+    set: *on
+    template: templates/networkpolicy.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec, value: {podSelector: {}, policyTypes: [Ingress, Egress]}}
+  - it: admits only services of its environment that ask for flags, and vmagent
+    values: [../values.yaml, ../values-prod.yaml]
+    set: *on
+    template: templates/networkpolicy.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {vilna.io/tier: service, vilna.io/env: prod}}
+                  podSelector: {matchLabels: {vilna.io/egress-flags: "true"}}
+              ports: [{protocol: TCP, port: 1031}]
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
+              ports: [{protocol: TCP, port: 1032}, {protocol: TCP, port: 9102}]
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal: {path: "spec.egress[1].to[0].ipBlock.cidr", value: 0.0.0.0/0}
+      - contains: {path: "spec.egress[1].to[0].ipBlock.except", content: 10.0.0.0/8}
+      - equal: {path: "spec.egress[1].ports", value: [{protocol: TCP, port: 443}]}
+  - it: test admits only test services
+    values: [../values.yaml, ../values-test.yaml]
+    set: *on
+    template: templates/networkpolicy.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: 'spec.ingress[0].from[0].namespaceSelector.matchLabels["vilna.io/env"]', value: test}
+
+  - it: a cluster without GitHub gets its flags from the chart, and no way out
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true}
+    asserts:
+      - template: templates/configmap.yaml
+        hasDocuments: {count: 2}
+      - template: templates/configmap.yaml
+        documentIndex: 0
+        matchRegex: {path: 'data["goff-proxy.yaml"]', pattern: 'kind: file\n    path: "/definitions/example.yaml"'}
+      - template: templates/configmap.yaml
+        documentIndex: 1
+        exists: {path: 'data["example.yaml"]'}
+      - template: templates/deployment.yaml
+        notExists: {path: "spec.template.spec.containers[0].env"}
+      - template: templates/deployment.yaml
+        contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: definitions, mountPath: /definitions, readOnly: true}}
+      - template: templates/networkpolicy.yaml
+        documentIndex: 1
+        notExists: {path: spec.egress}
+
+  - it: writes one JSON line per evaluation when asked
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true, evaluationLog.enabled: true}
+    template: templates/configmap.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'data["goff-proxy.yaml"]', pattern: '- kind: log\n    logFormat: ''\{"event":"flag_evaluation","flag":\{\{ printf "%q" .Key \}\}'}
+  - it: has no exporter by default
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true}
+    template: templates/configmap.yaml
+    documentIndex: 0
+    asserts:
+      - notMatchRegex: {path: 'data["goff-proxy.yaml"]', pattern: "exporters:"}
+  - it: monitoring can be left out
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true, monitoring.enabled: false}
+    template: templates/monitoring.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: keeps no metric with a label that clients choose
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true}
+    template: templates/monitoring.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.endpoints[0].metricRelabelings[0].action", value: keep}
+      - notMatchRegex: {path: "spec.endpoints[0].metricRelabelings[0].regex", pattern: request}
+
+  - it: refuses an unknown environment
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true, environment: ""}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: environment must be test or prod}
+  - it: refuses a switch-on without a flag file
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, retriever.sources: []}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: retriever.sources must list at least one flag file}
+  - it: refuses more reads than GitHub allows without a token
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.tokenSecret: ""}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "retriever: 240 requests per hour are more than the 50 that GitHub leaves without a token"}
+  - it: refuses more reads than one GitHub user has for two clusters
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.pollingSeconds: 10, retriever.sources: [{repository: x/a, branch: main, path: deploy/flags/a.yaml}, {repository: x/a, branch: main, path: deploy/flags/b.yaml}, {repository: x/a, branch: main, path: deploy/flags/c.yaml}, {repository: x/a, branch: main, path: deploy/flags/d.yaml}, {repository: x/a, branch: main, path: deploy/flags/e.yaml}, {repository: x/a, branch: main, path: deploy/flags/f.yaml}, {repository: x/a, branch: main, path: deploy/flags/g.yaml}]}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "retriever: 2520 requests per hour are more than the 2400 that GitHub leaves with a token"}
+  - it: refuses a poll that is too slow for a kill within 2 minutes
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.pollingSeconds: 61}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: retriever.pollingSeconds must be from 10 to 60}
+  - it: refuses a repository that is not owner and name
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.sources: [{repository: "https://github.com/x/y", branch: main, path: deploy/flags/prod.yaml}]}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "retriever.sources: repository must be <owner>/<name>"}
+  - it: refuses a file outside deploy/flags
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.sources: [{repository: x/y, branch: main, path: secrets.yaml}]}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "retriever.sources: x/y needs a branch and a path deploy/flags/<name>.yaml"}
+  - it: refuses the same file twice
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.sources: [&one {repository: x/y, branch: main, path: deploy/flags/prod.yaml}, *one]}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: retriever.sources must name each file once}
+  - it: refuses definitions beside GitHub
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.definitions: {a: b}}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: retriever.definitions is only for the kind configmap}
+  - it: refuses sources beside definitions
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true, retriever.tokenSecret: flags-github}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "retriever: the kind configmap needs definitions, and no sources or tokenSecret"}
+  - it: refuses an unknown kind
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.kind: s3}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: retriever.kind must be github or configmap}
+  - it: refuses an image without a digest
+    values: [../values.yaml, ../values-local.yaml]
+    set: {enabled: true, image.digest: ""}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "image digests must match ^sha256:[0-9a-f]{64}$"}
