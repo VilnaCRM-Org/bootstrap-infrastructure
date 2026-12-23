@@ -6,6 +6,7 @@ import itertools
 import json
 import sys
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -317,6 +318,28 @@ def test_a_newer_release_replaces_one_that_has_soaked(world: World) -> None:
     world.release(C4)
     assert world.serve(C3) is None
     assert world.serve(C4, runs=9) == C4
+
+
+def test_a_release_merged_during_the_soak_starts_it_again(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+
+    def during(pause: int) -> None:
+        # C3 soaks for an hour. Then the App merges C4, and its canary ends later.
+        if pause == 5:
+            world.release(C4)
+            merged = datetime.fromtimestamp(world.now, tz=timezone.utc)
+            world.github.merged = merged.isoformat()
+        world.serves = C3 if pause < 6 else C4 if pause > 6 else None
+
+    world.during, world.serves = during, C2
+    assert world.run() == 0
+    # One run has no time for a second whole soak, so prod gets neither of the two.
+    assert world.pauses == pm.WAIT // pm.PAUSE
+    assert "healthy for 105 of 120 minutes" in world.text
+    assert world.chosen() is None
+    assert world.serve(C4) == C4
 
 
 @pytest.mark.parametrize("bad", [None, C4, C2])
@@ -938,6 +961,10 @@ def test_a_state_from_anywhere_else_is_ignored(
     world.github.add_run(2, head_sha=OLDER)
     assert world.run("locate") == 0
     assert (world.root / "output").read_text() == "run-id=2\n"
+    # The end of a run of `release-pr.yml` starts one too.
+    world.github.add_run(4, event="workflow_run")
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=4\n"
 
 
 def test_many_foreign_artifacts_never_hide_the_trusted_one(world: World) -> None:
