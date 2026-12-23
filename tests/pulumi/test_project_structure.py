@@ -270,7 +270,12 @@ def test_issue20_closeout_evidence_tracks_external_manual_steps() -> None:
 def test_dependabot_watches_the_pulumi_projects() -> None:
     """Both live projects pin their packages below ``pulumi/``, not in ``uv.lock``."""
     updates = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
-    watched = {(u["package-ecosystem"], u["directory"]) for u in updates["updates"]}
-    assert ("pip", "/pulumi") in watched  # nosec B101
+    watched = {
+        folder
+        for update in updates["updates"]
+        if update["package-ecosystem"] == "pip"
+        for folder in update["directories"]
+    }
     for project in ("clusters", "state-backend"):
+        assert f"/pulumi/{project}" in watched  # nosec B101
         assert (ROOT / "pulumi" / project / "requirements.txt").is_file()  # nosec B101

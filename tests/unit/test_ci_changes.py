@@ -42,6 +42,13 @@ def test_docs_change_runs_python_contract_tests_only():
     assert _only(ci_changes.classify(["CHANGELOG.md"]))
 
 
+@pytest.mark.parametrize(
+    "path", ["ruff.toml", ".ruff.toml", "ty.toml", "CONTRIBUTING.md"]
+)
+def test_root_files_that_a_python_job_reads_run_it(path):
+    assert ci_changes.classify([path])["python"]
+
+
 def test_empty_path_list_classifies_nothing():
     assert _only(ci_changes.classify([]))
 

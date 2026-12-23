@@ -834,8 +834,8 @@ writes ConfigMaps there, from reviewed commits.
 ### Before it is enabled
 
 The values of steps 1 to 4 are committed and on in test and in prod
-([Switching on prod](prod-switch-on.md)). Nobody has seen a measured canary in the live cluster
-yet.
+([Switching on prod](prod-switch-on.md)). One canary of the website ran in test on
+2026-12-23 ([Drills](website-prod-record.md#drills)). None is recorded in prod yet.
 
 **No load pod is normal without `continuous`.** The Job then exists only while a canary runs:
 Argo Rollouts creates it with the background analysis and deletes it at the end. The first

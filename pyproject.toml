@@ -206,6 +206,7 @@ source_modules = [
     "scripts.prod_watch",
     "scripts.release_pr",
     "scripts.release_record",
+    "scripts.release_shape",
     "scripts._canary_gate",
     "scripts._soak",
     "scripts.promote",

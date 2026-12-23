@@ -164,8 +164,8 @@ the Makefile are unchanged, so local runs use the developer's Docker cache.
 Heavy pull request jobs skip themselves when none of the files they read
 changed. Each gated workflow starts with a `Detect changes` job that runs the
 stdlib-only `scripts/ci_changes.py` on `git diff base...head` and exposes
-boolean groups (`python`, `platform`, `bats`, `docker`, `yaml`, `evidence`,
-`service_publish`). Heavy jobs declare `needs: changes` plus the condition
+boolean groups (`python`, `platform`, `bats`, `docker`, `yaml`,
+`service_publish`, and in `pr-heavy.yml` also `cluster`). Heavy jobs declare `needs: changes` plus the condition
 `!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.<group> == 'true')`,
 so a failed or skipped `Detect changes` job runs the gated jobs instead of
 silently skipping them. The path-to-group

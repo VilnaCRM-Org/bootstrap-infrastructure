@@ -1,10 +1,11 @@
 """Offline run of the Contabo pre-apply guard (issue 768, ``make test-guardrails``).
 
-The required check ``Local Battery`` runs this. It gives the guard the same commands
-as the apply job of ``contabo-pulumi.yml``: first on the committed files of
-``pulumi/clusters``, then on small previews in ``tests/fixtures/contabo_guard``. The
-guard must accept the first preview and refuse each of the others, for the reason in
-``REFUSED``. It needs no credentials and no network.
+The required check ``Local Battery`` runs this. It gives
+``contabo_preapply_guard.py`` the same commands as the apply job of
+``contabo-pulumi.yml``: first on the committed files of ``pulumi/clusters``, then on
+small previews in ``tests/fixtures/contabo_guard``. The guard must accept the first
+preview and refuse each of the others, for the reason in ``REFUSED``. It needs no
+credentials and no network.
 """
 
 from __future__ import annotations

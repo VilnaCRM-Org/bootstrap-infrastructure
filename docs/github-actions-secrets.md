@@ -98,7 +98,7 @@ job, which re-reads the pull request before any credentialed job runs.
 deployment branch policy gates nothing in intake; but `contabo-pulumi.yml`
 runs on the dispatched PR branch, so its apply jobs use the dedicated
 `contabo-test` and `contabo-prod` environments, which admit PR branches;
-the shared `test`/`prod` environments stay limited to `main` (see
+no workflow uses the old shared environments `test` and `prod` (see
 `docs/contabo-provider.md` "Workflow and availability"). The
 approval for `up` is the required reviewer of the `contabo-test` and
 `contabo-prod` GitHub environments; each `up` asks for one approval, on `apply-run`. Required settings for both environments: required reviewer

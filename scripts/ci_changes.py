@@ -30,8 +30,13 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "platform/**",
         "charts/**",
         "README.md",
+        "CONTRIBUTING.md",
         "AGENTS.md",
         "*.py",
+        # They would override pyproject.toml, so adding one runs the linters.
+        "ruff.toml",
+        ".ruff.toml",
+        "ty.toml",
         ".coveragerc",
         ".gitignore",
         ".env.dist",

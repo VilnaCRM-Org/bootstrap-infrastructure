@@ -44,7 +44,8 @@ gh api -X PATCH "repos/$WEB/git/refs/heads/deploy/prod" -f sha="$NEW"
 
 The last command must fail with `Repository rule violations found`. If it succeeds, prod still serves the same release,
 because the files are the same. Then open a `hold-prod` issue as above, and repair the ruleset "deploy/prod: only the
-release App" before the next promotion.
+release App". The new commit has no tag and no verdict, and it repeats the record of its parent, so the automation takes it
+for a rollback. Keep the hold until Claude has checked how the next promotion treats it.
 
 ## Drill 1: a bad version
 
