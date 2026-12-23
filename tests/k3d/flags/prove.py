@@ -24,9 +24,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 CHART = ROOT / "platform/addons/flags"
 IMAGES = {
-    "python": "docker.io/library/python:3.14.10-alpine3.24",
-    "kafka": "docker.io/apache/kafka:4.1.1",
-    "vector": "docker.io/timberio/vector:0.51.1-distroless-static",
+    "python": "docker.io/library/python:3.14.10-alpine3.24"
+    "@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67",
+    "kafka": "docker.io/apache/kafka:4.1.1"
+    "@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40",
+    "vector": "docker.io/timberio/vector:0.51.1-distroless-static"
+    "@sha256:c7d98459352019bbc41904e5a16b1d938bf5c631ac3c0fe6d44c9d9788c8753b",
 }
 TOPIC = "flags.evaluations.v1"
 BROKER = ("--bootstrap-server", "localhost:9092")

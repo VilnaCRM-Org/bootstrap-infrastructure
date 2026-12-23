@@ -35,15 +35,15 @@ k3d needs a helper image from a host that the machine could not reach.
 
 | Check | Result |
 | --- | --- |
-| `rollout` | Pass. During a rollout 10781 requests with a new connection each got an answer. The 10 open connections lost 10 of 11826 requests (9 or 10 in every run), when the old pod closed them |
+| `rollout` | Pass. During a rollout 10803 requests with a new connection each got an answer. The 10 open connections lost 10 of 11800 requests (9 or 10 in every run), when the old pod closed them |
 | `policy` | Pass. Only a labelled pod of the environment reaches port 1031. Ports 1032 and 9102 are closed to services; the admin API refuses a call without a key and with a made-up key; no profiler |
-| `change` | Pass. A merged change is live after 29.5 s (17 to 30 s in all runs) |
-| `broken` | Pass. One broken file stops the updates of all services; the old flags stay. Live 19.4 s after the repair |
-| `outage` | Pass. The last flags stay, a new pod does not replace the old one, and without any relay the client uses its default. Back after 12.0 s |
+| `change` | Pass. A merged change is live after 29.4 s (17 to 30 s in all runs) |
+| `broken` | Pass. One broken file stops the updates of all services; the old flags stay. Live 17.1 s after the repair |
+| `outage` | Pass. The last flags stay, a new pod does not replace the old one, and without any relay the client uses its default. Back after 11.2 s |
 | `steps` | Pass. 0, 1.2, 5.0 and 24.8 % of 3000 users; nobody drops out |
-| `ramp` | Pass. 0, 26.1, 52.5, 78.4 and 100 % |
-| `shipped` | Pass. With Kafka down: 9499 answers, no error, 99 % within 2.3 ms, 19 goroutines before and after. All 9499 events in Kafka 12.2 s after it is back |
-| `direct` | Pass, which means the fault is still there: the Kafka exporter goes from 33 to 9522 goroutines and from 79 to 136 MiB in 9494 answers |
+| `ramp` | Pass. 0, 25.5, 51.2, 77.0 and 100 % |
+| `shipped` | Pass. With Kafka down: 9517 answers, no error, 99 % within 2.2 ms, 19 goroutines before and after. All 9517 events in Kafka 11.8 s after it is back |
+| `direct` | Pass, which means the fault is still there: the Kafka exporter goes from 32 to 9524 goroutines and from 78 to 140 MiB in 9496 answers |
 
 Without the `preStop` pause of the chart, each rollout refused new connections for about a
 second (7 to 12 of 470 requests in three runs).

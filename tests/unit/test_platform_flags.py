@@ -61,7 +61,7 @@ def serve(handler: type[http.server.BaseHTTPRequestHandler]) -> Any:
 @pytest.fixture(name="port")
 def fixture_port(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
     relay, metrics = serve(Info), serve(script.Handler)
-    monkeypatch.setattr(script, "INFO", f"http://127.0.0.1:{relay.server_port}/info")
+    monkeypatch.setattr(script, "RELAY", f"127.0.0.1:{relay.server_port}")
     yield metrics.server_port
     for server in (relay, metrics):
         server.shutdown()
@@ -102,7 +102,7 @@ def test_without_a_date_there_is_no_metric(
 def test_a_relay_that_is_gone_gives_no_metric(
     port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(script, "INFO", "http://127.0.0.1:1/info")
+    monkeypatch.setattr(script, "RELAY", "127.0.0.1:1")
     assert get(port)[0] == 503
 
 
@@ -185,9 +185,12 @@ def test_every_flag_of_the_disposable_clusters_has_its_two_variations() -> None:
 def test_the_proof_uses_the_pinned_images() -> None:
     pins = load("platform/versions.yaml")["addons"]["flags"]["images"]
     python = next(pin for pin in pins if pin["name"].endswith("/python"))
-    reference = f"{python['name']}:{python['tag']}"
+    reference = f"{python['name']}:{python['tag']}@{python['digest']}"
     proof = ROOT / "tests/k3d/flags"
-    assert f'"{reference}"' in (proof / "prove.py").read_text(encoding="utf-8")
+    code = (proof / "prove.py").read_text(encoding="utf-8")
+    pinned = re.findall(r'"(docker\.io/[^"]+)"\s+"(@sha256:[0-9a-f]{64})"', code)
+    assert len(pinned) == code.count("docker.io/") == 3
+    assert reference in ["".join(parts) for parts in pinned]
     scene = (proof / "scene.yaml").read_text(encoding="utf-8")
     images = re.findall(r"image: (.+)", scene)
     assert images == [f'"@{{images.{name}}}"' for name in ("python", "kafka", "vector")]

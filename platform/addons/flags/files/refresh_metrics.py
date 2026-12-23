@@ -3,14 +3,15 @@
 The relay writes this date only to /info, as JSON. The standard library is enough.
 """
 
+import contextlib
+import http.client
 import http.server
 import json
 import signal
 import sys
-import urllib.request
 from datetime import datetime
 
-INFO = "http://127.0.0.1:1032/info"
+RELAY = "127.0.0.1:1032"
 METRIC = "flags_last_refresh_timestamp_seconds"
 HELP = "Unix time of the last successful read of all flag files."
 
@@ -32,9 +33,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_error(404)
             return
         try:
-            with urllib.request.urlopen(INFO, timeout=2) as answer:
-                body = render(answer.read(65536))
-        except (OSError, ValueError, KeyError, TypeError):
+            relay = http.client.HTTPConnection(RELAY, timeout=2)
+            with contextlib.closing(relay):
+                relay.request("GET", "/info")
+                body = render(relay.getresponse().read(65536))
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
             self.send_error(503)
             return
         self.send_response(200)

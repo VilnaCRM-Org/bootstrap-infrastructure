@@ -91,11 +91,11 @@ sends the lines to the Kafka topic `flags.evaluations.v1`. That shipper (Vector)
 the platform yet; it comes with S37.11.
 
 **The Kafka exporter of the relay is not used.** While Kafka is down, it keeps one
-goroutine for every evaluation: 9494 evaluations left 9489 of them and 57 MiB, and
+goroutine for every evaluation: 9496 evaluations left 9492 of them and 62 MiB, and
 nothing limits it. At the memory limit the relay dies, and all flags fall back to the
 defaults. The webhook exporter behaves the same way; with it the relay stopped answering
 after about 9000 evaluations. With the log, the number of goroutines stayed the same and
-all 9499 events were in Kafka 12 seconds after it came back.
+all 9517 events were in Kafka 12 seconds after it came back.
 
 For the shipper:
 
