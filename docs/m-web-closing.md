@@ -13,10 +13,10 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 
 | Check | Time | Result |
 | --- | --- | --- |
-| `make contabo-network-check` | 19:56:00 | 85.190.234.133, 185.177.116.94, 212.90.121.155 and 217.76.61.160: TCP 22, 80, 443, 2379, 2380, 6443, 9100, 10249 and 10250 all filtered. Nothing open, closed or in error |
+| `make contabo-network-check` | 19:56:00 | All four nodes: TCP 22, 80, 443, 2379, 2380, 6443, 9100, 10249 and 10250 all filtered. Nothing open, closed or in error |
 | `make edge-tls-probe HOST=<host> WAF=1` for `vilnacrm.com` and `www` | 19:56:15 | Redirect 301 to HTTPS, TLS 1.1 refused, TLS 1.2 with `h2`, WAF probe 403 by Cloudflare |
 | `make edge-tls-probe HOST=app.vilnacrm.com` | 19:56:16 | The same, without the WAF probe |
-| One request without a login to each public hostname | 19:56:31 | `status.vilnacrmtest.com`, `kube-main-1` to `-3` and `kube-rehearsal-1`: 302 to the Cloudflare Access login. The apex, `www` and `app` of both zones: 200. `flags`, `api`, `argocd` and `grafana` of `vilnacrm.com`, and `argocd` and `grafana` of `vilnacrmtest.com`: no DNS record |
+| One request without a login to each public hostname | 19:56:31 | `status.vilnacrmtest.com`, `kube-main-1` to `-3` and `kube-rehearsal-1`: 302 to the Cloudflare Access login. The apex, `www` and `app` of both zones: 200. `flags` and `api` of `vilnacrm.com`: no DNS record |
 | The zone gate (`check_delegation`) | 19:56:17 | Accepts `vilnacrm.com` and `vilnacrmtest.com`. Refuses `iana.org`, which is not on Cloudflare, with the message of H4 |
 | `Contabo Site Probe`, [run 51425268929](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51425268929), on `main` with the public hosts of prod | 20:00:54 | `ok` for all eleven hostnames: apex, `www` and `app` of both zones, `status` of test, and the four `kube` hosts |
 | Logs of the applies [51353443808][r1], [51389766947][r2], [51415048888][r3] and [51417762817][r4] | 19:57 | About 21,000 lines. `gitleaks` and a search for eight kinds of secrets: 0 findings |
@@ -76,8 +76,8 @@ Claude writes the results into this page and the [M-WEB record](m-web-record.md)
 
 The recommendations come from Claude. Nothing is decided until the owner writes it. To follow all of them, one comment is enough:
 
-> I follow the recommendations for the decisions 5 to 10 in `docs/m-web-closing.md`. I know that 6, 7, 9a and 9b give up a
-> proof and that 10a gives up a limit.
+> I follow the recommendations for the decisions 5 to 10 in `docs/m-web-closing.md`. I know that 6, 7, 9a, 9b and 10c give up a
+> proof, that 8 gives up a control and that 10a gives up a limit. The key of `vilnacrm-app` is moved by <date>.
 
 To differ, name the number and your answer. Claude then changes the text of the stories.
 
@@ -86,15 +86,15 @@ To differ, name the number and your answer. Claude then changes the text of the 
 | 5 | `api`, `flags` and `shadow-api` get their records with their services, and until then they do not resolve (S3.7, S3.10) | **Accept** | Nothing is given up, the check comes later. A name without a record shows less than an error page |
 | 6 | The website took the apex and `www` without a holding page before it (S3.7, S39.12) | **Accept** | **PROOF GIVEN UP:** nobody ever saw the holding page on these two hosts. It is proven on `app`. The moment is over, so it cannot be made up in prod |
 | 7 | The WAF probe on prod is enough without a test with the ruleset off (S36.9) | **Accept** | **PROOF GIVEN UP:** the 403 does not show that our own rule blocks, because Cloudflare runs the same rules on every free zone. Switching them off would weaken a live zone |
-| 8 | Who may use `CF-Connecting-IP`, open point 1 of ADR-52 (S3.1) | **Option (a):** a backend reads only this header, behind the connector-only NetworkPolicy, after a passed header check ([Edge](edge.md#client-address)) | No proof is given up. The text "the edge always overwrites" goes, and the header check becomes a condition of the first service that reads the address. The website does not read it |
+| 8 | Who may use `CF-Connecting-IP`, open point 1 of ADR-52 (S3.1) | **Option (a)**, only with all four conditions of [Edge](edge.md#client-address): the backend reads only this header; the edge runs in tunnel mode and admits only the connector; the NetworkPolicy of the backend admits only the Traefik pods; a header check has passed in its environment | **CONTROL GIVEN UP:** the edge does not overwrite the header, so without the third condition another pod could forge the address. That Cloudflare replaces a value sent by a client is not proven yet, the header check has to show it. The website does not read the address |
 | 9a | No scratch server for the provider (S38.1) | **Accept** | **PROOF GIVEN UP:** five known faults and a change of the reinstall fields are known from the documentation and the source, and stopped by guards, but were never tried. Read the preview with care at each provider update |
 | 9b | No separate proof of the provider firewall (S1.3) | **Accept** | **PROOF GIVEN UP:** nobody saw this filter drop a packet alone. The host filter was proven alone on 2026-12-21 ([#815](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/815)), and both together on 2026-12-23 |
 | 9c | The refusal of an orphan and the repeat after a failed create (S39.7) | **Move to S39.11**, which builds from empty accounts | Nothing is given up, the proof comes later. Until then only tests show it |
 | 9d | The alert of the state backup has never fired (S39.6) | **Do not accept.** Do step 20, it takes some minutes | An alert that never fired may be broken when the state is lost |
-| 9e | The two name servers are read in the dashboard, and the zones were made by hand (S39.3) | **Accept** | Nothing is given up: both zones exist, and the gate stops a run for a zone elsewhere |
-| 10a | `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, and no App writes statuses (S0.2, S37.2) | **Accept for the launch**, and keep "narrow `vilnacrm-app`" as an open task of E37 | **LIMIT GIVEN UP** until then: `vilnacrm-app` can write checks and workflows, and its key is an organization secret |
+| 9e | The two name servers are read in the dashboard, and the zones were made by hand (S39.3) | **Accept** | The pipeline does not create or print anything here. The gate proves only that public DNS names Cloudflare servers, not that the zone is active or in our account. Both zones are, because they serve our hosts |
+| 10a | `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, and no App writes statuses (S0.2, S37.2) | **Accept only with a date** for the [steps that move the key](github-actions-secrets.md#organisation-github-app-key-issue-370), and keep "narrow `vilnacrm-app`" as an open task of E37 | **LIMIT GIVEN UP** until then: `vilnacrm-app` can write contents, checks and workflows. A workflow on any branch of five repositories can read its key, and with it bring code to `main` of `website` without a review. Only the check of the history keeps such code out of a release ([the risk](service-release.md#the-risk-that-remains)) |
 | 10b | The hook workflows and `flag-kill.yml` move with their Apps to E37 (S37.2) | **Accept** | Nothing is given up, they do not exist yet |
-| 10c | The GitHub stacks of the time with AWS are retired, not imported (S39.8) | **Accept** | The proof of an empty preview falls away together with the stacks |
+| 10c | The GitHub stacks of the time with AWS are retired, not imported (S39.8) | **Accept** | **PROOF GIVEN UP:** the empty preview after an import, together with the stacks |
 
 ### Steps with an account
 
@@ -102,7 +102,9 @@ To differ, name the number and your answer. Claude then changes the text of the 
 12. Open the token pages of Cloudflare, Contabo and GitHub. Write down name, permissions, resources, owner and date of each
     token, and compare them with FR-5 (S1.4, S38.2).
 13. Comment `/pulumi test up` on a pull request that changes nothing, and press **Reject** (S39.7). Let an account that is not on
-    the allowlist start `promote.yml` (S37.2). Try a push to `main` of `website` with the App (S0.2). Record the runs.
+    the allowlist start `promote.yml` (S37.2). For S0.2: check that `vilna-release` is on no bypass
+    list for direct pushes to `main` of `website`, then try to push an empty commit there **with `vilna-release`**. **Never use
+    `vilnacrm-app` for this:** it is exempt, and its push would succeed. Record the runs.
 14. Name two custodians, run the fingerprint check of [Cluster secrets](cluster-secrets.md) for both keys and fill its table (S1.9).
     Then give Claude the two **public** keys, make a token for the bucket `pulumi-state-backup`, and restore one export
     with a custodian key (S39.6).
@@ -110,7 +112,10 @@ To differ, name the number and your answer. Claude then changes the text of the 
 ### Drills
 
 15. Follow the break-glass runbook until the VNC login of `rehearsal-1` (S38.3).
-16. With kube access, while `make measure-site` runs: stop one `cloudflared` replica (S1.11, S38.3), then one main node (S3.7, S1.7).
+16. With kube access, while `make measure-site` runs. First stop one `cloudflared` replica in test, then in prod (S1.11, S38.3).
+    Then one main node (S3.7, S1.7). Prod has visitors: choose a quiet hour, begin only when all three nodes are Ready and a
+    fresh etcd snapshot exists, and stop one node only. Start the node again at once when the site gives bad answers for more
+    than a minute. The drill ends when all three nodes are Ready again.
 17. Capture the public interface between two nodes during a request between two pods. Only UDP 51820 may appear (S1.3).
 18. In test: a DNS token for that zone only, then steps 1 to 4 of the order in [Platform tree](platform-tree.md) until the staging
     certificate is ready (S3.2). Then a sealed secret, a rebuild, and the same secret in another namespace (S1.9).

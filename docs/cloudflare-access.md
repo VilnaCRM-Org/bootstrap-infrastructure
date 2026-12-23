@@ -597,6 +597,13 @@ the story that opens another host also adds its check.
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched.
 
+The preview and the `up` first ask `cloudflare-dns.com` for the name servers of the zone (S39.3). While that service does
+not answer, they stop after three attempts, and **this rollback is blocked as well**. The message says that the zone cannot
+be checked. Run the command again. There is no switch to skip the gate. If it cannot wait, the owner removes the public
+hosts from the ingress tunnel in the Zero Trust dashboard; this way was never tried. Prod then differs from `main`: the
+nightly drift check reports it, and the next `up` from an unchanged config opens the hosts again. So apply `serve: false`
+as soon as the service answers.
+
 Removing a record (one host, or all): the records are `protect`ed and
 `retainOnDelete`, and the pre-apply guard refuses every Cloudflare delete, so
 dropping the host from the config alone fails the preview. There is no

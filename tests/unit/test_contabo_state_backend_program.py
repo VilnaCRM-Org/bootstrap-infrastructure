@@ -480,7 +480,11 @@ def test_bucket_tokens_each_cover_exactly_one_bucket(
 def test_root_credentials_are_left_alone_and_listed_as_human_steps(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """S39.8: the program writes no root credential; the record names each one."""
+    """S39.8: no root credential of Contabo or the org App is written; each is recorded.
+
+    It compares names. The exact lists in the tests above and below catch any other
+    secret that the program would write.
+    """
     root = Path(__file__).resolve().parents[2]
     workflows = "".join(
         path.read_text(encoding="utf-8")
