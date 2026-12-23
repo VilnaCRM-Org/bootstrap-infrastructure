@@ -24,6 +24,7 @@ Fresh agents, read-only.
 | `7ee24ebe` | PASS | | |
 | `f8501913`, `main` merged | PASS | | PASS, with the unit run and the e2e of the pull request as conditions |
 | `6aa9234d`, after the first CI run | PASS | | |
+| `66ee8b90`, after the review of the pull request, with #897 | PASS, two low findings about the runbook, fixed | | |
 
 All findings of the change are fixed, except one low: the entry point of the synthetic load has no host per service.
 The runbook has a check for it in step 2.
@@ -43,7 +44,11 @@ needs, and the indentation of one fixture. None changes what the code does. The 
 | Renders of the 13 add-ons of `main`, for local, test and prod | Equal, except `admission-policies` as intended |
 | Rehearsal of the launch pull requests on a copy, test and prod | The tree, tenancy and edge checks pass |
 
+## CI
+
+All checks were green on `66ee8b90`, with `Argo CD e2e` on k3d and kind and `Local Battery`. After it came only the runbook and
+this file.
+
 ## Not run
 
-No cluster and no k3d or kind e2e, no `pulumi preview`, no workflow on GitHub. No API server has judged the new admission
-expression. The e2e jobs of the pull request must be green before the merge.
+No `pulumi preview`, no run of the changed `promote.yml` on GitHub, no second controller and no canary of the CRM on a cluster.
