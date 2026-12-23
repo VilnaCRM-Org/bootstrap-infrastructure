@@ -1,0 +1,167 @@
+{{- if .Values.enabled }}
+# The rights of the operator and of the backup plugin, in place of those of the upstream
+# charts. Both work only in this namespace. Left out: PodMonitors, volume snapshots and the
+# ClusterRoles that give people access. platform/rbac/databases.yaml pins all of it (PT015).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cnpg-controller-manager
+rules:
+  # Whether a node is being drained.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, watch]
+  # The operator writes its own certificate into its two webhook configurations.
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [mutatingwebhookconfigurations]
+    resourceNames: ["cnpg-mutating-webhook-configuration-{{ .Release.Namespace }}"]
+    verbs: [get, patch]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [validatingwebhookconfigurations]
+    resourceNames: ["cnpg-validating-webhook-configuration-{{ .Release.Namespace }}"]
+    verbs: [get, patch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusterimagecatalogs]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cnpg-controller-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cnpg-controller-manager
+subjects:
+  - kind: ServiceAccount
+    name: cnpg-controller-manager
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cnpg-controller-manager
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, secrets, services]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [configmaps/status, secrets/status]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims, pods, pods/exec]
+    verbs: [create, delete, get, list, patch, watch]
+  - apiGroups: [""]
+    resources: [pods/resize]
+    verbs: [patch]
+  - apiGroups: [""]
+    resources: [pods/status]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [create, get, list, patch, update, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, delete, get, list, patch, watch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, delete, get, list, update, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [backups, clusters, databaseroles, databases, poolers, publications, scheduledbackups, subscriptions]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [failoverquorums]
+    verbs: [create, delete, get, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [imagecatalogs]
+    verbs: [get, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters/finalizers, databaseroles/finalizers, poolers/finalizers]
+    verbs: [update]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [backups/status, clusters/status, databaseroles/status, databases/status, failoverquorums/status, poolers/status, publications/status, scheduledbackups/status, subscriptions/status]
+    verbs: [get, patch, update, watch]
+  # The operator gives each cluster an account and a Role of its own. It cannot grant more
+  # than it has, and nothing outside this namespace.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings, roles]
+    verbs: [create, get, list, patch, update, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cnpg-controller-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cnpg-controller-manager
+subjects:
+  - kind: ServiceAccount
+    name: cnpg-controller-manager
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.backup.enabled }}
+---
+# Upstream gives the plugin the Secrets of the whole cluster. It needs those of the object
+# store, which it also passes on to the Role that it writes for the instances.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: barman-cloud
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete, get, list, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores/finalizers]
+    verbs: [update]
+  - apiGroups: [barmancloud.cnpg.io]
+    resources: [objectstores/status]
+    verbs: [get, patch, update]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [backups]
+    verbs: [get, list, watch]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters/finalizers]
+    verbs: [update]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings, roles]
+    verbs: [create, get, list, patch, update, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: barman-cloud
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: barman-cloud
+subjects:
+  - kind: ServiceAccount
+    name: barman-cloud
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}

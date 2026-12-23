@@ -364,10 +364,11 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
         "scripts/platform_secrets_e2e.py,"
         "scripts/platform_edge.py,scripts/platform_canary_e2e.py,"
         "scripts/platform_admission.py,"
-        "scripts/platform_observability.py'"
+        "scripts/platform_observability.py,scripts/platform_databases.py'"
     )
     assert f"{include} --fail-under=100" in block
-    assert block.count("$(COMPOSE) run --rm") == 3
+    assert "uv run python ./scripts/platform_databases.py size" in block
+    assert block.count("$(COMPOSE) run --rm") == 4
     text = MAKEFILE.read_text(encoding="utf-8")
     tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
@@ -380,12 +381,13 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "tests/unit/test_platform_edge_tls_client.py" in tests.group(1).split()
     assert "tests/unit/test_platform_secrets_e2e.py" in tests.group(1).split()
     assert "tests/unit/test_platform_canary_e2e.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_databases.py" in tests.group(1).split()
 
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 7
-    assert block.count("docker run --rm --network none -v ") == 2
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 8
+    assert block.count("docker run --rm --network none -v ") == 3
     assert "$(VMALERT_TOOL_IMAGE) \\\n\t\tunittest --files=" in block
     assert "scripts/platform_versions.py install-tools" in block
     tree = "platform_tree.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"

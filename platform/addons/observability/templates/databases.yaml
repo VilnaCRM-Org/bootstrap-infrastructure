@@ -1,0 +1,86 @@
+{{- if .Values.enabled }}
+{{- range .Values.targets }}
+{{- if eq .namespace "databases" }}
+{{- $own := `namespace="observability",job="pg-metrics"` }}
+# PostgreSQL and its backups (S2.7). Every instance reports; only the primary archives.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: databases
+spec:
+  namespaceSelector:
+    matchNames: [databases]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pg-metrics
+  endpoints:
+    - port: metrics
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: >-
+            cnpg_collector_(up|sync_replicas|pg_wal|pg_wal_archive_status)|cnpg_backends_(total|waiting_total|max_tx_duration_seconds)|cnpg_pg_(database_size_bytes|replication_.+|stat_archiver_.+|stat_database_(xact_commit|xact_rollback|deadlocks))|barman_cloud_cloudnative_pg_io_.+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: databases
+spec:
+  groups:
+    - name: databases
+      rules:
+        # A segment waits, and none has left in the last 5 minutes (FR-15). An idle server
+        # writes none, so its age alone says nothing. -1 means that none ever left.
+        - alert: DatabaseArchiveLag
+          expr: >-
+            max by (pod) (cnpg_collector_pg_wal_archive_status{ {{- $own }},value="ready"}) > 0
+            unless on (pod)
+            max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{ {{- $own }}} >= 0) < 300
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              {{ "{{ $labels.pod }}" }} has not archived its WAL for 5 minutes. What was written
+              since then would be lost with the volume, and the volume fills up.
+        - alert: DatabaseBackupFailed
+          expr: >-
+            max(barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{ {{- $own }}})
+            > max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{ {{- $own }}})
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The last base backup of PostgreSQL failed.
+        # One backup a day; 0 means that there is none.
+        - alert: DatabaseBackupTooOld
+          expr: >-
+            time() - max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{ {{- $own }}})
+            > {{ mul 26 3600 }}
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: The newest base backup of PostgreSQL is older than 26 hours.
+        # With too few standbys the primary accepts no commit.
+        - alert: DatabaseStandbyMissing
+          expr: >-
+            max by (pod) (cnpg_collector_sync_replicas{ {{- $own }},value="observed"})
+            < max by (pod) (cnpg_collector_sync_replicas{ {{- $own }},value="expected"} > 0)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              {{ "{{ $labels.pod }}" }} has too few synchronous standbys, so commits wait.
+        - alert: MetricsSourceMissing
+          expr: absent(cnpg_collector_up{ {{- $own }}} == 1)
+          for: 5m
+          labels:
+            job: pg-metrics
+            severity: critical
+          annotations:
+            summary: No instance of PostgreSQL reports that it is up.
+{{- end }}
+{{- end }}
+{{- end }}

@@ -459,7 +459,7 @@ and prod**, and the website needs none of them. The local e2e runs all four.
   the upstream rights it would make a key that nobody has a copy of. Its rights include the
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
-  `observability`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
+  `observability`, in `local` also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
   in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
   must exist: without one of them the controller does not start, and nothing unseals.
 - **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.

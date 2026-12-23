@@ -1,0 +1,28 @@
+# Off until test is proven and PostgreSQL 19.1 is out (docs/databases.md).
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+# One instance per node; a commit waits for one of the two standbys.
+cluster:
+  instances: 3
+  synchronousStandbys: 1
+pooler:
+  instances: 2
+# Two each, on different nodes. The operator needs an answer from the plugin to fail over,
+# so a single pod on the node of the primary would block the failover when that node dies.
+plugin:
+  instances: 2
+cloudnative-pg:
+  replicaCount: 2
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: cloudnative-pg
+      matchLabelKeys: [pod-template-hash]
+backup:
+  bucket: backups-pg
+  retention: 14d

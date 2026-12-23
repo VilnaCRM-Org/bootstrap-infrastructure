@@ -1,0 +1,170 @@
+# In-cluster PostgreSQL. Off by default; docs/databases.md has the order in which an
+# environment turns it on. Do not turn `enabled` or `cluster.enabled` back off where the
+# cluster holds data: Argo CD would delete the Cluster and its volumes.
+enabled: false
+
+# API server endpoints that the NetworkPolicies allow; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+
+# Cluster `pg`: the second step, because it needs the sealed values below.
+cluster:
+  enabled: false
+  # One tag for every environment. A tag names one build, never a moving minor.
+  image:
+    repository: ghcr.io/cloudnative-pg/postgresql
+    tag: 19.0-202612070809-minimal-trixie
+    digest: sha256:e0e62f175db53e4aa6b019b83c3999bb3db6ff04feb9325b7e311b59873c0c23
+  # The first release of a major version is refused where this is false (S2.9).
+  allowFirstRelease: false
+  instances: 1
+  # Commits wait for this number of standbys; 0 with one instance.
+  synchronousStandbys: 0
+  storage:
+    size: 10Gi
+    storageClass: local-path
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
+  # Sized for the memory limit above and checked by scripts/platform_databases.py.
+  parameters:
+    max_connections: "150"
+    shared_buffers: 256MB
+    effective_cache_size: 640MB
+    work_mem: 4MB
+    maintenance_work_mem: 64MB
+    autovacuum_max_workers: "2"
+
+# One entry per service: a database and its only login, the owner, with the same name.
+# `namespace` holds the pods of the service. `pooled` says that it connects through the
+# Pooler, `direct` how many connections it opens to `pg-rw` itself: both make the limit of
+# the login. `encryptedPassword` is what kubeseal prints for the key `password` of the
+# Secret `<name>-login` in this namespace; it is not a secret.
+databases:
+  core:
+    namespace: core-service
+    pooled: true
+    direct: 5
+    encryptedPassword: ""
+  # Advisory locks and LISTEN need a session, so the gateway never uses the Pooler.
+  gateway:
+    namespace: api-gateway
+    pooled: false
+    direct: 30
+    encryptedPassword: ""
+  # Direct: the migration Job.
+  users:
+    namespace: user-service
+    pooled: true
+    direct: 5
+    encryptedPassword: ""
+
+pooler:
+  image:
+    repository: ghcr.io/cloudnative-pg/pgbouncer
+    tag: 1.26.1-202611251233-trixie
+    digest: sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+  instances: 1
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+  # The contract of user-service (docs/databases.md, "Pooler").
+  parameters:
+    max_client_conn: "400"
+    default_pool_size: "20"
+    reserve_pool_size: "5"
+    reserve_pool_timeout: "3"
+    max_prepared_statements: "200"
+    query_wait_timeout: "5"
+    # After a failover; the default of 15 keeps refusing clients of a healthy primary.
+    server_login_retry: "1"
+    idle_transaction_timeout: "30"
+    track_extra_parameters: statement_timeout,lock_timeout,idle_in_transaction_session_timeout,plan_cache_mode
+
+# WAL archive and base backups, through the Barman Cloud plugin, to one R2 bucket.
+backup:
+  enabled: true
+  bucket: ""
+  endpoint: ""
+  # Recovery window: 14 days in prod, 3 days in test (FR-15).
+  retention: 3d
+  # Six fields, with seconds; UTC.
+  schedule: "0 15 1 * * *"
+  # What kubeseal prints for the Secret `backup-s3`, keys `id` and `secret`.
+  encryptedCredentials:
+    id: ""
+    secret: ""
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 384Mi
+
+# Order of the sync, after the operator and its webhook (wave 0). What holds data is never
+# deleted by Argo CD.
+annotations:
+  store: &keep
+    argocd.argoproj.io/sync-wave: "1"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  cluster:
+    <<: *keep
+    argocd.argoproj.io/sync-wave: "2"
+  role:
+    <<: *keep
+    argocd.argoproj.io/sync-wave: "3"
+  database:
+    <<: *keep
+    argocd.argoproj.io/sync-wave: "4"
+  # The Pooler and the schedule of the backups.
+  user:
+    argocd.argoproj.io/sync-wave: "3"
+
+plugin:
+  # Without an answer from the plugin the operator does not fail over (docs/databases.md).
+  instances: 1
+  image:
+    repository: ghcr.io/cloudnative-pg/plugin-barman-cloud
+    tag: v0.16.0
+    digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+  sidecarImage:
+    repository: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar
+    tag: v0.16.0
+    digest: sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+  # Two self-signed pairs, by which the operator and the plugin know each other. What
+  # kubeseal prints for the Secrets `barman-cloud-server-tls` and `barman-cloud-client-tls`.
+  encryptedTls:
+    server: {crt: "", key: ""}
+    client: {crt: "", key: ""}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 128Mi
+
+cloudnative-pg:
+  fullnameOverride: cnpg-controller-manager
+  image:
+    repository: ghcr.io/cloudnative-pg/cloudnative-pg
+    tag: 1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
+  # Only this namespace. The operator may write Secrets and Roles, so it gets them where
+  # the databases are and nowhere else.
+  config:
+    clusterWide: false
+  # templates/rbac.yaml has the rights, without those of the parts that are not used.
+  rbac:
+    create: false
+  resources:
+    requests:
+      cpu: 20m
+      memory: 96Mi
+    limits:
+      memory: 256Mi

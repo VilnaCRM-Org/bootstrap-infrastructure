@@ -167,9 +167,10 @@ acceptance) is not done yet.
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
-(shared: `edge`, `observability`, `kube-system`). Data-plane class namespaces get
-the `-test` suffix in the test env (`flags-test`, `kafka-test`, `valkey-test`,
-`databases-test`, `api-gateway-test`).
+(shared: `databases`, `edge`, `observability`, `kube-system`). Data-plane class
+namespaces get the `-test` suffix in the test env (`flags-test`, `kafka-test`,
+`valkey-test`, `api-gateway-test`). `databases` has none: it is the namespace of an
+add-on, which has the same name in every cluster, and each cluster has one environment.
 
 ## Egress classes and pod labels
 
@@ -183,7 +184,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `kafka` | `vilna.io/egress-kafka: "true"` | `kafka[-test]` 9093 |
 | `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379 |
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
-| `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
+| `databases` | `vilna.io/egress-databases: "true"` | `databases` 5432 |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
 | `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
 

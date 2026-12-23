@@ -1,0 +1,117 @@
+# vmalert-tool tests of the rules in platform/addons/observability/templates/databases.yaml,
+# rendered for the environment local, the only one that scrapes `databases` so far. The
+# clock of vmalert-tool starts at 2000-01-01 (946684800).
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: a healthy cluster and an idle one report nothing
+    interval: 1m
+    input_series:
+      - series: cnpg_collector_up{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 1x120
+      # A segment waits now and then, and the last one left moments ago.
+      - series: cnpg_collector_pg_wal_archive_status{namespace="observability",job="pg-metrics",pod="pg-1",value="ready"}
+        values: 1x120
+      - series: cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 40x120
+      # An idle server: nothing waits, however long ago the last segment left.
+      - series: cnpg_collector_pg_wal_archive_status{namespace="observability",job="pg-metrics",pod="pg-2",value="ready"}
+        values: 0x120
+      - series: cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics",pod="pg-2"}
+        values: 9000x120
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-1",value="expected"}
+        values: 1x120
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-1",value="observed"}
+        values: 2x120
+      # The environment with one instance expects no standby.
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-3",value="expected"}
+        values: 0x120
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-3",value="observed"}
+        values: 0x120
+      - series: barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 946684800x120
+      - series: barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 0x120
+    alert_rule_test:
+      - {eval_time: 2h, groupname: databases, alertname: DatabaseArchiveLag, exp_alerts: []}
+      - {eval_time: 2h, groupname: databases, alertname: DatabaseBackupFailed, exp_alerts: []}
+      - {eval_time: 2h, groupname: databases, alertname: DatabaseBackupTooOld, exp_alerts: []}
+      - {eval_time: 2h, groupname: databases, alertname: DatabaseStandbyMissing, exp_alerts: []}
+      - {eval_time: 2h, groupname: databases, alertname: MetricsSourceMissing, exp_alerts: []}
+
+  - name: an archive that stands still for 5 minutes is reported
+    interval: 1m
+    input_series:
+      - series: cnpg_collector_pg_wal_archive_status{namespace="observability",job="pg-metrics",pod="pg-1",value="ready"}
+        values: 0x10 1+1x30
+      - series: cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 0+60x40
+      # Nothing has ever left.
+      - series: cnpg_collector_pg_wal_archive_status{namespace="observability",job="pg-metrics",pod="pg-9",value="ready"}
+        values: 0x15 1x25
+      - series: cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics",pod="pg-9"}
+        values: -1x40
+      # Made up in the namespace of a service.
+      - series: cnpg_collector_pg_wal_archive_status{namespace="website-test",job="pg-metrics",pod="forged",value="ready"}
+        values: 9x40
+    alert_rule_test:
+      - {eval_time: 10m, groupname: databases, alertname: DatabaseArchiveLag, exp_alerts: []}
+      - eval_time: 13m
+        groupname: databases
+        alertname: DatabaseArchiveLag
+        exp_alerts:
+          - exp_labels: {severity: critical, pod: pg-1}
+            exp_annotations: &lag1
+              summary: pg-1 has not archived its WAL for 5 minutes. What was written since then would be lost with the volume, and the volume fills up.
+      - eval_time: 20m
+        groupname: databases
+        alertname: DatabaseArchiveLag
+        exp_alerts:
+          - exp_labels: {severity: critical, pod: pg-1}
+            exp_annotations: *lag1
+          - exp_labels: {severity: critical, pod: pg-9}
+            exp_annotations:
+              summary: pg-9 has not archived its WAL for 5 minutes. What was written since then would be lost with the volume, and the volume fills up.
+
+  - name: a failed backup, an old backup and a missing standby are reported
+    interval: 1m
+    input_series:
+      - series: barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 946684800x2000
+      - series: barman_cloud_cloudnative_pg_io_last_failed_backup_timestamp{namespace="observability",job="pg-metrics",pod="pg-2"}
+        values: 0x1400 946771200x600
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-1",value="expected"}
+        values: 1x2000
+      - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-1",value="observed"}
+        values: 1x1000 0x1000
+      - series: cnpg_collector_up{namespace="observability",job="pg-metrics",pod="pg-1"}
+        values: 1x1000 0x1000
+    alert_rule_test:
+      - {eval_time: 23h, groupname: databases, alertname: DatabaseBackupFailed, exp_alerts: []}
+      - eval_time: 24h
+        groupname: databases
+        alertname: DatabaseBackupFailed
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: The last base backup of PostgreSQL failed.}
+      - {eval_time: 26h, groupname: databases, alertname: DatabaseBackupTooOld, exp_alerts: []}
+      - eval_time: 28h
+        groupname: databases
+        alertname: DatabaseBackupTooOld
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: The newest base backup of PostgreSQL is older than 26 hours.}
+      - {eval_time: 16h, groupname: databases, alertname: DatabaseStandbyMissing, exp_alerts: []}
+      - eval_time: 18h
+        groupname: databases
+        alertname: DatabaseStandbyMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, pod: pg-1}
+            exp_annotations: {summary: "pg-1 has too few synchronous standbys, so commits wait."}
+      - eval_time: 18h
+        groupname: databases
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels: {severity: critical, job: pg-metrics}
+            exp_annotations: {summary: No instance of PostgreSQL reports that it is up.}

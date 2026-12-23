@@ -9,6 +9,8 @@ namespaces:
     enabled: false
   cert-manager:
     enabled: false
+  databases:
+    enabled: false
   edge:
     enabled: false
   holding-page:

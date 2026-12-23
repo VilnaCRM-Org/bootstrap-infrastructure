@@ -119,6 +119,15 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
         }
     ),
+    "databases": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+        }
+    ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
     "replicator": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
@@ -137,7 +146,7 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Rollouts they run.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
-# `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
+# `sealed-secrets` reads its key in `kube-system` and unseals in the three others, and
 # `replicator` writes its copies in `edge`.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
@@ -145,12 +154,13 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "observability": (
         "argo-rollouts",
         "cert-manager",
+        "databases",
         "edge",
         "website",
         "website-test",
     ),
     "replicator": ("edge",),
-    "sealed-secrets": ("kube-system", "cert-manager", "observability"),
+    "sealed-secrets": ("kube-system", "cert-manager", "databases", "observability"),
     "status-page": ("edge", "holding-page", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
@@ -159,6 +169,7 @@ RBAC_PINNED = (
     "argo-rollouts",
     "argo-rollouts-crm",
     "cert-manager",
+    "databases",
     "edge",
     "observability",
     "replicator",

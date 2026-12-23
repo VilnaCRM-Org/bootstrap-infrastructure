@@ -1,0 +1,15 @@
+# Placeholders in place of the sealed values, so that every part renders.
+enabled: true
+cluster:
+  enabled: true
+databases:
+  core: {encryptedPassword: AgCore=}
+  gateway: {encryptedPassword: AgGateway=}
+  users: {encryptedPassword: AgUsers=}
+backup:
+  endpoint: https://store.example.com
+  encryptedCredentials: {id: AgId=, secret: AgSecret=}
+plugin:
+  encryptedTls:
+    server: {crt: AgServerCrt=, key: AgServerKey=}
+    client: {crt: AgClientCrt=, key: AgClientKey=}

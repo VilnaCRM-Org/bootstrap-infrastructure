@@ -270,12 +270,35 @@ def test_u08_floating_image_tags_fail_pv004(tmp_path: Path, tag: str) -> None:
     assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == ["PV004"]
 
 
-@pytest.mark.parametrize("tag", ["v1", "1.x", "1.2", "", 1.2, None, "1.2.3 "])
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "v1",
+        "1.x",
+        "1.2",
+        "",
+        1.2,
+        None,
+        "1.2.3 ",
+        # PostgreSQL: the minor release moves with every new build.
+        "19.0-minimal-trixie",
+        "19-202612070809-minimal-trixie",
+        "19.0-2026120708-minimal-trixie",
+    ],
+)
 def test_u09_inexact_image_tags_fail_pv004(tmp_path: Path, tag: Any) -> None:
     assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == ["PV004"]
 
 
-@pytest.mark.parametrize("tag", ["1.2.3-alpine", "v2.10.0-debian-12-r3", "0.0.1"])
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "1.2.3-alpine",
+        "v2.10.0-debian-12-r3",
+        "0.0.1",
+        "19.0-202612070809-minimal-trixie",
+    ],
+)
 def test_u10_exact_image_tags_pass(tmp_path: Path, tag: str) -> None:
     assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == []
 

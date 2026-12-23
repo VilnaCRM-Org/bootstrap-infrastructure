@@ -69,6 +69,11 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon databases",
+      "matchDepTypes": ["databases"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon argo-rollouts",
       "matchDepTypes": ["argo-rollouts"],
       "matchFileNames": ["platform/versions.yaml"]

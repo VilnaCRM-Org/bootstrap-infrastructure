@@ -10,6 +10,7 @@ cluster:
     - 212.90.121.155/32
     - 217.76.61.160/32
 sharedNamespaces:
+  - databases
   - edge
   - observability
 classes:
@@ -31,6 +32,7 @@ classes:
     ports: [6379, 16379]
   databases:
     namespace: databases
+    shared: true
     ports: [5432]
   gateway-control:
     namespace: api-gateway
