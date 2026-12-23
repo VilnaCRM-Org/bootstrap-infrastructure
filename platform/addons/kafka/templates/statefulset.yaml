@@ -103,7 +103,7 @@ spec:
             {{- toYaml .Values.resources.broker | nindent 12 }}
           volumeMounts:
             - name: data
-              mountPath: /var/lib/kafka
+              mountPath: /data
             - name: config
               mountPath: /etc/kafka/config
               readOnly: true

@@ -433,7 +433,8 @@ def provision_drill(run: Run, chart: Path) -> None:
     for name, change in refused.items():
         done, log = provision(run, chart, "user-service", change)
         expect(not done and "nothing was changed" in log, f"{name}: not refused: {log}")
-        run.record("provision refused", case=name, reason=log.splitlines()[0])
+        reasons = [line for line in log.splitlines() if line.startswith("refused:")]
+        run.record("provision refused", case=name, reasons=reasons)
     counts = []
     # A setting that is gone from the declaration goes back to that of the brokers.
     for change in (without_message_limit, unchanged, unchanged):
@@ -757,7 +758,10 @@ def quorum_drill(run: Run) -> None:
 
     def writes() -> bool:
         command = produce(STREAM, "user-service", "back")
-        return "Exception" not in run.shell("user-service", KAFKA_CLIENT, command)[1]
+        text = run.shell("user-service", KAFKA_CLIENT, command)[1]
+        # The brokers had to keep the users too: a new pod must find its volume.
+        expect(ALWAYS_REFUSED not in text, f"the users are gone: {text[-1500:]}")
+        return "Exception" not in text
 
     wait_for(run, "the next write", writes, 300)
     back = round(run.now() - start, 1)

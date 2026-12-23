@@ -5,7 +5,9 @@ umask 077
 
 readonly run=/run/kafka
 readonly tls=/etc/kafka/tls
-readonly data=/var/lib/kafka/data
+# Never below /var/lib/kafka/data: the image declares a volume there, so every new pod would
+# get an empty directory in place of its data.
+readonly data=/data/kafka
 readonly node_id="${POD_NAME##*-}"
 readonly host="${POD_NAME}.${HEADLESS_DOMAIN}"
 

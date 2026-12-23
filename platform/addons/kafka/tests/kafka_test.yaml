@@ -41,6 +41,20 @@ tests:
       - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^min.insync.replicas=2$"}
         template: templates/configmaps.yaml
         documentSelector: {path: metadata.name, value: kafka}
+  - it: keeps the data outside /var/lib/kafka/data, where the image has a volume of its own
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: data, mountPath: /data}
+        template: templates/statefulset.yaml
+      - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^log.dirs=/data/kafka$"}
+        template: templates/configmaps.yaml
+        documentSelector: {path: metadata.name, value: kafka}
+      - matchRegex: {path: 'data["start.sh"]', pattern: "(?m)^readonly data=/data/kafka$"}
+        template: templates/configmaps.yaml
+        documentSelector: {path: metadata.name, value: kafka}
   - it: runs one broker in the namespace of test
     values: [../values-test.yaml]
     set: {enabled: true}
