@@ -372,6 +372,9 @@ def usage() -> dict[str, float]:
 def rollout() -> None:
     """A rollout refuses no new connection; each open one may lose one request."""
     merge("website", {"website.banner": flag({"variation": "on"})})
+    # A pod of an earlier rollout that still stops could answer for the one that stays.
+    pods = ("-n", "flags", "get", "pods", "-o", "name")
+    wait("one pod", 60, lambda: len(kubectl(*pods).split()) == 1)
     wait("on", 60, lambda: is_on("website.banner"))
     with ThreadPoolExecutor() as pool:
         command = ("load", "website.banner", "25")
@@ -381,7 +384,7 @@ def rollout() -> None:
         kubectl("-n", "flags", "rollout", "restart", "deploy/flags")
         kubectl("-n", "flags", "rollout", "status", "deploy/flags", "--timeout=90s")
         facts = {"new_connections": new.result(), "open_connections": kept.result()}
-    good = all(load["answers"] > 0 for load in facts.values())
+    good = all(load["answers"] > 0 == load["off"] for load in facts.values())
     good = good and facts["new_connections"]["errors"] == 0
     show("rollout", good and facts["open_connections"]["errors"] <= 10, **facts)
 
@@ -405,7 +408,10 @@ def shipped() -> None:
         return len(found) >= load["answers"]
 
     seconds = wait("events in Kafka", 90, arrived)
-    good = load["errors"] == 0 and after["goroutines"] < before["goroutines"] + 20
+    good = (
+        load["errors"] == load["off"] == 0
+        and after["goroutines"] < before["goroutines"] + 20
+    )
     facts = {"load": load, "before": before, "after": after, "in_kafka": len(found)}
     show("shipped", good, **facts, seconds_after_kafka_is_back=seconds)
 
