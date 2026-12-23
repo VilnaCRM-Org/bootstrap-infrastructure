@@ -2,7 +2,7 @@
 """Check and generate the namespace and tenancy templates under platform/tenancy.
 
 ``check`` validates the tenant catalog, the rendered chart, the tenant AppProjects
-and the ``tenancy`` ApplicationSet (rules TN001-TN016). ``projects`` prints or
+and the ``tenancy`` ApplicationSet (rules TN001-TN017). ``projects`` prints or
 writes the AppProjects and kustomization entries derived from the catalog.
 Helm is called through an injected runner; PyYAML is imported lazily.
 """
@@ -65,7 +65,20 @@ NAME_LABEL = "kubernetes.io/metadata.name"
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 SYNC_VALUE = "Prune=false,Delete=false"
 CHART_NAME = "vilna-tenancy"
-KINDS = ("Namespace", "NetworkPolicy", "ResourceQuota", "LimitRange", "RoleBinding")
+KINDS = (
+    "Namespace",
+    "NetworkPolicy",
+    "ResourceQuota",
+    "LimitRange",
+    "RoleBinding",
+    "ConfigMap",
+)
+# The stores whose public certificate a service gets as the ConfigMap `<store>-ca`.
+AUTHORITIES = ("kafka", "valkey")
+CERTIFICATES = re.compile(
+    r"(-----BEGIN CERTIFICATE-----\n([A-Za-z0-9+/=]{1,64}\n)+"
+    r"-----END CERTIFICATE-----\n)+"
+)
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
 SHARED_NAMESPACES = frozenset({"edge", "observability", "kube-system"})
@@ -163,6 +176,7 @@ TEMPLATE_FILES = frozenset(
     {
         "_helpers.tpl", "namespaces.yaml", "networkpolicies.yaml",
         "resourcequotas.yaml", "edge-access.yaml", "limitranges.yaml",
+        "authorities.yaml",
     }
 )  # fmt: skip
 TEMPLATE_NAME = re.compile(r"vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*")
@@ -250,6 +264,7 @@ TENANCY_WHITELIST = [
     {"group": "", "kind": "ResourceQuota"},
     {"group": "", "kind": "LimitRange"},
     {"group": RBAC_GROUP, "kind": "RoleBinding"},
+    {"group": "", "kind": "ConfigMap"},
 ]
 FAMILY_RULES = (
     ("default-deny", "TN004"),
@@ -263,6 +278,7 @@ KIND_RULES = {
     "ResourceQuota": "TN010",
     "LimitRange": "TN010",
     "RoleBinding": "TN006",
+    "ConfigMap": "TN017",
 }
 
 
@@ -717,6 +733,41 @@ def _edge_bindings(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
     ]
 
 
+def _authority_objects(
+    tenant: Mapping[str, Any], values: Mapping[str, Any], env: str
+) -> list[dict[str, Any]]:
+    """The public certificates of the stores that the egress of the tenant reaches."""
+    stores = {CLASSES[name].get("namespace") for name in tenant["egress"]}
+    namespace = _env_ns(tenant["name"], env)
+    return [
+        {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": f"{store}-ca", "namespace": namespace},
+            "data": {"ca.crt": certificate},
+        }
+        for store in AUTHORITIES
+        if store in stores and (certificate := _dig(values, "authorities", store, env))
+    ]
+
+
+def _authority_problem(values: Mapping[str, Any]) -> str:
+    """TN017: only public certificates, for the known stores and environments."""
+    want = {store: dict.fromkeys(sorted(ENVS), "") for store in AUTHORITIES}
+    problem = _differs(want, _pem_removed(values.get("authorities")))
+    # Never print a value: it could be a private key that somebody put here.
+    where = problem.split(":")[0]
+    return f"{where} is not a public certificate of a known store" if problem else ""
+
+
+def _pem_removed(node: Any) -> Any:
+    """Return ``node`` with an empty text in place of public certificates."""
+    if isinstance(node, dict):
+        return {key: _pem_removed(value) for key, value in node.items()}
+    valid = isinstance(node, str) and CERTIFICATES.fullmatch(node)
+    return "" if valid else node
+
+
 def _egress_policy(
     cls: str, namespace: str, env: str, node_cidrs: Sequence[str]
 ) -> dict[str, Any]:
@@ -851,6 +902,7 @@ def expected_objects(
         found += _base_policies(namespace, _has_load(tenant, env))
         found += _ingress_policies(tenant, env) + _load_policies(tenant, env)
         found += _edge_bindings(tenant, env)
+        found += _authority_objects(tenant, values, env)
         found += [
             _egress_policy(c, namespace, env, node_cidrs) for c in tenant["egress"]
         ]
@@ -1245,6 +1297,8 @@ def _check_values(ck: Collector, values: Mapping[str, Any]) -> bool:
         ck.add("TN007", VALUES_FILE, "classes", message)
     for message in _cidr_problems(values):
         ck.add("TN008", VALUES_FILE, "cluster.nodeCidrs", message)
+    if shape := _authority_problem(values):
+        ck.add("TN017", VALUES_FILE, "authorities", shape)
     problems = _size_problems(values)
     for message in problems:
         ck.add("TN010", VALUES_FILE, "sizes", message)
@@ -1713,7 +1767,7 @@ def run_check(
     extras: Sequence[Path] = (),
     kafka_ok: frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Run TN001-TN016 for the tree at ``root`` and the extra catalogs."""
+    """Run TN001-TN017 for the tree at ``root`` and the extra catalogs."""
     ck = Collector(root)
     values = _load_values(ck)
     _check_chart_layout(ck)
@@ -1816,10 +1870,12 @@ def _header(name: str) -> str:
         return (
             "# Project of the tenancy Applications (ApplicationSet tenancy). It writes "
             "only\n"
-            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange "
-            "and the\n"
-            "# RoleBinding of the edge, and only in the namespaces of catalog tenants\n"
-            "# (platform/tenancy/tenants).\n"
+            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange, "
+            "the\n"
+            "# RoleBinding of the edge and the ConfigMaps with the public certificates "
+            "of the\n"
+            "# stores, and only in the namespaces of catalog tenants "
+            "(platform/tenancy/tenants).\n"
         )
     return ""
 
@@ -2153,7 +2209,7 @@ GENERATED_FIXTURES = {
 RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
 RELABEL_TENANT = "probe-svc"
 LIVE_KINDS = (
-    "namespaces,networkpolicies.networking.k8s.io,resourcequotas,limitranges,"
+    "namespaces,configmaps,networkpolicies.networking.k8s.io,resourcequotas,limitranges,"
     "rolebindings.rbac.authorization.k8s.io"
 )
 POSITIVE_APPS = (
@@ -2602,15 +2658,16 @@ def _canonical(spec: Any) -> Any:
 
 
 def _binding_problem(want: Mapping[str, Any], live: Any) -> str:
-    same = all(live.get(key) == want[key] for key in ("roleRef", "subjects"))
-    return "" if same else "role or subjects differ"
+    keys = ("roleRef", "subjects", "data")
+    same = all(live.get(key) == want.get(key) for key in keys)
+    return "" if same else "role, subjects or data differ"
 
 
 def _live_problem(want: Mapping[str, Any], live: Any) -> str:
     """Describe how the live object differs from the contracted one, or ``""``."""
     if want["kind"] == "Namespace":
         return "" if _labels(want) == _labels(live) else "labels differ"
-    if want["kind"] == "RoleBinding":
+    if want["kind"] in ("RoleBinding", "ConfigMap"):
         return _binding_problem(want, live)
     exact = want["kind"] in ("NetworkPolicy", "LimitRange")
     wanted, found = _canonical(want["spec"]), _canonical(pt._dig(live, "spec"))

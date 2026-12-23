@@ -425,3 +425,93 @@ def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
     assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(
         grant_lines()
     )
+
+
+# ------------------------------------------------------------- start of the cache
+
+# `answers` has one line per round: what the Sentinels say, the role and the number of
+# keys of the peer; `-` is no answer. The last line stays. Every sleep is a new round.
+FAKE_VALKEY = """#!/bin/sh
+round=$(($(cat "$FAKE/time") / 2 + 1))
+line="$(sed -n "${round}p" "$FAKE/answers")"
+[ -n "$line" ] || line="$(tail -n 1 "$FAKE/answers")"
+set -- $line "$*"
+case "$4" in
+  *get-master-addr-by-name*) answer="$1" ;;
+  *" role") answer="$2" ;;
+  *" dbsize") answer="$3" ;;
+esac
+[ "$answer" = - ] || echo "$answer"
+"""
+ZERO = "valkey-0.example"
+ONE = "valkey-1.example"
+
+
+def start_cache(root: Path, pod: str, *answers: str) -> tuple[int, str, int]:
+    """Run the real cache.sh; return its exit code, its primary and its seconds."""
+    tools = {
+        "valkey-cli": FAKE_VALKEY,
+        "valkey-server": "#!/bin/sh\n",
+        "timeout": '#!/bin/sh\nshift\nexec "$@"\n',
+        "sleep": '#!/bin/sh\necho $(($(cat "$FAKE/time") + $1)) > "$FAKE/time"\n',
+        "date": '#!/bin/sh\ncat "$FAKE/time"\n',
+    }
+    for name, text in tools.items():
+        (root / name).write_text(text, encoding="utf-8")
+        (root / name).chmod(0o755)
+    (root / "time").write_text("0", encoding="utf-8")
+    (root / "answers").write_text("\n".join(answers) + "\n", encoding="utf-8")
+    for name in ("config", "acl", "run"):
+        (root / name).mkdir()
+    (root / "acl/platform").write_text("a" * 32, encoding="utf-8")
+    (root / "config/cache.users").write_text("", encoding="utf-8")
+    files = ROOT / "platform/addons/valkey/files"
+    for name in ("cache.sh", "common.sh", "store.conf"):
+        text = (files / name).read_text(encoding="utf-8")
+        text = text.replace("/etc/valkey", str(root)).replace(
+            "/run/valkey", f"{root}/run"
+        )
+        (root / "config" / name).write_text(text, encoding="utf-8")
+    env = {"PATH": f"{root}:/usr/bin:/bin", "FAKE": str(root), "POD_NAME": pod}
+    env |= {"DOMAIN": "example", "REPLICAS": "2"}
+    argv = ["sh", str(root / "config/cache.sh")]
+    done = subprocess.run(  # nosec B603
+        argv, env=env, capture_output=True, text=True, check=False, timeout=60
+    )
+    conf = root / "run/valkey.conf"
+    text = conf.read_text(encoding="utf-8") if conf.is_file() else ""
+    found = [x.split()[1] for x in text.splitlines() if x.startswith("replicaof")]
+    spent = int((root / "time").read_text(encoding="utf-8"))
+    return done.returncode, "".join(found), spent
+
+
+@pytest.mark.parametrize(
+    ("pod", "answers", "primary", "seconds"),
+    [
+        ("valkey-1", [f"{ZERO} - -"], ZERO, 0),
+        # The drill on GitHub: no answer first, then a peer with data, then a failover.
+        ("valkey-0", ["- - -", f"{ZERO} slave 5", f"{ONE} master 5"], ONE, 4),
+        ("valkey-0", ["- slave 5", "- slave 5", "- master 5"], ONE, 4),
+        ("valkey-1", [f"{ONE} slave 5", f"{ZERO} master 5"], ZERO, 2),
+        # A new cache: the peer follows already and has nothing to lose.
+        ("valkey-0", ["- - -", f"{ZERO} slave 0"], "", 2),
+        # The peer is gone.
+        ("valkey-0", [f"{ZERO} - -"], "", 30),
+        # The peer has data and is silent for a moment only.
+        ("valkey-0", [f"{ZERO} slave 5"] * 10 + [f"{ZERO} - -"], "", 48),
+    ],
+)
+def test_a_pod_of_the_cache_never_empties_a_peer_with_data(
+    tmp_path: Path, pod: str, answers: list[str], primary: str, seconds: int
+) -> None:
+    assert start_cache(tmp_path, pod, *answers) == (0, primary, seconds)
+
+
+@pytest.mark.parametrize(
+    "answers", ["- - -", "- slave 0", f"{ZERO} slave 5", f"{ZERO} slave -"]
+)
+def test_a_pod_of_the_cache_stops_when_it_would_have_to_guess(
+    tmp_path: Path, answers: str
+) -> None:
+    code, primary, seconds = start_cache(tmp_path, "valkey-0", answers)
+    assert (code, primary, seconds) == (1, "", 90)

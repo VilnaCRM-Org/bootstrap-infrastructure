@@ -162,12 +162,12 @@ python3 -I scripts/platform_tree.py bootstrap \
 ```bash
 uv run python scripts/platform_tree.py check
 make test-platform-tree        # check + unit tests at 100% coverage, in Docker
-make test-platform-tenancy     # TN001-TN016 on the real helm render, in Docker
+make test-platform-tenancy     # TN001-TN017 on the real helm render, in Docker
 ```
 
 `scripts/platform_tenancy.py check --helm PATH [--root DIR] [--catalog-extra DIR]`
 renders every tenant of `platform/tenancy/tenants/` (and of each extra fixture
-catalog) with the pinned helm and applies rules TN001-TN016 to the catalog, the
+catalog) with the pinned helm and applies rules TN001-TN017 to the catalog, the
 render, the tenant AppProjects and the ApplicationSets `tenancy` and `services`.
 `scripts/platform_tenancy.py projects [--write]` prints or writes the AppProjects
 and kustomization entries derived from the catalog, so a new tenant is one

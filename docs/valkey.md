@@ -30,7 +30,7 @@ pattern that is not a fixed beginning with one `*` at its end, and two users tha
 
 | User | Store | Keys |
 | --- | --- | --- |
-| `user-service` | Cache | `us:*`, and what the service writes today without a prefix (`user.*`, `signin_*`, `two_factor_*`, `oauth_state:*`, `health_check`) |
+| `user-service` | Cache | `us:*` only. The service writes all its keys with this prefix since its [pull request 627](https://github.com/VilnaCRM-Org/user-service/pull/627), which must be released first |
 | `core-service` | Cache | `cs:*` |
 | `api-gateway-service` | Cache | `rl:*` |
 | `notification-service` | History | `nh:*` |
@@ -46,15 +46,22 @@ Remove the keys without a prefix when user-service writes only `us:`.
 | History | Cluster client with the seed `valkey-history.valkey.svc.cluster.local:6379` |
 
 The client must verify the certificate against the `ca.crt` of the platform and use the names
-that Sentinel and the cluster return, not addresses. **Two services cannot do that yet:**
+that Sentinel and the cluster return, not addresses. A service with the egress class `valkey`
+or `valkey-history` gets that certificate as the ConfigMap `valkey-ca`, key `ca.crt`, once it is
+in `authorities.valkey` of `platform/tenancy/values.yaml`. **Two services cannot use it yet:**
 user-service and notification-service have no setting for a private CA for Valkey. They need
-one before they can connect.
+one before they can connect, in test too, because no store has a port without TLS.
 
 Every service may run Lua, because all of them use it. An endless script blocks the store for
 everybody until its pod is restarted.
 
 A write that the primary confirmed can be lost when the primary dies before the replica has
 it: replication is asynchronous.
+
+A new pod of the cache starts empty, so it never becomes primary beside a replica with data. It
+waits until Sentinel has promoted the replica, and follows it. When the replica is silent for 30
+seconds, the pod starts as the primary, empty. When no Sentinel answers and no peer is primary for
+90 seconds, it stops with a message and starts again.
 
 ## Secrets
 

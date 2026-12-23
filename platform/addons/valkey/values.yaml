@@ -31,15 +31,8 @@ secrets:
 # prefix, and the render refuses a pattern that is not a literal beginning and one `*`.
 users:
   cache:
-    # The service has no prefix `us:` yet; the others are what it writes today.
     - name: user-service
-      keys:
-        - us:*
-        - user.*
-        - signin_*
-        - two_factor_*
-        - oauth_state:*
-        - health_check
+      keys: [us:*]
     - name: core-service
       keys: [cs:*]
     - name: api-gateway-service

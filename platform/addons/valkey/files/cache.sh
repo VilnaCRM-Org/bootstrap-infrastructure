@@ -14,27 +14,43 @@ sentinel_primary() {
   done
 }
 
-# Who is primary now: what Sentinel says, else a peer that says so itself, else pod 0.
+# Who is primary now. This pod starts empty, so as a primary it would empty its peer too. It
+# may be primary only when a Sentinel names it and the peer has no keys or is silent for 30
+# seconds. No answer at all proves nothing: the network of a new pod can need some seconds.
 find_primary() {
-  primary="$(sentinel_primary)"
-  # This pod starts empty. While Sentinel still names it, the replica has the data, so
-  # wait until Sentinel has promoted the replica. Without a replica nothing changes.
-  tries=0
-  while [ "$primary" = "$self" ] && [ "$tries" -lt 15 ]; do
-    tries=$((tries + 1))
-    sleep 2
-    primary="$(sentinel_primary)"
-  done
-  [ -n "$primary" ] && echo "$primary" && return
   peer="valkey-$((1 - number))"
-  if [ "$(ask "$peer" 6379 role | head -n 1)" = master ]; then
-    address "$peer"
-  else
-    address valkey-0
-  fi
+  start="$(date +%s)"
+  heard=0
+  while elapsed="$(($(date +%s) - start))" && [ "$elapsed" -lt 90 ]; do
+    primary="$(sentinel_primary)"
+    if [ -n "$primary" ] && [ "$primary" != "$self" ]; then
+      echo "$primary"
+      return
+    fi
+    case "$(ask "$peer" 6379 role | head -n 1)" in
+      master)
+        address "$peer"
+        return
+        ;;
+      slave)
+        # With keys there, Sentinel promotes it soon.
+        heard="$elapsed"
+        [ "$(ask "$peer" 6379 dbsize)" != 0 ] || heard=-30
+        ;;
+    esac
+    if [ -n "$primary" ] && [ "$((elapsed - heard))" -ge 30 ]; then
+      echo "$self"
+      return
+    fi
+    sleep 2
+  done
+  echo "nobody says who is primary; not starting empty beside a peer with data" >&2
+  return 1
 }
 
 write_users /etc/valkey/config/cache.users > "$run/users.acl"
+primary="$self"
+if [ "$REPLICAS" -gt 1 ]; then primary="$(find_primary)"; fi
 {
   write_tls 6379
   cat /etc/valkey/config/store.conf
@@ -42,7 +58,6 @@ write_users /etc/valkey/config/cache.users > "$run/users.acl"
   echo "appendonly no"
   if [ "$REPLICAS" -gt 1 ]; then
     echo "replica-announce-ip $self"
-    primary="$(find_primary)"
     [ "$primary" = "$self" ] || echo "replicaof $primary 6379"
   fi
   echo "primaryuser platform"

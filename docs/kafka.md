@@ -90,6 +90,8 @@ To remove a user, keep this order: remove it from the chart of the service and w
 sync, which removes its ACLs; delete its password by hand (`kafka-configs.sh --alter
 --entity-type users --entity-name <user> --delete-config SCRAM-SHA-512`); then remove it here.
 A user that is gone here first keeps its password and its rights, because no Job owns it.
+For the last user of a service, which the chart does not let go, delete its Application of
+Kafka first, then its ACLs (`kafka-acls.sh --remove`), its quota and its password by hand.
 
 Limits per declaration: `retention.ms` (at most 90 days), `retention.bytes` (at most 2 GiB
 per partition) or `cleanup.policy=compact` for every topic, segments of at least 1 MiB and
@@ -120,7 +122,10 @@ kafka.kafka.svc.cluster.local
 *.kafka-headless.kafka.svc.cluster.local
 ```
 
-A service needs the same `ca.crt`, which is public, and its own password.
+A service needs its own password and the certificate of the authority, which is public. Put it
+into `authorities.kafka` of `platform/tenancy/values.yaml`, per environment. Every service with
+the egress class `kafka` then has the ConfigMap `kafka-ca` with the key `ca.crt`
+([Platform tenancy](platform-tenancy.md#what-each-namespace-gets)).
 
 ### Renew them
 

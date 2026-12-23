@@ -1617,3 +1617,69 @@ def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
     allowed = {item["kind"] for item in tpt.EDGE_WHITELIST}
     assert rendered - allowed == REFUSED_BEHIND_THE_EDGE
     assert allowed <= rendered
+
+
+# ------------------------------------------------------- authorities, TN017
+
+CERTIFICATE = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"
+
+
+def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
+    values = load(ROOT, "platform/tenancy/values.yaml")
+    tenant = load(FIXTURES, "tenants/probe-svc.yaml")["tenant"]
+    tenant = {**tenant, "egress": ["external", "valkey", "valkey-history"]}
+
+    def maps() -> dict[Any, Any]:
+        found = tpt.expected_objects(tenant, values).items()
+        return {key[1:]: item for key, item in found if key[0] == "ConfigMap"}
+
+    assert maps() == {}
+    values["authorities"]["valkey"]["test"] = CERTIFICATE
+    values["authorities"]["kafka"]["test"] = CERTIFICATE
+    found = maps()
+    assert list(found) == [("probe-svc-test", "valkey-ca")]
+    item = found["probe-svc-test", "valkey-ca"]
+    assert item["data"] == {"ca.crt": CERTIFICATE}
+    assert tpt._live_problem(item, item) == ""
+    assert (
+        tpt._live_problem(item, {**item, "data": {}}) == "role, subjects or data differ"
+    )
+
+
+@pytest.mark.parametrize(
+    "change, path",
+    [
+        (lambda d: d["kafka"].update(prod=CERTIFICATE + "x"), "kafka.prod"),
+        (
+            lambda d: d["kafka"].update(prod=CERTIFICATE.replace("CERT", "PRIVATE ")),
+            "kafka.prod",
+        ),
+        (lambda d: d["valkey"].pop("test"), "valkey.test"),
+        (lambda d: d.update(other={"test": ""}), "other"),
+    ],
+)
+def test_tn017_only_public_certificates(site: Path, change: Any, path: str) -> None:
+    file = "platform/tenancy/values.yaml"
+    edit(site, file, lambda d: change(d["authorities"]))
+    # The value never gets into the message.
+    message = f"{path} is not a public certificate of a known store"
+    assert run_rules(site) == [f"TN017 {file} authorities: {message}"]
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_real_helm_renders_the_authorities_of_the_contract(
+    site: Path, tmp_path: Path
+) -> None:
+    def fill(data: dict[str, Any]) -> None:
+        for by_env in data["authorities"].values():
+            by_env.update(test=CERTIFICATE, prod=CERTIFICATE)
+
+    edit(site, "platform/tenancy/values.yaml", fill)
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
+    text = render(
+        "probe-svc", site / "platform/tenancy", TENANT_FILES / "probe-svc.yaml"
+    )
+    names = [d["metadata"]["name"] for d in yaml.safe_load_all(text) if d]
+    assert (names.count("kafka-ca"), names.count("valkey-ca")) == (2, 2)
+    found = tpt.run_check(site, render, [TENANT_FILES])
+    assert [item.render() for item in found if item.rule != "TN012"] == []

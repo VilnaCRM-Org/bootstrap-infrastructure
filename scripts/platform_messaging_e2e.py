@@ -860,7 +860,7 @@ def valkey_isolation_drill(run: Run) -> None:
     cache, history = primary(run), "valkey-history-0"
     allowed = (
         ("user-service", cache, "set us:drill 1", "OK"),
-        ("user-service", cache, "incr signin_lockout_drill", "1"),
+        ("user-service", cache, "incr us:lockout", "1"),
         ("api-gateway-service", cache, "set rl:drill 1", "OK"),
         ("api-gateway-service", cache, "eval 'return 1' 1 rl:drill", "1"),
         ("notification-service", history, "zadd nh:{drill}:z 1 a", "1"),
