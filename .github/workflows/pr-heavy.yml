@@ -5,7 +5,6 @@ name: PR Heavy Suites
 # informational Argo CD e2e matrix skips on drafts and Detect changes is skipped
 # on drafts. `ready_for_review` runs the real suites on the same head SHA.
 # Mutation testing is not part of GitHub CI: it runs locally through `make ci`.
-# Integration lives in pr-checks.yml so Coverage can reuse its coverage data.
 on:
   push:
     branches:
@@ -63,7 +62,6 @@ jobs:
     timeout-minutes: 20
     env:
       PULUMI_SKIP_UPDATE_CHECK: "true"
-      PULUMI_ENABLE_AUTOMATION_STACK_TESTS: ${{ vars.PULUMI_ENABLE_AUTOMATION_STACK_TESTS }}
     steps:
       - name: Wait for ready for review
         if: ${{ github.event.pull_request.draft }}
@@ -76,9 +74,9 @@ jobs:
           persist-credentials: false
 
       # Every other required check runs its own suite as its own job. What only
-      # this job runs are the Pulumi preview guardrails (preview, destructive
-      # diff, cost proxy and IAM inputs), so it does not repeat the rest of
-      # `make ci-pr` (docs/ci-architecture.md lists the per-check mapping).
+      # this job runs is the offline run of the Contabo pre-apply guard, so it
+      # does not repeat the rest of `make ci-pr` (docs/ci-architecture.md lists
+      # the per-check mapping).
       - name: Restore cached dev image
         uses: ./.github/actions/dev-image
         with:
@@ -87,15 +85,8 @@ jobs:
       - name: Start development environment
         run: make start
 
-      - name: Run preview guardrails inside Docker
-        env:
-          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
-        run: |
-          if [[ "${PULUMI_ENABLE_AUTOMATION_STACK_TESTS}" == "true" ]]; then
-            make ci-guardrails
-          else
-            make ci-guardrails-unprivileged
-          fi
+      - name: Run the pre-apply guard offline inside Docker
+        run: make ci-guardrails
 
   cluster:
     needs: changes

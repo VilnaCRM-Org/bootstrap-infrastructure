@@ -63,11 +63,6 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_k8s_edge_spike_runner",
         "_k8s_edge_spike_tls",
         "_k8s_edge_spike_verdicts",
-        "_github_environment_controls",
-        "_github_evidence_environment",
-        "_github_repository_controls",
-        "_pulumi_command_support",
-        "_pulumi_stack_config",
         "_cluster_secrets_contract",
         "_cluster_secrets_errors",
         "_cluster_secrets_github",
@@ -76,13 +71,13 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "cluster_secrets",
         "contabo_cloud_init",
         "contabo_drift",
+        "contabo_guard_battery",
         "contabo_network_check",
         "edge_tls_probe",
         "contabo_preapply_guard",
         "contabo_reinstall",
         "contabo_stack",
         "contabo_state_backend",
-        "governance_paths",
         "k3s_first_boot",
         "library_chart_publish",
         "platform_admission",
@@ -100,9 +95,6 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_tenancy",
         "platform_tree",
         "platform_versions",
-        "pulumi_command_preflight",
-        "pulumi_ci_guardrails",
-        "pulumi_pr_comment",
         "r2_backup_rules",
         "_canary_gate",
         "_deploy_switch",
@@ -124,79 +116,35 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "release_record",
         "release_shape",
         "_script_support",
-        "app",
-        "infra",
-        "policy",
-        "reviewed_iam",
-        "seed",
-        "validate_ci_environment",
-        "validate_repository_catalogs",
     ]
     assert deptry["known_first_party"] == expected_first_party  # nosec B101
     assert deptry["package_module_name_map"]["pyyaml"] == ["yaml"]
-    assert deptry["package_module_name_map"]["pulumi-policy"] == ["pulumi_policy"]
-    assert deptry["per_rule_ignores"]["DEP002"] == ["pulumi-aws"]
-    assert importlinter["root_packages"] == ["app", "policy", "infra"]
+    # A contract that names a deleted module would check nothing.
+    assert importlinter["root_packages"] == ["scripts"]
     assert importlinter["include_external_packages"] is True
     contracts = {contract["name"]: contract for contract in importlinter["contracts"]}
     assert set(contracts) == {
-        "Governance component stays isolated from the policy pack and Pulumi app layer",
-        "Pulumi runtime does not depend on the policy pack",
-        "Policy pack stays isolated from Pulumi runtime modules",
-        "Runtime guardrails stay behind the environment component",
-        "Pulumi app layering remains one-way",
-        "Policy pack stays behind the policy entrypoint",
-        "Policy guardrails stay behind the pack surface",
-        "Policy config stays behind the pack and guardrails",
-        "Policy layering remains one-way",
-        "Runtime guardrails stay free of Pulumi SDK bindings",
-        "Policy helpers stay free of Pulumi runtime bindings",
+        "The pre-apply guard reads local files only",
+        "Jobs that hold the release App token need no installed package",
+        "Change detection runs before anything is installed",
+        "Release code does not reach into hosting or platform code",
+        "Platform checks do not reach into hosting or release code",
     }
-    assert contracts["Pulumi runtime does not depend on the policy pack"][
-        "source_modules"
-    ] == ["app", "infra"]
-    assert contracts["Policy pack stays isolated from Pulumi runtime modules"][
-        "forbidden_modules"
-    ] == ["app", "infra"]
-    assert contracts["Runtime guardrails stay behind the environment component"][
-        "protected_modules"
-    ] == ["app.guardrails"]
-    assert contracts["Runtime guardrails stay behind the environment component"][
-        "allowed_importers"
-    ] == ["app.environment"]
-    assert contracts["Pulumi app layering remains one-way"]["containers"] == ["app"]
-    assert contracts["Pulumi app layering remains one-way"]["layers"] == [
-        "environment",
-        "guardrails",
-    ]
-    assert contracts["Policy pack stays behind the policy entrypoint"][
-        "protected_modules"
-    ] == ["policy.pack"]
-    assert contracts["Policy pack stays behind the policy entrypoint"][
-        "allowed_importers"
-    ] == ["policy.__main__"]
-    assert contracts["Policy guardrails stay behind the pack surface"][
-        "protected_modules"
-    ] == ["policy.guardrails"]
-    assert contracts["Policy guardrails stay behind the pack surface"][
-        "allowed_importers"
-    ] == ["policy.pack"]
-    assert contracts["Policy config stays behind the pack and guardrails"][
-        "protected_modules"
-    ] == ["policy.config"]
-    assert contracts["Policy config stays behind the pack and guardrails"][
-        "allowed_importers"
-    ] == ["policy.pack", "policy.guardrails"]
-    assert contracts["Policy layering remains one-way"]["containers"] == ["policy"]
-    assert contracts["Policy layering remains one-way"]["layers"] == [
-        "pack",
-        "guardrails",
-        "reviewed_iam",
-        "config",
-    ]
+    scripts = {path.stem for path in (PROJECT_ROOT / "scripts").glob("*.py")}
+    outside = {"cryptography", "http", "socket", "subprocess", "urllib", "yaml"}
+    for name, contract in contracts.items():
+        assert contract["type"] == "forbidden", name
+        sources = {
+            module.removeprefix("scripts.") for module in contract["source_modules"]
+        }
+        assert sources <= scripts, name
+        assert set(contract["forbidden_modules"]) <= scripts | outside, name
+    platform = contracts["Platform checks do not reach into hosting or release code"]
+    assert {f"scripts.{name}" for name in scripts if name.startswith("platform_")} == (
+        set(platform["source_modules"])
+    )
     assert data["tool"]["vulture"]["min_confidence"] == 80
-    assert "pulumi/app" in data["tool"]["vulture"]["paths"]
-    assert "pulumi/infra" in data["tool"]["vulture"]["paths"]
+    assert data["tool"]["vulture"]["paths"] == ["pulumi", "scripts"]
 
 
 def test_security_scan_workflow_covers_repo_hygiene_and_dependency_review() -> None:
@@ -350,10 +298,7 @@ def test_quality_docs_and_configs_are_present_and_indexed() -> None:
     assert "Wily" in content
     assert "SBOM" in content
     assert "artifact attestation" in content
-    assert "`stacks.<stack>`" in content
-    assert "`components.<domain>`" in content
-    assert "`shared`" in content
-    assert "`pulumi`, `policy`, and `scripts`" in testing_doc
+    assert "`pulumi` and `scripts`" in testing_doc
     assert ".github/workflows/" not in yamllint_config["ignore"]
     assert yamllint_config["rules"]["truthy"]["check-keys"] is False
     assert ".github/workflows" in makefile
@@ -388,7 +333,7 @@ def test_mutation_script_derives_coverage_flags_from_mutation_paths() -> None:
     script = re.sub(r"\s+", " ", MUTATION_SCRIPT.read_text(encoding="utf-8"))
 
     assert re.search(
-        r'split_values\(os\.environ\.get\("MUTATION_PATHS", "pulumi/app"\)\)',
+        r'split_values\(os\.environ\.get\("MUTATION_PATHS", DEFAULT_PATHS\)\)',
         script,
     )
     assert re.search(
@@ -403,4 +348,7 @@ def test_mutation_script_derives_coverage_flags_from_mutation_paths() -> None:
     assert '"--cov-branch"' in script
     assert '"mutmut"' in script
     assert '"--test-time-multiplier"' in script
-    assert "--cov=pulumi/app" not in script
+    paths = re.search(r'DEFAULT_PATHS = "([^"]+)"', script)
+    assert paths is not None
+    for path in paths[1].split():
+        assert (PROJECT_ROOT / path).is_file(), path

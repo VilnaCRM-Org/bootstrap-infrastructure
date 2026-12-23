@@ -17,11 +17,11 @@ ACTION = ROOT / ".github/actions/dev-image/action.yml"
 CACHE_SHA = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 FULL_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 
+# The contexts of the `main` ruleset, as docs/ci-architecture.md lists them. A name
+# that no job reports would block every pull request.
 REQUIRED_CONTEXTS = (
     "Structural",
-    "Integration",
     "Run Bats Tests",
-    "Unit",
     "Policy",
     "CodeQL (actions)",
     "CodeQL (python)",
@@ -65,6 +65,20 @@ def test_every_required_context_is_defined_exactly_once() -> None:
     assert any("CodeQL" in str(job.get("name", "")) for job in codeql.values())
 
 
+def test_required_checks_run_on_pull_requests_and_are_documented() -> None:
+    reported: set[str] = set()
+    for path in WORKFLOWS.glob("*.yml"):
+        workflow = _load(path)
+        if "pull_request" in workflow.get("on", workflow.get(True)):
+            reported |= {str(job.get("name")) for job in workflow["jobs"].values()}
+    codeql = {name for name in REQUIRED_CONTEXTS if name.startswith("CodeQL (")}
+    assert set(REQUIRED_CONTEXTS) - codeql <= reported
+    assert any(name.startswith("CodeQL (${{") for name in reported)
+    document = (ROOT / "docs/ci-architecture.md").read_text(encoding="utf-8")
+    listed = document.split("### Required checks", 1)[1].split("\n#", 1)[0]
+    assert re.findall(r"^- `([^`]+)`", listed, re.M) == sorted(REQUIRED_CONTEXTS)
+
+
 def test_each_pr_workflow_has_exactly_one_detect_changes_job() -> None:
     for name in ("pr-checks.yml", "pr-heavy.yml"):
         jobs = _load(WORKFLOWS / name)["jobs"]
@@ -106,7 +120,7 @@ def test_make_start_jobs_restore_the_cached_image_right_before_start() -> None:
                 "with": {"mode": "restore"},
             }, (name, key)
             assert checkout < index - 1, (name, key)
-    assert seen >= 20
+    assert seen >= 19
 
 
 def test_draft_stubs_stay_first_and_checkout_second() -> None:
@@ -238,7 +252,6 @@ def test_coverage_fails_unless_every_measured_suite_passed() -> None:
     assert gate["env"] == {
         "UNIT_RESULT": "${{ needs.unit.result }}",
         "POLICY_RESULT": "${{ needs.policy.result }}",
-        "INTEGRATION_RESULT": "${{ needs.integration.result }}",
     }
     assert "if" not in gate and "continue-on-error" not in gate
     passed = dict.fromkeys(gate["env"], "success")

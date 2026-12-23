@@ -4,7 +4,6 @@ ENV_FILE           = .env
 EMPTY_ENV_FILE     = .env.empty
 COMPOSE_SERVICE   ?= pulumi
 CHARTS_COMPOSE_SERVICE ?= charts
-PULUMI_DIR        ?= pulumi
 EFFECTIVE_ENV_FILE := $(firstword $(wildcard $(ENV_FILE)) $(wildcard $(EMPTY_ENV_FILE)))
 
 COMPOSE_ENV_FILE := $(if $(EFFECTIVE_ENV_FILE),$(EFFECTIVE_ENV_FILE),$(EMPTY_ENV_FILE))
@@ -23,58 +22,22 @@ export USER
 DOCKER_COMPOSE    = docker compose
 COMPOSE_ENV_FLAG  = $(if $(COMPOSE_ENV_FILE),--env-file $(COMPOSE_ENV_FILE),)
 COMPOSE           = $(DOCKER_COMPOSE) $(COMPOSE_ENV_FLAG)
-COMPOSE_GITHUB_TOKEN = $(if $(GITHUB_TOKEN),-e GITHUB_TOKEN,)
-COMPOSE_PULUMI_ENV = -e PULUMI_DIR="$(PULUMI_DIR)" \
-	-e AWS_ACCOUNT_ID="$(AWS_ACCOUNT_ID)" \
-	-e PULUMI_SECRETS_PROVIDER="$(PULUMI_SECRETS_PROVIDER)" \
-	-e PULUMI_BACKEND_URL="$(PULUMI_BACKEND_URL)" \
-	-e PULUMI_STACK="$(PULUMI_STACK)" \
-	-e PULUMI_PREVIEW_STACKS="$(PULUMI_PREVIEW_STACKS)" \
-	-e PULUMI_DRIFT_STACKS="$(PULUMI_DRIFT_STACKS)" \
-	-e PULUMI_PLAN_FILE="$(PULUMI_PLAN_FILE)" \
-	-e PULUMI_PLAN_DIR="$(PULUMI_PLAN_DIR)" \
-	-e PULUMI_COMMIT_SHA="$(PULUMI_COMMIT_SHA)" \
-	-e PULUMI_EXPECTED_SHA="$(PULUMI_EXPECTED_SHA)" \
-	-e GITHUB_ACTIONS="$(GITHUB_ACTIONS)" \
-	-e POLICY_PACK_DIR="$(POLICY_PACK_DIR)"
 REPO_PYTHON      ?= python3
-PULUMI_CWD_FLAG   = -C $(PULUMI_DIR)
-POLICY_PACK_DIR   = /workspace/policy
-POLICY_PACK_FLAG  = --policy-pack $(POLICY_PACK_DIR)
-DEFAULT_PULUMI_STACK ?= $(shell \
-	if [ -f "$(PULUMI_DIR)/Pulumi.dev.yaml" ]; then \
-		echo dev; \
-	elif [ -f "$(PULUMI_DIR)/Pulumi.test.yaml" ]; then \
-		echo test; \
-	else \
-		find $(PULUMI_DIR) -maxdepth 1 -type f -name 'Pulumi.*.yaml' ! -name 'Pulumi.yaml' ! -name 'Pulumi.example.yaml' 2>/dev/null | sed -E 's#.*/Pulumi\.(.+)\.yaml$$#\1#' | sort | head -n 1; \
-	fi)
-PULUMI_STACK     ?= $(DEFAULT_PULUMI_STACK)
-PULUMI_SECRETS_PROVIDER ?=
-PULUMI_PLAN_DIR ?= .artifacts/pulumi-plan
-export PULUMI_STACK
-PULUMI_LOGIN_CMD  = pulumi $(PULUMI_CWD_FLAG) login "$${PULUMI_BACKEND_URL:-file:///workspace/.pulumi-backend}" >/dev/null
 COVERAGE_OPTS            ?= --cov=./pulumi --cov-report=term-missing
 UNIT_COVERAGE_INCLUDE    ?= pulumi/*,scripts/*
 UNIT_COVERAGE_OPTS       ?= $(COVERAGE_OPTS) --cov=./scripts
-POLICY_COVERAGE_OPTS     ?= --cov=./policy --cov-report=
-INTEGRATION_COVERAGE_INCLUDE ?= pulumi/__main__.py,pulumi/app/*
-TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,policy/*,scripts/*
+# The guard in front of every apply of pulumi/clusters, and its offline run.
+POLICY_TESTS             ?= tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_guard_battery.py
+POLICY_COVERAGE_INCLUDE  ?= scripts/contabo_preapply_guard.py,scripts/contabo_guard_battery.py
+TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,scripts/*
 BRANCH_COVERAGE_MIN      ?= 100
 QUALITY_ARTIFACT_DIR     ?= .artifacts/quality
 SBOM_ARTIFACT_DIR        ?= .artifacts/sbom
-GITHUB_REPOSITORY_CONTROLS_REPO ?= VilnaCRM-Org/$(PROJECT)
-GITHUB_REPOSITORY_CONTROLS_PROD_REVIEWER ?= Kravalg
-GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID ?=
-GITHUB_REPOSITORY_CONTROLS_MODE ?= --dry-run
-DOCSTRING_PATHS          ?= pulumi/app policy scripts/pulumi_ci_guardrails.py
-WILY_TARGETS             ?= pulumi policy scripts
-YAML_LINT_PATHS          ?= .github/workflows .github/actionlint.yaml docker-compose.yml policy pulumi .hadolint.yaml .yamllint.yml
-MUTATION_TEST_TARGETS    ?= tests/unit/test_environment_component.py tests/unit/test_guardrails.py
+DOCSTRING_PATHS          ?= pulumi scripts
+WILY_TARGETS             ?= pulumi scripts
+YAML_LINT_PATHS          ?= .github/workflows .github/actionlint.yaml docker-compose.yml pulumi .hadolint.yaml .yamllint.yml
+MUTATION_TEST_TARGETS    ?= tests/unit/test_canary_gate.py tests/unit/test_holds.py tests/unit/test_soak.py
 MUTATION_TESTS_DIR       ?= tests/unit
-INTEGRATION_COVERAGE_ENV  = -e COVERAGE_FILE=/workspace/.coverage.integration \
-	-e COVERAGE_PROCESS_START=/workspace/.coveragerc \
-	-e COVERAGE_RCFILE=/workspace/.coveragerc
 UNIT_COVERAGE_ENV         = -e COVERAGE_FILE=/workspace/.coverage.unit \
 	-e COVERAGE_RCFILE=/workspace/.coveragerc
 POLICY_COVERAGE_ENV       = -e COVERAGE_FILE=/workspace/.coverage.policy \
@@ -85,10 +48,7 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
 # Misc
 .DEFAULT_GOAL     = help
 .RECIPEPREFIX    +=
-.PHONY: help doctor build start publish-pulumi-preview-summary pulumi-preview pulumi-plan \
-        pulumi-up pulumi-up-plan pulumi-refresh \
-        pulumi-destroy sh down ci ci-pr ci-pr-unprivileged nightly-quality report-quality \
-        configure-github-repository-controls \
+.PHONY: help doctor build start sh down ci ci-pr ci-guardrails nightly-quality report-quality \
         report-maintainability-trends report-dead-code report-docstrings \
         report-sbom \
         state-backend-init state-backend-preview state-backend-up \
@@ -98,17 +58,8 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         test-quality test-ruff test-ty test-maintainability \
         test-architecture test-dependency-hygiene test-lockfile test-coverage \
         test-bandit test-actionlint test-yaml test-dockerfile \
-        test-deps-security test-destructive-diff test-cost-proxy test-drift test-guardrails \
-        test-guardrails-unprivileged test-iam-validation \
-        test-iam-validation-unprivileged test-preview test-preview-unprivileged \
-        test-security test-secrets test-repo-hygiene test-repository-catalogs \
-        test-dispatch-guards \
-        test-repository-fanout \
-        test-unit test-integration test-integration-unprivileged test-pulumi test-policy \
-        test-crossguard test-mutation test-battery test-cli test all clean
-
-pulumi-preview pulumi-plan pulumi-up pulumi-up-plan pulumi-refresh pulumi-destroy test-preview \
-test-destructive-diff test-iam-validation test-drift: export GITHUB_TOKEN := $(GITHUB_TOKEN)
+        test-deps-security test-guardrails test-security test-secrets test-repo-hygiene \
+        test-dispatch-guards test-unit test-pulumi test-policy test-mutation test-battery test-cli test all clean
 
 all: help ## Display help (default goal).
 
@@ -117,7 +68,7 @@ help: ## Display the available Make targets.
 	@grep -E '^[-a-zA-Z0-9_\.\/]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[32m%-15s\033[0m %s\n", $$1, $$2}'
 
 doctor: ## Check local prerequisites and effective paths without printing secrets.
-	@COMPOSE_ENV_FILE="$(COMPOSE_ENV_FILE)" COMPOSE_SERVICE="$(COMPOSE_SERVICE)" PULUMI_DIR="$(PULUMI_DIR)" $(REPO_PYTHON) ./scripts/doctor.py
+	@COMPOSE_ENV_FILE="$(COMPOSE_ENV_FILE)" COMPOSE_SERVICE="$(COMPOSE_SERVICE)" $(REPO_PYTHON) ./scripts/doctor.py
 
 build: ## Build the Pulumi development image used by local and CI checks.
 	$(COMPOSE) build $(COMPOSE_SERVICE)
@@ -126,87 +77,31 @@ start: ## Prepare the Docker-backed workspace and start the Pulumi development e
 	$(REPO_PYTHON) ./scripts/prepare_docker_context.py
 	$(COMPOSE) up -d
 
-publish-pulumi-preview-summary: ## Generate Pulumi preview artifacts and publish the summary for CI.
-	$(REPO_PYTHON) ./scripts/publish_pulumi_preview_summary.py
-
-pulumi-preview: ## Preview infrastructure changes from inside the Pulumi container.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py preview
-
-pulumi-plan: ## Save a reviewed Pulumi update plan for the selected stack.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py plan
-
-pulumi-up: ## Apply directly for local/admin use only; GitHub Actions must use pulumi-up-plan.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py up
-
-pulumi-up-plan: ## Apply a saved Pulumi update plan for the selected stack.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py up-plan
-
-pulumi-refresh: ## Sync the Pulumi stack with live cloud resources.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py refresh
-
-pulumi-destroy: ## Tear down the Pulumi stack (irreversible; use with caution).
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py destroy
-
 sh: ## Open a shell inside the Pulumi container.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) sh
 
 down: ## Stop the Docker Compose environment.
 	$(DOCKER_COMPOSE) down
 
-test-unit: ## Execute fast unit tests for the Pulumi application layer.
+test-unit: ## Execute the unit tests of the scripts and the Pulumi programs.
 	rm -f .coverage.unit .coverage.unit.*
 	$(COMPOSE) run --rm $(UNIT_COVERAGE_ENV) -e PYTEST_ADDOPTS="$(UNIT_COVERAGE_OPTS)" \
 		$(COMPOSE_SERVICE) uv run pytest -q tests/unit
 	$(COMPOSE) run --rm $(UNIT_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='$(UNIT_COVERAGE_INCLUDE)' --fail-under=100
 
-test-integration: ## Execute Pulumi automation-based integration tests.
-	rm -f .coverage.integration .coverage.integration.*
-	$(COMPOSE) run --rm $(INTEGRATION_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage run --parallel-mode -m pytest -q tests/integration
-	$(COMPOSE) run --rm -e COVERAGE_FILE=/workspace/.coverage.integration \
-		-e COVERAGE_RCFILE=/workspace/.coveragerc \
-		$(COMPOSE_SERVICE) uv run coverage combine
-	$(COMPOSE) run --rm -e COVERAGE_FILE=/workspace/.coverage.integration \
-		-e COVERAGE_RCFILE=/workspace/.coveragerc \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --fail-under=100 --include='$(INTEGRATION_COVERAGE_INCLUDE)'
-
-test-integration-unprivileged: ## Execute credential-free integration contracts.
-	rm -f .coverage.integration .coverage.integration.*
-	$(COMPOSE) run --rm $(INTEGRATION_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage run --parallel-mode -m pytest -q \
-		tests/integration/test_guardrail_contracts.py
-	$(COMPOSE) run --rm -e COVERAGE_FILE=/workspace/.coverage.integration \
-		-e COVERAGE_RCFILE=/workspace/.coveragerc \
-		$(COMPOSE_SERVICE) uv run coverage combine
-
-test-pulumi: ## Perform structural checks on Pulumi project configuration.
+test-pulumi: ## Perform structural checks on workflows, Makefile and project files.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run pytest -q tests/pulumi
-
-test-repository-catalogs: ## Validate repository catalog JSON files against schema and loader rules.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py
 
 test-dispatch-guards: ## Verify workflow_dispatch workflows carry the dispatch guard and keep inputs out of run.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/workflow_dispatch_inventory.py --check --format markdown
 
-test-repository-fanout: ## Estimate repository catalog resource fanout against static quota thresholds.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py --fanout-report
-
-test-policy: ## Execute Pulumi policy-pack tests and guardrail coverage.
+test-policy: ## Test the Contabo pre-apply guard, which every apply must pass, at 100% coverage.
 	rm -f .coverage.policy .coverage.policy.*
-	$(COMPOSE) run --rm $(POLICY_COVERAGE_ENV) -e PYTEST_ADDOPTS="$(POLICY_COVERAGE_OPTS)" \
-		$(COMPOSE_SERVICE) uv run pytest -q tests/policies
+	$(COMPOSE) run --rm $(POLICY_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
+		$(COMPOSE_SERVICE) uv run pytest -q $(POLICY_TESTS)
 	$(COMPOSE) run --rm $(POLICY_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='policy/*' --fail-under=100
-
-test-crossguard: ## Alias for the Pulumi CrossGuard policy-pack suite.
-	$(MAKE) test-policy
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='$(POLICY_COVERAGE_INCLUDE)' --fail-under=100
 
 .PHONY: test-platform-versions
 test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform.
@@ -271,8 +166,8 @@ test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host
 	uv run python ./scripts/platform_tree.py e2e --cluster $(if $(filter canary,$(CLUSTER)),k3d --canary,$(CLUSTER))
 
 test-ruff: ## Run Ruff lint and format checks against Python sources.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi policy scripts tests
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff format --check pulumi policy scripts tests
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi scripts tests
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff format --check pulumi scripts tests
 
 # Ty still needs a few targeted ignores for Pulumi's dynamic resource APIs and
 # the coverage bootstrap shim: missing-argument, invalid-argument-type, and
@@ -281,7 +176,6 @@ test-ruff: ## Run Ruff lint and format checks against Python sources.
 # installed per project at run time (issue 749), so ty cannot resolve them.
 test-ty: ## Run the Ty static type checker against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ty check \
-		--extra-search-path policy \
 		--extra-search-path scripts \
 		--extra-search-path pulumi \
 		--ignore missing-argument \
@@ -289,7 +183,7 @@ test-ty: ## Run the Ty static type checker against Python sources.
 		--ignore conflicting-declarations \
 		--exclude pulumi/clusters \
 		--exclude pulumi/state-backend \
-		pulumi policy scripts
+		pulumi scripts
 
 state-backend-init: ## Create the bootstrap stack on the local ~/.pulumi-bootstrap backend (owner-run).
 	uv run python scripts/contabo_state_backend.py init
@@ -343,12 +237,12 @@ cluster-secrets-verify-escrow: ## Decrypt the offline sealing-key copy of ENV in
 	uv run python scripts/cluster_secrets.py verify-escrow --environment "$(ENV)" --escrow-dir "$${ESCROW_DIR}"
 
 test-maintainability: ## Enforce pragmatic complexity and maintainability thresholds.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi policy scripts
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon mi -s -n B pulumi policy scripts
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run xenon --max-absolute B --max-modules B --max-average A pulumi policy scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon mi -s -n B pulumi scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run xenon --max-absolute B --max-modules B --max-average A pulumi scripts
 
-test-architecture: ## Enforce import-direction contracts for runtime and policy code.
-	$(COMPOSE) run --rm -e PYTHONPATH=/workspace/pulumi:/workspace \
+test-architecture: ## Enforce import-direction contracts for the scripts.
+	$(COMPOSE) run --rm -e PYTHONPATH=/workspace/scripts \
 		$(COMPOSE_SERVICE) uv run lint-imports --config pyproject.toml
 
 test-lockfile: ## Require dependency metadata and uv.lock to stay in sync.
@@ -358,17 +252,17 @@ test-dependency-hygiene: ## Catch stale, missing, and misplaced Python dependenc
 	$(MAKE) test-lockfile
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run deptry .
 
-test-coverage: ## Enforce combined branch coverage after runtime and policy suites run.
+test-coverage: ## Enforce combined branch coverage after the unit and policy suites run.
 	$(COMPOSE) run --rm $(TOTAL_COVERAGE_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		if [ ! -f .coverage.unit ] || [ ! -f .coverage.integration ] || [ ! -f .coverage.policy ]; then \
-			echo "error: run test-unit, test-integration, and test-policy before test-coverage" >&2; \
+		if [ ! -f .coverage.unit ] || [ ! -f .coverage.policy ]; then \
+			echo "error: run test-unit and test-policy before test-coverage" >&2; \
 			exit 1; \
 		fi; \
-		uv run coverage combine --keep .coverage.unit .coverage.integration .coverage.policy >/dev/null \
+		uv run coverage combine --keep .coverage.unit .coverage.policy >/dev/null \
 		&& uv run coverage report --show-missing --fail-under=$(BRANCH_COVERAGE_MIN) --include="$(TOTAL_COVERAGE_INCLUDE)"'
 
 test-bandit: ## Lint Python sources for common security hazards.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run bandit -q -c pyproject.toml -r pulumi policy scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run bandit -q -c pyproject.toml -r pulumi scripts
 
 test-actionlint: ## Lint GitHub Actions workflows with actionlint.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) actionlint -color
@@ -385,77 +279,13 @@ test-secrets: ## Scan tracked Git content for accidentally committed secrets.
 test-deps-security: ## Audit Python dependencies for known vulnerabilities.
 	$(COMPOSE) run --rm -e XDG_CACHE_HOME=/tmp/xdg-cache $(COMPOSE_SERVICE) bash -lc 'uv export --all-groups --format requirements.txt --no-hashes --no-emit-project --frozen -o /tmp/pip-audit-requirements.txt >/dev/null && uv run pip-audit --strict -r /tmp/pip-audit-requirements.txt'
 
-test-preview: ## Generate non-destructive Pulumi previews for configured stacks.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) \
-		$(REPO_PYTHON) ./scripts/run_pulumi_preview.py
-
-test-preview-unprivileged: ## Generate an unprivileged placeholder preview artifact.
-	mkdir -p .artifacts/pulumi-preview
-	rm -f .artifacts/pulumi-preview/*.json .artifacts/pulumi-preview/summary.md .artifacts/pulumi-preview/cost-proxy.md
-	rm -rf .artifacts/pulumi-preview/reports
-	printf '%s\n' '{"changeSummary": {}, "steps": []}' > .artifacts/pulumi-preview/unprivileged.json
-	$(REPO_PYTHON) ./scripts/pulumi_ci_guardrails.py summarize \
-		.artifacts/pulumi-preview/unprivileged.json | tee .artifacts/pulumi-preview/summary.md
-
-test-destructive-diff: ## Fail when Pulumi previews delete or replace critical resources.
-	$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		event_arg=""; \
-		if [ -f .artifacts/github-event.json ]; then \
-			event_arg="--event-path .artifacts/github-event.json"; \
-		fi; \
-		if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-			$(REPO_PYTHON) ./scripts/run_pulumi_preview.py >/dev/null; \
-		fi; \
-		uv run python ./scripts/pulumi_ci_guardrails.py destructive-gate $$event_arg .artifacts/pulumi-preview/*.json'
-
-# Intended for the guardrails sequence documented in docs/testing.md. When
-# invoked without preview artifacts, this target generates a preview first and
-# therefore requires the same AWS credentials as test-preview.
-test-cost-proxy: ## Fail when Pulumi previews exceed static cost and quota fanout thresholds.
-	$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		mkdir -p .artifacts/pulumi-preview/reports; \
-		rm -f .artifacts/pulumi-preview/reports/cost-proxy.json .artifacts/pulumi-preview/reports/cost-proxy.md .artifacts/pulumi-preview/cost-proxy.md; \
-		if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-			$(REPO_PYTHON) ./scripts/run_pulumi_preview.py >/dev/null; \
-		fi; \
-		uv run python ./scripts/pulumi_ci_guardrails.py cost-proxy \
-			--output-json .artifacts/pulumi-preview/reports/cost-proxy.json \
-			--output-md .artifacts/pulumi-preview/reports/cost-proxy.md \
-			.artifacts/pulumi-preview/*.json'
-
-test-iam-validation: ## Validate previewed IAM policies with AWS IAM Access Analyzer.
-	$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-			$(REPO_PYTHON) ./scripts/run_pulumi_preview.py >/dev/null; \
-		fi; \
-		uv run python ./scripts/pulumi_ci_guardrails.py validate-iam .artifacts/pulumi-preview/*.json'
-
-test-iam-validation-unprivileged: ## Extract preview IAM inputs without AWS credentials.
-	@bash -lc 'if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-		$(MAKE) test-preview-unprivileged >/dev/null; \
-	fi'
-	$(REPO_PYTHON) ./scripts/pulumi_ci_guardrails.py iam-inputs \
-		.artifacts/pulumi-preview/*.json --output .artifacts/pulumi-preview/iam-inputs.json
-
 test-security: ## Run secret, dependency, and workflow security checks.
 	$(MAKE) test-secrets
 	$(MAKE) test-deps-security
 	$(MAKE) test-bandit
 
-test-guardrails: ## Run real preview generation and destructive-diff guardrails.
-	$(MAKE) test-preview
-	$(MAKE) test-destructive-diff
-	$(MAKE) test-cost-proxy
-
-test-guardrails-unprivileged: ## Run guardrails without AWS-backed Pulumi credentials.
-	$(MAKE) test-preview-unprivileged
-	$(MAKE) test-destructive-diff
-	$(MAKE) test-cost-proxy
-	$(MAKE) test-iam-validation-unprivileged
-
-test-drift: ## Perform a non-destructive drift check against configured shared stacks.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) \
-		$(REPO_PYTHON) ./scripts/run_pulumi_drift_check.py
+test-guardrails: ## Run the Contabo pre-apply guard offline: committed files pass, bad previews are refused.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/contabo_guard_battery.py
 
 test-quality: ## Run blocking Python quality, architecture, and dependency gates.
 	$(MAKE) test-ruff
@@ -469,7 +299,7 @@ test-repo-hygiene: ## Lint GitHub Actions, YAML, and the Dockerfile.
 	$(MAKE) test-yaml
 	$(MAKE) test-dockerfile
 
-test-mutation: ## Run component mutation and semantic security-boundary gates.
+test-mutation: ## Mutate the promotion gates and require their tests to notice.
 	$(COMPOSE) run --rm \
 		$(if $(strip $(MUTATION_PATHS)),-e MUTATION_PATHS="$(MUTATION_PATHS)") \
 		-e MUTATION_TEST_TARGETS="$(MUTATION_TEST_TARGETS)" \
@@ -509,14 +339,6 @@ report-sbom: ## Generate a CycloneDX SBOM for the synced Python environment.
 		python_env="$${UV_PROJECT_ENVIRONMENT:-.venv}" \
 		&& uv run cyclonedx-py environment "$${python_env}" --pyproject pyproject.toml --output-reproducible --of JSON -o $(SBOM_ARTIFACT_DIR)/python-environment.cdx.json'
 
-configure-github-repository-controls: ## Print, apply, or verify GitHub ruleset and protected environment controls.
-	@test -n "$(GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID)" || { echo "Set GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID to the dedicated promotion App ID." >&2; exit 1; }
-	$(REPO_PYTHON) ./scripts/configure_github_repository_controls.py \
-		--repo "$(GITHUB_REPOSITORY_CONTROLS_REPO)" \
-		--prod-reviewer "$(GITHUB_REPOSITORY_CONTROLS_PROD_REVIEWER)" \
-		--promotion-app-id "$(GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID)" \
-		$(GITHUB_REPOSITORY_CONTROLS_MODE)
-
 report-quality: ## Run scheduled quality reports and generate fresh artifacts.
 	$(MAKE) report-maintainability-trends
 	$(MAKE) report-dead-code
@@ -528,7 +350,7 @@ nightly-quality: ## Alias for the scheduled quality-report battery.
 
 # k3d edge harness (issue #623). Runs on the host with `uv run` (honours
 # UV_PROJECT_ENVIRONMENT) because it needs the host Docker socket; it is
-# intentionally not part of test, ci, ci-pr, ci-pr-unprivileged or test-battery.
+# intentionally not part of test, ci, ci-pr or test-battery.
 EDGE_SPIKE_REPORT_DIR ?= .artifacts/edge-spike
 .PHONY: test-edge-spike edge-spike-render edge-spike-report
 
@@ -555,14 +377,11 @@ measure-site: ## Measure codes, versions, gaps and canary weights of a public si
 
 test-battery:
 	$(MAKE) test-pulumi
-	$(MAKE) test-repository-catalogs
-	$(MAKE) test-repository-fanout
 	$(MAKE) test-dispatch-guards
 	$(MAKE) test-policy
 	$(MAKE) test-quality
 	$(MAKE) test-repo-hygiene
 	$(MAKE) test-unit
-	$(MAKE) test-integration
 	$(MAKE) test-coverage
 	$(MAKE) test-cli
 
@@ -577,32 +396,11 @@ ci-pr: ## Run the full PR battery locally (GitHub splits it into jobs); mutation
 	$(MAKE) test-security
 	$(MAKE) test-guardrails
 
-ci-pr-unprivileged: ## Run the PR battery without AWS-backed Pulumi credentials.
-	$(MAKE) doctor
-	$(MAKE) build
-	$(MAKE) test-pulumi
-	$(MAKE) test-repository-catalogs
-	$(MAKE) test-repository-fanout
-	$(MAKE) test-dispatch-guards
-	$(MAKE) test-policy
-	$(MAKE) test-quality
-	$(MAKE) test-repo-hygiene
-	$(MAKE) test-unit
-	$(MAKE) test-integration-unprivileged
-	$(MAKE) test-coverage
-	$(MAKE) test-cli
-	$(MAKE) test-security
-	$(MAKE) test-guardrails-unprivileged
-
 # The Local Battery check on GitHub runs only what no other required check
-# runs: the preview guardrails. Everything else in ci-pr is its own job.
+# runs: the offline guard run. Everything else in ci-pr is its own job.
 ci-guardrails:
 	$(MAKE) doctor
 	$(MAKE) test-guardrails
-
-ci-guardrails-unprivileged:
-	$(MAKE) doctor
-	$(MAKE) test-guardrails-unprivileged
 
 ci: ## Run the full local battery, including mutation, which never runs on GitHub.
 	$(MAKE) ci-pr
@@ -612,4 +410,4 @@ clean: ## Remove Docker Compose artifacts, Python caches, and build artifacts.
 	$(DOCKER_COMPOSE) down -v 2>/dev/null || true
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	find . -type f -name "*.pyc" -delete 2>/dev/null || true
-	rm -rf .venv policy/.venv dist build *.egg-info 2>/dev/null || true
+	rm -rf .venv dist build *.egg-info 2>/dev/null || true

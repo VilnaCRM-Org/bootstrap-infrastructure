@@ -296,12 +296,6 @@ jobs:
           PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
         run: make test-pulumi
 
-      - name: Validate repository catalog JSON files
-        run: make test-repository-catalogs
-
-      - name: Estimate repository catalog fanout
-        run: make test-repository-fanout
-
       - name: Verify workflow dispatch guards
         run: make test-dispatch-guards
 
@@ -337,48 +331,6 @@ jobs:
         with:
           name: coverage-unit
           path: .coverage.unit
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
-  integration:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Integration
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      PULUMI_SKIP_UPDATE_CHECK: "true"
-      PULUMI_ENABLE_AUTOMATION_STACK_TESTS: ${{ vars.PULUMI_ENABLE_AUTOMATION_STACK_TESTS }}
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
-      - name: Run integration suite inside Docker
-        env:
-          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
-        run: |
-          if [[ "${PULUMI_ENABLE_AUTOMATION_STACK_TESTS}" == "true" ]]; then
-            make test-integration
-          else
-            make test-integration-unprivileged
-          fi
-
-      # Coverage combines this data instead of re-running the suite.
-      - name: Upload coverage data
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: coverage-integration
-          path: .coverage.integration
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
@@ -494,9 +446,9 @@ jobs:
         run: make test-dependency-hygiene
 
   coverage:
-    # Combines the data the Unit, Policy and Integration jobs measured, so the
-    # three suites run once per pull request instead of twice.
-    needs: [changes, unit, policy, integration]
+    # Combines the data the Unit and Policy jobs measured, so the two suites
+    # run once per pull request instead of twice.
+    needs: [changes, unit, policy]
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
     name: Coverage
     runs-on: ubuntu-latest
@@ -509,13 +461,11 @@ jobs:
         env:
           UNIT_RESULT: ${{ needs.unit.result }}
           POLICY_RESULT: ${{ needs.policy.result }}
-          INTEGRATION_RESULT: ${{ needs.integration.result }}
         run: |
           set -euo pipefail
-          echo "unit=${UNIT_RESULT} policy=${POLICY_RESULT} integration=${INTEGRATION_RESULT}"
+          echo "unit=${UNIT_RESULT} policy=${POLICY_RESULT}"
           [ "${UNIT_RESULT}" = success ]
           [ "${POLICY_RESULT}" = success ]
-          [ "${INTEGRATION_RESULT}" = success ]
 
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:

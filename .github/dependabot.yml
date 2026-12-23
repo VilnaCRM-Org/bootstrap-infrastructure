@@ -1,15 +1,14 @@
 version: 2
 updates:
-  - package-ecosystem: "pip"
-    directory: "/pulumi"
+  - package-ecosystem: "uv"
+    directory: "/"
     schedule:
       interval: "weekly"
     commit-message:
-      prefix: "deps(pulumi)"
+      prefix: "deps"
       include: "scope"
     labels:
       - "dependencies"
-      - "pulumi"
     reviewers:
       - "Kravalg"
     versioning-strategy: increase-if-necessary

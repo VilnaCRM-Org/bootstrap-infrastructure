@@ -1,7 +1,7 @@
 [project]
 name = "bootstrap-infrastructure"
 version = "0.1.0"
-description = "Pulumi-based infrastructure template"
+description = "VilnaCRM hosting platform: clusters, Argo CD add-ons and releases"
 readme = "README.md"
 requires-python = ">=3.11,<3.12"
 authors = [
@@ -10,9 +10,6 @@ authors = [
 ]
 dependencies = [
     "cryptography==50.0.1",
-    "pulumi>=3.200.0,<4",
-    "pulumi-aws>=7.0,<8",
-    "pulumi-policy>=1.20.0,<2",
     "pyyaml>=6,<7",
 ]
 
@@ -24,7 +21,6 @@ dev = [
     "deptry>=0.23,<0.24",
     "docstr-coverage>=2.3,<3",
     "import-linter>=2.4,<3",
-    "jsonschema>=4.25,<5",
     "mutmut>=2.4,<3",
     "pip-audit>=2.9,<3",
     "pytest>=8.0,<10",
@@ -50,7 +46,7 @@ max-complexity = 10
 
 [tool.bandit]
 exclude_dirs = ["tests"]
-targets = ["pulumi", "policy", "scripts"]
+targets = ["pulumi", "scripts"]
 
 [tool.deptry]
 extend_exclude = [".artifacts", ".pulumi-backend", "pulumi/clusters", "pulumi/state-backend"]
@@ -65,11 +61,6 @@ known_first_party = [
     "_k8s_edge_spike_runner",
     "_k8s_edge_spike_tls",
     "_k8s_edge_spike_verdicts",
-    "_github_environment_controls",
-    "_github_evidence_environment",
-    "_github_repository_controls",
-    "_pulumi_command_support",
-    "_pulumi_stack_config",
     "_cluster_secrets_contract",
     "_cluster_secrets_errors",
     "_cluster_secrets_github",
@@ -78,13 +69,13 @@ known_first_party = [
     "cluster_secrets",
     "contabo_cloud_init",
     "contabo_drift",
+    "contabo_guard_battery",
     "contabo_network_check",
     "edge_tls_probe",
     "contabo_preapply_guard",
     "contabo_reinstall",
     "contabo_stack",
     "contabo_state_backend",
-    "governance_paths",
     "k3s_first_boot",
     "library_chart_publish",
     "platform_admission",
@@ -102,9 +93,6 @@ known_first_party = [
     "platform_tenancy",
     "platform_tree",
     "platform_versions",
-    "pulumi_command_preflight",
-    "pulumi_ci_guardrails",
-    "pulumi_pr_comment",
     "r2_backup_rules",
     "_canary_gate",
     "_deploy_switch",
@@ -126,22 +114,12 @@ known_first_party = [
     "release_record",
     "release_shape",
     "_script_support",
-    "app",
-    "infra",
-    "policy",
-    "reviewed_iam",
-    "seed",
-    "validate_ci_environment",
-    "validate_repository_catalogs",
 ]
 
 [tool.deptry.package_module_name_map]
 pyyaml = ["yaml"]
-"pulumi-policy" = ["pulumi_policy"]
 
 [tool.deptry.per_rule_ignores]
-DEP001 = ["config", "guardrails", "pack"]
-DEP002 = ["pulumi-aws"]
 DEP004 = [
     "bandit",
     "coverage",
@@ -149,7 +127,6 @@ DEP004 = [
     "deptry",
     "docstr-coverage",
     "import-linter",
-    "jsonschema",
     "mutmut",
     "pip-audit",
     "pytest",
@@ -163,77 +140,114 @@ DEP004 = [
     "yamllint",
 ]
 
+# The scripts import each other by file name, so a sibling is an "external" module
+# here and each contract sees direct imports only. A contract therefore names every
+# module of its group as a source.
 [tool.importlinter]
-root_packages = ["app", "policy", "infra"]
+root_packages = ["scripts"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Governance component stays isolated from the policy pack and Pulumi app layer"
+name = "The pre-apply guard reads local files only"
 type = "forbidden"
-source_modules = ["infra.governance"]
-forbidden_modules = ["policy", "app"]
+source_modules = ["scripts.contabo_preapply_guard", "scripts.contabo_guard_battery"]
+forbidden_modules = [
+    "contabo_reinstall",
+    "contabo_stack",
+    "contabo_state_backend",
+    "http",
+    "socket",
+    "subprocess",
+    "urllib",
+]
 
 [[tool.importlinter.contracts]]
-name = "Pulumi runtime does not depend on the policy pack"
+name = "Jobs that hold the release App token need no installed package"
 type = "forbidden"
-source_modules = ["app", "infra"]
-forbidden_modules = ["policy"]
+source_modules = [
+    "scripts._deploy_switch",
+    "scripts._holds",
+    "scripts._release_change",
+    "scripts._release_history",
+    "scripts._release_http",
+    "scripts._release_origin",
+    "scripts._release_signatures",
+    "scripts._run_plan",
+    "scripts._site_probe",
+    "scripts.prod_branch",
+    "scripts.prod_watch",
+    "scripts.release_pr",
+    "scripts.release_record",
+]
+forbidden_modules = ["_canary_gate", "cryptography", "promote", "yaml"]
 
 [[tool.importlinter.contracts]]
-name = "Policy pack stays isolated from Pulumi runtime modules"
+name = "Change detection runs before anything is installed"
 type = "forbidden"
-source_modules = ["policy"]
-forbidden_modules = ["app", "infra"]
+source_modules = ["scripts.ci_changes"]
+forbidden_modules = ["_script_support", "cryptography", "yaml"]
 
 [[tool.importlinter.contracts]]
-name = "Runtime guardrails stay behind the environment component"
-type = "protected"
-protected_modules = ["app.guardrails"]
-allowed_importers = ["app.environment"]
-
-[[tool.importlinter.contracts]]
-name = "Pulumi app layering remains one-way"
-type = "layers"
-containers = ["app"]
-layers = ["environment", "guardrails"]
-
-[[tool.importlinter.contracts]]
-name = "Policy pack stays behind the policy entrypoint"
-type = "protected"
-protected_modules = ["policy.pack"]
-allowed_importers = ["policy.__main__"]
-
-[[tool.importlinter.contracts]]
-name = "Policy guardrails stay behind the pack surface"
-type = "protected"
-protected_modules = ["policy.guardrails"]
-allowed_importers = ["policy.pack"]
-
-[[tool.importlinter.contracts]]
-name = "Policy config stays behind the pack and guardrails"
-type = "protected"
-protected_modules = ["policy.config"]
-allowed_importers = ["policy.pack", "policy.guardrails"]
-
-[[tool.importlinter.contracts]]
-name = "Policy layering remains one-way"
-type = "layers"
-containers = ["policy"]
-layers = ["pack", "guardrails", "reviewed_iam", "config"]
-
-[[tool.importlinter.contracts]]
-name = "Runtime guardrails stay free of Pulumi SDK bindings"
+name = "Release code does not reach into hosting or platform code"
 type = "forbidden"
-source_modules = ["app.guardrails"]
-forbidden_modules = ["pulumi", "pulumi_policy"]
+source_modules = [
+    "scripts._deploy_switch",
+    "scripts._holds",
+    "scripts._release_change",
+    "scripts._release_history",
+    "scripts._release_http",
+    "scripts._release_origin",
+    "scripts._release_signatures",
+    "scripts._run_plan",
+    "scripts._site_probe",
+    "scripts.prod_branch",
+    "scripts.prod_watch",
+    "scripts.release_pr",
+    "scripts.release_record",
+    "scripts._canary_gate",
+    "scripts._soak",
+    "scripts.promote",
+]
+forbidden_modules = [
+    "cluster_secrets",
+    "contabo_preapply_guard",
+    "contabo_stack",
+    "platform_library_chart",
+    "platform_tenancy",
+    "platform_tree",
+]
 
 [[tool.importlinter.contracts]]
-name = "Policy helpers stay free of Pulumi runtime bindings"
+name = "Platform checks do not reach into hosting or release code"
 type = "forbidden"
-source_modules = ["policy.config", "policy.guardrails"]
-forbidden_modules = ["pulumi", "pulumi_policy"]
+source_modules = [
+    "scripts.platform_admission",
+    "scripts.platform_canary_e2e",
+    "scripts.platform_chart_admission",
+    "scripts.platform_chart_admission_cases",
+    "scripts.platform_chart_smoke",
+    "scripts.platform_digest_e2e",
+    "scripts.platform_edge",
+    "scripts.platform_library_chart",
+    "scripts.platform_library_chart_crd",
+    "scripts.platform_observability",
+    "scripts.platform_rollouts_smoke",
+    "scripts.platform_secrets_e2e",
+    "scripts.platform_services",
+    "scripts.platform_tenancy",
+    "scripts.platform_tree",
+    "scripts.platform_versions",
+]
+forbidden_modules = [
+    "contabo_preapply_guard",
+    "contabo_stack",
+    "contabo_state_backend",
+    "prod_branch",
+    "promote",
+    "release_pr",
+]
 
 [tool.vulture]
 exclude = ["tests/", ".artifacts/", ".pulumi-backend/"]
 min_confidence = 80
-paths = ["pulumi/app", "pulumi/infra", "policy", "scripts"]
+paths = ["pulumi", "scripts"]
