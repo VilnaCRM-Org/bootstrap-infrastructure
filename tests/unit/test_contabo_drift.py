@@ -465,6 +465,7 @@ def test_a_protected_delete_fails_and_names_the_unmerged_pull_request(
     assert report["status"] == "failed"
     _code, body, _err = _body(tmp_path, report, "--run-url", RUN_URL)
     assert "applied but not merged, merge it and start Contabo Drift by hand" in body
+    assert "removed on purpose, the owner's state step" in body
     _code, other, _err = _body(tmp_path, _report("failed"), "--run-url", RUN_URL)
     assert "applied but not merged" not in other
 

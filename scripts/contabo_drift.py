@@ -869,8 +869,8 @@ def _status_notes(report: Mapping[str, Any], status: str) -> list[str]:
     if status == STATUS_FAILED:
         lines = [
             "The check could not prove the stack matches its code: the preview "
-            "was missing or unreadable, or Pulumi failed with no change to "
-            "explain it. See the run log.",
+            "was missing or unreadable, or Pulumi failed. "
+            "See the run log.",
             "",
         ]
         if report.get("reason"):
@@ -884,7 +884,9 @@ def _status_notes(report: Mapping[str, Any], status: str) -> list[str]:
                 "When a pull request is applied but not merged, merge it and start "
                 "Contabo Drift by hand: a clean run closes this issue. Pulumi "
                 "refuses to delete a protected resource, so this check fails until "
-                "then, and an open issue of test blocks a prod up.",
+                "then, and an open issue of test blocks a prod up. When the code "
+                "was removed on purpose, the owner's state step in "
+                "docs/cloudflare-access.md is needed instead.",
                 "",
             ]
         return lines

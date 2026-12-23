@@ -2,8 +2,8 @@
 
 Pulumi (`pulumi/clusters/_edge_tls.py`) manages four zone settings and one
 managed WAF ruleset for the zone of each environment (`rehearsal` is
-`vilnacrmtest.com`, `main` is `vilnacrm.com`). Everything is off until the
-owner steps below are done.
+`vilnacrmtest.com`, `main` is `vilnacrm.com`). The switches are on in both
+stack files; an environment has the settings after its apply.
 
 ## What is set
 
@@ -120,7 +120,8 @@ can be run by hand from any machine; it is not wired into CI.
 ## Rollback
 
 Every resource has `protect` and `retainOnDelete`, so setting `enabled: false`
-does not revert anything; the live settings stay. To change a setting, change it
+does not revert anything; the live settings stay, and after an apply the preview fails on
+the protected deletes. To change a setting, change it
 in a reviewed PR. The pre-apply guard allows only the strict values above, so
 loosening a value also needs a guard change in the same review. The guard also refuses
 any zone setting or WAF ruleset change while the committed `edgeTls.enabled`

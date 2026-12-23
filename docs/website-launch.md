@@ -43,7 +43,7 @@ that step.
 | --- | --- | --- | --- | --- |
 | 1 | Owner | The platform pull request #886 is merged since 2026-12-23. Look at test | `https://status.vilnacrmtest.com`: every Application is Synced and Healthy, and `== website-test` lists the Rollout | Revert the merge |
 | 2 | Owner | Before the test apply of step 3, give the Cloudflare tokens the cache permission: make a bootstrap token ([State backend](state-backend.md), section 1), run `make state-backend-preview`, then `make state-backend-up`, store the offline export (section 4), revoke the bootstrap token | The preview updates exactly four tokens in place (admin and edge read, test and prod). It creates, replaces and deletes nothing | Remove the two permission names in `pulumi/state-backend`, and run both commands again |
-| 3 | Claude, owner approves | One pull request turns the edge settings on for test and prod. **Do step 11 first**, then steps 3, 4 and 12 and the merge without a night between them. Begin when **Contabo Drift** of the day has finished (about 12:00) and merge before 05:43 (Asia/Tbilisi). That check compares with `main`, fails on a rule that is not merged, and its issue then blocks every prod apply. Here: the test apply | 1 create: `edge-cache-static-no-store` | Delete the rule in the Cloudflare dashboard. It is protected in the state, so the switch alone cannot remove it: then the owner's [state step](cloudflare-access.md#public-hosts-s310) ("Removing a record"), and a pull request with the switch off |
+| 3 | Claude, owner approves | One pull request turns the edge settings on for test and prod. **Do step 11 first**, then steps 3, 4 and 12 and the merge without a night between them. Begin when **Contabo Drift** of the day has finished (about 12:00) and merge before 05:43 (Asia/Tbilisi). That check compares with `main`, fails on a rule that is not merged, and its issue then blocks every prod apply. If that happens, merge, start Contabo Drift by hand, and do the prod apply from another open pull request that is up to date with `main`. Here: the test apply | 1 create: `edge-cache-static-no-store` | Delete the rule in the Cloudflare dashboard. It is protected in the state, so the switch alone cannot remove it: then the owner's [state step](cloudflare-access.md#public-hosts-s310) ("Removing a record"), and a pull request with the switch off |
 | 4 | Owner | Cloudflare dashboard, zone `vilnacrmtest.com`: Caching, Configuration, **Purge Everything**. Then run twice `curl -sI https://vilnacrmtest.com/_next/static/chunks/nope.js` | Both times 404 with `no-store`, without `immutable`, and never `cf-cache-status: HIT` | Not needed, the cache fills again |
 | 5 | Claude, owner merges himself, no auto-merge | In `website`: `missingChunksNotCached: true` in `deploy/chart/values-prod.yaml` | The run of `publish.yml` on `main` is green | Revert |
 | 6 | Owner | In `website`: `gh label create hold-prod -R VilnaCRM-Org/website`. Then make `release / Release shape` a required check of `main` ([Proposed rules](service-release.md#proposed-rules-for-main)) | The check is listed as required on an open pull request | Delete the ruleset |
@@ -60,7 +60,7 @@ test. They are not a condition of the launch. If you do them, finish with a good
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
 | 11 | Owner | Before step 3: prod apply of the backup buckets, on any open pull request that is up to date with `main` and changes nothing in `pulumi/clusters`. They are in the program already, so every prod preview shows them until this is done | 13 creates: 5 buckets, 5 lifecycles, 3 locks. After the apply a second `/pulumi prod preview` shows no change | **Permanent**, see [the locks](#the-locks-of-step-11) |
-| 12 | Claude, owner approves | Right after step 4, on the pull request of step 3: the prod apply. Purge the zone `vilnacrm.com` as in step 4. Then the owner merges the pull request | 6 creates: 4 zone settings, `edge-waf-managed` and `edge-cache-static-no-store` | Change the settings in the dashboard. They are protected like the rule of step 3 |
+| 12 | Claude, owner approves | Right after step 4, on the pull request of step 3: the prod apply. Purge the zone `vilnacrm.com` as in step 4. Then the owner merges the pull request and starts **Contabo Drift** by hand: it reads the new rule back for the first time and must be clean | 6 creates: 4 zone settings, `edge-waf-managed` and `edge-cache-static-no-store` | Change the settings in the dashboard. They are protected like the rule of step 3 |
 | 13 | Claude, owner merges | The four pull requests of [Switching on the platform in prod](prod-switch-on.md), one after the other | The check of each step there | [Going back](prod-switch-on.md#going-back) there |
 | 14 | Claude | `dig +short vilnacrm.com`, and the same for `www` and `app` | No answer. If there is one, the owner writes the record down and deletes it right before the approval of step 18 or 19 | Write the old value back in the dashboard |
 
@@ -95,8 +95,8 @@ Then go on with step 25 of the [release order](service-release.md#owner-steps) (
 
 ## The locks of step 11
 
-This step cannot be tried first, and it can wait: only step 12 and later need it, because they share the
-preview. Read this before you approve it.
+This step cannot be tried first, and it can wait, but steps 3, 4 and 12 wait with it, because they share one
+pull request and every prod preview shows it. Read this before you approve it.
 
 - `key-escrow` gets a lock **without an end**. No object in it can be deleted or overwritten, also not by us.
   The pre-apply guard accepts a lock only as a create, so the pipeline can never change or remove it.
