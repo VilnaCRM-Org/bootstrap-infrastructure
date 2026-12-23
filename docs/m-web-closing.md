@@ -32,30 +32,30 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 
 | Story | Proven | Still missing |
 | --- | --- | --- |
-| S30.4 | Prices, fee and rate read by the owner ([#649](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/649)); a total over 125 USD is flagged by the script | **Ready** |
+| S30.4 | Displayed and crossed-out prices, region fee, setup fee and rate, read by the owner ([ledger notes](m-web-record.md#cost)); a total over 125 USD is flagged by the script | **Ready** |
 | S30.6 | Three scenarios under the cap; lines and decisions in the ledger; memory marked as planning values | **Ready** |
 | S1.3 | No port answers on the four addresses | Packet capture (17). From outside nobody can see which of the two filters dropped a packet (9b) |
 | S1.4 | No plaintext secret in the state: [run 51386013026](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51386013026); H1 to H3 have an owner and a date | List of the token grants (12) |
 | S1.7 | Number and product of the servers are checked before every `up`. The node drill belongs to S29.4 | Term of the orders (3), answer about the hosts (11) |
-| S1.9 | The two clusters have different keys | Custodians and fingerprints (14), then a secret that opens after a rebuild and not in another namespace (18). So far only tests in k3d with a throwaway key |
+| S1.9 | The two clusters have different keys | Custodians and fingerprints (14). A secret that opens after a rebuild and not in another namespace (18): so far only tests in k3d with a throwaway key. The first boot refuses a wrong fingerprint only in tests (9f) |
 | S1.11 | Every public hostname of both zones is probed from GitHub and answers: [run 51425268929](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51425268929) | Stop of one connector (16) |
 | S3.1 | Public hosts answer through Cloudflare, 80 and 443 of the nodes do not. The rule for two replicas has negative tests | The edge does not overwrite the client address from `CF-Connecting-IP` ([Edge](edge.md#client-address)) (8) |
 | S3.2 | Redirect to HTTPS, live. TLS floor and invalid headers only in k3d and kind | No certificate by DNS-01 was issued, and no solver token exists (18) |
-| S3.7 | Cloudflare answers for the apex, `www` and `app` in both zones. The program knows `api` and `shadow-api` | Records of `api`, `flags` and `shadow-api`, and the holding page on the apex and `www` (5, 6). Client probe while a node is stopped (16) |
+| S3.7 | Cloudflare answers for the apex, `www` and `app` in both zones. The program knows `api` and `shadow-api`. CI refuses a listener that admits a namespace that may not own its host (`ED008`), so no other service can take `app` | Records of `api`, `flags` and `shadow-api`, and the holding page on the apex and `www` (5, 6). Client probe while a node is stopped (16) |
 | S3.10 | No admin page or kube API without a login | `flags` has no record, so it gives no answer instead of an error (5). The other criteria name S9.6 |
 | S36.9 | Redirect, TLS floor and WAF, live on prod. The origin part is in S3.2 | The probe never failed with the ruleset off, because Cloudflare runs these rules on every free zone (7) |
 | S38.1 | Pin guard before every `up`. The signature is optional (owner, 2026-12-20) | The five issues and the change of the reinstall fields were not tried on a scratch server (9a) |
 | S38.2 | One order on the monthly term is recorded | Grants (12), term of the other orders (3) |
 | S38.3 | Access refuses a user without a policy: test of the owner, 2026-12-22 ([#751](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/751)) | Stop of one connector (16), VNC drill (15). The issue is closed already |
-| S39.2 | H1 to H8 are listed once. A missing input stops the run and names its step (test). `contabo-prod` has a required reviewer; it takes the place of `infra-main`. No secret in the logs | Day of H4, date of H8, persons for H6 and H7 (1) |
+| S39.2 | H1 to H8 are listed once. A missing input stops the run and names its step (test). `contabo-prod` and `contabo-test` have a required reviewer. No secret in the logs | Day of H4, date of H8, persons for H6 and H7 (1). The story names `infra-main` and `infra-rehearsal`; the environments have other names (10d) |
 | S39.3 | The gate stops a run for a zone that is not on Cloudflare | Day of the move and the DS record (1, 2). The gate does not print the two name servers, and the zones were made by hand (9e) |
-| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, and no custodian key exists (14). Refused deletion (19). The alert has never fired (9d, 20) |
-| S39.7 | An apply waits for the reviewer. Outputs hold no secret. The preview after both applies of the launch was empty | A rejected approval (13). Repeat after a failed paid create, and the refusal of an orphan, exist only as tests (9c) |
-| S39.8 | No secret in the logs. The program writes no root credential (test) | The old GitHub stacks were not imported (10c) |
+| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, no custodian key exists, and the monthly drill with a `pulumi preview` of the restored state was never done (14). Refused deletion (19). The alert has never fired (9d, 20) |
+| S39.7 | An apply waits for the reviewer. The outputs hold the server addresses, the tunnel ids and the cluster endpoints (`pulumi/clusters/__main__.py`), and no secret. The preview after both applies of the launch was empty | A rejected approval (13). Repeat after a failed paid create, and the refusal of an orphan, exist only as tests (9c) |
+| S39.8 | No secret in the logs. The program writes no root credential (test) | The old GitHub stacks were not imported, and the old project in `pulumi/` still exists (10c) |
 | S39.12 | `app` serves the holding page. The dates of the first serve are recorded | The website took the apex and `www` first (6). Pipeline time (S39.11) and planned dates (4) |
-| S0.2 | `vilna-release` has exactly contents, pull requests and issues write, and metadata read | It has no statuses write, and `vilnacrm-app` still has checks and workflows write (10a). No refused push by the App is recorded (13) |
-| S37.2 | Environments and reviewers exist. The lint refuses a dispatch workflow without a guard | The list of App permissions (10a). A refused dispatch (13). Hook workflows and `flag-kill.yml` do not exist yet (10b) |
-| S0.7 | The gate record exists. The owner accepted the launch with open stories | Its input stories S0.2, S38.1, S38.2, S39.2 and S39.3. Size of E19 and the twelve P0 items (4) |
+| S0.2 | `vilna-release` has exactly contents, pull requests and issues write, and metadata read | It has no statuses write, and `vilnacrm-app` still has contents, checks and workflows write (10a). No refused push by the App is recorded (9g) |
+| S37.2 | The four environments exist: `shadow-token-rotation` here with a reviewer, `qa-agents` and `hook-relay` in `qa-hooks`, `deployed-verify` in `website`, the last three with a branch rule. The lint refuses a dispatch workflow without a guard | The App permissions, with environment-secrets write that no App has (10a). A refused dispatch (13). Rulesets against a push of the App (9g). Hook workflows and `flag-kill.yml` do not exist yet (10b) |
+| S0.7 | The gate record exists. The owner accepted the launch with open stories. The script that blocks a P1 story outside M-WEB is S0.8, which is not built and not part of M-WEB | Its input stories S0.2, S38.1, S38.2, S39.2 and S39.3. Size of E19 and the twelve P0 items (4) |
 
 ## Owner steps
 
@@ -76,7 +76,7 @@ Claude writes the results into this page and the [M-WEB record](m-web-record.md)
 
 The recommendations come from Claude. Nothing is decided until the owner writes it. To follow all of them, one comment is enough:
 
-> I follow the recommendations for the decisions 5 to 10 in `docs/m-web-closing.md`. I know that 6, 7, 9a, 9b and 10c give up a
+> I follow the recommendations for the decisions 5 to 10 in `docs/m-web-closing.md`. I know that 6, 7, 9a, 9b, 9f, 9g and 10c give up a
 > proof, that 8 gives up a control and that 10a gives up a limit. The key of `vilnacrm-app` is moved by <date>.
 
 To differ, name the number and your answer. Claude then changes the text of the stories.
@@ -92,34 +92,50 @@ To differ, name the number and your answer. Claude then changes the text of the 
 | 9c | The refusal of an orphan and the repeat after a failed create (S39.7) | **Move to S39.11**, which builds from empty accounts | Nothing is given up, the proof comes later. Until then only tests show it |
 | 9d | The alert of the state backup has never fired (S39.6) | **Do not accept.** Do step 20, it takes some minutes | An alert that never fired may be broken when the state is lost |
 | 9e | The two name servers are read in the dashboard, and the zones were made by hand (S39.3) | **Accept** | The pipeline does not create or print anything here. The gate proves only that public DNS names Cloudflare servers, not that the zone is active or in our account. Both zones are, because they serve our hosts |
+| 9f | The refusal of a wrong sealing key at the first boot is shown by tests only (S1.9) | **Accept** | **PROOF GIVEN UP:** no server ever refused a key. A live test means a reinstall with a wrong key on purpose |
+| 9g | The rulesets are read, no App tries a push to `main` (S0.2, S37.2) | **Accept** for `vilna-release`, after step 13 | **PROOF GIVEN UP:** no refused push is recorded. The key of `vilna-release` works only in a job on `main`, so an attempt needs a workflow made for it |
 | 10a | `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, and no App writes statuses (S0.2, S37.2) | **Accept only with a date** for the [steps that move the key](github-actions-secrets.md#organisation-github-app-key-issue-370), and keep "narrow `vilnacrm-app`" as an open task of E37 | **LIMIT GIVEN UP** until then: `vilnacrm-app` can write contents, checks and workflows. A workflow on any branch of five repositories can read its key, and with it bring code to `main` of `website` without a review. Only the check of the history keeps such code out of a release ([the risk](service-release.md#the-risk-that-remains)) |
 | 10b | The hook workflows and `flag-kill.yml` move with their Apps to E37 (S37.2) | **Accept** | Nothing is given up, they do not exist yet |
-| 10c | The GitHub stacks of the time with AWS are retired, not imported (S39.8) | **Accept** | **PROOF GIVEN UP:** the empty preview after an import, together with the stacks |
+| 10c | The GitHub stacks of the time with AWS are retired, not imported, and the old project in `pulumi/` is removed in a pull request of its own (S39.8) | **Accept** | **PROOF GIVEN UP:** the empty preview after an import, together with the stacks |
+| 10d | `contabo-prod` and `contabo-test` take the place of `infra-main` and `infra-rehearsal` (S39.2) | **Accept** | Nothing is given up, only the names differ |
 
 ### Steps with an account
 
 11. Ask Contabo support: "Are main-1, main-2 and main-3 on different physical hosts?" Record the answer (R53, S1.7).
 12. Open the token pages of Cloudflare, Contabo and GitHub. Write down name, permissions, resources, owner and date of each
     token, and compare them with FR-5 (S1.4, S38.2).
-13. Comment `/pulumi test up` on a pull request that changes nothing, and press **Reject** (S39.7). Let an account that is not on
-    the allowlist start `promote.yml` (S37.2). For S0.2: check that `vilna-release` is on no bypass
-    list for direct pushes to `main` of `website`, then try to push an empty commit there **with `vilna-release`**. **Never use
-    `vilnacrm-app` for this:** it is exempt, and its push would succeed. Record the runs.
-14. Name two custodians, run the fingerprint check of [Cluster secrets](cluster-secrets.md) for both keys and fill its table (S1.9).
-    Then give Claude the two **public** keys, make a token for the bucket `pulumi-state-backup`, and restore one export
-    with a custodian key (S39.6).
+13. Three records:
+    - Comment `/pulumi test up` on a pull request that changes nothing, and press **Reject** at the approval (S39.7).
+    - Let an account that is not `Kravalg` or `dmytrocraft` run `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`.
+      It needs write access here. The guard job must fail (S37.2).
+    - Export the rulesets and the classic protection of `main` of `website`: `vilna-release` must not be exempt from the pull
+      request (S0.2). Do not test with a push: `vilnacrm-app` is exempt, and its push would succeed.
+14. Custody and restore:
+    - Name two custodians, run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
+      [Cluster secrets](cluster-secrets.md) (S1.9).
+    - Give Claude the two **public** keys. Make an R2 token with "Object Read & Write" for the bucket `pulumi-state-backup` only.
+      Claude then adds the copy to the daily job (S39.6).
+    - Then once a month: import the newest copy with a custodian key into an empty file backend, and run `pulumi preview` with
+      the Contabo credentials. It must show no difference (S39.6).
 
 ### Drills
 
-15. Follow the break-glass runbook until the VNC login of `rehearsal-1` (S38.3).
-16. With kube access, while `make measure-site` runs. First stop one `cloudflared` replica in test, then in prod (S1.11, S38.3).
-    Then one main node (S3.7, S1.7). Prod has visitors: choose a quiet hour, begin only when all three nodes are Ready and a
-    fresh etcd snapshot exists, and stop one node only. Start the node again at once when the site gives bad answers for more
-    than a minute. The drill ends when all three nodes are Ready again.
-17. Capture the public interface between two nodes during a request between two pods. Only UDP 51820 may appear (S1.3).
-18. In test: a DNS token for that zone only, then steps 1 to 4 of the order in [Platform tree](platform-tree.md) until the staging
-    certificate is ready (S3.2). Then a sealed secret, a rebuild, and the same secret in another namespace (S1.9).
-19. Put an empty object into `backups-copy-locked` and delete it: the lock must refuse. Not in `key-escrow`
-    ([R2 buckets](r2-buckets.md)), so accept this in its place (S39.6).
+Steps 16 to 18 need kube access, and nobody has it yet. Make it first, beginning with test:
+[Personal kube credentials](cloudflare-access.md#personal-kube-credentials).
+
+15. Follow the [break-glass drill](cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) on `rehearsal-1` until the
+    root shell in the VNC console (S38.3). It restarts the server, so test is away for some minutes.
+16. Run `make measure-site HOST=<apex>` during both parts, and record its report:
+    - Delete one `cloudflared` pod in the namespace `cloudflared`, first in test, then in prod. No answer may fail (S1.11, S38.3).
+    - Stop one main node in the Contabo panel, and start it there again (S3.7, S1.7). Prod has visitors: choose a quiet hour,
+      begin only when all three nodes are Ready and a fresh etcd snapshot exists, and stop one node only. Start it at once when
+      the site gives bad answers for more than a minute. The drill ends when all three nodes are Ready again.
+17. Open a shell on `main-2` with `kubectl debug node`, and run the `tcpdump` of the row "WireGuard only (R63)" in
+    [k3s node bootstrap](k3s-node-bootstrap.md) during a request to a pod on `main-3`. It must capture nothing (S1.3).
+18. In test: a DNS token for that zone only, then steps 1 to 4 of the [order in Platform tree](platform-tree.md#switch-on-order) until
+    the staging certificate is ready (S3.2). Then apply a sealed secret, reinstall the node, and apply it again: it must open. The
+    same secret in another namespace must not (S1.9).
+19. Make an R2 token with "Object Read & Write" for the bucket `backups-copy-locked` only. Put an empty object there and delete it:
+    the lock must refuse. Revoke the token. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
 20. Start `contabo-state-backup.yml` by hand and cancel the run while the export works. The issue "Contabo state backup failed
     or is stale" must open. Start it again: the issue must close. Record both runs (S39.6).

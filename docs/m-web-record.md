@@ -45,6 +45,17 @@ when the stack files declare another number of servers.
   ([#649](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/649)), before
   VAT: 15.50 EUR a month plus 1.50 EUR for 150 GB NVMe is 17.00 EUR a server. The 12-month
   term is 13.40 EUR plus 1.50 EUR. The setup fee is 0 EUR.
+- Prices before VAT as displayed, and the crossed-out price beside them:
+
+  | Item | Displayed | Crossed out |
+  | --- | --- | --- |
+  | Cloud VPS 8, 1 month (ordered) | 15.50 EUR a month | none |
+  | Cloud VPS 8, 12 months | 13.40 EUR a month | 15.50 EUR |
+  | Cloud VPS 8, 24 months | 12.70 EUR a month | 15.50 EUR |
+  | 150 GB NVMe | 1.50 EUR a month | none |
+  | Region United Kingdom | 3.25 EUR a month | not recorded |
+  | Setup fee, every term | 0 EUR | none |
+
 - The sum has 4 servers, 3.25 EUR for the UK region of the rehearsal server, 1.13 EUR for
   about 100 GB on R2 (a planning value) and 20 percent VAT.
 - The rate is the ECB reference rate of 2026-12-15, 1.0733 USD per EUR, chosen by the owner.
@@ -72,8 +83,8 @@ when the stack files declare another number of servers.
 
 The owner accepted on 2026-12-23 that the first serve in prod starts while these 28 stories
 are open ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)).
-They are finished after the launch: the [closing record](m-web-closing.md) says what proves each of them and
-what is missing. The list is that of the decision: the issues of S36.9, S38.1
+They are finished after the launch: the [closing record](m-web-closing.md) says for 24 of them what is proven and
+what is missing. The other four, S8.7, S8.8, S9.9 and S19.5, are followed in their issues. The list is that of the decision: the issues of S36.9, S38.1
 and S38.3 were already closed on GitHub before it. The decision covers no merge, no approval of an
 environment and no apply.
 
