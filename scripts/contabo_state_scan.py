@@ -59,21 +59,27 @@ def _secret_name(path: tuple[str, ...]) -> bool:
     return any(part in name for name in names for part in SECRET_NAMES)
 
 
+def _reasons(
+    path: tuple[str, ...], text: str, known: Mapping[str, str]
+) -> Iterator[str]:
+    """Yield why one plain string counts as an unencrypted secret."""
+    yield from (f"value of {name}" for name, value in known.items() if value in text)
+    if "PRIVATE KEY-----" in text:
+        yield "private key block"
+    # A number under such a name is the id of a stored secret, not its value.
+    if text and not text.isdigit() and _secret_name(path):
+        yield "plain value under a secret name"
+
+
 def findings(document: object, environ: Mapping[str, str]) -> list[str]:
     """Return one line per unencrypted secret: the reason and the place."""
     known = {name: environ[name] for name in JOB_SECRETS if environ.get(name)}
     found = []
     for path, text in strings(document):
-        reasons = [f"value of {name}" for name, value in known.items() if value in text]
-        if "PRIVATE KEY-----" in text:
-            reasons.append("private key block")
-        # A number under such a name is the id of a stored secret, not its value.
-        if text and not text.isdigit() and _secret_name(path):
-            reasons.append("plain value under a secret name")
         place = ".".join(path)
         if any(value in place for value in known.values()):
             place = "<hidden: the path itself holds the secret>"
-        found += [f"{reason}: {place}" for reason in reasons]
+        found += [f"{reason}: {place}" for reason in _reasons(path, text, known)]
     return found
 
 
