@@ -3,7 +3,7 @@
 `platform/addons/holding-page` (issue 772, story S39.12) serves one static page
 on the apex, `www` and `app` hosts of an environment's zone until the website
 (and later crm for `app`) takes the host over. It is a plain local chart, like
-`cloudflared`. It is on in test and off in prod.
+`cloudflared`. It is on in test and in prod.
 
 The page says, in English and Ukrainian, that VilnaCRM is being prepared and
 will be available here soon. It has no script, tracker, external asset,
@@ -63,7 +63,7 @@ exactly these names and admits `holding-page` on all three hosts.
 The add-on's directory name is its namespace (`holding-page`). The add-on
 `namespaces` creates it with the Pod Security profile `restricted` (see
 [Namespaces of the add-ons](platform-tree.md#namespaces-of-the-add-ons)). Its entry
-is on in test and off in prod: set `namespaces.holding-page.enabled: true` in
+is on in test and in prod. For another environment set `namespaces.holding-page.enabled: true` in
 `platform/addons/namespaces/values-<env>.yaml` before the page.
 
 ## Enable
@@ -81,8 +81,8 @@ Check after sync, before opening the hosts: the `holding-page` Application is
 Healthy and the HTTPRoute is `Accepted` and `ResolvedRefs`. After the hosts are
 open: `https://app.vilnacrmtest.com/` answers 200 with this page through the tunnel.
 The apex and `www` of test belong to the website already, see the next section. Record
-the result in [time to first serve](time-to-first-serve.md). Prod is enabled by a later
-change after test is proven, in the same order.
+the result in [time to first serve](time-to-first-serve.md). In prod the hosts open only
+after the website runs ([Website launch](website-launch.md)).
 
 ## Hand over to the website
 

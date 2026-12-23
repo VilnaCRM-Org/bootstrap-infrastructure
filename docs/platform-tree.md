@@ -583,8 +583,7 @@ or when another template opens port 6443.
 ## Argo Rollouts
 
 `platform/addons/argo-rollouts` runs the Argo Rollouts controller with the
-Gateway API traffic-router plugin. It is on in `local` and `test` and off in
-`prod`. The controller starts the plugin when a Rollout first names it, so the
+Gateway API traffic-router plugin. It is on in every environment. The controller starts the plugin when a Rollout first names it, so the
 add-on is Healthy before the Gateway API CRDs exist.
 
 - Plugin: an init container copies the binary from the pinned upstream plugin
@@ -771,7 +770,7 @@ probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
 S39.12): a static holding page for the apex, `www` and `app` hosts, on in test and
-off in prod. Its project `addon-holding-page` allows ConfigMap, Service,
+in prod. Its project `addon-holding-page` allows ConfigMap, Service,
 Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 
@@ -782,7 +781,7 @@ PT015 pins them; see [status page](status-page.md).
 ## Edge add-on
 
 `platform/addons/edge` (S3.1, S4.10) is an umbrella chart over the vendored
-Traefik chart, switched by `enabled`: on in test and off in prod. Its contract,
+Traefik chart, switched by `enabled`: on in test and in prod. Its contract,
 enable order and hostPort policy are in [edge](edge.md).
 
 - `scripts/platform_edge.py check --helm PATH` renders test and prod with

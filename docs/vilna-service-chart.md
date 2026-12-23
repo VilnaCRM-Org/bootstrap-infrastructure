@@ -833,8 +833,7 @@ writes ConfigMaps there, from reviewed commits.
 
 ### Before it is enabled
 
-The values of steps 1 to 4 are committed and on in test. For prod those of steps 1, 2 and 4 are
-committed, the add-ons are off, and step 3 is still `false`
+The values of steps 1 to 4 are committed and on in test and in prod
 ([Switching on prod](prod-switch-on.md)). Nobody has seen a measured canary in the live cluster
 yet.
 

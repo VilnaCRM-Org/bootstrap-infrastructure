@@ -15,8 +15,9 @@ tests:
     template: templates/networkpolicy.yaml
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in prod (the dependency condition drops the subchart)
+  - it: is off with the switch (the dependency condition drops the subchart)
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: false}
     template: templates/networkpolicy.yaml
     asserts:
       - hasDocuments: {count: 0}
