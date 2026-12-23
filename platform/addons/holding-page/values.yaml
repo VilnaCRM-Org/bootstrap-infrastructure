@@ -1,5 +1,5 @@
-# Holding page. Disabled by default: every committed environment renders nothing
-# until a reviewed change enables it (see docs/holding-page.md, "Enable").
+# Holding page. Disabled by default: an environment renders nothing until a
+# reviewed change enables it (see docs/holding-page.md, "Enable").
 enabled: false
 # image repository, tag and digest equal the pin addons.holding-page (PT009).
 image:

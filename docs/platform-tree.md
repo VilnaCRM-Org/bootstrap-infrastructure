@@ -655,8 +655,8 @@ egress and TCP 8000 to the Traefik pods of namespace `edge`. With
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
-S39.12): a static holding page for the apex, `www` and `app` hosts, disabled in
-every environment. Its project `addon-holding-page` allows ConfigMap, Service,
+S39.12): a static holding page for the apex, `www` and `app` hosts, on in test and
+off in prod. Its project `addon-holding-page` allows ConfigMap, Service,
 Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 
@@ -668,11 +668,11 @@ PT015 pins them; see [status page](status-page.md).
 ## Edge add-on
 
 `platform/addons/edge` (S3.1, S4.10) is an umbrella chart over the vendored
-Traefik chart, switched by `enabled` and off in every environment. Its contract,
+Traefik chart, switched by `enabled`: on in test and off in prod. Its contract,
 enable order and hostPort policy are in [edge](edge.md).
 
 - `scripts/platform_edge.py check --helm PATH` renders test and prod with
-  `enabled: true`, although the committed values keep the add-on off. It runs in
+  `enabled: true`, whatever the committed values say. It runs in
   `make test-platform-tenancy` after the chart's helm-unittest suites.
 - `scripts/platform_edge.py e2e` is the last phase of the e2e above. It turns on the
   namespaces, then the edge and the holding page, with two commits to the served

@@ -3,7 +3,7 @@
 `platform/addons/holding-page` (issue 772, story S39.12) serves one static page
 on the apex, `www` and `app` hosts of an environment's zone until the website
 (and later crm for `app`) takes the host over. It is a plain local chart, like
-`cloudflared`, and is disabled in every environment.
+`cloudflared`. It is on in test and off in prod.
 
 The page says, in English and Ukrainian, that VilnaCRM is being prepared and
 will be available here soon. It has no script, tracker, external asset,
