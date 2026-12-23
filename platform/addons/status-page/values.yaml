@@ -1,4 +1,4 @@
-# Status page of the TEST cluster (docs/status-page.md). Off in every environment, and
+# Status page of the TEST cluster (docs/status-page.md). On only in test:
 # PT017 refuses it in prod. A pod reads the state of `argocd` and of the
 # namespaces below and writes one text file; a second container without a token serves it.
 enabled: false

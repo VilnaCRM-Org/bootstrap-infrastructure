@@ -1,3 +1,5 @@
 # Enabled after the rehearsal init node created the Secret cloudflared/tunnel-token
 # (docs/cloudflare-access.md).
 enabled: true
+statusPage:
+  enabled: true

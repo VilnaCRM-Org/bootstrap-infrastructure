@@ -40,10 +40,10 @@ config:
       serve: true
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
-    # Status page of the test cluster behind Access (issue 384). Off until the add-on
-    # runs; see docs/status-page.md. The main stack refuses it.
+    # Status page of the test cluster behind Access (issue 384), see
+    # docs/status-page.md. The main stack refuses it.
     statusPage:
-      enabled: false
+      enabled: true
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
   # after the public records; run the probe first and after, see
   # docs/cloudflare-edge-tls.md.

@@ -1,5 +1,7 @@
 # test values for Argo CD core. Strategy 3.3: 1 replica per component.
 argo-cd:
+  statusPageReader:
+    enabled: true
   controller:
     replicas: 1
   repoServer:

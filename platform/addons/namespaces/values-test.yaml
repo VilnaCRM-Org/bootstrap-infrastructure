@@ -7,3 +7,5 @@ namespaces:
     enabled: true
   observability:
     enabled: true
+  status-page:
+    enabled: true

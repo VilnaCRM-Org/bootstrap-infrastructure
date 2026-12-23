@@ -19,6 +19,8 @@ spec:
       namespace: edge
     - server: https://kubernetes.default.svc
       namespace: holding-page
+    - server: https://kubernetes.default.svc
+      namespace: website-test
   namespaceResourceWhitelist:
     - group: ""
       kind: ConfigMap

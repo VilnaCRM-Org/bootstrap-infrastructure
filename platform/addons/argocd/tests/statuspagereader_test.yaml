@@ -2,8 +2,8 @@ suite: Role of the status page in argocd
 templates:
   - charts/argo-cd/templates/extra-manifests.yaml
 tests:
-  - it: renders nothing with the values of test
-    values: [../values.yaml, ../values-test.yaml]
+  - it: renders nothing with the default values
+    values: [../values.yaml]
     asserts:
       - hasDocuments: {count: 0}
   - it: renders nothing with the values of prod
@@ -12,8 +12,6 @@ tests:
       - hasDocuments: {count: 0}
   - it: grants exactly the reviewed read-only rights to the page alone
     values: [../values.yaml, ../values-test.yaml]
-    set:
-      argo-cd.statusPageReader.enabled: true
     asserts:
       - hasDocuments: {count: 2}
       - documentIndex: 0

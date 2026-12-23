@@ -128,7 +128,7 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
     "observability": ("argo-rollouts", "edge", "website", "website-test"),
-    "status-page": ("edge", "holding-page"),
+    "status-page": ("edge", "holding-page", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"

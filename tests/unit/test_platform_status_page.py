@@ -110,13 +110,13 @@ def test_both_images_equal_the_pins() -> None:
 # ------------------------------------------------------------------ PT017, no prod
 
 
-def test_every_environment_keeps_the_page_off() -> None:
+def test_the_whole_page_is_on_only_in_test() -> None:
     for name, path in pt.TEST_ONLY_SWITCHES:
         base = load(f"platform/addons/{name}/values.yaml")
         assert pt._dig(base, *path) is False, name
         for env in pt.ENVIRONMENTS:
             values = pt._merge(base, load(f"platform/addons/{name}/values-{env}.yaml"))
-            assert pt._dig(values, *path) is False, (name, env)
+            assert pt._dig(values, *path) is (env == "test"), (name, env)
 
 
 # ---------------------------------------------------------------------- redaction

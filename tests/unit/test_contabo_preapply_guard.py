@@ -3587,15 +3587,16 @@ def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> Non
         assert {"zt-dns-public-apex", "zt-dns-public-www", "zt-dns-public-app"} <= names
 
 
-def test_committed_status_page_is_off_and_absent_from_prod() -> None:
+def test_committed_status_page_is_on_only_for_test() -> None:
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     committed = {}
     for name in ("main", "rehearsal"):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
-        assert guard.parse_stack_config(text, name).status_page is False
+        parsed = guard.parse_stack_config(text, name)
+        assert parsed.status_page is (name == "rehearsal")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
         committed[name] = zone.get("statusPage")
-    assert committed == {"main": None, "rehearsal": {"enabled": False}}
+    assert committed == {"main": None, "rehearsal": {"enabled": True}}
 
 
 # ------------------------------------------- cache response rule (issue 694)
