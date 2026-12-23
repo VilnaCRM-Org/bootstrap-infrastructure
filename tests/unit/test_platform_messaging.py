@@ -319,6 +319,8 @@ def test_the_password_that_was_checked_is_the_one_that_is_used(
             "segment.ms=3599999 is",
         ),
         ("topic user.a.v1 1 retention.ms=1,segment.bytes=1048575", "is not allowed"),
+        ("topic user.a.v1 1 retention.ms=1,max.compaction.lag.ms=3599999", "9999 is"),
+        ("topic user.a.v1 1 retention.ms=1,min.compaction.lag.ms=7776000001", "01 is"),
         ("user user-service 104857601 1024", "bad byte rate"),
     ],
 )
