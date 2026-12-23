@@ -16,8 +16,8 @@ index-files = "index.txt"
 
 [advanced]
 
-# The page holds logs: no copy in the browser or at Cloudflare. A log line is never run
-# as HTML, because the type is text/plain and the browser may not guess another one.
+# No copy in the browser or at Cloudflare, so an old report never comes back. No line is
+# run as HTML, because the type is text/plain and the browser may not guess another one.
 [[advanced.headers]]
 source = "**"
 [advanced.headers.headers]

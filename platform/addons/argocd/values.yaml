@@ -3,10 +3,8 @@
 # Image tags carry the digests pinned in platform/versions.yaml.
 argo-cd:
   # Read by extraObjects below. PT017 refuses it in prod.
-  # `logs` adds the logs of the pods here, as `logs.enabled` of the add-on status-page does.
   statusPageReader:
     enabled: false
-    logs: false
   # The Role by which the status page of the test cluster lists Applications and reads the
   # pods here (docs/status-page.md). It is in this add-on because no other add-on may write
   # to this namespace. Read-only: no Secret, no ConfigMap, no exec, no port-forward and no
@@ -21,18 +19,10 @@ argo-cd:
         namespace: argocd
       rules:
         - apiGroups: [""]
-          resources: [pods, events, services]
+          resources: [pods, events]
           verbs: [list]
-        {{- if .Values.statusPageReader.logs }}
-        - apiGroups: [""]
-          resources: [pods/log]
-          verbs: [get]
-        {{- end }}
         - apiGroups: [apps]
           resources: [deployments]
-          verbs: [list]
-        - apiGroups: [batch]
-          resources: [jobs]
           verbs: [list]
         - apiGroups: [argoproj.io]
           resources: [applications]

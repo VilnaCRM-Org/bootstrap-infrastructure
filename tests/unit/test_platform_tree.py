@@ -2467,34 +2467,6 @@ def test_pt015_reviewed_rbac_passes(pinned: Path) -> None:
     assert rbac_messages(pinned, role(["list"])) == []
 
 
-def test_pt015_pins_both_states_of_a_switch(
-    pinned: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A variant has its own pins, so a right cannot move into the default render."""
-    monkeypatch.setattr(
-        pt, "RBAC_VARIANTS", {"argo-rollouts": {"logs": ("logs.enabled=true",)}}
-    )
-    pins = {env: [role(["list"])] for env in pt.ENVIRONMENTS}
-    pins |= {f"{env}-logs": [role(["get"])] for env in pt.ENVIRONMENTS}
-    write(pinned, RBAC_FILE, pins)
-
-    def messages(default: Any, logs: Any) -> list[str]:
-        def runner(argv: Any, **kwargs: Any) -> Any:
-            doc = logs if "logs.enabled=true" in argv else default
-            return fake_helm(yaml.safe_dump_all([doc]))(argv, **kwargs)
-
-        return [item.render() for item in pt._rbac_findings(pinned, "helm", runner)]
-
-    assert messages(role(["list"]), role(["get"])) == []
-    differs = "Role/website/controller differs from the render"
-    assert messages(role(["get"]), role(["get"])) == [
-        f"PT015 {RBAC_FILE} {env}: {differs}" for env in pt.ENVIRONMENTS
-    ]
-    assert messages(role(["list"]), role(["list"])) == [
-        f"PT015 {RBAC_FILE} {env}-logs: {differs}" for env in pt.ENVIRONMENTS
-    ]
-
-
 def test_pt015_an_absent_addon_is_skipped(tree: Path) -> None:
     assert rbac_messages(tree, role(["list"])) == []
 
@@ -2531,11 +2503,9 @@ def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
     assert len(rbac_messages(pinned, role(["list"]))) == 1
 
 
-def test_pt012_only_the_pinned_rbac_may_name_the_api_group(tree: Path) -> None:
+def test_pt012_only_the_rollouts_rbac_may_name_the_api_group(tree: Path) -> None:
     rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
-    for file in pt.ARGO_RBAC_FILES:
-        assert file.split("/")[2] in pt.RBAC_PINNED
-        write(tree, file, rule)
+    write(tree, pt.ARGO_RBAC_FILE, rule)
     write(tree, f"{ROLLOUTS}/templates/other.yaml", rule)
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
 
@@ -2549,12 +2519,11 @@ def test_pt012_only_the_pinned_rbac_may_name_the_api_group(tree: Path) -> None:
         "  - apiGroups: [argoproj.io]\nkind: Application\n",
     ],
 )
-@pytest.mark.parametrize("file", pt.ARGO_RBAC_FILES)
-def test_pt012_the_rbac_exemption_is_one_exact_line(
-    tree: Path, text: str, file: str
+def test_pt012_the_rollouts_rbac_exemption_is_one_exact_line(
+    tree: Path, text: str
 ) -> None:
-    write(tree, file, text)
-    assert pt012(tree) == [f"PT012 {file} : {ARGO_MSG}"]
+    write(tree, pt.ARGO_RBAC_FILE, text)
+    assert pt012(tree) == [f"PT012 {pt.ARGO_RBAC_FILE} : {ARGO_MSG}"]
 
 
 def test_the_rollouts_project_cannot_grant_cluster_wide_rights() -> None:

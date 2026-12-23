@@ -62,36 +62,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: STATUS_NAMESPACES
-            value: argocd argo-rollouts cloudflared edge holding-page website-test
-  - it: asks for no log and has no right to one by default
-    values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true}
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: STATUS_LOG_LINES, value: "0"}
-        template: templates/deployment.yaml
-      - lengthEqual: {path: rules, count: 5}
-        template: templates/rbac.yaml
-        documentIndex: 0
-      - notContains:
-          path: rules
-          content: {apiGroups: [""], resources: [pods/log], verbs: [get]}
-        template: templates/rbac.yaml
-        documentIndex: 0
-  - it: reads logs only with their own switch
-    values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, logs: {enabled: true}}
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: STATUS_LOG_LINES, value: "40"}
-        template: templates/deployment.yaml
-      - contains:
-          path: rules
-          content: {apiGroups: [""], resources: [pods/log], verbs: [get]}
-        template: templates/rbac.yaml
-        documentIndex: 0
+            value: argocd edge holding-page
   - it: admits only the connector and reaches only the DNS and the API server
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}

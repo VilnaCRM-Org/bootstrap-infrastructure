@@ -23,10 +23,34 @@
       "type": "object"
     },
     "platformBindings": {
-      "$ref": "#/definitions/bindings"
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "role",
+          "account"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          },
+          "role": {
+            "type": "string",
+            "pattern": "^(Role|ClusterRole)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          },
+          "account": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+          }
+        }
+      }
     },
     "environmentBindings": {
-      "$ref": "#/definitions/bindings"
+      "$ref": "#/properties/platformBindings"
     },
     "routeSecrets": {
       "type": "object",
@@ -69,35 +93,6 @@
                 "pattern": "^system:serviceaccount:[a-z0-9-]+:[a-z0-9.-]+$"
               }
             }
-          }
-        }
-      }
-    }
-  },
-  "definitions": {
-    "bindings": {
-      "type": "array",
-      "uniqueItems": true,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "name",
-          "role",
-          "account"
-        ],
-        "properties": {
-          "name": {
-            "type": "string",
-            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-          },
-          "role": {
-            "type": "string",
-            "pattern": "^(Role|ClusterRole)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-          },
-          "account": {
-            "type": "string",
-            "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
           }
         }
       }

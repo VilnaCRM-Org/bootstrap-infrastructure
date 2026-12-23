@@ -16,15 +16,9 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: status-page
     - server: https://kubernetes.default.svc
-      namespace: argo-rollouts
-    - server: https://kubernetes.default.svc
-      namespace: cloudflared
-    - server: https://kubernetes.default.svc
       namespace: edge
     - server: https://kubernetes.default.svc
       namespace: holding-page
-    - server: https://kubernetes.default.svc
-      namespace: website-test
   namespaceResourceWhitelist:
     - group: ""
       kind: ConfigMap

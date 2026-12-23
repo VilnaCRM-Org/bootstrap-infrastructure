@@ -1,6 +1,6 @@
 # Status page of the TEST cluster (docs/status-page.md). Off in every environment, and
-# PT017 refuses it in prod. A pod reads the state and the logs of the namespaces below,
-# writes one text file, and a second container without a token serves that file.
+# PT017 refuses it in prod. A pod reads the state of `argocd` and of the
+# namespaces below and writes one text file; a second container without a token serves it.
 enabled: false
 # The container that serves the file, and the one that reads the cluster. Repository, tag
 # and digest of both equal the pins addons.status-page (PT009 and a unit test).
@@ -23,13 +23,6 @@ apiServer:
 namespaces: []
 # Seconds between two reports.
 intervalSeconds: 60
-# Off also while the page is on: a log can hold tokens and personal data, and hiding them is
-# a best effort. Without it no Role has `pods/log` and the script asks for no log. Turn it
-# on only for a search, and off again after it (docs/status-page.md, "Logs").
-logs:
-  enabled: false
-  # The last lines of each container.
-  lines: 40
 resources:
   reporter:
     requests: {cpu: 10m, memory: 32Mi}

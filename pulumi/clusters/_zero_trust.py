@@ -60,8 +60,8 @@ EDGE_SERVICES = frozenset(
     }
 )
 # The status page of the test cluster (issue 384). Fixed host and origin; it goes past
-# Traefik, so it also answers while the edge is broken. It can show logs, so the stack
-# of the prod cluster refuses it.
+# Traefik, so it also answers while the edge is broken. The stack of the prod cluster
+# refuses it.
 STATUS_KEY = "status-page"
 STATUS_LABEL = "status"
 STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"

@@ -11,32 +11,42 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import ssl
 import sys
 import time
 from collections import namedtuple
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlencode
 
 SECRETS = Path("/var/run/secrets/status-page")
 REPORT = Path("/report/index.txt")
-TIMEOUT_SECONDS = 10
+# One request may wait 5 seconds and a whole round 20, far less than the 60 seconds
+# between two rounds, so a silent API server is on the page before the old report
+# expires.
+TIMEOUT_SECONDS = 5
+ROUND_SECONDS = 20
+# Argo CD compares every Application at least each 3 minutes (timeout.reconciliation
+# 120s plus 60s jitter). After three missed turns its controller has stopped or hangs.
+MAX_AGE = timedelta(minutes=10)
 MAX_ANSWER_BYTES = 8 * 1024 * 1024
 MAX_REPORT_CHARS = 3 * 1024 * 1024
 MAX_LINE_CHARS = 400
 MAX_RAW_CHARS = 2000
-MAX_LOG_BYTES = 32 * 1024
 MAX_ITEMS = 500
 MAX_EVENTS = 30
 ARGO = "argoproj.io/v1alpha1"
 GATEWAY = "gateway.networking.k8s.io/v1"
 TBILISI = timezone(timedelta(hours=4))
 HIDDEN = "[hidden]"
+MISSING = "It ends early: what is missing below is unknown, not healthy."
 
-# What a line may show of a credential or a person. This is a best effort and no proof:
-# Cloudflare Access is the control, logs are off by default, and services must not log
-# such values. Every pattern takes linear time: repeats are bounded or cannot fail late.
+# What a message may show of a credential or a person. This is a best effort and no
+# proof: Cloudflare Access is the control. Every pattern takes linear time: repeats are
+# bounded or cannot fail late.
 QUOTE = r"\\{0,16}[\"']"
 SEPARATOR = rf"(?:{QUOTE})?\s?[:=]\s?"
 BLOCK = r"[A-Z0-9 ]{0,40}PRIVATE KEY"
@@ -61,12 +71,8 @@ PAIR = re.compile(
 )
 OPEN_QUOTE = re.compile(r"(\\{0,16})([\"'])")
 BARE_VALUE = re.compile(r"[\[{].*|[^\s\"']*")
-BASE64_LINE = re.compile(r"\s*[A-Za-z0-9+/]{40,}={0,2}\s*")
-BASE64_REST = re.compile(r"\s*[A-Za-z0-9+/]+={0,2}\s*")
 BASE64_RUN = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 NO_CAPITAL = re.compile(r"[^A-Z]+")
-KEY_BEGIN = re.compile(rf"-----BEGIN {BLOCK}")
-KEY_END = re.compile(rf"-----END {BLOCK}")
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 ADDRESS = re.compile(
     r"(?<![\w.:])(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]{0,40}:[0-9A-Fa-f:.]{1,40})"
@@ -130,25 +136,6 @@ def clean(value):
     return text if len(text) <= MAX_LINE_CHARS else f"{text[:MAX_LINE_CHARS]}..."
 
 
-def clean_log(text):
-    """Return the lines of a log without private keys.
-
-    The log is the end of a longer one, so a key can begin before the first line. An end
-    without a begin hides everything before it. Without both, a line that is only a long
-    base64 run is hidden, and so are the base64 lines after it.
-    """
-    lines, inside, body = [], False, False
-    for line in COLOUR.sub("", text).splitlines():
-        begins, ends = bool(KEY_BEGIN.search(line)), bool(KEY_END.search(line))
-        body = bool((BASE64_REST if body else BASE64_LINE).fullmatch(line))
-        if not inside:
-            if ends and not begins:
-                lines.clear()
-            lines.append(HIDDEN if any((begins, ends, body)) else clean(line))
-        inside = (inside or begins) and not ends
-    return lines
-
-
 def dig(item, *keys):
     """Return a nested value, or None when a level is missing."""
     for key in keys:
@@ -181,13 +168,25 @@ def unhealthy(parts):
         yield f"    {name} {part.get('status')} {health or ''} {message}"
 
 
-def application(item):
+def old_state(compared, now):
+    """Return a warning when Argo CD has not compared the Application lately."""
+    if not compared:
+        return "WARNING: never compared by Argo CD, the state is unknown. "
+    age = now - datetime.fromisoformat(compared)
+    if age <= MAX_AGE:
+        return ""
+    minutes = int(age.total_seconds() // 60)
+    return f"WARNING: OLD STATE, last compared by Argo CD {minutes} minutes ago. "
+
+
+def application(now, item):
     """Yield the sync and health state of an Argo CD Application."""
     status = item.get("status") or {}
     operation = status.get("operationState") or {}
-    yield fields(
+    yield old_state(status.get("reconciledAt"), now) + fields(
         sync=dig(status, "sync", "status"),
         health=dig(status, "health", "status"),
+        compared=status.get("reconciledAt"),
         revision=dig(status, "sync", "revision"),
         operation=operation.get("phase"),
         finished=operation.get("finishedAt"),
@@ -238,46 +237,6 @@ def deployment(item):
     yield from conditions(status.get("conditions"))
 
 
-def job(item):
-    """Yield the result of a Job."""
-    status = item.get("status") or {}
-    yield fields(
-        active=status.get("active"),
-        succeeded=status.get("succeeded"),
-        failed=status.get("failed"),
-    )
-    yield from conditions(status.get("conditions"))
-
-
-def rollout(item):
-    """Yield the phase and the canary step of a Rollout."""
-    status = item.get("status") or {}
-    yield fields(
-        phase=status.get("phase"),
-        step=status.get("currentStepIndex"),
-        ready=status.get("readyReplicas", 0),
-        aborted=status.get("abort"),
-        message=status.get("message"),
-    )
-    yield from conditions(status.get("conditions"))
-
-
-def analysis_run(item):
-    """Yield the phase of an AnalysisRun and of each metric."""
-    status = item.get("status") or {}
-    yield fields(phase=status.get("phase"), message=status.get("message"))
-    for metric in status.get("metricResults") or []:
-        text = fields(phase=metric.get("phase"), message=metric.get("message"))
-        yield f"    {metric.get('name')}: {text}"
-
-
-def service(item):
-    """Yield the type and the ports of a Service."""
-    ports = dig(item, "spec", "ports") or []
-    shown = ",".join(f"{part.get('port')}:{part.get('targetPort')}" for part in ports)
-    yield fields(type=dig(item, "spec", "type"), ports=shown)
-
-
 def gateway(item):
     """Yield the conditions of a Gateway and of its listeners."""
     status = item.get("status") or {}
@@ -292,29 +251,34 @@ def gateway(item):
 def http_route(item):
     """Yield the hosts of an HTTPRoute and what each parent says about it."""
     yield fields(hosts=",".join(dig(item, "spec", "hostnames") or []))
-    for parent in dig(item, "status", "parents") or []:
+    parents = dig(item, "status", "parents")
+    if not parents:
+        yield "    WARNING: no Gateway has answered, so nothing serves this route"
+    for parent in parents or []:
         yield f"    parent {dig(parent, 'parentRef', 'name')}"
         yield from conditions(parent.get("conditions"))
 
 
 Kind = namedtuple("Kind", "name version plural describe")
-# RBAC allows exactly these kinds; ``describe`` yields the lines of one object.
+# RBAC allows exactly these kinds; ``describe`` yields the lines of one object. The Role
+# in ``argocd`` has the Applications instead of the kinds of the Gateway API.
 KINDS = (
     Kind("Deployment", "apps/v1", "deployments", deployment),
     Kind("Pod", "v1", "pods", pod),
-    Kind("Job", "batch/v1", "jobs", job),
-    Kind("Rollout", ARGO, "rollouts", rollout),
-    Kind("AnalysisRun", ARGO, "analysisruns", analysis_run),
+)
+ROUTING = (
     Kind("Gateway", GATEWAY, "gateways", gateway),
     Kind("HTTPRoute", GATEWAY, "httproutes", http_route),
-    Kind("Service", "v1", "services", service),
 )
-APPLICATION = Kind("Application", ARGO, "applications", application)
 ANSWERS = {403: "not allowed", 404: "kind not installed"}
 
 
 class ApiError(Exception):
-    """A request that gave no usable answer; the text goes into the report."""
+    """An answer that is of no use for one kind; the text goes into the report."""
+
+
+class NoAnswer(Exception):
+    """The API server does not answer; the round ends."""
 
 
 class Api:
@@ -340,7 +304,7 @@ class Api:
             answer = connection.getresponse()
             body = answer.read(MAX_ANSWER_BYTES + 1)
         except (OSError, http.client.HTTPException) as error:
-            raise ApiError(f"no answer: {type(error).__name__}") from None
+            raise NoAnswer(type(error).__name__) from None
         finally:
             connection.close()
         if answer.status != 200:
@@ -350,25 +314,27 @@ class Api:
         return body.decode("utf-8", "replace")
 
     def items(self, version, namespace, plural):
-        """Return the objects of one kind in one namespace."""
+        """Return the objects of one kind, and whether the list was cut."""
         group = "api" if version == "v1" else "apis"
         path = f"/{group}/{version}/namespaces/{namespace}/{plural}"
         try:
             found = json.loads(self.get(path, limit=MAX_ITEMS))
         except ValueError:
             raise ApiError("the answer is no JSON") from None
-        return found.get("items") or []
+        return found.get("items") or [], bool(dig(found, "metadata", "continue"))
 
 
 def object_lines(api, namespace, kind):
     """Yield the lines of every object of one kind."""
     try:
-        items = api.items(kind.version, namespace, kind.plural)
+        items, cut = api.items(kind.version, namespace, kind.plural)
     except ApiError as error:
         yield f"{kind.name}: {error}"
         return
     if not items:
         yield f"{kind.name}: none"
+    if cut:
+        yield f"{kind.name}: WARNING: only the first {MAX_ITEMS} are shown"
     for item in items:
         first, *rest = kind.describe(item)
         yield f"{kind.name} {dig(item, 'metadata', 'name')}: {first}"
@@ -384,10 +350,12 @@ def event_time(item):
 def event_lines(api, namespace):
     """Yield the newest events of a namespace, the newest first."""
     try:
-        items = api.items("v1", namespace, "events")
+        items, cut = api.items("v1", namespace, "events")
     except ApiError as error:
         yield f"Events: {error}"
         return
+    if cut:
+        yield f"Events: WARNING: only {MAX_ITEMS} were read, newer ones can be missing"
     yield f"Events: {len(items)}, the newest {MAX_EVENTS}:"
     for item in sorted(items, key=event_time, reverse=True)[:MAX_EVENTS]:
         about = item.get("involvedObject") or {}
@@ -396,70 +364,52 @@ def event_lines(api, namespace):
         yield f"  {event_time(item)} {text}: {item.get('message')}"
 
 
-def container_runs(item):
-    """Yield name and run of every container; a restart adds the run before it."""
-    for key in ("initContainerStatuses", "containerStatuses"):
-        for part in dig(item, "status", key) or []:
-            if part.get("restartCount"):
-                yield part["name"], True
-            yield part["name"], False
-
-
-def container_log(api, path, name, previous, lines):
-    """Return the last lines of one run of a container as report lines."""
-    query = {"container": name, "tailLines": lines, "limitBytes": MAX_LOG_BYTES}
-    if previous:
-        query["previous"] = "true"
-    try:
-        return [f"    {line}" for line in clean_log(api.get(f"{path}/log", **query))]
-    except ApiError as error:
-        return [f"    {error}"]
-
-
-def log_lines(api, namespace, lines):
-    """Yield the last log lines of every container, and of the run before a restart."""
-    try:
-        items = api.items("v1", namespace, "pods")
-    except ApiError as error:
-        yield f"Logs: {error}"
-        return
-    for item in items:
-        name = dig(item, "metadata", "name")
-        path = f"/api/v1/namespaces/{namespace}/pods/{name}"
-        for container, previous in container_runs(item):
-            which = "the run before" if previous else "now"
-            yield f"Log {name} {container}, {which}:"
-            yield from container_log(api, path, container, previous, lines)
-
-
-def log_part(api, namespaces, lines):
-    """Yield the logs of all namespaces; 0 lines means that logs are off."""
-    if not lines:
-        yield from ("", "== Logs are off (docs/status-page.md)")
-        return
+def report_lines(api, namespaces, now):
+    """Yield the lines of the report, one request after the other."""
+    yield "== Applications"
+    applications = Kind("Application", ARGO, "applications", partial(application, now))
+    yield from object_lines(api, "argocd", applications)
     for namespace in namespaces:
-        yield from ("", f"== Logs of {namespace}")
-        yield from log_lines(api, namespace, lines)
+        yield from ("", f"== {namespace}")
+        for kind in KINDS if namespace == "argocd" else (*KINDS, *ROUTING):
+            yield from object_lines(api, namespace, kind)
+        yield from event_lines(api, namespace)
 
 
-def report(api, namespaces, log_tail, now):
-    """Return the whole report as text."""
-    local = now.astimezone(TBILISI)
-    lines = [
+@contextmanager
+def time_limit(seconds):
+    """Raise TimeoutError after ``seconds``, also in the middle of a slow answer."""
+
+    def stop(_number, _frame):
+        raise TimeoutError
+
+    signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+
+
+def report(api, namespaces, now, lifetime):
+    """Return the report as text; a failure ends it early and is named at the top."""
+    local, end = (at.astimezone(TBILISI) for at in (now, now + lifetime))
+    head = [
         "VilnaCRM platform status, TEST cluster",
-        f"Written {local:%Y-%m-%d %H:%M:%S} Tbilisi ({now:%H:%M:%S} UTC).",
+        f"State of {local:%Y-%m-%d %H:%M:%S} Tbilisi ({now:%H:%M:%S} UTC).",
+        f"OUT OF DATE after {end:%H:%M:%S} Tbilisi: then the reporter has stopped.",
         "Internal: it may hold personal data. Do not copy it to a public place.",
-        "",
-        "== Applications",
     ]
-    lines += map(clean_line, object_lines(api, "argocd", APPLICATION))
-    for namespace in namespaces:
-        lines += ["", f"== {namespace}"]
-        for kind in KINDS:
-            lines += map(clean_line, object_lines(api, namespace, kind))
-        lines += map(clean_line, event_lines(api, namespace))
-    lines += log_part(api, namespaces, log_tail)
-    text = "\n".join(lines)
+    lines = [""]
+    try:
+        with time_limit(ROUND_SECONDS):
+            for line in report_lines(api, namespaces, now):
+                lines.append(clean_line(line))
+    except NoAnswer as error:
+        head.append(f"WARNING: THE API SERVER DOES NOT ANSWER ({error}). {MISSING}")
+    except Exception as error:  # A broken report must not leave the old one in place.
+        head.append(f"WARNING: THE REPORT FAILED ({type(error).__name__}). {MISSING}")
+    text = "\n".join(head + lines)
     if len(text) > MAX_REPORT_CHARS:
         text = f"{text[:MAX_REPORT_CHARS]}\n[the report is cut here]"
     return f"{text}\n"
@@ -470,23 +420,25 @@ def clean_line(line):
     return " " * (len(line) - len(line.lstrip(" "))) + clean(line)
 
 
-def write(text, target=REPORT):
+def write(text, target):
     """Replace the report in one step, so a reader never gets half of it."""
     hidden = target.with_name(f".{target.name}")
     hidden.write_text(text, encoding="ascii", errors="backslashreplace")
     os.replace(hidden, target)
 
 
-def main(environ, rounds=None):
+def main(environ, rounds=None, target=REPORT):
     """Write a report again and again; ``rounds`` ends the loop in a test."""
+    # The volume outlives a crash of this container: never serve the report before it.
+    target.unlink(missing_ok=True)
     api = Api(
         environ["KUBERNETES_SERVICE_HOST"], int(environ["KUBERNETES_SERVICE_PORT"])
     )
     namespaces = environ["STATUS_NAMESPACES"].split()
-    log_tail = int(environ["STATUS_LOG_LINES"])
     pause = int(environ["STATUS_INTERVAL_SECONDS"])
+    lifetime = timedelta(seconds=2 * pause)
     while rounds is None or rounds > 0:
-        write(report(api, namespaces, log_tail, datetime.now(timezone.utc)))
+        write(report(api, namespaces, datetime.now(timezone.utc), lifetime), target)
         print("report written", file=sys.stderr, flush=True)
         rounds = None if rounds is None else rounds - 1
         time.sleep(pause)

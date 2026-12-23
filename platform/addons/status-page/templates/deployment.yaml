@@ -39,8 +39,6 @@ spec:
               value: {{ join " " (prepend .Values.namespaces "argocd") | quote }}
             - name: STATUS_INTERVAL_SECONDS
               value: {{ .Values.intervalSeconds | quote }}
-            - name: STATUS_LOG_LINES
-              value: {{ ternary .Values.logs.lines 0 .Values.logs.enabled | quote }}
           securityContext:
             {{- include "status-page.securityContext" . | nindent 12 }}
           resources:
@@ -108,7 +106,7 @@ spec:
                   items:
                     - key: ca.crt
                       path: ca.crt
-        # In memory, so no log line reaches the disk of the node.
+        # In memory, so nothing of it reaches the disk of the node.
         - name: report
           emptyDir:
             medium: Memory

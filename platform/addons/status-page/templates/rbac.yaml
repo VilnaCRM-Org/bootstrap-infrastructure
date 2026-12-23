@@ -15,21 +15,10 @@ metadata:
     {{- include "status-page.labels" $ | nindent 4 }}
 rules:
   - apiGroups: [""]
-    resources: [pods, events, services]
+    resources: [pods, events]
     verbs: [list]
-  {{- if $.Values.logs.enabled }}
-  - apiGroups: [""]
-    resources: [pods/log]
-    verbs: [get]
-  {{- end }}
   - apiGroups: [apps]
     resources: [deployments]
-    verbs: [list]
-  - apiGroups: [batch]
-    resources: [jobs]
-    verbs: [list]
-  - apiGroups: [argoproj.io]
-    resources: [rollouts, analysisruns]
     verbs: [list]
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gateways, httproutes]

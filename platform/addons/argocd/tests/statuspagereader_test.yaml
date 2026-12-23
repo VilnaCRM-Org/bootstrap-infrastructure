@@ -10,26 +10,6 @@ tests:
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: the switch of the logs alone renders nothing
-    values: [../values.yaml, ../values-test.yaml]
-    set:
-      argo-cd.statusPageReader.logs: true
-    asserts:
-      - hasDocuments: {count: 0}
-  - it: adds only the logs with their own switch
-    values: [../values.yaml, ../values-test.yaml]
-    set:
-      argo-cd.statusPageReader: {enabled: true, logs: true}
-    documentIndex: 0
-    asserts:
-      - equal:
-          path: rules
-          value:
-            - {apiGroups: [""], resources: [pods, events, services], verbs: [list]}
-            - {apiGroups: [""], resources: [pods/log], verbs: [get]}
-            - {apiGroups: [apps], resources: [deployments], verbs: [list]}
-            - {apiGroups: [batch], resources: [jobs], verbs: [list]}
-            - {apiGroups: [argoproj.io], resources: [applications], verbs: [list]}
   - it: grants exactly the reviewed read-only rights to the page alone
     values: [../values.yaml, ../values-test.yaml]
     set:
@@ -46,9 +26,8 @@ tests:
         equal:
           path: rules
           value:
-            - {apiGroups: [""], resources: [pods, events, services], verbs: [list]}
+            - {apiGroups: [""], resources: [pods, events], verbs: [list]}
             - {apiGroups: [apps], resources: [deployments], verbs: [list]}
-            - {apiGroups: [batch], resources: [jobs], verbs: [list]}
             - {apiGroups: [argoproj.io], resources: [applications], verbs: [list]}
       - documentIndex: 1
         isKind: {of: RoleBinding}

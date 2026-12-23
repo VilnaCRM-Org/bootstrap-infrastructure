@@ -1,9 +1,3 @@
 # The disposable k3d and kind clusters prove the refusals.
 enabled: true
 mode: Deny
-# The status page reads the state of the namespaces (platform/rbac/status-page.yaml). Prod
-# never has the page (PT017), so its policies refuse this binding.
-environmentBindings:
-  - name: status-page-reader
-    role: Role/status-page-reader
-    account: status-page/status-page
