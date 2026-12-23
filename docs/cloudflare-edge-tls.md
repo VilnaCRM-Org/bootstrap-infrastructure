@@ -56,7 +56,7 @@ contract is in `specs/issue-691-edge-tls/architecture.md`.
 4. In a reviewed PR set `edgeTls.enabled: true` in the rehearsal file, then
    `/pulumi test preview` and `/pulumi test up`; run the probe; repeat for
    prod. The names of prod do not exist before its public hosts are open, so run the
-   probe there after that step ([open prod](m-web-record.md#open-prod), step 5).
+   probe there after that step ([Website launch](website-launch.md), steps 18 and 19).
 
 If a zone entry-point ruleset for `http_request_firewall_managed` already
 exists, the create fails. Before importing it, read its expression
@@ -160,10 +160,9 @@ edge pass already refreshes every `Ruleset`.
 Owner step: the clusters admin token needs the zone permission group
 `Cache Settings Write` and the edge read token `Cache Settings Read`
 (dashboard names `Cache Rules Edit` and `Cache Rules Read`) on the zone, next
-to the groups above. Nothing proves yet that the live tokens have them; the change is in
-`pulumi/state-backend/__main__.py` and is an owner decision (see the PR
-description). Only after `make state-backend-up` set `edgeCache.enabled: true`
-in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
+to the groups above. The live tokens do not have them yet: `make state-backend-up`
+has not run since the permission came into `pulumi/state-backend/__main__.py`. After it,
+set `edgeCache.enabled: true` in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
 `/pulumi test up`; repeat for prod. Check while
 the website, not the holding page, serves the host, because the holding page
 never sends `immutable`. First purge the cache of the zone once (dashboard, Caching,

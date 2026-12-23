@@ -537,7 +537,8 @@ conflicting record is deleted by hand first, then Pulumi creates the record.
 The four names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
 stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
 
-Enable order, per stack (rehearsal first, then main):
+Enable order. Test was opened this way. Prod opens after the website runs there, first with
+`www` and with both switches in one apply: [Website launch](website-launch.md), steps 18 and 19.
 
 1. Finish the owner steps above and enable the ingress `cloudflared` add-on.
 2. Install the edge Service (S3.1) and a route that answers the apex, `www`
@@ -617,14 +618,20 @@ neither the host nor the rule exists. The enable order and the way back are in
 
 ## External probe
 
-`contabo-site-probe.yml` asks every published name from outside, twice an hour, without a
-secret (issue 392). The list comes from the stack files, so a new host is probed when its
-switch is merged. A served public host must answer 200. A `kube-<node>` or `status` host
-must send a visitor without a login to `*.cloudflareaccess.com`; in test the team must be
-the one of `statusPage.teamDomain`. After three failed tries
-the job opens the issue "A published hostname fails the external probe" and updates its
-text; the next good run closes it. GitHub can start a schedule late, so an outage of a few
-minutes can pass unseen.
+`contabo-site-probe.yml` asks every published name from outside, without a secret (issue
+392). Its schedule asks for two runs an hour; GitHub can start them late or drop some, so a
+short outage can pass unseen. The list comes from the stack files, so a new host is probed
+when its switch is merged. A served public host must answer 200. A `kube-<node>` or `status`
+host must send a visitor without a login to the login page of our own Access team. Only the
+test file names it (`statusPage.teamDomain`); it counts for every stack of the same
+Cloudflare account, so give the probe both files. After three failed tries the job opens the
+issue "A published hostname fails the external probe" and updates its text; the next good
+run closes it.
+
+The job `watch` of the same workflow opens the issue "A scheduled check stopped or the state
+backup is late" when GitHub does not run a workflow of this repository, or when no scheduled
+state backup was good in the last 30 hours. If somebody disables this workflow itself,
+nothing reports it.
 
 By hand: `uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.*.yaml`.
 

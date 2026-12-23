@@ -11,6 +11,7 @@ on:
     workflows:
       - Edge Spike (k3d)
       - Canary E2E (k3d)
+      - R2 Backup Inventory
     types: [completed]
 
 concurrency:

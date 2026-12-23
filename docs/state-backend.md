@@ -384,8 +384,13 @@ no longer derives the backend URL the saved plan was made for. It uploads only a
   during that import, so a wrong passphrase fails the job.
 - The job `alert` opens the issue "Contabo state backup failed or is stale" when
   an export fails, or when the previous scheduled run was cancelled or is older
-  than 30 hours. The next good run closes it. If GitHub disables the schedule
-  itself, no run exists that could report it.
+  than 30 hours. The next good run closes it. A disabled schedule starts no run, so
+  the job `watch` of `contabo-site-probe.yml` checks the age from outside.
+- Before the encryption `scripts/contabo_state_scan.py` looks for unencrypted secrets
+  in the export: a private key block, the R2 key or the passphrase, or a plain text under
+  a secret-named input or output. It prints only the place. A finding does not stop the
+  backup; it fails the job after the upload, which opens the issue. The way back: make the
+  value a Pulumi secret, run `up`, and rotate the credential.
 
 ### Restore a stack from the daily export
 

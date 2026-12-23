@@ -214,6 +214,7 @@ jobs:
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
+          .venv/bin/python scripts/contabo_stack.py preflight
           if [ -n "${R2_ACCOUNT_ID}" ]; then
             backend_url="$(.venv/bin/python scripts/contabo_stack.py \
               backend-url --account-id "${R2_ACCOUNT_ID}")"
@@ -627,6 +628,7 @@ jobs:
           set -euo pipefail
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
+          .venv/bin/python scripts/contabo_stack.py preflight
           pulumi login "${PREVIEW_BACKEND_URL}"
           .venv/bin/python scripts/contabo_stack.py discover \
             --output "${out}/instances.json"
@@ -817,7 +819,8 @@ jobs:
           guard=(.venv/bin/python scripts/contabo_preapply_guard.py)
           config="${PROJECT_DIR}/Pulumi.${STACK}.yaml"
           "${guard[@]}" pin --pulumi-yaml "${PROJECT_DIR}/Pulumi.yaml" \
-            --record "${RECORD_PATH}"
+            --record "${RECORD_PATH}" \
+            --requirements "${PROJECT_DIR}/requirements.txt"
           "${guard[@]}" nodes \
             --stack-config "${PROJECT_DIR}/Pulumi.main.yaml" \
             --stack-config "${PROJECT_DIR}/Pulumi.rehearsal.yaml"
@@ -1312,6 +1315,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: read
       issues: write
       pull-requests: write
     steps:
@@ -1329,5 +1333,11 @@ jobs:
           REPO_REVISION: ${{ needs.reinstall-run.outputs.repo_revision }}
         run: |
           set -euo pipefail
+          # Duration per finished job. An unreadable list never hides the result.
+          durations="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.completed_at != null and .conclusion != "skipped")
+              | "\(.name) \((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601))s"]
+              | join(", ")')" || durations="unknown"
           gh pr comment "${PR_NUMBER}" --repo "${GITHUB_REPOSITORY}" --body \
-            "Contabo up of stack ${STACK} at ${HEAD_SHA}: plan=${PLAN_RESULT} guard=${GUARD_RESULT} apply=${APPLY_RESULT} idempotence=${IDEMPOTENCE_RESULT} reinstall=${REINSTALL_RESULT} revision=${REPO_REVISION:-none} (run ${GITHUB_RUN_ID})."
+            "Contabo up of stack ${STACK} at ${HEAD_SHA}: plan=${PLAN_RESULT} guard=${GUARD_RESULT} apply=${APPLY_RESULT} idempotence=${IDEMPOTENCE_RESULT} reinstall=${REINSTALL_RESULT} revision=${REPO_REVISION:-none} (run ${GITHUB_RUN_ID}). Stage durations: ${durations}."

@@ -4,8 +4,11 @@ The host list comes from the committed ``Pulumi.<stack>.yaml`` files through the
 pre-apply guard, so a new host is probed without a change here:
 
 * a served public host must answer 200;
-* a host behind Cloudflare Access must redirect a visitor without a login to
-  ``*.cloudflareaccess.com``, so a lost login is found as well.
+* a host behind Cloudflare Access must redirect a visitor without a login to the
+  login page of our own Access team, so a lost or foreign login is found as well.
+
+An Access team belongs to a Cloudflare account. Only the test stack names it
+(``statusPage.teamDomain``), and it counts for every stack of the same account.
 
 Read-only, no credentials. Exit code 0 when every host is good, 1 otherwise.
 """
@@ -18,7 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
@@ -34,20 +37,28 @@ PAUSE = 20
 
 @dataclass(frozen=True)
 class Target:
-    """One hostname and whether it must ask for a login, at which team if known."""
+    """One hostname and whether it must ask for a login, and of which team."""
 
     host: str
     login: bool
     team: str | None = None
 
 
-def targets(text: str, stack: str) -> list[Target]:
-    """Return the hosts that this stack file publishes."""
-    config = guard.parse_stack_config(text, stack)
+def access_teams(configs: Sequence[guard.StackConfig]) -> dict[str, str]:
+    """Return the Access team of each Cloudflare account that a stack names."""
+    return {
+        config.account_id: config.status_access_team
+        for config in configs
+        if config.account_id and config.status_access_team
+    }
+
+
+def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]:
+    """Return the hosts that this stack publishes."""
     found = []
     for (type_token, name), item in guard.zero_trust_expected(config).items():
         if type_token == guard.ZT_ACCESS_APPLICATION_TYPE:
-            team = config.status_access_team
+            team = teams.get(str(config.account_id))
             found.append(Target(item.inputs["domain"], True, team))
         elif name.startswith("zt-dns-public-") and config.public_serve:
             # The host of the flags serves two paths only and no page.
@@ -76,9 +87,9 @@ def problem(opener: Opener, target: Target) -> str | None:
         return type(error).__name__
     if not target.login:
         return None if status == 200 else f"status {status}, expected 200"
-    wanted = f"{target.team}{LOGIN_DOMAIN}" if target.team else LOGIN_DOMAIN
-    named = location == wanted if target.team else location.endswith(wanted)
-    if status == 302 and named:
+    if target.team is None:
+        return "no stack file names the Access team of its account"
+    if status == 302 and location == f"{target.team}{LOGIN_DOMAIN}":
         return None
     return f"status {status}, expected the redirect to the Access login"
 
@@ -101,8 +112,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args(argv)
     opener, failed = default_opener(), False
-    for path in args.files:
-        found = targets(path.read_text(encoding="utf-8"), guard.stack_name(path))
+    configs = {path: guard.load_stack_config(path) for path in args.files}
+    teams = access_teams(list(configs.values()))
+    for path, config in configs.items():
+        found = targets(config, teams)
         if not found:
             failed = True
             print(f"- {path.name}: no published host found")

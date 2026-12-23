@@ -51,6 +51,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if dollars > cap:
             verdict, status = PLAN_CHANGE, 1
         print(f"{name}: {euros:.2f} EUR, {dollars:.2f} USD of {cap} USD, {verdict}")
+    fee = ledger["prices"]["setupFeeEur"]
+    once = "to be recorded by the owner" if fee is None else f"{fee:.2f} EUR once"
+    print(f"price source: {ledger['prices']['source']}; setup fee: {once}")
     servers = declared_servers(directory)
     if servers != ledger["servers"]:
         print(f"the stack files declare {servers} servers, not {ledger['servers']}")
