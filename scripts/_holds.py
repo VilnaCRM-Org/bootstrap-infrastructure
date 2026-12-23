@@ -11,12 +11,10 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from _release_http import GitHub, HttpError
-from _release_origin import MERGERS
+from _release_origin import OWNER
 from release_pr import RefusedError
 
 HOLD_LABEL = "hold-prod"
-OWNER = 9444106
-OWNER_LOGIN = MERGERS[OWNER]
 PAGE = 100
 CHANGES = {
     "labeled": ("label", True),
