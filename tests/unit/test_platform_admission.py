@@ -371,8 +371,8 @@ def test_an_unreachable_cluster_is_a_tool_error(command: str, capsys: Any) -> No
     assert "Unable to connect" in capsys.readouterr().err
 
 
-def test_no_live_environment_denies_yet() -> None:
-    want = {"local": "Deny", "test": "Audit", "prod": "Audit"}
+def test_prod_is_the_only_environment_that_does_not_deny_yet() -> None:
+    want = {"local": "Deny", "test": "Deny", "prod": "Audit"}
     base = load(ROOT, f"{ADDON}/values.yaml")
     for env in pt.ENVIRONMENTS:
         values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))

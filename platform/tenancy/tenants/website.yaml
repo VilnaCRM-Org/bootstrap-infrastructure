@@ -10,7 +10,7 @@ tenant:
   gateway: false
   size: small
   deploy:
-    test: false
+    test: true
     prod: false
   syntheticLoad:
     test: true

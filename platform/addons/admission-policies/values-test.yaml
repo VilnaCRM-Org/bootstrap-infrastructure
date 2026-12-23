@@ -1,3 +1,6 @@
-# Audit until the live objects were checked (docs/admission-policies.md).
+# Deny since before the first service, so TN016 refuses to go back to Audit while one is
+# deployed (docs/admission-policies.md).
 enabled: true
-mode: Audit
+mode: Deny
+images:
+  mode: Deny

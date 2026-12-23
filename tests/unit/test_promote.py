@@ -171,6 +171,9 @@ def origins(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return seen
 
 
+TENANT = "tenant:\n  name: website\n  deploy:\n    test: {}\n    prod: false\n"
+
+
 class World:
     """Runs of the command, one every 15 minutes, with a faked site and GitHub."""
 
@@ -181,8 +184,7 @@ class World:
         self.now = NOW
         self.root = root
         self.token = "test"
-        # Without a catalog of its own a test uses the real one: nothing is deployed.
-        self.catalog = ROOT
+        self.deploy("false")
         # What ``locate`` found; None follows from the file.
         self.state_run: str | None = None
         self.capsys = capsys
@@ -190,6 +192,12 @@ class World:
         monkeypatch.setattr(pm, "Verifier", lambda *_args: self.verifier)
         monkeypatch.setattr(pm, "GitHub", self._client)
         monkeypatch.setattr(pm, "observe", self._observe)
+
+    def deploy(self, test: str) -> None:
+        """Write the tenant catalog."""
+        catalog = self.root / "platform/tenancy/tenants/website.yaml"
+        catalog.parent.mkdir(parents=True, exist_ok=True)
+        catalog.write_text(TENANT.format(test), encoding="utf-8")
 
     def _client(self, token: str, _opener: Any) -> Any:
         self.github.token = token
@@ -204,7 +212,7 @@ class World:
     def run(self, command: str = "select") -> int:
         (self.root / "output").unlink(missing_ok=True)
         (self.root / "plan.json").unlink(missing_ok=True)
-        argv = ["--root", str(self.catalog), command, "--service", "website"]
+        argv = ["--root", str(self.root), command, "--service", "website"]
         argv += ["--github-output", str(self.root / "output")]
         if command == "select":
             state = str(self.root / "state.json")
@@ -510,15 +518,9 @@ def test_a_stranger_cannot_make_a_hold_disappear(world: World) -> None:
     assert world.serve(C3) == C3
 
 
-TENANT = "tenant:\n  name: website\n  deploy:\n    test: {}\n    prod: false\n"
-
-
 @pytest.fixture
 def deployed_to_test(world: World) -> World:
-    catalog = world.root / "platform/tenancy/tenants/website.yaml"
-    catalog.parent.mkdir(parents=True)
-    catalog.write_text(TENANT.format("true"), encoding="utf-8")
-    world.catalog = world.root
+    world.deploy("true")
     return world
 
 
@@ -547,10 +549,9 @@ def test_nothing_is_expected_in_test_before_the_service_is_deployed(
     deployed_to_test: World,
 ) -> None:
     world = deployed_to_test
-    catalog = world.root / "platform/tenancy/tenants/website.yaml"
-    catalog.write_text(TENANT.format("false"), encoding="utf-8")
+    world.deploy("false")
     assert world.serve(None, runs=20) is None
-    catalog.write_text(TENANT.format("true"), encoding="utf-8")
+    world.deploy("true")
     world.github.history["main"] = [None]
     assert world.serve(None, runs=20) is None
 

@@ -13,35 +13,23 @@ from typing import Any
 import pytest
 import yaml
 from test_platform_tenancy import HELM, PASS, edit, render_for
-from test_platform_tree_support import ROOT, add_tenancy, load, make_tree, pt, tps, tpt
+from test_platform_tree_support import (
+    ENFORCED,
+    ROOT,
+    add_tenancy,
+    binding,
+    load,
+    make_tree,
+    policy,
+    pt,
+    tps,
+    tpt,
+)
 
 WEBSITE = "platform/tenancy/tenants/website.yaml"
 APPSET = "platform/applicationsets/services.yaml"
 ON = {"test": True, "prod": False}
 BOTH = {"test": True, "prod": True}
-
-
-def policy(name: str, **spec: Any) -> dict[str, Any]:
-    return {
-        "kind": "ValidatingAdmissionPolicy",
-        "metadata": {"name": name},
-        "spec": {"failurePolicy": "Fail", **spec},
-    }
-
-
-def binding(name: str, *actions: str) -> dict[str, Any]:
-    return {
-        "kind": "ValidatingAdmissionPolicyBinding",
-        "metadata": {"name": f"{name}-binding"},
-        "spec": {"policyName": name, "validationActions": list(actions)},
-    }
-
-
-ENFORCED = [
-    item
-    for name in tps.REQUIRED_POLICIES
-    for item in (policy(name), binding(name, "Deny"))
-]
 
 
 @pytest.fixture
@@ -77,7 +65,7 @@ def findings(root: Path, docs: dict[str, list[Any]] | None = None) -> list[str]:
 
 def test_the_committed_objects_are_the_expected_ones() -> None:
     assert load(ROOT, APPSET) == tps.expected_appset()
-    assert load(ROOT, WEBSITE)["tenant"]["deploy"] == {"test": False, "prod": False}
+    assert load(ROOT, WEBSITE)["tenant"]["deploy"] == {"test": True, "prod": False}
 
 
 def test_every_cluster_creates_only_its_own_environment() -> None:

@@ -129,13 +129,13 @@ tests:
       - equal: {path: "spec.ports[0].port", value: 80}
       - equal: {path: "spec.ports[0].targetPort", value: http}
 
-  - it: the test route lists the explicit hosts of the test zone and attaches to the edge Gateway
+  - it: the test route lists only app, not the hosts of the website, and attaches to the edge Gateway
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}
     template: templates/httproute.yaml
     asserts:
       - isKind: {of: HTTPRoute}
-      - equal: {path: spec.hostnames, value: [vilnacrmtest.com, www.vilnacrmtest.com, app.vilnacrmtest.com]}
+      - equal: {path: spec.hostnames, value: [app.vilnacrmtest.com]}
       - equal: {path: "spec.parentRefs[0].name", value: edge}
       - equal: {path: "spec.parentRefs[0].namespace", value: edge}
       - equal: {path: "spec.parentRefs[0].kind", value: Gateway}
@@ -156,11 +156,11 @@ tests:
       - equal: {path: "spec.parentRefs[0].namespace", value: gw}
       - equal: {path: "spec.parentRefs[0].sectionName", value: http}
   - it: handing a host over removes it from the route
-    values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, hostnames: [app.vilnacrmtest.com]}
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, hostnames: [app.vilnacrm.com]}
     template: templates/httproute.yaml
     asserts:
-      - equal: {path: spec.hostnames, value: [app.vilnacrmtest.com]}
+      - equal: {path: spec.hostnames, value: [app.vilnacrm.com]}
   - it: a second-level host fails the render
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true, hostnames: [a.b.vilnacrmtest.com]}

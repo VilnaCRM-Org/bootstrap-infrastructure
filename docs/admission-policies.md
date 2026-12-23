@@ -161,7 +161,7 @@ misses in the name of Argo Rollouts.
 | `Audit` | Admits the object, warns the client and counts the violation in the API server metric `apiserver_validating_admission_policy_check_total` |
 | `Deny` | Refuses the object |
 
-Test and prod start in `Audit`. The disposable k3d and kind clusters run in `Deny`, where
+Test is in `Deny`, prod still in `Audit`. The disposable k3d and kind clusters run in `Deny`, where
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 
@@ -172,9 +172,9 @@ while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Changing an environment to Deny
 
-These steps are for `mode` and for `images.mode`. **Before `images.mode: Deny` in test,
-finish the [client address check](edge.md#check-the-client-address).** Its pod runs `alpine`,
-which the policy then refuses.
+These steps are for `mode` and for `images.mode`. In test, `images.mode: Deny` also refuses the
+`alpine` pod of the [client address check](edge.md#check-the-client-address), which is still
+open there.
 
 A policy judges requests, not objects that already exist. Check the live objects first,
 with the real policies.
