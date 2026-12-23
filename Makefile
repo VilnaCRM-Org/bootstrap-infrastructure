@@ -27,7 +27,7 @@ COVERAGE_OPTS            ?= --cov=./pulumi --cov-report=term-missing
 UNIT_COVERAGE_INCLUDE    ?= pulumi/*,scripts/*
 UNIT_COVERAGE_OPTS       ?= $(COVERAGE_OPTS) --cov=./scripts
 # The guard in front of every apply of pulumi/clusters, and its offline run.
-POLICY_TESTS             ?= tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_guard_battery.py
+POLICY_TESTS             ?= tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_guard_battery.py tests/unit/test_contabo_clusters_zero_trust_program.py
 POLICY_COVERAGE_INCLUDE  ?= scripts/contabo_preapply_guard.py,scripts/contabo_guard_battery.py
 TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,scripts/*
 BRANCH_COVERAGE_MIN      ?= 100
