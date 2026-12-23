@@ -190,10 +190,11 @@ volumes. Kafka shows the first two only through JMX. Add an exporter before prod
 | Kafka and Valkey in prod, 3 nodes | 3.55 GiB | 4.94 GiB |
 | Kafka and Valkey in test, 1 node | 1.25 GiB | 1.75 GiB |
 
-It fits. The measurements of 2026-12 put both clusters at 21.4 GB in steady use, 7.0 GB of it for
-the nodes themselves; the plan still says 17.5 and 3.1 GB. Even when both add-ons use their whole limits **on top of** that plan, prod needs
-about 21 GB of 72 GB, or of 48 GB while one node is down, and test about 8 GB of 24 GB. While
-a node is down its broker waits; it does not move to another node.
+It fits. The measurements of 2026-12 put both clusters at 21.4 GB in steady use, 7.0 GB of it
+for the nodes themselves; the plan still says 17.5 and 3.1 GB. Even when both add-ons use their
+whole limits **on top of** the 21.4 GB, prod needs about 21 GB of 72 GB, or of 48 GB while one
+node is down, and test about 8 GB of 24 GB. While a node is down its broker waits; it does not
+move to another node.
 @@USE@@
 
 ## Drills
