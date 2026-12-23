@@ -934,7 +934,7 @@ LAG = f'Error: failed to perform "Tag" on destination: {DIGEST}: not found'
 
 def to_ghcr(target: str) -> bool:
     """Whether a ``helm push`` goes to GHCR and not to the scratch registry."""
-    return target.startswith("oci://ghcr.io/")
+    return target == "oci://ghcr.io/vilnacrm-org/charts"
 
 
 def lagging_flow(tmp: Path, lags: int, lookups: list[Any]) -> tuple[Any, FakeRunner]:
