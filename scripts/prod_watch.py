@@ -31,8 +31,9 @@ from pathlib import Path
 from typing import Any
 
 from _deploy_switch import is_deployed
-from _holds import HOLD_LABEL, OWNER_LOGIN, active_holds
+from _holds import HOLD_LABEL, active_holds
 from _release_http import GitHub, HttpError, Opener, default_opener
+from _release_origin import OWNER_LOGIN
 from _site_probe import SITES, StateError, answers
 from prod_branch import (
     FAILED,

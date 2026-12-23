@@ -8,9 +8,11 @@ prod. The design, the trust analysis and the exact form of `release.yaml` are in
 ## How it works
 
 1. `service-publish.yml` ends a publish by tagging the image and the chart with `source-<commit>`.
-2. In every run ([when](#when-the-workflows-run)) the job `plan` reads the tenant catalog (`platform/tenancy/tenants/`). For each service it takes the
+2. In every run ([when](#when-the-workflows-run)) the job `plan` works for one service of the tenant catalog (`platform/tenancy/tenants/`). It takes the
    newest commit of `main` that has both tags and is newer than the released one, checks who merged the history up to it
    ([Who may merge](#who-may-merge-released-code)), and verifies the signatures and attestations. It has no write token.
+   The publish run of that commit (`publish.yml` of the service) must have ended as a success: the tags exist before its
+   last jobs, such as the smoke test. Until then nothing is proposed, also not for a commit that a maintainer names.
 3. For each verified build the job `open` takes a token of the release App for that one repository, opens the pull
    request from the branch `release/<commit>` and closes the App's older release pull requests.
 
@@ -48,15 +50,18 @@ GitHub reports a conflict.
 
 ### When the workflows run
 
-`release-pr.yml` and `promote.yml` ask GitHub for a run every 15 minutes, but GitHub drops most of these runs. On
-2026-12-22 and 23 each of them got one scheduled run in 7 to 9 hours. Nothing is lost by it, only time:
+`release-pr.yml` and `promote.yml` ask GitHub for a run every 15 minutes for each service, but GitHub drops most of these runs. On
+2026-12-22 and 23 they got one scheduled run in about 4 to 7.5 hours, and GitHub promises no upper limit. Nothing is lost by it, only time:
 
 - **A release pull request can come hours late.** When a publish is finished and no pull request opens, a maintainer
-  starts **Release PR** by hand (Actions, or `gh workflow run release-pr.yml`). The publish workflow does not
-  start it, because a service holds no credential for this repository.
+  starts **Release PR** by hand with the service (Actions, or `gh workflow run release-pr.yml -f service=website`). The publish workflow does not
+  start it, because a service holds no credential for this repository. A scheduled run looks every 10 minutes for 5 hours,
+  until it finds a release, and the next one takes over. A release pull request that is open or was closed ends the look at
+  once, so after closing one start the workflow by hand for a newer build.
+- **An open release pull request is merged in the same run** when the [automatic merge](automatic-releases.md) is on.
 - **One run of `promote.yml` waits through the whole soak.** While only time is missing, it looks again every 15 minutes
-  for up to 3 hours and 30 minutes, and then promotes. Only its start can be late. To save that time, start **Promote** by
-  hand after the merge of the release pull request.
+  for up to 3 hours and 30 minutes, and then promotes. Every end of `release-pr.yml` starts it. That is early enough only
+  when the same run has merged the release. After a merge by a person, start **Promote** by hand to save the time.
 - **The watch of prod starts in the same run as the promotion.** After **Service rollback** start **Promote** by hand, or
   the watch begins with the next scheduled run.
 
@@ -81,7 +86,7 @@ A release is refused unless every commit of `main` up to it is one of these:
 
 | Commit | Accepted when |
 | --- | --- |
-| Merge of a pull request to `main` | A person in `MERGERS` of `scripts/_release_origin.py` merged it, and not through auto-merge. An approval is not required |
+| Merge of a pull request to `main` | A person whom `MERGERS` of `scripts/_release_origin.py` names for this service merged it, and not through auto-merge. An approval is not required |
 | Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the `version` line of `package.json`; every other byte stays the same |
 | Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
 
@@ -108,7 +113,7 @@ What the check cannot see:
 
 ## Promotion to prod
 
-`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run), on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
+`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
 works for one service. The CRM has its own schedule, its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
 environment, and it is still off ([CRM launch](crm-launch.md)). This page describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
@@ -144,8 +149,10 @@ soak is missing, the same run looks again every 15 minutes. It ends at once when
 deployment of prod without a verdict, a withdrawn release, a chart without the canary analysis. Two failed reads in a row
 are tolerated, the third fails the run.
 
-**After you revoke a person in `MERGERS` or the signing key, open a [`hold-prod`](#stop-promotions) issue.** A run that
-already waits uses the lists of its start, for up to 3 hours and 30 minutes. Lift the hold when that run has ended.
+**After you revoke a person in `MERGERS` or the signing key,** open a [`hold-prod`](#stop-promotions) issue and merge the
+change. Then cancel every running and waiting run of `release-pr.yml` and `promote.yml` (Actions), because a run that looks
+or soaks uses the lists of its start for hours. Lift the hold only after that, and start both workflows by hand. Nobody may re-run a run from before the merge of
+bootstrap-infrastructure#900: its workflow file still takes the old lists. GitHub allows a re-run for 30 days.
 
 **Only the release that `main` names now is a candidate.** A release that was replaced or withdrawn never reaches prod,
 however long it was healthy. The price: **if a new release is merged at least every two hours, none of them reaches prod.**
@@ -190,7 +197,7 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
+| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
 lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads
@@ -346,8 +353,10 @@ the same name, because all workflows report as the same App. So whoever merges m
 `.github/workflows`. Such a pull request could bring a false record to test, not to prod.
 
 **Automatic merge.** With the repository variable `RELEASE_AUTO_MERGE` set to `true`, `release-pr.yml` also merges the
-release pull request, and only the commit that it has verified. GitHub refuses the merge until the required checks have
-passed and the rules let the App skip the approvals; the next run tries again. Without the variable a person merges.
+release pull request, and only the commit that it has verified. GitHub refuses the merge until the required check has
+passed and the rules let the App skip the approvals. So the same run tries every 30 seconds for 15 minutes, and then
+fails; the pull request stays open. Without the variable a person merges. The settings, their way back and their price are
+in [Automatic releases](automatic-releases.md).
 
 ### Proposed rules for `main`
 
@@ -367,7 +376,10 @@ bypass also means that its key can push other code there without a check; the [c
 history](#who-may-merge-released-code) keeps that out of a release. It can neither delete nor rewrite `main`, because
 `main: history` is a ruleset of its own without a bypass.
 
-**Open decision of the owner:** `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
+**Do not create `main: review` while `RELEASE_AUTO_MERGE` is on.** The App refuses to merge where it may bypass a ruleset of
+`main`, so every automatic merge would stop.
+
+**Open decision of the owner:** ([Automatic releases](automatic-releases.md) do not need it.) `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
 Either `vilnacrm-app` gets the bypass there as well, or that workflow opens a pull request. It is decided together with
 the key of that App, after the first release. Until then `main: review` stays off.
 
@@ -377,7 +389,8 @@ has no pull request, so nothing after it can be released until `BASELINES` is mo
 
 ## Manual run
 
-A maintainer can start the workflow with optional inputs. `service` limits the run to one service. `source-sha`
+A maintainer can start the workflow with optional inputs. One run serves one service: `service` names it, and without a
+choice it is `website`. For the CRM choose `crm`. `source-sha`
 releases that published commit of `main` instead of the newest one; it must still be newer than the released commit.
 A third one, `allow-stale-predecessor`, is only for [an urgent fix](#an-image-keeps-the-files-of-the-last-release).
 There is no input for a digest.
@@ -411,7 +424,7 @@ note, "Before the key exists".
 | 9 | Claude, owner merges | `mode: Deny` and `images.mode: Deny` in `platform/addons/admission-policies/values-test.yaml` ([Changing an environment to Deny](admission-policies.md#changing-an-environment-to-deny)). The client address check of step 7 needs kube credentials, so it comes later. **Do it before step 11 or with it:** until the first service is deployed, a green e2e is proof enough. Later somebody has to look at the live pods, and nobody has credentials for that. CI refuses step 11 until both are `Deny` (TN016) |
 | 10 | Owner | **Release App.** (a) Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only. (b) Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app), and the rulesets `main: checks`, with `release / Release shape` as a required check, and `main: history` ([Proposed rules](#proposed-rules-for-main)). Create `main: checks` only when the caller of `service-ci.yml` is on `main` of `website`, or no pull request there can be merged. (c) Only then create its private key, store it as the secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure, and delete the downloaded file. Set the variable `RELEASE_APP_CLIENT_ID` there to its client ID |
 | 11 | Claude, owner merges | `deploy.test: true` for `website` in the tenant catalog, in one pull request with steps 9 and 13. It starts nothing: `release.yaml` of `website` has no digests before step 12 |
-| 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. A person merges the release pull requests until the owner has decided about [`main: review`](#proposed-rules-for-main); after that `RELEASE_AUTO_MERGE` can be `true` |
+| 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. A person merges the release pull requests until the settings of [Automatic releases](automatic-releases.md) are done, after the launch |
 | 13 | Claude | The hosts of the holding page in test already belong to the website (done with step 11). Check from outside: 20 answers of `https://vilnacrmtest.com/version.json` in a row name the commit in `release.yaml` of `main` ([Hand over](holding-page.md#hand-over-to-the-website)) |
 | 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm two points first.** (a) For this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). (b) After a promotion has finished, a rollback takes about 11 to 22 minutes, because the old version runs all canary steps again and the fast rollback (`rollbackWindow`) stays off. This is an estimate from the steps. During a canary the cluster stops a bad version by itself, much faster ([How fast a bad version is gone](#how-fast-a-bad-version-is-gone)). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
 | 15 | Claude | Wait until a run of `promote.yml` says `test serves` the first release ([start it by hand](#when-the-workflows-run) if the schedule is late). The history starts empty, and only a release that follows an observed one can pass. If the second release came too early, release one more |
@@ -502,9 +515,9 @@ The owner decided on 2026-12-22 to do these two steps after the first release. W
 1. **Old App key.** Done for `website`: `autorelease.yml` reads the key from the environment `org-deploy-app`, which admits
    only `main`, and the organisation secret is no longer visible there. Five repositories are left
    ([steps](github-actions-secrets.md#organisation-github-app-key-issue-370)).
-2. **Review on `main` of `website`.** The classic branch protection asks for 3 approvals and the code owner, but it
+2. **Review on `main` of `website`.** The classic branch protection asks for 1 approval and the code owner, but it
    exempts `@Kravalg`, the App `vilnacrm-app` and all administrators, and it requires no check. Remove both names from the
-   exemption list and enforce the rules for administrators. Require the checks by name, each from GitHub Actions
+   exemption list, and keep `vilna-release` there if [Automatic releases](automatic-releases.md) are on, and enforce the rules for administrators. Require the checks by name, each from GitHub Actions
    (`integration_id: 15368`). If you move to the file `config/main-ruleset.json` of `website`, first set its
    `bypass_actors` to an empty list.
 
@@ -521,6 +534,7 @@ The owner decided on 2026-12-22 to do these two steps after the first release. W
 | `cosign verify failed` | The build is not proven to come from `main` through `service-publish.yml`. Do not release it by hand |
 | `does not descend from the released` | A downgrade, or `main` of the service was rewritten |
 | `is not on the list of mergers`, `has no merged pull request`, `is by an App and changes` | See [Who may merge released code](#who-may-merge-released-code) |
+| `the publish run of … is no success` | A notice. The run still works, failed or was cancelled. Correct the cause in the service and re-run its failed jobs, or push to `main` again |
 | `was not built on the released image` | A notice, no error. Push to `main` again, see [An image keeps the files of the last release](#an-image-keeps-the-files-of-the-last-release) |
 | `is not in a canonical form` | Someone edited `release.yaml`. Restore the last file that the App wrote |
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
