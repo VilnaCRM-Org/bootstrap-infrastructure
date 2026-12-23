@@ -113,7 +113,8 @@ Issue 438 adds the environment `release` (`main` only, no reviewer) with one sec
 `RELEASE_APP_PRIVATE_KEY`, the key of the App `vilna-release`. Its consumers are
 the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.yml` and the job
 `rollback` of `service-rollback.yml`. The repository variables `RELEASE_APP_CLIENT_ID`,
-`RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE` and `PROMOTION_AUTOMATION_ENABLED` are not secret. See
+`RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE`, `PROMOTION_AUTOMATION_ENABLED` and
+`CRM_PROMOTION_AUTOMATION_ENABLED` are not secret. See
 [service-release.md](service-release.md) and [automatic-releases.md](automatic-releases.md).
 
 The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,

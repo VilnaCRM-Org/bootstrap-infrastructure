@@ -52,17 +52,22 @@ def rules() -> dict[str, list[Any]]:
     """Return the rules of docs/automatic-releases.md, by branch."""
     check = {"context": "release / Release shape", "integration_id": 15368}
     reviewer = {
-        "file_patterns": ["*", "**", "!deploy/chart/release.yaml"],
+        "file_patterns": [*sorted(rp.ALL_FILES), "!deploy/chart/release.yaml"],
         "minimum_approvals": 1,
     }
     return {
         "main": [
-            {"type": "deletion"},
-            {"type": "non_fast_forward"},
-            {"type": "pull_request", "parameters": {}},
-            {"type": "pull_request", "parameters": {"required_reviewers": [reviewer]}},
+            {"type": "deletion", "ruleset_id": 1},
+            {"type": "non_fast_forward", "ruleset_id": 1},
+            {"type": "pull_request", "ruleset_id": 2, "parameters": {}},
+            {
+                "type": "pull_request",
+                "ruleset_id": 3,
+                "parameters": {"required_reviewers": [reviewer]},
+            },
             {
                 "type": "required_status_checks",
+                "ruleset_id": 2,
                 "parameters": {"required_status_checks": [check]},
             },
         ],
@@ -97,9 +102,11 @@ class FakeGitHub:
         self.runs: list[dict[str, Any]] = [{}]
         self.more_runs = 0
         self.rules = rules()
+        self.bypass: dict[str, dict[str, str]] = {}
         self.lists = {
             "git/trees/": self._tree_at,
             "rules/branches/": self._rules,
+            "rulesets/": self._ruleset,
             "actions/workflows/": self._publish_runs,
         }
 
@@ -167,6 +174,9 @@ class FakeGitHub:
             pull["head"]["sha"] = "f" * 40
             self.heads["f" * 40] = pull["head"]["ref"]
         return found
+
+    def _ruleset(self, path: str) -> dict[str, str]:
+        return self.bypass.get(path, {"current_user_can_bypass": "never"})
 
     def _rules(self, path: str) -> list[Any]:
         branch, _, query = path.removeprefix("rules/branches/").partition("?")
@@ -850,9 +860,15 @@ def _check(**values: Any) -> Callable[[dict[str, list[Any]]], None]:
         (_check(context="another check"), "the required check"),
         (_reviewer(minimum_approvals=0), "the review of code"),
         (_reviewer(file_patterns=["*.md", "!deploy/chart/release.yaml"]), "the review"),
-        (_reviewer(file_patterns=["**"]), "the review of code"),
+        (_reviewer(file_patterns=[*rp.ALL_FILES]), "the review of code"),
         (
-            _reviewer(file_patterns=["**", "!src/**", "!deploy/chart/release.yaml"]),
+            _reviewer(file_patterns=["**", "!deploy/chart/release.yaml"]),
+            "the review of code",
+        ),
+        (
+            _reviewer(
+                file_patterns=[*rp.ALL_FILES, "!src/**", "!deploy/chart/release.yaml"]
+            ),
             "the review of code",
         ),
         (_without("release/*", "creation"), r"the rules of release/\*"),
@@ -874,9 +890,37 @@ def test_the_app_never_merges_where_a_rule_is_missing(
     assert not any(item.endswith("/merge") for item in github.writes)
 
 
-def test_the_app_does_not_merge_when_the_rules_cannot_be_read() -> None:
+@pytest.mark.parametrize("number", ["1", "2", "3"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"current_user_can_bypass": "always"},
+        {"current_user_can_bypass": "pull_requests_only"},
+        {},
+    ],
+)
+def test_the_app_never_merges_where_it_may_bypass_a_rule_of_main(
+    number: str, answer: dict[str, str]
+) -> None:
     github = released()
-    github.error = ("rules/branches/", 403)
+    github.bypass[f"rulesets/{number}"] = answer
+    with pytest.raises(rp.RefusedError, match="lacks rules of main that bind the App"):
+        Waiting(github).open()
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
+def test_the_documented_rule_holds_the_patterns_that_the_app_demands() -> None:
+    text = (ROOT / "docs/automatic-releases.md").read_text()
+    block = text.partition("file_patterns: [")[2].partition("]")[0]
+    patterns = [item.strip().strip('"') for item in block.split(",")]
+    assert patterns[-1] == f"!{rr.RELEASE_PATH}"
+    assert set(patterns[:-1]) == rp.ALL_FILES
+
+
+@pytest.mark.parametrize("path", ["rules/branches/", "rulesets/"])
+def test_the_app_does_not_merge_when_the_rules_cannot_be_read(path: str) -> None:
+    github = released()
+    github.error = (path, 403)
     with pytest.raises(web.HttpError, match="HTTP 403"):
         Waiting(github).open()
     assert not any(item.endswith("/merge") for item in github.writes)

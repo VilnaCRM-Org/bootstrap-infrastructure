@@ -20,9 +20,11 @@ How a release works is in [Service release](service-release.md).
 **The App merges only where the rules protect it.** Before each merge `release-pr.yml` reads the active rules of the service.
 It refuses the merge when one of these is missing: the rules of `main`, the required check `release / Release shape` from
 GitHub Actions, the review of code by a person ([step 1](#1-keep-code-behind-a-person)), the rules of `release/*` or those
-of `deploy/prod`. The run is then red, and the release pull request stays open for a person. Without the installation of the
-App on a service there is no token for it, so nothing is opened or merged there. GitHub does not say who may
-bypass a rule, so the lists of exceptions are not checked.
+of `deploy/prod`. It also refuses when the App may bypass any
+ruleset of `main`, or when GitHub does not say so for the App. That GitHub says it for the token of an App is not tried yet;
+if not, nothing is merged automatically. The exceptions of the classic protection are not checked. The run is then red, and
+the release pull request stays open for a person. Without the installation of the App on a service there is no token for it,
+so nothing is opened or merged there.
 
 **`crm` is not ready.** On 2026-12-24 it had no `publish.yml`, no `release.yaml` and none of these rules. Do the settings below
 for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`. The image of `crm` may still lack the files of the last

@@ -8,7 +8,7 @@ prod. The design, the trust analysis and the exact form of `release.yaml` are in
 ## How it works
 
 1. `service-publish.yml` ends a publish by tagging the image and the chart with `source-<commit>`.
-2. In every run ([when](#when-the-workflows-run)) the job `plan` reads the tenant catalog (`platform/tenancy/tenants/`). For each service it takes the
+2. In every run ([when](#when-the-workflows-run)) the job `plan` works for one service of the tenant catalog (`platform/tenancy/tenants/`). It takes the
    newest commit of `main` that has both tags and is newer than the released one, checks who merged the history up to it
    ([Who may merge](#who-may-merge-released-code)), and verifies the signatures and attestations. It has no write token.
    The publish run of that commit (`publish.yml` of the service) must have ended as a success: the tags exist before its
@@ -386,7 +386,8 @@ has no pull request, so nothing after it can be released until `BASELINES` is mo
 
 ## Manual run
 
-A maintainer can start the workflow with optional inputs. `service` limits the run to one service. `source-sha`
+A maintainer can start the workflow with optional inputs. One run serves one service: `service` names it, and without a
+choice it is `website`. For the CRM choose `crm`. `source-sha`
 releases that published commit of `main` instead of the newest one; it must still be newer than the released commit.
 A third one, `allow-stale-predecessor`, is only for [an urgent fix](#an-image-keeps-the-files-of-the-last-release).
 There is no input for a digest.

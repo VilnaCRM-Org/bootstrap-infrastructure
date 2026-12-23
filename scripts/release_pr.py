@@ -69,6 +69,13 @@ PUBLISH_PATH = ".github/workflows/publish.yml"
 RELEASE_CHECK = ("release / Release shape", 15368)
 MAIN_RULES = {"pull_request", "deletion", "non_fast_forward"}
 BRANCH_RULES = {"creation", "update", "deletion"}
+# Every file, whichever way GitHub reads the patterns (docs/automatic-releases.md).
+ALL_FILES = frozenset(
+    (
+        "* .* ** **/* **/.* .*/** .*/**/* .*/.*"
+        " **/.*/** **/.*/**/* **/.*/.* **/.*/**/.*"
+    ).split()
+)
 # The third failed try in a row ends the wait; a short outage of GitHub does not.
 MAX_FAILURES = 3
 # A scheduled run looks for new builds this long, because GitHub starts most of the
@@ -384,7 +391,8 @@ class Publisher:
     def _require_rules(self, repo: str, number: int, branch: str) -> None:
         """Leave the merge to a person when the service lacks a rule that protects it.
 
-        The answer of GitHub does not name who may bypass a rule.
+        GitHub says for each ruleset whether the caller, here the App, may bypass it.
+        On ``release/*`` and ``deploy/prod`` the App needs that, on ``main`` never.
         """
         main = self._rules(repo, "main")
         missing = [
@@ -393,6 +401,7 @@ class Publisher:
                 ("the rules of main", MAIN_RULES <= {item["type"] for item in main}),
                 (f"the required check {RELEASE_CHECK[0]}", _requires_check(main)),
                 ("the review of code by a person", _requires_person(main)),
+                ("rules of main that bind the App", self._binds_app(repo, main)),
                 ("the rules of release/*", self._has(repo, branch, BRANCH_RULES)),
                 (
                     f"the rules of {PROD_BRANCH}",
@@ -409,6 +418,14 @@ class Publisher:
 
     def _has(self, repo: str, branch: str, wanted: set[str]) -> bool:
         return wanted <= {item["type"] for item in self._rules(repo, branch)}
+
+    def _binds_app(self, repo: str, rules: Sequence[Any]) -> bool:
+        """Return whether the App may bypass none of the rulesets behind ``rules``."""
+        answers = [
+            self.github.call("GET", f"repos/{repo}/rulesets/{number}")
+            for number in sorted({item["ruleset_id"] for item in rules})
+        ]
+        return all(item.get("current_user_can_bypass") == "never" for item in answers)
 
     def _rules(self, repo: str, branch: str) -> list[Any]:
         """Return the active rules of a branch, which need not exist yet."""
@@ -578,7 +595,7 @@ def _requires_person(rules: Sequence[Any]) -> bool:
     """Return whether a person must approve every file but ``release.yaml``."""
     return any(
         reviewer["minimum_approvals"] > 0
-        and "**" in reviewer["file_patterns"]
+        and ALL_FILES <= set(reviewer["file_patterns"])
         and [item for item in reviewer["file_patterns"] if item.startswith("!")]
         == [f"!{RELEASE_PATH}"]
         for rule in rules
