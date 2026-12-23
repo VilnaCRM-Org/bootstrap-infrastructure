@@ -180,7 +180,12 @@ def test_the_cosign_pin_equals_the_pin_file() -> None:
 
 
 def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
-    assert STEPS[0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    # A waiting job would otherwise use the lists of trust from the start of its run.
+    assert STEPS[0]["with"] == {
+        "ref": "refs/heads/main",
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
 
 
 # The watch
@@ -233,7 +238,9 @@ ROLLBACK: dict[Any, Any] = yaml.safe_load(ROLLBACK_TEXT)
 def test_only_a_maintainer_starts_a_rollback() -> None:
     assert set(ROLLBACK[True]) == {"workflow_dispatch"}
     assert set(ROLLBACK["jobs"]) == {"dispatch-guard", "rollback"}
-    assert ROLLBACK["jobs"]["dispatch-guard"] == JOBS["dispatch-guard"]
+    # The same guard, without the condition for a start by the end of `release-pr.yml`.
+    guard = {key: value for key, value in JOBS["dispatch-guard"].items() if key != "if"}
+    assert ROLLBACK["jobs"]["dispatch-guard"] == guard
     job = ROLLBACK["jobs"]["rollback"]
     assert job["needs"] == "dispatch-guard"
     assert job["if"] == f"github.ref == 'refs/heads/main' && {SAME_ACTOR}"

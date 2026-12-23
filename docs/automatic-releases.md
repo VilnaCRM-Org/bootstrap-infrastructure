@@ -10,7 +10,7 @@ How a release works is in [Service release](service-release.md).
 | Step | By | Time |
 | --- | --- | --- |
 | Build, sign and publish | `website` | 5 to 12 minutes on 2026-12-23 |
-| `release-pr.yml` finds the build | A run that looks every 5 minutes for 5 hours | Up to 5 minutes while such a run looks; otherwise until GitHub starts the next one |
+| `release-pr.yml` finds the build | A run that looks every 10 minutes for 5 hours | Up to 10 minutes while such a run looks; otherwise until GitHub starts the next one |
 | Verify, open the pull request, wait for `release / Release shape`, merge | `release-pr.yml`, one run | A few minutes. The check takes about 90 seconds |
 | Canary in test | The cluster | About 10 minutes |
 | Start of `promote.yml` | The end of that run of `release-pr.yml` | Seconds, or after the run of `promote.yml` that still works |
@@ -23,8 +23,9 @@ How a release works is in [Service release](service-release.md).
 - A run looks for 5 hours. A scheduled run that starts meanwhile waits and takes over. On 2026-12-22 and 23 the starts were
   about 4 to 7.5 hours apart, so gaps of up to 2.5 hours were left. GitHub promises no upper limit.
 - **A run ends when it has found a release.** The next change waits for the next scheduled start, unless a run is waiting.
-- A run uses the code and the switches from its start. The job that opens the pull request reads
-  `RELEASE_AUTOMATION_ENABLED` and `RELEASE_AUTO_MERGE` again.
+- **A release pull request that waits for a person, or that somebody has closed, ends every look at once.** After you close
+  one and a newer build is there, start the workflow by hand.
+- A run that looks uses the code of its start. Not checked: when GitHub reads the switches for a run that already waits.
 
 A maintainer who is in a hurry starts one workflow by hand. It looks once, does not wait for the run that looks, and
 starts `promote.yml` at its end:
@@ -162,8 +163,8 @@ Way back, and the first thing to do when something is wrong:
 gh variable set RELEASE_AUTO_MERGE --body false -R VilnaCRM-Org/bootstrap-infrastructure
 ```
 
-A run that already waits goes on for up to 15 minutes. **Close its pull request to stop it at once.** The next runs leave
-a closed one alone.
+Then **cancel every running and waiting run of `release-pr.yml`** (Actions, Release PR), because it is not checked that they
+see the new value. **Close the open release pull request too.** The next runs leave a closed one alone.
 
 **If the key may be stolen,** neither the variable nor a `hold-prod` issue helps, because a thief does not use our
 workflows. In this order:

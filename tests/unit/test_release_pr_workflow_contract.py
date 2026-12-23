@@ -89,6 +89,10 @@ def test_the_job_outlives_the_wait_for_the_check() -> None:
     assert JOBS["open"]["concurrency"]["cancel-in-progress"] is False
 
 
+# A waiting job would otherwise use the lists of trust from the start of its run.
+FRESH = {"ref": "refs/heads/main", "persist-credentials": False}
+
+
 def test_only_a_scheduled_run_looks_for_hours_and_blocks_no_maintainer() -> None:
     plan = JOBS["plan"]
     step = next(item for item in steps("plan") if item.get("id") == "plan")
@@ -109,7 +113,7 @@ def test_the_job_with_the_key_builds_and_installs_nothing() -> None:
         for word in ("pip ", "uv ", "curl", "npm", "docker", "cosign"):
             assert word not in run
         if str(item.get("uses", "")).startswith("actions/checkout@"):
-            assert item["with"] == {"persist-credentials": False}
+            assert item["with"] == FRESH
 
 
 def test_inputs_reach_scripts_only_through_the_environment() -> None:
@@ -137,4 +141,4 @@ def test_the_cosign_pin_equals_the_pin_file() -> None:
 
 def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
     checkout = steps("plan")[0]
-    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert checkout["with"] == {**FRESH, "fetch-depth": 0}

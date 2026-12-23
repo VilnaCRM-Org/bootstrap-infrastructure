@@ -53,8 +53,9 @@ GitHub reports a conflict.
 
 - **A release pull request can come hours late.** When a publish is finished and no pull request opens, a maintainer
   starts **Release PR** by hand (Actions, or `gh workflow run release-pr.yml`). The publish workflow does not
-  start it, because a service holds no credential for this repository. A scheduled run looks every 5 minutes for 5 hours,
-  until it finds a release, and the next one takes over. So the pull request is late only while no run looks.
+  start it, because a service holds no credential for this repository. A scheduled run looks every 10 minutes for 5 hours,
+  until it finds a release, and the next one takes over. A release pull request that is open or was closed ends the look at
+  once, so after closing one start the workflow by hand for a newer build.
 - **An open release pull request is merged in the same run** when the [automatic merge](automatic-releases.md) is on.
 - **One run of `promote.yml` waits through the whole soak.** While only time is missing, it looks again every 15 minutes
   for up to 3 hours and 30 minutes, and then promotes. Every end of `release-pr.yml` starts it. That is early enough only
@@ -144,8 +145,9 @@ soak is missing, the same run looks again every 15 minutes. It ends at once when
 deployment of prod without a verdict, a withdrawn release, a chart without the canary analysis. Two failed reads in a row
 are tolerated, the third fails the run.
 
-**After you revoke a person in `MERGERS` or the signing key, open a [`hold-prod`](#stop-promotions) issue.** A run that
-already waits uses the lists of its start, for up to 3 hours and 30 minutes. Lift the hold when that run has ended.
+**After you revoke a person in `MERGERS` or the signing key,** open a [`hold-prod`](#stop-promotions) issue and merge the
+change. Then cancel every running and waiting run of `release-pr.yml` and `promote.yml` (Actions), because a run that looks
+or soaks uses the lists of its start for hours. Lift the hold only after that, and start both workflows by hand.
 
 **Only the release that `main` names now is a candidate.** A release that was replaced or withdrawn never reaches prod,
 however long it was healthy. The price: **if a new release is merged at least every two hours, none of them reaches prod.**

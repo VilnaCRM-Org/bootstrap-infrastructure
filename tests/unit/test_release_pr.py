@@ -916,7 +916,12 @@ def test_the_look_for_a_release_is_bounded() -> None:
 
 
 @pytest.mark.parametrize(
-    ("answer", "looks"), [(rp.RefusedError("no"), 1), (OUTAGE, rp.MAX_FAILURES)]
+    ("answer", "looks"),
+    [
+        (rp.RefusedError("no"), 1),
+        (OUTAGE, rp.MAX_FAILURES),
+        (rp.SignatureError("cosign verify failed"), rp.MAX_FAILURES),
+    ],
 )
 def test_a_refused_build_and_a_lasting_outage_end_the_look(
     answer: Exception, looks: int
@@ -947,6 +952,22 @@ def test_only_true_makes_the_plan_wait(
     code, outputs = run_plan(tmp_path, monkeypatch, "--wait", value)
     assert code == 0 and outputs == {"open": ["website"], "refused": ["crm"]}
     assert seen == [waits]
+
+
+def test_a_plan_is_sealed_when_the_long_look_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(rp.time, "time", lambda: now[0])
+
+    def look_until(look: Any, *_rest: Any) -> rp.Outcome:
+        now[0] += rp.LOOK_WAIT
+        return look()
+
+    monkeypatch.setattr(rp, "_look_until", look_until)
+    run_plan(tmp_path, monkeypatch, "--wait", "true")
+    text = (tmp_path / "plans/website.json").read_text()
+    assert json.loads(text)["made"] == 1000 + rp.LOOK_WAIT
 
 
 def test_plan_can_be_limited_to_one_service_and_commit(

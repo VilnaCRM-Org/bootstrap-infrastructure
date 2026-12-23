@@ -65,7 +65,8 @@ MAX_FAILURES = 3
 # A scheduled run looks for new builds this long, because GitHub starts most of the
 # scheduled runs hours late or never. GitHub ends every job after 6 hours.
 LOOK_WAIT = 5 * 60 * 60
-LOOK_PAUSE = 5 * 60
+# A look can cost about 80 requests, and all runs of the repository share 1000 an hour.
+LOOK_PAUSE = 10 * 60
 
 
 class RefusedError(Exception):
@@ -527,7 +528,11 @@ def _select(root: Path, only: str, source_sha: str, allow_stale: bool) -> list[s
 
 @dataclass(frozen=True)
 class Outcome:
-    """What one look has found; ``outage`` when only GitHub or the registry failed."""
+    """What one look has found; ``outage`` when another look may go better.
+
+    That is an error of GitHub or the registry, and one of cosign, which does not tell a
+    bad signature from a server that did not answer. Neither opens a release.
+    """
 
     plans: tuple[Plan, ...]
     refused: tuple[str, ...]
@@ -544,7 +549,7 @@ def _look(
             plan = planner.plan(service, source_sha or None, allow_stale)
         except EXPECTED_ERRORS as error:
             print(f"::error::{service}: {error}")
-            failed[service] = isinstance(error, HttpError)
+            failed[service] = isinstance(error, (HttpError, SignatureError))
             continue
         # A stale build waits for the next push, which is no error and needs no alert.
         prefix = "::notice::" if plan.action == "stale" else ""
@@ -562,7 +567,8 @@ def _look_until(
 ) -> Outcome:
     """Look until there is something to do; without ``wait`` look once.
 
-    A refused build ends the wait at once, so that the run reports it.
+    A refused build ends the wait, so that the run reports it. An outage has
+    ``MAX_FAILURES`` tries.
     """
     end = clock() + LOOK_WAIT
     failures = 0
