@@ -125,12 +125,18 @@ Both versions are good, so visitors see no difference.
 Choose a release that can wait.
 
 **Do not miss it.** As soon as the launch release is healthy, any scheduled run of `promote.yml` can promote the next one,
-with nobody measuring. So open an issue with the label `hold-prod` in `website` before the launch ends, and let the owner
-close it right before step 1.
+with nobody measuring. So hold it with an issue that has the label `hold-prod` in `website`:
+
+- **Open it after step 10 of the [launch](website-launch.md), when `deploy/prod` exists, and before step 20.** Earlier it
+  would stop the launch release too.
+- The owner closes it for step 1, **but only if it has no comment about a failed deployment.** The watch writes there
+  instead of opening a second issue.
+- While it is open nothing counts the two hours. So they begin again at step 1: start it a little over two hours before the
+  drill.
 
 | # | Who | Do | Must be seen |
 | --- | --- | --- | --- |
-| 1 | Owner | Close the `hold-prod` issue, then `gh workflow run promote.yml -R "$BI"`, when test serves the release alone. It waits through the rest of the two hours by itself | The log of the run says that only time is missing |
+| 1 | Owner | Close the `hold-prod` issue, then `gh workflow run promote.yml -R "$BI"`, when test serves the release alone. It waits through the two hours by itself | The log of the run says that only time is missing |
 | 2 | Claude, then owner | When the job `Deploy the release to prod` starts, Claude starts `make measure-site HOST=vilnacrm.com UNTIL_SETTLED=1` | A second version answers within 1 to 4 minutes, with 25 % of the requests, and with 50 % about 10 minutes later |
 | 3 | Owner | While it has 25 %: `gh workflow run service-rollback.yml -R "$BI"`, without a tag | The run says which release replaced which. The new version disappears less than 3 minutes after the commit |
 | 4 | Owner | `gh workflow run promote.yml -R "$BI"` | The job `watch` calls the rollback healthy after about 10 to 12 minutes, because the watch of the replaced release ends first |
