@@ -31,13 +31,13 @@ config:
     accessGithubTeam: infra-admins
     # Public hosts (issue 416, S3.10). Enabled in two reviewed steps: `enabled`
     # (records; every host still answers 404), check, then `serve` (routes;
-    # false until that second step); see docs/cloudflare-access.md. `hosts` is required
+    # the holding page answers); see docs/cloudflare-access.md. `hosts` is required
     # once enabled and picks from apex, www, app, flags; M-WEB leaves flags out
     # until S9.6. Unknown keys are refused. Existing records are never
     # imported: delete a conflicting record by hand first.
     publicHosts:
       enabled: true
-      serve: false
+      serve: true
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
     # Status page of the test cluster behind Access (issue 384). Off until the add-on

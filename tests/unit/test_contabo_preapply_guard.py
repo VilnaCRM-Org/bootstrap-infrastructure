@@ -3563,7 +3563,7 @@ def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> Non
         if name == "rehearsal":
             # Test is switched on first: records, then (when serve) routes.
             assert committed.public_hosts == ("apex", "www", "app")
-            assert committed.public_serve is False
+            assert committed.public_serve is True
         else:
             assert committed.public_hosts == ()
             assert committed.public_serve is False
