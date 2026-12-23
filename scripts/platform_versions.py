@@ -845,9 +845,11 @@ def _tree_digest(chart_dir: Path) -> str:
     for item in chart_dir.rglob("*"):
         if item.is_symlink():
             raise UsageError(f"{item}: symlinks are not allowed in a pinned chart")
-        # Git ignores what Python writes next to a script of a chart.
-        cached = item.parent.name == "__pycache__" and item.suffix == ".pyc"
-        if item.is_file() and item.name != ".DS_Store" and not cached:
+        # Git ignores it, so CI would get another digest. It may not be left out of the
+        # digest either, because Helm renders any file below templates/.
+        if item.name == "__pycache__":
+            raise UsageError(f"{item}: delete this Python cache first")
+        if item.is_file() and item.name != ".DS_Store":
             entries.append((item.relative_to(chart_dir).as_posix(), item))
     manifest = "".join(
         f"{rel}\0{hashlib.sha256(item.read_bytes()).hexdigest()}\n"

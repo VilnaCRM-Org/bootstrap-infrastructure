@@ -180,7 +180,8 @@ every node.
 Not claimed here:
 
 - the live grant review of the Cloudflare token, the unseal after a rebuild and the strict-scope check (S1.13). The e2e proves
-  the last two [with a throwaway key](platform-tree.md#what-the-e2e-proves), not with the real one;
+  the scope and that a new controller unseals again
+  [with a throwaway key](platform-tree.md#what-the-e2e-proves), but no rebuild;
 - the custody dates and fingerprints;
 - that test and prod values actually differ: `check` sees names only and the
   generator creates fresh values per run;
