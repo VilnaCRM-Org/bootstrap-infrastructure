@@ -107,6 +107,7 @@ RESERVED_NAMES = frozenset(
         "cosign-system",
         "cert-manager",
         "sealed-secrets",
+        "policy-controller",
         "replicator",
         "system-upgrade",
         "kube-system",

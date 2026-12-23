@@ -12,6 +12,8 @@ namespaces:
     enabled: false
   observability:
     enabled: false
+  policy-controller:
+    enabled: false
   replicator:
     enabled: false
   sealed-secrets:

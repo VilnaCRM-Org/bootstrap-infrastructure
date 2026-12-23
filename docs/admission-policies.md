@@ -71,8 +71,8 @@ catalog. The policy does not cover the namespace `edge` itself.
 **The policy checks names and digests. It checks no signature.** It stops a pod with an image
 of somebody else, and an image that is named by a tag. It does not stop an unsigned or an old
 image that lies in the package of the service. The release workflows verify the signatures
-before a digest gets into `release.yaml`; a check in the cluster needs policy-controller, the
-rest of S6.4.
+before a digest gets into `release.yaml`; the check in the cluster is prepared and off
+([image signatures](image-signatures.md)).
 
 What runs there, from the charts on 2026-12-22:
 
@@ -99,10 +99,9 @@ What runs there, from the charts on 2026-12-22:
 - **Own switch.** `images.mode` is separate from `mode`, so the two can go to `Deny` one after
   the other. The first service needs both. `images.mode` also switches the policy on the
   [Jobs of Argo Rollouts](#jobs-of-argo-rollouts).
-- **The k6 image has no signature of ours.** No signature check runs in the cluster yet, so
-  there is nothing to exempt. When one comes (policy-controller, the rest of S6.4), its
-  exemption must name exactly the digests in `images.load`: no tag, no wildcard and not the
-  repository `docker.io/grafana/k6`.
+- **The k6 image has no signature of ours.** The add-on `policy-controller`, which is off,
+  exempts exactly the digests in `images.load`: no tag, no wildcard and not the repository
+  `docker.io/grafana/k6` ([image signatures](image-signatures.md)).
 - A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
   a reviewed entry first.
 

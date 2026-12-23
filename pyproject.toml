@@ -103,6 +103,7 @@ known_first_party = [
     "governance_paths",
     "k3s_first_boot",
     "library_chart_publish",
+    "offline_signatures",
     "operator_aws_read",
     "operator_enrollment_runtime",
     "operator_execution_runtime",

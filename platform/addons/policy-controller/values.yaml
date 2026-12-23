@@ -1,0 +1,40 @@
+# Signature check of the images in the service namespaces, off by default
+# (docs/image-signatures.md). image repository, tag and digest equal the pin
+# addons.policy-controller (PT009).
+enabled: false
+# What an image without a trusted signature gets:
+#   warn     the pod starts and the client sees a warning. The API server also starts the
+#            pod when the controller does not answer
+#   enforce  the pod is refused, also when the controller does not answer
+mode: warn
+replicas: 1
+image:
+  repository: ghcr.io/sigstore/policy-controller/policy-controller
+  tag: v0.15.1
+  digest: sha256:0492bb264fb1d9bdc8e3f343ef542cc85b7dd7c7fd8d9524b453c2bd31a1d128
+# The images that may run, each with the only repository that may have built it. The
+# signature must come from service-publish.yml, run by a push to `main` of that repository.
+# A unit test compares the list with platform/tenancy/tenants.
+services:
+  - {image: ghcr.io/vilnacrm-org/website, repository: VilnaCRM-Org/website}
+# Images without a signature of ours, by digest. They must equal `images.load` of the
+# add-on admission-policies (a unit test). Never a tag, a wildcard or a repository.
+exemptions:
+  - docker.io/grafana/k6@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+resources:
+  requests:
+    cpu: 20m
+    memory: 96Mi
+  limits:
+    memory: 384Mi
+# Deleting a definition would delete every policy.
+definitionAnnotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false
+# The definitions and the webhook of the controller must be there before the policies.
+policyAnnotations:
+  argocd.argoproj.io/sync-wave: "1"
+  argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true

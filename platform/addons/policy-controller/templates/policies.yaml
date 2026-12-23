@@ -1,0 +1,72 @@
+{{- if .Values.enabled }}
+{{- $root := . }}
+{{- range .Values.services }}
+---
+# An image of this service must have the keyless build provenance of service-publish.yml,
+# made in a push to `main` of its own repository: a branch, a workflow_dispatch run and
+# another repository are refused. scripts/_release_signatures.py checks the rest before a
+# release: the key signature, and that the commit of the workflow is on `main`.
+#
+# v0.15.1 reads the new signature format only from attestations, and it does not hand the
+# fields of the certificate to a policy. So the rule reads the signed statement, which the
+# trusted job wrote. It is Rego, where a missing field refuses; in CUE it would pass.
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: vilna-{{ base .image }}
+  annotations:
+    {{- toYaml $root.Values.policyAnnotations | nindent 4 }}
+spec:
+  mode: {{ $root.Values.mode }}
+  images:
+    - glob: {{ .image }}@*
+  authorities:
+    - name: publish
+      signatureFormat: bundle
+      keyless:
+        url: https://fulcio.sigstore.dev
+        identities:
+          - issuer: https://token.actions.githubusercontent.com
+            subjectRegExp: ^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@(refs/heads/main|[0-9a-f]{40})$
+      ctlog:
+        url: https://rekor.sigstore.dev
+      attestations:
+        - name: provenance
+          predicateType: https://slsa.dev/provenance/v1
+          policy:
+            type: rego
+            data: |
+              package sigstore
+
+              import rego.v1
+
+              default isCompliant := false
+
+              build := input.predicate.buildDefinition.internalParameters
+
+              isCompliant if {
+                build.github_repository == {{ .repository | quote }}
+                build.github_ref == "refs/heads/main"
+                build.github_event_name == "push"
+              }
+{{- end }}
+{{- if .Values.exemptions }}
+---
+apiVersion: policy.sigstore.dev/v1beta1
+kind: ClusterImagePolicy
+metadata:
+  name: vilna-exemptions
+  annotations:
+    {{- toYaml .Values.policyAnnotations | nindent 4 }}
+spec:
+  mode: {{ .Values.mode }}
+  images:
+    {{- range .Values.exemptions }}
+    - glob: {{ include "policy-controller.fullName" . }}
+    {{- end }}
+  authorities:
+    - name: reviewed
+      static:
+        action: pass
+{{- end }}
+{{- end }}

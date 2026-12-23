@@ -434,7 +434,9 @@ In both cases the job fails, and nothing gets the `source-` tag. Run it again.
 
 ### Verifying as a client
 
-Key (works against the committed public key, also offline with `--offline=true`):
+Key (works against the committed public key). A client without internet access also needs
+`--trusted-root platform/signing/trusted_root.json`; `--offline=true` alone still asks the
+server of Sigstore for the trust root on the first run ([offline signatures](offline-signatures.md)):
 
 ```bash
 cosign verify --key platform/signing/cosign.pub ghcr.io/vilnacrm-org/<service>@<digest>
@@ -752,7 +754,8 @@ newer commit of this repository.
   registry. Consumers must verify the signature: the release workflows do so before
   a digest gets into `release.yaml`. Nothing in the cluster does: the image list of
   S6.4 ([admission policies](admission-policies.md#images)) checks names and digests
-  only, and no policy looks at charts. S7.11 covers chart tag immutability.
+  only, and no policy looks at charts. The signature check of the image is prepared and off
+  ([image signatures](image-signatures.md)). S7.11 covers chart tag immutability.
 - Fork pull requests, Dependabot runs, forks of this repository and any other
   repository on the local target skip keyless signing and sign with the key only;
   only `VilnaCRM-Org/bootstrap-infrastructure` signs keylessly on the local target.
@@ -765,7 +768,7 @@ newer commit of this repository.
   declares those permissions and a called workflow cannot exceed its caller's
   grant (accepted).
 - cosign v3.1.6 reports `--offline` as deprecated but still honours it; custom
-  trust roots and air-gapped verification are S6.8.
+  trust roots and air-gapped verification are in [offline signatures](offline-signatures.md).
 - The keyless certificate identity is the reusable workflow at the caller's ref,
   not the service workflow. S6.4 admission policy must match
   `.../service-publish.yml@<pinned ref>` and the repository, ref and trigger

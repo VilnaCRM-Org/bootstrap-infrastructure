@@ -1,0 +1,5 @@
+# Off: the disposable clusters run images that nobody signed. scripts/platform_signatures.py
+# e2e installs the chart by itself.
+enabled: false
+apiServer:
+  cidrs: [172.16.0.0/12, 192.168.0.0/16]

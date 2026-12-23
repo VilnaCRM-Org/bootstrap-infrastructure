@@ -175,6 +175,8 @@ ingress connector and the Contabo VNC break-glass runbook are in
 [Cloudflare Tunnel and Access](cloudflare-access.md).
 The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it.
 
+The signature check of images in the cluster (prepared, off) is in [Image signatures](image-signatures.md), the check without internet access in [Offline signatures](offline-signatures.md).
+
 The zone settings (Always Use HTTPS, TLS 1.2 floor), the Free managed WAF
 ruleset and the read-only probe are in
 [Cloudflare edge TLS](cloudflare-edge-tls.md).

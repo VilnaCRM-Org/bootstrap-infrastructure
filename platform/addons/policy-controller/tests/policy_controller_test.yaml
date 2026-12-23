@@ -1,0 +1,157 @@
+suite: policy-controller
+release:
+  name: policy-controller
+  namespace: policy-controller
+set:
+  enabled: true
+  apiServer.cidrs: [10.89.1.1/32]
+tests:
+  - it: renders nothing while it is off, also in every committed environment
+    set:
+      enabled: false
+    templates: [crd-clusterimagepolicy.yaml, crd-trustroot.yaml, config.yaml, deployment.yaml, networkpolicy.yaml, policies.yaml, rbac.yaml, webhooks.yaml]
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: only warns by default and lets a pod start when the controller is down
+    template: webhooks.yaml
+    documentSelector:
+      path: metadata.name
+      value: policy.sigstore.dev
+      matchMany: true
+    asserts:
+      - equal:
+          path: webhooks[0].failurePolicy
+          value: Ignore
+  - it: warns by default about an image that no policy names
+    template: config.yaml
+    documentSelector:
+      path: metadata.name
+      value: config-policy-controller
+    asserts:
+      - equal:
+          path: data["no-match-policy"]
+          value: warn
+  - it: warns by default in every policy
+    template: policies.yaml
+    asserts:
+      - equal:
+          path: spec.mode
+          value: warn
+  - it: refuses in enforce mode, also when the controller is down
+    template: webhooks.yaml
+    set:
+      mode: enforce
+    documentSelector:
+      path: metadata.name
+      value: policy.sigstore.dev
+      matchMany: true
+    asserts:
+      - equal:
+          path: webhooks[0].failurePolicy
+          value: Fail
+  - it: refuses an image that no policy names in enforce mode
+    template: config.yaml
+    set:
+      mode: enforce
+    documentSelector:
+      path: metadata.name
+      value: config-policy-controller
+    asserts:
+      - equal:
+          path: data["no-match-policy"]
+          value: deny
+  - it: looks only at the service namespaces
+    template: webhooks.yaml
+    documentSelector:
+      path: metadata.name
+      value: policy.sigstore.dev
+      matchMany: true
+    asserts:
+      - equal:
+          path: webhooks[0].namespaceSelector.matchExpressions
+          value:
+            - key: vilna.io/tier
+              operator: In
+              values: [service]
+            - key: webhooks.knative.dev/exclude
+              operator: DoesNotExist
+  - it: binds the image of a service to a push to main of its own repository
+    template: policies.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.images
+          value:
+            - glob: ghcr.io/vilnacrm-org/website@*
+      - equal:
+          path: spec.authorities[0].signatureFormat
+          value: bundle
+      - equal:
+          path: spec.authorities[0].keyless.identities[0].issuer
+          value: https://token.actions.githubusercontent.com
+      - equal:
+          path: spec.authorities[0].attestations[0].predicateType
+          value: https://slsa.dev/provenance/v1
+      - equal:
+          path: spec.authorities[0].attestations[0].policy.type
+          value: rego
+      - matchRegex:
+          path: spec.authorities[0].attestations[0].policy.data
+          pattern: 'default isCompliant := false'
+      - matchRegex:
+          path: spec.authorities[0].attestations[0].policy.data
+          pattern: 'github_repository == "VilnaCRM-Org/website"\n +build.github_ref == "refs/heads/main"\n +build.github_event_name == "push"'
+  - it: writes the exempted image as the controller compares it
+    template: policies.yaml
+    documentIndex: 1
+    set:
+      exemptions:
+        - docker.io/grafana/k6@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - docker.io/redis@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - quay.io/a/b@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: spec.images
+          value:
+            - glob: index.docker.io/grafana/k6@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            - glob: index.docker.io/library/redis@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            - glob: quay.io/a/b@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  - it: refuses an exemption without a digest
+    set:
+      exemptions: [docker.io/grafana/k6:latest]
+    template: policies.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: refuses an image outside the organisation as a service
+    set:
+      services: [{image: ghcr.io/other/website, repository: VilnaCRM-Org/website}]
+    template: policies.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: keeps the definitions, and every policy with them, when the add-on goes
+    templates: [crd-clusterimagepolicy.yaml, crd-trustroot.yaml]
+    asserts:
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-options"]
+          value: Prune=false,Delete=false
+  - it: spreads two replicas over the nodes and keeps one during a drain
+    template: deployment.yaml
+    set:
+      replicas: 2
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.maxUnavailable
+          value: 1
+  - it: never reads a Secret outside its own namespace
+    template: rbac.yaml
+    documentSelector:
+      path: kind
+      value: ClusterRole
+    asserts:
+      - notContains:
+          path: rules
+          any: true
+          content:
+            resources: [secrets]
