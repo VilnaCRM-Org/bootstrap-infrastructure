@@ -513,7 +513,7 @@ those of the environment, for example `values-test.yaml`.
 | 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
 | 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |
-| 6. Replicator | `namespaces`: `replicator`. Then `enabled: true` in `replicator`, and under `kubernetes-replicator.replicationEnabled` both `secrets: true` and `configMaps: false`, with `secrets` in place of `configmaps` in `platform/rbac/replicator.yaml`. **This one needs an explicit decision of the owner** | The Secret `origin-tls` exists in `edge` |
+| 6. Replicator | `namespaces`: `replicator`. Then `enabled: true` in `replicator`, and under `kubernetes-replicator.replicationEnabled` both `secrets: true` and `configMaps: false`, with a block of its own for this environment in `platform/rbac/replicator.yaml` that has `secrets` in place of `configmaps`. The blocks of the other environments stay as they are. **This one needs an explicit decision of the owner** | The Secret `origin-tls` exists in `edge` |
 | 7. HTTPS listener | [Edge](edge.md#https-to-the-origin) | There |
 
 A cluster that never leaves the tunnel needs steps 1 and 2 only.

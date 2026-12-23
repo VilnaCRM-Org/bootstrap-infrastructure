@@ -83,6 +83,8 @@ def test_run_all_paths_enable_every_group(path):
         "charts/vilna-service/Chart.yaml",
         "scripts/platform_tree.py",
         "scripts/_script_support.py",
+        "scripts/_cluster_secrets_keys.py",
+        "scripts/_cluster_secrets_errors.py",
         "tests/fixtures/platform/tenancy/tenants/a.yaml",
         "tests/fixtures/platform/argocd/x.yaml",
         "tests/charts/vilna-service-consumer/values/valid/web.yaml",

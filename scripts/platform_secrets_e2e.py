@@ -54,6 +54,7 @@ ACCESS = (
     (False, SEALER, "update", "secrets", KEY_NAMESPACE),
     (False, SEALER, "delete", "secrets", KEY_NAMESPACE),
     (True, SEALER, "create", "secrets", HOME),
+    (True, SEALER, "create", "secrets", OTHER),
     (False, SEALER, "list", "secrets", HOME),
     (False, SEALER, "create", "secrets", "website-test"),
     (False, SEALER, "list", "secrets", pt.ARGOCD_NAMESPACE),
