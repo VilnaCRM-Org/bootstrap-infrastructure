@@ -1655,6 +1655,30 @@ def test_rollouts_smoke_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None
     assert_cleaned(k3d)
 
 
+def test_secrets_e2e_runs_between_the_chart_smoke_and_the_edge(k3d: Harness) -> None:
+    assert k3d.run() == 0
+    joined = [" ".join(c) for c in k3d.fake.calls]
+    order = [
+        next(i for i, call in enumerate(joined) if f"{name}.py e2e" in call)
+        for name in ("platform_chart_smoke", "platform_secrets_e2e", "platform_edge")
+    ]
+    assert order == sorted(order)
+    argv = k3d.fake.calls[order[1]]
+    flags = {argv[i]: argv[i + 1] for i in range(3, len(argv), 2)}
+    assert flags["--cluster"] == "k3d"
+    assert flags["--root"] == str(k3d.work / "srv/platform.git")
+    assert flags["--kubectl"].endswith("/tools/bin/kubectl")
+    assert flags["--repo"] == str(k3d.repo)
+    assert flags["--timeout"] == "10"
+
+
+def test_secrets_e2e_failure_fails_the_e2e(k3d: Harness, capsys: Any) -> None:
+    k3d.fake.fail["platform_secrets_e2e.py e2e"] = done("", 1, "key boom")
+    assert k3d.run() == 1
+    assert "secrets e2e exited 1: key boom" in capsys.readouterr().err
+    assert_cleaned(k3d)
+
+
 def test_edge_e2e_runs_last_with_its_arguments(k3d: Harness) -> None:
     assert k3d.run() == 0
     joined = [" ".join(c) for c in k3d.fake.calls]

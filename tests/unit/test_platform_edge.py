@@ -180,6 +180,35 @@ def load_documents(env: str = "prod") -> list[dict[str, Any]]:
     return [*docs, obj("v1", "Service", "traefik-load", spec=service)]
 
 
+def tls_documents(env: str = "prod") -> list[dict[str, Any]]:
+    """The same render with the HTTPS listeners."""
+    docs = documents(env)
+    container = pod(docs)["containers"][0]
+    container["ports"].append({"name": "websecure", "containerPort": 8443})
+    container["args"].append(pe.DROP_ALIASES.replace(".web.", ".websecure."))
+    spec(docs, "Service")["ports"].append({"port": 443, "targetPort": "websecure"})
+    spec(docs, "NetworkPolicy")["ingress"][0]["ports"].append(tcp(8443))
+    listeners = spec(docs, "Gateway")["listeners"]
+    reference = {"group": "", "kind": "Secret", "name": "origin-tls"}
+    tls = {"mode": "Terminate", "certificateRefs": [reference]}
+    listeners += [
+        {
+            **item,
+            "name": f"{item['name']}-tls",
+            "protocol": "HTTPS",
+            "port": 8443,
+            "tls": tls,
+        }
+        for item in listeners
+    ]
+    data = {"traefik.yml": yaml.safe_dump({"tls": {"options": {"default": FLOOR}}})}
+    docs.append(obj("v1", "ConfigMap", "traefik-file-provider", data=data))
+    return docs
+
+
+FLOOR = {"minVersion": "VersionTLS12", "alpnProtocols": ["h2", "http/1.1"]}
+
+
 def spec(docs: Any, kind: str) -> Any:
     return next(doc for doc in docs if doc["kind"] == kind)["spec"]
 
@@ -189,9 +218,9 @@ def pod(docs: Any) -> Any:
 
 
 def rules_of(
-    docs: Any, env: str = "prod", project: Any = PROJECT, load: bool = False
+    docs: Any, env: str = "prod", project: Any = PROJECT, **switches: bool
 ) -> set[str]:
-    return {item.rule for item in pe.findings(env, docs, PIN, project, load)}
+    return {item.rule for item in pe.findings(env, docs, PIN, project, **switches)}
 
 
 def test_a_complete_render_has_no_findings() -> None:
@@ -205,6 +234,47 @@ def test_the_entry_point_of_the_load_exists_only_while_it_is_on(env: str) -> Non
     # Left over while the load is off: the pods, the Service, the policy, the listener.
     assert rules_of(load_documents(env), env) == {"ED004", "ED008", "ED010"}
     assert rules_of(documents(env), env, load=True) == {"ED004", "ED008", "ED010"}
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_https_listeners_exist_only_while_they_are_on(env: str) -> None:
+    assert rules_of(tls_documents(env), env, tls=True) == set()
+    assert rules_of(tls_documents(env), env) == {"ED002", "ED004", "ED008"}
+    assert rules_of(documents(env), env, tls=True) == {"ED002", "ED004", "ED008"}
+
+
+def floor(**changed: Any) -> Callable[[Any], None]:
+    def change(docs: Any) -> None:
+        options = {"tls": {"options": {"default": {**FLOOR, **changed}}}}
+        docs[-1]["data"] = {"traefik.yml": yaml.safe_dump(options)}
+
+    return change
+
+
+TLS_CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
+    "TLS 1.1": ("ED002", floor(minVersion="VersionTLS11")),
+    "another ALPN protocol": ("ED002", floor(alpnProtocols=["h2", "acme-tls/1"])),
+    "no TLS options": ("ED002", lambda d: d.pop()),
+    "header aliases": ("ED002", lambda d: pod(d)["containers"][0]["args"].pop()),
+    "certificate of another namespace": (
+        "ED008",
+        lambda d: spec(d, "Gateway")["listeners"][-1]["tls"]["certificateRefs"][
+            0
+        ].update(namespace="cert-manager"),
+    ),
+    "HTTPS open to everybody": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["ingress"].append({"ports": [tcp(8443)]}),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", TLS_CHANGES)
+def test_each_defect_of_the_https_listeners_is_reported(name: str) -> None:
+    rule, change = TLS_CHANGES[name]
+    docs = tls_documents()
+    change(docs)
+    assert rules_of(docs, tls=True) == {rule}
 
 
 def load_service(docs: Any) -> Any:
@@ -496,7 +566,14 @@ METRICS = (
     "# HELP x y\n"
     'traefik_service_requests_total{service="a-svc-holding-page-holding-page-0"} 3\n'
 )
-VALUES = ("edge", "holding-page", "namespaces", "observability")
+VALUES = (
+    "cert-manager",
+    "edge",
+    "holding-page",
+    "namespaces",
+    "observability",
+    "replicator",
+)
 SLICES = {
     "items": [
         {
@@ -526,6 +603,13 @@ class Cluster:
         self.now = 0.0
         self.docs = {env: documents(env) for env in ("test", "prod")}
         self.load_docs = {env: load_documents(env) for env in ("test", "prod")}
+        self.tls_docs = {env: tls_documents(env) for env in ("test", "prod")}
+        self.issued = 1
+        self.floor = {"1.2": "handshake", "1.1": "alert 70"}
+        self.alpn: dict[str, str] = {}
+        self.tls_echo = ECHOED
+        self.bad_header = OK
+        self.client = ""
         self.holding = [obj("v1", "ConfigMap", "holding-page")]
         self.calls: list[list[str]] = []
         self.switches: list[Any] = []
@@ -566,10 +650,13 @@ class Cluster:
         self.calls.append(list(argv))
         if argv[0] == "helm":
             env = Path(argv[-3]).stem.removeprefix("values-")
-            traefik = load(Path(argv[-1])).get("traefik")
+            values = load(Path(argv[-1]))
+            traefik = values.get("traefik")
             self.switches.append(traefik)
             loaded = traefik and traefik["ports"]["load"]["enabled"]
             edge = (self.load_docs if loaded else self.docs)[env]
+            if values.get("gateway", {}).get("tls", {}).get("enabled"):
+                edge = self.tls_docs[env]
             docs = edge if argv[2] == "edge" else self.holding
             return done("".join(f"---\n{yaml.safe_dump(d)}" for d in docs) + "---\n")
         if argv[0] == "git":
@@ -597,6 +684,8 @@ class Cluster:
             return done(json.dumps(self.slices))
         if args[0] == "apply":
             self.applied.append(json.loads(text)["items"])
+        if "tls-client" in args:
+            return done(self.client or json.dumps(self.handshake(*args[9:])))
         if "exec" in args:
             return done(self.answer(args[-1]))
         if "--dry-run=server" in args:
@@ -627,6 +716,20 @@ class Cluster:
             self.starting -= 1
             return "HTTP/1.1 503 Service Unavailable\r\n\r\n"
         return self.echo if path == pe.ECHO_PATH else self.page
+
+    def handshake(
+        self, host: str, version: str, alpn: str = "", path: str = "", *extra: str
+    ) -> dict[str, Any]:
+        if version == "floor":
+            return self.floor
+        found: dict[str, Any] = {"version": f"TLSv{version}", "names": HOSTS}
+        found["alpn"] = self.alpn.get(alpn, alpn)
+        if path:
+            found["answer"] = self.bad_header if extra else self.tls_echo
+        if self.issued:
+            self.issued -= 1
+            return {"error": "ConnectionRefusedError"}
+        return found
 
     def dry_run(self, pod: Any, controller: bool) -> Any:
         if self.policy_delay:
@@ -664,18 +767,61 @@ def test_e2e_passes_and_tries_every_policy_case(cluster: Cluster, capsys: Any) -
     assert "count the requests of the holding page by Service" in out
     for host in HOSTS:
         assert f"edge: {host} serves the holding page" in out
+    for line in (
+        "TLS 1.2 negotiates h2",
+        "TLS 1.2 negotiates http/1.1",
+        "TLS 1.3 negotiates h2",
+        "TLS 1.1 is refused",
+        "header 'X_Probe' is dropped",
+    ):
+        assert f"edge: {line}\n" in out
     for case in pe.POLICY_CASES:
         assert (
             f"policy: {case.name} {'admitted' if case.admitted else 'refused'}" in out
         )
 
 
+def test_e2e_turns_on_https_in_the_order_of_the_docs(
+    cluster: Cluster, capsys: Any
+) -> None:
+    cluster.bad_header = "HTTP/1.1 400 Bad Request\r\n\r\n"
+    assert cluster.run() == 0
+    assert "header 'X Probe' is refused" in capsys.readouterr().out
+    spaces, copy, listeners = cluster.commits[2:]
+    assert spaces["namespaces"]["namespaces"]["replicator"] == {"enabled": True}
+    assert spaces["replicator"]["enabled"] is copy["edge"].get("tls", False) is False
+    certificate = {"enabled": True, "issuer": "private-ca", "dnsNames": HOSTS}
+    assert copy["cert-manager"]["originCertificate"] == certificate
+    assert copy["cert-manager"]["issuers"] == spaces["cert-manager"]["issuers"]
+    values = copy["replicator"]
+    only_secrets = {"secrets": True, "configMaps": False}
+    assert values["kubernetes-replicator"]["replicationEnabled"] == only_secrets
+    assert "tls" not in copy["edge"]["gateway"]
+    gateway = listeners["edge"]["gateway"]
+    assert gateway["tls"] == {"enabled": True}
+    assert gateway["listeners"] == copy["edge"]["gateway"]["listeners"]
+    client = cluster.applied[2][0]["spec"]["containers"][0]
+    assert client["image"].startswith("docker.io/library/python:")
+    # Nothing in the test may touch the key of the certificate.
+    assert not [c for c in cluster.calls if "secret" in " ".join(c[3:9]).lower()]
+
+
+def test_a_missing_python_pin_is_a_usage_error(tmp_path: Path) -> None:
+    pins = {"addons": {"status-page": {"images": [{"name": "x/server"}]}}}
+    path = tmp_path / pt.PINS_PATH
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(pins), encoding="utf-8")
+    with pytest.raises(pt.UsageError, match="no Python image"):
+        pe._python_image(tmp_path)
+
+
 def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
     assert cluster.run() == 0
-    first, second = cluster.commits
+    first, second = cluster.commits[:2]
     before = load(ROOT / pt.ADDONS_DIR / "namespaces/values-local.yaml")["namespaces"]
     for name, entry in first["namespaces"]["namespaces"].items():
-        assert entry == ({"enabled": True} if name in VALUES else before[name])
+        on = name in ("edge", "holding-page")
+        assert entry == ({"enabled": True} if on else before[name])
     assert first["edge"]["enabled"] is first["holding-page"]["enabled"] is False
     assert second["edge"]["enabled"] is second["holding-page"]["enabled"] is True
     assert second["edge"]["apiServer"] == {"cidrs": ["10.0.0.9/32"]}
@@ -685,11 +831,17 @@ def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
     assert refreshed == [
         ["application/namespaces"],
         ["application/edge", "application/holding-page", "application/observability"],
+        ["application/namespaces"],
+        ["application/cert-manager", "application/replicator"],
+        ["application/edge"],
     ]
-    rollouts = {"namespace": "argo-rollouts", "ports": [8090]}
-    assert first["observability"]["targets"] == [rollouts]
+    before = [
+        {"namespace": "argo-rollouts", "ports": [8090]},
+        {"namespace": "cert-manager", "ports": [9402]},
+    ]
+    assert first["observability"]["targets"] == before
     target = {"namespace": "edge", "ports": [9100]}
-    assert second["observability"]["targets"] == [rollouts, target]
+    assert second["observability"]["targets"] == [*before, target]
 
 
 def test_e2e_scrapes_the_pods_as_the_collector_does(cluster: Cluster) -> None:
@@ -715,7 +867,7 @@ def test_e2e_scrapes_the_pods_as_the_collector_does(cluster: Cluster) -> None:
 
 def test_e2e_routes_only_the_echo_path_away_from_the_page(cluster: Cluster) -> None:
     assert cluster.run() == 0
-    namespace, probes = cluster.applied
+    namespace, probes = cluster.applied[:2]
     names = [item["metadata"]["name"] for item in namespace]
     assert names == ["cloudflared", "observability"]
     echo = next(doc for doc in probes if doc["metadata"]["name"] == "edge-echo")
@@ -768,6 +920,20 @@ def test_e2e_skips_the_network_probe_on_kind(cluster: Cluster, capsys: Any) -> N
         ({"intruder": "open\n"}, "pod intruder reached traefik.edge"),
         ({"metrics": "x 1\n"}, "no request count for the holding page"),
         ({"slices": {"items": []}}, "no request count"),
+        ({"issued": 1000}, f"no HTTPS answer for {WWW}: {{'error': 'Conn"),
+        ({"client": "Killed"}, "the TLS client did not answer: 'Killed'"),
+        ({"tls_echo": OK}, "HTTPS treats the headers in another way"),
+        ({"alpn": {"h2": "http/1.1"}}, "TLS 1.2 with ALPN h2 got"),
+        (
+            {"floor": {"1.2": "handshake", "1.1": "handshake"}},
+            "TLS 1.1 was not refused by the edge",
+        ),
+        (
+            {"floor": {"1.2": "alert 70", "1.1": "alert 70"}},
+            "TLS 1.1 was not refused by the edge",
+        ),
+        ({"bad_header": f"{OK}{pe.BAD_VALUE}"}, "'X_Probe' was not dropped or"),
+        ({"bad_header": "HTTP/1.1 502 x"}, "'X_Probe' was not dropped or refused"),
         ({"policy_delay": 1000}, "the hostPort policy did not become active"),
         ({"refuse": lambda *_: True}, "policy case 'no hostPort' was refused"),
     ],
@@ -807,19 +973,25 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert pe.main(argv, pe.Deps(cluster)) == 0
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
-        ("edge", "values-test.yaml"),
-        ("edge", "values-test.yaml"),
+        *[("edge", "values-test.yaml")] * 3,
         ("holding-page", "values-test.yaml"),
-        ("edge", "values-prod.yaml"),
-        ("edge", "values-prod.yaml"),
+        *[("edge", "values-prod.yaml")] * 3,
         ("holding-page", "values-prod.yaml"),
     ]
     switches = [{"load": {"enabled": on}} for on in (False, True)]
     values = [
-        {"ports": item, "service": {"additionalServices": item}} for item in switches
+        {
+            "ports": {"websecure": {"enabled": False}, **item},
+            "service": {"additionalServices": item},
+        }
+        for item in switches
     ]
     # Test has the load on, so the render without it must turn it off.
-    assert cluster.switches == [*values, None, *values, None]
+    plain = [item for item in cluster.switches if item and "providers" not in item]
+    assert plain == values * 2
+    https = cluster.switches[2]
+    assert https["ports"]["load"] == {"enabled": False}
+    assert https["ports"]["websecure"]["enabled"] is True
 
 
 def test_a_secret_in_the_holding_page_render_is_reported(

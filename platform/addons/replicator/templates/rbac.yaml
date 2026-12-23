@@ -1,0 +1,67 @@
+{{- if .Values.enabled }}
+{{- $on := (index .Values "kubernetes-replicator").replicationEnabled }}
+{{- if or $on.roles $on.roleBindings $on.serviceAccounts }}
+{{- fail "replicationEnabled allows only configMaps and secrets" }}
+{{- end }}
+{{- $kinds := list }}
+{{- if $on.configMaps }}{{ $kinds = append $kinds "configmaps" }}{{ end }}
+{{- if $on.secrets }}{{ $kinds = append $kinds "secrets" }}{{ end }}
+{{- if not $kinds }}
+{{- fail "replicationEnabled needs configMaps or secrets" }}
+{{- end }}
+# Replaces the RBAC of the upstream chart, which writes in every namespace. Reading stays
+# cluster-wide, because the replicator lists each kind over all namespaces and has no
+# option for less. platform/rbac/replicator.yaml pins all of it (PT015).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: replicator
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: replicator-read
+rules:
+  - apiGroups: [""]
+    resources: {{ toJson (append $kinds "namespaces") }}
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: replicator-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: replicator-read
+subjects:
+  - kind: ServiceAccount
+    name: replicator
+    namespace: {{ .Release.Namespace }}
+{{- range .Values.targets }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: replicator-write
+  namespace: {{ . }}
+rules:
+  - apiGroups: [""]
+    resources: {{ toJson $kinds }}
+    verbs: [create, delete, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: replicator-write
+  namespace: {{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: replicator-write
+subjects:
+  - kind: ServiceAccount
+    name: replicator
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

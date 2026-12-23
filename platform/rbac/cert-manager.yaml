@@ -1,0 +1,188 @@
+# The exact RBAC that the add-on cert-manager may render, per environment (PT015).
+# Labels and annotations are not compared. Every right on a Secret is in the namespace
+# cert-manager; a ClusterRole with one would be the upstream default again.
+test: &all
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: cert-manager-cainjector
+    rules:
+      - apiGroups: [admissionregistration.k8s.io]
+        resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+        verbs: [get, list, watch]
+      - apiGroups: [admissionregistration.k8s.io]
+        resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+        resourceNames: [cert-manager-webhook]
+        verbs: [patch, update]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: cert-manager-approve
+    rules:
+      - apiGroups: [cert-manager.io]
+        resources: [signers]
+        resourceNames: [issuers.cert-manager.io/*]
+        verbs: [approve]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: cert-manager-webhook
+    rules:
+      - apiGroups: [authorization.k8s.io]
+        resources: [subjectaccessreviews]
+        verbs: [create]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: cert-manager-cainjector
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cert-manager-cainjector
+    subjects:
+      - kind: ServiceAccount
+        name: cert-manager-cainjector
+        namespace: cert-manager
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: cert-manager-approve
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cert-manager-approve
+    subjects:
+      - kind: ServiceAccount
+        name: cert-manager
+        namespace: cert-manager
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: cert-manager-webhook
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cert-manager-webhook
+    subjects:
+      - kind: ServiceAccount
+        name: cert-manager-webhook
+        namespace: cert-manager
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: cert-manager
+      namespace: cert-manager
+    rules:
+      - apiGroups: [coordination.k8s.io]
+        resources: [leases]
+        verbs: [create]
+      - apiGroups: [coordination.k8s.io]
+        resources: [leases]
+        resourceNames: [cert-manager-controller]
+        verbs: [get, patch, update]
+      - apiGroups: ['']
+        resources: [secrets]
+        verbs: [create, delete, get, list, patch, update, watch]
+      - apiGroups: ['']
+        resources: [events]
+        verbs: [create, patch]
+      - apiGroups: [cert-manager.io]
+        resources: [certificaterequests, certificates, issuers]
+        verbs: [get, list, patch, update, watch]
+      - apiGroups: [cert-manager.io]
+        resources: [certificaterequests]
+        verbs: [create, delete]
+      - apiGroups: [cert-manager.io]
+        resources: [certificaterequests/status, certificates/status, issuers/status]
+        verbs: [patch, update]
+      - apiGroups: [cert-manager.io]
+        resources: [certificaterequests/finalizers, certificates/finalizers, issuers/finalizers]
+        verbs: [update]
+      - apiGroups: [acme.cert-manager.io]
+        resources: [challenges, orders]
+        verbs: [create, delete, get, list, patch, update, watch]
+      - apiGroups: [acme.cert-manager.io]
+        resources: [challenges/status, orders/status]
+        verbs: [patch, update]
+      - apiGroups: [acme.cert-manager.io]
+        resources: [challenges/finalizers, orders/finalizers]
+        verbs: [update]
+      - apiGroups: ['']
+        resources: [pods, services]
+        verbs: [get, list, watch]
+      - apiGroups: [networking.k8s.io]
+        resources: [ingresses]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: cert-manager-webhook
+      namespace: cert-manager
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [cert-manager-webhook-ca]
+        verbs: [get, list, update, watch]
+      - apiGroups: ['']
+        resources: [secrets]
+        verbs: [create]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: cert-manager-cainjector
+      namespace: cert-manager
+    rules:
+      - apiGroups: [coordination.k8s.io]
+        resources: [leases]
+        verbs: [create]
+      - apiGroups: [coordination.k8s.io]
+        resources: [leases]
+        resourceNames: [cert-manager-cainjector-leader-election]
+        verbs: [get, patch, update]
+      - apiGroups: ['']
+        resources: [secrets]
+        verbs: [get, list, watch]
+      - apiGroups: ['']
+        resources: [events]
+        verbs: [create, patch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: cert-manager
+      namespace: cert-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: cert-manager
+    subjects:
+      - kind: ServiceAccount
+        name: cert-manager
+        namespace: cert-manager
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: cert-manager-webhook
+      namespace: cert-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: cert-manager-webhook
+    subjects:
+      - kind: ServiceAccount
+        name: cert-manager-webhook
+        namespace: cert-manager
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: cert-manager-cainjector
+      namespace: cert-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: cert-manager-cainjector
+    subjects:
+      - kind: ServiceAccount
+        name: cert-manager-cainjector
+        namespace: cert-manager
+local: *all
+prod: *all

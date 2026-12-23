@@ -1,0 +1,41 @@
+# Project of the add-on Application `replicator` (issue 421). It needs one ClusterRole,
+# because the replicator lists over all namespaces, and one Role in each namespace that it
+# writes to. platform/rbac/replicator.yaml pins them (PT015). A ClusterRole can grant any
+# permission; CODEOWNERS review of /platform/ is the control.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-replicator
+  namespace: argocd
+spec:
+  description: Add-on replicator (platform/addons/replicator)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: replicator
+    - server: https://kubernetes.default.svc
+      namespace: edge
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ''
+      kind: ServiceAccount
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

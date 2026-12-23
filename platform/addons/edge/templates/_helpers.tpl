@@ -57,6 +57,32 @@ app.kubernetes.io/instance: {{ .Release.Name }}-{{ .Release.Namespace }}
 {{- end -}}
 {{- end -}}
 
+{{/*
+The HTTPS listeners need their entry point, the TLS floor of S3.2 and the header rules of
+the entry point `web`. The floor is the TLS option `default`, which every router without
+an option of its own uses; the file provider is the only one that can set it here.
+*/}}
+{{- define "edge.validateTls" -}}
+{{- if .Values.gateway.tls.enabled -}}
+{{- $t := .Values.traefik -}}
+{{- $port := $t.ports.websecure -}}
+{{- if or (eq $port.enabled false) (ne (int $port.port) 8443) -}}
+{{- fail "gateway.tls needs traefik.ports.websecure.enabled=true on port 8443" -}}
+{{- end -}}
+{{- $floor := dict "options" (dict "default" (dict "minVersion" "VersionTLS12" "alpnProtocols" (list "h2" "http/1.1"))) -}}
+{{- if ne (toJson $t.providers.file.content.tls) (toJson $floor) -}}
+{{- fail "gateway.tls needs traefik.providers.file.content.tls with minVersion VersionTLS12 and the ALPN protocols h2 and http/1.1" -}}
+{{- end -}}
+{{- $trusted := or ($port.forwardedHeaders).insecure ($port.forwardedHeaders).trustedIPs -}}
+{{- if or $trusted (ne (toJson (pick $port.http "aliasHeadersStrategy" "middlewares")) (toJson (pick $t.ports.web.http "aliasHeadersStrategy" "middlewares"))) -}}
+{{- fail "traefik.ports.websecure must treat request headers as traefik.ports.web does" -}}
+{{- end -}}
+{{- if not .Values.gateway.tls.secretName -}}
+{{- fail "gateway.tls.secretName must be set" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* CEL test for the reviewed hostPort exemptions; `false` when there is none. */}}
 {{- define "edge.hostPortExemptions" -}}
 false
@@ -112,6 +138,7 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{- end -}}
 {{- include "edge.validateLoad" . -}}
+{{- include "edge.validateTls" . -}}
 {{- if or ($web.forwardedHeaders).insecure ($web.forwardedHeaders).trustedIPs -}}
 {{- fail "traefik.ports.web.forwardedHeaders must trust nobody" -}}
 {{- end -}}
@@ -128,8 +155,8 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- if or $web.hostPort $websecure.hostPort -}}
 {{- fail "edge.mode=tunnel allows no hostPort" -}}
 {{- end -}}
-{{- if ne $websecure.enabled false -}}
-{{- fail "edge.mode=tunnel needs traefik.ports.websecure.enabled=false" -}}
+{{- if and (ne $websecure.enabled false) (not .Values.gateway.tls.enabled) -}}
+{{- fail "edge.mode=tunnel needs traefik.ports.websecure.enabled=false without gateway.tls" -}}
 {{- end -}}
 {{- end -}}
 {{- if eq $mode "hostPort" -}}

@@ -3,12 +3,15 @@
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, whatever the
 committed values say, and reports rules ED001 to ED010. It renders each
-environment twice: without and with the entry point of the synthetic load. ``e2e`` is a
+environment three times: plain, with the entry point of the synthetic load and with the
+HTTPS listeners of S3.2, which are off everywhere so far. ``e2e`` is a
 phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
 commit to the repository that Argo CD follows turns on the namespaces, a second one
 the edge and the holding page. Both must become Synced and Healthy. Then it requests
-the public hosts through the Gateway and tries the pods that the hostPort policy
-must refuse or admit. The cluster is deleted afterwards, so it cleans nothing up.
+the public hosts through the Gateway. A third commit turns on the HTTPS listeners with a
+certificate that cert-manager issues and the replicator copies. At the end it tries the
+pods that the hostPort policy must refuse or admit. The cluster is deleted afterwards,
+so it cleans nothing up.
 """
 
 from __future__ import annotations
@@ -34,6 +37,10 @@ PROJECT = f"{pt.PROJECTS_DIR}/addon-{ADDON}.yaml"
 TRAEFIK = "traefik"
 WEB_PORT = 8000
 LOAD_PORT = 8001
+TLS_PORT = 8443
+TLS_VALUES = f"{CHART}/tests/values/origin-tls.yaml"
+TLS_SECRET = "origin-tls"  # nosec B105 - the name of a Secret
+TLS_FLOOR = {"minVersion": "VersionTLS12", "alpnProtocols": ["h2", "http/1.1"]}
 LOAD = "load"
 LOAD_SERVICE = f"{TRAEFIK}-{LOAD}"
 LOAD_GATEWAY = f"{ADDON}-{LOAD}"
@@ -134,15 +141,21 @@ def _pod_spec(docs: Docs) -> Any:
     return _dig(_find(docs, "Deployment"), "spec", "template", "spec")
 
 
-def _service_problems(docs: Docs) -> Iterator[str]:
-    """ED002: a ClusterIP Service on port 80 that selects the Traefik pods."""
+def _service_problems(docs: Docs, tls: bool) -> Iterator[str]:
+    """ED002: a ClusterIP Service on port 80 that selects the Traefik pods.
+
+    With the HTTPS listeners it has port 443 as well.
+    """
     service = _dig(_find(docs, "Service"), "spec")
     ports = [
         (port.get("port"), port.get("targetPort"))
         for port in _list(_dig(service, "ports"))
     ]
-    if _dig(service, "type") != "ClusterIP" or ports != [(80, "web")]:
-        yield "Service traefik must be ClusterIP with only port 80 to port web"
+    want = [(80, "web"), (443, "websecure")] if tls else [(80, "web")]
+    if _dig(service, "type") != "ClusterIP" or sorted(ports, key=str) != sorted(
+        want, key=str
+    ):
+        yield f"Service traefik must be ClusterIP with only the ports {want}"
     if not _selects(_dig(service, "selector"), _pod_labels(docs)):
         yield "the selector of Service traefik does not match the Traefik pods"
 
@@ -170,6 +183,23 @@ def _pod_problems(docs: Docs) -> Iterator[str]:
         yield f"the web entry point must listen on {WEB_PORT}, as cloudflared expects"
     if DROP_ALIASES not in _arguments(docs):
         yield f"the web entry point must drop header aliases with {DROP_ALIASES}"
+
+
+def _tls_problems(docs: Docs, tls: bool) -> Iterator[str]:
+    """ED002: HTTPS has the TLS floor and the header rules of HTTP, or is absent."""
+    if ((TLS_PORT, "websecure") in _entry_points(docs)) is not tls:
+        state = "need" if tls else "must not have"
+        yield f"the Traefik pods {state} the entry point websecure on {TLS_PORT}"
+    if not tls:
+        return
+    alias = DROP_ALIASES.replace(".web.", ".websecure.")
+    if alias not in _arguments(docs):
+        yield f"the websecure entry point must drop header aliases with {alias}"
+    data = _dig(_find(docs, "ConfigMap", f"{TRAEFIK}-file-provider"), "data")
+    files = data.values() if isinstance(data, dict) else ()
+    floors = [_dig(yaml.safe_load(text), "tls", "options", "default") for text in files]
+    if floors != [TLS_FLOOR]:
+        yield f"the default TLS options must be exactly {TLS_FLOOR}"
 
 
 def _arguments(docs: Docs) -> set[str]:
@@ -254,7 +284,7 @@ def _load_ingress(env: str, load: bool) -> list[dict[str, Any]]:
     return [{"from": [peer], "ports": _tcp(LOAD_PORT)}]
 
 
-def _network_problems(docs: Docs, env: str, load: bool) -> Iterator[str]:
+def _network_problems(docs: Docs, env: str, load: bool, tls: bool) -> Iterator[str]:
     """ED004: only the connector, the metrics scraper and the load reach Traefik."""
     spec = _dig(_find(docs, "NetworkPolicy"), "spec")
     if not _selects(_dig(spec, "podSelector", "matchLabels"), _pod_labels(docs)):
@@ -265,13 +295,15 @@ def _network_problems(docs: Docs, env: str, load: bool) -> Iterator[str]:
     peer["podSelector"] = {"matchLabels": CONNECTOR}
     scraper = _namespace_peer(SCRAPER_NAMESPACE)
     scraper["podSelector"] = {"matchLabels": SCRAPER}
+    web = [*_tcp(WEB_PORT), *(_tcp(TLS_PORT) if tls else [])]
     if _dig(spec, "ingress") != [
-        {"from": [peer], "ports": _tcp(WEB_PORT)},
+        {"from": [peer], "ports": web},
         {"from": [scraper], "ports": _tcp(METRICS_PORT)},
         *_load_ingress(env, load),
     ]:
         yield (
-            f"ingress must be only TCP {WEB_PORT} from the cloudflared pods, "
+            f"ingress must be only TCP {WEB_PORT} (with HTTPS also {TLS_PORT}) from "
+            "the cloudflared pods, "
             f"TCP {METRICS_PORT} from vmagent and, with the load, TCP {LOAD_PORT} "
             f"from the load pods of {WEBSITES[env]}"
         )
@@ -366,25 +398,46 @@ def _access_problems(docs: Docs) -> Iterator[str]:
             yield from _role_problems(doc, _dig(doc, "metadata", "name") in bound)
 
 
-def _owner_problems(docs: Docs, env: str, load: bool) -> Iterator[str]:
-    """ED008: each listener has its host, its port and its owners only."""
+def _want_listeners(
+    env: str, load: bool, tls: bool
+) -> dict[str, tuple[str, int, str | None, list[str]]]:
+    """Protocol, port, host and owners of every listener that may exist."""
     zone, website = ZONES[env], WEBSITES[env]
-    want: dict[str, tuple[int, str | None, list[str]]] = {
-        "edge/apex": (WEB_PORT, zone, ["holding-page", website]),
-        "edge/app": (WEB_PORT, f"app.{zone}", ["holding-page"]),
-        "edge/www": (WEB_PORT, f"www.{zone}", ["holding-page", website]),
+    hosts: dict[str, tuple[str, list[str]]] = {
+        "edge/apex": (zone, ["holding-page", website]),
+        "edge/app": (f"app.{zone}", ["holding-page"]),
+        "edge/www": (f"www.{zone}", ["holding-page", website]),
     }
+    want: dict[str, tuple[str, int, str | None, list[str]]] = {
+        name: ("HTTP", WEB_PORT, *rest) for name, rest in hosts.items()
+    }
+    if tls:
+        want |= {
+            f"{name}-tls": ("HTTPS", TLS_PORT, *rest) for name, rest in hosts.items()
+        }
     if load:
         # Never on the public Gateway: a visitor route without sectionName would attach.
-        want[f"{LOAD_GATEWAY}/{LOAD}"] = (LOAD_PORT, None, [website])
+        want[f"{LOAD_GATEWAY}/{LOAD}"] = ("HTTP", LOAD_PORT, None, [website])
+    return want
+
+
+def _owner_problems(docs: Docs, env: str, load: bool, tls: bool) -> Iterator[str]:
+    """ED008: each listener has its host, its port and its owners only."""
+    want = _want_listeners(env, load, tls)
+    termination = {
+        "mode": "Terminate",
+        "certificateRefs": [{"group": "", "kind": "Secret", "name": TLS_SECRET}],
+    }
     got = _listeners(docs)
     if got.keys() != want.keys():
         yield f"the listeners must be {sorted(want)}, got {sorted(got)}"
     for name in sorted(got.keys() & want.keys()):
-        item, (port, host, owners) = got[name], want[name]
+        item, (protocol, port, host, owners) = got[name], want[name]
         entry = (item.get("protocol"), item.get("port"), item.get("hostname"))
-        if entry != ("HTTP", port, host):
-            yield f"listener {name} must be HTTP {port} for {host}, got {entry}"
+        if entry != (protocol, port, host):
+            yield f"listener {name} must be {protocol} {port} for {host}, got {entry}"
+        if item.get("tls") != (termination if protocol == "HTTPS" else None):
+            yield f"listener {name} must use only the certificate {TLS_SECRET} of HTTPS"
         if sorted(_admitted(item)) != owners:
             yield f"listener {name} must admit only {owners}, got {_admitted(item)}"
 
@@ -428,19 +481,25 @@ def _image_problems(docs: Docs, pin: Any) -> Iterator[str]:
 
 
 def findings(
-    env: str, docs: Docs, pin: Any, project: Any, load: bool = False
+    env: str,
+    docs: Docs,
+    pin: Any,
+    project: Any,
+    load: bool = False,
+    tls: bool = False,
 ) -> list[pt.Finding]:
     """All findings of one environment's enabled render."""
     rules = [
         ("ED001", _image_problems(docs, pin)),
-        ("ED002", _service_problems(docs)),
+        ("ED002", _service_problems(docs, tls)),
+        ("ED002", _tls_problems(docs, tls)),
         ("ED002", _pod_problems(docs)),
         ("ED002", _metrics_problems(docs)),
-        ("ED004", _network_problems(docs, env, load)),
+        ("ED004", _network_problems(docs, env, load, tls)),
         ("ED004", _egress_problems(docs)),
         ("ED005", _access_problems(docs)),
         ("ED006", _bundle_problems(docs)),
-        ("ED008", _owner_problems(docs, env, load)),
+        ("ED008", _owner_problems(docs, env, load, tls)),
         ("ED010", _gateway_problems(docs)),
         ("ED010", _load_problems(docs, load)),
     ]
@@ -490,6 +549,18 @@ def _load_values(load: bool) -> dict[str, Any]:
     return {TRAEFIK: {"ports": switch, "service": {"additionalServices": switch}}}
 
 
+def _plain_values(load: bool) -> dict[str, Any]:
+    """The same without the HTTPS listeners, also after an environment has them."""
+    off = {"enabled": False}
+    http = {"gateway": {"tls": off}, TRAEFIK: {"ports": {"websecure": off}}}
+    return pt._merge(http, _load_values(load))
+
+
+def _tls_values(root: Path) -> dict[str, Any]:
+    """The values that turn on the HTTPS listeners; the load stays off."""
+    return pt._merge(_load_values(False), pt._load_yaml_file(root / TLS_VALUES))
+
+
 def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     """Render test and prod with ``enabled: true`` and check the result."""
     pin = _dig(pt._load_yaml_file(root / pt.PINS_PATH), "addons", ADDON)
@@ -497,8 +568,10 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     found = []
     for env in CHECKED_ENVIRONMENTS:
         for load in (False, True):
-            docs = render(helm, root, env, ADDON, runner, _load_values(load))
+            docs = render(helm, root, env, ADDON, runner, _plain_values(load))
             found += findings(env, docs, pin, project, load)
+        docs = render(helm, root, env, ADDON, runner, _tls_values(root))
+        found += findings(env, docs, pin, project, tls=True)
         page = render(helm, root, env, HOLDING, runner)
         found += [
             pt.Finding("ED009", HOLDING, f"render[{env}]", f"{kind} is not allowed")
@@ -519,6 +592,13 @@ FORGED_HEADERS = (
     "X_Forwarded_For",
     "Forwarded",
 )
+CERT_MANAGER = "cert-manager"
+REPLICATOR = "replicator"
+TLS_CLIENT = "tls-client"
+TLS_SCRIPT = "tests/fixtures/platform/edge/tls_client.py"
+# Names with more than letters, digits and "-"; the last two are no HTTP names at all.
+BAD_HEADERS = ("X_Probe", "X.Probe", "X~Probe", "X@Probe", "X Probe")
+BAD_VALUE = "must-not-pass"
 HOLDING_TEXT = "VilnaCRM is being prepared"
 NAMESPACES = pt.NAMESPACES_ADDON
 REFRESH = f"{pt.ARGOPROJ}/refresh=hard"
@@ -562,20 +642,34 @@ def _enable(session: Session, addon: str, **extra: Any) -> None:
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
 
 
-def _enable_namespaces(session: Session) -> None:
+def _enable_namespaces(
+    session: Session, names: Sequence[str] = (ADDON, HOLDING)
+) -> None:
     path = session.root / pt.ADDONS_DIR / NAMESPACES / "values-local.yaml"
     values = pt._load_yaml_file(path)
-    for name in (ADDON, HOLDING):
+    for name in names:
         values["namespaces"][name] = {"enabled": True}
     path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
 
 
 def _sync(session: Session, message: str, names: Sequence[str]) -> None:
     """Commit the change and wait until Argo CD has it Synced and Healthy."""
+    _wait_synced(session, message, names, _commit(session, message, names))
+
+
+def _commit(session: Session, message: str, names: Sequence[str]) -> str:
+    """Commit the change, tell Argo CD about it and return the commit."""
     sha = pt.commit_served(session.root, session.kube.runner, message)
     space = ("--namespace", pt.ARGOCD_NAMESPACE)
     apps = [f"application/{name}" for name in names]
     session.kube.run(*space, "annotate", *apps, f"argocd.{REFRESH}", "--overwrite")
+    return sha
+
+
+def _wait_synced(
+    session: Session, message: str, names: Sequence[str], sha: str
+) -> None:
+    """Wait until Argo CD has the commit Synced and Healthy."""
     # Two waits' worth: a failed first sync is retried after up to 155 seconds.
     end = session.deadline() + session.kube.timeout
     while True:
@@ -900,6 +994,108 @@ def _refusal(session: Session, case: PolicyCase) -> str:
     return ""
 
 
+def _merge_local(session: Session, addon: str, more: Mapping[str, Any]) -> None:
+    """Merge values into the local values of the served repository."""
+    path = session.root / pt.ADDONS_DIR / addon / "values-local.yaml"
+    values = pt._merge(pt._load_yaml_file(path), more)
+    path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+
+
+def _install_tls(session: Session, hosts: Sequence[str]) -> None:
+    """Turn on the HTTPS listeners in the order of docs/edge.md.
+
+    The private CA of cert-manager stands for Let's Encrypt, which needs the token of
+    the zone. No step handles the key of the certificate.
+    """
+    _enable_namespaces(session, (REPLICATOR,))
+    _sync(session, "turn on the namespace of the replicator", [NAMESPACES])
+    certificate = {"enabled": True, "issuer": "private-ca", "dnsNames": list(hosts)}
+    _merge_local(session, CERT_MANAGER, {"originCertificate": certificate})
+    secrets = {"replicationEnabled": {"secrets": True, "configMaps": False}}
+    switch = {
+        "enabled": True,
+        "apiServer": {"cidrs": _api_server(session)},
+        "kubernetes-replicator": secrets,
+    }
+    _merge_local(session, REPLICATOR, switch)
+    names = [CERT_MANAGER, REPLICATOR]
+    _sync(session, "turn on the origin certificate and its copy", names)
+    _merge_local(session, ADDON, pt._load_yaml_file(session.repo / TLS_VALUES))
+    _sync(session, "turn on the HTTPS listeners", [ADDON])
+    ready = ("wait", "--for=condition=Programmed", "gateway/edge")
+    end = session.deadline()
+    session.kube.retry("--namespace", ADDON, *ready, deadline=end)
+    pod = _pod(session, CONNECTOR_NAMESPACE, TLS_CLIENT, CONNECTOR)
+    pod["spec"]["containers"][0]["image"] = _python_image(session.repo)
+    pod["spec"]["containers"][0]["imagePullPolicy"] = "IfNotPresent"
+    _apply(session, [pod])
+    target = ("--namespace", CONNECTOR_NAMESPACE, f"pod/{TLS_CLIENT}")
+    end = session.deadline()
+    session.kube.retry("wait", "--for=condition=Ready", *target, deadline=end)
+
+
+def _python_image(repo: Path) -> str:
+    """The pinned Python image of the status page, which has a TLS client."""
+    pins = pt._load_yaml_file(repo / pt.PINS_PATH)
+    for item in _list(_dig(pins, "addons", "status-page", "images")):
+        if str(item.get("name")).endswith("/python"):
+            return f"{item['name']}:{item['tag']}@{item['digest']}"
+    raise pt.UsageError("the pins of status-page have no Python image")
+
+
+def _tls_probe(session: Session, host: str, *arguments: str) -> dict[str, Any]:
+    """Run the TLS client of tests/fixtures/platform/edge in the connector's place."""
+    script = (session.repo / TLS_SCRIPT).read_text(encoding="utf-8")
+    space = ("--namespace", CONNECTOR_NAMESPACE)
+    argv = ("python3", "-c", script, EDGE_HOST, host, *arguments)
+    text = session.kube.run(*space, "exec", TLS_CLIENT, "--", *argv)
+    try:
+        return dict(json.loads(text))
+    except ValueError as exc:
+        raise pt.E2EError(f"the TLS client did not answer: {text!r}") from exc
+
+
+def _tls_ready(session: Session, host: str) -> dict[str, Any]:
+    """The first TLS 1.2 handshake with the issued certificate and a 200 answer."""
+    end = session.deadline()
+    while True:
+        got = _tls_probe(session, host, "1.2", "http/1.1", ECHO_PATH)
+        if host in got.get("names", []) and " 200 " in got.get("answer", ""):
+            return got
+        if session.kube.monotonic() >= end:
+            raise pt.E2EError(f"no HTTPS answer for {host}: {got}")
+        session.kube.sleep(POLL_SECONDS)
+
+
+def _check_tls(session: Session, host: str) -> None:
+    """TLS 1.2 is the floor, ALPN works, and forged headers are dropped (S3.2)."""
+    answer = _tls_ready(session, host)["answer"]
+    if CLIENT_ADDRESS not in answer or FORGED_ADDRESS in answer:
+        raise pt.E2EError(f"HTTPS treats the headers in another way: {answer!r}")
+    _note("HTTPS serves the certificate of cert-manager and drops forged headers")
+    for version, protocol in (("1.2", "h2"), ("1.2", "http/1.1"), ("1.3", "h2")):
+        got = _tls_probe(session, host, version, protocol)
+        if (got.get("version"), got.get("alpn")) != (f"TLSv{version}", protocol):
+            raise pt.E2EError(f"TLS {version} with ALPN {protocol} got {got}")
+        _note(f"TLS {version} negotiates {protocol}")
+    got = _tls_probe(session, host, "floor")
+    # Alert 70 is protocol_version. The same message for TLS 1.2 must be accepted.
+    if got != {"1.2": "handshake", "1.1": "alert 70"}:
+        raise pt.E2EError(f"TLS 1.1 was not refused by the edge: {got}")
+    _note("TLS 1.1 is refused")
+
+
+def _check_header_names(session: Session, host: str) -> None:
+    """No header with an odd name reaches the backend over HTTPS (S3.2)."""
+    for name in BAD_HEADERS:
+        got = _tls_probe(session, host, "1.2", "http/1.1", ECHO_PATH, name)
+        answer = got.get("answer", "")
+        first = answer.partition("\n")[0]
+        if BAD_VALUE in answer or not (" 200 " in first or " 400 " in first):
+            raise pt.E2EError(f"header {name!r} was not dropped or refused: {got}")
+        _note(f"header {name!r} is {'dropped' if ' 200 ' in first else 'refused'}")
+
+
 def _open_edge_namespace(session: Session) -> None:
     """Let the policy decide alone in ``edge``.
 
@@ -939,6 +1135,7 @@ def _diagnose(session: Session) -> None:
         ("--namespace", HOLDING, "get", "pods,events", "-o", "wide"),
         ("--namespace", pt.ARGOCD_NAMESPACE, "get", "applications", "-o", "yaml"),
         (*space, "logs", "deployment/traefik", "--tail=50"),
+        ("--namespace", CERT_MANAGER, "get", "pods,events,certificates", "-o", "wide"),
         ("get", "gateways,httproutes", "--all-namespaces", "-o", "yaml"),
     ):
         try:
@@ -959,6 +1156,9 @@ def run_e2e(session: Session) -> None:
         _check_headers(session, www)
         _check_metrics(session)
         _check_intruder(session)
+        _install_tls(session, hosts)
+        _check_tls(session, www)
+        _check_header_names(session, www)
         _open_edge_namespace(session)
         _check_policy(session)
     except (pt.E2EError, pt.ToolError):

@@ -142,6 +142,17 @@ Look at the Rollout and its newest AnalysisRun:
 | Aborted, and another bad canary ran less than 20 minutes before its start | The abort can be wrong: the errors of the other one were [still counted](vilna-service-chart.md#the-next-version-after-a-bad-one) | Release again, after the 20 minutes |
 | Paused | Metrics or load are missing, so nobody knows if the version is good | Bring them back (`MetricsSourceMissing`), then release again. Promote by hand only after a check of your own |
 
+### Certificates
+
+The group `certificates` and the ServiceMonitor of cert-manager exist only while `targets` has
+the namespace `cert-manager` (now only `local`). It needs no switch of its own.
+
+| Alert | Fires when |
+| --- | --- |
+| `CertificateExpiresSoon` (critical) | A certificate ends in less than 14 days. Let's Encrypt certificates renew 30 days before their end, so the renewal has then failed for two weeks |
+| `CertificateNotReady` | A certificate is not ready for 1 hour |
+| `MetricsSourceMissing` with `job="cert-manager"` | Nobody would be told about the two others |
+
 ## Who sees an alert
 
 **In test: the [status page](status-page.md).** It lists the pending and firing alerts of
@@ -156,19 +167,21 @@ analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
 
-No target works without a secret: the address of a webhook or a mail password is one, and
-Sealed Secrets, which would bring it into the cluster, is not installed.
+No target works without a secret: the address of a webhook or a mail password is one.
+Sealed Secrets, which brings it into the cluster, is there but still off
+([Switch-on order](platform-tree.md#switch-on-order)).
 
 Everything works without Slack: a canary is aborted or paused by the controller, and the
 release workflow sees a waiting canary from outside. Only nobody gets a message.
 
 Owner step, before prod is turned on ([Switching on prod](prod-switch-on.md)): choose the Slack
-channel (ADR-30) and create an incoming webhook for it. Then decide that Sealed Secrets is
-installed first (its part of S4.3). Do not put the address in a values file and not in
+channel (ADR-30) and create an incoming webhook for it. Sealed Secrets must be on first
+(step 1 there); it may already unseal in `observability`. Do not put the address in a values file and not in
 `configRawYaml`, which is readable in Git. The follow-up change, with its own review:
 
-1. A SealedSecret in the namespace `observability` with the address, made by the owner
-   with `kubeseal` and the public key of the cluster.
+1. A SealedSecret in the namespace `observability` with the address. The owner makes it like
+   the [token of the zone](platform-tree.md#switch-on-order), with this namespace and with
+   `--name alertmanager-slack`.
 2. The kind SealedSecret in the `namespaceResourceWhitelist` of
    `platform/projects/addon-observability.yaml`.
 3. The receiver in Alertmanager, which reads the address from the Secret as a file

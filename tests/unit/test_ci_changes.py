@@ -83,6 +83,8 @@ def test_run_all_paths_enable_every_group(path):
         "charts/vilna-service/Chart.yaml",
         "scripts/platform_tree.py",
         "scripts/_script_support.py",
+        "scripts/_cluster_secrets_keys.py",
+        "scripts/_cluster_secrets_errors.py",
         "tests/fixtures/platform/tenancy/tenants/a.yaml",
         "tests/fixtures/platform/argocd/x.yaml",
         "tests/charts/vilna-service-consumer/values/valid/web.yaml",
@@ -99,7 +101,10 @@ def test_cluster_group_covers_every_test_path_that_the_platform_scripts_read():
         path
         for script in scripts
         for path in re.findall(
-            r"tests/(?!unit/|pulumi/)[\w./-]+", script.read_text(encoding="utf-8")
+            # Only paths from the root: `platform/addons/x/tests/` is in the group by
+            # its first directory.
+            r"(?<!/)tests/(?!unit/|pulumi/)[\w./-]+",
+            script.read_text(encoding="utf-8"),
         )
     }
     assert any(path.startswith("tests/charts/") for path in named)

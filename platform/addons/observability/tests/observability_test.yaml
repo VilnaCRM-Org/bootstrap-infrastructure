@@ -1,6 +1,7 @@
 suite: observability
 templates:
   - templates/alerting.yaml
+  - templates/certificates.yaml
   - templates/kube-state-metrics.yaml
   - templates/metrics.yaml
   - templates/networkpolicy.yaml
@@ -97,6 +98,21 @@ tests:
     asserts:
       - equal: {path: spec.namespaceSelector.matchNames, value: [argo-rollouts]}
       - equal: {path: 'spec.endpoints[0].metricRelabelings[0].regex', value: rollout_info|process_.+}
+  - it: test and prod have no rule about certificates until cert-manager is a target
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/certificates.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: cert-manager as a target brings its ServiceMonitor and the expiry alert, 14 days ahead
+    values: [../values.yaml, ../values-local.yaml]
+    template: templates/certificates.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.namespaceSelector.matchNames, value: [cert-manager]}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.groups[0].rules[0].expr', pattern: time\(\) < 1209600$}
+        documentIndex: 1
   - it: no account gets a cluster-wide role
     values: [../values.yaml, ../values-local.yaml]
     set: {targets: [{namespace: edge, ports: [9100]}]}
