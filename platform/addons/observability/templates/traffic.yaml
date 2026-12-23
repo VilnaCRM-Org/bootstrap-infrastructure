@@ -19,7 +19,7 @@ spec:
     {{- range $service := $.Values.services }}
     {{- $selector := include "observability.selector" (dict "service" $service "revision" "all" "source" "visitors") }}
     {{- $rollout := printf "namespace=\"observability\",exported_namespace=\"%s\",name=\"%s\"" $service.namespace $service.name }}
-    {{- $known := "(max_over_time(up{namespace=\"observability\",job=\"traefik-metrics\"}[90s] offset 5m) == 1 or process_start_time_seconds{namespace=\"observability\",job=\"traefik-metrics\"} > time() - 600)" }}
+    {{- $known := "(max_over_time(up{namespace=\"observability\",job=\"traefik-metrics\"}[90s] offset 5m) == 1 or last_over_time(process_start_time_seconds{namespace=\"observability\",job=\"traefik-metrics\"}[5m]) > time() - 600)" }}
     {{- $errors := printf "sum(increase_pure(%s{%s,code=~\"5..\"}[5m]) and on (instance) %s)" $routers $selector $known }}
     {{- $requests := printf "sum(increase_pure(%s{%s}[5m]) and on (instance) %s)" $routers $selector $known }}
     - name: {{ $service.name }}-traffic
@@ -27,7 +27,8 @@ spec:
         # Traefik creates the series of a code at its first answer. Only increase_pure() counts
         # that value whatever its size. It would also count the whole past of a pod after a time
         # without measurements. So a pod counts only when it was measured just before the
-        # window, or when it started so late that its past is recent.
+        # window, or when it started so late that its past is recent. One failed scrape of a
+        # new pod must not hide its start, hence last_over_time().
         - alert: ServerErrors
           expr: >-
             {{ $errors }} > {{ $traffic.errorRatio }} * {{ $requests }} and {{ $errors }} >= {{ $traffic.minErrors }}

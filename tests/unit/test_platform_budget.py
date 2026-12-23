@@ -71,6 +71,7 @@ SIDECAR = {"resources": resources("30Mi"), "restartPolicy": "Always"}
         ([{"resources": resources("130Mi")}, SIDECAR], 130),
         ([{"resources": resources("101Mi")}], None),
         ([{"resources": resources("1Mi", "51m")}], None),
+        ([{"resources": {"limits": {"memory": "101Mi"}}}], None),
     ],
 )
 def test_init_containers(init: Any, memory: int | None) -> None:
@@ -81,6 +82,14 @@ def test_init_containers(init: Any, memory: int | None) -> None:
             pb.addon_demand("edge", [doc], nodes=1)
     else:
         assert pb.addon_demand("edge", [doc], nodes=1).memory == memory * MIB
+
+
+def test_equal_cpu_is_not_refused_for_its_rounding() -> None:
+    parts = [resources("1Mi", "10m"), resources("1Mi", "60m")]
+    doc = workload("Deployment", *parts)
+    init = {"resources": resources("1Mi", "70m")}
+    doc["spec"]["template"]["spec"]["initContainers"] = [init]
+    assert pb.addon_demand("edge", [doc], nodes=1).cpu == pytest.approx(0.07)
 
 
 def test_custom_resources_of_the_operator_count_with_their_sidecar() -> None:

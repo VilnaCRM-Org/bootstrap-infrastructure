@@ -99,10 +99,12 @@ def quantity(value: Any) -> float:
 
 
 def _demand(resources: Any) -> Demand:
-    requests = pt._dig(resources, "requests")
+    # Kubernetes takes the limit for a request that is missing.
+    limits = pt._dig(resources, "limits") or {}
+    wanted = {**limits, **(pt._dig(resources, "requests") or {})}
     return Demand(
-        quantity(pt._dig(requests, "memory")),
-        quantity(pt._dig(requests, "cpu")),
+        quantity(wanted.get("memory")),
+        quantity(wanted.get("cpu")),
         quantity(pt._dig(resources, "limits", "memory")),
     )
 
@@ -132,7 +134,7 @@ def _containers(pod: Any) -> list[Any]:
         now = started + _demand(item.get("resources"))
         if item in always:
             started = now
-        elif now.memory > total.memory or now.cpu > total.cpu:
+        elif now.memory > total.memory or now.cpu > total.cpu + 1e-6:
             raise pt.UsageError("an init container requests more than its pod")
     return running
 

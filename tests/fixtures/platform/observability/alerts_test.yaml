@@ -950,3 +950,23 @@ tests:
         exp_alerts:
           - exp_labels: {service: website, severity: critical}
             exp_annotations: {summary: "website answers more than 1 percent of the requests with 5xx."}
+
+  - name: a pod that has just started answers with errors, and a scrape of it fails
+    interval: 30s
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics",instance="n"}'
+        values: _x60 1x7 0 1x51
+      - series: 'process_start_time_seconds{namespace="observability",job="traefik-metrics",instance="n"}'
+        values: _x60 946686580x7 stale 946686580x51
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",instance="n",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: _x60 0+10x60
+      - series: 'traefik_router_requests_total{namespace="observability",code="503",instance="n",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: _x64 30x56
+    alert_rule_test:
+      - {eval_time: 31m30s, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - eval_time: 34m
+        groupname: website-traffic
+        alertname: ServerErrors
+        exp_alerts:
+          - exp_labels: {service: website, severity: critical}
+            exp_annotations: {summary: "website answers more than 1 percent of the requests with 5xx."}
