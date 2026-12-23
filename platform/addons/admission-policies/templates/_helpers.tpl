@@ -28,3 +28,34 @@ is selected by the name label, which the API server sets itself.
     matchLabels:
       kubernetes.io/metadata.name: holding-page
 {{- end }}
+
+{{/*
+The service of the namespace, as CEL: the namespace is its name, with -test in test.
+*/}}
+{{- define "admission-policies.serviceName" -}}
+(request.namespace.endsWith('-test') ?
+request.namespace.substring(0, size(request.namespace) - 5) :
+request.namespace)
+{{- end }}
+
+{{/*
+Whether a pod or pod template has the label of the synthetic load, as CEL. With it the
+pod reaches the entry point `load` of the edge (platform/tenancy, platform/addons/edge).
+*/}}
+{{- define "admission-policies.hasLoadLabel" -}}
+(has({{ . }}.metadata.labels) &&
+'vilna.io/egress-synthetic-load' in {{ . }}.metadata.labels &&
+{{ . }}.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')
+{{- end }}
+
+{{/*
+Every image that a pod names, as a CEL list. The argument is the variable with the pod.
+*/}}
+{{- define "admission-policies.podImages" -}}
+({{ . }}.spec.containers.map(c, c.image) +
+(has({{ . }}.spec.initContainers) ? {{ . }}.spec.initContainers.map(c, c.image) : []) +
+(has({{ . }}.spec.ephemeralContainers) ?
+{{ . }}.spec.ephemeralContainers.map(c, c.image) : []) +
+(has({{ . }}.spec.volumes) ?
+{{ . }}.spec.volumes.filter(v, has(v.image)).map(v, v.image.reference) : []))
+{{- end }}

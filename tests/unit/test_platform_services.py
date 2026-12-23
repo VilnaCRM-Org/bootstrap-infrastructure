@@ -401,7 +401,7 @@ def test_tn016_no_service_is_deployed_without_the_policies(site: Path) -> None:
     names = sorted(tps.REQUIRED_POLICIES)
     want = [
         f"TN016 {WEBSITE} tenant.deploy.{env}: needs the admission policies {names} "
-        f"with Deny in {env} (S6.5)"
+        f"with Deny in {env} (docs/admission-policies.md)"
         for env in ("test", "prod")
     ]
     assert findings(site) == want
@@ -436,12 +436,12 @@ def test_tn016_only_a_closed_policy_bound_with_deny_counts(
 
 @pytest.mark.skipif(HELM is None, reason="helm is not installed")
 def test_tn016_the_real_addon_passes_only_with_deny() -> None:
-    def render(mode: str) -> Any:
+    def render(mode: str, images: str) -> Any:
         def run(name: str, chart: Path, values: Path) -> str:
             assert name == "admission-policies"
             argv = [str(HELM), "template", name, str(chart), "-f", str(values)]
             done = subprocess.run(  # nosec B603
-                [*argv, "--set", f"mode={mode}"],
+                [*argv, "--set", f"mode={mode},images.mode={images}"],
                 capture_output=True,
                 text=True,
                 check=True,
@@ -451,9 +451,14 @@ def test_tn016_the_real_addon_passes_only_with_deny() -> None:
         return run
 
     for env in tps.DEPLOY_ENVS:
-        assert tps.enforced_policies(ROOT, env, render("Audit")) == set()
-        found = tps.enforced_policies(ROOT, env, render("Deny"))
+        assert tps.enforced_policies(ROOT, env, render("Audit", "Audit")) == set()
+        found = tps.enforced_policies(ROOT, env, render("Deny", "Deny"))
         assert found == set(tps.REQUIRED_POLICIES)
+        # Each switch alone leaves the other policies open, so it is not enough.
+        images = {"vilna-tenancy-images", "vilna-tenancy-load-jobs"}
+        assert tps.enforced_policies(ROOT, env, render("Audit", "Deny")) == images
+        found = tps.enforced_policies(ROOT, env, render("Deny", "Audit"))
+        assert found == set(tps.REQUIRED_POLICIES) - images
 
 
 def test_tn016_a_failed_render_is_a_finding(site: Path) -> None:
