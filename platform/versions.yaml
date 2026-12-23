@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:4984d74199ffe729fdff0ee1381f239fda9ae9195873c8830952a352ce8da070
+      digest: sha256:bae4afcf399211fc006e951417a001efe95b406ab4867285f9aa727597b1b172
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -257,7 +257,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:0a96c6fe423965d65f5dd79bc86c36d71235a81432c8f6f3074c84e85ebf2703
+      digest: sha256:0451ff831433dc38f072b51048ba978e377acf6b36127518446fa7846ed10a37
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -288,7 +288,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:18768592f8466ae0905b63f8f8f9a592b61450a122038db84facfa76b0aa34e3
+      digest: sha256:05b3c6ff4b57c0af83b9705d8a61e77c3727ef6800034b106cd07f5682e3462a
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -351,7 +351,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:2d3979dcbe7d0d7bebef8120f4f8ba0c2d00e29014a7b9927f279b449823c68d
+      digest: sha256:cc925b1aeac344ee6d7705b63502c7ef564c99b53f22d1b2e51d42a5baddc6fa
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -381,7 +381,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:b4a027f6d601cdbd62fad2a613c50fc8583723f114a8ff9703369993d7c54223
+      digest: sha256:1d294d3bebb15a3039bf5abee675a11eae394d4748495d30cead519fde0c7ade
     released: 2026-11-15
     adopted: 2026-12-22
     images:

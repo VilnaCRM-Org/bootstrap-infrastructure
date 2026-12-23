@@ -7,8 +7,8 @@ gateway:
   listeners:
     apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, website-test]}
     www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}
-    app: {hostname: app.vilnacrmtest.com, namespaces: [holding-page]}
-  loadNamespaces: [website-test]
+    app: {hostname: app.vilnacrmtest.com, namespaces: [crm-test, holding-page]}
+  loadNamespaces: [website-test, crm-test]
 traefik:
   deployment:
     # A higher number restarts Traefik, without kubectl (docs/edge.md, "Restart Traefik").
@@ -22,4 +22,4 @@ traefik:
       load: {enabled: true}
   providers:
     kubernetesGateway:
-      namespaces: [edge, holding-page, website-test]
+      namespaces: [crm-test, edge, holding-page, website-test]

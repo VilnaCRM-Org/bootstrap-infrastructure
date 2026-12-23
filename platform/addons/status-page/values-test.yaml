@@ -7,6 +7,7 @@ namespaces:
   - edge
   - holding-page
   - website-test
-serviceNamespaces: [website-test]
+  - crm-test
+serviceNamespaces: [website-test, crm-test]
 alerts:
   enabled: true
