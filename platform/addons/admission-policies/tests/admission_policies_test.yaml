@@ -191,14 +191,26 @@ tests:
       - equal:
           path: spec.validations[1].expression
           value: >-
-            !(has(object.metadata.labels) &&
+            !(has(object.metadata) && has(object.metadata.labels) &&
             'vilna.io/egress-synthetic-load' in object.metadata.labels &&
             object.metadata.labels['vilna.io/egress-synthetic-load'] == 'true') ||
             variables.images.all(i, i in ['docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111'] ||
             (i in variables.before &&
-            (has(oldObject.metadata.labels) &&
+            (has(oldObject.metadata) && has(oldObject.metadata.labels) &&
             'vilna.io/egress-synthetic-load' in oldObject.metadata.labels &&
             oldObject.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')))
+      # And only the Job controller starts such a pod.
+      - equal:
+          path: spec.validations[2].expression
+          value: >-
+            !(has(object.metadata) && has(object.metadata.labels) &&
+            'vilna.io/egress-synthetic-load' in object.metadata.labels &&
+            object.metadata.labels['vilna.io/egress-synthetic-load'] == 'true') ||
+            request.userInfo.username == 'system:serviceaccount:kube-system:job-controller' ||
+            (oldObject != null &&
+            (has(oldObject.metadata) && has(oldObject.metadata.labels) &&
+            'vilna.io/egress-synthetic-load' in oldObject.metadata.labels &&
+            oldObject.metadata.labels['vilna.io/egress-synthetic-load'] == 'true'))
   - it: admits only the listed images beside the holding page
     values: [../values-test.yaml]
     set:
@@ -251,8 +263,12 @@ tests:
       - equal:
           path: spec.matchConditions
           value:
-            - name: argo-rollouts
-              expression: request.userInfo.username == 'system:serviceaccount:argo-rollouts:argo-rollouts'
+            - name: argo-rollouts-or-load
+              expression: >-
+                request.userInfo.username == 'system:serviceaccount:argo-rollouts:argo-rollouts' ||
+                (has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+                'vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels &&
+                object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')
       - equal:
           path: spec.variables[1].expression
           value: >-
@@ -266,7 +282,7 @@ tests:
     template: templates/load-jobs.yaml
     documentIndex: 0
     asserts:
-      - lengthEqual: {path: spec.validations, count: 7}
+      - lengthEqual: {path: spec.validations, count: 9}
       - equal:
           path: spec.validations[0].expression
           value: >-
@@ -306,16 +322,34 @@ tests:
           value: >-
             !has(variables.pod.tolerations) && !has(variables.pod.nodeSelector) &&
             !has(variables.pod.nodeName) && !has(variables.pod.affinity) &&
+            !has(variables.pod.runtimeClassName) &&
             has(variables.pod.priorityClassName) &&
             variables.pod.priorityClassName == 'vilna-test'
       - equal:
           path: spec.validations[6].expression
           value: >-
-            (has(object.spec.template.metadata.labels) &&
+            (has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
             'vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels &&
             object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true') &&
             object.spec.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
             k == 'vilna.io/egress-synthetic-load')
+      - equal:
+          path: spec.validations[7].expression
+          value: >-
+            has(object.spec.template.metadata.labels) &&
+            'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
+            object.spec.template.metadata.labels['app.kubernetes.io/name'] == variables.script &&
+            object.spec.template.metadata.labels.all(k, k.startsWith('vilna.io/egress') ||
+            k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of',
+            'analysisrun.argoproj.io/uid', 'batch.kubernetes.io/controller-uid',
+            'batch.kubernetes.io/job-name', 'controller-uid', 'job-name'])
+      - equal:
+          path: spec.validations[8].expression
+          value: >-
+            (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
+            (!has(object.spec.completions) || object.spec.completions <= 1) &&
+            has(object.spec.activeDeadlineSeconds) &&
+            object.spec.activeDeadlineSeconds <= 7260
   - it: binds the job policy with the mode of the images
     values: [../values-prod.yaml]
     set: {images.mode: Deny}

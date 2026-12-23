@@ -1,9 +1,10 @@
 """Write one plain text report about the platform (docs/status-page.md).
 
 Runs in the container ``reporter`` of the add-on ``status-page``, with the standard
-library only. It sends a fixed set of GET requests to the Kubernetes API, prints a few
-chosen fields of each answer and replaces one file. It reads no Secret and no ConfigMap,
-never prints a whole object, and takes no input from the reader of the page.
+library only. It sends a fixed set of GET requests to the Kubernetes API and one to
+vmalert, prints a few chosen fields of each answer and replaces one file. It reads no
+Secret and no ConfigMap, never prints a whole object, and takes no input from the reader
+of the page.
 """
 
 import http.client
@@ -65,9 +66,11 @@ PERSON_PATTERNS = (
     (re.compile(r"\?[^\s\"']+"), f"?{HIDDEN}"),
     (re.compile(r"[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"), HIDDEN),
 )
+# `...secret-init` is a container and a pod of Argo CD, and not the name of a value. The
+# characters are those that Kubernetes takes for the end of a pod name.
 PAIR = re.compile(
-    r"(?i)(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]{0,40}"
-    + SEPARATOR
+    r"(?i)(?:password|passwd|secret(?!-init(?:-[bcdf-hj-np-tv-xz24-9]{5})?: )|token"
+    r"|api[_-]?key|credential)[\w.-]{0,40}" + SEPARATOR
 )
 OPEN_QUOTE = re.compile(r"(\\{0,16})([\"'])")
 BARE_VALUE = re.compile(r"[\[{].*|[^\s\"']*")
@@ -158,14 +161,18 @@ def conditions(items):
 
 
 def unhealthy(parts):
-    """Yield the resources of an Application that are not Synced and Healthy."""
+    """Yield the resources of an Application that are not Synced and Healthy.
+
+    Argo CD compares no hook with Git, so a hook has no sync status.
+    """
     for part in parts or []:
         health = dig(part, "health", "status")
-        if part.get("status") == "Synced" and health in (None, "Healthy"):
+        status = part.get("status") or ("hook" if part.get("hook") else "unknown")
+        if status in ("Synced", "hook") and health in (None, "Healthy"):
             continue
         name = f"{part.get('kind')}/{part.get('namespace', '')}/{part.get('name')}"
         message = dig(part, "health", "message") or ""
-        yield f"    {name} {part.get('status')} {health or ''} {message}"
+        yield f"    {name} {status} {health or ''} {message}"
 
 
 def old_state(compared, now):
@@ -237,6 +244,25 @@ def deployment(item):
     yield from conditions(status.get("conditions"))
 
 
+def rollout(item):
+    """Yield the phase, the step and the traffic of a Rollout, and its conditions."""
+    status = item.get("status") or {}
+    steps = dig(item, "spec", "strategy", "canary", "steps") or []
+    yield fields(
+        phase=status.get("phase"),
+        step=f"{status.get('currentStepIndex', 0)}/{len(steps)}",
+        canary_weight=dig(status, "canary", "weights", "canary", "weight"),
+        wanted=dig(item, "spec", "replicas"),
+        ready=status.get("readyReplicas", 0),
+        stable=status.get("stableRS"),
+        current=status.get("currentPodHash"),
+        aborted=status.get("abort"),
+    )
+    if status.get("message"):
+        yield f"    {status['message']}"
+    yield from conditions(status.get("conditions"))
+
+
 def gateway(item):
     """Yield the conditions of a Gateway and of its listeners."""
     status = item.get("status") or {}
@@ -270,6 +296,8 @@ ROUTING = (
     Kind("Gateway", GATEWAY, "gateways", gateway),
     Kind("HTTPRoute", GATEWAY, "httproutes", http_route),
 )
+# Only the namespaces of the services have Rollouts.
+ROLLOUTS = (Kind("Rollout", ARGO, "rollouts", rollout),)
 ANSWERS = {403: "not allowed", 404: "kind not installed"}
 
 
@@ -281,6 +309,31 @@ class NoAnswer(Exception):
     """The API server does not answer; the round ends."""
 
 
+def ask(connection, path, headers):
+    """Return the body of one GET request; never follows a redirect."""
+    try:
+        connection.request("GET", path, headers=headers)
+        answer = connection.getresponse()
+        body = answer.read(MAX_ANSWER_BYTES + 1)
+    except (OSError, http.client.HTTPException) as error:
+        raise NoAnswer(type(error).__name__) from None
+    finally:
+        connection.close()
+    if answer.status != 200:
+        raise ApiError(ANSWERS.get(answer.status, f"HTTP {answer.status}"))
+    if len(body) > MAX_ANSWER_BYTES:
+        raise ApiError("the answer is too large")
+    return body.decode("utf-8", "replace")
+
+
+def parse(text):
+    """Return the JSON object of an answer."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        raise ApiError("the answer is no JSON") from None
+
+
 class Api:
     """Sends GET requests to the API server of the cluster, and nothing else."""
 
@@ -289,38 +342,23 @@ class Api:
         self.context = ssl.create_default_context(cafile=str(secrets / "ca.crt"))
 
     def get(self, path, **query):
-        """Return the body of one GET request; never follows a redirect."""
+        """Return the body of one GET request."""
         # Read each time: the kubelet replaces the token before it expires.
         token = (self.secrets / "token").read_text(encoding="ascii").strip()
         connection = http.client.HTTPSConnection(
             self.host, self.port, timeout=TIMEOUT_SECONDS, context=self.context
         )
-        try:
-            headers = {
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json, */*",
-            }
-            connection.request("GET", f"{path}?{urlencode(query)}", headers=headers)
-            answer = connection.getresponse()
-            body = answer.read(MAX_ANSWER_BYTES + 1)
-        except (OSError, http.client.HTTPException) as error:
-            raise NoAnswer(type(error).__name__) from None
-        finally:
-            connection.close()
-        if answer.status != 200:
-            raise ApiError(ANSWERS.get(answer.status, f"HTTP {answer.status}"))
-        if len(body) > MAX_ANSWER_BYTES:
-            raise ApiError("the answer is too large")
-        return body.decode("utf-8", "replace")
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, */*",
+        }
+        return ask(connection, f"{path}?{urlencode(query)}", headers)
 
     def items(self, version, namespace, plural):
         """Return the objects of one kind, and whether the list was cut."""
         group = "api" if version == "v1" else "apis"
         path = f"/{group}/{version}/namespaces/{namespace}/{plural}"
-        try:
-            found = json.loads(self.get(path, limit=MAX_ITEMS))
-        except ValueError:
-            raise ApiError("the answer is no JSON") from None
+        found = parse(self.get(path, limit=MAX_ITEMS))
         return found.get("items") or [], bool(dig(found, "metadata", "continue"))
 
 
@@ -364,16 +402,60 @@ def event_lines(api, namespace):
         yield f"  {event_time(item)} {text}: {item.get('message')}"
 
 
-def report_lines(api, namespaces, now):
+def alert_lines(address):
+    """Yield the pending and firing alerts of vmalert, which gets no token.
+
+    A silent vmalert is a warning of its own: the rest of the report stays valid.
+    """
+    try:
+        connection = http.client.HTTPConnection(address, timeout=TIMEOUT_SECONDS)
+        found = dig(parse(ask(connection, "/api/v1/alerts", {})), "data", "alerts")
+        if found is None:
+            raise ApiError("the answer has no list")
+    except (ApiError, NoAnswer) as error:
+        yield f"Alerts: WARNING: vmalert does not answer ({error}), so they are unknown"
+        return
+    if not found:
+        yield "Alerts: none"
+    for item in found:
+        labels = item.get("labels") or {}
+        shown = fields(
+            state=item.get("state"),
+            severity=labels.get("severity"),
+            service=labels.get("service"),
+            job=labels.get("job"),
+            since=item.get("activeAt"),
+        )
+        yield f"Alert {item.get('name')}: {shown}"
+        yield f"    {dig(item, 'annotations', 'summary') or ''}"
+
+
+def kinds_of(namespace, services):
+    """Return the kinds that the Role of the page in this namespace allows."""
+    if namespace == "argocd":
+        return KINDS
+    own = ROLLOUTS if namespace in services else ()
+    return (*own, *KINDS, *ROUTING)
+
+
+def report_lines(api, places, now):
     """Yield the lines of the report, one request after the other."""
     yield "== Applications"
     applications = Kind("Application", ARGO, "applications", partial(application, now))
     yield from object_lines(api, "argocd", applications)
-    for namespace in namespaces:
+    for namespace in places.namespaces:
         yield from ("", f"== {namespace}")
-        for kind in KINDS if namespace == "argocd" else (*KINDS, *ROUTING):
+        for kind in kinds_of(namespace, places.services):
             yield from object_lines(api, namespace, kind)
         yield from event_lines(api, namespace)
+    # Last, so that a slow vmalert takes no time from the requests above.
+    if places.alerts:
+        yield from ("", "== Alerts")
+        yield from alert_lines(places.alerts)
+
+
+# What to read: the namespaces, those of them with Rollouts, and the address of vmalert.
+Places = namedtuple("Places", "namespaces services alerts", defaults=((), ""))
 
 
 @contextmanager
@@ -391,7 +473,7 @@ def time_limit(seconds):
         signal.setitimer(signal.ITIMER_REAL, 0)
 
 
-def report(api, namespaces, now, lifetime):
+def report(api, places, now, lifetime):
     """Return the report as text; a failure ends it early and is named at the top."""
     local, end = (at.astimezone(TBILISI) for at in (now, now + lifetime))
     head = [
@@ -403,7 +485,7 @@ def report(api, namespaces, now, lifetime):
     lines = [""]
     try:
         with time_limit(ROUND_SECONDS):
-            for line in report_lines(api, namespaces, now):
+            for line in report_lines(api, places, now):
                 lines.append(clean_line(line))
     except NoAnswer as error:
         head.append(f"WARNING: THE API SERVER DOES NOT ANSWER ({error}). {MISSING}")
@@ -434,11 +516,15 @@ def main(environ, rounds=None, target=REPORT):
     api = Api(
         environ["KUBERNETES_SERVICE_HOST"], int(environ["KUBERNETES_SERVICE_PORT"])
     )
-    namespaces = environ["STATUS_NAMESPACES"].split()
+    places = Places(
+        environ["STATUS_NAMESPACES"].split(),
+        environ["STATUS_SERVICE_NAMESPACES"].split(),
+        environ["STATUS_ALERTS_ADDRESS"],
+    )
     pause = int(environ["STATUS_INTERVAL_SECONDS"])
     lifetime = timedelta(seconds=2 * pause)
     while rounds is None or rounds > 0:
-        write(report(api, namespaces, datetime.now(timezone.utc), lifetime), target)
+        write(report(api, places, datetime.now(timezone.utc), lifetime), target)
         print("report written", file=sys.stderr, flush=True)
         rounds = None if rounds is None else rounds - 1
         time.sleep(pause)

@@ -337,10 +337,18 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# PT012 lets this one file name the API group of the Rollouts CRDs, and only as the
-# apiGroups of a rule; PT015 pins the resources and verbs of these rules.
+# PT012 lets two files name the API group of the Rollouts CRDs, and only as the
+# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The third may
+# name the label that Argo Rollouts sets on the pods of an analysis Job.
 ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
+STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
+LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
+_ARGO_EXEMPT = {
+    ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
+    STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
+    LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
+}
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 Opener = Callable[[str, int], bytes]
@@ -1277,9 +1285,9 @@ def _chart_internal(rel: str) -> bool:
 
 
 def _names_argo_objects(rel: str, text: str) -> bool:
-    """Whether a template names Argo CD objects, apart from the Rollouts RBAC."""
-    if rel == ARGO_RBAC_FILE:
-        text = _ARGO_RBAC_GROUP.sub("", text)
+    """Whether a template names Argo CD objects, apart from its exemption."""
+    if rel in _ARGO_EXEMPT:
+        text = _ARGO_EXEMPT[rel].sub("", text)
     return bool(_ARGO_TEXT.search(text))
 
 

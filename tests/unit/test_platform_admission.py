@@ -44,6 +44,12 @@ class Cluster:
     def __init__(self, mode: str = "Deny") -> None:
         self.mode = mode
         self.verdicts = {key(case.object): case.policy for case in pa.cases()}
+        # The Job controller may send what is refused when somebody else sends it.
+        self.of_jobs = {
+            key(case.object)
+            for case in pa.cases()
+            if case.user == pa.JOB_CONTROLLER and not case.policy
+        }
         self.route_namespaces = load(ROOT, f"{ADDON}/values.yaml")["routeSecrets"]
         self.secrets: dict[str, str] = {}
         for namespace in ("website", "website-test"):
@@ -116,9 +122,13 @@ class Cluster:
 
     def judge(self, item: Any, user: str) -> tuple[int, str]:
         policy = self.verdicts.get(key(item), "")
-        assert user in ("", pa.ROLLOUTS_USER)
-        assert (policy == pa.JOB_POLICY) <= bool(user)
-        if user and item["metadata"]["namespace"] in self.without_role:
+        if user == pa.JOB_CONTROLLER and key(item) in self.of_jobs:
+            policy = ""
+        assert user in ("", pa.ROLLOUTS_USER, pa.JOB_CONTROLLER)
+        if (
+            user == pa.ROLLOUTS_USER
+            and item["metadata"]["namespace"] in self.without_role
+        ):
             return 1, (
                 f'Error from server (Forbidden): jobs is forbidden: User "{user}" '
                 'cannot create resource "jobs" in API group "batch"'
@@ -171,7 +181,7 @@ def test_the_e2e_tries_every_case_and_reviews_the_live_objects(capsys: Any) -> N
 def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     cases = pa.cases()
     assert len({case.name for case in cases}) == len(cases)
-    assert len({key(case.object) for case in cases}) == len(cases)
+    assert len({(key(case.object), case.user) for case in cases}) == len(cases)
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
     policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY, pa.JOB_POLICY}
@@ -460,6 +470,8 @@ def test_the_probe_pod_passes_pod_security_and_the_quota() -> None:
 def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:
     text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
     assert f"request.userInfo.username == '{pa.ROLLOUTS_USER}'" in text
+    images = (ROOT / ADDON / "templates/images.yaml").read_text(encoding="utf-8")
+    assert f"request.userInfo.username == '{pa.JOB_CONTROLLER}'" in images
     for env, objects in load(ROOT, "platform/rbac/argo-rollouts.yaml").items():
         names = {
             item["metadata"]["name"]
@@ -523,6 +535,34 @@ def test_the_policy_names_the_arguments_and_variables_of_the_job() -> None:
     assert f"c.args == {container['args']!r}" in text
     names = {item["name"] for item in container["env"]}
     assert set(re.findall(r"'((?:LOAD|K6)_[A-Z0-9_]+)'", text)) == names
+
+
+def test_the_longest_load_is_that_of_the_library_chart() -> None:
+    text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
+    schema = json.loads(
+        (ROOT / "charts/vilna-service/values.schema.json").read_text(encoding="utf-8")
+    )
+    found = re.findall(
+        r'"maxDurationMinutes": \{[^}]*"maximum": (\d+)', json.dumps(schema)
+    )
+    assert [int(minutes) * 60 + 60 for minutes in found] == [pa.MAX_LOAD_SECONDS]
+    assert f"activeDeadlineSeconds <= {pa.MAX_LOAD_SECONDS}\n" in text
+
+
+def test_no_service_of_the_chart_selects_the_load_pods() -> None:
+    """It selects the name of the service, and an instance that no load pod may have."""
+    helpers = (ROOT / "charts/vilna-service/templates/_helpers.tpl").read_text()
+    selector = helpers.split('define "vilna-service.selectorLabels"')[1].split("end -")[
+        0
+    ]
+    names = re.findall(r"^([a-z./]+):", selector, re.MULTILINE)
+    assert names == ["app.kubernetes.io/name", "app.kubernetes.io/instance"]
+    policy = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
+    assert "'app.kubernetes.io/name'] == variables.script" in policy
+    assert "app.kubernetes.io/instance" not in policy
+    labels = pa.load_job()["spec"]["template"]["metadata"]["labels"]
+    assert labels["app.kubernetes.io/name"] == "website-load"
+    assert all(f"'{name}'" in policy for name in labels if "egress" not in name)
 
 
 def test_the_review_fails_where_the_job_policy_does_not_react(capsys: Any) -> None:

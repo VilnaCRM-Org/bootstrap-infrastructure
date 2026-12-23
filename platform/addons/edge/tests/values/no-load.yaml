@@ -1,0 +1,9 @@
+# Turns off the entry point of the synthetic load, which only the mode tunnel has.
+traefik:
+  ports:
+    load:
+      enabled: false
+  service:
+    additionalServices:
+      load:
+        enabled: false

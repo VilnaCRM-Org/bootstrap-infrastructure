@@ -15,11 +15,18 @@ It answers the pending checks of the [edge](edge.md) steps 1 and 2:
 | The Applications `namespaces`, `edge` and `holding-page` are Synced and Healthy | `== Applications` |
 | The Gateway is `Programmed=True` | `== edge`, line `Gateway edge` |
 | The HTTPRoute is `Accepted=True` and `ResolvedRefs=True` | `== holding-page`, line `HTTPRoute holding-page` |
+| The step and the weight of a canary, and why it waits | `== website-test`, line `Rollout website` |
+| The alerts that fire | `== Alerts`, the last part |
 | The cause, when one of them is not true | The lines below it, the Deployments, the pods (state, restarts, last exit) and the newest 30 events |
+
+Under an Application it lists only the resources with a problem. A finished hook of Argo CD
+has no sync status, because Argo CD compares no hook with Git, so it is listed only when it
+is unhealthy.
 
 It lists all Applications, and the namespaces `argocd`, `edge`, `holding-page` and
 `website-test`. The part
-of `argocd` has no Gateways and HTTPRoutes, because the page does not ask for them there.
+of `argocd` has no Gateways and HTTPRoutes, because the page does not ask for them there, and
+only the namespaces in `serviceNamespaces` have Rollouts.
 It shows no logs. It cannot replace the hostPort check of the edge.
 
 ## When something is broken
@@ -34,6 +41,7 @@ The page must not look healthy because a part of it is old. So it says:
 | `WARNING: OLD STATE` at an Application | Argo CD has not compared it for more than 10 minutes, so `Synced` and `Healthy` are from the past |
 | `WARNING: no Gateway has answered` | The HTTPRoute has no parent status: no controller has seen it |
 | `WARNING: only the first 500 ...` | The list is longer than one request returns |
+| `Alerts: WARNING: vmalert does not answer` | Nobody knows which alerts fire. The rest of the page is valid |
 | `not allowed` | The Role of that namespace is missing |
 
 The limit of 10 minutes comes from Argo CD: it compares every Application each 120 seconds
@@ -46,7 +54,7 @@ A Gateway keeps its last conditions when Traefik stops. The Deployment and the p
 One pod has two containers with an in-memory volume between them:
 
 1. `reporter` (Python, `files/report.py`, standard library only) sends GET requests to the
-   API server and writes one text file. It has the token and listens on no port. It deletes
+   API server, and one without the token to vmalert, and writes one text file. It has the token and listens on no port. It deletes
    the file when it starts, so a report from before a crash is never served.
 2. `server` (static-web-server) serves that file. It has no token and cannot write.
 
@@ -66,7 +74,8 @@ Only `list`, and only by a Role in each namespace. There is no ClusterRole.
 | Namespace | Resources |
 | --- | --- |
 | `argocd` | applications, deployments, pods, events |
-| `edge`, `holding-page`, `website-test` | deployments, pods, events, gateways, httproutes |
+| `edge`, `holding-page` | deployments, pods, events, gateways, httproutes |
+| `website-test` | the same, and rollouts |
 
 There is no right on Secrets, ConfigMaps or logs, no exec, no port-forward and no write.
 
@@ -103,13 +112,13 @@ token (`originRequest.access`), but the audience tag that it needs exists only a
 application does: in one apply the pre-apply guard would have to accept an unknown value in
 a tunnel rule, which it refuses on purpose. So it is step 4 of [Enable](#enable).
 
-The NetworkPolicy denies everything but the ingress connector on port 8080, DNS and the
-API server. The pod runs with the Pod Security profile `restricted`.
+The NetworkPolicy denies everything but the ingress connector on port 8080, DNS, the
+API server and vmalert (`alerts.enabled`). The pod runs with the Pod Security profile `restricted`.
 
 ## Cost
 
 One replica: 48 MiB and 20m CPU requested, at most 192 MiB, the report included. That is
-less than one percent of the 24 GB of a node. A report sends 19 requests.
+less than one percent of the 24 GB of a node. A report sends 21 requests.
 
 ## Prod
 

@@ -180,6 +180,10 @@ class Cluster:
         joined = " ".join(args)
         if args[0] == "apply":
             self.applied.append(json.loads(text)["items"])
+        if "create" in args:
+            # In Deny mode nobody else may create a pod with the label of the load.
+            assert args[:2] == ["--as", ce.pa.JOB_CONTROLLER]
+            self.applied.append([json.loads(text)])
         if "--subresource=status" in args:
             self.promoted = True
         if "exec" in args:

@@ -10,6 +10,12 @@ gateway:
     app: {hostname: app.vilnacrm.com, namespaces: [holding-page]}
   loadNamespaces: [website]
 traefik:
+  # Entry point of the synthetic load. Both values are equal (ED010).
+  ports:
+    load: {enabled: true}
+  service:
+    additionalServices:
+      load: {enabled: true}
   providers:
     kubernetesGateway:
       namespaces: [edge, holding-page, website]

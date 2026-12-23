@@ -116,6 +116,14 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+        {{- range .Values.alert.readers }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8080

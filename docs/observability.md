@@ -118,7 +118,7 @@ the store itself:
 | `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
 
 `local-path` does not enforce the size of a volume, and the last two alerts only warn: they
-stop nothing, and [nobody receives them yet](#alerts-reach-nobody-yet). What limits the store
+stop nothing, and [nobody receives them yet](#who-sees-an-alert). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
 5 percent of the disk is free, whatever filled it, so `MetricsDiskLow` fires before that.
 A pause step with a duration below 15 minutes does not fire `CanaryNeedsAttention`.
@@ -142,18 +142,27 @@ Look at the Rollout and its newest AnalysisRun:
 | Aborted, and another bad canary ran less than 20 minutes before its start | The abort can be wrong: the errors of the other one were [still counted](vilna-service-chart.md#the-next-version-after-a-bad-one) | Release again, after the 20 minutes |
 | Paused | Metrics or load are missing, so nobody knows if the version is good | Bring them back (`MetricsSourceMissing`), then release again. Promote by hand only after a check of your own |
 
-## Alerts reach nobody yet
+## Who sees an alert
 
-Alertmanager has the receiver `none`, which has no target. This does not affect the
+**In test: the [status page](status-page.md).** It lists the pending and firing alerts of
+vmalert, one request each minute, behind the GitHub login. It needs no secret. `alert.readers`
+in `values-test.yaml` admits the page to vmalert on port 8080. The page cannot send anything
+but GET requests, and vmalert has no route that changes a rule. Somebody has to open the page.
+
+**Nobody gets a message.** Alertmanager has the receiver `none`, which has no target. This does not affect the
 analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
 
+No target works without a secret: the address of a webhook or a mail password is one, and
+Sealed Secrets, which would bring it into the cluster, is not installed.
+
 Everything works without Slack: a canary is aborted or paused by the controller, and the
 release workflow sees a waiting canary from outside. Only nobody gets a message.
 
-Owner step, before prod is turned on: choose the Slack channel (ADR-30) and create an
-incoming webhook for it. Do not put the address in a values file and not in
+Owner step, before prod is turned on ([Switching on prod](prod-switch-on.md)): choose the Slack
+channel (ADR-30) and create an incoming webhook for it. Then decide that Sealed Secrets is
+installed first (its part of S4.3). Do not put the address in a values file and not in
 `configRawYaml`, which is readable in Git. The follow-up change, with its own review:
 
 1. A SealedSecret in the namespace `observability` with the address, made by the owner
@@ -191,7 +200,9 @@ it is off, a canary of a quiet site pauses.
   `exported_namespace`.
 - **Network.** The store has no authentication; its NetworkPolicy is the only access
   control. It admits vmagent, vmalert and the Argo Rollouts controller, on port 8428. The
-  controller's own NetworkPolicy needs the matching egress rule. Nothing is exposed
+  controller's own NetworkPolicy needs the matching egress rule. vmalert admits vmagent and
+  the pods of `alert.readers` on port 8080, which are the status page in test and nobody in
+  prod. Its answers hold labels and expressions, no secret. Nothing is exposed
   outside the cluster. To query by hand, run `wget` inside the pod
   `vmsingle-metrics`.
 
@@ -225,7 +236,8 @@ environment is enough:
 3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
    `{namespace: edge, ports: [9100]}`. An analysis needs the edge;
    `CanaryNeedsAttention` needs Argo Rollouts. Both also change
-   `platform/rbac/observability.yaml` when they are not in it for the environment. When a
+   `platform/rbac/observability.yaml` when they are not in it for the environment. Test and
+   prod have both. When a
    service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`

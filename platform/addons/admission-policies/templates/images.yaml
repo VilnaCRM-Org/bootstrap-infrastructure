@@ -59,6 +59,17 @@ spec:
         only the image of the synthetic load may run in a pod with the label
         vilna.io/egress-synthetic-load
       reason: Forbidden
+    # Only the Job controller brings a new pod with the label, and vilna-tenancy-load-jobs
+    # judges every Job whose pods have it. So nobody can start k6 with other arguments.
+    - expression: >-
+        !{{ include "admission-policies.hasLoadLabel" "object" | nindent 8 | trim }} ||
+        request.userInfo.username == 'system:serviceaccount:kube-system:job-controller' ||
+        (oldObject != null &&
+        {{- include "admission-policies.hasLoadLabel" "oldObject" | nindent 8 }})
+      message: >-
+        only a Job may create a pod with the label vilna.io/egress-synthetic-load, and no
+        pod may get the label later
+      reason: Forbidden
     {{- end }}
 ---
 {{ include "admission-policies.binding" (dict "name" (printf "%s-images" .prefix) "mode" $images.mode) }}

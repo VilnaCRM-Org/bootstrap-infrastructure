@@ -64,7 +64,7 @@ tests:
           content:
             name: STATUS_NAMESPACES
             value: argocd edge holding-page website-test
-  - it: admits only the connector and reaches only the DNS and the API server
+  - it: admits only the connector and reaches only the DNS, the API server and vmalert
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}
     template: templates/networkpolicy.yaml
@@ -80,12 +80,50 @@ tests:
                   podSelector:
                     matchLabels: {app.kubernetes.io/name: cloudflared}
               ports: [{protocol: TCP, port: 8080}]
-      - lengthEqual: {path: spec.egress, count: 2}
+      - lengthEqual: {path: spec.egress, count: 3}
       - equal:
           path: spec.egress[1]
           value:
             to: [{ipBlock: {cidr: 10.89.1.1/32}}]
             ports: [{protocol: TCP, port: 6443}]
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - namespaceSelector:
+                  matchLabels: {kubernetes.io/metadata.name: observability}
+                podSelector:
+                  matchLabels: {app.kubernetes.io/name: vmalert}
+            ports: [{protocol: TCP, port: 8080}]
+  - it: without the alerts it asks and reaches no vmalert
+    values: [../values.yaml, ../values-test.yaml]
+    set: {alerts.enabled: false}
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 2}
+        template: templates/networkpolicy.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: STATUS_ALERTS_ADDRESS, value: ""}
+        template: templates/deployment.yaml
+  - it: reads Rollouts only where a service runs
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/rbac.yaml
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list]}
+        documentIndex: 4
+      - lengthEqual: {path: rules, count: 3}
+        documentIndex: 0
+      - lengthEqual: {path: rules, count: 3}
+        documentIndex: 2
+  - it: a service namespace must be a namespace of the page
+    values: [../values.yaml, ../values-test.yaml]
+    set: {serviceNamespaces: [website]}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: "serviceNamespaces: website must be in namespaces too"
   - it: refuses to write a Role into argocd
     set:
       enabled: true
