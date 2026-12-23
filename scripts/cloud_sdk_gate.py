@@ -28,6 +28,11 @@ SDK = re.compile(
 PACKAGE_LISTS = ("dependencies", "devDependencies", "optionalDependencies")
 CARGO_LISTS = ("dependencies", "dev-dependencies", "build-dependencies")
 PYTHON_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+# pip also takes the address of a repository: git+https://host/boto/boto3@1.0
+REPOSITORY = re.compile(
+    r"\s*(?:-e\s+)?[a-z+]+://\S*?/([\w.-]+?)(?:\.git)?(?:[@#]\S*)?\s*"
+)
+SETUP_KEY = re.compile(r"\s*[\w.-]+\s*=(?!=)")
 QUOTED = re.compile(r"""['"]([^'"]+)['"]""")
 
 Names = Iterator[str]
@@ -40,7 +45,7 @@ def _keys(document: Any, *path: str) -> Names:
 
 
 def _python(requirement: str) -> str:
-    match = PYTHON_NAME.match(requirement)
+    match = REPOSITORY.fullmatch(requirement) or PYTHON_NAME.match(requirement)
     return re.sub(r"[-_.]+", "-", match[1]) if match else ""
 
 
@@ -124,7 +129,11 @@ def _pyproject(text: str) -> Names:
     lists += document.get("dependency-groups", {}).values()
     for wanted in lists:
         yield from (_python(item) for item in wanted if isinstance(item, str))
-    poetry = document.get("tool", {}).get("poetry", {})
+    tools = document.get("tool", {})
+    lists = [tools.get("uv", {}).get("dev-dependencies", [])]
+    lists += tools.get("pdm", {}).get("dev-dependencies", {}).values()
+    yield from (_python(item) for wanted in lists for item in wanted)
+    poetry = tools.get("poetry", {})
     for table in (poetry, *poetry.get("group", {}).values()):
         yield from (*_keys(table, "dependencies"), *_keys(table, "dev-dependencies"))
 
@@ -147,7 +156,8 @@ def _setup(text: str) -> Names:
     # Code, which is not run: every line and every quoted text that starts with a name.
     for line in text.splitlines():
         code = line.partition("#")[0]
-        yield from (_python(item) for item in (code, *QUOTED.findall(code)))
+        value = SETUP_KEY.sub("", code, count=1)
+        yield from (_python(item) for item in (code, value, *QUOTED.findall(code)))
 
 
 READERS: dict[str, Callable[[str], Names]] = {

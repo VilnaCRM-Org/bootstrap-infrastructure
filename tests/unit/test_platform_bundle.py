@@ -224,8 +224,10 @@ def test_deny_sets_every_group_of_policies() -> None:
 
     addon = ROOT / pb.ADDONS / "admission-policies/values.yaml"
     switches = yaml.safe_load((ROOT / pb.CHART / "switches.yaml").read_text())
-    deny = switches["switches"]["admission-policies"]["choices"]["Deny"]["values"]
-    assert modes(deny) == modes(yaml.safe_load(addon.read_text()))
+    names = ("admission-policies", "platform-images")
+    parts = [switches["switches"][name]["choices"]["Deny"]["values"] for name in names]
+    assert modes(parts[1]) == {"/platformImages"}
+    assert modes(parts[0]) | modes(parts[1]) == modes(yaml.safe_load(addon.read_text()))
 
 
 def test_only_a_reviewed_commit_may_sign(

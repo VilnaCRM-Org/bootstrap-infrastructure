@@ -170,6 +170,11 @@ SETUP = 'setup(install_requires=["x", "boto3>=1"])  # "botocore"'
         ("Pipfile.lock", '{"default": {"boto3": {}}}', "boto3"),
         ("setup.py", SETUP, "boto3"),
         ("setup.cfg", "install_requires =\n  boto3\n", "boto3"),
+        ("setup.cfg", "install_requires = boto3>=1\n", "boto3"),
+        ("requirements.txt", "git+https://github.com/boto/boto3@1.0\n", "boto3"),
+        ("requirements.txt", "-e git+ssh://git@x/b/boto3.git#egg=y\n", "boto3"),
+        ("pyproject.toml", '[tool.uv]\ndev-dependencies = ["boto3"]\n', "boto3"),
+        ("pyproject.toml", '[tool.pdm.dev-dependencies]\na = ["boto3"]\n', "boto3"),
     ],
 )
 def test_the_sdk_of_aws_is_refused(

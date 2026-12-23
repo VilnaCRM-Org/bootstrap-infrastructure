@@ -67,12 +67,18 @@ switches:
     choices:
       Deny:
         component: admission-policies
-        # Each group of policies has its own mode.
+        # Each group of policies has its own mode. `platformImages` is a switch of its own.
         values:
           mode: Deny
           images: {mode: Deny}
           hygiene: {mode: Deny}
-          platformImages: {mode: Deny}
+  # Also judges what the client runs beside the platform, such as a network plugin.
+  platform-images:
+    default: Audit
+    choices:
+      Deny:
+        component: admission-policies
+        values: {platformImages: {mode: Deny}}
   edge-tls: {default: none, choices: {}, pending: "S3.2 (TLS at the edge)"}
   registry:
     default: public registries

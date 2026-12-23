@@ -31,6 +31,7 @@ class World:
         self.calls: list[list[str]] = []
         self.policy_controller = 0
         self.route = True
+        self.refuse_all = False
         self.refusal = "ValidatingAdmissionPolicy 'vilna-tenancy-images' denied request"
 
     def __call__(self, argv: list[str], **options: Any) -> SimpleNamespace:
@@ -41,7 +42,10 @@ class World:
         if options.get("input"):
             sent = json.loads(options["input"])
             if sent["kind"] == "Pod":
-                return result(1, err=self.refusal) if self.refusal else result()
+                image = sent["spec"]["containers"][0]["image"]
+                own = image.startswith("ghcr.io/vilnacrm-org/website@")
+                refused = self.refusal and (self.refuse_all or not own)
+                return result(1, err=self.refusal) if refused else result()
             for item in sent["items"]:
                 if item["kind"] == "NetworkPolicy":
                     self.policy = item["spec"]["ingress"]
@@ -167,16 +171,22 @@ def test_a_foreign_image_must_be_refused() -> None:
     pp.refuses_foreign(cluster(world), "image")
     for other in ("", "some other reason"):
         world.refusal = other
-        with pytest.raises(pp.PortabilityError, match="foreign image is accepted"):
+        with pytest.raises(pp.PortabilityError, match="not refused as such"):
             pp.refuses_foreign(cluster(world), "image")
+    world = World()
+    world.refuse_all = True
+    with pytest.raises(pp.PortabilityError, match="create failed"):
+        pp.refuses_foreign(cluster(world), "image")
 
 
 def test_switches_give_the_values_of_all_their_components() -> None:
     values = pp.switch_values(
         ROOT / pb.CHART / "switches.yaml",
-        ["exposure=hostPort", "admission-policies=Deny"],
+        ["exposure=hostPort", "admission-policies=Deny", "platform-images=Deny"],
     )
     assert set(values) == {"edge", "namespaces", "admission-policies"}
+    policies = values["admission-policies"]
+    assert (policies["images"], policies["platformImages"]) == ({"mode": "Deny"},) * 2
 
 
 def test_deny_is_proven_with_a_foreign_image(

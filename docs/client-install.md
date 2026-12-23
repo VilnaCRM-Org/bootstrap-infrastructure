@@ -18,10 +18,11 @@ published so far.
 - [ ] A default StorageClass (`kubectl get storageclass`), or the switch `storage-class`.
 - [ ] Helm 3.22 or newer.
 - [ ] One DNS record for each host, pointing at your load balancer or nodes.
-- [ ] A copy of the bundle, checked with `sha256sum --check SHA256SUMS`. That finds a damaged file,
-      but not a false one: the bundle itself has no signature, and who can change the release can
-      change the sums too. Take it only from the releases of our repository, and ask us over another
-      channel (phone, signed mail) for the SHA-256 of `cosign.pub`. That key proves every image.
+- [ ] A copy of the bundle from the releases of our repository. It has no signature yet, and who can
+      change a release can change `SHA256SUMS` too. So **compare the SHA-256 of the archive itself**
+      (`sha256sum vilna-platform-bundle-<version>.tar.gz`) with the one that we tell you over another
+      channel, such as the phone. This covers the charts, the digests of all components and the key
+      `cosign.pub`. The key alone is not enough: it proves only the images of our own services.
 - [ ] Your own sealing key, stored offline **before** the first Secret is sealed
       (`runbooks/sealing-key.md`).
 - [ ] A place outside the cluster for etcd snapshots (`runbooks/etcd-restore.md`).
@@ -76,7 +77,12 @@ refuses anything else. Install them in this order:
 3. Create the namespace of each service from `service-namespace.yaml`. Its label
    `vilna.io/tier: service` turns on the image and signature checks: a namespace without it is **not
    checked**. Its RoleBinding lets the edge read the routes. The edge serves nothing until it may
-   read every namespace of `edge.traefik.providers.kubernetesGateway.namespaces`:
+   read every namespace of `edge.traefik.providers.kubernetesGateway.namespaces`.
+
+   **Traefik can read every Secret of a namespace with this RoleBinding.** Put no Secret into it. List
+   the namespace in `admission-policies.routeSecrets.namespaces`: with the switch
+   `admission-policies: Deny` a Secret is then refused there. A service that needs a Secret gets no
+   route yet:
 
    ```bash
    kubectl apply -f service-namespace.yaml
@@ -165,7 +171,8 @@ The values go below the name of the component, for example `edge.edge.mode`. Eve
 | `tls-issuer` | None | `cloudflare-dns01`: `cert-manager.issuers.cloudflareDns01`, needs a sealed token. `private-ca`: `cert-manager.issuers.privateCa.enabled: true`, for a closed network. HTTP-01 is not yet there: `cert-manager` has no right to create its solver |
 | `storage-class` | The default class of the cluster | `named`: `observability.metrics.storageClass` |
 | `signatures` | Off | `warn` or `enforce`: install `policy-controller` with `policy-controller.mode`. Needs access to `ghcr.io` and Sigstore; in a closed network check each image before you mirror it |
-| `admission-policies` | `Audit`: only warns | `Deny`: all four of `mode`, `images.mode`, `hygiene.mode` and `platformImages.mode` below `admission-policies`. `mode` alone leaves the other three on `Audit` |
+| `admission-policies` | `Audit`: only warns | `Deny`: `mode`, `images.mode` and `hygiene.mode` below `admission-policies`. `mode` alone leaves the others on `Audit` |
+| `platform-images` | `Audit`: only warns | `Deny`: `admission-policies.platformImages.mode: Deny` refuses an image without a digest in **every** namespace except `kube-system`. A network or storage plugin with images by tag, for example in `calico-system`, then cannot start again after a restart, and the node has no network. Choose it only when no warning is left; exceptions go into `platformImages.exemptions` |
 | `edge-tls` | None: end TLS in your load balancer or CDN | Not yet there. The certificate would have to be copied to `edge`, which needs a component that reads every Secret |
 | `registry` | Public registries | `mirror`: see below |
 | `dns` | You make the records | No component touches DNS |
@@ -203,8 +210,9 @@ only that place.
 
 ## Not tested
 
-CI installs the example values on kind, and `exposure: hostPort` with `admission-policies: Deny` on
-k3d, both on amd64. A request goes through the edge to a service, and a foreign image must be refused.
+CI installs the example values on kind, and `exposure: hostPort` with `admission-policies: Deny`
+and `platform-images: Deny` on k3d, both on amd64. A request goes through the edge to a service, over the internal
+Service and not over the port of the node, and a foreign image must be refused.
 Only rendered, never run: `cloudflared`, `serviceLB`, `storage-class`, the issuers, `signatures: enforce`,
 arm64, an update from one bundle to the next, and managed clusters. The mirror was tried once by hand.
 

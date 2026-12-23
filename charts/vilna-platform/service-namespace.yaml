@@ -1,6 +1,8 @@
 # The namespace of one service. Replace `website` with its name, and copy the file for each
 # further service. The label `vilna.io/tier: service` turns on the image, pod and signature
 # checks: without it admission-policies and policy-controller skip the namespace.
+# Put no Secret in here, because the RoleBinding below lets Traefik read them all, and list
+# the namespace in `admission-policies.routeSecrets.namespaces`.
 apiVersion: v1
 kind: Namespace
 metadata:

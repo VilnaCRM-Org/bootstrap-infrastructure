@@ -131,10 +131,10 @@ jobs:
           set -euo pipefail
           tar --extract --gzip --strip-components 1 --file "$RUNNER_TEMP"/bundle/vilna-platform-bundle-*.tar.gz --directory "$RUNNER_TEMP/bundle"
           chart=("$RUNNER_TEMP"/bundle/vilna-platform-*.tgz)
-          # kind runs the defaults, k3d two switches that need more than a render.
+          # kind runs the defaults, k3d three switches that need more than a render.
           flags=()
           if [[ "$CLUSTER" == k3d ]]; then
-            flags=(--switch exposure=hostPort --switch admission-policies=Deny)
+            flags=(--switch exposure=hostPort --switch admission-policies=Deny --switch platform-images=Deny)
           fi
           python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" install \
             --chart "${chart[0]}" --values "$RUNNER_TEMP/bundle/example-values.yaml" "${flags[@]}"

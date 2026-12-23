@@ -126,8 +126,10 @@ def node_image(root: Path, cluster: str) -> str:
 def _pod(
     name: str, image: str, command: str, namespace: str = NAMESPACE, label: str = "app"
 ) -> dict[str, Any]:
+    size = {"cpu": "10m", "memory": "16Mi"}
     context = {
         "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
         "capabilities": {"drop": ["ALL"]},
         "runAsNonRoot": True,
         "runAsUser": 65534,
@@ -138,6 +140,7 @@ def _pod(
         "image": image,
         "command": ["sh", "-c", command],
         "securityContext": context,
+        "resources": {"requests": size, "limits": {"memory": "32Mi"}},
     }
     return {
         "apiVersion": "v1",
@@ -312,16 +315,31 @@ def route(cluster: Cluster, image: str) -> None:
 
 
 def refuses_foreign(cluster: Cluster, image: str) -> None:
-    """Raise unless a pod with an image of someone else is refused beside a service."""
+    """Raise unless only the own image may run beside a service.
+
+    The same pod with the image of the service must pass, so only the image can be
+    the reason of a refusal. A dry run asks the policies and starts nothing.
+    """
+    create = (cluster.kubectl, "create", "--dry-run=server", "-f", "-")
     pod = json.dumps(_pod("foreign", image, "true", SERVICE))
-    create = ("create", "--dry-run=server", "-f", "-")
+    done = cluster.call(*create, stdin=pod)
     for _ in range(ATTEMPTS):
-        done = cluster.call(cluster.kubectl, *create, stdin=pod)
         if done.returncode != 0 and "vilna-tenancy-images" in done.stderr:
-            print("ok: a foreign image is refused beside a service")
-            return
+            break
         cluster.sleep(2)
-    raise PortabilityError("a foreign image is accepted beside a service")
+        done = cluster.call(*create, stdin=pod)
+    else:
+        words = done.stderr.strip()[-300:] or "it is accepted"
+        raise PortabilityError(f"a foreign image is not refused as such: {words}")
+    own = f"ghcr.io/vilnacrm-org/{SERVICE}@sha256:{'0' * 64}"
+    cluster.must(*create, stdin=json.dumps(_pod("own", own, "true", SERVICE)))
+    print("ok: a foreign image is refused beside a service, its own is not")
+
+
+def _merge(old: Any, new: Any) -> Any:
+    if not isinstance(old, Mapping) or not isinstance(new, Mapping):
+        return new
+    return {**old, **{key: _merge(old.get(key), new[key]) for key in new}}
 
 
 def switch_values(file: Path, wanted: Sequence[str]) -> dict[str, Any]:
@@ -331,7 +349,8 @@ def switch_values(file: Path, wanted: Sequence[str]) -> dict[str, Any]:
     for item in wanted:
         name, _, choice = item.partition("=")
         setting = switches[name]["choices"][choice]
-        result |= {setting["component"]: setting["values"], **setting.get("with", {})}
+        more = {setting["component"]: setting["values"], **setting.get("with", {})}
+        result = _merge(result, more)
     return result
 
 
