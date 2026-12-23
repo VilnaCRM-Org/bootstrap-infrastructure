@@ -312,25 +312,32 @@ template, so Argo CD rolls the Deployment as it does for an upgrade. It needs a 
 the new chart digest in `platform/versions.yaml`, and no kubectl.
 
 1. **Merge only when no canary of the website runs, and start none for 20 minutes after.** The
-   analysis accepts no gap in the metrics of Traefik and no more than one 5xx in 300 requests. A
-   restart in the middle can abort a good release, or pause it, and only a newer release ends a
-   pause without kubectl.
+   analysis accepts no gap in the metrics of Traefik, and no more than one 5xx in 300 requests
+   while the stable version has none. A restart in the middle can abort a good release, or pause
+   it, and only a newer release ends a pause without kubectl.
+   Do not merge while a release waits for its promotion either, or accept the delay: one bad
+   answer that `promote.yml` sees starts its two hours again.
 2. Start the measurement from outside before the merge. Argo CD sees the commit within about 3
-   minutes. Ask a path that Cloudflare does not cache, and note status and commit of each answer:
+   minutes. Ask a path that Cloudflare does not cache, and note status and commit of each answer.
+   One client waits for each answer, so run ten:
 
    ```bash
-   end=$(( $(date +%s) + 900 ))
-   while [ "$(date +%s)" -lt "$end" ]; do
-     curl -s -m 5 -w ' %{http_code} %{time_total}\n' https://vilnacrmtest.com/version.json |
-       tr -d '\n' | sed "s/^/$(date +%T) /"; echo
-     sleep 0.1
-   done > restart.log
+   end=$(( $(date +%s) + 1800 ))
+   for client in $(seq 10); do
+     while [ "$(date +%s)" -lt "$end" ]; do
+       curl -s -m 5 -w ' %{http_code} %{time_total}\n' https://vilnacrmtest.com/version.json |
+         tr -d '\n' | sed "s/^/$(date +%T) /"; echo
+       sleep 0.1
+     done > "restart-$client.log" &
+   done
+   wait
    ```
 
 3. The [status page](status-page.md) must show a Traefik pod that is younger than the merge.
-   Without it the log measures nothing.
+   Without it the logs measure nothing.
 
-The canary part is the same loop during the next release. Its start and end change the weights.
+The canary part is the same measurement during the next release. The weights change at its start
+and at its end, about 15 minutes after the merge of the release.
 
 This does not measure a restart in the middle of a canary, a Traefik that crashes (test has one
 pod, so every host fails until it is back) or the two pods of prod.

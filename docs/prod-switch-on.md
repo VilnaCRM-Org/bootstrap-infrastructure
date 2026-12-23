@@ -54,9 +54,16 @@ Argo CD looks for a commit every 2 to 3 minutes, for each Application apart, and
 them. A failed sync is tried again five times within 155 seconds, and after that only for a new
 commit. In pull request B two Applications need the CRDs of another one: `holding-page` those of
 `edge`, `observability` those of `monitoring-crds`. If the other one comes too late, the
-Application stays failed, and the next commit on `main`, of any content, repairs it. Pull request C is such a
-commit, so merge it at least 10 minutes after B. A failed one hurts nobody meanwhile, because no
-public host leads to the cluster.
+Application stays failed, and the next commit on `main`, of any content, repairs it. A failed
+one hurts nobody meanwhile, because no public host leads to the cluster.
+
+**Between B and C at least one other commit must reach `main`, 10 minutes after B or later.**
+Then the route of the holding page exists before that of the website. The older one wins when
+both name a host, and the quick way back of step 18 of [Website launch](website-launch.md)
+needs that.
+
+The Application of the website is different: it follows a digest on `deploy/prod`, so a commit
+here does not start a failed sync again. Only a new release does.
 
 ## Going back
 
