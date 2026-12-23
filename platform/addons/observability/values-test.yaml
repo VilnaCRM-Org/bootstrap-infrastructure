@@ -1,8 +1,13 @@
-# Off until the steps of docs/observability.md are done.
-enabled: false
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
+# The canary analysis reads the edge, the alert CanaryNeedsAttention Argo Rollouts.
+targets:
+  - namespace: argo-rollouts
+    ports: [8090]
+  - namespace: edge
+    ports: [9100]
 metrics:
   retention: 3d
 services:

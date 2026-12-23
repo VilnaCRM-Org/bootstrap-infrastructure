@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:c3a3a9f2c6f5826f7241bb40a160dea16c7421dea0954263202ecfc3b4de4de4
+      digest: sha256:96a4a9aca6c86527560acbce9d063c88c927e9945323a2ea9d538ee05016de33
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -167,7 +167,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:6c9897c1ee8c97d7b73e0508d52973af94972c3dd5dd1913cf9ab2395cd7970c
+      digest: sha256:92a7d21a27fef2fc1e8f9b3baae271b5d436d7b4a6d5377a69c50e0a066d1e21
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -199,7 +199,7 @@ addons:
       path: platform/addons/monitoring-crds
       # renovate: datasource=helm registryUrl=https://prometheus-community.github.io/helm-charts depName=prometheus-operator-crds addon=monitoring-crds
       version: 33.0.2
-      digest: sha256:59657a14f60b50196e9ce5d183bc342aaa1d3e43bc9105d92a2bce021d4b1d54
+      digest: sha256:6a766ce22f8c88dcb3fcbc3d4b80bfef5d953717b9677e543efe87a8ebcdf872
     # Only CustomResourceDefinitions, so it has no image.
     released: 2026-11-11
     adopted: 2026-12-22
@@ -211,7 +211,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:8f6c48a10d883353e5175462a32eec63d03eb881d99c273c1c1eb6c8771fb0eb
+      digest: sha256:ffc67d71d11d5baca387ef5e88080e40872640ac106f72c7ee6f5caaaf6a5c6e
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -246,7 +246,8 @@ addons:
         digest: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
       # The load Job of the chart vilna-service (syntheticLoad.image, S9.9). It runs in
       # the namespaces of the services and has no signature of ours: the signature check
-      # of S6.4 must exempt exactly this digest, or the load Job does not start.
+      # of S6.4 must exempt exactly the digests in images.load of the add-on
+      # admission-policies, or the load Job does not start.
       - name: docker.io/grafana/k6
         # renovate: datasource=docker depName=docker.io/grafana/k6 addon=observability
         tag: 1.8.3
@@ -273,7 +274,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:b06fcd2947fb78aa41f6b0f54cee20e659bc19e02bb5a81e0080828fd5d7a61b
+      digest: sha256:7dead193c79677eadc1ecbf38836d45f2b33a9f1a5951af6e37ce2d3b7f6cd04
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -288,7 +289,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:87898114ca1ebb40a6cf807e5d8ce85da0f951b230a9a2e53f7288428127c449
+      digest: sha256:a14974cb2fd89453975e195ccbf63d6b0ecfe248a0d8ca51bd260d5488c26141
     released: 2026-11-15
     adopted: 2026-12-22
     images:

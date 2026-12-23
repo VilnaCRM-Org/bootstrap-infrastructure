@@ -526,6 +526,7 @@ class Cluster:
         self.load_docs = {env: load_documents(env) for env in ("test", "prod")}
         self.holding = [obj("v1", "ConfigMap", "holding-page")]
         self.calls: list[list[str]] = []
+        self.switches: list[Any] = []
         self.commits: list[dict[str, Any]] = []
         self.applied: list[Any] = []
         self.late = 1
@@ -563,7 +564,9 @@ class Cluster:
         self.calls.append(list(argv))
         if argv[0] == "helm":
             env = Path(argv[-3]).stem.removeprefix("values-")
-            loaded = "traefik" in load(Path(argv[-1]))
+            traefik = load(Path(argv[-1])).get("traefik")
+            self.switches.append(traefik)
+            loaded = traefik and traefik["ports"]["load"]["enabled"]
             edge = (self.load_docs if loaded else self.docs)[env]
             docs = edge if argv[2] == "edge" else self.holding
             return done("".join(f"---\n{yaml.safe_dump(d)}" for d in docs) + "---\n")
@@ -809,6 +812,12 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
         ("edge", "values-prod.yaml"),
         ("holding-page", "values-prod.yaml"),
     ]
+    switches = [{"load": {"enabled": on}} for on in (False, True)]
+    values = [
+        {"ports": item, "service": {"additionalServices": item}} for item in switches
+    ]
+    # Test has the load on, so the render without it must turn it off.
+    assert cluster.switches == [*values, None, *values, None]
 
 
 def test_a_secret_in_the_holding_page_render_is_reported(

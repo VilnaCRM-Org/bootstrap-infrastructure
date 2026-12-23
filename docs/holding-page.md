@@ -3,7 +3,7 @@
 `platform/addons/holding-page` (issue 772, story S39.12) serves one static page
 on the apex, `www` and `app` hosts of an environment's zone until the website
 (and later crm for `app`) takes the host over. It is a plain local chart, like
-`cloudflared`, and is disabled in every environment.
+`cloudflared`. It is on in test and off in prod.
 
 The page says, in English and Ukrainian, that VilnaCRM is being prepared and
 will be available here soon. It has no script, tracker, external asset,
@@ -62,9 +62,9 @@ exactly these names and admits `holding-page` on all three hosts.
 
 The add-on's directory name is its namespace (`holding-page`). The add-on
 `namespaces` creates it with the Pod Security profile `restricted` (see
-[Namespaces of the add-ons](platform-tree.md#namespaces-of-the-add-ons)). Its entry is
-off in every environment: set `namespaces.holding-page.enabled: true` in
-`platform/addons/namespaces/values-<env>.yaml` before or together with the page.
+[Namespaces of the add-ons](platform-tree.md#namespaces-of-the-add-ons)). Its entry
+is on in test and off in prod: set `namespaces.holding-page.enabled: true` in
+`platform/addons/namespaces/values-<env>.yaml` before the page.
 
 ## Enable
 

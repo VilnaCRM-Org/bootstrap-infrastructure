@@ -1,5 +1,5 @@
-# Disabled. Enable it together with the edge, in the order of docs/edge.md, "Enable".
-enabled: false
+# On together with the edge, in the order of docs/edge.md, "Enable".
+enabled: true
 replicas: 1
 edgeRole: edge-traefik-test
 zone: vilnacrmtest.com

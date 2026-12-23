@@ -83,6 +83,7 @@ spec:
             summary: The canary of {{ $service.name }} is paused or failed for {{ $.Values.rules.stuckCanaryMinutes }} minutes and waits for a person.
     {{- end }}
     # local-path does not enforce the size of the volume, so nothing else warns.
+    # k3s evicts pods below 5 percent of free disk, and stops at 15 percent.
     - name: storage
       rules:
         {{- $bytes := include "observability.storageBytes" . | int64 }}
@@ -94,12 +95,12 @@ spec:
           annotations:
             summary: The metrics store uses more than 80 percent of its planned {{ .Values.metrics.storage }}.
         - alert: MetricsDiskLow
-          expr: min(vm_free_disk_space_bytes{namespace="observability"}) < {{ $bytes }}
+          expr: min(vm_free_disk_space_bytes{namespace="observability"} / vm_total_disk_space_bytes{namespace="observability"}) < 0.15
           for: 15m
           labels:
             severity: critical
           annotations:
-            summary: The disk under the metrics store has less than {{ .Values.metrics.storage }} free. The store stops writing when it is full, and every canary then pauses.
+            summary: The disk under the metrics store has less than 15 percent free. Below 5 percent the kubelet evicts pods of the node.
     # Without these targets every rule above is silent.
     - name: monitoring
       rules:

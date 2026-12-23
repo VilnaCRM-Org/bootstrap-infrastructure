@@ -195,7 +195,33 @@ test: &test
       - kind: ServiceAccount
         name: kube-state-metrics
         namespace: observability
-# As in test, plus the target argo-rollouts.
+  - &scrape-argo-rollouts-role
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: argo-rollouts}
+    rules: &targets
+      - apiGroups: ['']
+        resources: [endpoints, pods, services]
+        verbs: [get, list, watch]
+  - &scrape-argo-rollouts-binding
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: argo-rollouts}
+    roleRef: &targets-ref
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: observability-scrape
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: edge}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: edge}
+    roleRef: *targets-ref
+    subjects: *vmagent
+# As in test, without the target edge.
 local:
   - *victoria-metrics-operator-role
   - *victoria-metrics-operator-binding
@@ -209,21 +235,8 @@ local:
   - *observability-scrape-binding
   - *kube-state-metrics-role
   - *kube-state-metrics-binding
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata: {name: observability-scrape, namespace: argo-rollouts}
-    rules:
-      - apiGroups: ['']
-        resources: [endpoints, pods, services]
-        verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata: {name: observability-scrape, namespace: argo-rollouts}
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: observability-scrape
-    subjects: *vmagent
+  - *scrape-argo-rollouts-role
+  - *scrape-argo-rollouts-binding
 prod:
   - *victoria-metrics-operator-role
   - *victoria-metrics-operator-binding

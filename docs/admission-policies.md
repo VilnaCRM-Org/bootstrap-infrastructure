@@ -1,7 +1,7 @@
 # Admission policies of the service namespaces
 
 The add-on `platform/addons/admission-policies` holds the ValidatingAdmissionPolicies
-of S6.5 (issue 440). The API server checks each create and update in the namespaces of a
+of S6.5 (issue 440) and the image list of S6.4 (issue 439). The API server checks each create and update in the namespaces of a
 policy, whoever sends it.
 
 | Policy | Refuses |
@@ -10,13 +10,15 @@ policy, whoever sends it.
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
 | `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
+| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load and another image than that of the load |
+| `vilna-tenancy-load-jobs` | A Job of Argo Rollouts that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
 
-**Which namespaces.** The two `vilna-tenancy-*` policies apply where the label
+**Which namespaces.** The four `vilna-tenancy-*` policies apply where the label
 `vilna.io/tier` is `service`. Only the tenancy chart sets it, and a service project may not
-write Namespaces. The holding page is not a service and has no such label. Its own two
+write Namespaces. The holding page is not a service and has no such label. Its own three
 policies select it by `kubernetes.io/metadata.name`, a label that the API server sets and
 nobody can change.
 
@@ -54,8 +56,92 @@ it. Running `helm install` by hand there is refused too.
 A tenant with `ingress.from: edge` must be in the list; a unit test compares it with the
 catalog. The policy does not cover the namespace `edge` itself.
 
-**What the platform itself creates there.** Checked on 2026-12-22 in the renders of every
-add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #843 and #848:
+### Images
+
+| Namespace | Admitted images |
+| --- | --- |
+| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services` |
+| `holding-page` | The list `images.holdingPage` |
+
+**The policy checks names and digests. It checks no signature.** It stops a pod with an image
+of somebody else, and an image that is named by a tag. It does not stop an unsigned or an old
+image that lies in the package of the service. The release workflows verify the signatures
+before a digest gets into `release.yaml`; a check in the cluster needs policy-controller, the
+rest of S6.4.
+
+What runs there, from the charts on 2026-12-22:
+
+| Pod | Image | Admitted by |
+| --- | --- | --- |
+| Website | Its own image by digest | The name of the namespace |
+| Job of the synthetic load | `docker.io/grafana/k6` by digest | `images.load` |
+| Holding page | `ghcr.io/static-web-server/static-web-server` by tag and digest | `images.holdingPage` |
+| Pod of the [client address check](edge.md#check-the-client-address) in `website-test` | `alpine` | **Not admitted.** Do that check before test changes to `Deny` |
+
+- **All containers of a pod count,** also init containers, debug containers and image volumes.
+  A pod that already runs keeps its images when somebody changes something else in it. The
+  e2e does not try debug containers; a run by hand on kind on 2026-12-22 refused a foreign
+  one. Image volumes are off in Kubernetes 1.34: the API server drops the field before any
+  policy sees it. Try one again when a new version turns them on.
+- **The lists follow the charts.** A unit test compares them with
+  `charts/vilna-service/values.yaml` and `platform/addons/holding-page/values.yaml`. A
+  service that still uses an older library chart runs an older k6. So when the digest
+  changes, put the new one first in `images.load`, keep the old one after it, and add the
+  old one to `OLDER_K6` in `tests/unit/test_platform_admission.py` with the version of its
+  library. Remove both when every service has the new library.
+- **Only the disposable clusters admit more:** the probe image and the Traefik image that
+  stands in for the website in the canary phase. A unit test keeps them out of test and prod.
+- **Own switch.** `images.mode` is separate from `mode`, so the two can go to `Deny` one after
+  the other. The first service needs both. `images.mode` also switches the policy on the
+  [Jobs of Argo Rollouts](#jobs-of-argo-rollouts).
+- **The k6 image has no signature of ours.** When a signature check comes to the cluster, its
+  exemption must name exactly the digests in `images.load`: no tag, no wildcard and not the
+  repository `docker.io/grafana/k6`.
+- A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
+  a reviewed entry first.
+
+### Jobs of Argo Rollouts
+
+Argo Rollouts may create and delete Jobs in the namespace of the website, for the
+[synthetic load](vilna-service-chart.md#synthetic-load-s99) of a canary. RBAC cannot look
+into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the account
+`argo-rollouts/argo-rollouts` creates in a service namespace, and admits it only when:
+
+| Field of the pod | Must be |
+| --- | --- |
+| Images | Listed in `images.load`. No init container |
+| `automountServiceAccountToken` | `false`, written out |
+| `serviceAccountName` | Empty or `default` |
+| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script. So no Secret, no projected token, no `hostPath` |
+| `command`, `args` | No `command`, and exactly the arguments of the library chart. No hooks and no probes, because they could start another program |
+| Mount paths | `/load` and `/tmp`, so nothing replaces a file of the image |
+| Environment | Only the variables of the library chart, as plain values, with `K6_AUTO_EXTENSION_RESOLUTION: "false"`. So no other `K6_*`, no `valueFrom`, no `envFrom`. No pull Secret |
+| Label | `vilna.io/egress-synthetic-load: "true"`, so the NetworkPolicy of the load applies, and no other label `vilna.io/egress*`: NetworkPolicies add up |
+| Priority and node | The class `vilna-test`. No `tolerations`, `nodeSelector`, `nodeName` or `affinity` |
+
+It narrows what the account can do and gives no right to anybody. Jobs of other accounts are
+not judged here, but the image policy judges their pods. The chart tests pin the rendered Job
+to `tests/fixtures/platform/admission/load-job.yaml`, which the e2e sends, so a change of the
+load in the library fails there and not in a release. Change the policy and the library in
+one pull request, because the unit tests compare the policy with the current chart. The policy
+admits both forms while a service uses the older library. A service moves to the new version of
+the library only after the new policy is synced on the cluster.
+A Job that is refused does not abort a canary: it stays without data and waits.
+
+**The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
+the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
+in `images.load` run in such a pod, also when a running pod gets the label later. **What stays
+open:** whoever can create a pod in the namespace can still run k6 there with a script or a
+command of his own; the check of arguments is only for Jobs of Argo Rollouts. No policy
+compares the script in the ConfigMap. Such requests count as synthetic and never as
+visitors, so they can make up the traffic that `minRequestRate` asks for, but cannot hide
+errors of visitors. Only Argo CD and Argo Rollouts create pods there, both from reviewed
+commits.
+
+### What the platform itself creates there
+
+Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant, also
+of the open pull requests #842, #843 and #848:
 
 | Object | Verdict |
 | --- | --- |
@@ -65,7 +151,8 @@ add-on (with `enabled=true`) and tenant, also of the open pull requests #842, #8
 | Service `holding-page` | Admitted: no `externalIPs` |
 | vmagent, cert-manager | In none of these namespaces |
 
-The e2e tries these bindings and near misses of each.
+The e2e tries these bindings and near misses of each, and the Job of the load with near
+misses in the name of Argo Rollouts.
 
 ## Modes
 
@@ -78,12 +165,16 @@ Test and prod start in `Audit`. The disposable k3d and kind clusters run in `Den
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 
-**No service may be deployed in an environment before it is in `Deny`.** CI enforces that:
+**No service may be deployed in an environment before both modes are `Deny` there.** CI enforces that:
 rule TN016 of `scripts/platform_tenancy.py check` renders this add-on with the values of the
 environment and refuses `deploy.test: true` or `deploy.prod: true` in the tenant catalog
 while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Changing an environment to Deny
+
+These steps are for `mode` and for `images.mode`. **Before `images.mode: Deny` in test,
+finish the [client address check](edge.md#check-the-client-address).** Its pod runs `alpine`,
+which the policy then refuses.
 
 A policy judges requests, not objects that already exist. Check the live objects first,
 with the real policies.
@@ -98,11 +189,16 @@ with the real policies.
    ```
 
    It sends every Role, RoleBinding and Service of the service namespaces and of
-   `holding-page` back to the API server as a server-side dry run, so nothing changes. It lists the Secrets of the route
-   namespaces as a table without content and uses only the names. First it proves in each
-   namespace that the policies react to an object that breaks them.
+   `holding-page` back to the API server as a server-side dry run, so nothing changes. For
+   each pod it tries a new pod with the same images, also as a dry run, and the image of a
+   volume counts as one of them. When the quota of a namespace is full, it says so and the
+   verdict of the policies still counts. It lists the Secrets
+   of the route namespaces as a table without content and uses only the names. First it proves
+   in each namespace that the policies react to an object that breaks them. For the policy
+   on Jobs it does that in the name of Argo Rollouts (`kubectl --as`), so the kubeconfig
+   needs the right to impersonate it. Where Argo Rollouts may create no Job, it says so.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
-   `mode: Deny` in `values-<env>.yaml` and updates the chart digest in
+   the mode to `Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.
 4. Exit code 1 lists each object with the rule it breaks. Fix the object at its source and
    run the check again. Do not add an exemption for a service.
@@ -119,7 +215,8 @@ After the first service is deployed this argument no longer holds, so switch bef
 
 Change test first, and prod after that.
 
-To go back, set `mode: Audit`. Policies refuse only new requests, so a wrong rule cannot
+To go back, set the mode to `Audit`. TN016 refuses that while a service is deployed in the
+environment; then correct the rule or the list instead. Policies refuse only new requests, so a wrong rule cannot
 stop a running workload, but it can stop a sync.
 
 ## Limits
@@ -128,5 +225,5 @@ stop a running workload, but it can stop a sync.
   own namespace, and may still write other kinds.
 - The `vilna-tenancy-*` policies trust the namespace label. Only `platform-tenancy` may write Namespaces that
   carry it.
-- Image digests, resource requests, non-root users and Secrets with data from any service
+- Resource requests, non-root users and Secrets with data from any service
   repository are the other policies of S6.5. They are not built yet.

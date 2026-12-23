@@ -208,6 +208,8 @@ The run:
    (`platform_versions.py install-tools --only ...`).
 2. Creates a cluster named `ptree-<pid>-<random>` from the pinned node image
    (k3d without traefik). Parallel runs don't collide.
+   The Docker network of the cluster must lie inside `apiServer.cidrs` of the
+   `values-local.yaml` files, or argo-rollouts and observability never get ready.
 3. Copies the working tree's `platform/`, the S4.2 fixture sources and the
    tenancy fixture sources into a throwaway git repository, in a fixed order:
    copy, then `platform_tenancy.py stage` (steps 1-3: fixture tenants,
@@ -504,11 +506,14 @@ for a canary with HTTPRoute weights and AnalysisRuns:
 The rights on Jobs exist only for the synthetic load. Kubernetes then creates the pod of
 the Job, under the quota, the Pod Security level and the NetworkPolicies of the
 namespace. The controller still cannot change a Job, create a CronJob or a Pod, or do
-anything with Jobs in another namespace. Whoever can write an AnalysisTemplate in the
-website namespace can start a pod there; the same people can already do that with a
-Rollout. The alternative, a load Deployment of the platform that runs while it is switched
-on, needs no right, but somebody has to switch it on and off for each release, or it runs
-all the time.
+anything with Jobs in another namespace. RBAC cannot look into a Job, so the admission
+policy `vilna-tenancy-load-jobs` admits only the load Job
+([Jobs of Argo Rollouts](admission-policies.md#jobs-of-argo-rollouts)); until
+`images.mode` is `Deny` in an environment, it only warns there. Whoever can write an
+AnalysisTemplate in the website namespace can start a pod there; the same people can
+already do that with a Rollout. The alternative, a load Deployment of the platform that
+runs while it is switched on, needs no right, but somebody has to switch it on and off for
+each release, or it runs all the time.
 
 In its own namespace it uses the lock Lease and reads its two ConfigMaps by name. It
 may list one Secret by name, `argo-rollouts-notification-secret`, which does not
@@ -648,19 +653,19 @@ egress and TCP 8000 to the Traefik pods of namespace `edge`. Kubelet probes rely
 k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
-S39.12): a static holding page for the apex, `www` and `app` hosts, disabled in
-every environment. Its project `addon-holding-page` allows ConfigMap, Service,
+S39.12): a static holding page for the apex, `www` and `app` hosts, on in test and
+off in prod. Its project `addon-holding-page` allows ConfigMap, Service,
 Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 
 ## Edge add-on
 
 `platform/addons/edge` (S3.1, S4.10) is an umbrella chart over the vendored
-Traefik chart, switched by `enabled` and off in every environment. Its contract,
+Traefik chart, switched by `enabled`: on in test and off in prod. Its contract,
 enable order and hostPort policy are in [edge](edge.md).
 
 - `scripts/platform_edge.py check --helm PATH` renders test and prod with
-  `enabled: true`, although the committed values keep the add-on off. It runs in
+  `enabled: true`, whatever the committed values say. It runs in
   `make test-platform-tenancy` after the chart's helm-unittest suites.
 - `scripts/platform_edge.py e2e` is the last phase of the e2e above. It turns on the
   namespaces, then the edge and the holding page, with two commits to the served
