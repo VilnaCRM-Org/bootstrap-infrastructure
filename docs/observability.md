@@ -118,7 +118,7 @@ that CloudFront and AWS WAF had (S36.11).
 | --- | --- | --- |
 | `ServiceDown` | A Rollout wants pods and has none available for 2 minutes | critical |
 | `ServerErrors` | More than 1 percent of the answers of 5 minutes are 5xx, and at least 5, for 1 minute | critical |
-| `SlowResponses` | The p95 is above 0.25 seconds for 5 minutes | warning |
+| `SlowResponses` | The p95 is above 0.25 seconds for 5 minutes, with at least 50 requests in each 5 minutes | warning |
 | `TrafficFlood` | More than 1000 requests a minute for 5 minutes. A run of `measure_site.py` can cause it | warning |
 | `TrafficDrop` | The last hour has less than a quarter of the quietest same hour of the days before. Two of those days must have data, and each at least 400 requests | warning |
 | `ReplicasMissing` | Fewer pods are available than wanted for 15 minutes | warning |
@@ -272,7 +272,10 @@ values file or into `configRawYaml`: Git is public.
 5. When the Secret exists, set the values above in a second pull request. The render then
    opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no
    host names, so this is every public address. Without the Secret the new pod does not start.
-6. `AlertsReachNobody` stops only with Slack. Check that a test alert arrives.
+6. `AlertsReachNobody` stops only with Slack. Check that a test alert arrives. It needs no kube
+   credentials: set `tunnel.connectors` in the values of the environment to one more than the
+   connectors that run. After about 10 minutes `TunnelConnectorMissing` arrives. Revert it, and the
+   message that it is resolved arrives too.
 
 ## No data is never success
 
@@ -402,10 +405,16 @@ five times and then waits for the next commit. So check after such a merge that 
 changed add-on are Synced at the merged commit. If one is not, any later commit on `main` starts
 it again.
 
-Go back in two pull requests. The first reverts the add-ons, their values, their entries in
-`platform/versions.yaml` and `platform/rbac`. Wait until Argo CD has removed the objects. The
-second reverts `platform/projects` together with `scripts/platform_tree.py`. In one step the project
-may lose a namespace while objects are left in it, and Argo CD can then not remove them.
+Go back in two pull requests:
+
+1. Revert the whole merge, then put back `platform/projects` and the new namespaces in
+   `ADDON_EXTRA_NAMESPACES` of `scripts/platform_tree.py`. The tests, the `Makefile` and the
+   scripts must go back with the add-ons, or the checks fail.
+2. Wait until Argo CD has removed the objects. Then revert `platform/projects` and
+   `ADDON_EXTRA_NAMESPACES`.
+
+In one step the project may lose a namespace while objects are left in it, and Argo CD can then
+not remove them.
 
 Turning the add-on off leaves the volume and the CRDs in place.
 

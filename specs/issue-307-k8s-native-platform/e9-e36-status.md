@@ -20,7 +20,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Waits | The session on flags |
 | S9.7 (#474) Guardrails and `flag-kill` | Waits | S9.4 and S9.6 |
-| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. Open: a check each minute from outside (account of the owner). The removal of EMF belongs to the PHP services |
+| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. Open: a check each minute from outside (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
 | S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. Open: the load all the time in test, and the proof in the off-peak window. The task names pull request 898 for it, but that one only removes AWS tools, so nobody works on the open part |
 | S9.10 (#477) Exposure ladder | Waits | S9.6 |
 | S9.11 (#478) Restore-drill reports | Waits | S9.4 and the databases |
@@ -56,7 +56,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.24 (#706) MFA and no static keys | Waits | The owner checks the accounts |
 | S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
 | S36.26 (#708) Policy pack for the new stack | Later | `scripts/contabo_preapply_guard.py` guards the plans today. The rest is a policy pack of its own |
-| S36.27 (#709) Stateful prune safety | Waits | The databases. Namespaces, CRDs and the metrics volume already have `Prune=false` |
+| S36.27 (#709) Stateful prune safety | Waits | The databases. `Prune=false` protects the namespaces and the CRDs of the Gateway API, Argo Rollouts and the monitoring. Not protected: the CRDs of cert-manager, Sealed Secrets and Traefik. Those of Argo CD have only `Delete=false`. The metrics volume has no such option; the operator keeps it when the store object goes |
 | S36.28 (#710) Rendered diff on pull requests | Waits | Service pull requests, after pull request 900 |
 | S36.29 (#711) RBAC gate | Mostly done | PT015 pins every rule of the pinned add-ons and fails on any change. Open: a check for wildcards in the service charts |
 | S36.30 (#712) Scorecard and manifest scan | Half done | The nightly Scorecard runs. The manifest scan belongs to the session on the supply chain |
@@ -79,7 +79,7 @@ One story of another epic was part of the task:
 
 | Story | State | Reason or next step |
 | --- | --- | --- |
-| S4.9 Memory budget | Check done | `scripts/platform_budget.py`, this pull request. Both clusters fit ([numbers](../../docs/observability.md#memory)). The measurement on the live clusters is open |
+| S4.9 Memory budget | Check done | `scripts/platform_budget.py`, this pull request. Both clusters fit ([numbers](../../docs/observability.md#memory)). Open: the measurement on the live clusters. The criterion on the gateway and `core-service` waits for them |
 
 ## Proposed drops
 

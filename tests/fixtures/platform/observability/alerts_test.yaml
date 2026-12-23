@@ -342,6 +342,8 @@ tests:
   - name: the tunnel is up and hands requests over
     interval: 1m
     input_series:
+      - series: 'up{namespace="observability",job="kube-state-metrics"}'
+        values: 1x30
       - series: 'cloudflared_tunnel_ha_connections{namespace="observability",pod="a"}'
         values: 4x30
       - series: 'cloudflared_tunnel_total_requests{namespace="observability",pod="a"}'
