@@ -252,7 +252,9 @@ public host after `serve: true` in step 4:
 | 503 | Traefik has the route, but no pod of the holding page is ready |
 
 A 404 of Traefik, a 502 or a 503 needs kube credentials to find the cause. Set
-`serve: false` again until then.
+`serve: false` again until then. One exception: in test the apex and `www` answer
+`404 page not found` until the first release of the website runs. That is expected, so
+leave `serve` on.
 
 After a 200 the kubectl checks of steps 1 and 2 stay **pending** in test: the state of the
 Applications, the Gateway and the HTTPRoute. Do them as soon as there are credentials, and

@@ -105,7 +105,9 @@ order below leaves no gap, under these conditions:
 
 **Test skipped these steps.** Nobody could reach its hosts yet, so the apex and `www` left the
 holding page before the first release of the website. Until that release runs, both answer
-`404 page not found`. The way back is step 4. So test does not show how Traefik breaks the tie.
+`404 page not found`. To go back, list the two hosts in `hostnames` of `values-test.yaml` again.
+Do not revert the change: that would also undo `Deny` and `deploy.test`. Test does not show how
+Traefik breaks the tie.
 
 Steps:
 
