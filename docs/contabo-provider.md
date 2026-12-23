@@ -493,7 +493,10 @@ Pulumi stacks and the live servers agree. Neither runs `up`, a writing
   operation is drift (fail closed). It is `pending` when only a plan
   step differs: the code on the default branch and the state disagree, for
   example a pull request that was applied with `/pulumi test up` but is not
-  merged yet, or a merged change not yet applied. Status precedence is failed (an
+  merged yet, or a merged change not yet applied. The exception is an applied but
+  unmerged pull request that created a `protect`ed resource (all Cloudflare edge and DNS
+  resources): the default branch does not have it, Pulumi refuses the delete, and the
+  status is failed. Status precedence is failed (an
   unreadable preview or any error diagnostic, whatever else was found), then
   drift, then pending, then clean. Failed, drift and pending all keep the
   run red.
@@ -514,7 +517,8 @@ Pulumi stacks and the live servers agree. Neither runs `up`, a writing
   up` while any open issue carries `contabo-drift-test`, which only drift or
   failed on `test` carries; pending does not. So the promotion flow, `/pulumi
   test up` then `/pulumi prod up` on the same PR, is not blocked by the pending
-  difference of that unmerged PR; it is blocked by out-of-band drift or a
+  difference of that unmerged PR, except when it created a protected resource and a
+  nightly check ran in between; it is blocked by out-of-band drift or a
   failed test check. The block runs from the dispatched PR head and the labels
   are maintainer-editable, so a maintainer can remove it; this is accepted
   residual risk, and the `contabo-prod` environment approval still applies.
