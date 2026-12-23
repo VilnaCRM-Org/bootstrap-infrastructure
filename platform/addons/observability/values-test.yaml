@@ -2,10 +2,15 @@ enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
-# The canary analysis reads the edge, the alert CanaryNeedsAttention Argo Rollouts.
+# The canary analysis reads the edge, the alert CanaryNeedsAttention Argo Rollouts. The
+# other two have alerts of their own.
 targets:
+  - namespace: argocd
+    ports: [8082]
   - namespace: argo-rollouts
     ports: [8090]
+  - namespace: cloudflared
+    ports: [2000]
   - namespace: edge
     ports: [9100]
 metrics:
@@ -20,3 +25,5 @@ alert:
         app.kubernetes.io/name: status-page
 alertmanager:
   receiver: none
+dashboards:
+  enabled: true

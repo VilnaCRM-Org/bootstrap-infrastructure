@@ -112,6 +112,7 @@ known_first_party = [
     "operator_seed_installation",
     "operator_seed_observation",
     "platform_admission",
+    "platform_budget",
     "platform_canary_e2e",
     "platform_chart_admission",
     "platform_chart_admission_cases",

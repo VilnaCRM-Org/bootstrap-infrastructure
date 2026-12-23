@@ -5,6 +5,9 @@ argo-cd:
   # Read by extraObjects below. PT017 refuses it in prod.
   statusPageReader:
     enabled: false
+  # Read by extraObjects below: vmagent of the add-on observability may find the metrics.
+  metricsReader:
+    enabled: false
   # The Role by which the status page of the test cluster lists Applications and reads the
   # pods here (docs/status-page.md). It is in this add-on because no other add-on may write
   # to this namespace. Read-only: no Secret, no ConfigMap, no exec, no port-forward and no
@@ -42,6 +45,34 @@ argo-cd:
           name: status-page
           namespace: status-page
       {{- end }}
+    # Target discovery of vmagent for the alerts on sync and drift (S36.38), the same Role
+    # as in every other namespace that it scrapes. tests/metricsreader_test.yaml pins it.
+    - |
+      {{- if .Values.metricsReader.enabled }}
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: observability-scrape
+        namespace: argocd
+      rules:
+        - apiGroups: [""]
+          resources: [endpoints, pods, services]
+          verbs: [get, list, watch]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: observability-scrape
+        namespace: argocd
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: Role
+        name: observability-scrape
+      subjects:
+        - kind: ServiceAccount
+          name: vmagent
+          namespace: observability
+      {{- end }}
   crds:
     install: true
     keep: true
@@ -50,6 +81,10 @@ argo-cd:
   global:
     networkPolicy:
       create: true
+      # Only the monitoring may read the metrics of the components.
+      metricsNamespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
     image:
       repository: quay.io/argoproj/argocd
       tag: v3.6.3@sha256:f2e45010dbd6aeff01b845d212b436b2d8e7f44d90d437274906c2ab21e59e0d
@@ -71,6 +106,9 @@ argo-cd:
       tag: 8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
   controller:
     replicas: 1
+    # Adds the Service of the port 8082, which the pod has open anyway.
+    metrics:
+      enabled: true
   repoServer:
     replicas: 1
     # How old a cached list of branches may be. The default is 2 minutes; a rollback of

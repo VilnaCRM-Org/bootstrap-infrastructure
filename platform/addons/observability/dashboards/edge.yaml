@@ -1,0 +1,40 @@
+# The way of a request into the cluster: tunnel, then Traefik (S36.18).
+title: Edge
+rows:
+  - title: Tunnel
+    panels:
+      - title: Connections to Cloudflare
+        unit: decimal
+        queries:
+          - {expr: 'cloudflared_tunnel_ha_connections{namespace="observability"}', legend: '{{pod}}'}
+      - title: Requests per second
+        unit: requests/sec
+        queries:
+          - {expr: 'sum(rate(cloudflared_tunnel_total_requests{namespace="observability"}[5m]))', legend: all}
+          - {expr: 'sum(rate(cloudflared_tunnel_request_errors{namespace="observability"}[5m]))', legend: not handed to Traefik}
+      - title: Answers by status code
+        unit: requests/sec
+        queries:
+          - {expr: 'sum by (status_code) (rate(cloudflared_tunnel_response_by_code{namespace="observability"}[5m]))', legend: '{{status_code}}'}
+  - title: Traefik
+    panels:
+      - title: Requests per second by route
+        unit: requests/sec
+        queries:
+          - {expr: 'sum by (router) (rate(traefik_router_requests_total{namespace="observability"}[5m]))', legend: '{{router}}'}
+      - title: 5xx answers per second by route
+        unit: requests/sec
+        queries:
+          - {expr: 'sum by (router) (rate(traefik_router_requests_total{namespace="observability",code=~"5.."}[5m]))', legend: '{{router}}'}
+      - title: 4xx answers per second by code, 429 is the rate limit
+        unit: requests/sec
+        queries:
+          - {expr: 'sum by (code) (rate(traefik_router_requests_total{namespace="observability",code=~"4.."}[5m]))', legend: '{{code}}'}
+      - title: Latency by route, 95th percentile
+        unit: seconds
+        queries:
+          - {expr: 'histogram_quantile(0.95, sum by (le, router) (rate(traefik_router_request_duration_seconds_bucket{namespace="observability"}[5m])))', legend: '{{router}}'}
+      - title: Memory
+        unit: bytes
+        queries:
+          - {expr: 'process_resident_memory_bytes{namespace="observability",job="traefik-metrics"}', legend: '{{pod}}'}

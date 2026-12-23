@@ -97,6 +97,25 @@ With that proposal, the trust would rest on the edge NetworkPolicy: in tunnel mo
 only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
 `cloudflared` can reach Traefik.
 
+## Rate limit
+
+Each visitor may send 10000 requests in 5 minutes to each Traefik pod (S36.8). After that Traefik
+answers 429, and the allowance refills at 33 requests a second. A visitor is a value of
+`CF-Connecting-IP`; behind the tunnel every request has the address of the connector, so the
+render fails when the limit counts by anything else or outside tunnel mode. The entry point of
+the synthetic load has no limit, because all its requests come from one Job. The count is per
+pod: with two pods in prod a visitor can reach up to 20000.
+
+It is on in test only. Prod gets the same lines of `values-test.yaml` in a pull request of its
+own, after two conditions: test ran with it for a few days without a 429 for a real visitor, and
+the [check of the client address](#check-the-client-address) passed in test. If a client could
+choose the value of the header, it could avoid the limit. It would not become worse than without
+one. The change restarts Traefik, so no canary may run ([Restart Traefik](#restart-traefik)).
+
+Requests that Cloudflare answers from its cache never reach the limit. The country block of
+S36.8 is not here; where it belongs is an open decision of the owner
+([E9 and E36 status](../specs/issue-307-k8s-native-platform/e9-e36-status.md)).
+
 ## Exposure modes
 
 `edge.mode` names the mode, and the `traefik` values carry it out. The render

@@ -109,3 +109,78 @@ def test_no_rules_or_a_failed_render_fails(
     assert run_rules(tmp_path, "kind: Service\n", code) == expected
     assert "error: " in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def monitor(regex: str) -> dict[str, Any]:
+    drop = {"action": "drop", "regex": "requests_total"}
+    keep = {"action": "keep", "regex": regex}
+    spec = {"endpoints": [{"metricRelabelings": [drop, keep]}, {"port": "own"}]}
+    return {"kind": "ServiceMonitor", "spec": spec}
+
+
+def deployment(*args: str) -> dict[str, Any]:
+    spec = {"containers": [{"args": list(args)}, {"name": "bare"}]}
+    return {"kind": "Deployment", "spec": {"template": {"spec": spec}}}
+
+
+def alert(name: str, expr: str) -> dict[str, Any]:
+    doc = rule("alerts")
+    doc["spec"]["groups"][0]["rules"] = [{"alert": name, "expr": expr}]
+    return doc
+
+
+def board(query: str) -> dict[str, Any]:
+    plugin = {"spec": {"plugin": {"spec": {"query": query}}}}
+    panel = {"spec": {"display": {"name": "Load"}, "queries": [plugin]}}
+    spec = {"panels": {"p": panel}}
+    dashboard = {"kind": "Dashboard", "metadata": {"name": "edge"}, "spec": spec}
+    text = yaml.safe_dump_all([{"kind": "Project"}, dashboard])
+    return {"kind": "ConfigMap", "data": {"board.yaml": text}}
+
+
+def lint(*docs: dict[str, Any]) -> list[str]:
+    return list(po.lint({"test": yaml.safe_dump_all(docs)}))
+
+
+def test_metric_names_ignore_labels_functions_and_strings() -> None:
+    query = 'sum by (code) (rate(a_total{x="b{c",y=~"d.*"}[5m])) / job:b {} > 0'
+    assert po.metric_names(query) == {"a_total", "job:b"}
+
+
+def test_a_metric_that_nothing_collects_is_found() -> None:
+    problems = lint(monitor("a_total|b_.+"), alert("X", "a_total{} + b_c{} + a{} > 0"))
+    assert problems == ["test: rule X: nothing collects a"]
+
+
+def test_dashboards_are_read_and_need_a_selector() -> None:
+    empty = {"kind": "ConfigMap"}
+    kept = monitor("a_total")
+    assert lint(empty, kept, board("rate(a_total{}[5m])")) == []
+    lost = "test: dashboard edge, Load: nothing collects b"
+    assert lint(kept, board("b{}")) == [lost]
+    bare = "test: dashboard edge, Load: a metric needs a selector in braces"
+    assert lint(kept, board("a_total")) == [bare]
+
+
+def test_allowlists_recorded_and_own_metrics_are_known() -> None:
+    recorded = rule("r")
+    recorded["spec"]["groups"][0]["rules"] = [{"record": "a:b", "expr": "up{}"}]
+    allowed = deployment("--port=1", "--metric-allowlist=kube_a,kube_b.*")
+    expression = "a:b{} + kube_a{} + kube_bc{} + up{}"
+    assert lint(recorded, allowed, alert("X", expression)) == []
+
+
+@pytest.mark.parametrize(("query", "code"), [("a{} > 0", 0), ("b{} > 0", 1)])
+def test_lint_renders_every_environment(capsys: Any, query: str, code: int) -> None:
+    seen = []
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        seen.append(next(Path(arg).name for arg in argv if "values-" in arg))
+        text = yaml.safe_dump_all([monitor("a"), alert("X", query)])
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    assert po.main(["lint", "--helm", "helm"], pt.Deps(runner=runner)) == code
+    assert sorted(seen) == ["values-local.yaml", "values-prod.yaml", "values-test.yaml"]
+    output = capsys.readouterr()
+    assert ("nothing collects b" in output.err) is bool(code)
+    assert ("is collected" in output.out) is not bool(code)

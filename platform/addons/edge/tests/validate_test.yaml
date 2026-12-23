@@ -191,3 +191,26 @@ tests:
     set: {gateway: {loadNamespaces: [crm]}}
     asserts:
       - failedTemplate: {errorPattern: "crm has no listener"}
+  - it: a rate limit that counts the connector as the only visitor fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {traefik.providers.file.content.http.middlewares.rate-limit.rateLimit.sourceCriterion: {requestHost: true, requestHeaderName: null}}
+    asserts:
+      - failedTemplate: {errorPattern: "must count by the header CF-Connecting-IP"}
+  - it: a rate limit without a burst fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {traefik.providers.file.content.http.middlewares.rate-limit.rateLimit.burst: null}
+    asserts:
+      - failedTemplate: {errorPattern: "needs average, period and burst"}
+  - it: a rate limit that is named but not defined fails the render
+    set: {traefik.ports.web.http.middlewares: [drop-forwarded@file, rate-limit@file]}
+    asserts:
+      - failedTemplate: {errorPattern: "must count by the header CF-Connecting-IP"}
+  - it: a rate limit where visitors write the header themselves fails the render
+    values: [../values.yaml, ../values-test.yaml, values/no-load.yaml, values/hostport.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: "rate-limit needs edge.mode tunnel"}
+  - it: a rate limit on the synthetic load fails the render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {traefik.ports.load.http.middlewares: [drop-forwarded@file, rate-limit@file]}
+    asserts:
+      - failedTemplate: {errorPattern: "load must treat request headers as traefik.ports.web does, without the rate limit"}

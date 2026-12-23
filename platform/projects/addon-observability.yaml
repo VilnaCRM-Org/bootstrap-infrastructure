@@ -2,7 +2,8 @@
 # cluster-scoped kind is CustomResourceDefinition (the operator's own kinds): the
 # add-on has no ClusterRole. The other namespaces receive only the Roles by which the
 # operator and vmagent work there (PT015). A Role write can escalate inside these namespaces; CODEOWNERS review of /platform/ is
-# the control. It may not write a Secret.
+# the control. It may not write a Secret, and ED009 keeps SealedSecret out as well, because
+# Traefik can read the Secrets of the website namespaces.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -20,6 +21,8 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: cert-manager
     - server: https://kubernetes.default.svc
+      namespace: cloudflared
+    - server: https://kubernetes.default.svc
       namespace: edge
     - server: https://kubernetes.default.svc
       namespace: website
@@ -30,9 +33,13 @@ spec:
       kind: CustomResourceDefinition
   namespaceResourceWhitelist:
     - group: ''
+      kind: ConfigMap
+    - group: ''
       kind: Service
     - group: ''
       kind: ServiceAccount
+    - group: apps
+      kind: DaemonSet
     - group: apps
       kind: Deployment
     - group: monitoring.coreos.com

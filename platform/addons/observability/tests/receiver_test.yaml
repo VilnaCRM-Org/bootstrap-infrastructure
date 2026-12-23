@@ -1,0 +1,74 @@
+suite: receivers of Alertmanager
+templates:
+  - templates/alerting.yaml
+  - templates/metrics.yaml
+  - templates/networkpolicy.yaml
+  - templates/rules.yaml
+release:
+  name: observability
+  namespace: observability
+values: [../values.yaml, ../values-prod.yaml]
+tests:
+  - it: today nobody is notified, no Secret exists and HTTPS is closed
+    asserts:
+      - hasDocuments: {count: 2}
+        template: templates/alerting.yaml
+      - lengthEqual: {path: spec.egress, count: 2}
+        template: templates/networkpolicy.yaml
+        documentSelector: {path: metadata.name, value: alertmanager}
+      - equal: {path: 'spec.groups[2].rules[0].alert', value: AlertsReachNobody}
+        template: templates/rules.yaml
+  - it: Slack reads its address from a file of a Secret that is not in Git
+    set:
+      alertmanager.receiver: slack
+      alertmanager.slack:
+        channel: "#alerts"
+    asserts:
+      - equal: {path: spec.secrets, value: [alertmanager-slack]}
+        template: templates/alerting.yaml
+        documentIndex: 1
+      - matchRegex: {path: spec.configRawYaml, pattern: 'api_url_file: /etc/vm/secrets/alertmanager-slack/url'}
+        template: templates/alerting.yaml
+        documentIndex: 1
+      - notMatchRegex: {path: spec.configRawYaml, pattern: 'https?://|heartbeat'}
+        template: templates/alerting.yaml
+        documentIndex: 1
+      - hasDocuments: {count: 2}
+        template: templates/alerting.yaml
+      - notEqual: {path: 'spec.groups[2].rules[0].alert', value: AlertsReachNobody}
+        template: templates/rules.yaml
+  - it: with a receiver only HTTPS to public addresses opens
+    set:
+      alertmanager.receiver: slack
+      alertmanager.slack:
+        channel: "#alerts"
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: alertmanager}
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 3}
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 0.0.0.0/0
+                  except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+            ports: [{protocol: TCP, port: 443}]
+  - it: the heartbeat works without Slack, and the reminder stays
+    set: {alertmanager.heartbeat.enabled: true}
+    asserts:
+      - equal: {path: spec.secrets, value: [alertmanager-heartbeat]}
+        template: templates/alerting.yaml
+        documentIndex: 1
+      - matchRegex: {path: spec.configRawYaml, pattern: 'url_file: /etc/vm/secrets/alertmanager-heartbeat/url'}
+        template: templates/alerting.yaml
+        documentIndex: 1
+      - equal: {path: 'spec.groups[2].rules[0].alert', value: AlertsReachNobody}
+        template: templates/rules.yaml
+      - equal: {path: 'spec.groups[2].rules[1].alert', value: Heartbeat}
+        template: templates/rules.yaml
+  - it: Slack without a channel does not render
+    set: {alertmanager.receiver: slack}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "alertmanager.receiver slack needs slack.channel such as #alerts"}

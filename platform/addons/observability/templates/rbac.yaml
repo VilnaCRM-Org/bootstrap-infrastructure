@@ -198,7 +198,8 @@ subjects:
     name: victoria-metrics-operator
     namespace: {{ $ns }}
 {{- end }}
-{{- range $name := fromJsonArray (include "observability.scraped" .) }}
+{{- /* The Role in argocd is part of the add-on argocd: no other may write there. */}}
+{{- range $name := without (fromJsonArray (include "observability.scraped" .)) "argocd" }}
 ---
 # Target discovery of vmagent.
 apiVersion: rbac.authorization.k8s.io/v1

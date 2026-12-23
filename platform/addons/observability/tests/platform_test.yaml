@@ -1,0 +1,101 @@
+suite: nodes, delivery, tunnel, traffic and dashboards
+templates:
+  - templates/dashboards.yaml
+  - templates/delivery.yaml
+  - templates/nodes.yaml
+  - templates/traffic.yaml
+  - templates/tunnel.yaml
+release:
+  name: observability
+  namespace: observability
+tests:
+  - it: nothing renders while the add-on is off
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the node exporter has no access to the host and no right in the cluster
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/nodes.yaml
+    documentIndex: 2
+    asserts:
+      - isKind: {of: DaemonSet}
+      - notExists: {path: spec.template.spec.hostNetwork}
+      - notExists: {path: spec.template.spec.hostPID}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.volumes, value: [{name: node-disk, emptyDir: {}}]}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --collector.disable-defaults}
+  - it: only vmagent reads the node exporter, which connects to nothing
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/nodes.yaml
+    documentIndex: 3
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - lengthEqual: {path: 'spec.ingress[0].from', count: 1}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/name"]', value: vmagent}
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 9100}]}
+      - notExists: {path: spec.egress}
+  - it: prod expects three nodes and two connectors
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - matchRegex: {path: 'spec.groups[0].rules[0].expr', pattern: '< 3$'}
+        template: templates/nodes.yaml
+        documentIndex: 5
+      - matchRegex: {path: 'spec.groups[0].rules[1].expr', pattern: '< 2$'}
+        template: templates/tunnel.yaml
+        documentIndex: 1
+  - it: without the targets there is no alert about Argo CD and the tunnel
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {targets: [{namespace: edge, ports: [9100]}]}
+    templates: [templates/delivery.yaml, templates/tunnel.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: prod compares the traffic with six days, as long as the store has them
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/traffic.yaml
+    asserts:
+      - equal: {path: 'spec.groups[0].name', value: website-traffic}
+      - matchRegex: {path: 'spec.groups[0].rules[3].expr', pattern: 'offset 6d\)\)\) >= 400\)$'}
+      - notMatchRegex: {path: 'spec.groups[0].rules[3].expr', pattern: offset 7d}
+  - it: a store of one day cannot compare days
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {metrics.retention: 1d}
+    template: templates/traffic.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "metrics.retention must be 2d or more, because TrafficDrop compares with the days before"}
+  - it: prod has no dashboards until somebody can open them
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/dashboards.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the dashboards are read-only and their proxy knows one host
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/dashboards.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "readonly: true"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "allowed_hosts: \\[vmsingle-metrics.observability.svc\\]"}
+      - matchRegex: {path: 'data["config.yaml"]', pattern: "disable_local: true"}
+  - it: there is one dashboard per service, one of the edge and one of the platform
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/dashboards.yaml
+    documentIndex: 1
+    asserts:
+      - exists: {path: 'data["edge.yaml"]'}
+      - exists: {path: 'data["platform.yaml"]'}
+      - matchRegex: {path: 'data["service-website.yaml"]', pattern: exported_namespace="website-test",name="website"}
+      - notMatchRegex: {path: 'data["service-website.yaml"]', pattern: SERVICE|NAMESPACE}
+  - it: nobody may connect to the dashboards, and they reach only the store
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/dashboards.yaml
+    documentIndex: 4
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - notExists: {path: spec.ingress}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal: {path: 'spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/name"]', value: vmsingle}
+      - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 8428}]}

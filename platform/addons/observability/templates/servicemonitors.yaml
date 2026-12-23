@@ -52,7 +52,7 @@ spec:
 {{- end }}
 {{- if eq .namespace "argo-rollouts" }}
 ---
-# The phase of every Rollout, for the alert CanaryNeedsAttention.
+# The phase and the ready pods of every Rollout.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -69,7 +69,7 @@ spec:
       metricRelabelings:
         - action: keep
           sourceLabels: [__name__]
-          regex: rollout_info|process_.+
+          regex: rollout_info(_replicas_(available|desired))?|process_.+
 {{- end }}
 {{- end }}
 {{- end }}

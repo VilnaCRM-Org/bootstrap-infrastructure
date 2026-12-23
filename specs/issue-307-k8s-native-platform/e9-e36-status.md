@@ -1,0 +1,108 @@
+# Status of the epics E9 and E36
+
+State of 2026-12-23, after the pull request that adds this file. The website is the only live
+service. The stories are in [epics.md](epics.md). Nothing is dropped here: each "Proposed drop"
+is a proposal, and the owner decides ([list](#proposed-drops)).
+
+- **Done**: the code is in this repository. "Not live" says what a person still has to do.
+- **Needed now**: protects the live website and is not finished.
+- **Waits**: for the service or the story named in the last column.
+
+## E9 Observability
+
+| Story | State | Reason or next step |
+| --- | --- | --- |
+| S9.1 (#468) Metrics store | Done | On in test and prod. The issue can be closed |
+| S9.2 (#469) Rules and Alertmanager | Done | The issue can be closed. The receiver is S36.17 |
+| S9.3 (#470) VictoriaLogs and Vector | Waits | For the first backend. The website writes no log that an alert needs |
+| S9.4 (#471) alert-bridge | Waits | S9.3, S37.2 and the App `vilna-dispatch`. It is a Rust service of its own |
+| S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
+| S9.6 (#473) Flag relay and `flags-lint` | Waits | The session on flags |
+| S9.7 (#474) Guardrails and `flag-kill` | Waits | S9.4 and S9.6 |
+| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. Open: a check each minute from outside (account of the owner). The removal of EMF belongs to the PHP services |
+| S9.9 (#476) Synthetic load | Pull request 898 | Not touched here |
+| S9.10 (#477) Exposure ladder | Waits | S9.6 |
+| S9.11 (#478) Restore-drill reports | Waits | S9.4 and the databases |
+| S9.12 (#479) Saturation of the monitoring | Done for the metrics | This pull request: memory, lost data, failing rules and notifications; disk and volume existed. The logs follow with S9.3 |
+
+## E36 Parity
+
+| Story | State | Reason or next step |
+| --- | --- | --- |
+| S36.1 (#683) Quality target before publish | Waits | Release workflows, near pull request 900. Not a monitoring change |
+| S36.2 (#684) Verification before promotion | Waits | S37.3 and S37.4 |
+| S36.3 (#685) Cross-service e2e | Waits | The backends |
+| S36.4 (#686) Prod smoke and content probe | Waits | Pull request 900 checks the commit that prod serves after a release. A marker text needs a change in `scripts/contabo_site_probe.py`, which pull request 897 edits now |
+| S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
+| S36.6 (#688) Canary signal at low traffic | Done | The canary reads the edge and the synthetic load (S9.9); no data pauses it. The criterion says "aborts": the owner accepted or changes that with S9.9 |
+| S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
+| S36.8 (#690) Rate limit and country block | Rate limit done, on in test | Prod after the header check in test. The country block needs a decision, see below |
+| S36.9 (#691) HTTPS and TLS floor | Closed | |
+| S36.10 (#692) Edge logs and metrics | Metrics done | Requests, 4xx, 5xx and limited (429) per route, on the dashboard Edge. The logs wait for S9.3, the blocked counters for S36.7 |
+| S36.11 (#693) Alert parity | Done for the website | This pull request: 5xx, latency, flood, drop, availability. The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
+| S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest changes `pulumi/clusters` after pull request 897 |
+| S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. See the proposed drops |
+| S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
+| S36.15 (#697) Log archive | Waits | S9.3 |
+| S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
+| S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Deploy messages follow later |
+| S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test. Databases, Kafka and cost follow with their exporters |
+| S36.19 (#701) Dashboard per service | Done for the website | This pull request: rendered by the add-on for each entry of `services`, not by the library chart, because one place then checks the metrics. The deploy durations are missing |
+| S36.20 (#702) Previews | Waits | The frontends |
+| S36.21 (#703) Account baseline | Waits | S36.16; the AWS part is a proposed drop |
+| S36.22 (#704) Control-plane alerts | Waits | Cloudflare notifications change `pulumi/clusters`, after pull request 897 |
+| S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. Owner: an account at a monitor, and an uptime check on the website |
+| S36.24 (#706) MFA and no static keys | Waits | The owner checks the accounts |
+| S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
+| S36.26 (#708) Policy pack for the new stack | Waits | `scripts/contabo_preapply_guard.py` guards the plans today. The rest touches files of pull request 897 |
+| S36.27 (#709) Stateful prune safety | Waits | The databases. Namespaces, CRDs and the metrics volume already have `Prune=false` |
+| S36.28 (#710) Rendered diff on pull requests | Waits | Service pull requests, after pull request 900 |
+| S36.29 (#711) RBAC gate | Mostly done | PT015 pins every rule of the pinned add-ons and fails on any change. Open: a check for wildcards in the service charts |
+| S36.30 (#712) Scorecard and manifest scan | Half done | The nightly Scorecard runs. The manifest scan belongs to the session on the supply chain |
+| S36.31 (#713) Pins of workflows | Waits | No `uses:` with a branch or a tag is left here. The one rule for all repositories is open |
+| S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |
+| S36.33 (#715) Runner image on GHCR | Proposed drop | |
+| S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist. Restore follows the databases |
+| S36.35 (#717) Security baseline document | Waits | S36.13 and S36.27 |
+| S36.36 (#718) Rotation and expiry | Waits | The rotation per secret is in `cluster-secrets.json`; expiry dates are not. Certificates have alerts |
+| S36.37 (#719) Evidence collector | Waits | S36.35. Its AWS part is a proposed drop |
+| S36.38 (#720) Argo CD alerts | Done | This pull request |
+| S36.39 (#721) Cost labels | Waits | A second service. With one, all cost has one owner |
+| S36.40 (#722) Cost delta | Waits | Pull request 897 changes the cost ledger |
+| S36.41 (#723) Reviewer for prod | Waits | `user-service` and the gateway |
+| S36.42 (#724) Valkey TLS and AUTH | Waits | The session on Valkey |
+| S36.43 (#725) PostgreSQL audit log | Waits | The session on databases, and S9.3 |
+| S36.44 (#726) Availability record | Waits | The databases and the signature of the owner |
+
+One story of another epic was part of the task:
+
+| Story | State | Reason or next step |
+| --- | --- | --- |
+| S4.9 Memory budget | Check done | `scripts/platform_budget.py`, this pull request. Both clusters fit ([numbers](../../docs/observability.md#memory)). The measurement on the live clusters is open |
+
+## Proposed drops
+
+Only the owner decides. Each one made sense only with AWS, or repeats something that exists.
+
+| Story or part | Why it can go |
+| --- | --- |
+| S36.33 Runner image on GHCR | It exists so that ECR can be removed. AWS is gone, and no workflow pulls an image of ECR |
+| S36.21, the AWS part (PM-199 to PM-201, "the empty AWS accounts") | There is no AWS account left to list |
+| S36.26, the IAM pins and the access analyzer | Already recorded as void in the story; the criterion on exceptions can go with it |
+| S36.37, the AWS evidence | The workflow `Well-Architected Evidence` collects it from accounts that are gone |
+| S9.8, the removal of CloudWatch EMF, Synthetics, dashboards and alarms | The AWS side is gone. Only a search in the PHP code is left, which belongs to those repositories |
+| S36.13, a bucket of its own with 365 days for access and WAF logs | One bucket with 400 days keeps them longer |
+
+## Decisions for the owner
+
+1. **Alert receiver:** which Slack channel (ADR-30), and which monitor outside for the heartbeat and
+   a check of the website each minute. Until then nobody gets a message.
+2. **Rate limit in prod:** on after the check in test? It trusts `CF-Connecting-IP` for counting only
+   (ADR-52, open point 1).
+3. **Country block (RU):** keep it? If yes, the recommendation is one custom rule at Cloudflare in
+   `pulumi/clusters` instead of a country database in the cluster. It costs nothing, needs no
+   monthly update and stops the request before the server.
+4. **Coraza WAF:** may it wait for the first backend, as proposed above?
+5. **Dashboards:** is `kubectl port-forward` enough, or should they get a host behind Cloudflare
+   Access? The second needs a filter in front of Perses first.
+6. The proposed drops.

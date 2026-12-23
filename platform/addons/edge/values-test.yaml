@@ -16,6 +16,10 @@ traefik:
       vilna.io/restart: "1"
   # Entry point of the synthetic load. Both values are equal (ED010).
   ports:
+    # The limit is for the internet: the load has one source, so it must not have it.
+    web:
+      http:
+        middlewares: [drop-forwarded@file, rate-limit@file]
     load: {enabled: true}
   service:
     additionalServices:
@@ -23,3 +27,16 @@ traefik:
   providers:
     kubernetesGateway:
       namespaces: [edge, holding-page, website-test]
+    # 10000 requests in 5 minutes per visitor and Traefik pod, then 429 (S36.8,
+    # docs/edge.md, "Rate limit"). Prod follows with the same lines after test.
+    file:
+      content:
+        http:
+          middlewares:
+            rate-limit:
+              rateLimit:
+                average: 10000
+                period: 5m
+                burst: 10000
+                sourceCriterion:
+                  requestHeaderName: CF-Connecting-IP

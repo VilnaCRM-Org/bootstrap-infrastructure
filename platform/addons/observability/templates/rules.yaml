@@ -112,6 +112,15 @@ spec:
           annotations:
             summary: Alertmanager has no receiver, so nobody is notified of any alert.
         {{- end }}
+        {{- if .Values.alertmanager.heartbeat.enabled }}
+        # Fires always. The monitor outside the cluster raises the alarm when it stops.
+        - alert: Heartbeat
+          expr: vector(1)
+          labels:
+            severity: none
+          annotations:
+            summary: The alerting of this cluster works.
+        {{- end }}
         {{- range $job := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
         - alert: MetricsSourceMissing
           expr: absent(up{job="{{ $job }}"} == 1)
