@@ -17,6 +17,34 @@ prod. The design, the trust analysis and the exact form of `release.yaml` are in
 A build that fails a check opens nothing and fails the run; other services are not affected. A service without
 `release.yaml` on `main`, without a newer build or without public packages is skipped with a message.
 
+### An image keeps the files of the last release
+
+An open page loads more scripts later. So the image of `website` also holds the files of the image before it, which its
+publish takes from the released image. The signed provenance names that image (`PREDECESSOR_DIGEST`). For the services in
+`PREDECESSOR_SERVICES` of `scripts/release_pr.py`, `release-pr.yml` compares it, on every platform, with `image.digest`
+of `release.yaml` on `main`:
+
+| The image was built on | Result |
+| --- | --- |
+| The released image, or on none while nothing is released | Goes on |
+| Anything else | No release pull request, a notice, and the run stays green |
+
+**The usual cause is two pushes in a row:** the first is released after the second was built. **The way out is the next push
+to `main`.** To publish the same commit again does not help, because it reads the same `release.yaml`.
+
+**For an urgent fix** a maintainer starts **Release PR** with `service` and `allow-stale-predecessor`. All other checks stay. The
+pull request then says that the files of the last release are missing: an open page can fail to load a script until it is
+reloaded. A person merges it. The schedule does not try again to merge it, also with `RELEASE_AUTO_MERGE`.
+
+**Not covered: prod can skip releases that only test had.** An image is sure to keep the files of the two builds before
+it, and older ones for 14 days (`docs/serving.md` of `website`). If prod is more than two releases **and** more than 14 days behind,
+open pages of prod can miss a script. `promote.yml` does not check it. A gate would lock prod out: every newer release
+is still further away. So do not leave prod behind for two weeks.
+
+The check `release / Release shape` does not repeat this rule. It judges whether a release is genuine, and it would stop
+the urgent fix too. An open release pull request cannot become stale unnoticed: another release changes the same lines, so
+GitHub reports a conflict.
+
 ### When the workflows run
 
 `release-pr.yml` and `promote.yml` ask GitHub for a run every 15 minutes, but GitHub drops most of these runs. On
@@ -310,8 +338,9 @@ has no pull request, so nothing after it can be released until `BASELINES` is mo
 
 ## Manual run
 
-A maintainer can start the workflow with two optional inputs. `service` limits the run to one service. `source-sha`
+A maintainer can start the workflow with optional inputs. `service` limits the run to one service. `source-sha`
 releases that published commit of `main` instead of the newest one; it must still be newer than the released commit.
+A third one, `allow-stale-predecessor`, is only for [an urgent fix](#an-image-keeps-the-files-of-the-last-release).
 There is no input for a digest.
 
 ## Owner steps
@@ -449,6 +478,7 @@ The owner decided on 2026-12-22 to do these two steps after the first release.
 | `cosign verify failed` | The build is not proven to come from `main` through `service-publish.yml`. Do not release it by hand |
 | `does not descend from the released` | A downgrade, or `main` of the service was rewritten |
 | `is not on the list of mergers`, `has no merged pull request`, `is by an App and changes` | See [Who may merge released code](#who-may-merge-released-code) |
+| `was not built on the released image` | A notice, no error. Push to `main` again, see [An image keeps the files of the last release](#an-image-keeps-the-files-of-the-last-release) |
 | `is not in a canonical form` | Someone edited `release.yaml`. Restore the last file that the App wrote |
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |
 | `several commits answer` | A canary is running or paused in test |

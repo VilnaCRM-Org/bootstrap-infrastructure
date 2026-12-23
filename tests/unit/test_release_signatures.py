@@ -26,7 +26,7 @@ MAIN = ["d" * 40, "e" * 40]
 
 
 def statement(
-    predicate: str, *, name: str = IMAGE, digest: str = "b" * 64, **extra: Any
+    predicate: str, /, *, name: str = IMAGE, digest: str = "b" * 64, **extra: Any
 ) -> str:
     body = {
         "predicateType": predicate,
@@ -69,8 +69,10 @@ def root(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def verify(root: Path, runner: FakeRunner, repo: str = "website") -> None:
-    sig.Verifier(root, runner).verify(repo, SOURCE, IMAGE, DIGEST, CHART)
+def verify(
+    root: Path, runner: FakeRunner, repo: str = "website"
+) -> frozenset[str | None]:
+    return sig.Verifier(root, runner).verify(repo, SOURCE, IMAGE, DIGEST, CHART)
 
 
 def test_both_artifacts_and_all_attestations_are_checked_with_both_methods(
@@ -186,6 +188,56 @@ def test_attestations_must_be_two_statements_about_this_image(
 ) -> None:
     with pytest.raises(sig.SignatureError, match="do not match the image"):
         verify(root, FakeRunner(lines={"spdxjson": lines}))
+
+
+SLSA = sig.ATTESTATION_TYPES["slsaprovenance1"]
+RELEASED, OTHER = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+
+
+def build(digest: str | None) -> dict[str, Any]:
+    args = {"build-arg:COMMIT_SHA": SOURCE}
+    if digest is not None:
+        args["build-arg:PREDECESSOR_DIGEST"] = digest
+    parameters = {"request": {"args": args}}
+    return {"buildDefinition": {"externalParameters": parameters}}
+
+
+def built_on(digest: str | None) -> str:
+    """Return provenance as BuildKit writes it for one platform."""
+    return statement(SLSA, predicate=build(digest))
+
+
+@pytest.mark.parametrize(
+    ("lines", "found"),
+    [
+        ([built_on(RELEASED)] * 2, {RELEASED}),
+        ([built_on(None)] * 2, {None}),
+        ([statement(SLSA)] * 2, {None}),
+        ([statement(SLSA, predicate=[])] * 2, {None}),
+        # The platforms differ: every value is reported, so none is taken for all.
+        ([built_on(RELEASED), built_on(None)], {RELEASED, None}),
+        ([built_on(RELEASED), built_on(OTHER)], {RELEASED, OTHER}),
+    ],
+)
+def test_the_predecessor_comes_from_the_provenance_of_every_platform(
+    root: Path, lines: list[str], found: set[str | None]
+) -> None:
+    assert verify(root, FakeRunner(lines={sig.PROVENANCE: lines})) == found
+
+
+def test_a_predecessor_in_another_attestation_does_not_count(root: Path) -> None:
+    lines = [statement(SPDX, predicate=build(RELEASED))] * 2
+    assert verify(root, FakeRunner(lines={"spdxjson": lines})) == {None}
+
+
+def test_the_predecessors_of_both_methods_count(root: Path) -> None:
+    class Split(FakeRunner):
+        def __call__(self, argv: Sequence[str]) -> str:
+            digest = RELEASED if "--key" in argv else OTHER
+            self.lines = {sig.PROVENANCE: [built_on(digest)] * 2}
+            return super().__call__(argv)
+
+    assert verify(root, Split()) == {RELEASED, OTHER}
 
 
 def test_run_returns_stdout_and_hides_the_output_of_a_failure() -> None:

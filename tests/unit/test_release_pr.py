@@ -224,14 +224,16 @@ class FakeRegistry:
 class FakeVerifier:
     """Records what was verified; refuses when told to."""
 
-    def __init__(self, error: str = "") -> None:
+    def __init__(self, error: str = "", *built_on: str | None) -> None:
         self.calls: list[tuple[str, ...]] = []
         self.error = error
+        self.built_on = frozenset(built_on or {IMAGE})
 
-    def verify(self, *args: str) -> None:
+    def verify(self, *args: str) -> frozenset[str | None]:
         self.calls.append(args)
         if self.error:
             raise sig.SignatureError(self.error)
+        return self.built_on
 
 
 @pytest.fixture(autouse=True)
@@ -283,8 +285,9 @@ def test_the_newest_finished_publish_is_verified_and_planned(
 
 def test_the_first_release_replaces_the_placeholder() -> None:
     github = FakeGitHub(rr.placeholder("website"))
-    plan = planner(github, FakeRegistry(C1)).plan("website")
-    assert plan.action == "open" and plan.current is None
+    verifier = FakeVerifier("", None)
+    plan = planner(github, FakeRegistry(C1), verifier).plan("website")
+    assert plan.action == "open" and plan.current is None and not plan.stale
     assert plan.record is not None and plan.record["source_sha"] == C1
 
 
@@ -320,6 +323,53 @@ def test_the_merge_of_a_release_does_not_cause_the_next_one() -> None:
     plan = planner(github, FakeRegistry(C2)).plan("website")
     assert (plan.action, plan.reason) == ("none", "only the release file changed")
     assert plan.current == C1
+
+
+OTHER = "sha256:" + "d" * 64
+
+
+@pytest.mark.parametrize("built_on", [(OTHER,), (None,), (IMAGE, None), (IMAGE, OTHER)])
+def test_an_image_without_the_files_of_the_last_release_waits(
+    built_on: tuple[str | None, ...],
+) -> None:
+    """Two pushes in a row: the first is released after the second was built."""
+    verifier = FakeVerifier("", *built_on)
+    planned = planner(released(), FakeRegistry(C2), verifier)
+    plan = planned.plan("website")
+    assert (plan.action, plan.current, plan.record) == ("stale", C1, None)
+    assert f"the image of {C2} was not built on the released image" in plan.reason
+    assert "the next push to main builds a fitting image" in plan.reason
+    # The same for a commit that a maintainer names, unless they ask for it.
+    assert planned.plan("website", C2).action == "stale"
+    urgent = planned.plan("website", None, True)
+    assert (urgent.action, urgent.stale, urgent.forced) == ("open", True, False)
+    assert urgent.record == asdict(record(C2))
+
+
+def test_the_first_release_has_no_predecessor() -> None:
+    github = FakeGitHub(rr.placeholder("website"))
+    plan = planner(github, FakeRegistry(C1)).plan("website")
+    assert plan.action == "stale" and "there is none" in plan.reason
+
+
+def test_an_urgent_release_of_a_fitting_image_is_an_ordinary_one() -> None:
+    plan = planner(released(), FakeRegistry(C2)).plan("website", None, True)
+    assert plan == rp.Plan("website", "open", "verified", C1, asdict(record(C2)))
+
+
+def test_an_urgent_release_must_be_proven_too() -> None:
+    verifier = FakeVerifier("not proven")
+    with pytest.raises(sig.SignatureError, match="not proven"):
+        planner(released(), FakeRegistry(C4), verifier).plan("website", None, True)
+
+
+def test_other_services_need_no_predecessor(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert rp.PREDECESSOR_SERVICES == {"website"}
+    monkeypatch.setattr(rp, "PREDECESSOR_SERVICES", frozenset({"crm"}))
+    verifier = FakeVerifier("", None)
+    assert planner(released(), FakeRegistry(C2), verifier).plan("website").reason == (
+        "verified"
+    )
 
 
 def test_an_artifact_that_is_not_proven_is_refused() -> None:
@@ -432,6 +482,24 @@ def open_plan(sha: str = C3, **overrides: Any) -> rp.Plan:
 
 def publish(github: FakeGitHub, plan: rp.Plan) -> str:
     return rp.Publisher(github, BOT).open(plan)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_the_pull_request_says_when_files_are_missing(
+    monkeypatch: pytest.MonkeyPatch, stale: bool
+) -> None:
+    github, bodies = released(), []
+    real = github._post
+
+    def post(path: str, payload: Any) -> Any:
+        if path == "pulls":
+            bodies.append(payload["body"])
+        return real(path, payload)
+
+    monkeypatch.setattr(github, "_post", post)
+    publish(github, open_plan(stale=stale))
+    (body,) = bodies
+    assert ("the files of the last release are missing" in body) is stale
 
 
 def test_the_pull_request_changes_only_the_release_file() -> None:
@@ -604,10 +672,14 @@ def run_plan(
         "crm": rp.RefusedError("no"),
         "website": rp.Plan("website", "open", "verified", C1, asdict(record(C3))),
         "zeta": rp.Plan("zeta", "none", "no newer published commit"),
+        "stale": rp.Plan("stale", "stale", "waits"),
     }
 
-    def plan(self: rp.Planner, service: str, source_sha: str | None = None) -> rp.Plan:
+    def plan(
+        self: rp.Planner, service: str, source_sha: str | None, allow_stale: bool
+    ) -> rp.Plan:
         assert self.github.token == "read-token"
+        assert allow_stale is ("true" in argv)
         assert source_sha == (C3 if "--source-sha" in argv else None)
         outcome = outcomes[service]
         if isinstance(outcome, Exception):
@@ -638,7 +710,13 @@ def test_plan_reports_open_and_refused_services(
 ) -> None:
     code, outputs = run_plan(tmp_path, monkeypatch)
     assert code == 0 and outputs == {"open": ["website"], "refused": ["crm"]}
-    assert "::error::crm: no" in capsys.readouterr().out
+    out = capsys.readouterr().out.splitlines()
+    assert "::error::crm: no" in out
+    # Reported once, and the run stays green.
+    assert [item for item in out if "waits" in item] == [
+        "::notice::stale: stale (waits)"
+    ]
+    assert "zeta: none (no newer published commit)" in out
     assert [item.name for item in (tmp_path / "plans").iterdir()] == ["website.json"]
     text = (tmp_path / "plans/website.json").read_text(encoding="utf-8")
     assert rp.Plan(**unseal(text, RUN, time.time())) == open_plan()
@@ -653,9 +731,19 @@ def test_plan_can_be_limited_to_one_service_and_commit(
     assert code == 0 and outputs == {"open": ["website"], "refused": []}
 
 
+@pytest.mark.parametrize("value", ["true", "false", "", "True"])
+def test_only_true_allows_a_stale_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    argv = ("--service", "website", "--allow-stale-predecessor", value)
+    code, outputs = run_plan(tmp_path, monkeypatch, *argv)
+    assert code == 0 and outputs["open"] == ["website"]
+
+
 @pytest.mark.parametrize(
     ("argv", "reason"),
     [
+        (("--allow-stale-predecessor", "true"), "needs a service"),
         (("--service", "unknown"), "not in the tenant catalog"),
         (("--service", "../x"), "not in the tenant catalog"),
         (("--source-sha", C3), "a source commit needs a service"),

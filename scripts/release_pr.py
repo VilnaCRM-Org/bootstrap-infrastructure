@@ -3,7 +3,7 @@
 * ``plan`` looks for the newest published commit of every service of the tenant
   catalog, checks who merged its history, verifies its signatures and attestations and
   writes one plan per service. It needs no write token. A refused service does not
-  stop the others.
+  stop the others. A build that lacks the files of the last release is only reported.
 * ``open`` opens the release pull request of a plan with the App token and closes
   the older ones. The pull request changes only ``deploy/chart/release.yaml``.
 
@@ -50,6 +50,9 @@ BRANCH_RE = re.compile(rf"{BRANCH_PREFIX}({SHA_RE.pattern})")
 VERSION_ANNOTATION = "org.opencontainers.image.version"
 TITLE_ANNOTATION = "org.opencontainers.image.title"
 ISSUE = 438
+# Services whose image keeps the files of the released image, so that open pages still
+# find their scripts. Each image must be built on the released one (S19.7, issue 556).
+PREDECESSOR_SERVICES = frozenset({"website"})
 MAX_PULLS = 100
 
 
@@ -69,7 +72,11 @@ EXPECTED_ERRORS = (
 
 @dataclass(frozen=True)
 class Plan:
-    """Outcome of ``plan``; ``record`` is set only for the action ``open``."""
+    """Outcome of ``plan``; ``record`` is set only for the action ``open``.
+
+    ``stale`` marks a release that a maintainer wants although it lacks the files of the
+    last release.
+    """
 
     service: str
     action: str
@@ -77,6 +84,7 @@ class Plan:
     current: str | None = None
     record: dict[str, str] | None = None
     forced: bool = False
+    stale: bool = False
 
 
 def catalog_services(root: Path) -> list[str]:
@@ -106,14 +114,18 @@ def descends(github: GitHub, repo: str, base: str, head: str) -> bool:
     return comparison["status"] == "ahead"
 
 
-def prove(github: GitHub, verifier: Verifier, record: ReleaseRecord) -> None:
+def prove(
+    github: GitHub, verifier: Verifier, record: ReleaseRecord
+) -> frozenset[str | None]:
     """Refuse a record whose commit or artifacts are not trusted.
+
+    Return the predecessors that the verified provenance of the image names.
 
     The certificate of each signature names the source commit, so the digests of another
     commit do not pass.
     """
     Origin(github, f"{ORG}/{record.service}").check(record.source_sha)
-    verifier.verify(
+    return verifier.verify(
         record.service,
         record.source_sha,
         f"{IMAGE_PREFIX}/{record.service}",
@@ -130,7 +142,9 @@ class Planner:
     registry: Registry
     verifier: Verifier
 
-    def plan(self, service: str, source_sha: str | None = None) -> Plan:
+    def plan(
+        self, service: str, source_sha: str | None = None, allow_stale: bool = False
+    ) -> Plan:
         """Return the plan of ``service``; raise when a candidate is refused."""
         repo = f"{ORG}/{service}"
         head = main_commit(self.github, repo)
@@ -139,9 +153,7 @@ class Planner:
             return Plan(service, "none", f"{RELEASE_PATH} does not exist on main")
         current = parse(found[0], service)
         sha = current.source_sha if current else None
-        if source_sha is not None:
-            self._require_on_main(repo, head, source_sha)
-        commits = [source_sha] if source_sha else self._newer_commits(repo, head, sha)
+        commits = self._commits(repo, head, sha, source_sha)
         tokens = self._tokens(service)
         if tokens is None:
             reason = "a package is not published yet or is not public"
@@ -151,9 +163,34 @@ class Planner:
             return Plan(service, "none", "no newer published commit", sha)
         if sha is not None and not self._new_code(repo, sha, record.source_sha):
             return Plan(service, "none", "only the release file changed", sha)
-        prove(self.github, self.verifier, record)
-        forced = source_sha is not None
-        return Plan(service, "open", "verified", sha, asdict(record), forced)
+        gap = self._stale(current, record)
+        if gap and not allow_stale:
+            return Plan(service, "stale", gap, sha)
+        return Plan(
+            service,
+            "open",
+            gap or "verified",
+            sha,
+            asdict(record),
+            forced=source_sha is not None,
+            stale=bool(gap),
+        )
+
+    def _stale(self, current: ReleaseRecord | None, record: ReleaseRecord) -> str:
+        """Verify the build; say why it lacks the files of the last release, or ``""``.
+
+        It happens in normal operation: a release is merged after the next build has
+        started. Publishing the same commit again does not help.
+        """
+        built_on = prove(self.github, self.verifier, record)
+        released = current.image_digest if current else None
+        if record.service not in PREDECESSOR_SERVICES or built_on == {released}:
+            return ""
+        return (
+            f"the image of {record.source_sha} was not built on the released image"
+            f" ({released or 'there is none'}), so files of the last release may be"
+            " missing; the next push to main builds a fitting image"
+        )
 
     def _new_code(self, repo: str, base: str, head: str) -> bool:
         """Return whether more than the release file changed; refuse a downgrade.
@@ -165,6 +202,15 @@ class Planner:
             raise RefusedError(f"{head} does not descend from the released {base}")
         compared = self.github.call("GET", f"repos/{repo}/compare/{base}...{head}")
         return [item["filename"] for item in compared["files"]] != [RELEASE_PATH]
+
+    def _commits(
+        self, repo: str, head: str, current: str | None, wanted: str | None
+    ) -> list[str]:
+        """Return the wanted commit alone, or every commit after the released one."""
+        if wanted is None:
+            return self._newer_commits(repo, head, current)
+        self._require_on_main(repo, head, wanted)
+        return [wanted]
 
     def _require_on_main(self, repo: str, head: str, source_sha: str) -> None:
         if not SHA_RE.fullmatch(source_sha):
@@ -241,7 +287,7 @@ class Publisher:
         if state == "closed" and not plan.forced:
             return f"pull request #{number} for this commit was closed; nothing to do"
         if state != "open":
-            number = self._create(repo, base, record, blob)
+            number = self._create(repo, base, record, blob, plan.stale)
         head = self._verify(repo, number, base, record)
         self._supersede(repo, number, record.source_sha)
         merged = self._merge(repo, number, head)
@@ -300,7 +346,9 @@ class Publisher:
             if error.status not in {404, 422}:
                 raise
 
-    def _create(self, repo: str, base: str, record: ReleaseRecord, blob: str) -> int:
+    def _create(
+        self, repo: str, base: str, record: ReleaseRecord, blob: str, stale: bool
+    ) -> int:
         branch = f"{BRANCH_PREFIX}{record.source_sha}"
         # A branch without an open pull request is left over from a stopped run.
         self._delete_branch(repo, branch)
@@ -327,7 +375,7 @@ class Publisher:
                 "title": title,
                 "head": branch,
                 "base": "main",
-                "body": _body(record),
+                "body": _body(record, stale),
                 "maintainer_can_modify": False,
             },
         )
@@ -377,7 +425,15 @@ def _b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode()
 
 
-def _body(record: ReleaseRecord) -> str:
+STALE_TEXT = (
+    "\n**Warning: the files of the last release are missing.** This image was not "
+    "built on the released image, and a maintainer asked for the release nevertheless. "
+    "A page that a visitor has open can fail to load its scripts until it is "
+    "reloaded.\n"
+)
+
+
+def _body(record: ReleaseRecord, stale: bool) -> str:
     return (
         f"Releases commit {record.source_sha} of this repository to test.\n\n"
         "| Artifact | Digest |\n| --- | --- |\n"
@@ -387,7 +443,7 @@ def _body(record: ReleaseRecord) -> str:
         "signatures of both artifacts and the SBOM and provenance attestations of the "
         "image. Merging deploys to test only. A newer release closes this pull "
         "request.\n"
-    )
+    ) + (STALE_TEXT if stale else "")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -397,6 +453,7 @@ def _parser() -> argparse.ArgumentParser:
     plan = commands.add_parser("plan")
     plan.add_argument("--service", default="")
     plan.add_argument("--source-sha", default="")
+    plan.add_argument("--allow-stale-predecessor", default="")
     plan.add_argument("--output-dir", type=Path, required=True)
     plan.add_argument("--github-output", type=Path, required=True)
     opening = commands.add_parser("open")
@@ -406,8 +463,12 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _select(root: Path, only: str, source_sha: str) -> list[str]:
+def _select(root: Path, only: str, source_sha: str, allow_stale: bool) -> list[str]:
     names = catalog_services(root)
+    if allow_stale and not only:
+        raise RefusedError(
+            "a release without the files of the last one needs a service"
+        )
     if source_sha and not only:
         raise RefusedError("a source commit needs a service")
     if only and only not in names:
@@ -421,14 +482,17 @@ def _plan_all(
     """Plan every selected service; list the open and the refused ones as outputs."""
     outcome: dict[str, list[str]] = {"open": [], "refused": []}
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    for service in _select(args.root, args.service, args.source_sha):
+    allow_stale = args.allow_stale_predecessor == "true"
+    for service in _select(args.root, args.service, args.source_sha, allow_stale):
         try:
-            plan = planner.plan(service, args.source_sha or None)
+            plan = planner.plan(service, args.source_sha or None, allow_stale)
         except EXPECTED_ERRORS as error:
             print(f"::error::{service}: {error}")
             outcome["refused"].append(service)
             continue
-        print(f"{service}: {plan.action} ({plan.reason})")
+        # A stale build waits for the next push, which is no error and needs no alert.
+        prefix = "::notice::" if plan.action == "stale" else ""
+        print(f"{prefix}{service}: {plan.action} ({plan.reason})")
         if plan.action == "open":
             path = args.output_dir / f"{service}.json"
             path.write_text(seal(asdict(plan), env, time.time()), encoding="utf-8")
