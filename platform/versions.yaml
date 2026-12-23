@@ -346,7 +346,7 @@ addons:
       path: platform/addons/flags
       upstream: false
       version: 0.1.0
-      digest: sha256:d2b83fcdf084ef725b139988acd914b15ce36249adc1ac5a29de55f03af11e29
+      digest: sha256:7ed1961445c857c01018cab2de942adebe3c821c5e1446592103a8649e942edc
     # Date of the relay; 1.60.0 is from 2026-12-22 and may be adopted from 2027-01-05.
     released: 2026-11-18
     adopted: 2026-12-23

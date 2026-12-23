@@ -36,16 +36,16 @@
   product owner only when that need is real.
 
 The packages were run in small scratch programs against the relay, not in `crm`,
-`website` or a Rust service. All three OFREP packages are below version 1.0.
+`website` or a Rust service. Their sources are at the end of this record. All three OFREP packages are below version 1.0.
 
 ## Results
 
 | Question | Result |
 | --- | --- |
-| S28.1: a merged change is live within about 60 s | Yes, 17 to 23 s, with a stand-in for GitHub |
+| S28.1: a merged change is live within about 60 s | Yes, 17 to 30 s, with a stand-in for GitHub |
 | S28.1: GitHub cannot be reached | A running relay keeps the last flags, which is better than the story asks. A relay that never read them does not start, and services use their default |
 | S28.4: steps at 1, 5 and 25 % | Yes: 1.2, 5.0 and 24.8 % of 3000 users, and nobody drops out |
-| S28.4: progressive ramp | Yes: 0, 25, 51, 77, 100 % |
+| S28.4: progressive ramp | Yes: 0, 26, 53, 78, 100 % |
 | S28.4: exporter target down | The Kafka exporter fails this: evaluation goes on, but memory grows without a limit. Log and Vector pass it |
 | S28.3: origin that is not on the list is refused | **No, not by the relay.** It allows every origin and cannot be configured. The edge has to do it |
 
@@ -60,6 +60,13 @@ The packages were run in small scratch programs against the relay, not in `crm`,
 | Poll of about 60 s (FR-52) | 30 s, because ADR-39 wants a kill within 2 minutes |
 | 0.10 GB for two relays | 0.18 GB requested, less in use |
 
+The token stays a SealedSecret, as FR-52 says. It is not part of this change, because
+`sealed-secrets` is off in both clusters; the switch-on adds it.
+
+After the maintainers accept this record, the architecture needs the same corrections:
+ADR-14, and the rows "Flags" and "Flag ladder and guardrails" of its table (poll,
+exporter).
+
 ## Risks
 
 - One broken flag file of any service stops the updates of all. Until `flags-lint` (S9.6)
@@ -67,3 +74,40 @@ The packages were run in small scratch programs against the relay, not in `crm`,
   would separate the services, but each needs its own API key.
 - The relay asks callers for no key. In the cluster the NetworkPolicy stands for it. The
   public host needs its own control at the edge.
+
+## Sources of the provider test
+
+Start the pinned relay image with the kind `file` and one flag `website.banner` that is
+on. Give each program the address of the relay, then an address where nothing listens.
+
+Rust, with `open-feature = "0.3"`, `open-feature-ofrep = "0.1.3"` and `tokio`:
+
+```rust
+use open_feature::{EvaluationContext, OpenFeature};
+use open_feature_ofrep::{OfrepOptions, OfrepProvider};
+#[tokio::main]
+async fn main() {
+    let url = std::env::args().nth(1).unwrap();
+    let p = OfrepProvider::new(OfrepOptions { base_url: url, ..Default::default() }).await.unwrap();
+    let mut api = OpenFeature::singleton_mut().await; api.set_provider(p).await; let c = api.create_client();
+    let ctx = EvaluationContext::default().with_targeting_key("u1");
+    for k in ["website.banner", "website.banner", "nope"] {
+        let t = std::time::Instant::now();
+        let r = c.get_bool_value(k, Some(&ctx), None).await;
+        println!("rust {k} {:?} default-off={} {:?}", r, r.clone().unwrap_or(false), t.elapsed());
+    }
+}
+```
+
+JavaScript, Node.js 22, with the packages of the table and `@openfeature/core`:
+
+```js
+import {OpenFeature as S} from '@openfeature/server-sdk'; import {OFREPProvider} from '@openfeature/ofrep-provider';
+import {OpenFeature as W} from '@openfeature/web-sdk'; import {OFREPWebProvider} from '@openfeature/ofrep-web-provider';
+const baseUrl=process.argv[2]; const t=async(n,f)=>{const a=performance.now();let v;try{v=await f()}catch(e){v='THROWS '+e.message};console.log(n,v,(performance.now()-a).toFixed(1)+'ms')};
+await t('server init',async()=>{await S.setProviderAndWait(new OFREPProvider({baseUrl}));return 'ok'});
+const c=S.getClient(); for(const k of ['website.banner','website.banner','nope'])await t('server '+k,()=>c.getBooleanValue(k,false,{targetingKey:'u1'}));
+await W.setContext({targetingKey:'u1'});
+await t('web init',async()=>{await W.setProviderAndWait(new OFREPWebProvider({baseUrl,pollInterval:0}));return 'ok'});
+const w=W.getClient(); for(const k of ['website.banner','nope'])await t('web '+k,async()=>w.getBooleanValue(k,false)); await W.close(); await S.close();
+```

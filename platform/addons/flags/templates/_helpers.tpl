@@ -35,8 +35,8 @@ seccompProfile:
 {{- if not (has .Values.environment (list "test" "prod")) -}}
 {{- fail "environment must be test or prod" -}}
 {{- end -}}
-{{- if or (lt (int $r.pollingSeconds) 10) (gt (int $r.pollingSeconds) 60) -}}
-{{- fail "retriever.pollingSeconds must be from 10 to 60" -}}
+{{- if or (lt (int $r.pollingSeconds) 10) (gt (int $r.pollingSeconds) 30) -}}
+{{- fail "retriever.pollingSeconds must be from 10 to 30" -}}
 {{- end -}}
 {{- if eq $r.kind "github" -}}
 {{- if not $r.sources -}}
@@ -58,11 +58,13 @@ seccompProfile:
 {{- if ne (len $seen) (len ($seen | uniq)) -}}
 {{- fail "retriever.sources must name each file once" -}}
 {{- end -}}
-{{- /* 5000 per hour with a token, for all tokens of one GitHub user: half for each cluster. */ -}}
+{{- if not $r.tokenSecret -}}
+{{- fail "retriever.tokenSecret is required: without a token GitHub allows only 60 requests per hour" -}}
+{{- end -}}
+{{- /* 5000 per hour for all tokens of one GitHub user: half for each cluster. */ -}}
 {{- $needed := div (mul 3600 (len $r.sources)) (int $r.pollingSeconds) -}}
-{{- $allowed := ternary 2400 50 (ne $r.tokenSecret "") -}}
-{{- if gt (int $needed) (int $allowed) -}}
-{{- fail (printf "retriever: %d requests per hour are more than the %d that GitHub leaves %s a token" (int $needed) (int $allowed) (ternary "with" "without" (ne $r.tokenSecret ""))) -}}
+{{- if gt (int $needed) 2400 -}}
+{{- fail (printf "retriever: %d requests per hour are more than the 2400 of one cluster" (int $needed)) -}}
 {{- end -}}
 {{- else if eq $r.kind "configmap" -}}
 {{- if or (not $r.definitions) $r.sources $r.tokenSecret -}}

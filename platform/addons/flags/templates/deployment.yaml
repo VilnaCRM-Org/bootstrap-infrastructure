@@ -37,8 +37,11 @@ spec:
         - name: relay
           image: {{ include "flags.image" .Values.image | quote }}
           command: [/go-feature-flag, --config=/etc/goff/goff-proxy.yaml]
-          {{- if $r.tokenSecret }}
           env:
+            # The Go collector works harder below the memory limit of the container.
+            - name: GOMEMLIMIT
+              value: 100MiB
+            {{- if $r.tokenSecret }}
             {{- range $index, $_ := $r.sources }}
             - name: FLAGS_RETRIEVERS_{{ $index }}_TOKEN
               valueFrom:
@@ -46,12 +49,18 @@ spec:
                   name: {{ $r.tokenSecret | quote }}
                   key: token
             {{- end }}
-          {{- end }}
+            {{- end }}
           ports:
             - name: ofrep
               containerPort: 1031
             - name: monitoring
               containerPort: 1032
+          # The old pod answers until the network of the node knows the new one. Without this
+          # a rollout refuses requests for about a second.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           # The relay opens its ports after the first read of all flag files.
           startupProbe:
             httpGet:

@@ -17,12 +17,11 @@ retriever:
   # configmap: the files of `definitions` are in this chart, for a cluster that cannot
   # reach GitHub.
   kind: github
-  # A kill of a flag must work within 2 minutes (ADR-39), so at most 60.
+  # ADR-39: at most 30, so that a kill of a flag works within 2 minutes.
   pollingSeconds: 30
   timeoutSeconds: 10
   # Secret in this namespace with the key `token`: a GitHub token that may only read
-  # the repositories below. Created out of band. Without it GitHub allows 60 requests
-  # per hour, and the render fails when `sources` and `pollingSeconds` need more.
+  # the repositories below. A SealedSecret makes it (docs/feature-flags.md, "Switch on").
   tokenSecret: ""
   # One flag file per service: {repository: VilnaCRM-Org/website, branch: main,
   # path: deploy/flags/test.yaml}. One file that cannot be read or parsed stops the

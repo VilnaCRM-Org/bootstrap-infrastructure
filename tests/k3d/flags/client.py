@@ -3,6 +3,7 @@
 share <flag> <users>   part of the users with the value true, and which users
 load <flag> <seconds>  evaluations with 10 connections: count, errors, latency
 get <url>              status of one GET, or the kind of the failure
+post <url> [key]       the same for one POST, with an API key when given
 """
 
 import http.client
@@ -59,9 +60,11 @@ def load(flag: str, seconds: float) -> dict[str, object]:
     return {**result, "p50_ms": round(pick[0], 1), "p99_ms": round(pick[1], 1)}
 
 
-def get(url: str) -> dict[str, object]:
+def get(url: str, method: str = "GET", key: str = "") -> dict[str, object]:
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    request = urllib.request.Request(url, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(url, timeout=3) as answer:
+        with urllib.request.urlopen(request, timeout=3) as answer:
             return {"status": answer.status, "body": answer.read().decode()}
     except urllib.error.HTTPError as error:
         return {"status": error.code}
@@ -77,5 +80,7 @@ if command == "share":
     print(json.dumps({"share": round(100 * len(on) / len(users), 2), "on": on}))
 elif command == "load":
     print(json.dumps(load(target, float(rest[0]))))
+elif command == "post":
+    print(json.dumps(get(target, "POST", *rest)))
 else:
     print(json.dumps(get(target)))

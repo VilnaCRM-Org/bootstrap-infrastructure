@@ -91,18 +91,22 @@ sends the lines to the Kafka topic `flags.evaluations.v1`. That shipper (Vector)
 the platform yet; it comes with S37.11.
 
 **The Kafka exporter of the relay is not used.** While Kafka is down, it keeps one
-goroutine for every evaluation: 9550 evaluations left 9546 of them and 62 MiB, and
+goroutine for every evaluation: 9549 evaluations left 9545 of them and 61 MiB, and
 nothing limits it. At the memory limit the relay dies, and all flags fall back to the
 defaults. The webhook exporter behaves the same way; with it the relay stopped answering
 after about 9000 evaluations. With the log, the number of goroutines stayed the same and
-all 9543 events were in Kafka 12 seconds after it came back.
+all 9545 events were in Kafka 12 seconds after it came back.
 
 For the shipper:
 
 - Its buffer must be on disk and limited, and its message timeout must be off. With a
   timeout Vector drops the events of a longer outage.
 - The topic must exist before the first event.
-- The user key is personal data. Services must send a hashed key.
+- The user key is personal data. Services must send a hash of it, in hex or base64. This is
+  also needed for the format: with control characters in a key the line is not valid JSON,
+  and the event is lost. The shipper must count lines that it cannot read.
+- An outage may last as long as the disk buffer and the rotated logs of the pod hold the
+  events. The proof covers about 9500 events. Size the buffer for more in S37.11.
 - The relay drops repeated lines above 100 per second. Lines differ by user and second,
   so this only affects one user who asks for one flag that often.
 
@@ -132,63 +136,68 @@ second stayed below 100 MiB of resident memory, the program file included.
 
 | Cluster | Add-ons today, request / limit | With flags | Nodes |
 | --- | --- | --- | --- |
-| Test | 868 / 2752 MiB | 956 / 2928 MiB | 1 × 24 GB |
-| Prod | 1224 / 3904 MiB | 1312 / 4080 MiB | 3 × 24 GB |
+| Test | 836 / 2624 MiB | 924 / 2800 MiB | 1 × 24 GB |
+| Prod | 1160 / 3648 MiB | 1248 / 3824 MiB | 3 × 24 GB |
 
 The add-ons are summed from the renders on 2026-12-23, with the 48 / 192 MiB of the
 sidecars that the metrics operator adds (observability.md) and without Argo CD, which sets no
-request. The plan has 0.10 GB for two relays; two pods request 0.18 GB. The extra 0.08 GB
+request, and without init containers. The plan has 0.10 GB for two relays; two pods request 0.18 GB. The extra 0.08 GB
 is small against the free memory of both clusters. During a rollout there are two pods.
 
 ## Switch on
 
-One reviewed pull request per environment, test first. The order matters:
+Test first, then prod. Each step is a reviewed pull request that is merged before the
+next one. Nobody needs `kubectl` for this.
 
 1. **Test only: let test services reach the relay.** A service in `<name>-test` may only
-   reach the namespace `flags-test`, but the add-on runs in `flags`. Add `shared: true` to
-   the class `flags` in `platform/tenancy/values.yaml` and in
-   `charts/vilna-service/templates/_networkpolicy.tpl` and release the chart, as for
-   `observability`. Each cluster has its own relay, so test and prod stay apart.
-2. **Flag files.** Every file in `retriever.sources` must be on its branch. The committed
-   values name `deploy/flags/<env>.yaml` of the website, which does not exist yet. Add
-   the linter for these files first (S9.6), because one broken file stops all updates.
+   reach the namespace `flags-test`, but the add-on runs in `flags`. Each cluster has its
+   own relay, so test and prod stay apart without the suffix. As for `observability`:
+   - `shared: true` in the class `flags` in `platform/tenancy/values.yaml` and in
+     `charts/vilna-service/templates/_networkpolicy.tpl`, with a release of that chart;
+   - `CLASSES` and `SHARED_NAMESPACES` in `scripts/platform_tenancy.py`, its tests, and the
+     tables in [platform tenancy](platform-tenancy.md).
+2. **Flag files**, in the service repositories. Every file in `retriever.sources` must be
+   on its branch. The committed values name `deploy/flags/<env>.yaml` of the website, which
+   does not exist yet. Add the linter for these files first (S9.6), because one broken file
+   stops all updates.
 3. **Namespace.** `namespaces.flags.enabled: true` in
    `platform/addons/namespaces/values-<env>.yaml`.
-4. **Token (owner).** Create a fine-grained GitHub token with only `Contents: read` on the
-   repositories in `sources`. Store it without showing it; paste it, then press Ctrl-D:
+4. **Token.** The add-on `sealed-secrets` must be on.
+   - Add `flags` to its `additionalNamespaces`, with the RBAC pins (PT015). Do this only
+     when the namespace exists: without it the controller does not start.
+   - Owner: create a fine-grained GitHub token with only `Contents: read` on the
+     repositories in `sources`. Seal it like the
+     [token of the zone](platform-tree.md#switch-on-order), with `--namespace flags` and
+     `--name flags-github`. End the input with Ctrl-D twice, without Enter: a newline
+     would become part of the token. The terminal shows what is pasted, so clear it.
+   - Add the SealedSecret `flags-github` with the key `token` to this chart, and its kind to
+     `platform/projects/addon-flags.yaml`.
 
-   ```bash
-   kubectl -n flags create secret generic flags-github --from-file=token=/dev/stdin
-   ```
-
-   It expires after at most a year. An expired token shows as `FlagsStale`.
+   The token expires after at most a year. An expired token shows as `FlagsStale`.
 5. **Alerts.** In the add-on `observability` add `flags` to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and `{namespace: flags, ports: [1032,
    9102]}` to `targets`. This writes Roles into `flags`, so `ADDON_EXTRA_NAMESPACES`,
    `platform/rbac/observability.yaml` and the project of `observability` change as well.
 6. **Switch.** `enabled: true` in `platform/addons/flags/values-<env>.yaml`.
 
-Check it:
+Check it: in test, the [status page](status-page.md) shows the Application `flags` and its
+pod. The pod is ready only after the relay has read every flag file. In prod the first
+proof is a service that gets a flag, until somebody has kube credentials
+([edge](edge.md), "Without kubectl").
 
-```bash
-kubectl -n flags rollout status deploy/flags
-```
-
-```bash
-kubectl -n flags logs deploy/flags -c relay --tail=20
-```
-
-The log says `flag added` for every flag. To go back, set `enabled: false`: every service
-then uses the defaults in its code.
+To go back, set `enabled: false`: every service then uses the defaults in its code.
 
 ## Limits
 
+- A rollout of the relay refuses no new connection. A client that keeps a connection open
+  can lose one request on it, when the old pod closes it; it then uses its default once.
 - One relay per cluster. When its pod or node is lost, services use their defaults until
   the next pod runs.
 - 120 GitHub requests per hour for each file and cluster. GitHub allows 5000 per user, and
   the render refuses more than 2400 per cluster, which is 20 files.
 - A cluster that cannot reach GitHub uses `retriever.kind: configmap` with the flag files
-  in `retriever.definitions`.
+  in `retriever.definitions`. There a kill can take longer than 2 minutes, because the
+  kubelet copies the files first.
 - 1.60.0 is from 2026-12-22 and may be adopted from 2027-01-05 (PV007). Run the proof in
   `tests/k3d/flags` again with it.
 

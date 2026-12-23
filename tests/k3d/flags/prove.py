@@ -11,6 +11,7 @@ import json
 import subprocess  # nosec B404
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -133,11 +134,9 @@ def install(exporters: list[dict[str, Any]] | None = None, log: bool = False) ->
         "evaluationLog": {"enabled": log},
         "monitoring": {"enabled": False},
     }
-    argv = ("template", "flags", str(CHART), "-n", "flags", "-f", "-")
-    prod = str(CHART / "values-prod.yaml")
-    rendered = run(
-        "helm", *argv[:5], "-f", prod, "-f", "-", text=yaml.safe_dump(values)
-    )
+    argv = ("template", "flags", str(CHART), "-n", "flags")
+    files = ("-f", str(CHART / "values-prod.yaml"), "-f", "-")
+    rendered = run("helm", *argv, *files, text=yaml.safe_dump(values))
     docs = [doc for doc in yaml.safe_load_all(rendered) if doc]
     for doc in docs:
         if doc["kind"] == "ConfigMap":
@@ -328,6 +327,7 @@ def policy() -> None:
     """Who reaches the relay, on which port, and what the relay itself serves."""
     host = "http://flags.flags.svc.cluster.local"
     flags = f"{host}:1031/ofrep/v1/configuration"
+    admin = f"{host}:1031/admin/v1/retriever/refresh"
     facts = {
         "service": client("get", flags)["status"] != 0,
         "without_label": client("get", flags, pod="stranger")["status"] == 0,
@@ -335,10 +335,8 @@ def policy() -> None:
         == 0,
         "metrics_port": client("get", f"{host}:1032/metrics")["status"] == 0,
         "refresh_port": client("get", f"{host}:9102/metrics")["status"] == 0,
-        "no_admin_key": client("get", f"{host}:1031/admin/v1/retriever/refresh")[
-            "status"
-        ]
-        in (401, 405),
+        "admin_without_key": client("post", admin)["status"] == 401,
+        "admin_with_wrong_key": client("post", admin, "made-up")["status"] == 401,
         "no_profiler": client("get", f"{host}:1031/debug/pprof/")["status"] == 404,
     }
     show("policy", all(facts.values()), **facts)
@@ -369,6 +367,22 @@ def events() -> list[dict[str, Any]]:
 def usage() -> dict[str, float]:
     rss = metric("process_resident_memory_bytes") / 1048576
     return {"goroutines": metric("go_goroutines"), "rss_mib": round(rss)}
+
+
+def rollout() -> None:
+    """A rollout costs each of the 10 open connections at most one request.
+
+    The old pod closes them when it stops. New connections are never refused.
+    """
+    merge("website", {"website.banner": flag({"variation": "on"})})
+    wait("on", 60, lambda: is_on("website.banner"))
+    with ThreadPoolExecutor() as pool:
+        answers = pool.submit(client, "load", "website.banner", "25")
+        time.sleep(3)
+        kubectl("-n", "flags", "rollout", "restart", "deploy/flags")
+        kubectl("-n", "flags", "rollout", "status", "deploy/flags", "--timeout=90s")
+        load = answers.result()
+    show("rollout", load["answers"] > 0 and load["errors"] <= 10, load=load)
 
 
 def shipped() -> None:
@@ -424,7 +438,10 @@ def direct() -> None:
 
 CHECKS = {
     check.__name__: check
-    for check in (setup, change, outage, broken, steps, ramp, policy, shipped, direct)
+    for check in (
+        *(setup, change, outage, broken, steps),
+        *(ramp, rollout, policy, shipped, direct),
+    )
 }
 
 
