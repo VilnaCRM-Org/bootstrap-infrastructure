@@ -9,6 +9,9 @@
   the older ones. The pull request changes only ``deploy/chart/release.yaml``. With
   ``--auto-merge true`` it also waits for the required check and merges.
 
+A release needs a publish run of its commit that has ended well. The tags appear before
+the last jobs of that run, for example the smoke test of ``website``.
+
 The workflow is pull based: no service repository can start it, and nothing that a
 service repository says is trusted. The registry tags ``source-<sha>`` are only
 hints where to look; the digests behind them count only after verification.
@@ -60,6 +63,8 @@ MAX_PULLS = 100
 # this run waits; the job has some minutes more (release-pr.yml).
 MERGE_WAIT = 15 * 60
 MERGE_PAUSE = 30
+# The caller of service-publish.yml in every service.
+PUBLISH_PATH = ".github/workflows/publish.yml"
 # The third failed try in a row ends the wait; a short outage of GitHub does not.
 MAX_FAILURES = 3
 # A scheduled run looks for new builds this long, because GitHub starts most of the
@@ -87,6 +92,7 @@ EXPECTED_ERRORS = (
 class Plan:
     """Outcome of ``plan``; ``record`` is set only for the action ``open``.
 
+    The action ``unfinished`` says that the publish run is no success.
     ``stale`` marks a release that a maintainer wants although it lacks the files of the
     last release.
     """
@@ -176,6 +182,21 @@ class Planner:
             return Plan(service, "none", "no newer published commit", sha)
         if sha is not None and not self._new_code(repo, sha, record.source_sha):
             return Plan(service, "none", "only the release file changed", sha)
+        return self._judge(current, record, source_sha is not None, allow_stale)
+
+    def _judge(
+        self,
+        current: ReleaseRecord | None,
+        record: ReleaseRecord,
+        forced: bool,
+        allow_stale: bool,
+    ) -> Plan:
+        """Return the plan for a found build: its publish run, then its signatures."""
+        service = record.service
+        sha = current.source_sha if current else None
+        problem = self._publish_problem(f"{ORG}/{service}", record.source_sha)
+        if problem:
+            return Plan(service, "unfinished", problem, sha)
         gap = self._stale(current, record)
         if gap and not allow_stale:
             return Plan(service, "stale", gap, sha)
@@ -185,8 +206,32 @@ class Planner:
             gap or "verified",
             sha,
             asdict(record),
-            forced=source_sha is not None,
+            forced=forced,
             stale=bool(gap),
+        )
+
+    def _publish_problem(self, repo: str, source_sha: str) -> str:
+        """Say why the publish of the commit has not ended well, or return ``""``.
+
+        Every publish run of the commit counts, in its last attempt. No run is a problem
+        too, and so is a list that does not fit on one page.
+        """
+        name = PUBLISH_PATH.rpartition("/")[2]
+        found = self.github.call(
+            "GET",
+            f"repos/{repo}/actions/workflows/{name}/runs"
+            f"?head_sha={source_sha}&per_page=100",
+        )
+        runs = found["workflow_runs"]
+        ended = {
+            run["conclusion"] if _publishes(run, source_sha) else "of another kind"
+            for run in runs
+        }
+        if ended == {"success"} and found["total_count"] == len(runs):
+            return ""
+        states = ", ".join(sorted(str(item or "not finished") for item in ended))
+        return (
+            f"the publish run of {source_sha} is no success: {states or 'none found'}"
         )
 
     def _stale(self, current: ReleaseRecord | None, record: ReleaseRecord) -> str:
@@ -247,7 +292,7 @@ class Planner:
     def _candidate(
         self, service: str, commits: Sequence[str], tokens: tuple[str, str]
     ) -> ReleaseRecord | None:
-        """Return the newest commit whose publish run finished (both tags exist)."""
+        """Return the newest commit that has both tags."""
         for sha in commits:
             image, chart = self._artifacts(service, sha, tokens)
             if image and chart:
@@ -264,6 +309,16 @@ class Planner:
             return None, None
         chart = f"vilnacrm-org/charts/{service}"
         return image, self.registry.manifest(chart, tag, tokens[1])
+
+
+def _publishes(run: Mapping[str, Any], source_sha: str) -> bool:
+    """Return whether a push of this commit to ``main`` started the publish run."""
+    return (
+        run["path"].partition("@")[0] == PUBLISH_PATH
+        and (run["event"], run["head_branch"]) == ("push", "main")
+        and run["head_sha"] == source_sha
+        and run["head_repository"]["id"] == run["repository"]["id"]
+    )
 
 
 def _record(service: str, sha: str, image: Manifest, chart: Manifest) -> ReleaseRecord:
@@ -551,8 +606,9 @@ def _look(
             print(f"::error::{service}: {error}")
             failed[service] = isinstance(error, (HttpError, SignatureError))
             continue
-        # A stale build waits for the next push, which is no error and needs no alert.
-        prefix = "::notice::" if plan.action == "stale" else ""
+        # Such a build waits for the next push or for its publish run. That is no error
+        # here; the service reports its failed publish itself.
+        prefix = "::notice::" if plan.action in {"stale", "unfinished"} else ""
         print(f"{prefix}{service}: {plan.action} ({plan.reason})")
         if plan.action == "open":
             plans.append(plan)

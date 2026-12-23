@@ -68,6 +68,8 @@ class FakeGitHub:
         self.refusal = 0
         self.changed = ["src/index.ts", rr.RELEASE_PATH]
         self.error: tuple[str, int] | None = None
+        self.runs: list[dict[str, Any]] = [{}]
+        self.more_runs = 0
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
         assert repo == REPO and path == rr.RELEASE_PATH
@@ -109,6 +111,8 @@ class FakeGitHub:
             return self._tree(path.split("/")[2].removesuffix("?recursive=1"))
         if path.startswith("compare/"):
             return self._compare(*path.removeprefix("compare/").split("..."))
+        if path.startswith("actions/workflows/"):
+            return self._publish_runs(path)
         if path.startswith("commits?"):
             assert path.startswith(f"commits?sha={self.history[-1]}&per_page=")
             return [{"sha": item} for item in reversed(self.history)]
@@ -132,6 +136,22 @@ class FakeGitHub:
             pull["head"]["sha"] = "f" * 40
             self.heads["f" * 40] = pull["head"]["ref"]
         return found
+
+    def _publish_runs(self, path: str) -> dict[str, Any]:
+        """Return ``runs``; what a run does not name is that of a good one."""
+        begin = "actions/workflows/publish.yml/runs?head_sha="
+        assert path.startswith(begin) and path.endswith("&per_page=100")
+        good = {
+            "path": rp.PUBLISH_PATH,
+            "event": "push",
+            "head_branch": "main",
+            "head_sha": path.removeprefix(begin).partition("&")[0],
+            "head_repository": {"id": 1},
+            "repository": {"id": 1},
+            "conclusion": "success",
+        }
+        runs = [{**good, **run} for run in self.runs]
+        return {"total_count": len(runs) + self.more_runs, "workflow_runs": runs}
 
     def _tree(self, commit: str) -> dict[str, Any]:
         branch = self.heads.get(commit, "main")
@@ -842,6 +862,55 @@ def run_plan(
     return code, {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
 
 
+@pytest.mark.parametrize(
+    ("runs", "state"),
+    [
+        ([{"conclusion": "failure"}], "failure"),
+        ([{"conclusion": "cancelled"}], "cancelled"),
+        ([{"conclusion": "skipped"}], "skipped"),
+        ([{"conclusion": None}], "not finished"),
+        ([], "none found"),
+        ([{}, {"conclusion": "failure"}], "failure, success"),
+        ([{"event": "workflow_dispatch"}], "of another kind"),
+        ([{"head_branch": "feat/x"}], "of another kind"),
+        ([{"head_sha": C1}], "of another kind"),
+        ([{"head_repository": {"id": 2}}], "of another kind"),
+        ([{"path": ".github/workflows/other.yml"}], "of another kind"),
+    ],
+)
+@pytest.mark.parametrize("wanted", [None, C3])
+def test_a_build_whose_publish_run_is_no_success_is_not_released(
+    runs: list[dict[str, Any]], state: str, wanted: str | None
+) -> None:
+    # Both tags exist and the signatures are fine: only the smoke test failed.
+    github = released()
+    github.runs = runs
+    verifier = FakeVerifier()
+    plan = planner(github, FakeRegistry(C3), verifier).plan("website", wanted, True)
+    reason = f"the publish run of {C3} is no success: {state}"
+    assert plan == rp.Plan("website", "unfinished", reason, C1)
+    assert verifier.calls == []
+
+
+def test_a_list_of_publish_runs_that_is_not_complete_is_no_success() -> None:
+    github = released()
+    github.more_runs = 1
+    assert planner(github, FakeRegistry(C3)).plan("website").action == "unfinished"
+
+
+def test_a_publish_run_that_cannot_be_read_opens_nothing() -> None:
+    github = released()
+    github.error = ("publish.yml/runs", 403)
+    with pytest.raises(web.HttpError):
+        planner(github, FakeRegistry(C3)).plan("website")
+
+
+def test_several_good_publish_runs_are_fine() -> None:
+    github = released()
+    github.runs = [{}, {"path": f"{rp.PUBLISH_PATH}@refs/heads/main"}]
+    assert planner(github, FakeRegistry(C3)).plan("website").action == "open"
+
+
 def test_plan_reports_open_and_refused_services(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -897,6 +966,7 @@ OUTAGE = web.HttpError(503, "x")
         ((open_plan(),), 1),
         ((NOTHING, NOTHING, open_plan()), 3),
         ((rp.Plan("website", "stale", "waits"), open_plan()), 2),
+        ((rp.Plan("website", "unfinished", "smoke"), open_plan()), 2),
         ((OUTAGE, OUTAGE, NOTHING, OUTAGE, OUTAGE, open_plan()), 6),
     ],
 )
@@ -929,6 +999,12 @@ def test_a_refused_build_and_a_lasting_outage_end_the_look(
     world = Looks(answer)
     assert world.run().refused == ("website",)
     assert world.seen == looks
+
+
+def test_a_refused_build_beside_an_outage_ends_the_look() -> None:
+    planner: Any = Looks(OUTAGE, rp.RefusedError("no"))
+    outcome = rp._look(planner, ["crm", "website"], "", False)
+    assert outcome == rp.Outcome((), ("crm", "website"), False)
 
 
 @pytest.mark.parametrize("answer", [NOTHING, OUTAGE, open_plan()])

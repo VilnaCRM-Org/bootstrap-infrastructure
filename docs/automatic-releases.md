@@ -120,7 +120,8 @@ jq -n --argjson team "$TEAM_ID" '{
 
    If one of them is wrong, delete the ruleset and stop. Then a person goes on merging the releases.
 
-Way back: delete the ruleset `main: code needs a person`.
+Way back: **first undo step 3 and step 2,** and check that `vilna-release` is gone from the list. Only then delete the
+ruleset `main: code needs a person`. In the other order the key of the App could bring any code to prod.
 
 ### 2. Let the App skip the review
 
@@ -165,6 +166,11 @@ gh variable set RELEASE_AUTO_MERGE --body false -R VilnaCRM-Org/bootstrap-infras
 
 Then **cancel every running and waiting run of `release-pr.yml`** (Actions, Release PR), because it is not checked that they
 see the new value. **Close the open release pull request too.** The next runs leave a closed one alone.
+If the release is merged already, open a [`hold-prod`](service-release.md#stop-promotions) issue at once, because
+`promote.yml` would take it to prod after the soak.
+
+When an automatic run of `release-pr.yml` or `promote.yml` fails, an issue `Nightly failed: Release PR` or `Nightly failed:
+Promote` opens in bootstrap-infrastructure.
 
 **If the key may be stolen,** neither the variable nor a `hold-prod` issue helps, because a thief does not use our
 workflows. In this order:

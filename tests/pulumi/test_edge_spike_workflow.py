@@ -67,12 +67,23 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
         "Edge Spike (k3d)",
         "Canary E2E (k3d)",
         "R2 Backup Inventory",
+        "Release PR",
+        "Promote",
     ]
     assert alert["permissions"] == {}
     assert job["permissions"] == {"issues": "write"}
-    for conclusion in ("failure", "timed_out", "cancelled"):
-        assert f'"{conclusion}"' in job["if"]
-    assert "event == 'schedule'" in job["if"]
+    run = "github.event.workflow_run"
+    # A newer waiting run cancels an older one of the release workflows every day.
+    assert " ".join(job["if"].split()) == (
+        f"""(contains(fromJSON('["failure", "timed_out"]'), {run}.conclusion) """
+        f"|| ({run}.conclusion == 'cancelled' "
+        f"""&& !contains(fromJSON('["Release PR", "Promote"]'), {run}.name))) """
+        f"&& ({run}.event == 'schedule' "
+        f"|| ({run}.event == 'workflow_run' && {run}.name == 'Promote'))"
+    )
+    for path in ("release-pr.yml", "promote.yml"):
+        watched = yaml.safe_load((ALERT_PATH.parent / path).read_text(encoding="utf-8"))
+        assert watched["name"] in triggers["workflow_run"]["workflows"]
     text = ALERT_PATH.read_text(encoding="utf-8")
     assert "actions/checkout" not in text
     assert "gh issue create" in text and "gh issue comment" in text

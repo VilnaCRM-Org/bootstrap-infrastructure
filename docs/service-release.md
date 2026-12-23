@@ -11,6 +11,8 @@ prod. The design, the trust analysis and the exact form of `release.yaml` are in
 2. In every run ([when](#when-the-workflows-run)) the job `plan` reads the tenant catalog (`platform/tenancy/tenants/`). For each service it takes the
    newest commit of `main` that has both tags and is newer than the released one, checks who merged the history up to it
    ([Who may merge](#who-may-merge-released-code)), and verifies the signatures and attestations. It has no write token.
+   The publish run of that commit (`publish.yml` of the service) must have ended as a success: the tags exist before its
+   last jobs, such as the smoke test. Until then nothing is proposed, also not for a commit that a maintainer names.
 3. For each verified build the job `open` takes a token of the release App for that one repository, opens the pull
    request from the branch `release/<commit>` and closes the App's older release pull requests.
 
@@ -111,7 +113,7 @@ What the check cannot see:
 
 ## Promotion to prod
 
-`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run), on its own switch `PROMOTION_AUTOMATION_ENABLED`. It decides
+`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
 no key. The job `promote` starts only for a release that passes; see [How prod moves](#how-prod-moves).
 
@@ -147,7 +149,8 @@ are tolerated, the third fails the run.
 
 **After you revoke a person in `MERGERS` or the signing key,** open a [`hold-prod`](#stop-promotions) issue and merge the
 change. Then cancel every running and waiting run of `release-pr.yml` and `promote.yml` (Actions), because a run that looks
-or soaks uses the lists of its start for hours. Lift the hold only after that, and start both workflows by hand.
+or soaks uses the lists of its start for hours. Lift the hold only after that, and start both workflows by hand. Nobody may re-run a run from before the merge of
+bootstrap-infrastructure#900: its workflow file still takes the old lists. GitHub allows a re-run for 30 days.
 
 **Only the release that `main` names now is a candidate.** A release that was replaced or withdrawn never reaches prod,
 however long it was healthy. The price: **if a new release is merged at least every two hours, none of them reaches prod.**
@@ -192,7 +195,7 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
+| Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
 lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads
@@ -525,6 +528,7 @@ The owner decided on 2026-12-22 to do these two steps after the first release. W
 | `cosign verify failed` | The build is not proven to come from `main` through `service-publish.yml`. Do not release it by hand |
 | `does not descend from the released` | A downgrade, or `main` of the service was rewritten |
 | `is not on the list of mergers`, `has no merged pull request`, `is by an App and changes` | See [Who may merge released code](#who-may-merge-released-code) |
+| `the publish run of … is no success` | A notice. The run still works, failed or was cancelled. Correct the cause in the service and re-run its failed jobs, or push to `main` again |
 | `was not built on the released image` | A notice, no error. Push to `main` again, see [An image keeps the files of the last release](#an-image-keeps-the-files-of-the-last-release) |
 | `is not in a canonical form` | Someone edited `release.yaml`. Restore the last file that the App wrote |
 | `lacks Cache-Control: no-store`, `may come from a cache`, `names no commit` | The test site does not prove what it runs. Fix the header, the cache rule or the build argument `COMMIT_SHA` of the service |

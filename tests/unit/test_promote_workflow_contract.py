@@ -210,6 +210,16 @@ def test_prod_is_watched_whatever_happened_to_the_promotion() -> None:
     assert job["concurrency"] == {"group": "watch-prod", "cancel-in-progress": False}
 
 
+def test_every_job_uses_the_code_of_main_of_today() -> None:
+    # A plan of one job is read by the next one, so all of them take the same code.
+    for name in ("promote", "watch", "settle"):
+        checkout = JOBS[name]["steps"][0]
+        assert checkout["with"] == {
+            "ref": "refs/heads/main",
+            "persist-credentials": False,
+        }
+
+
 def test_every_verdict_is_settled_with_the_key() -> None:
     job = JOBS["settle"]
     assert job["needs"] == ["dispatch-guard", "watch"]
