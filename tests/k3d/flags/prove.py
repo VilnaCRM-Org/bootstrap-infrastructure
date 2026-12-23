@@ -11,7 +11,9 @@ import json
 import subprocess  # nosec B404
 import sys
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -21,9 +23,15 @@ import yaml
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 CHART = ROOT / "platform/addons/flags"
+IMAGES = {
+    "python": "docker.io/library/python:3.14.10-alpine3.24",
+    "kafka": "docker.io/apache/kafka:4.1.1",
+    "vector": "docker.io/timberio/vector:0.51.1-distroless-static",
+}
 TOPIC = "flags.evaluations.v1"
 BROKER = ("--bootstrap-server", "localhost:9092")
 PATH = "deploy/flags/prod.yaml"
+RELAY = "deploy/flags"
 FILES = {
     name: f"/repos/VilnaCRM-Org/{name}/contents/{PATH}" for name in ("website", "crm")
 }
@@ -111,7 +119,7 @@ def relay(path: str, port: int = 1032) -> str:
         "import sys,urllib.request as u;"
         "print(u.urlopen(f'http://127.0.0.1:{sys.argv[1]}',timeout=3).read().decode())"
     )
-    argv = ("exec", "deploy/flags", "-c", "refresh", "--", "python3", "-c", code)
+    argv = ("exec", RELAY, "-c", "refresh", "--", "python3", "-c", code)
     return kubectl("-n", "flags", *argv, f"{port}{path}")
 
 
@@ -120,6 +128,12 @@ def metric(name: str, port: int = 1032) -> float:
         if line.startswith(name + " "):
             return float(line.split()[1])
     raise SystemExit(f"FAIL no metric {name}")
+
+
+def one_pod() -> None:
+    """A pod of an earlier rollout that still stops could answer for the new one."""
+    pods = ("-n", "flags", "get", "pods", "-o", "name")
+    wait("one pod", 60, lambda: len(kubectl(*pods).split()) == 1)
 
 
 def install(exporters: list[dict[str, Any]] | None = None, log: bool = False) -> None:
@@ -150,7 +164,8 @@ def install(exporters: list[dict[str, Any]] | None = None, log: bool = False) ->
         if doc["kind"] == "Deployment":
             doc["spec"]["template"]["metadata"]["annotations"]["proof/config"] = text
     kubectl("apply", "-n", "flags", "-f", "-", text=yaml.safe_dump_all(docs))
-    kubectl("-n", "flags", "rollout", "status", "deploy/flags", "--timeout=90s")
+    kubectl("-n", "flags", "rollout", "status", RELAY, "--timeout=90s")
+    one_pod()
 
 
 def client_pod(name: str, labels: dict[str, str]) -> dict[str, Any]:
@@ -161,7 +176,7 @@ def client_pod(name: str, labels: dict[str, str]) -> dict[str, Any]:
     }
     container = {
         "name": "client",
-        "image": "docker.io/library/python:3.14.10-alpine3.24",
+        "image": IMAGES["python"],
         "command": ["sleep", "infinity"],
         "securityContext": safe,
     }
@@ -198,7 +213,10 @@ def setup() -> None:
     kubectl("apply", "-f", "-", text=yaml.safe_dump(space))
     kubectl("create", "namespace", "scratch", check=False)
     kubectl("apply", "-f", "-", text=yaml.safe_dump_all([app, secret]))
-    kubectl("apply", "-f", str(HERE / "scene.yaml"))
+    scene = (HERE / "scene.yaml").read_text(encoding="utf-8")
+    for name, image in IMAGES.items():
+        scene = scene.replace(f"@{{images.{name}}}", image)
+    kubectl("apply", "-f", "-", text=scene)
     kubectl("apply", "-f", "-", text=tenancy)
     label = {"vilna.io/egress-flags": "true"}
     for namespace in ("probe", "probe-test"):
@@ -249,7 +267,7 @@ def outage() -> None:
         time.sleep(35)
         held = is_on("website.banner") and metric(date, 9102) - before < 30
         # A new pod must not replace the one that still has flags.
-        kubectl("-n", "flags", "rollout", "restart", "deploy/flags")
+        kubectl("-n", "flags", "rollout", "restart", RELAY)
         time.sleep(20)
         kept = is_on("website.banner")
         kubectl("-n", "flags", "delete", "pods", "--all", "--wait=true")
@@ -258,7 +276,7 @@ def outage() -> None:
     finally:
         put("/down", "0")
     seconds = wait("recovery", 170, lambda: is_on("website.banner"))
-    kubectl("-n", "flags", "rollout", "status", "deploy/flags", "--timeout=90s")
+    kubectl("-n", "flags", "rollout", "status", RELAY, "--timeout=90s")
     good = held and kept and default
     facts = {"last_flags": held, "old_pod_kept": kept, "code_default": default}
     show("outage", good, **facts, recovery_seconds=seconds)
@@ -369,20 +387,37 @@ def usage() -> dict[str, float]:
     return {"goroutines": metric("go_goroutines"), "rss_mib": round(rss)}
 
 
+@contextmanager
+def log_to_vector() -> Iterator[None]:
+    """Stream the log of the relay from its first line to the pod vector."""
+    logs = ("kubectl", "-n", "flags", "logs", "-f", RELAY, "-c", "relay")
+    attach = ("kubectl", "-n", "scratch", "attach", "-i", "vector")
+    quiet = subprocess.DEVNULL
+    with (
+        subprocess.Popen(logs, stdout=subprocess.PIPE) as source,  # nosec B603
+        subprocess.Popen(  # nosec B603
+            attach, stdin=source.stdout, stdout=quiet, stderr=quiet
+        ) as sink,
+    ):
+        try:
+            yield
+        finally:
+            source.terminate()
+            sink.terminate()
+
+
 def rollout() -> None:
     """A rollout refuses no new connection; each open one may lose one request."""
     merge("website", {"website.banner": flag({"variation": "on"})})
-    # A pod of an earlier rollout that still stops could answer for the one that stays.
-    pods = ("-n", "flags", "get", "pods", "-o", "name")
-    wait("one pod", 60, lambda: len(kubectl(*pods).split()) == 1)
+    one_pod()
     wait("on", 60, lambda: is_on("website.banner"))
     with ThreadPoolExecutor() as pool:
         command = ("load", "website.banner", "25")
         new = pool.submit(client, *command, "new")
         kept = pool.submit(client, *command)
         time.sleep(3)
-        kubectl("-n", "flags", "rollout", "restart", "deploy/flags")
-        kubectl("-n", "flags", "rollout", "status", "deploy/flags", "--timeout=90s")
+        kubectl("-n", "flags", "rollout", "restart", RELAY)
+        kubectl("-n", "flags", "rollout", "status", RELAY, "--timeout=90s")
         facts = {"new_connections": new.result(), "open_connections": kept.result()}
     good = all(load["answers"] > 0 == load["off"] for load in facts.values())
     good = good and facts["new_connections"]["errors"] == 0
@@ -396,10 +431,6 @@ def shipped() -> None:
     kafka(False)
     install(log=True)
     wait("on", 60, lambda: is_on("website.banner"))
-    before = usage()
-    load = client("load", "website.banner", "20")
-    after = usage()
-    kafka(True)
     found: set[str] = set()
 
     def arrived() -> bool:
@@ -407,7 +438,12 @@ def shipped() -> None:
         found.update(key for key in keys if key.startswith(load["run"]))
         return len(found) >= load["answers"]
 
-    seconds = wait("events in Kafka", 90, arrived)
+    with log_to_vector():
+        before = usage()
+        load = client("load", "website.banner", "20")
+        after = usage()
+        kafka(True)
+        seconds = wait("events in Kafka", 90, arrived)
     good = (
         load["errors"] == load["off"] == 0
         and after["goroutines"] < before["goroutines"] + 20

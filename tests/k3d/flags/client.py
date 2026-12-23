@@ -13,8 +13,7 @@ import json
 import sys
 import threading
 import time
-import urllib.error
-import urllib.request
+import urllib.parse
 
 RELAY = "flags.flags.svc.cluster.local"
 
@@ -68,13 +67,12 @@ def load(flag: str, seconds: float, new: str = "") -> dict[str, object]:
 
 def get(url: str, method: str = "GET", key: str = "") -> dict[str, object]:
     headers = {"Authorization": f"Bearer {key}"} if key else {}
-    request = urllib.request.Request(url, method=method, headers=headers)
+    address = urllib.parse.urlsplit(url)
+    connection = http.client.HTTPConnection(address.netloc, timeout=3)
     try:
-        with urllib.request.urlopen(request, timeout=3) as answer:
-            return {"status": answer.status, "body": answer.read().decode()}
-    except urllib.error.HTTPError as error:
-        return {"status": error.code}
-    except OSError as error:
+        connection.request(method, address.path, headers=headers)
+        return {"status": connection.getresponse().status}
+    except (OSError, http.client.HTTPException) as error:
         return {"status": 0, "error": str(error)}
 
 

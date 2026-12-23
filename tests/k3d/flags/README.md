@@ -24,7 +24,9 @@ What stands for the real thing:
   Everything else is the chart.
 - The client pods run in the namespaces that the real chart `platform/tenancy` renders for
   a tenant with the egress class `flags`.
-- Kafka is one broker without login or TLS. Vector reads the log files of the node.
+- Kafka is one broker without login or TLS; its data is on a volume of the default storage
+  class. Vector gets the log of the relay as a stream from `prove.py`. The planned
+  DaemonSet will read it from the node, so no pod here needs a path of the node.
 
 ## Result on 2026-12-23
 
@@ -33,15 +35,15 @@ k3d needs a helper image from a host that the machine could not reach.
 
 | Check | Result |
 | --- | --- |
-| `rollout` | Pass. During a rollout 10758 requests with a new connection each got an answer. The 10 open connections lost 9 of 11780 requests (9 or 10 in every run), when the old pod closed them |
+| `rollout` | Pass. During a rollout 10781 requests with a new connection each got an answer. The 10 open connections lost 10 of 11826 requests (9 or 10 in every run), when the old pod closed them |
 | `policy` | Pass. Only a labelled pod of the environment reaches port 1031. Ports 1032 and 9102 are closed to services; the admin API refuses a call without a key and with a made-up key; no profiler |
-| `change` | Pass. A merged change is live after 29.8 s (17 to 30 s in all runs) |
-| `broken` | Pass. One broken file stops the updates of all services; the old flags stay. Live 21.9 s after the repair |
-| `outage` | Pass. The last flags stay, a new pod does not replace the old one, and without any relay the client uses its default. Back after 20.0 s |
+| `change` | Pass. A merged change is live after 29.5 s (17 to 30 s in all runs) |
+| `broken` | Pass. One broken file stops the updates of all services; the old flags stay. Live 19.4 s after the repair |
+| `outage` | Pass. The last flags stay, a new pod does not replace the old one, and without any relay the client uses its default. Back after 12.0 s |
 | `steps` | Pass. 0, 1.2, 5.0 and 24.8 % of 3000 users; nobody drops out |
-| `ramp` | Pass. 0, 25.5, 51.9, 76.8 and 100 % |
-| `shipped` | Pass. With Kafka down: 9527 answers, no error, 99 % within 1.8 ms, 19 goroutines before and after. All 9527 events in Kafka 11.6 s after it is back |
-| `direct` | Pass, which means the fault is still there: the Kafka exporter goes from 33 to 9574 goroutines and from 80 to 137 MiB in 9546 answers |
+| `ramp` | Pass. 0, 26.1, 52.5, 78.4 and 100 % |
+| `shipped` | Pass. With Kafka down: 9499 answers, no error, 99 % within 2.3 ms, 19 goroutines before and after. All 9499 events in Kafka 12.2 s after it is back |
+| `direct` | Pass, which means the fault is still there: the Kafka exporter goes from 33 to 9522 goroutines and from 79 to 136 MiB in 9494 answers |
 
 Without the `preStop` pause of the chart, each rollout refused new connections for about a
 second (7 to 12 of 470 requests in three runs).

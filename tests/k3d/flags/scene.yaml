@@ -1,5 +1,6 @@
 # Scratch pods of tests/k3d/flags/prove.py: a stand-in for the GitHub contents API, a
 # Kafka broker and Vector. Only for a throwaway cluster; there is no password and no TLS.
+# prove.py fills in the images.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -19,9 +20,23 @@ metadata:
   namespace: scratch
   labels: {app: github}
 spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
   containers:
     - name: github
-      image: docker.io/library/python:3.14.10-alpine3.24
+      image: "@{images.python}"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: "1", memory: 128Mi}
       command: [python3, -u, /app/fake_github.py]
       volumeMounts:
         - {name: app, mountPath: /app}
@@ -47,6 +62,16 @@ spec:
   selector: {app: kafka}
   ports: [{port: 9092}]
 ---
+# The topic must survive an outage, as it does on the disk of the real broker.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kafka
+  namespace: scratch
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -62,16 +87,33 @@ spec:
       labels: {app: kafka}
     spec:
       enableServiceLinks: false
-      # The topic must survive an outage, as it does on the disk of the real broker.
-      securityContext: {runAsUser: 0}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
       volumes:
         - name: data
-          hostPath: {path: /tmp/flags-proof-kafka, type: DirectoryOrCreate}
+          persistentVolumeClaim: {claimName: kafka}
+        - name: scratch
+          emptyDir: {}
       containers:
         - name: kafka
-          image: docker.io/apache/kafka:4.1.1
+          image: "@{images.kafka}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 200m, memory: 600Mi}
+            limits: {cpu: "1", memory: 1Gi}
           volumeMounts:
             - {name: data, mountPath: /data}
+            - {name: scratch, mountPath: /tmp}
+            - {name: scratch, mountPath: /opt/kafka/config, subPath: config}
+            - {name: scratch, mountPath: /opt/kafka/logs, subPath: logs}
           env:
             - {name: KAFKA_LOG_DIRS, value: /data/logs}
             - {name: KAFKA_NODE_ID, value: "1"}
@@ -86,7 +128,8 @@ spec:
           readinessProbe:
             tcpSocket: {port: 9092}
 ---
-# Reads the log of the relay from the node, as the planned Vector DaemonSet will.
+# Gets the log of the relay on its standard input from prove.py. The planned Vector
+# DaemonSet will read the same lines from the node.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -97,9 +140,7 @@ data:
     data_dir: /data
     sources:
       relay:
-        type: file
-        include: [/var/log/pods/flags_*/relay/*.log]
-        glob_minimum_cooldown_ms: 1000
+        type: stdin
     transforms:
       events:
         type: remap
@@ -107,8 +148,7 @@ data:
         drop_on_abort: true
         drop_on_error: true
         source: |
-          line = parse_regex!(.message, r'^\S+ \S+ F (?P<text>.*)$')
-          record = parse_json!(line.text)
+          record = parse_json!(.message)
           event = parse_json!(record.msg)
           if event.event != "flag_evaluation" { abort }
           . = event
@@ -133,21 +173,33 @@ metadata:
   namespace: scratch
   labels: {app: vector}
 spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
   containers:
     - name: vector
-      image: docker.io/timberio/vector:0.51.1-distroless-static
+      image: "@{images.vector}"
+      stdin: true
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: "1", memory: 256Mi}
       args: [--config, /etc/vector/vector.yaml]
       volumeMounts:
         - {name: config, mountPath: /etc/vector}
         - {name: data, mountPath: /data}
-        - {name: logs, mountPath: /var/log, readOnly: true}
   volumes:
     - name: config
       configMap: {name: vector}
     - name: data
       emptyDir: {}
-    - name: logs
-      hostPath: {path: /var/log}
 ---
 # Only here: the way from the relay to the scratch pods, which are in the private ranges
 # that the add-on refuses.
