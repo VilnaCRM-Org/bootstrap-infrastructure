@@ -109,7 +109,7 @@ API server. The pod runs with the Pod Security profile `restricted`.
 ## Cost
 
 One replica: 48 MiB and 20m CPU requested, at most 192 MiB, the report included. That is
-less than one percent of the 24 GB of a node. A report sends 14 requests.
+less than one percent of the 24 GB of a node. A report sends 19 requests.
 
 ## Prod
 
