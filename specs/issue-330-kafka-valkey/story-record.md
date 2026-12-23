@@ -1,0 +1,60 @@
+# Kafka and Valkey: record of E27, E5 and S7.6
+
+Issues: E27 #330 (S27.1 #628, S27.2 #629, S27.3 #630, S27.4 #631, S27.5 #632), E5 #317
+(S5.1 #430, S5.2 #431, S5.3 #432, S5.4 #433, S5.5 #434, S5.6 #435) and S7.6 #449. The plan is
+in `specs/issue-307-k8s-native-platform/`; this file records where the result differs and
+what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
+
+## What was outdated in the plan
+
+| Plan | Now |
+| --- | --- |
+| Kafka 4.x and Valkey 9.x without a patch version | Kafka 4.3.2 (2026-10-20) and Valkey 9.2.2 (2026-12-09), read from the release pages on 2026-12-23. Kafka 4.4.0 (2026-10-22) exists; 4.3.2 is the bugfix release of the line before it |
+| user-service is PHP with keys `us:` | It is Rust. Its keys have no common prefix, and it writes the topic `notifications` without a version |
+| Topic and user names begin with the service name | They do not: `user.`, `iam.`, `iam-control`. So `grants.yaml` says who owns which prefix |
+| `platform/kafka-grants.yaml` | `platform/addons/kafka/files/grants.yaml`, because Helm reads only files inside the chart |
+| Test and prod share one cluster | Two clusters. The namespaces stay `kafka-test` and `valkey-test` in test, because the tenancy policies name them |
+| Tenancy opens 6379 for the class `valkey` | Sentinel needs 26379 too; added |
+| S5.2: an event that fails goes to PostgreSQL, not to a dead-letter topic | user-service writes to `user.events.v1.dlq`. The naming rule allows `.retry` and `.dlq`. **The owner decides** whether the plan or the service changes |
+| S5.3: the policy forbids the Job to name the Secret `kafka-admin` | The Job needs the password of the administrator. The policy fixes the Job completely instead: image, command, script, volumes and environment |
+| S7.6: `service-ci.yml` checks the grants | `service-ci.yml` renders no service chart, so this is not wired. The Job is the check that counts; `kafka.grants` lets a service check it by hand |
+| A provision tool in Rust or Go | Bash with the tools in the Kafka image, so no second image needs a build and a signature |
+
+## Acceptance criteria
+
+"Drill" is `make test-platform-messaging` on k3d; "unit" runs in the PR checks.
+
+| Story | Criterion | Result |
+| --- | --- | --- |
+| S27.1 | Settings, no external listener, no Strimzi CRD | Proven (helm unittest, unit) |
+| S27.1 | `kafka-native` fails | Proven (helm unittest) |
+| S27.2 | A client without a login and a user without an ACL are refused | Proven (drill) |
+| S27.3 | The second run changes nothing; fewer partitions and a lost topic are refused | Proven (drill, unit) |
+| S27.4 | Own prefix works, another is denied | Proven (drill) |
+| S27.5 | One broker stops: no acknowledged write is lost, it replicates again | Proven (drill) |
+| S27.5 | Two brokers stop: `acks=all` fails and an alert fires | The write: proven (drill). The alert: proven only as a rule test with vmalert-tool, not end to end |
+| S27.5 | Toggle of the S3 sink | **Not delivered.** The render refuses `true`; no connector is reviewed |
+| S5.1 | A foreign prefix is denied | Proven (drill) |
+| S5.1 | Every consumer survives an outage of Valkey in test | **Not proven.** Needs the services on the cluster. user-service answers 503 at sign-in on purpose |
+| S5.2 | A valid envelope passes, a breaking change fails in CI | Proven (unit, `make test-platform-versions`) |
+| S5.2 | Failed events go to PostgreSQL | **Contradicts user-service**, see above |
+| S5.3 | No Strimzi CRD, no external listener; a foreign topic fails the render | Proven (unit, helm unittest) |
+| S5.3 | Policy `vilna-kafka-tenant` in `Deny` | Proven (drill), with the deviation above. `kafka: true` stays refused (TN001) |
+| S5.4 | Topics and ACLs return after the loss of the cluster | Proven on k3d (drill). **Not done** on the live test cluster, and the state of the gateway was not part of it |
+| S5.4 | Loss window of a topic without an outbox | No such topic exists today. Kafka has no snapshot, so such a topic would lose everything |
+| S5.4 | One broker with `acks=all` | Proven (drill) |
+| S5.5 | The history comes back from Kafka; read marks reset | Proven with a stand-in for the consumer (drill). The real service repeats it later |
+| S5.6 | A new service entry reaches nothing of others; a wildcard fails | Proven: every entry of the grants against every other (unit), three services on a real cluster (drill) |
+| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was not tested |
+
+## Drill results
+
+@@RESULTS@@
+
+## Follow-ups before the switch
+
+1. An exporter for under-replicated partitions, consumer lag, Valkey memory and disk space.
+2. A setting for a private CA in user-service (Kafka and Valkey) and in notification-service
+   (Valkey).
+3. An alert that is seen to fire on a real cluster.
+4. The second Application `<service>-kafka` and lifting TN001.
