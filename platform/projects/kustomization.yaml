@@ -15,6 +15,7 @@ resources:
   - addon-replicator.yaml
   - addon-holding-page.yaml
   - addon-status-page.yaml
+  - addon-cluster-view.yaml
   - platform-tenancy.yaml
   - website.yaml
   - website-test.yaml

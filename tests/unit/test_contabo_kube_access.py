@@ -1,14 +1,25 @@
-"""Unit tests of the personal kube credentials helper (issue 751).
+"""Unit tests of the personal kube credentials helper (issues 751 and 375).
 
-The system ``openssl`` runs on throwaway keys in a temporary directory.
+The system ``openssl`` runs on throwaway keys in a temporary directory. No cluster, no
+server and no GitHub is contacted: ``kubectl``, the k3s server and the remote are local
+stand-ins.
 """
 
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
+import re
+import ssl
 import stat
+import subprocess
 import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -19,19 +30,26 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import contabo_kube_access as access  # noqa: E402
 
 LOGIN = "octo-admin"
+SERVER = "var/lib/rancher/k3s/server"
 
 
-def _run(directory: Path, command: str, *extra: str, login: str = LOGIN) -> int:
-    arguments = ["--environment", "test", "--login", login]
+def _run(
+    directory: Path,
+    command: str,
+    *extra: str,
+    login: str = LOGIN,
+    environment: str = "test",
+) -> int:
+    arguments = ["--environment", environment, "--login", login]
     return access.main([command, *arguments, "--directory", str(directory), *extra])
 
 
-def _authority(directory: Path) -> tuple[Path, Path]:
+def _authority(directory: Path, name: str = "ca") -> tuple[Path, Path]:
     """Create a throwaway certificate authority."""
-    key, certificate = directory / "ca.pkey", directory / "ca.crt"
+    key, certificate = directory / f"{name}.pkey", directory / f"{name}.crt"
     curve = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes")
     output = ("-keyout", str(key), "-out", str(certificate))
-    access.openssl("req", "-x509", *curve, "-subj", "/CN=ca", *output)
+    access.openssl("req", "-x509", *curve, "-subj", f"/CN={name}", *output)
     return key, certificate
 
 
@@ -80,8 +98,9 @@ def test_request_refuses_a_git_repository_and_a_bad_login(
     (tmp_path / ".git").mkdir()
     assert _run(tmp_path / "a" / "b", "request") == 1
     assert "inside a git repository" in capsys.readouterr().err
-    assert _run(tmp_path, "request", login="x/CN=root") == 1
-    assert "GitHub login" in capsys.readouterr().err
+    for login in ("x/CN=root", "agent:octo", "../x", "a'b"):
+        assert _run(tmp_path, "request", login=login) == 1
+        assert "GitHub login" in capsys.readouterr().err
     assert not (tmp_path / "a").exists()
 
 
@@ -134,3 +153,349 @@ def test_kubeconfig_refuses_a_foreign_certificate(
     (home / "test-octo-admin.crt").unlink()
     assert _run(home, "kubeconfig", "--ca", str(ca)) == 1
     assert "openssl x509 failed" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- the rescue script
+
+
+@pytest.fixture
+def node(tmp_path: Path) -> Path:
+    """Return the disk of a node with a throwaway cluster."""
+    disk = tmp_path / "disk"
+    tls = disk / SERVER / "tls"
+    tls.mkdir(parents=True)
+    _authority(tls, "client-ca")
+    _authority(tls, "server-ca")
+    (tls / "client-ca.pkey").rename(tls / "client-ca.key")
+    config = disk / "etc/rancher/k3s/config.yaml"
+    config.parent.mkdir(parents=True)
+    config.write_text("node-name: rehearsal-1\nnode-ip: 10.89.1.1\n")
+    return disk
+
+
+def _boot_rescue(script: Path, disk: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["sh", str(script), str(disk)], capture_output=True, text=True, check=False
+    )
+
+
+def test_rescue_prints_three_short_lines_and_the_hash(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    capsys.readouterr()
+    assert _run(home, "rescue") == 0
+    script = home / "test-octo-admin.rescue.sh"
+    text = script.read_text("utf-8")
+    assert "PRIVATE KEY" not in text
+    assert not re.search(r"@[A-Z]+@", text)
+    lines = capsys.readouterr().out.splitlines()
+    url = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/raw/rescue/test"
+    assert lines[1:4] == [f"  wget -O s {url}", "  sha256sum s", "  sh s"]
+    assert lines[-1].strip() == hashlib.sha256(script.read_bytes()).hexdigest()
+
+
+def test_rescue_refuses_a_foreign_node_or_request(
+    home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(home, "rescue", "--node", "main-1") == 1
+    assert "main-1 is not a node of test" in capsys.readouterr().err
+    foreign = _request_as(home, f"/O={access.ADMIN_GROUP}/CN=somebody")
+    foreign.replace(home / "test-octo-admin.csr")
+    assert _run(home, "rescue") == 1
+    assert "another person or group" in capsys.readouterr().err
+
+
+def test_rescue_script_signs_only_this_admin_and_binds_the_group(
+    home: Path, node: Path
+) -> None:
+    assert _run(home, "rescue") == 0
+    result = _boot_rescue(home / "test-octo-admin.rescue.sh", node)
+    assert result.returncode == 0, result.stderr
+    assert "PRIVATE" not in result.stdout + result.stderr
+    ca = (node / SERVER / "tls/server-ca.crt").read_bytes()
+    shown = hashlib.sha256(ca).hexdigest()[:16]
+    assert " ".join(re.findall("....", shown)) in result.stdout
+    assert "Break-glass drill" in result.stdout
+    published = node / SERVER / "static/vilna-access"
+    assert [item.name for item in published.iterdir()] == ["admin.crt"]
+    certificate = published / "admin.crt"
+    owner = access.Identity(home, "test", LOGIN)
+    access.check_certificate(owner, certificate)
+    details = access.openssl("x509", "-in", str(certificate), "-noout", "-text")
+    assert "CA:FALSE" in details
+    assert "TLS Web Client Authentication" in details
+    within = ("x509", "-in", str(certificate), "-noout", "-checkend")
+    access.openssl(*within, str(29 * 86400))
+    with pytest.raises(access.AccessError):
+        access.openssl(*within, str(31 * 86400))
+    binding = yaml.safe_load(
+        (node / SERVER / "manifests/vilna-infra-admins.yaml").read_text("utf-8")
+    )
+    assert binding["kind"] == "ClusterRoleBinding"
+    assert binding["roleRef"]["name"] == "cluster-admin"
+    assert binding["subjects"] == [
+        {
+            "apiGroup": "rbac.authorization.k8s.io",
+            "kind": "Group",
+            "name": access.ADMIN_GROUP,
+        }
+    ]
+
+
+def test_rescue_script_stops_before_it_signs(home: Path, node: Path) -> None:
+    assert _run(home, "rescue") == 0
+    script = home / "test-octo-admin.rescue.sh"
+    good = script.read_text("utf-8")
+    script.write_text(good.replace("login='octo-admin'", "login='somebody'"))
+    result = _boot_rescue(script, node)
+    assert result.returncode == 1
+    assert "names somebody else" in result.stderr
+    script.write_text(good)
+    config = node / "etc/rancher/k3s/config.yaml"
+    config.write_text("node-name: rehearsal-10\n")
+    result = _boot_rescue(script, node)
+    assert result.returncode == 1
+    assert "not the disk of rehearsal-1" in result.stderr
+    config.write_text("node-name: rehearsal-1\n")
+    (node / SERVER / "tls/client-ca.key").unlink()
+    result = _boot_rescue(script, node)
+    assert result.returncode == 1
+    assert "openssl could not sign" in result.stderr
+    assert not (node / SERVER / "static").exists()
+    assert not (node / SERVER / "manifests").exists()
+
+
+def test_rescue_script_finds_and_mounts_the_disk_of_the_node(
+    home: Path, node: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``lsblk``, ``mount`` and ``umount`` are stand-ins that move a link."""
+    assert _run(home, "rescue") == 0
+    script = home / "test-octo-admin.rescue.sh"
+    mount_point, programs = tmp_path / "mnt/node", tmp_path / "bin"
+    text = script.read_text("utf-8").replace("/mnt/node", str(mount_point))
+    script.write_text(text)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    programs.mkdir()
+    stand_ins = {
+        "lsblk": "printf '/dev/x\\n/dev/x1 vfat\\n/dev/x2 ext4\\n/dev/x3 ext4\\n'",
+        "mount": f"""echo "mount $*" >>"{programs}/log"
+case "$3" in
+  /dev/x2) rmdir "$4" && ln -s "{empty}" "$4" ;;
+  /dev/x3) rmdir "$4" && ln -s "{node}" "$4" ;;
+esac""",
+        "umount": f"""echo "umount $*" >>"{programs}/log"
+rm "$1" && mkdir "$1" """,
+    }
+    for name, body in stand_ins.items():
+        (programs / name).write_text(f"#!/bin/sh\n{body}\n")
+        (programs / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs), prepend=":")
+    command = ["sh", str(script)]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert (node / SERVER / "static/vilna-access/admin.crt").is_file()
+    assert (programs / "log").read_text().splitlines() == [
+        f"mount -o ro /dev/x2 {mount_point}",
+        f"umount {mount_point}",
+        f"mount -o ro /dev/x3 {mount_point}",
+        f"mount -o remount,rw {mount_point}",
+        f"umount {mount_point}",
+    ]
+    (node / SERVER / "tls/client-ca.key").unlink()
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode == 1
+    assert "no disk with k3s found" in result.stderr
+
+
+def _git(directory: Path, *arguments: str) -> str:
+    command = ["git", "-C", str(directory), *arguments]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
+
+def test_publish_pushes_the_script_alone(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    remote, checkout = tmp_path / "remote", tmp_path / "checkout"
+    for folder, options in ((remote, ["--bare"]), (checkout, [])):
+        folder.mkdir()
+        _git(folder, "init", "-q", *options)
+    _git(checkout, "remote", "add", "origin", str(remote))
+    for name, value in (("user.name", "test"), ("user.email", "test@example.org")):
+        _git(checkout, "config", name, value)
+    monkeypatch.setattr(access, "ROOT", checkout)
+    for _twice in range(2):
+        assert _run(home, "rescue", "--publish") == 0
+    assert _git(remote, "ls-tree", "-r", "--name-only", "rescue").split() == ["test"]
+    assert len(_git(remote, "rev-list", "rescue").split()) == 1
+    script = (home / "test-octo-admin.rescue.sh").read_text("utf-8")
+    assert _git(remote, "show", "rescue:test") == script
+
+
+# ------------------------------------------------------- collect, from a k3s stand-in
+
+
+class _K3s:
+    """A TLS server with the two public routes of k3s."""
+
+    def __init__(self, folder: Path) -> None:
+        self.files: dict[str, bytes] = {}
+        files = self.files
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                body = files.get(self.path)
+                self.send_response(200 if body is not None else 404)
+                self.end_headers()
+                self.wfile.write(body or b"")
+
+            def log_message(self, format: str, *args: Any) -> None:
+                """Stay silent."""
+
+        key, certificate = _authority(folder, "serving")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def k3s(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_K3s]:
+    """Run the stand-in on the local port of the test cluster."""
+    server = _K3s(tmp_path)
+    port = server.server.server_address[1]
+    monkeypatch.setattr(access, "PORTS", {"test": port, "prod": 1})
+    yield server
+    server.server.shutdown()
+    server.server.server_close()
+
+
+def test_collect_turns_the_rescue_result_into_a_kubeconfig(
+    home: Path, node: Path, k3s: _K3s, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(home, "rescue") == 0
+    assert _boot_rescue(home / "test-octo-admin.rescue.sh", node).returncode == 0
+    ca = (node / SERVER / "tls/server-ca.crt").read_bytes()
+    k3s.files["/cacerts"] = ca
+    digest = hashlib.sha256(ca).hexdigest()
+    shown = " ".join(re.findall("....", digest[:16])).upper()
+    assert _run(home, "collect", "--fingerprint", shown) == 1
+    assert "answered 404" in capsys.readouterr().err
+    published = node / SERVER / "static/vilna-access/admin.crt"
+    k3s.files["/static/vilna-access/admin.crt"] = published.read_bytes()
+    assert _run(home, "collect", "--fingerprint", shown) == 0
+    assert (home / "test-ca.crt").read_bytes() == ca
+    document = yaml.safe_load((home / "test-octo-admin.yaml").read_text("utf-8"))
+    assert document["users"][0]["name"] == "vilna-test-octo-admin"
+
+
+def test_collect_refuses_another_cluster_and_keeps_a_good_certificate(
+    home: Path, tmp_path: Path, k3s: _K3s, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ca = _sign(home, home / "test-octo-admin.csr").read_bytes()
+    good = (home / "test-octo-admin.crt").read_bytes()
+    k3s.files["/cacerts"] = ca
+    fingerprint = hashlib.sha256(ca).hexdigest()[:16]
+    for wrong, reason in (("0" * 16, "do not go on"), ("12ab", "16 characters")):
+        assert _run(home, "collect", "--fingerprint", wrong) == 1
+        assert reason in capsys.readouterr().err
+    other = tmp_path / "other"
+    assert _run(other, "request") == 0
+    _sign(other, other / "test-octo-admin.csr")
+    foreign = (other / "test-octo-admin.crt").read_bytes()
+    k3s.files["/static/vilna-access/admin.crt"] = foreign
+    assert _run(home, "collect", "--fingerprint", fingerprint) == 1
+    assert "does not belong to the key" in capsys.readouterr().err
+    assert (home / "test-octo-admin.crt").read_bytes() == good
+    closed = ("collect", "--fingerprint", fingerprint)
+    assert _run(home, *closed, environment="prod") == 1
+    assert "no answer on port 1" in capsys.readouterr().err
+
+
+# --------------------------------------------------- renew, with a stand-in of kubectl
+
+KUBECTL = """#!{python}
+import base64, json, pathlib, subprocess, sys
+import yaml
+state = pathlib.Path({state!r})
+words = [word for word in sys.argv[1:] if not word.startswith("--")]
+with (state / "calls").open("a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+if (state / "refuse").exists():
+    sys.exit("error: the server says no")
+if words[0] == "create":
+    document = yaml.safe_load(sys.stdin)
+    (state / "request.yaml").write_text(yaml.safe_dump(document))
+elif words[0] == "certificate":
+    document = yaml.safe_load((state / "request.yaml").read_text())
+    assert words[1:] == ["approve", document["metadata"]["name"]]
+    (state / "csr").write_bytes(base64.b64decode(document["spec"]["request"]))
+elif (state / "slow").exists():
+    (state / "slow").unlink()
+elif not (state / "stuck").exists():
+    authority = ["-CA", state / "ca.crt", "-CAkey", state / "ca.pkey"]
+    command = ["openssl", "x509", "-req", "-in", state / "csr", *authority]
+    command += ["-set_serial", "9", "-days", "7"]
+    signed = subprocess.run(command, capture_output=True, check=True).stdout
+    print(base64.b64encode(signed).decode(), end="")
+"""
+
+
+@pytest.fixture
+def cluster(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give the admin access and put a ``kubectl`` stand-in first in the path."""
+    ca = _sign(home, home / "test-octo-admin.csr")
+    ca.replace(home / "test-ca.crt")
+    assert _run(home, "kubeconfig", "--ca", str(home / "test-ca.crt")) == 0
+    state = tmp_path / "state"
+    state.mkdir()
+    _authority(state)
+    program = state / "kubectl"
+    program.write_text(KUBECTL.format(python=sys.executable, state=str(state)))
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(state), prepend=":")
+    monkeypatch.setattr(access, "WAIT_SECONDS", 0.0)
+    return state
+
+
+def test_renew_replaces_the_key_and_the_certificate(home: Path, cluster: Path) -> None:
+    (cluster / "slow").touch()
+    key = home / "test-octo-admin.key"
+    before = key.read_bytes()
+    names = {item.name for item in home.iterdir()}
+    assert _run(home, "renew") == 0
+    assert key.read_bytes() != before
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+    assert {item.name for item in home.iterdir()} == names
+    owner = access.Identity(home, "test", LOGIN)
+    access.check_certificate(owner, owner.file("crt"))
+    document = yaml.safe_load((cluster / "request.yaml").read_text())
+    assert document["spec"]["expirationSeconds"] == 30 * 86400
+    assert re.fullmatch("admin-octo-admin-[0-9a-f]{8}", document["metadata"]["name"])
+    calls = [json.loads(line) for line in (cluster / "calls").read_text().splitlines()]
+    admin = f"--kubeconfig={home / 'test-octo-admin.yaml'}"
+    assert [call[0] for call in calls] == [admin] * 4
+
+
+def test_renew_changes_nothing_when_the_cluster_does_not_sign(
+    home: Path, cluster: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = {item.name: item.read_bytes() for item in home.iterdir()}
+    (cluster / "stuck").touch()
+    assert _run(home, "renew") == 1
+    assert "signed no certificate" in capsys.readouterr().err
+    (cluster / "refuse").touch()
+    assert _run(home, "renew") == 1
+    error = capsys.readouterr().err
+    assert "kubectl create failed: error: the server says no" in error
+    assert {item.name: item.read_bytes() for item in home.iterdir()} == before
+
+
+def test_renew_needs_access(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _run(home, "renew") == 1
+    assert "there is no access to renew" in capsys.readouterr().err
+
+
+def test_both_clusters_can_be_open_at_once() -> None:
+    assert len(set(access.PORTS.values())) == len(access.PORTS) == len(access.NODES)

@@ -1,0 +1,12 @@
+{{- if .Values.enabled }}
+# Closes the namespace. The tool adds a policy of its own for the paths that it needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    app.kubernetes.io/name: cluster-view
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+{{- end }}

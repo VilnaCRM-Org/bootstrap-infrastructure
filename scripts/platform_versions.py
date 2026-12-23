@@ -41,6 +41,7 @@ CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
 NODE_IMAGE_TOOLS = ("k3d", "kind")
 PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
 HOST_TOOL_NAMES = ("cloudflared",)
+INSTALLABLE_TOOLS = (*TOOL_NAMES, *HOST_TOOL_NAMES)
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
@@ -115,6 +116,11 @@ _TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
         "https://github.com/kubernetes-sigs/kind/releases/download/"
         "v{version}/kind-{os}-{arch}",
         ((None, "bin/kind", 0o755),),
+    ),
+    "cloudflared": (
+        "https://github.com/cloudflare/cloudflared/releases/download/"
+        "{version}/cloudflared-{os}-{arch}",
+        ((None, "bin/cloudflared", 0o755),),
     ),
 }
 _PLUGIN_MANIFEST = "helm-plugins/unittest/plugin.yaml"
@@ -1456,13 +1462,13 @@ def install_tools(
 
 
 def parse_only(value: str) -> tuple[str, ...]:
-    """Parse an ``--only`` comma list into known tool names in TOOL_NAMES order."""
+    """Parse an ``--only`` comma list into known names, in the order of the pins."""
     names = {item.strip() for item in value.split(",")}
-    unknown = sorted(name for name in names if name not in TOOL_NAMES)
+    unknown = sorted(name for name in names if name not in INSTALLABLE_TOOLS)
     if unknown:
-        known = ", ".join(TOOL_NAMES)
+        known = ", ".join(INSTALLABLE_TOOLS)
         raise UsageError(f"--only: unknown tool(s) {unknown!r}; known: {known}")
-    return tuple(name for name in TOOL_NAMES if name in names)
+    return tuple(name for name in INSTALLABLE_TOOLS if name in names)
 
 
 def _list_items(document: Mapping[Any, Any]) -> list[Any] | None:

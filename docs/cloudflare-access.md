@@ -227,6 +227,8 @@ kubeconfig at `https://127.0.0.1:16443` (the k3s serving certificate covers
 
 ### Personal kube credentials
 
+For emergencies. The daily view of a cluster needs none: [Looking into the clusters](kube-access.md).
+
 Access opens the network path. The API server then asks for a client certificate. Each
 admin has a personal one: `CN` is the GitHub login, so the audit log names the person, and
 `O` is the group `vilna:infra-admins`. It runs for 30 days, because Kubernetes cannot
@@ -263,47 +265,12 @@ The key never leaves it.
 6. Start `cloudflared access tcp` (above), then
    `kubectl --kubeconfig ~/.config/vilna-kube/test-<login>.yaml auth whoami`.
 
-Renew in the same way before the 30 days end. Move the old key away first.
+Before the 30 days end, `contabo_kube_access.py renew` makes a new key and lets the cluster sign it.
 
 **The first admin of a cluster** has nobody to approve the request. The owner signs it once
-through the rescue system. This is also the break-glass drill below, so record it there.
-Not tried yet: do `rehearsal-1` first. On `main` use one node and wait until it is back.
-
-1. Do step 1 above and steps 1 to 4 of the break-glass drill. The root filesystem is on
-   `/mnt`.
-2. Bring the request (`.csr`) into the rescue system. It is public data.
-3. Check it. The subject must be exactly `O=vilna:infra-admins` and the expected login,
-   because the CA signs any identity that the request names:
-   `openssl req -in admin.csr -noout -verify -subject` (OpenSSL 3.0 prints spaces around
-   `=`). Then sign it with the client CA
-   of k3s:
-
-   ```bash
-   openssl x509 -req -in admin.csr -days 30 -set_serial "0x$(openssl rand -hex 16)" -CA /mnt/var/lib/rancher/k3s/server/tls/client-ca.crt -CAkey /mnt/var/lib/rancher/k3s/server/tls/client-ca.key -extfile <(echo extendedKeyUsage=clientAuth) -out admin.crt
-   ```
-
-4. Give the group its rights. k3s applies this file at the next start:
-
-   ```bash
-   cat > /mnt/var/lib/rancher/k3s/server/manifests/vilna-infra-admins.yaml <<'YAML'
-   apiVersion: rbac.authorization.k8s.io/v1
-   kind: ClusterRoleBinding
-   metadata:
-     name: vilna-infra-admins
-   roleRef:
-     apiGroup: rbac.authorization.k8s.io
-     kind: ClusterRole
-     name: cluster-admin
-   subjects:
-     - apiGroup: rbac.authorization.k8s.io
-       kind: Group
-       name: vilna:infra-admins
-   YAML
-   ```
-
-5. Take `admin.crt` and `/mnt/var/lib/rancher/k3s/server/tls/server-ca.crt` out. Both are
-   public. Never copy a `.key` file out of the node.
-6. Unmount, leave the rescue system and continue with step 5 of the list for every admin.
+through the rescue system with a reviewed script:
+[Emergency access](kube-access.md#emergency-access). This is also the break-glass drill below,
+so record it there. Not tried yet: do `rehearsal-1` first.
 
 A reinstall that builds a new cluster has a new CA and no binding: then repeat this. A
 login with OpenID Connect instead of certificates needs new API server flags, thus a

@@ -1,0 +1,5 @@
+# What the cluster UI and the AI agents may read (docs/kube-access.md). It holds only the
+# account, its rights and a closed network, so it does not depend on the tool: the tool
+# comes later into the same namespace and uses this account. platform/rbac/cluster-view.yaml
+# pins the rights (PT015).
+enabled: false

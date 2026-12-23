@@ -1,0 +1,34 @@
+# Project of the add-on Application `cluster-view` (issue 375, docs/kube-access.md). It needs
+# one ClusterRole, because the UI and the agents read in all namespaces.
+# platform/rbac/cluster-view.yaml pins it (PT015). A ClusterRole can grant any permission;
+# CODEOWNERS review of /platform/ is the control. It may not write a Secret or a workload:
+# the change that brings the tool adds the kinds of the tool.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-cluster-view
+  namespace: argocd
+spec:
+  description: Add-on cluster-view (platform/addons/cluster-view)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: cluster-view
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ServiceAccount
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

@@ -1,0 +1,35 @@
+suite: add-on cluster-view
+release: {namespace: cluster-view}
+templates:
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+  - templates/serviceaccount.yaml
+tests:
+  - it: renders nothing with the base values
+    values: [../values.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing in prod before the tool works in test
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: mounts the token of the account into no pod by itself
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/serviceaccount.yaml
+    asserts:
+      - equal: {path: metadata.name, value: cluster-view}
+      - equal: {path: automountServiceAccountToken, value: false}
+  - it: closes the network of every pod in the namespace
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec, value: {podSelector: {}, policyTypes: [Ingress, Egress]}}
+  - it: gives the rights to this account alone
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - documentIndex: 1
+        equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]

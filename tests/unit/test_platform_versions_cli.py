@@ -1195,6 +1195,29 @@ def test_install_only_all_installs_plain_binaries_verbatim(tmp_path: Path) -> No
         assert stat.S_IMODE(binary.stat().st_mode) == 0o755
 
 
+def test_install_only_cloudflared_uses_the_address_of_its_release(
+    tmp_path: Path,
+) -> None:
+    root = make_repo(tmp_path)
+    pins = root / "platform/versions.yaml"
+    data = yaml.safe_load(pins.read_text(encoding="utf-8"))
+    pin = yaml.safe_load((ROOT / "platform/versions.yaml").read_text("utf-8"))["tools"][
+        "cloudflared"
+    ]
+    checksums = {**pin["sha256"], "linux-amd64": sha(b"connector")}
+    data["tools"]["cloudflared"] = {**pin, "sha256": checksums}
+    pins.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    url = (
+        "https://github.com/cloudflare/cloudflared/releases/download/"
+        f"{pin['version']}/cloudflared-linux-amd64"
+    )
+    opener = FakeOpener({url: b"connector"})
+    assert _install_only(tmp_path, pins, opener, "cloudflared") == 0
+    binary = tmp_path / "tools/bin/cloudflared"
+    assert binary.read_bytes() == b"connector"
+    assert stat.S_IMODE(binary.stat().st_mode) == 0o755
+
+
 def test_install_only_a_subset_downloads_nothing_else(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     opener = FakeOpener()

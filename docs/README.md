@@ -173,6 +173,7 @@ Cluster bootstrap secrets (k3s token, WireGuard and sealing keys, Argo CD GitHub
 The Cloudflare Tunnel, the Access policies for admin `kubectl`, the in-cluster
 ingress connector and the Contabo VNC break-glass runbook are in
 [Cloudflare Tunnel and Access](cloudflare-access.md).
+What the owner and AI agents may read in a cluster, and the emergency access with `kubectl`, is in [Looking into the clusters](kube-access.md).
 The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it.
 
 The zone settings (Always Use HTTPS, TLS 1.2 floor), the Free managed WAF

@@ -120,11 +120,11 @@ To differ, name the number and your answer. Claude then changes the text of the 
 
 ### Drills
 
-Steps 16 to 18 need kube access, and nobody has it yet. Make it first, beginning with test:
-[Personal kube credentials](cloudflare-access.md#personal-kube-credentials).
+Steps 16 to 18 need kube access, and nobody has it yet. Step 15 makes it for test:
+[Emergency access](kube-access.md#emergency-access).
 
 15. Follow the [break-glass drill](cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) on `rehearsal-1` until the
-    root shell in the VNC console (S38.3). It restarts the server, so test is away for some minutes. Then leave the
+    root shell in the VNC console (S38.3), and sign the first admin in the same visit ([Emergency access](kube-access.md#emergency-access)). It restarts the server, so test is away for some minutes. Then leave the
     rescue system in the panel, and wait until the node is Ready again.
 16. Run `make measure-site HOST=<apex>` during both parts, and record its report:
     - Delete one `cloudflared` pod in the namespace `cloudflared`, first in test, then in prod. No answer may fail (S1.11, S38.3).

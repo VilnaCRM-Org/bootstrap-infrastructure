@@ -1,0 +1,6 @@
+apiVersion: v2
+name: cluster-view
+description: Read-only account and namespace of the cluster UI and the MCP server of the AI agents (issue 375). Local chart without an upstream; it runs no pod yet.
+type: application
+version: 0.1.0
+appVersion: 0.1.0
