@@ -932,6 +932,11 @@ def test_the_cli_turns_errors_into_one_annotation_and_exit_one(
 LAG = f'Error: failed to perform "Tag" on destination: {DIGEST}: not found'
 
 
+def to_ghcr(target: str) -> bool:
+    """Whether a ``helm push`` goes to GHCR and not to the scratch registry."""
+    return target.startswith("oci://ghcr.io/")
+
+
 def lagging_flow(tmp: Path, lags: int, lookups: list[Any]) -> tuple[Any, FakeRunner]:
     """A publish whose registry push fails with the tag error ``lags`` times."""
     pub, runner = flow(tmp, lookups)
@@ -939,7 +944,7 @@ def lagging_flow(tmp: Path, lags: int, lookups: list[Any]) -> tuple[Any, FakeRun
     pushes: list[str] = []
 
     def helm(argv: list[str]) -> SimpleNamespace:
-        if argv[1] == "push" and "ghcr.io" in argv[3]:
+        if argv[1] == "push" and to_ghcr(argv[3]):
             pushes.append(argv[3])
             if len(pushes) <= lags:
                 return result(1, "", f"Pushed: x\n{LAG}")
@@ -957,14 +962,14 @@ def test_a_lagging_tag_is_repeated_with_growing_pauses_and_reports_one_digest(
     out = pub.publish()
     assert out == {"version": "0.4.0", "digest": DIGEST, "state": "pushed"}
     assert [c[1] for c in runner.calls if c[0] == "sleep"] == ["5", "15", "45"]
-    assert len([c for c in runner.of("helm", "push") if "ghcr.io" in c[3]]) == 4
+    assert len([c for c in runner.of("helm", "push") if to_ghcr(c[3])]) == 4
 
 
 def test_a_persistent_tag_error_fails_after_four_attempts(tmp_path: Path) -> None:
     pub, runner = lagging_flow(tmp_path, 9, [ABSENT])
     with pytest.raises(lcp.PublishError, match="failed after 4 attempts"):
         pub.publish()
-    assert len([c for c in runner.of("helm", "push") if "ghcr.io" in c[3]]) == 4
+    assert len([c for c in runner.of("helm", "push") if to_ghcr(c[3])]) == 4
     assert runner.of("cosign") == []
 
 
@@ -973,7 +978,7 @@ def test_a_tag_that_landed_meanwhile_with_this_manifest_is_accepted(
 ) -> None:
     pub, runner = lagging_flow(tmp_path, 9, [ABSENT, ABSENT, present()])
     assert pub.publish()["state"] == "pushed"
-    assert len([c for c in runner.of("helm", "push") if "ghcr.io" in c[3]]) == 1
+    assert len([c for c in runner.of("helm", "push") if to_ghcr(c[3])]) == 1
 
 
 def test_a_tag_that_appears_with_other_content_is_never_overwritten(
@@ -983,14 +988,14 @@ def test_a_tag_that_appears_with_other_content_is_never_overwritten(
     pub, runner = lagging_flow(tmp_path, 9, [ABSENT, ABSENT, present(other)])
     with pytest.raises(lcp.PublishError, match="appeared with a different manifest"):
         pub.publish()
-    assert len([c for c in runner.of("helm", "push") if "ghcr.io" in c[3]]) == 1
+    assert len([c for c in runner.of("helm", "push") if to_ghcr(c[3])]) == 1
 
 
 def test_other_push_failures_are_not_repeated(tmp_path: Path) -> None:
     pub, runner = lagging_flow(tmp_path, 0, [ABSENT])
     helm = runner.handlers["helm"]
     runner.handlers["helm"] = lambda argv: (
-        result(1, "", "Error: denied") if "ghcr.io" in argv[-1] else helm(argv)
+        result(1, "", "Error: denied") if to_ghcr(argv[-1]) else helm(argv)
     )
     with pytest.raises(lcp.PublishError, match="helm push failed: Error: denied"):
         pub.publish()
