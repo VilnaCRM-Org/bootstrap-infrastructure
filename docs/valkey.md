@@ -93,7 +93,7 @@ its pod starts with its data and nothing needs a person. It needs access to the 
 2. Make it the primary. The password stays inside the pod:
 
    ```bash
-   kubectl exec -n valkey valkey-history-1 -- sh -c 'REDISCLI_AUTH="$(cat /etc/valkey/acl/platform)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning cluster failover takeover'
+   kubectl exec -n valkey valkey-history-1 -- sh -c 'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning cluster failover takeover'
    ```
 
 3. Make sure that the lost node is off, then delete its Node object. Without that its pod stays

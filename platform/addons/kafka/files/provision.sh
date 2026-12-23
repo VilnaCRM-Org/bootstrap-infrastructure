@@ -117,7 +117,10 @@ check_topic() {
       max.message.bytes) at_most "$value" 1048576 ;;
       retention.ms) at_most "$value" 7776000000 ;;
       retention.bytes) at_most "$value" 2147483648 ;;
-      segment.bytes | segment.ms | min.compaction.lag.ms | max.compaction.lag.ms | delete.retention.ms)
+      # Small segments use up the open files of a broker that all services share.
+      segment.bytes) at_most "$value" 1073741824 && ((value >= 1048576)) ;;
+      segment.ms) at_most "$value" 7776000000 && ((value >= 3600000)) ;;
+      min.compaction.lag.ms | max.compaction.lag.ms | delete.retention.ms)
         [[ "$value" =~ ^[1-9][0-9]{0,14}$ ]]
         ;;
       *) false ;;

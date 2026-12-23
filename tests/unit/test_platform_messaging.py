@@ -314,6 +314,11 @@ def test_the_password_that_was_checked_is_the_one_that_is_used(
         ("topic user.a.v1 1 retention.ms=7776000001", "is not allowed"),
         ("topic user.a.v1 1 retention.bytes=2147483649", "is not allowed"),
         ("topic user.a.v1 1 retention.ms=1,retention.ms=2", "is set twice"),
+        (
+            "topic user.a.v1 1 retention.ms=1,segment.ms=3599999",
+            "segment.ms=3599999 is",
+        ),
+        ("topic user.a.v1 1 retention.ms=1,segment.bytes=1048575", "is not allowed"),
         ("user user-service 104857601 1024", "bad byte rate"),
     ],
 )

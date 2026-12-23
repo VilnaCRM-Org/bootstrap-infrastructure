@@ -86,9 +86,15 @@ the add-on. The Job:
 To take a grant away, remove it here **and** the ACL in the chart of the consumer. While the
 consumer still declares it, its Job fails and the old right stays.
 
+To remove a user, keep this order: remove it from the chart of the service and wait for the
+sync, which removes its ACLs; delete its password by hand (`kafka-configs.sh --alter
+--entity-type users --entity-name <user> --delete-config SCRAM-SHA-512`); then remove it here.
+A user that is gone here first keeps its password and its rights, because no Job owns it.
+
 Limits per declaration: `retention.ms` (at most 90 days), `retention.bytes` (at most 2 GiB
-per partition) or `cleanup.policy=compact` for every topic, messages of at most 1 MiB, and at most 100 MiB per second for a user. Nothing
-limits the sum over all services, so a reviewer checks it against the 20 GiB.
+per partition) or `cleanup.policy=compact` for every topic, segments of at least 1 MiB and
+1 hour, messages of at most 1 MiB, and at most 100 MiB per second for a user. Nothing limits
+the sum over all services, so a reviewer checks it against the 20 GiB.
 
 The Job holds the password of the administrator. So the admission policy
 `vilna-kafka-tenant` ([admission policies](admission-policies.md#kafka-provision)) admits in

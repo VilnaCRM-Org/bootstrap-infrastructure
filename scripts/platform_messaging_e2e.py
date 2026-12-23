@@ -468,6 +468,10 @@ def policy_drill(run: Run, chart: Path) -> None:
     def named(item: dict[str, Any], name: str) -> None:
         item["metadata"]["name"] = name
 
+    def tracked(item: dict[str, Any]) -> None:
+        notes = item["metadata"]["annotations"]
+        notes[TRACKING] = notes[TRACKING].replace("observability", "user-service-kafka")
+
     edits: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], Any]]] = {
         "the grants": (config, lambda item: named(item, "kafka-grants")),
         "another service": (config, lambda item: named(item, "provision-crm")),
@@ -487,7 +491,12 @@ def policy_drill(run: Run, chart: Path) -> None:
             job,
             lambda item: pod(item)["volumes"][6].update(emptyDir={}),
         ),
+        "log file": (
+            job,
+            lambda item: container(item).update(terminationMessagePath="/provision/x"),
+        ),
         "another role": (platform_objects()[0], lambda item: named(item, "admin")),
+        "role of a service": (platform_objects()[0], tracked),
     }
     argv = ("apply", "--dry-run=server", "-f", "-")
     name = job["metadata"]["name"]
@@ -506,7 +515,7 @@ def policy_drill(run: Run, chart: Path) -> None:
 def platform_objects() -> tuple[dict[str, Any], ...]:
     """Return what Argo CD writes for other add-ons and what the policy must let pass.
 
-    The Role is that of the metrics of Kafka. The others have no namespace: a rule for
+    The Role and its binding are those of the metrics of Kafka. The others have no namespace: a rule for
     all resources would refuse them for the whole cluster.
     """
     group = "rbac.authorization.k8s.io"
@@ -516,10 +525,17 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
         meta = {"name": name, "annotations": {TRACKING: tracking}}
         return {"apiVersion": api, "kind": kind, "metadata": meta, **more}
 
-    role = item("observability", "Role", f"{group}/v1", "kube-state-metrics", rules=[])
-    role["metadata"]["namespace"] = KAFKA
+    metrics = "kube-state-metrics"
+    reference = {"apiGroup": group, "kind": "Role", "name": metrics}
+    role = item("observability", "Role", f"{group}/v1", metrics, rules=[])
+    binding = item(
+        "observability", "RoleBinding", f"{group}/v1", metrics, roleRef=reference
+    )
+    for entry in (role, binding):
+        entry["metadata"]["namespace"] = KAFKA
     return (
         role,
+        binding,
         item("argocd", "ClusterRole", f"{group}/v1", "drill", rules=[]),
         item("argocd", "PriorityClass", "scheduling.k8s.io/v1", "drill", value=1),
         item("namespaces", "Namespace", "v1", "kafka-test"),
@@ -980,7 +996,7 @@ def promotion_drill(run: Run) -> None:
     lose_volumes(run, VALKEY, "valkey-history", old)
     start = run.now()
     promote = (
-        'export REDISCLI_AUTH="$(cat /etc/valkey/acl/platform)";'
+        'export REDISCLI_AUTH="$(cat /run/valkey/password)";'
         " valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform"
         " --no-auth-warning cluster failover takeover"
     )
