@@ -1,0 +1,28 @@
+# The namespace of one service. Replace `website` with its name, and copy the file for each
+# further service. The label `vilna.io/tier: service` turns on the image, pod and signature
+# checks: without it admission-policies and policy-controller skip the namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: website
+  labels:
+    vilna.io/tier: service
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+# Lets the edge read the routes and Services of this namespace. Traefik serves no route at
+# all until it may read every namespace of its list. The end of the role is the value
+# `edge.environment`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: edge-traefik
+  namespace: website
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edge-traefik-prod
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: edge

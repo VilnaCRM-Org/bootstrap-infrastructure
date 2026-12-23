@@ -39,6 +39,7 @@ jobs:
             ${{ runner.temp }}/bundle/vilna-platform-bundle-*.tar.gz
             ${{ runner.temp }}/bundle/licences.md
             ${{ runner.temp }}/bundle/sbom.spdx.json
+            ${{ runner.temp }}/bundle/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
@@ -61,8 +62,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # The bundle was built from the commit of this run. If main has moved on, the run of
+      # the newer commit makes the release.
+      - name: Check that main is still the commit of the bundle
+        id: tip
+        env:
+          BUILT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse HEAD)" == "$BUILT" ]]; then
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main has a newer commit, whose run makes the release"
+          fi
+
       - name: Conventional Changelog Action
         id: changelog
+        if: ${{ steps.tip.outputs.same == 'true' }}
         uses: TriPSs/conventional-changelog-action@8118086024a5380b05b0d54ed2181516082e090f
         with:
           github-token: ${{ env.RELEASE_TOKEN }}
@@ -70,6 +86,7 @@ jobs:
           git-branch: ${{ env.CHANGELOG_BRANCH }}
           skip-version-file: 'true'
           skip-commit: 'true'
+          skip-git-pull: 'true'
 
       - name: Check if release already exists
         id: release_check

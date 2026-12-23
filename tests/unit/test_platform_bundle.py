@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
 import json
 import subprocess
@@ -20,6 +21,8 @@ bi = importlib.import_module("_bundle_images")
 pb = importlib.import_module("platform_bundle")
 
 DIGEST = "sha256:" + "a" * 64
+POD = "kind: Pod\nsize: %d\nports:\n  - hostPort: 80\n"
+SPACE = "metadata: {name: edge, labels: {pod-security.kubernetes.io/enforce: %s}}\n"
 IMAGE = f"quay.io/a/b:v1@{DIGEST}"
 
 
@@ -48,10 +51,17 @@ class Helm:
         image = f"docker.io/traefik@{PINNED}"
         if any("global" in extra for extra in values):
             image = f"{bi.PLACEHOLDER}/{image}"
+        schema = {"openAPIV3Schema": {"type": "object"}}
         definition = {
+            "apiVersion": "apiextensions.k8s.io/v1",
             "kind": "CustomResourceDefinition",
             "metadata": {"name": f"{name}.example"},
-            "spec": {"image": "no image"},
+            "spec": {
+                "group": "example",
+                "names": {"kind": "Edge"},
+                "versions": [{"name": "v1", "schema": schema}],
+                "image": "no image",
+            },
         }
         pod = {"kind": "Pod", "image": image, "values": repr(values)}
         docs = [pod, definition] if name == "edge" else [pod]
@@ -120,6 +130,7 @@ def test_a_schema_error_is_found(tmp_path: Path) -> None:
         result(0),
     ]
     made = bundle(tmp_path, lambda argv, **_: answers.pop(0))
+    (tmp_path / "definition-schemas").mkdir()
     assert "Pod/x wrong" in str(pb._schema_problems(made, "a: 1", "one")[0])
     assert "kubeconform failed" in str(pb._schema_problems(made, "a: 1", "two")[0])
     assert pb._schema_problems(made, "a: 1", "three") == []
@@ -154,6 +165,85 @@ def test_a_choice_must_render_and_change_something(tmp_path: Path) -> None:
     failing = Helm(lambda *_: result(1, err="no such value"))
     made = bundle(tmp_path / "b", failing, switches=switches)
     assert "no such value" in str(next(pb.switch_findings(made)))
+
+
+def test_nonsense_in_a_custom_resource_is_refused_by_its_definition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = bundle(tmp_path)
+    seen: list[Path] = []
+    monkeypatch.setattr(
+        pb.pv, "_rendered_crd_schemas", lambda files, dest: seen.extend([*files, dest])
+    )
+    flags = pb._definition_schemas(made, tmp_path / "s")
+    assert flags[1].startswith(f"{tmp_path}/s/")
+    assert "edge.example" in seen[0].read_text()
+    assert pb._definition_schemas(made, tmp_path / "s") == flags
+    assert len(seen) == 2
+
+    def broken(*_: Any) -> None:
+        raise pb.pv.ToolError("odd definition")
+
+    monkeypatch.setattr(pb.pv, "_rendered_crd_schemas", broken)
+    with pytest.raises(pb.BundleError, match="odd definition"):
+        pb._definition_schemas(made, tmp_path / "t")
+
+
+def test_a_port_of_the_node_needs_a_privileged_namespace(tmp_path: Path) -> None:
+    def helm(name: str, argv: list[str]) -> Any:
+        text = Path(argv[argv.index("--kube-version") - 3]).read_text()
+        if name == "edge":
+            return result(out=POD % len(text))
+        level = "privileged" if "privileged" in text else "restricted"
+        return result(out=SPACE % level)
+
+    choice = {"component": "edge", "values": {"a": 1}}
+    switches = {"x": {"default": "a", "choices": {"b": choice}}}
+    made = bundle(tmp_path, Helm(helm), switches=switches)
+    made.kubeconform = ""
+    assert "a privileged namespace" in str(next(pb.switch_findings(made)))
+    choice["with"] = {"namespaces": {"edge": "privileged"}}
+    assert list(pb.switch_findings(made)) == []
+
+
+def test_the_example_shares_only_the_address_of_the_api_server() -> None:
+    """An anchor for a whole component hands its other settings to the next ones too."""
+    values = yaml.safe_load((ROOT / pb.CHART / "example-values.yaml").read_text())
+    parts = [id(part) for part in values.values()]
+    assert len(parts) == len(set(parts))
+
+
+def test_deny_sets_every_group_of_policies() -> None:
+    def modes(node: Any, path: str = "") -> set[str]:
+        if not isinstance(node, dict):
+            return set()
+        own = {path} if "mode" in node else set()
+        return own.union(
+            *(modes(value, f"{path}/{key}") for key, value in node.items())
+        )
+
+    addon = ROOT / pb.ADDONS / "admission-policies/values.yaml"
+    switches = yaml.safe_load((ROOT / pb.CHART / "switches.yaml").read_text())
+    deny = switches["switches"]["admission-policies"]["choices"]["Deny"]["values"]
+    assert modes(deny) == modes(yaml.safe_load(addon.read_text()))
+
+
+def test_only_a_reviewed_commit_may_sign(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    listed = (ROOT / pb.SIGNERS).read_text().split()
+    assert pb.unreviewed_signers(ROOT, lambda _: "\n".join(listed)) == []
+    assert pb.unreviewed_signers(ROOT, lambda _: "") == listed
+
+    def shallow(_: Any) -> str:
+        raise pb.rs.SignatureError("git failed")
+
+    with pytest.raises(pb.BundleError, match="whole history"):
+        pb.unreviewed_signers(ROOT, shallow)
+    answers = iter([[], ["f" * 40]])
+    monkeypatch.setattr(pb, "unreviewed_signers", lambda _: next(answers))
+    assert [pb.main(["signers"]), pb.main(["signers"])] == [0, 1]
+    assert "is not on main" in capsys.readouterr().out
 
 
 def test_the_guide_explains_everything(tmp_path: Path) -> None:
@@ -269,6 +359,20 @@ def test_the_build_writes_the_files(
     images = (tmp_path / "out/images.txt").read_text()
     assert bi.RELOADER in images
     assert "k6" not in images
+    document = json.loads((tmp_path / "out/sbom.spdx.json").read_text())
+    ids = [package["SPDXID"] for package in document["packages"]]
+    listed = {
+        package["externalRefs"][0]["referenceLocator"]
+        for package in document["packages"]
+    }
+    assert len(ids) == len(set(ids)) == len(images.splitlines())
+    for image in images.splitlines():
+        digest = image.partition("@")[2].replace(":", "%3A")
+        assert any(f"@{digest}?" in item for item in listed), image
+    sums = (tmp_path / "out/SHA256SUMS").read_text().splitlines()
+    data = archive.read_bytes()
+    assert sums[0] == f"{hashlib.sha256(data).hexdigest()}  {archive.name}"
+    assert len(sums) == 3
 
 
 def test_stage_writes_the_chart_without_our_values(tmp_path: Path) -> None:

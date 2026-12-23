@@ -508,6 +508,7 @@ def _platform_image_cases() -> Iterator[Case]:
             for host in (
                 f"{account}.ecr.eu-central-1.amazonaws.com",
                 f"{account}.ecr.cn-north-1.amazonaws.com.cn",
+                f"{account}.ecr.eusc-de-east-1.amazonaws.eu",
                 f"{account}.ecr-fips.us-east-1.amazonaws.com",
                 "public.ecr.aws",
                 "ecr-public.aws.com",

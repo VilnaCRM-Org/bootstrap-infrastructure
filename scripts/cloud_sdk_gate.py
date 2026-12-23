@@ -2,41 +2,183 @@
 """Refuse a service that depends on the SDK of AWS (S23.5, NFR-24).
 
 A service must run on any cluster. It reaches object storage through the S3 protocol
-with a neutral client. The gate reads the dependency and lock files that git tracks.
+with a neutral client. The gate reads the dependency and lock files that git tracks, and
+in them only the names of what is asked for or installed: a lock file also repeats what
+an installed package suggests, and that is no dependency.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess  # nosec B404
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path, PurePosixPath
+from typing import Any
 
-FILES = frozenset(
-    {
-        "bun.lock",
-        "Cargo.lock",
-        "Cargo.toml",
-        "composer.json",
-        "composer.lock",
-        "go.mod",
-        "go.sum",
-        "package-lock.json",
-        "package.json",
-        "pnpm-lock.yaml",
-        "poetry.lock",
-        "pyproject.toml",
-        "uv.lock",
-        "yarn.lock",
-    }
-)
-REQUIREMENTS = re.compile(r"requirements[\w.-]*\.txt")
+import tomllib
+import yaml
+
 SDK = re.compile(
-    r"@aws-sdk/|@smithy/|\baws-sdk\b|\baws-(?:config|sdk-[a-z0-9]+)\b|aws/aws-sdk-php"
-    r"|async-aws/|github\.com/aws/aws-sdk-go|\b(?:aio)?boto(?:3|core)\b|\brusoto_"
+    r"@aws-sdk/.+|@smithy/.+|aws-(?:sdk|config)(?:-.+)?|aws/aws-sdk-php.*|async-aws/.+"
+    r"|github\.com/aws/aws-sdk-go.*|(?:aio)?boto(?:3|core)?|rusoto_.+"
 )
+PACKAGE_LISTS = ("dependencies", "devDependencies", "optionalDependencies")
+CARGO_LISTS = ("dependencies", "dev-dependencies", "build-dependencies")
+PYTHON_NAME = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+QUOTED = re.compile(r"""['"]([^'"]+)['"]""")
+
+Names = Iterator[str]
+
+
+def _keys(document: Any, *path: str) -> Names:
+    for key in path:
+        document = document.get(key, {}) if isinstance(document, Mapping) else {}
+    yield from (str(key) for key in document)
+
+
+def _python(requirement: str) -> str:
+    match = PYTHON_NAME.match(requirement)
+    return re.sub(r"[-_.]+", "-", match[1]) if match else ""
+
+
+def _package_json(text: str) -> Names:
+    document = json.loads(text)
+    for part in PACKAGE_LISTS:
+        for name, version in document.get(part, {}).items():
+            yield name
+            # An alias: "s3": "npm:aws-sdk@2".
+            if str(version).startswith("npm:"):
+                yield str(version)[4:].rpartition("@")[0] or str(version)[4:]
+
+
+def _npm_lock(text: str) -> Names:
+    document = json.loads(text)
+    for path, entry in document.get("packages", {}).items():
+        yield entry.get("name") or path.rpartition("node_modules/")[2]
+    yield from _npm_tree(document.get("dependencies", {}))
+
+
+def _npm_tree(tree: Mapping[str, Any]) -> Names:
+    for name, entry in tree.items():
+        yield name
+        yield from _npm_tree(entry.get("dependencies", {}))
+
+
+def _bun_lock(text: str) -> Names:
+    # JSON with trailing commas; a package is `"path": ["name@version", ...`.
+    yield from re.findall(r'\[\s*"((?:@[^"@/]+/)?[^"@]+)@', text)
+
+
+def _pnpm_lock(text: str) -> Names:
+    document = yaml.safe_load(text)
+    for key in _keys(document, "packages"):
+        yield re.sub(r"(?<=.)(?:@|/\d).*", "", key.lstrip("/"))
+
+
+def _yarn_lock(text: str) -> Names:
+    for line in text.splitlines():
+        if line and line[0] not in "# ":
+            for wanted in line.rstrip(":").replace('"', "").split(", "):
+                yield re.sub(r"(?<=.)@.*", "", wanted)
+                yield re.sub(r"(?<=.)@.*", "", wanted.partition("@npm:")[2])
+
+
+def _composer_json(text: str) -> Names:
+    document = json.loads(text)
+    yield from (*_keys(document, "require"), *_keys(document, "require-dev"))
+
+
+def _composer_lock(text: str) -> Names:
+    document = json.loads(text)
+    for part in ("packages", "packages-dev"):
+        yield from (item["name"] for item in document.get(part) or [])
+
+
+def _go_mod(text: str) -> Names:
+    for line in text.splitlines():
+        words = line.partition("//")[0].split()
+        yield from (word for word in words if word.startswith("github.com/"))
+
+
+def _cargo_toml(text: str) -> Names:
+    document = tomllib.loads(text)
+    tables = [document, document.get("workspace", {})]
+    for table in (*tables, *document.get("target", {}).values()):
+        for part in CARGO_LISTS:
+            for name, entry in table.get(part, {}).items():
+                yield entry.get("package", name) if isinstance(entry, dict) else name
+
+
+def _toml_lock(text: str) -> Names:
+    yield from (item["name"] for item in tomllib.loads(text).get("package", []))
+
+
+def _pyproject(text: str) -> Names:
+    document = tomllib.loads(text)
+    project = document.get("project", {})
+    lists = [project.get("dependencies", [])]
+    lists += project.get("optional-dependencies", {}).values()
+    lists += document.get("dependency-groups", {}).values()
+    for wanted in lists:
+        yield from (_python(item) for item in wanted if isinstance(item, str))
+    poetry = document.get("tool", {}).get("poetry", {})
+    for table in (poetry, *poetry.get("group", {}).values()):
+        yield from (*_keys(table, "dependencies"), *_keys(table, "dev-dependencies"))
+
+
+def _pipfile(text: str) -> Names:
+    document = tomllib.loads(text)
+    yield from (*_keys(document, "packages"), *_keys(document, "dev-packages"))
+
+
+def _pipfile_lock(text: str) -> Names:
+    document = json.loads(text)
+    yield from (*_keys(document, "default"), *_keys(document, "develop"))
+
+
+def _requirements(text: str) -> Names:
+    yield from (_python(line) for line in text.splitlines())
+
+
+def _setup(text: str) -> Names:
+    # Code, which is not run: every line and every quoted text that starts with a name.
+    for line in text.splitlines():
+        code = line.partition("#")[0]
+        yield from (_python(item) for item in (code, *QUOTED.findall(code)))
+
+
+READERS: dict[str, Callable[[str], Names]] = {
+    "bun.lock": _bun_lock,
+    "cargo.lock": _toml_lock,
+    "cargo.toml": _cargo_toml,
+    "composer.json": _composer_json,
+    "composer.lock": _composer_lock,
+    "go.mod": _go_mod,
+    "npm-shrinkwrap.json": _npm_lock,
+    "package-lock.json": _npm_lock,
+    "package.json": _package_json,
+    "pipfile": _pipfile,
+    "pipfile.lock": _pipfile_lock,
+    "pnpm-lock.yaml": _pnpm_lock,
+    "poetry.lock": _toml_lock,
+    "pyproject.toml": _pyproject,
+    "setup.cfg": _setup,
+    "setup.py": _setup,
+    "uv.lock": _toml_lock,
+    "yarn.lock": _yarn_lock,
+}
+
+
+def reader(path: str) -> Callable[[str], Names] | None:
+    """Return the function that reads the names in this file, if it lists any."""
+    file = PurePosixPath(path.lower())
+    text = file.suffix in {".txt", ".in"}
+    if text and ("requirements" in file.stem or file.parent.name == "requirements"):
+        return _requirements
+    return READERS.get(file.name)
 
 
 def tracked(root: Path) -> list[str]:
@@ -47,21 +189,21 @@ def tracked(root: Path) -> list[str]:
         capture_output=True,
         text=True,
     )
-    names = [name for name in done.stdout.split("\0") if name]
-    return [name for name in names if _is_list(PurePosixPath(name).name)]
-
-
-def _is_list(name: str) -> bool:
-    return name in FILES or REQUIREMENTS.fullmatch(name) is not None
+    return [name for name in done.stdout.split("\0") if name and reader(name)]
 
 
 def findings(root: Path, names: Sequence[str]) -> Iterator[str]:
-    """Yield one line for each file and package found."""
+    """Yield one line for each package found, and for a file that cannot be read."""
     for name in names:
+        read = reader(name) or _requirements
         text = (root / name).read_text(encoding="utf-8", errors="replace")
-        for number, line in enumerate(text.splitlines(), start=1):
-            if match := SDK.search(line):
-                yield f"{name}:{number}: {match[0]} belongs to the SDK of AWS"
+        try:
+            wanted = {str(item).lower() for item in read(text)}
+        except (ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
+            yield f"{name}: cannot be read, so the gate cannot check it"
+            continue
+        for item in sorted(filter(SDK.fullmatch, wanted)):
+            yield f"{name}: {item} belongs to the SDK of AWS"
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -44,12 +44,16 @@ jobs:
       - name: Check out the repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
+          # The check of the signing commits reads the history of main.
+          fetch-depth: 0
           persist-credentials: false
       - name: Install the pinned tools
         run: |
           set -euo pipefail
           python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm,helm-unittest,kubeconform
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Check that only reviewed commits of the publishing workflow may sign
+        run: python3 -I scripts/platform_bundle.py signers
       - name: Check the chart, the switches, the licences and the guide
         run: python3 -I scripts/platform_bundle.py check --kubeconform "$RUNNER_TEMP/tools/bin/kubeconform"
       - name: Test that the chart refuses a wrong release
@@ -127,8 +131,13 @@ jobs:
           set -euo pipefail
           tar --extract --gzip --strip-components 1 --file "$RUNNER_TEMP"/bundle/vilna-platform-bundle-*.tar.gz --directory "$RUNNER_TEMP/bundle"
           chart=("$RUNNER_TEMP"/bundle/vilna-platform-*.tgz)
+          # kind runs the defaults, k3d two switches that need more than a render.
+          flags=()
+          if [[ "$CLUSTER" == k3d ]]; then
+            flags=(--switch exposure=hostPort --switch admission-policies=Deny)
+          fi
           python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" install \
-            --chart "${chart[0]}" --values "$RUNNER_TEMP/bundle/example-values.yaml"
+            --chart "${chart[0]}" --values "$RUNNER_TEMP/bundle/example-values.yaml" "${flags[@]}"
       - name: Prove that the restart harness finds lost requests
         if: matrix.cluster == 'k3d'
         run: python3 -I scripts/platform_rolling_restart.py --kubeconfig "$KUBECONFIG_FILE" self-test

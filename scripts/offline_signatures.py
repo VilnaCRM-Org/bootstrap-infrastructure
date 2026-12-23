@@ -28,10 +28,11 @@ from pathlib import Path
 SIGNING = Path("platform/signing")
 PUBLIC_KEY = "cosign.pub"
 TRUSTED_ROOT = "trusted_root.json"
+COMMITS = "workflow-commits.txt"
 ISSUER = "https://token.actions.githubusercontent.com"
 IDENTITY = (
     r"^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure"
-    r"/\.github/workflows/service-publish\.yml@[0-9a-f]{40}$"
+    r"/\.github/workflows/service-publish\.yml@(?:{commits})$"
 )
 IMAGE_RE = re.compile(r"([a-z0-9][a-z0-9.:/_-]*)@sha256:([0-9a-f]{64})")
 LOCAL_RE = re.compile(r"(?:localhost|127\.0\.0\.1):[0-9]{1,5}")
@@ -92,6 +93,9 @@ def offline_env(home: str, environ: Mapping[str, str]) -> dict[str, str]:
         for name, value in environ.items()
         if name.lower() not in dropped and not name.startswith(("SIGSTORE_", "TUF_"))
     }
+    # The empty home hides the login to a private registry, so name its folder.
+    login = str(Path(environ.get("HOME", "")) / ".docker")
+    kept.setdefault("DOCKER_CONFIG", login)
     dead = dict.fromkeys(PROXIES, NOWHERE)
     return {**kept, **dead, "NO_PROXY": "localhost,127.0.0.1", "HOME": home}
 
@@ -104,13 +108,16 @@ def key_flags(signing: Path, key: Path | None = None) -> list[str]:
 
 def keyless_flags(signing: Path) -> list[str]:
     """Return the flags for the certificate of ``service-publish.yml``."""
+    commits = (signing / COMMITS).read_text(encoding="utf-8").split()
+    if not commits or not all(re.fullmatch("[0-9a-f]{40}", item) for item in commits):
+        raise OfflineError(f"{COMMITS} must list full commits")
     return [
         "--trusted-root",
         str(signing / TRUSTED_ROOT),
         "--certificate-oidc-issuer",
         ISSUER,
         "--certificate-identity-regexp",
-        IDENTITY,
+        IDENTITY.replace("{commits}", "|".join(commits)),
     ]
 
 

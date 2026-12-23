@@ -10,7 +10,7 @@ S7.9, S7.10, S23.3, S23.4 and S23.5 (docs/client-install.md).
 * PB002 a render that fails, or an image that is not a digest of platform/versions.yaml;
 * PB003 an image that stays outside the mirror after ``mirror-values.yaml``;
 * PB004 an object that the schemas of Kubernetes refuse;
-* PB005 a switch with a wrong shape, or one that changes nothing;
+* PB005 a switch with a wrong shape, or one that changes nothing or cannot run;
 * PB006 a missing licence, or one that must not be in the bundle;
 * PB007 a component or switch that the guide does not explain;
 * PB008 a cloud credential in the default install;
@@ -22,6 +22,8 @@ S7.9, S7.10, S23.3, S23.4 and S23.5 (docs/client-install.md).
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import re
 import shutil
@@ -39,11 +41,13 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _bundle_images as bi  # noqa: E402
+import _release_signatures as rs  # noqa: E402
 import platform_versions as pv  # noqa: E402
 
 CHART = "charts/vilna-platform"
 ADDONS = "platform/addons"
 GUIDE = "docs/client-install.md"
+SIGNERS = "platform/signing/workflow-commits.txt"
 # Add-ons that a client does not get.
 EXCLUDED = {
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
@@ -61,12 +65,16 @@ FILES = {
     "scripts/offline_signatures.py": "scripts/offline_signatures.py",
     "platform/signing/cosign.pub": "platform/signing/cosign.pub",
     "platform/signing/trusted_root.json": "platform/signing/trusted_root.json",
+    SIGNERS: SIGNERS,
+    "service-namespace.yaml": f"{CHART}/service-namespace.yaml",
 }
 RUNBOOKS = ("runbooks/etcd-restore.md", "runbooks/sealing-key.md")
 CLOUD_CREDENTIALS = re.compile(
     r"AWS_[A-Z_]*(?:KEY|TOKEN|ROLE)|eks\.amazonaws\.com/role-arn|GOOGLE_APPLICATION"
     r"|AZURE_CLIENT|iam\.gke\.io|R2_[A-Z_]*KEY|cloudflare-dns01-token"
 )
+HOST_PORT = re.compile(r"^\s*(?:- )?hostPort: [1-9]", re.MULTILINE)
+ENFORCE = "pod-security.kubernetes.io/enforce"
 TIMEOUT = 120
 
 Runner = Callable[..., Any]
@@ -131,17 +139,18 @@ class Bundle:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise BundleError(f"cannot run {argv[0]}: {error}") from error
 
-    def render(self, name: str, *values: Mapping[str, Any], sets: str = "") -> str:
+    def render(self, name: str, *values: Mapping[str, Any], crds: bool = False) -> str:
         """Render one component with the example values and ``values``."""
         files = [self.root / CHART / "example-values.yaml"]
         for number, extra in enumerate(values):
             files.append(self.work / f"values-{number}.yaml")
             files[-1].write_text(yaml.safe_dump(dict(extra)), encoding="utf-8")
         flags = [flag for file in files for flag in ("-f", str(file))]
-        enabled = f"{name}.enabled=true{',' if sets else ''}{sets}"
+        flags += ["--include-crds"] if crds else []
         done = self.run(
             *(self.helm, "template", name, str(self.chart), "-n", name),
-            *(*flags, "--set", enabled, "--kube-version", self.kubernetes()),
+            *(*flags, "--set", f"{name}.enabled=true"),
+            *("--kube-version", self.kubernetes()),
         )
         if done.returncode != 0:
             raise BundleError((done.stderr or "helm failed").strip()[-400:])
@@ -166,6 +175,24 @@ def _docs(text: str) -> list[Any]:
     return [doc for doc in yaml.safe_load_all(text) if doc]
 
 
+def _definition_schemas(bundle: Bundle, dest: Path) -> list[str]:
+    """Return the flags for the schemas of the custom resources of all components."""
+    if not dest.is_dir():
+        dest.mkdir()
+        file = bundle.work / "definitions.yaml"
+        texts = []
+        for name in bundle.components:
+            # A component that does not render has its own finding, PB002.
+            with contextlib.suppress(BundleError):
+                texts.append(bundle.render(name, crds=True))
+        file.write_text("\n---\n".join(texts), encoding="utf-8")
+        try:
+            pv._rendered_crd_schemas([file], dest)
+        except pv.ToolError as error:
+            raise BundleError(str(error)) from error
+    return ["-schema-location", f"{dest}/{pv.CRD_SCHEMA_TEMPLATE}"]
+
+
 def _schema_problems(bundle: Bundle, text: str, label: str) -> list[Finding]:
     if not bundle.kubeconform:
         return []
@@ -175,8 +202,10 @@ def _schema_problems(bundle: Bundle, text: str, label: str) -> list[Finding]:
     cache.mkdir(exist_ok=True)
     pin = bundle.versions["tools"]["kubeconform"]
     argv = pv._kubeconform_argv(Path(bundle.kubeconform), pin, cache)
-    # The schemas of Kubernetes do not know the custom resources of the components.
-    done = bundle.run(*argv, "-ignore-missing-schemas", str(file))
+    argv += _definition_schemas(bundle, bundle.work / "definition-schemas")
+    # Kubernetes publishes no schema for a definition itself.
+    skip = ("-skip", "CustomResourceDefinition")
+    done = bundle.run(*argv, *skip, str(file))
     if done.returncode == 0:
         return []
     failures = [
@@ -261,7 +290,19 @@ def _choice(
     # For a component that is off by default, turning it on is the change.
     if same and bundle.switches[label.partition("=")[0]]["default"] != "off":
         yield Finding("PB005", label, "changes nothing in the render")
+    if HOST_PORT.search(text) and not _privileged(bundle, component, setting):
+        yield Finding("PB005", label, "its pods need `with` a privileged namespace")
     yield from _schema_problems(bundle, text, label)
+
+
+def _privileged(bundle: Bundle, component: str, setting: Mapping[str, Any]) -> bool:
+    """Tell whether the choice also lifts the level `restricted` of the namespace."""
+    text = bundle.render("namespaces", setting.get("with", {}))
+    levels = {
+        doc["metadata"]["name"]: doc["metadata"].get("labels", {}).get(ENFORCE)
+        for doc in _docs(text)
+    }
+    return levels.get(component) == "privileged"
 
 
 def guide_findings(bundle: Bundle) -> Iterator[Finding]:
@@ -324,9 +365,14 @@ def build(bundle: Bundle, out: Path) -> Path:
     for target, text in texts.items():
         (folder / target).write_text(text, encoding="utf-8")
         shutil.copyfile(folder / target, out / target)
+    # For --switch of the installation in CI.
+    shutil.copyfile(bundle.root / CHART / "switches.yaml", folder / "switches.yaml")
     archive = out / f"{title}.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(folder, arcname=title)
+    names = (archive.name, "licences.md", "sbom.spdx.json")
+    sums = [f"{hashlib.sha256((out / n).read_bytes()).hexdigest()}  {n}" for n in names]
+    (out / "SHA256SUMS").write_text("\n".join([*sums, ""]), encoding="utf-8")
     return archive
 
 
@@ -365,6 +411,19 @@ def images_to_mirror(bundle: Bundle) -> list[str]:
     )
 
 
+def unreviewed_signers(root: Path, runner: rs.Runner = rs.run) -> list[str]:
+    """Return the commits that may sign but are not on ``main`` since the first signer.
+
+    The workflow at such a commit was never reviewed, and it could sign anything.
+    """
+    try:
+        known = rs.Verifier(root, runner).signer_commits()
+    except rs.SignatureError as error:
+        raise BundleError(f"{error}; this needs the whole history") from error
+    listed = (root / SIGNERS).read_text(encoding="utf-8").split()
+    return [commit for commit in listed if commit not in known]
+
+
 def check(bundle: Bundle) -> list[Finding]:
     """Return every problem of the chart, its switches, licences and bundle."""
     shipped: set[str] = set()
@@ -388,6 +447,7 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     test = commands.add_parser("check")
     test.add_argument("--kubeconform", required=True)
+    commands.add_parser("signers", help="check the commits that may sign")
     make = commands.add_parser("build")
     make.add_argument("--out", type=Path, required=True)
     stage = commands.add_parser("stage", help="write the chart with its components")
@@ -395,7 +455,17 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _signers(root: Path) -> int:
+    bad = unreviewed_signers(root)
+    for commit in bad:
+        print(f"{SIGNERS}: {commit} is not on main since the first signer")
+    print(f"{len(bad)} problems")
+    return 1 if bad else 0
+
+
 def _execute(args: argparse.Namespace, work: Path, runner: Runner) -> int:
+    if args.command == "signers":
+        return _signers(args.root)
     kubeconform = getattr(args, "kubeconform", "")
     bundle = Bundle(args.root, work, args.helm, kubeconform, runner)
     if args.command == "stage":

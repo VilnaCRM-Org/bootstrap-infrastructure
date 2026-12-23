@@ -7,10 +7,15 @@ The key of the owner is the authority. Nothing here contacts Sigstore.
 
 - cosign in the version of `tools.cosign` in `platform/versions.yaml`, and Python 3.11.
 - From this repository, over a channel that you trust: `scripts/offline_signatures.py`,
-  `platform/signing/cosign.pub` (the key of the owner) and
+  `platform/signing/cosign.pub` (the key of the owner),
   `platform/signing/trusted_root.json` (the public keys of Sigstore's log and certificate
-  authority).
-- A registry inside your network.
+  authority) and `platform/signing/workflow-commits.txt` (the versions of our workflow that may
+  sign, for `--keyless`).
+- A registry inside your network. Tested with `registry:3.0.0`. With `crane registry serve`, which
+  ignores the header `Accept`, `mirror` fails with `fallback tag manifest is not an OCI image index`.
+- If the registry needs a login: `cosign login registry.example`. The check finds the login in
+  `$DOCKER_CONFIG`, or else in `~/.docker`. Without it a good image is `NOT verified` too, and the
+  message of cosign above that line says `UNAUTHORIZED`.
 
 ## Mirror an image
 

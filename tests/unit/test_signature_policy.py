@@ -45,6 +45,13 @@ def test_nothing_is_refused_until_an_environment_says_so(env: str) -> None:
     assert (merged["enabled"], merged["mode"]) == (False, "warn")
 
 
+def test_the_versions_of_the_workflow_are_the_reviewed_ones() -> None:
+    listed = (ROOT / "platform/signing/workflow-commits.txt").read_text().split()
+    assert VALUES["workflowCommits"] == listed
+    text = (CHART / "templates/policies.yaml").read_text(encoding="utf-8")
+    assert "{40}" not in text
+
+
 def test_the_policy_reads_the_statement_and_not_the_missing_certificate() -> None:
     """v0.15.1 leaves `githubWorkflow*` empty, so a CUE rule on it passes anything."""
     text = (CHART / "templates/policies.yaml").read_text(encoding="utf-8")

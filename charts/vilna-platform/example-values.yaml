@@ -13,16 +13,18 @@ namespaces:
 
 # The address of each control plane node, from `kubectl get endpoints kubernetes`. Pods may
 # reach the API server only there.
-cert-manager: &api
-  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
-replicator: *api
-policy-controller: *api
+cert-manager:
+  apiServer: &api {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+replicator:
+  apiServer: *api
+policy-controller:
+  apiServer: *api
 
 sealed-secrets:
-  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+  apiServer: *api
 
 edge:
-  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+  apiServer: *api
   environment: prod
   gateway:
     listeners:
@@ -34,14 +36,14 @@ edge:
         namespaces: [edge, website]
 
 observability:
-  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+  apiServer: *api
   targets:
     - {namespace: cert-manager, ports: [9402]}
   alertmanager:
     receiver: none
 
 argo-rollouts:
-  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+  apiServer: *api
   # The namespace whose Rollouts it runs.
   serviceNamespace: website
   argo-rollouts:

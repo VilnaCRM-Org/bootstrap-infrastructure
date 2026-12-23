@@ -30,6 +30,8 @@ class World:
         self.policy: list[Any] | None = None
         self.calls: list[list[str]] = []
         self.policy_controller = 0
+        self.route = True
+        self.refusal = "ValidatingAdmissionPolicy 'vilna-tenancy-images' denied request"
 
     def __call__(self, argv: list[str], **options: Any) -> SimpleNamespace:
         self.calls.append(argv)
@@ -37,9 +39,14 @@ class World:
         if self.fail and self.fail in line:
             return result(1, err="refused")
         if options.get("input"):
-            for item in json.loads(options["input"])["items"]:
+            sent = json.loads(options["input"])
+            if sent["kind"] == "Pod":
+                return result(1, err=self.refusal) if self.refusal else result()
+            for item in sent["items"]:
                 if item["kind"] == "NetworkPolicy":
                     self.policy = item["spec"]["ingress"]
+        if "traefik.edge" in line:
+            return result(out="reached" if self.route else "404")
         if " exec " in line:
             return result(out="reached\n") if self._open() else result(1)
         if "--dry-run=server" in argv:
@@ -103,7 +110,9 @@ def test_install_follows_the_order_of_the_guide(tmp_path: Path) -> None:
     (tmp_path / "definitions/edge.yaml").write_text("x")
     world = World()
     chart = tmp_path / "chart.tgz"
-    argv = ["--kubeconfig", "kc", "install", "--chart", str(chart), "--values", "v"]
+    (tmp_path / "switches.yaml").write_text("switches: {}")
+    argv = ["--kubeconfig", "kc", "--root", str(ROOT), "install"]
+    argv += ["--chart", str(chart), "--values", "v"]
     assert pp.main(argv, world) == 0
     lines = [" ".join(call) for call in world.calls]
     done = [
@@ -131,6 +140,61 @@ def test_install_skips_what_is_not_asked_for(
     assert "ok: edge is installed" in out
 
 
+def test_the_namespace_of_the_service_comes_from_the_bundle(tmp_path: Path) -> None:
+    world = World()
+    pp.install(cluster(world), tmp_path / "c.tgz", [], [])
+    assert world.calls[-1][-2:] == ["-f", str(tmp_path / "service-namespace.yaml")]
+    text = (ROOT / pb.CHART / "service-namespace.yaml").read_text()
+    space, binding = yaml.safe_load_all(text)
+    assert space["metadata"]["name"] == pp.SERVICE
+    assert space["metadata"]["labels"]["vilna.io/tier"] == "service"
+    assert binding["metadata"]["namespace"] == pp.SERVICE
+    values = yaml.safe_load((ROOT / pb.CHART / "example-values.yaml").read_text())
+    assert binding["roleRef"]["name"] == f"edge-traefik-{values['edge']['environment']}"
+
+
+def test_a_request_must_reach_a_service(tmp_path: Path) -> None:
+    world = World()
+    pp.route(cluster(world), "image")
+    assert [call[-3] for call in world.calls if "delete" in call][0] == "probe"
+    world.route = False
+    with pytest.raises(pp.PortabilityError, match="no request reaches"):
+        pp.route(cluster(world), "image")
+
+
+def test_a_foreign_image_must_be_refused() -> None:
+    world = World()
+    pp.refuses_foreign(cluster(world), "image")
+    for other in ("", "some other reason"):
+        world.refusal = other
+        with pytest.raises(pp.PortabilityError, match="foreign image is accepted"):
+            pp.refuses_foreign(cluster(world), "image")
+
+
+def test_switches_give_the_values_of_all_their_components() -> None:
+    values = pp.switch_values(
+        ROOT / pb.CHART / "switches.yaml",
+        ["exposure=hostPort", "admission-policies=Deny"],
+    )
+    assert set(values) == {"edge", "namespaces", "admission-policies"}
+
+
+def test_deny_is_proven_with_a_foreign_image(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "switches.yaml").write_text(
+        (ROOT / pb.CHART / "switches.yaml").read_text()
+    )
+    argv = ["--kubeconfig", "kc", "--root", str(ROOT), "install"]
+    argv += ["--chart", str(tmp_path / "c.tgz"), "--values", "v"]
+    assert pp.main([*argv, "--switch", "admission-policies=Deny"], World()) == 0
+    out = capsys.readouterr().out
+    assert "a request reaches a service" in out
+    assert "a foreign image is refused" in out
+    assert pp.main(argv, World()) == 0
+    assert "a foreign image" not in capsys.readouterr().out
+
+
 def test_the_chart_must_refuse_two_components() -> None:
     with pytest.raises(pp.PortabilityError, match="does not refuse two"):
         pp.refuses_two(cluster(lambda *_, **__: result()), Path("c"), [])
@@ -138,9 +202,11 @@ def test_the_chart_must_refuse_two_components() -> None:
 
 @pytest.mark.parametrize("words", ["openssl", "upgrade --install namespaces"])
 def test_a_failed_step_ends_the_run(
-    words: str, capsys: pytest.CaptureFixture[str]
+    words: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    argv = ["--kubeconfig", "kc", "install", "--chart", "c", "--values", "v"]
+    (tmp_path / "switches.yaml").write_text("switches: {}")
+    argv = ["--kubeconfig", "kc", "--root", str(ROOT), "install"]
+    argv += ["--chart", str(tmp_path / "c"), "--values", "v"]
     assert pp.main(argv, World(fail=words)) == 1
     assert "error:" in capsys.readouterr().err
 

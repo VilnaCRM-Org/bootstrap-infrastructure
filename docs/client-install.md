@@ -10,14 +10,18 @@ published so far.
 ## Checklist
 
 - [ ] Kubernetes 1.34 or newer, amd64 or arm64, and `cluster-admin` for the installation.
+- [ ] The API server answers the pods on port 6443 (`kubectl get endpoints kubernetes`). The
+      NetworkPolicies allow no other port, so a managed cluster with port 443 does not work yet.
 - [ ] **The network plugin enforces NetworkPolicy.** k3s does by itself. Flannel alone and the
       default of some distributions do not: use Calico or Cilium. Test it as shown below. Without
       it every pod can reach every other pod, and nothing warns you.
 - [ ] A default StorageClass (`kubectl get storageclass`), or the switch `storage-class`.
 - [ ] Helm 3.22 or newer.
 - [ ] One DNS record for each host, pointing at your load balancer or nodes.
-- [ ] A copy of the bundle, checked as in [offline signatures](offline-signatures.md) if you have no
-      internet access.
+- [ ] A copy of the bundle, checked with `sha256sum --check SHA256SUMS`. That finds a damaged file,
+      but not a false one: the bundle itself has no signature, and who can change the release can
+      change the sums too. Take it only from the releases of our repository, and ask us over another
+      channel (phone, signed mail) for the SHA-256 of `cosign.pub`. That key proves every image.
 - [ ] Your own sealing key, stored offline **before** the first Secret is sealed
       (`runbooks/sealing-key.md`).
 - [ ] A place outside the cluster for etcd snapshots (`runbooks/etcd-restore.md`).
@@ -29,6 +33,8 @@ published so far.
 | `vilna-platform-<version>.tgz` | The Helm chart with all components |
 | `definitions/` | Definitions of the custom resources, to apply before a component |
 | `example-values.yaml` | Start of your own values file |
+| `service-namespace.yaml` | The namespace of a service, with the label that turns on the checks |
+| `switches.yaml` | The values of each switch below |
 | `mirror-values.yaml`, `images.txt` | Your own registry |
 | `licences.md`, `sbom.spdx.json` | What you receive and under which licence |
 | `runbooks/`, `offline-signatures.md`, `image-signatures.md` | Operation |
@@ -40,12 +46,12 @@ refuses anything else. Install them in this order:
 
 | Component | What it does | Needed |
 | --- | --- | --- |
-| `namespaces` | The namespaces of the others, with the Pod Security level `restricted` | yes |
+| `namespaces` | The namespaces of the others, with the Pod Security level `restricted` (`edge` needs `privileged` with `exposure: hostPort`) | yes |
 | `monitoring-crds` | Definitions of the monitoring objects | yes, before `observability` |
 | `sealed-secrets` | Secrets that may lie in git | yes, after your sealing key |
 | `cert-manager` | Certificates | yes |
 | `edge` | Traefik and the Gateway API, the only way in | yes |
-| `replicator` | Copies the certificate to `edge` | only with TLS at the edge |
+| `replicator` | Copies ConfigMaps from `cert-manager` to `edge`. It copies no Secret, so no certificate | no |
 | `cloudflared` | Connector of a Cloudflare Tunnel | only with that tunnel |
 | `observability` | VictoriaMetrics and Alertmanager | recommended |
 | `argo-rollouts` | Canary releases | only if a service uses them |
@@ -67,9 +73,18 @@ refuses anything else. Install them in this order:
    helm upgrade --install namespaces vilna-platform-<version>.tgz --create-namespace -n namespaces -f my-values.yaml --set namespaces.enabled=true --wait
    ```
 
-3. Bring your sealing key into the cluster (`runbooks/sealing-key.md`).
+3. Create the namespace of each service from `service-namespace.yaml`. Its label
+   `vilna.io/tier: service` turns on the image and signature checks: a namespace without it is **not
+   checked**. Its RoleBinding lets the edge read the routes. The edge serves nothing until it may
+   read every namespace of `edge.traefik.providers.kubernetesGateway.namespaces`:
 
-4. Install the next component of the table, then the one after it. If the folder `definitions` has a
+   ```bash
+   kubectl apply -f service-namespace.yaml
+   ```
+
+4. Bring your sealing key into the cluster (`runbooks/sealing-key.md`).
+
+5. Install the next component of the table, then the one after it. If the folder `definitions` has a
    file for the component, apply it first. Helm cannot create a definition and an object of it in one
    step, and takes these over afterwards. For example:
 
@@ -91,7 +106,7 @@ refuses anything else. Install them in this order:
    kubectl -n policy-controller rollout status deployment policy-controller
    ```
 
-5. Turn on an issuer (switch `tls-issuer`) only once `cert-manager` runs: it checks each issuer.
+6. Turn on an issuer (switch `tls-issuer`) only once `cert-manager` runs: it checks each issuer.
 
 To update, run the same commands with the new bundle, the definitions first. To remove a component, run `helm uninstall`.
 Do not uninstall `cert-manager`, `sealed-secrets` or `argo-rollouts` while something uses them: with
@@ -141,17 +156,17 @@ kubectl delete namespace netpol-test
 ## Switches
 
 The values go below the name of the component, for example `edge.edge.mode`. Every choice is in
-`charts/vilna-platform/switches.yaml` of our repository with its exact values, and CI renders each.
+`switches.yaml` with its exact values. CI renders each and checks it against the schemas.
 
 | Switch | Default | Choices and values |
 | --- | --- | --- |
-| `exposure` | A tunnel: Traefik has only an internal Service | `hostPort`: `edge.edge.mode: hostPort`, `edge.traefik.ports.web.hostPort: 80`, `edge.traefik.updateStrategy.rollingUpdate: {maxSurge: 0, maxUnavailable: 1}`. `serviceLB`: `edge.edge.mode: serviceLB`, `edge.traefik.service.spec: {type: LoadBalancer, externalTrafficPolicy: Local}`; works with MetalLB, kube-vip, Cilium or the load balancer of a cloud |
+| `exposure` | A tunnel: Traefik has only an internal Service | `hostPort`: first `namespaces.namespaces.edge.podSecurity: privileged`, because `restricted` forbids ports of a node, and update the release `namespaces`; then `edge.edge.mode: hostPort`, `edge.traefik.ports.web.hostPort: 80`, `edge.traefik.updateStrategy.rollingUpdate: {maxSurge: 0, maxUnavailable: 1}`. `serviceLB`: `edge.edge.mode: serviceLB`, `edge.traefik.service.spec: {type: LoadBalancer, externalTrafficPolicy: Local}`; works with MetalLB, kube-vip, Cilium or the load balancer of a cloud |
 | `tunnel-connector` | Off | `cloudflare`: install `cloudflared`. Its token is a Secret named by `cloudflared.tokenSecret` |
-| `tls-issuer` | None | `http01`: `cert-manager.issuers.http01`. `cloudflare-dns01`: `cert-manager.issuers.cloudflareDns01`, needs a sealed token. `private-ca`: `cert-manager.issuers.privateCa.enabled: true`, for a closed network |
+| `tls-issuer` | None | `cloudflare-dns01`: `cert-manager.issuers.cloudflareDns01`, needs a sealed token. `private-ca`: `cert-manager.issuers.privateCa.enabled: true`, for a closed network. HTTP-01 is not yet there: `cert-manager` has no right to create its solver |
 | `storage-class` | The default class of the cluster | `named`: `observability.metrics.storageClass` |
 | `signatures` | Off | `warn` or `enforce`: install `policy-controller` with `policy-controller.mode`. Needs access to `ghcr.io` and Sigstore; in a closed network check each image before you mirror it |
-| `admission-policies` | `Audit`: only warns | `Deny`: `admission-policies.mode: Deny` |
-| `secret-copying` | Only into `edge` | `targets`: `replicator.targets` |
+| `admission-policies` | `Audit`: only warns | `Deny`: all four of `mode`, `images.mode`, `hygiene.mode` and `platformImages.mode` below `admission-policies`. `mode` alone leaves the other three on `Audit` |
+| `edge-tls` | None: end TLS in your load balancer or CDN | Not yet there. The certificate would have to be copied to `edge`, which needs a component that reads every Secret |
 | `registry` | Public registries | `mirror`: see below |
 | `dns` | You make the records | No component touches DNS |
 | `cdn` | None | Any CDN in front of the edge works |
@@ -185,6 +200,13 @@ The digests stay the same, so the content cannot change on the way. The chart re
 Two limits: the image list of `admission-policies` accepts the services only from
 `ghcr.io/vilnacrm-org`, so keep `images.mode: Audit` with a mirror, and `policy-controller` checks
 only that place.
+
+## Not tested
+
+CI installs the example values on kind, and `exposure: hostPort` with `admission-policies: Deny` on
+k3d, both on amd64. A request goes through the edge to a service, and a foreign image must be refused.
+Only rendered, never run: `cloudflared`, `serviceLB`, `storage-class`, the issuers, `signatures: enforce`,
+arm64, an update from one bundle to the next, and managed clusters. The mirror was tried once by hand.
 
 ## Licences
 

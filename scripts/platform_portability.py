@@ -4,7 +4,8 @@
 ``denial`` proves that the network plugin enforces NetworkPolicy: a request that works
 must fail after a policy denies it. ``install`` follows docs/client-install.md with the
 packaged chart and the example values, one component after the other, and waits until
-each one runs.
+each one runs. Then a request must reach a service through the edge, and with the switch
+``admission-policies=Deny`` a foreign image must be refused.
 
 The kubeconfig must be named: the commands create and delete objects, so there is no
 default that could point at a real cluster.
@@ -49,6 +50,12 @@ ADVICE = (
     "the network plugin of this cluster does not enforce NetworkPolicy: every pod can "
     "reach every other pod. Install Calico or Cilium before the platform"
 )
+SERVICE = "website"
+TUNNEL = "cloudflared"
+HOST = "client.example"
+# It reads the request before it answers; otherwise the edge sees a reset connection.
+ANSWER = r"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreached"
+WEB = f"exec nc -lk -p 8080 -e sh -c \"read -r line; printf '{ANSWER}'\""
 SERVER = "exec nc -lk -p 8080 -e echo reached"
 ATTEMPTS = 15
 TIMEOUT = 420
@@ -116,7 +123,9 @@ def node_image(root: Path, cluster: str) -> str:
     return f"docker.io/{pin['name']}:{pin['tag']}@{pin['digest']}"
 
 
-def _pod(name: str, image: str, command: str) -> dict[str, Any]:
+def _pod(
+    name: str, image: str, command: str, namespace: str = NAMESPACE, label: str = "app"
+) -> dict[str, Any]:
     context = {
         "allowPrivilegeEscalation": False,
         "capabilities": {"drop": ["ALL"]},
@@ -133,7 +142,7 @@ def _pod(name: str, image: str, command: str) -> dict[str, Any]:
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {"name": name, "namespace": NAMESPACE, "labels": {"app": name}},
+        "metadata": {"name": name, "namespace": namespace, "labels": {label: name}},
         "spec": {"containers": [container], "automountServiceAccountToken": False},
     }
 
@@ -252,15 +261,92 @@ def refuses_two(cluster: Cluster, chart: Path, flags: Sequence[str]) -> None:
     print("ok: two components in one release are refused")
 
 
+def _route_objects(image: str) -> list[dict[str, Any]]:
+    """Return a service with a route, and the client that may talk to the edge."""
+    route = {
+        "apiVersion": "gateway.networking.k8s.io/v1",
+        "kind": "HTTPRoute",
+        "metadata": {"name": "probe", "namespace": SERVICE},
+        "spec": {
+            "parentRefs": [{"name": "edge", "namespace": "edge"}],
+            "hostnames": [HOST],
+            "rules": [{"backendRefs": [{"name": "probe", "port": 8080}]}],
+        },
+    }
+    service = {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {"name": "probe", "namespace": SERVICE},
+        "spec": {"selector": {"app": "probe"}, "ports": [{"port": 8080}]},
+    }
+    # In the mode `tunnel` the edge accepts only the connector.
+    tunnel = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": TUNNEL}}
+    label = "app.kubernetes.io/name"
+    client = _pod(TUNNEL, image, "exec sleep 3600", TUNNEL, label)
+    return [tunnel, client, _pod("probe", image, WEB, SERVICE), service, route]
+
+
+def route(cluster: Cluster, image: str) -> None:
+    """Raise unless a request reaches a service through the edge."""
+    objects = _route_objects(image)
+    cluster.apply(*objects)
+    for name, namespace in ((TUNNEL, TUNNEL), ("probe", SERVICE)):
+        ready = ("wait", "--for=condition=Ready", "--timeout=180s", f"pod/{name}")
+        cluster.must(cluster.kubectl, "-n", namespace, *ready)
+    # The pause keeps the connection open: the edge drops a client that closes its side.
+    request = rf"GET / HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n"
+    ask = f"(printf '{request}'; sleep 2) | nc -w 5 traefik.edge 80"
+    pod = (cluster.kubectl, "-n", TUNNEL, "exec", TUNNEL, "--", "sh", "-c", ask)
+    for _ in range(ATTEMPTS):
+        if "reached" in cluster.call(*pod).stdout:
+            break
+        cluster.sleep(2)
+    else:
+        raise PortabilityError("no request reaches a service through the edge")
+    for item in reversed(objects):
+        meta = item["metadata"]
+        space = ("-n", meta.get("namespace", "default"))
+        what = (item["kind"].lower(), meta["name"], "--wait=true", "--timeout=120s")
+        cluster.must(cluster.kubectl, *space, "delete", *what)
+    print("ok: a request reaches a service through the edge")
+
+
+def refuses_foreign(cluster: Cluster, image: str) -> None:
+    """Raise unless a pod with an image of someone else is refused beside a service."""
+    pod = json.dumps(_pod("foreign", image, "true", SERVICE))
+    create = ("create", "--dry-run=server", "-f", "-")
+    for _ in range(ATTEMPTS):
+        done = cluster.call(cluster.kubectl, *create, stdin=pod)
+        if done.returncode != 0 and "vilna-tenancy-images" in done.stderr:
+            print("ok: a foreign image is refused beside a service")
+            return
+        cluster.sleep(2)
+    raise PortabilityError("a foreign image is accepted beside a service")
+
+
+def switch_values(file: Path, wanted: Sequence[str]) -> dict[str, Any]:
+    """Return the values of the choices, such as ``exposure=hostPort``."""
+    switches = yaml.safe_load(file.read_text(encoding="utf-8"))["switches"]
+    result: dict[str, Any] = {}
+    for item in wanted:
+        name, _, choice = item.partition("=")
+        setting = switches[name]["choices"][choice]
+        result |= {setting["component"]: setting["values"], **setting.get("with", {})}
+    return result
+
+
 def install(
-    cluster: Cluster, chart: Path, values: Sequence[Path], components: Sequence[str]
+    cluster: Cluster,
+    chart: Path,
+    values: Sequence[Path],
+    components: Sequence[str],
+    check: Callable[[str], None] = lambda _: None,
 ) -> None:
-    """Install the components in the order of the guide."""
+    """Install the components in the order of the guide; ``check`` runs after each."""
     flags = [flag for file in values for flag in ("-f", str(file))]
     refuses_two(cluster, chart, flags)
-    # The namespace of the service of the example values.
-    website = {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "website"}}
-    cluster.apply(website)
+    service = str(chart.parent / "service-namespace.yaml")
+    cluster.must(cluster.kubectl, "apply", "-f", service)
     for name in ORDER:
         if name not in components:
             print(f"SKIPPED: {name}")
@@ -269,6 +355,7 @@ def install(
             with tempfile.TemporaryDirectory() as work:
                 sealing_key(cluster, Path(work))
         _install(cluster, chart, name, flags)
+        check(name)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -291,6 +378,7 @@ def _parser() -> argparse.ArgumentParser:
     setup.add_argument("--chart", type=Path, required=True)
     setup.add_argument("--values", type=Path, action="append", required=True)
     setup.add_argument("--only", default=",".join(ORDER))
+    setup.add_argument("--switch", action="append", default=[], metavar="NAME=CHOICE")
     return parser
 
 
@@ -309,6 +397,23 @@ def _denial(cluster: Cluster, args: argparse.Namespace) -> None:
     raise PortabilityError("the test did not notice that no policy is enforced")
 
 
+def _setup(cluster: Cluster, args: argparse.Namespace) -> None:
+    image = probe_image(args.root)
+
+    def check(name: str) -> None:
+        if name == "edge":
+            route(cluster, image)
+        if name == "admission-policies" and f"{name}=Deny" in args.switch:
+            refuses_foreign(cluster, image)
+
+    with tempfile.TemporaryDirectory() as work:
+        chosen = Path(work) / "switches.yaml"
+        extra = switch_values(args.chart.parent / "switches.yaml", args.switch)
+        chosen.write_text(yaml.safe_dump(extra), encoding="utf-8")
+        values = [*args.values, chosen]
+        install(cluster, args.chart, values, args.only.split(","), check)
+
+
 def main(argv: Sequence[str] | None = None, runner: Runner = subprocess.run) -> int:
     """Run one command; every problem ends with a message and exit code 1."""
     args = _parser().parse_args(argv)
@@ -323,7 +428,7 @@ def main(argv: Sequence[str] | None = None, runner: Runner = subprocess.run) -> 
         if args.command == "denial":
             _denial(cluster, args)
         else:
-            install(cluster, args.chart, args.values, args.only.split(","))
+            _setup(cluster, args)
     except PortabilityError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

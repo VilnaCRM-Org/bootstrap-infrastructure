@@ -4,6 +4,7 @@
 #
 # default   the choice when a client sets nothing
 # choices   the other choices, each with the values that make it
+# with      values of other components that the choice needs too
 # pending   no component of the bundle has this switch yet; names the story that brings it
 switches:
   exposure:
@@ -11,6 +12,8 @@ switches:
     choices:
       hostPort:
         component: edge
+        # The Pod Security level `restricted` forbids a port of the node.
+        with: {namespaces: {namespaces: {edge: {podSecurity: privileged}}}}
         values:
           edge: {mode: hostPort}
           traefik:
@@ -32,9 +35,6 @@ switches:
   tls-issuer:
     default: none
     choices:
-      http01:
-        component: cert-manager
-        values: {issuers: {http01: {enabled: true, ingressClassName: edge}}}
       cloudflare-dns01:
         component: cert-manager
         values:
@@ -67,13 +67,13 @@ switches:
     choices:
       Deny:
         component: admission-policies
-        values: {mode: Deny}
-  secret-copying:
-    default: into edge
-    choices:
-      targets:
-        component: replicator
-        values: {targets: [edge, website]}
+        # Each group of policies has its own mode.
+        values:
+          mode: Deny
+          images: {mode: Deny}
+          hygiene: {mode: Deny}
+          platformImages: {mode: Deny}
+  edge-tls: {default: none, choices: {}, pending: "S3.2 (TLS at the edge)"}
   registry:
     default: public registries
     choices:

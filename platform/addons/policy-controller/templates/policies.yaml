@@ -1,15 +1,19 @@
 {{- if .Values.enabled }}
 {{- $root := . }}
+{{- if not .Values.workflowCommits }}
+{{- fail "workflowCommits must list the reviewed commits of service-publish.yml" }}
+{{- end }}
 {{- range .Values.services }}
 ---
 # An image of this service must have the keyless build provenance of service-publish.yml,
 # made in a push to `main` of its own repository: a branch, a workflow_dispatch run and
 # another repository are refused. scripts/_release_signatures.py checks the rest before a
-# release: the key signature, and that the commit of the workflow is on `main`.
+# release, such as the key signature.
 #
 # v0.15.1 reads the new signature format only from attestations, and it does not hand the
-# fields of the certificate to a policy. So the rule reads the signed statement, which the
-# trusted job wrote. It is Rego, where a missing field refuses; in CUE it would pass.
+# fields of the certificate to a policy. So the rule reads the signed statement. It is true
+# only when a reviewed workflow wrote it, which is why the commits are a list: any commit
+# would let an unreviewed branch of this repository write what it wants. It is Rego, where a missing field refuses; in CUE it would pass.
 apiVersion: policy.sigstore.dev/v1beta1
 kind: ClusterImagePolicy
 metadata:
@@ -27,7 +31,7 @@ spec:
         url: https://fulcio.sigstore.dev
         identities:
           - issuer: https://token.actions.githubusercontent.com
-            subjectRegExp: ^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@(refs/heads/main|[0-9a-f]{40})$
+            subjectRegExp: ^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@(refs/heads/main|{{ join "|" $root.Values.workflowCommits }})$
       ctlog:
         url: https://rekor.sigstore.dev
       attestations:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import importlib
 import json
+import re
 import subprocess
 import threading
 from collections.abc import Iterator, Mapping, Sequence
@@ -102,11 +103,36 @@ def test_a_check_cannot_reach_sigstore_or_reuse_its_cache(
     assert not Path(env["HOME"]).exists()
 
 
-def test_no_check_skips_the_transparency_log() -> None:
+def test_no_check_skips_the_transparency_log(monkeypatch: pytest.MonkeyPatch) -> None:
     signing = Path("s")
+    monkeypatch.setattr(Path, "read_text", lambda *_, **__: "a" * 40)
     for flags in (off.key_flags(signing), off.keyless_flags(signing)):
         assert flags[:2] == ["--trusted-root", "s/trusted_root.json"]
         assert not [flag for flag in flags if "insecure" in flag or "private" in flag]
+
+
+def test_only_the_listed_versions_of_the_workflow_may_sign(tmp_path: Path) -> None:
+    file = tmp_path / off.COMMITS
+    file.write_text(f"{'a' * 40}\n{'b' * 40}\n")
+    wanted = off.keyless_flags(tmp_path)[-1]
+    name = (
+        "https://github.com/VilnaCRM-Org/bootstrap-infrastructure"
+        "/.github/workflows/service-publish.yml@"
+    )
+    assert re.search(wanted, name + "b" * 40)
+    for commit in ("c" * 40, "a" * 41, "refs/heads/main"):
+        assert not re.search(wanted, name + commit)
+    for text in ("", "main\n"):
+        file.write_text(text)
+        with pytest.raises(off.OfflineError, match="full commits"):
+            off.keyless_flags(tmp_path)
+
+
+def test_a_check_finds_the_login_of_a_private_registry() -> None:
+    env = off.offline_env("/empty", {"HOME": "/me"})
+    assert (env["HOME"], env["DOCKER_CONFIG"]) == ("/empty", "/me/.docker")
+    env = off.offline_env("/empty", {"HOME": "/me", "DOCKER_CONFIG": "/x"})
+    assert env["DOCKER_CONFIG"] == "/x"
 
 
 def test_the_trust_root_names_the_public_sigstore_services() -> None:
@@ -122,7 +148,7 @@ def test_drill_passes_when_only_the_real_image_verifies(
 ) -> None:
     host, store = registry
     cosign = Cosign(0, 0, 0, 0, 1, 1, 1)
-    assert off.drill(IMAGE, host, Path("s"), Path("foreign.pub"), cosign) == []
+    assert off.drill(IMAGE, host, ROOT / off.SIGNING, Path("foreign.pub"), cosign) == []
     assert capsys.readouterr().out.count("ok: ") == 5
     checked = [call[0][-1] for call in cosign.calls[2:]]
     fake = checked[-1]
@@ -141,7 +167,7 @@ def test_drill_names_a_changed_image_that_passes(
     registry: tuple[str, dict[str, bytes]], capsys: pytest.CaptureFixture[str]
 ) -> None:
     cosign = Cosign(0, 0, 0, 0, 1, 1, 0)
-    failed = off.drill(IMAGE, registry[0], Path("s"), Path("f"), cosign)
+    failed = off.drill(IMAGE, registry[0], ROOT / off.SIGNING, Path("f"), cosign)
     assert failed == ["a changed image with the signatures of the real one"]
     assert "FAIL: a changed image with" in capsys.readouterr().out
 

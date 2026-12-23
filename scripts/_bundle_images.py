@@ -165,13 +165,15 @@ def _entry_problems(name: str, entry: Mapping[str, Any]) -> list[str]:
     )
 
 
-def _packages(versions: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
-    seen = set()
-    for addon in versions["addons"].values():
-        for image in addon["images"]:
-            if image["name"] not in seen:
-                seen.add(image["name"])
-                yield image["name"], str(image["tag"]), image["digest"]
+def _packages(versions: Mapping[str, Any]) -> set[tuple[str, str, str]]:
+    """Return name, tag and digest of every image, the reloader included."""
+    name, _, digest = _bare(RELOADER).partition("@")
+    tag = RELOADER.partition("@")[0].rpartition(":")[2]
+    return {(name, tag, digest)} | {
+        (image["name"], str(image["tag"]), image["digest"])
+        for addon in versions["addons"].values()
+        for image in addon["images"]
+    }
 
 
 def licence_table(licences: Mapping[str, Any], versions: Mapping[str, Any]) -> str:
@@ -198,7 +200,7 @@ def sbom(
     """Return an SPDX 2.3 document with every image that the bundle can install."""
     packages = [
         {
-            "SPDXID": f"SPDXRef-{re.sub('[^A-Za-z0-9.-]', '-', name)}",
+            "SPDXID": f"SPDXRef-{re.sub('[^A-Za-z0-9.-]', '-', name)}-{digest[7:19]}",
             "name": name,
             "versionInfo": tag,
             "downloadLocation": "NOASSERTION",

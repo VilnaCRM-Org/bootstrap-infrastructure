@@ -8,7 +8,8 @@ cluster, and the release workflows check the signatures before a digest gets int
 
 ## What it checks
 
-Only the namespaces with the label `vilna.io/tier=service` are checked. An image must match
+Only the namespaces with the label `vilna.io/tier=service` are checked; a namespace without it
+is open to every image. An image must match
 one of these policies:
 
 | Policy | Images | Must have |
@@ -35,9 +36,17 @@ the published image of the website:
 `service-publish.yml` makes the signature and the provenance in one job with one identity, so
 the provenance proves the same origin.
 
-What it does not check: the key of the owner, and whether the commit of the workflow in the
-certificate is on `main` of this repository. `scripts/_release_signatures.py` checks both
-before every release.
+The statement is worth only as much as the workflow that wrote it: a changed copy on a branch of
+this repository could write any repository name. So the certificate must name `main` or one of
+the commits in `workflowCommits`. The list equals `platform/signing/workflow-commits.txt`, and
+Platform CI checks that each commit is on `main` and not older than the first signer.
+
+**When a service moves its pin of `service-publish.yml`**, add the new commit to both files
+first, in a pull request of its own. Remove an old commit once no service runs an image from it.
+Otherwise `enforce` refuses the next image.
+
+What it does not check: the key of the owner. `scripts/_release_signatures.py` does, before
+every release.
 
 ## Modes
 

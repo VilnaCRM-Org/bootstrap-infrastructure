@@ -14,6 +14,6 @@
 {{- with .Values.global.imageRegistry }}
 {{- $left := include "vilna-platform.unmirrored" (list (get $.Values $component) (printf "%s/" .)) | trim }}
 {{- if $left }}
-{{- fail (printf "global.imageRegistry is %s, but these images are not from there: %s. Use the file of `platform_bundle.py mirror-values`" . $left) }}
+{{- fail (printf "global.imageRegistry is %s, but these images are not from there: %s. Use the file mirror-values.yaml of the bundle" . $left) }}
 {{- end }}
 {{- end }}

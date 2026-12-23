@@ -1881,7 +1881,7 @@ As a security reviewer, I want policy-controller with a policy verifying the cer
 - Amended (#439), 2026-12-22: a list of image names comes first, as a part of the add-on `admission-policies`. In a service namespace it admits only the image of that service by digest and a short reviewed list. It checks no signature, so it does not replace this story: both criteria above stay open until policy-controller is there. It starts in `[Warn, Audit]` in test and prod, and TN016 refuses the first service until it is in `Deny` (`docs/admission-policies.md`).
 - Amended (#439), 2026-12-23, after the security review of #872: **Given** Argo Rollouts, which may create Jobs in the namespace of the website for the synthetic load (S9.9), **When** it creates a Job there, **Then** the policy `vilna-tenancy-load-jobs` admits it only with the pinned k6 image, `automountServiceAccountToken: false`, the default ServiceAccount, no Secret, no volume except `emptyDir` and the ConfigMap of the load, the arguments, mount paths and variables of the library chart, no `command`, hook or probe, the class `vilna-test`, no choice of a node, and the label of the load as the only label `vilna.io/egress*`; **When** a pod with that label runs another image, **Then** `vilna-tenancy-images` rejects it. Both have the mode of the image list
 - **Given** the k6 image, which has no signature of ours, **When** policy-controller checks signatures, **Then** its exemption names exactly the digests in `images.load`, and no tag, wildcard or repository
-- Amended (#439), 2026-12-23: the add-on `policy-controller` is prepared and off everywhere. The namespace is `policy-controller`, not `cosign-system`. It selects the service namespaces, no label `policy.sigstore.dev/include`. A policy demands the SLSA provenance of `service-publish.yml` for the right repository, branch and trigger, because v0.15.1 cannot check a signature in the new bundle format. The workflow may be at `main` or at a commit, since services pin a commit. The owner turns it on: `warn`, then `enforce` (`docs/image-signatures.md`)
+- Amended (#439), 2026-12-23: the add-on `policy-controller` is prepared and off everywhere. The namespace is `policy-controller`, not `cosign-system`. It selects the service namespaces, no label `policy.sigstore.dev/include`. A policy demands the SLSA provenance of `service-publish.yml` for the right repository, branch and trigger, because v0.15.1 cannot check a signature in the new bundle format. The workflow may be at `main` or at a reviewed commit of `platform/signing/workflow-commits.txt`, since services pin a commit. The owner turns it on: `warn`, then `enforce` (`docs/image-signatures.md`)
 
 **Verification:** k3d admission fixtures; P1 test cluster
 
@@ -1937,7 +1937,7 @@ As a security reviewer, I want Trivy blocking critical findings, dependency upda
 
 - **Given** a critical finding, **When** CI runs, **Then** the build fails
 - **Given** an image from an ECR host, **When** admitted, **Then** it is rejected
-- Amended (#442), 2026-12-23: Trivy stops a publish with a critical vulnerability that has a fix. The rule about ECR became the list of platform images: nothing comes from a registry of ours at AWS (ADR-41)
+- Amended (#442), 2026-12-23: Trivy stops a publish with a critical vulnerability, also without a fixed version. The rule about ECR became the list of platform images: nothing comes from a registry of ours at AWS (ADR-41). The cache of Argo CD, `ecr-public.aws.com/docker/library/redis`, is the one reviewed exception until its chart takes another registry
 
 **Verification:** CI fixtures
 
@@ -2153,7 +2153,7 @@ As a platform maintainer, I want switches for storage class, exposure mode, DNS,
 
 - **Given** each switch set to its non-default value, **When** rendered, **Then** the output passes `kubeconform`
 - **Given** a switch that enables cloud credentials in a default install, **When** rendered, **Then** the fixture fails
-- Amended (#453), 2026-12-23: `charts/vilna-platform/switches.yaml` has every switch, and CI renders each choice. Backup S3 (S2.5), messaging (S7.6) and the flags retriever (S9.6) have no component yet and are marked `pending`; this story is finished when they have one
+- Amended (#453), 2026-12-23: `charts/vilna-platform/switches.yaml` has every switch, and CI renders each choice and installs two of them. The HTTP-01 issuer and TLS at the edge need more rights than the pinned RBAC gives and are not offered yet. Backup S3 (S2.5), messaging (S7.6) and the flags retriever (S9.6) have no component yet and are marked `pending`; this story is finished when they have one
 
 **Verification:** Matrix test in CI
 
@@ -5336,7 +5336,7 @@ As a security reviewer, I want a licence table generated with each release toget
 
 - **Given** a release, **When** it is cut, **Then** the licence table and SBOM are attached
 - **Given** an AGPL component in the default bundle, **When** CI runs, **Then** it fails
-- Amended (#608), 2026-12-23: `autorelease.yml` attaches the bundle, `licences.md` and `sbom.spdx.json` to each release. The SBOM lists the images; the packages inside each image are not listed. The approval of the licence table by a person is open
+- Amended (#608), 2026-12-23: `autorelease.yml` attaches the bundle, `licences.md`, `sbom.spdx.json` and `SHA256SUMS` to each release. The bundle has no signature of its own yet. The SBOM lists the images; the packages inside each image are not listed. The approval of the licence table by a person is open
 
 **Verification:** Generator tests
 

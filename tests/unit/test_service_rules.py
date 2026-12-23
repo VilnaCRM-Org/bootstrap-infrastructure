@@ -115,31 +115,99 @@ def test_this_repository_has_the_rules() -> None:
     assert ts.main(["--root", str(ROOT), "rules"]) == 0
 
 
+COMPOSER = """{"packages": [{"name": "monolog/monolog",
+ "require-dev": {"aws/aws-sdk-php": "^3"}, "suggest": {"aws/aws-sdk-php": "x"}}%s]}"""
+PNPM = "packages:\n  '%s@3.0.0(x@1)': {}\n  /left-pad/1.0.0: {}\n  /old@1.0.0: {}\n"
+UV = '[[package]]\nname = "aiobotocore"\n'
+CARGO = (
+    '[target.x.dependencies]\ns3 = {package = "aws-sdk-s3", version = "1"}\na = "1"\n'
+)
+POETRY = '[tool.poetry.group.dev.dependencies]\nBoto3 = "1"\n'
+SETUP = 'setup(install_requires=["x", "boto3>=1"])  # "botocore"'
+
+
 @pytest.mark.parametrize(
-    ("name", "line"),
+    ("name", "text", "package"),
     [
-        ("package.json", '"@aws-sdk/client-s3": "3.0.0"'),
-        ("bun.lock", '"aws-sdk": ["aws-sdk@2.0.0"]'),
-        ("composer.json", '"aws/aws-sdk-php": "^3"'),
-        ("Cargo.toml", 'aws-sdk-s3 = "1"'),
-        ("go.mod", "require github.com/aws/aws-sdk-go-v2 v1.0.0"),
-        ("api/requirements-dev.txt", "boto3==1.0"),
-        ("uv.lock", 'name = "aiobotocore"'),
+        ("package.json", '{"dependencies": {"@aws-sdk/x": "3"}}', "@aws-sdk/x"),
+        ("package.json", '{"devDependencies": {"s": "npm:aws-sdk@2"}}', "aws-sdk"),
+        ("package.json", '{"dependencies": {"s": "npm:aws-sdk"}}', "aws-sdk"),
+        (
+            "npm-shrinkwrap.json",
+            '{"packages": {"": {}, "node_modules/a/node_modules/aws-sdk": {}}}',
+            "aws-sdk",
+        ),
+        (
+            "package-lock.json",
+            '{"dependencies": {"a": {"dependencies": {"aws-sdk": {}}}}}',
+            "aws-sdk",
+        ),
+        ("bun.lock", '{"packages": {"a": ["aws-sdk@2.0.0", ""],}}', "aws-sdk"),
+        ("bun.lock", '{"packages": {"a": ["@aws-sdk/x@2.0", ""],}}', "@aws-sdk/x"),
+        ("pnpm-lock.yaml", PNPM % "@aws-sdk/x", "@aws-sdk/x"),
+        ("yarn.lock", '# v1\n\n"@aws-sdk/x@^3", "@aws-sdk/x@^4":\n', "@aws-sdk/x"),
+        ("yarn.lock", '"s3@npm:aws-sdk@2":\n  version: 2\n', "aws-sdk"),
+        ("composer.json", '{"require": {"AWS/aws-sdk-php": "3"}}', "aws/aws-sdk-php"),
+        (
+            "composer.lock",
+            COMPOSER % ', {"name": "async-aws/s3"}',
+            "async-aws/s3",
+        ),
+        ("Cargo.toml", CARGO, "aws-sdk-s3"),
+        ("Cargo.lock", '[[package]]\nname = "aws-config"\n', "aws-config"),
+        (
+            "go.mod",
+            "require github.com/aws/aws-sdk-go-v2 v1.0.0",
+            "github.com/aws/aws-sdk-go-v2",
+        ),
+        ("api/requirements-dev.txt", "Boto3==1.0", "boto3"),
+        ("requirements/prod.txt", "boto3[crt]>=1", "boto3"),
+        ("uv.lock", UV, "aiobotocore"),
+        ("pyproject.toml", '[project]\ndependencies = ["boto3>1"]\n', "boto3"),
+        ("pyproject.toml", '[dependency-groups]\na = ["boto3", {b = 1}]', "boto3"),
+        ("pyproject.toml", POETRY, "boto3"),
+        ("Pipfile", '[packages]\nboto3 = "*"\n', "boto3"),
+        ("Pipfile.lock", '{"default": {"boto3": {}}}', "boto3"),
+        ("setup.py", SETUP, "boto3"),
+        ("setup.cfg", "install_requires =\n  boto3\n", "boto3"),
     ],
 )
-def test_the_sdk_of_aws_is_refused(service: Path, name: str, line: str) -> None:
-    write(service, f"first\n{line}\n", name)
+def test_the_sdk_of_aws_is_refused(
+    service: Path, name: str, text: str, package: str
+) -> None:
+    write(service, text, name)
     git(service, "add", ".")
-    (found,) = sdk.findings(service, sdk.tracked(service))
-    assert found.startswith(f"{name}:2: ")
+    found = list(sdk.findings(service, sdk.tracked(service)))
+    assert found == [f"{name}: {package} belongs to the SDK of AWS"]
     assert sdk.main(["--root", str(service)]) == 1
 
 
-@pytest.mark.parametrize("line", ['"laws": "1"', '"minio": "8"', "aws4fetch"])
-def test_other_packages_pass(service: Path, line: str) -> None:
-    write(service, line, "package.json")
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("package.json", '{"dependencies": {"laws": "1", "aws4fetch": "1"}}'),
+        # What an installed package suggests or tests with is not installed.
+        ("composer.lock", COMPOSER % ""),
+        (
+            "package-lock.json",
+            '{"packages": {"node_modules/a": {"peerDependencies": {"aws-sdk": "2"},'
+            ' "peerDependenciesMeta": {"aws-sdk": {"optional": true}}}}}',
+        ),
+        ("go.mod", "module x // github.com/aws/aws-sdk-go\n"),
+        ("requirements.txt", "minio\n# boto3\n"),
+    ],
+)
+def test_other_packages_pass(service: Path, name: str, text: str) -> None:
+    write(service, text, name)
     git(service, "add", ".")
     assert sdk.main(["--root", str(service)]) == 0
+
+
+def test_a_file_that_cannot_be_read_does_not_pass(service: Path) -> None:
+    write(service, "{", "package.json")
+    git(service, "add", ".")
+    assert "cannot be read" in next(sdk.findings(service, ["package.json"]))
+    assert sdk.main(["--root", str(service)]) == 1
 
 
 def test_the_gate_must_check_something(service: Path, tmp_path: Path) -> None:
@@ -183,8 +251,13 @@ def test_a_release_has_the_bundle_the_licences_and_the_sbom() -> None:
     assert "secrets." not in str(jobs["bundle"])
     assert jobs["build"]["needs"] == "bundle"
     paths = jobs["bundle"]["steps"][-1]["with"]["path"]
-    for name in ("vilna-platform-bundle-*.tar.gz", "licences.md", "sbom.spdx.json"):
+    for name in ("vilna-platform-bundle-*.tar.gz", "licences.md", "SHA256SUMS"):
         assert name in paths
+    steps = {step.get("id"): step for step in jobs["build"]["steps"]}
+    # A bundle of one commit must not become the release of another one.
+    assert "git rev-parse HEAD" in steps["tip"]["run"]
+    assert steps["changelog"]["if"] == "${{ steps.tip.outputs.same == 'true' }}"
+    assert steps["changelog"]["with"]["skip-git-pull"] == "true"
     release = jobs["build"]["steps"][-1]["with"]
     assert release["files"].endswith("/release-files/*")
     assert release["fail_on_unmatched_files"] is True

@@ -42,7 +42,7 @@ spec:
     # The registry is everything before the first slash.
     - expression: >-
         variables.images.all(i, !i.lowerAscii().matches(
-        '^([^/]*[.])?(ecr(-fips)?[.][^/]*amazonaws[.]com([.]cn)?|dkr-ecr(-fips)?[.][^/]*on[.]aws|' +
+        '^([^/]*[.])?(ecr(-fips)?[.][^/]*amazonaws[.](com([.]cn)?|eu)|dkr-ecr(-fips)?[.][^/]*on[.]aws|' +
         'ecr-public[.]aws[.]com|public[.]ecr[.]aws)(:[0-9]+)?/'))
       message: a pod may not run an image from ECR; mirror it or use its first registry
       reason: Forbidden
