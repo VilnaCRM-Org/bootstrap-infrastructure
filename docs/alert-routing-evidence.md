@@ -51,8 +51,8 @@ Live AWS metadata checked on 2026-05-09:
 
 ## Route Test
 
-The collector verifies that the operations SNS topic is KMS-encrypted, has an
-SQS subscription, and can read non-secret queue metadata such as queue name,
+The collector, deleted on 2026-12-23, verified that the operations SNS topic was
+KMS-encrypted, had an SQS subscription, and could read non-secret queue metadata such as queue name,
 visible and not-visible message counts, retention, and visibility timeout. A
 direct SNS-to-SQS probe also passed on 2026-05-09:
 
@@ -119,7 +119,7 @@ volatile observation metadata:
 | SNS topic | `arn:aws:sns:eu-central-1:891377212104:bootstrap-test-operations` reports one confirmed subscription and a KMS key. |
 | Subscription | The confirmed subscriber protocol is `sqs`, endpoint `arn:aws:sqs:eu-central-1:891377212104:bootstrap-test-operations-alerts`. |
 | Queue | `bootstrap-test-operations-alerts` resolved to an SQS queue URL in `eu-central-1`. |
-| Queue depth | Current visible, not-visible, and delayed counts are captured by the collector and generated observation records as observation-only metadata. Read the latest counts from `.artifacts/well-architected/evidence.json` instead of hard-coding them in retained review docs. |
+| Queue depth | Visible, not-visible, and delayed counts were observation-only metadata. No current counts exist. |
 | Queue retention | `MessageRetentionPeriod=345600` and `VisibilityTimeout=30`. |
 
 The visible queue depth is useful operating evidence when it shows why a

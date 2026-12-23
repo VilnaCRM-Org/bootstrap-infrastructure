@@ -141,7 +141,8 @@ AWS Secrets Manager stores account-local CI configuration in the fixed suffixes
 variables `AWS_TEST_ACCOUNT_ID` and `AWS_PROD_ACCOUNT_ID` are validated before
 configuration-role assumption; all returned role/backend/KMS values must agree.
 The protected `test`, `test-preview`, `prod-preview`, `prod`, `governance`,
-`governance-preview`, and `operations-alert-reconcile` environments remain in use.
+`governance-preview`, and `operations-alert-reconcile` environments still exist and
+stay protected, but no workflow on `main` uses them any more.
 Configuration suffixes do not replace approval or main-only branch restrictions.
 Historically, the trusted main controller validated original comments, current
 permissions, scope, fresh PR head and verified same-head deployment evidence;
@@ -149,8 +150,8 @@ that controller was removed with the AWS workflows. No apply/drift role
 fallback is permitted.
 
 See the [AWS Secrets Manager CI cutover manual](aws-secrets-manager-ci-cutover.md)
-and [alert routing evidence](alert-routing-evidence.md) for secret-safe setup,
-protected cleanup and operations-alert reconciliation.
+and [alert routing evidence](alert-routing-evidence.md) for secret-safe setup
+and protected cleanup.
 The AWS PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
 `/pulumi prod plan`, and `/pulumi prod up`) is retired: its workflows were
 deleted with AWS and no comment starts an AWS deployment. `plan` no longer
@@ -217,9 +218,9 @@ Use the [region sustainability evidence](region-sustainability-evidence.md) for
 the primary/replica region decision matrix and exception gates.
 Use the [fault isolation evidence](fault-isolation-evidence.md) for
 per-repository state, KMS, IAM, OIDC, and environment boundary tests.
-Use the [alert routing evidence](alert-routing-evidence.md) for the current
-EventBridge/SNS/SQS inventory, route-test evidence, monthly observation
-command, and alert fallback rules.
+Use the [alert routing evidence](alert-routing-evidence.md) for the
+former EventBridge/SNS/SQS inventory, route-test evidence, and alert fallback
+rules.
 Use the [compute runner evidence](compute-runner-evidence.md) for the optional
 ECR runner repository posture and future-image SEC6 gate.
 

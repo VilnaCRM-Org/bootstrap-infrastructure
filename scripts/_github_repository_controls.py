@@ -522,9 +522,6 @@ def _ruleset_requires_strict_checks(ruleset: Mapping[str, Any]) -> bool:
     )
 
 
-ruleset_requires_strict_checks = _ruleset_requires_strict_checks
-
-
 def ruleset_verification_blockers(
     ruleset: Mapping[str, Any] | None,
     *,

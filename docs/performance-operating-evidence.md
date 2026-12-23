@@ -15,7 +15,7 @@ repository fanout.
 | Review date | 2026-05-09 |
 | Evidence owner | Platform owner for resource selection; SRE for storage, region, and network decisions |
 | Freshness | Per AWS service-family change, per catalog expansion, and quarterly for storage or region assumptions |
-| Validation sources | `make test-repository-fanout`, `make test-cost-proxy`, `make report-well-architected-evidence`, `quota-headroom-evidence-2026-05-09.json`, and Pulumi component tests |
+| Validation sources | `make test-repository-fanout`, `make test-cost-proxy`, the Well-Architected collector (deleted on 2026-12-23), `quota-headroom-evidence-2026-05-09.json`, and Pulumi component tests |
 | Fallback | Keep the affected PERF question below 5/5, block catalog expansion when fanout or quota evidence fails, and require an ADR update before introducing new compute, storage, network, or public endpoint resources. |
 | Secret safety | Public repository artifact; includes only resource counts, service choices, owners, and non-secret thresholds. |
 

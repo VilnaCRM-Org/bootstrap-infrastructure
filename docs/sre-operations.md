@@ -230,19 +230,6 @@ secret-bearing dumps. Retain these non-secret handles when validating a stack:
 - `costAnomalyMonitorArn`
 - `costAnomalySubscriptionArn`
 - `backupVaultName` and `backupVaultArn`
-- `OPERATIONS_TOPIC_ARN` when an existing operations SNS topic is reused
-- `OPERATIONS_CLOUDTRAIL_NAME` when an existing operations trail is reused
-- `RESTORE_DRILL_EVIDENCE` for the latest workload-scoped restore drill record
-- `DEPENDABOT_EXCEPTION_EVIDENCE` for non-secret exact-alert exception
-  evidence when default-branch remediation cannot land immediately
-- `ALERT_ROUTE_OBSERVATION_EVIDENCE` for non-secret downstream alert-route
-  observation evidence
-- `SECURITY_ACCOUNT_ATTESTATION_EVIDENCE` for non-secret security-owner
-  attestation of aggregate IAM account-access posture
-- `PRODUCTION_DR_OWNER_EVIDENCE` for non-secret production DR owner approval,
-  RTO/RPO, escalation, communications, drill, review, and retention evidence
-- `QUESTION_MATRIX_EVIDENCE` for the structured 57-question review record
-- `EXTERNAL_CONTROL_EVIDENCE` for structured external-control evidence
 
 For each environment, the monthly evidence bundle should also record the
 reviewer, review date, alert subscription status, incident route, last backup
@@ -411,7 +398,8 @@ AWS Secrets Manager stores account-local CI configuration in the fixed suffixes
 variables `AWS_TEST_ACCOUNT_ID` and `AWS_PROD_ACCOUNT_ID` are validated before
 configuration-role assumption; all returned role/backend/KMS values must agree.
 The protected `test`, `test-preview`, `prod-preview`, `prod`, `governance`,
-`governance-preview`, and `operations-alert-reconcile` environments remain in use.
+`governance-preview`, and `operations-alert-reconcile` environments still exist and
+stay protected, but no workflow on `main` uses them any more.
 Configuration suffixes do not replace approval or main-only branch restrictions.
 The installed trusted main controller validates original comments, current
 permissions, scope, fresh PR head and verified same-head deployment evidence.

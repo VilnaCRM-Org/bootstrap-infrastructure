@@ -192,9 +192,8 @@ for account-local CI configuration.
 ## Validate
 
 > **Retired:** the AWS secrets loader workflows were deleted on 2026-12-11. The
-> retained `Well-Architected Evidence` workflow runs credential-free tests and
-> does not load AWS secrets, so it cannot validate these variables. The
-> procedure below is historical.
+> `Well-Architected Evidence` workflow was deleted on 2026-12-23. Nothing
+> validates these variables any more. The procedure below is historical.
 
 Historically, these checks were re-run after the variables and AWS secrets were
 present:

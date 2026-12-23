@@ -241,7 +241,8 @@ variables `AWS_TEST_ACCOUNT_ID` and `AWS_PROD_ACCOUNT_ID` are validated before
 configuration-role assumption; all returned role/backend/KMS values must agree.
 The protected `test`, `test-preview`, `prod-preview`, `prod`, `governance`,
 `governance-preview`, `operations-alert-reconcile`, and the `governance-evidence`
-evidence environment remain in use.
+evidence environment still exist and stay protected, but no workflow on `main`
+uses them any more.
 Configuration suffixes do not replace approval or main-only branch restrictions.
 The installed trusted main controller validates original comments, current
 permissions, scope, fresh PR head and verified same-head deployment evidence.
@@ -317,8 +318,8 @@ The workflows are committed, but source installation is distinct from live cutov
 4. Remove old GitHub Environment variables by hand
    ([steps](github-actions-secrets.md#legacy-github-environment-cleanup)).
 5. Close left-over operations-alert issues by hand. The backfill and reconcile
-   workflows are deleted; an administrator can delete the unused
-   `operations-alert-reconcile` environment.
+   workflows are deleted. Keep the `operations-alert-reconcile` environment for
+   now: `configure_github_repository_controls.py` still checks that it exists.
 6. Retain every required check, independent review and genuine deployment gate.
    Record unavailable external evidence as blocked/deferred, never success.
 

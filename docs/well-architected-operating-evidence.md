@@ -1,5 +1,8 @@
 # Well-Architected Operating Evidence
 
+> **Historical:** this page records the review of 2026-05-17. The collector and the
+> `report-*` commands that it names were deleted on 2026-12-23.
+
 This register is the repository-owned evidence bundle for the bootstrap
 infrastructure Well-Architected review on 2026-05-17. It records current
 owners, review cadence, fallback actions, and non-secret evidence locations for
