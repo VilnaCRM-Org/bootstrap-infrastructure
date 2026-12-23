@@ -1,4 +1,4 @@
-enabled: false
+enabled: true
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
 environment: prod
