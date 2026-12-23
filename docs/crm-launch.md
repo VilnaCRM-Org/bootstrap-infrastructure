@@ -140,6 +140,10 @@ One new commit, never a revert of pull request B:
 2. In the edge values take the namespace of the CRM out of the listener `app`, out of `loadNamespaces` and out of
    `kubernetesGateway.namespaces`. Traefik restarts once.
 
+The merge alone proves nothing: two Applications apply it, in any order. Ask `https://app.<zone>/` 20 times about 10 minutes
+later. Every answer must be the holding page, and `/version.json` must no longer name a commit of the CRM. If not, one
+Application failed, and the next commit on `main` starts it again. Until then the CRM is still public, or `app` answers 404.
+
 The CRM keeps running, and visitors see the holding page. For a bad version use **Service rollback** with `service=crm`
 instead; it needs an older healthy version. An apply without `app` in `publicHosts` is no quick stop: the guard refuses to
 delete the DNS record ([Removing a record](cloudflare-access.md)), and `serve: false` stops the website too.
