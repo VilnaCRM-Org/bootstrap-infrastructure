@@ -12,6 +12,9 @@ the stack, so no API token enters Pulumi state.
   Access application per admin hostname and one proxied CNAME per hostname.
 * ``statusPage.enabled`` true as well (issue 384, only the rehearsal stack): one more
   Access application and CNAME for ``status.<zone>``, and its ingress tunnel rule.
+  With ``statusPage.accessTeam`` the connector also checks the Access login itself:
+  the rule carries ``origin_request.access`` with the audience tag that the provider
+  returns for the application, so nobody copies the tag by hand.
 
 Tunnels are remotely managed (``config_src = "cloudflare"``). ``tunnel_secret``
 is never set; Cloudflare generates it and the reinstall helper fetches the
@@ -32,12 +35,15 @@ API names checked against ``pulumi-cloudflare==6.15.0`` on 2026-12-21
 * ``ZeroTrustAccessApplication(account_id, name, domain, type="self_hosted",
   allowed_idps, auto_redirect_to_identity, app_launcher_visible,
   session_duration, policies=[{"id", "precedence"}])``.
+* ``origin_request={"access": {"required", "team_name", "aud_tags"}}`` of an ingress
+  rule, and the output ``aud`` of ``ZeroTrustAccessApplication`` (2026-12-23).
 * ``DnsRecord(zone_id, name, type, ttl, proxied, content)``. ``Record`` is
   deprecated in 6.15.0 in favour of ``DnsRecord``, so ``DnsRecord`` is used.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pulumi_cloudflare as cloudflare
@@ -66,6 +72,9 @@ STATUS_KEY = "status-page"
 STATUS_LABEL = "status"
 STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
 STATUS_REFUSED_STACK = "main"
+STATUS_SETTING_KEYS = frozenset({"enabled", "accessTeam"})
+# The part of ``<team>.cloudflareaccess.com`` before the first dot.
+ACCESS_TEAM = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
 # OFREP bulk and single-flag evaluation; the first key character excludes
 # ``.`` and ``..`` segments.
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
@@ -88,7 +97,7 @@ def _protected(provider: Any, **extra: Any) -> Any:
 
 
 def _tunnel(
-    key: str, name: str, account_id: str, ingresses: list[dict[str, str]], provider: Any
+    key: str, name: str, account_id: str, ingresses: list[dict[str, Any]], provider: Any
 ) -> Any:
     """Declare one remotely managed tunnel and its ingress configuration."""
     tunnel = cloudflare.ZeroTrustTunnelCloudflared(
@@ -130,17 +139,16 @@ def _access(
     )
 
 
-def _admin_hostname(
+def _access_app(
     node: str,
-    tunnel: Any,
     policy: Any,
     account_id: str,
     settings: dict[str, Any],
     provider: Any,
-) -> None:
-    """Declare the Access application, then the DNS record of one hostname."""
+) -> Any:
+    """Declare the Access application of one hostname."""
     hostname = _hostname(node, settings)
-    app = cloudflare.ZeroTrustAccessApplication(
+    return cloudflare.ZeroTrustAccessApplication(
         f"zt-app-{node}",
         account_id=account_id,
         name=hostname,
@@ -153,10 +161,16 @@ def _admin_hostname(
         policies=[{"id": policy.id, "precedence": 1}],
         opts=_protected(provider, depends_on=[policy]),
     )
+
+
+def _access_record(
+    node: str, tunnel: Any, app: Any, settings: dict[str, Any], provider: Any
+) -> None:
+    """Declare the DNS record of one hostname, after its Access application."""
     cloudflare.DnsRecord(
         f"zt-dns-{node}",
         zone_id=settings["zoneId"],
-        name=hostname,
+        name=_hostname(node, settings),
         type="CNAME",
         ttl=1,
         proxied=True,
@@ -187,8 +201,19 @@ def _status_enabled(settings: dict[str, Any], stack: str) -> bool:
     raw = settings.get("statusPage")
     if raw is None:
         return False
-    if not isinstance(raw, dict) or set(raw) != {"enabled"}:
-        raise ValueError("zeroTrust.statusPage must be an object with only enabled")
+    if (
+        not isinstance(raw, dict)
+        or "enabled" not in raw
+        or set(raw) - STATUS_SETTING_KEYS
+    ):
+        raise ValueError(
+            "zeroTrust.statusPage must be an object with only enabled and accessTeam"
+        )
+    team = raw.get("accessTeam")
+    if team is not None and not (
+        isinstance(team, str) and re.fullmatch(ACCESS_TEAM, team)
+    ):
+        raise ValueError("zeroTrust.statusPage.accessTeam must be a team name")
     if raw["enabled"] is not True:
         return False
     if stack == STATUS_REFUSED_STACK:
@@ -272,16 +297,33 @@ def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]
     return rules
 
 
+def _status_rule(settings: dict[str, Any], app: Any) -> dict[str, Any]:
+    """Return the ingress rule of the status page.
+
+    With ``accessTeam`` the connector refuses a request without a valid login for
+    this application, so the page stays closed if the application is ever removed
+    by hand.
+    """
+    rule = {"hostname": _hostname(STATUS_KEY, settings), "service": STATUS_SERVICE}
+    team = settings["statusPage"].get("accessTeam")
+    if team is None:
+        return rule
+    login = {"required": True, "team_name": team, "aud_tags": [app.aud]}
+    return {**rule, "origin_request": {"access": login}}
+
+
 def _ingress_rules(
-    settings: dict[str, Any], public: dict[str, Any] | None, status: bool
+    settings: dict[str, Any], public: dict[str, Any] | None, app: Any
 ) -> list[Any]:
-    """Return the ingress tunnel rules: public hosts, the status page, then 404."""
-    rules: list[dict[str, str]] = []
+    """Return the ingress tunnel rules: public hosts, the status page, then 404.
+
+    ``app`` is the Access application of the status page, None while it is off.
+    """
+    rules: list[dict[str, Any]] = []
     if public is not None and public.get("serve") is True:
         rules += _public_rules(public, settings)
-    if status:
-        host = _hostname(STATUS_KEY, settings)
-        rules.append({"hostname": host, "service": STATUS_SERVICE})
+    if app is not None:
+        rules.append(_status_rule(settings, app))
     return [*rules, CATCH_ALL]
 
 
@@ -341,11 +383,18 @@ def declare(
         return None
     public = _public_settings(settings)
     status = _status_enabled(settings, stack)
+    ready = _access_ready(settings)
+    policy = _access(stack, account_id, settings, provider) if ready else None
+    status_app = (
+        _access_app(STATUS_KEY, policy, account_id, settings, provider)
+        if status
+        else None
+    )
     ingress = _tunnel(
         f"{stack}-ingress",
         f"{stack}-ingress",
         account_id,
-        _ingress_rules(settings, public, status),
+        _ingress_rules(settings, public, status_app),
         provider,
     )
     tunnels = {"ingress": ingress.id}
@@ -367,7 +416,7 @@ def declare(
         if public is not None
         else []
     )
-    if not _access_ready(settings):
+    if not ready:
         pulumi.log.warn(
             "zeroTrust is enabled but zoneId, accessIdentityProviderId or "
             "accessGithubTeam is still a REPLACE_WITH_ placeholder; no Access "
@@ -375,9 +424,9 @@ def declare(
             "record is declared"
         )
         return tunnels, names
-    policy = _access(stack, account_id, settings, provider)
     for node, tunnel in hosts.items():
-        _admin_hostname(node, tunnel, policy, account_id, settings, provider)
+        node_app = _access_app(node, policy, account_id, settings, provider)
+        _access_record(node, tunnel, node_app, settings, provider)
     if status:
-        _admin_hostname(STATUS_KEY, ingress, policy, account_id, settings, provider)
+        _access_record(STATUS_KEY, ingress, status_app, settings, provider)
     return tunnels, names

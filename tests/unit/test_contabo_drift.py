@@ -807,7 +807,9 @@ def _urn_matches(pattern: str, urn: str) -> bool:
 
 
 # Cloudflare types the R2 read token can refresh (R2 read on the account).
-R2_READABLE_TYPES = frozenset({"Provider", "R2Bucket", "R2BucketLifecycle"})
+R2_READABLE_TYPES = frozenset(
+    {"Provider", "R2Bucket", "R2BucketLifecycle", "R2BucketLock"}
+)
 
 
 def test_every_cloudflare_type_is_r2_readable_or_excluded() -> None:
