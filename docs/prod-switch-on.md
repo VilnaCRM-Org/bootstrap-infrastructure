@@ -66,6 +66,10 @@ The Application of the website is different: it follows a digest on `deploy/prod
 here does not start a failed sync again. Only a new release does, and `promote.py` refuses one
 until the head of `deploy/prod` has a verdict. So end the pause first, wait for the verdict
 `failed` (up to an hour), close the `hold-prod` issue, then release a newer version.
+This is the exception to step 15 of [Website launch](website-launch.md), which otherwise keeps the
+pause until step 20. The watch judges prod only through its public hosts: the newer release gets
+`healthy` only if the apex and `www` are open within an hour after its promotion. Otherwise it gets
+a permanent `failed` too.
 
 ## Going back
 
