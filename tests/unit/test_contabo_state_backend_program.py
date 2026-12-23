@@ -477,6 +477,33 @@ def test_bucket_tokens_each_cover_exactly_one_bucket(
         assert "backups-pg" not in json.dumps(_token(recorder, name)["policies"])
 
 
+def test_root_credentials_are_left_alone_and_listed_as_human_steps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S39.8: the program writes no root credential; the record names each one."""
+    root = Path(__file__).resolve().parents[2]
+    workflows = "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((root / ".github" / "workflows").glob("*.yml"))
+    )
+    human = set(re.findall(r"secrets\.((?:CONTABO|VILNACRM)_[A-Z0-9_]+)", workflows))
+    assert {"CONTABO_CLIENT_SECRET", "VILNACRM_APP_PRIVATE_KEY"} <= human
+    recorder = _run_program(monkeypatch)
+    written = {
+        kw["secret_name"]
+        for kind in ("OrgSecret", "EnvSecret")
+        for kw in recorder.of_kind(kind)
+    }
+    assert written
+    assert not written & human
+    record = (root / "docs" / "m-web-record.md").read_text(encoding="utf-8")
+    steps = "".join(line for line in record.splitlines() if line.startswith("| H"))
+    for name in human:
+        assert f"`{name}`" in steps or (
+            name.startswith("CONTABO_") and "`CONTABO_*`" in steps
+        )
+
+
 def test_environment_secrets_table_and_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

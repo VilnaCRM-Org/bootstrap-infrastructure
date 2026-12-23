@@ -17,7 +17,7 @@ These are the only steps that a person must do.
 | H5 | Approval of each apply | Owner (Kravalg) | An apply can order paid servers | Each run lists it, for example [run 50949019224](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50949019224) for prod |
 | H6 | Account of the mail relay | Maintainer | Account creation | Open. Nothing in M-WEB sends mail |
 | H7 | Two custodians and their keys | Custodians | Key custody | Open. The table in [cluster secrets](cluster-secrets.md) waits for names and dates |
-| H8 | Permissions of the organization GitHub App | Organization owner | Consent of an owner | The App secrets date from 2026-12-20 and 2026-12-22. The consent date is to be recorded by the owner |
+| H8 | Permissions of the organization GitHub App | Organization owner | Consent of an owner | The secrets `VILNACRM_APP_ID` and `VILNACRM_APP_PRIVATE_KEY` date from 2026-12-20 and 2026-12-22. The consent date is to be recorded by the owner |
 
 Without the state credentials nothing changes: `/pulumi ... up` and `Contabo State Backup`
 refuse to run without `R2_ACCOUNT_ID`, and `contabo_stack.py preflight` stops a preview or
@@ -50,6 +50,8 @@ when the stack files declare another number of servers.
 - The rate is the ECB reference rate of 2026-12-15, 1.0733 USD per EUR, chosen by the owner.
 - No invoice is recorded yet. The owner compares these prices with the first one. The
   field `invoiceDate` under `prices` in the ledger stays empty until then.
+- D3 is (b), previews in the shared cluster (ADR-28). D1 was (a), a list of AWS services (ADR-36). It has no
+  effect any more, because no AWS service is used.
 - The memory figures behind the choice of server are planning values as well (S30.5).
 - All servers run on the monthly term. The owner confirms it on the order page.
 
@@ -70,7 +72,8 @@ when the stack files declare another number of servers.
 
 The owner accepted on 2026-12-23 that the first serve in prod starts while these 28 stories
 are open ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)).
-They are finished after the launch. The list is that of the decision: the issues of S36.9, S38.1
+They are finished after the launch: the [closing record](m-web-closing.md) says what proves each of them and
+what is missing. The list is that of the decision: the issues of S36.9, S38.1
 and S38.3 were already closed on GitHub before it. The decision covers no merge, no approval of an
 environment and no apply.
 
@@ -111,4 +114,4 @@ twelve issues are open on 2026-12-23.
 ## Open prod
 
 The three prod servers are ordered, imported and installed. Nothing is left to buy. The
-steps, their order and the way back are in [Website launch](website-launch.md).
+website is open since 2026-12-23. The steps, their order and the way back are in [Website launch](website-launch.md).
