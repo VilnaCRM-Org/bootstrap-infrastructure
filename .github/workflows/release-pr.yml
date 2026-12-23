@@ -1,7 +1,11 @@
 name: Release PR
 
-# S6.3 (issue 438). Looks for newly published commits of the services in the
-# tenant catalog, verifies their signatures and attestations and opens a pull
+# promote.yml reads the service from this title.
+run-name: Release PR ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || 'website' }}
+
+# S6.3 (issue 438). Looks for newly published commits of one service of the tenant
+# catalog: the first cron is the website, the second one the crm, a manual start names
+# it. So a build of one service never ends the look for the other. Verifies their signatures and attestations and opens a pull
 # request in the service repository that changes only deploy/chart/release.yaml.
 # Pull based: a service repository holds no key that can start this workflow.
 # See docs/service-release.md. Off until RELEASE_AUTOMATION_ENABLED is `true`.
@@ -9,20 +13,24 @@ name: Release PR
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
+    - cron: '14,29,44,59 * * * *'
   workflow_dispatch:
     inputs:
       service:
-        description: One service of the tenant catalog; empty checks all of them.
-        type: string
+        description: Service to release. A scheduled run serves the website or the crm by its cron.
         required: false
-        default: ''
+        default: website
+        type: choice
+        options:
+          - website
+          - crm
       source-sha:
-        description: A published commit of main to release instead of the newest one; needs a service.
+        description: A published commit of main to release instead of the newest one.
         type: string
         required: false
         default: ''
       allow-stale-predecessor:
-        description: Urgent fix only. Release an image that lacks the files of the last release; needs a service.
+        description: Urgent fix only. Release an image that lacks the files of the last release.
         type: boolean
         required: false
         default: false
@@ -46,7 +54,14 @@ jobs:
     needs: dispatch-guard
     if: vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A scheduled run looks for hours (LOOK_WAIT in scripts/release_pr.py): GitHub starts
+    # most of the scheduled runs hours late or never.
+    timeout-minutes: 330
+    # One scheduled run per service looks at a time and the next one takes over. A run that a
+    # maintainer starts never waits for it.
+    concurrency:
+      group: release-pr-look-${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || 'website' }}-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
     outputs:
@@ -60,6 +75,8 @@ jobs:
       - name: Check out main with its history
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
+          # The job may have waited for hours; the lists of trust must be those of today.
+          ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -79,14 +96,16 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          SERVICE: ${{ inputs.service }}
+          SERVICE: ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || 'website' }}
           SOURCE_SHA: ${{ inputs.source-sha }}
           # Empty on the schedule; anything but `true` refuses such an image.
           ALLOW_STALE: ${{ inputs.allow-stale-predecessor }}
+          WAIT: ${{ github.event_name == 'schedule' }}
         run: |
           set -euo pipefail
           python3 scripts/release_pr.py plan --service "$SERVICE" \
             --source-sha "$SOURCE_SHA" --allow-stale-predecessor "$ALLOW_STALE" \
+            --wait "$WAIT" \
             --output-dir "$RUNNER_TEMP/plans" \
             --github-output "$GITHUB_OUTPUT" \
             | tee -a "$GITHUB_STEP_SUMMARY"
@@ -123,7 +142,9 @@ jobs:
       - plan
     if: vars.RELEASE_AUTOMATION_ENABLED == 'true' && needs.plan.outputs.open != '[]' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # With RELEASE_AUTO_MERGE it waits for the required check (MERGE_WAIT in
+    # scripts/release_pr.py), because the next scheduled run can be hours away.
+    timeout-minutes: 25
     # Admits only main; holds the key of the release App.
     environment: release
     permissions:
@@ -139,6 +160,8 @@ jobs:
       - name: Check out main
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
+          # The job may have waited for hours; the lists of trust must be those of today.
+          ref: refs/heads/main
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:

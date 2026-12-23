@@ -3,6 +3,7 @@
 Until the owner has tightened the rules of ``main``, the key of the App ``vilnacrm-app``
 can put unreviewed code there. So a release is refused unless every commit since the
 reviewed ``BASELINES`` commit is the merge of a pull request by a person in ``MERGERS``.
+Both lists are kept for each service, so an entry for one never counts for another.
 Two Apps may add commits that hold no code: ``vilnacrm-app`` pushes the changelog and
 the version number, and ``vilna-release`` merges ``release.yaml``.
 
@@ -25,7 +26,8 @@ from release_record import RELEASE_PATH, SHA_RE, parse
 
 # Who may merge code that is released: account id and login. The id decides, because a
 # login can be given up and registered again by somebody else.
-MERGERS = {9444106: "Kravalg"}
+OWNER, OWNER_LOGIN = 9444106, "Kravalg"
+MERGERS = {"website": {OWNER: OWNER_LOGIN}, "crm": {OWNER: OWNER_LOGIN}}
 VERSION_BOT = "vilnacrm-app[bot]"
 RELEASE_BOT = "vilna-release[bot]"
 CHANGELOG = "CHANGELOG.md"
@@ -165,7 +167,8 @@ class Origin:
         if pull["auto_merge"]:
             return f"{what} by auto-merge"
         merger = pull["merged_by"] or {}
-        if merger.get("type") == "User" and merger.get("id") in MERGERS:
+        trusted = MERGERS[self.repo.rpartition("/")[2]]
+        if merger.get("type") == "User" and merger.get("id") in trusted:
             return ""
         if merger.get("type") == "Bot" and merger.get("login") == RELEASE_BOT:
             return self._untrusted_change(sha, parent, {RELEASE_PATH})
