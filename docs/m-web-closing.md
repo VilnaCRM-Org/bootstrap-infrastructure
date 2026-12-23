@@ -1,6 +1,6 @@
 # M-WEB closing record
 
-What proves the 24 stories that this record covers, and what is still missing. State of 2026-12-23, 23:58
+What proves the 24 stories that this record covers, and what is still missing. State of 2026-12-24
 (Asia/Tbilisi), after the website opened in prod. A story is closed only when every criterion has evidence, belongs
 to another story, or was changed by the owner. **A unit test proves code. It does not prove a drill.**
 
@@ -18,6 +18,7 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 | `make edge-tls-probe HOST=app.vilnacrm.com` | 19:56:16 | The same, without the WAF probe |
 | One request without a login to each public hostname | 19:56:31 | `status.vilnacrmtest.com`, `kube-main-1` to `-3` and `kube-rehearsal-1`: 302 to the Cloudflare Access login. The apex, `www` and `app` of both zones: 200. `flags`, `api`, `argocd` and `grafana` of `vilnacrm.com`, and `argocd` and `grafana` of `vilnacrmtest.com`: no DNS record |
 | The zone gate (`check_delegation`) | 19:56:17 | Accepts `vilnacrm.com` and `vilnacrmtest.com`. Refuses `iana.org`, which is not on Cloudflare, with the message of H4 |
+| `Contabo Site Probe`, [run 51425268929](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51425268929), on `main` with the public hosts of prod | 20:00:54 | `ok` for all eleven hostnames: apex, `www` and `app` of both zones, `status` of test, and the four `kube` hosts |
 | Logs of the applies [51353443808][r1], [51389766947][r2], [51415048888][r3] and [51417762817][r4] | 19:57 | About 21,000 lines. `gitleaks` and a search for eight kinds of secrets: 0 findings |
 
 [r1]: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51353443808
@@ -33,27 +34,27 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 | --- | --- | --- |
 | S30.4 | Prices, fee and rate read by the owner ([#649](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/649)); a total over 125 USD is flagged by the script | **Ready** |
 | S30.6 | Three scenarios under the cap; lines and decisions in the ledger; memory marked as planning values | **Ready** |
-| S1.3 | No port answers on the four addresses | Packet capture (17). From outside nobody can see which of the two filters dropped a packet (9) |
+| S1.3 | No port answers on the four addresses | Packet capture (17). From outside nobody can see which of the two filters dropped a packet (9b) |
 | S1.4 | No plaintext secret in the state: [run 51386013026](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51386013026); H1 to H3 have an owner and a date | List of the token grants (12) |
 | S1.7 | Number and product of the servers are checked before every `up`. The node drill belongs to S29.4 | Term of the orders (3), answer about the hosts (11) |
 | S1.9 | The two clusters have different keys | Custodians and fingerprints (14), then a secret that opens after a rebuild and not in another namespace (18). So far only tests in k3d with a throwaway key |
-| S1.11 | `Contabo Site Probe` probes each hostname that `main` lists | A run after the public hosts of prod are on `main` (Claude). Stop of one connector (16) |
+| S1.11 | Every public hostname of both zones is probed from GitHub and answers: [run 51425268929](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51425268929) | Stop of one connector (16) |
 | S3.1 | Public hosts answer through Cloudflare, 80 and 443 of the nodes do not. The rule for two replicas has negative tests | The edge does not overwrite the client address from `CF-Connecting-IP` ([Edge](edge.md#client-address)) (8) |
 | S3.2 | Redirect to HTTPS, live. TLS floor and invalid headers only in k3d and kind | No certificate by DNS-01 was issued, and no solver token exists (18) |
 | S3.7 | Cloudflare answers for the apex, `www` and `app` in both zones. The program knows `api` and `shadow-api` | Records of `api`, `flags` and `shadow-api`, and the holding page on the apex and `www` (5, 6). Client probe while a node is stopped (16) |
 | S3.10 | No admin page or kube API without a login | `flags` has no record, so it gives no answer instead of an error (5). The other criteria name S9.6 |
 | S36.9 | Redirect, TLS floor and WAF, live on prod. The origin part is in S3.2 | The probe never failed with the ruleset off, because Cloudflare runs these rules on every free zone (7) |
-| S38.1 | Pin guard before every `up`. The signature is optional (owner, 2026-12-20) | The five issues and the change of the reinstall fields were not tried on a scratch server (9) |
+| S38.1 | Pin guard before every `up`. The signature is optional (owner, 2026-12-20) | The five issues and the change of the reinstall fields were not tried on a scratch server (9a) |
 | S38.2 | One order on the monthly term is recorded | Grants (12), term of the other orders (3) |
 | S38.3 | Access refuses a user without a policy: test of the owner, 2026-12-22 ([#751](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/751)) | Stop of one connector (16), VNC drill (15). The issue is closed already |
 | S39.2 | H1 to H8 are listed once. A missing input stops the run and names its step (test). `contabo-prod` has a required reviewer; it takes the place of `infra-main`. No secret in the logs | Day of H4, date of H8, persons for H6 and H7 (1) |
-| S39.3 | The gate stops a run for a zone that is not on Cloudflare | Day of the move and the DS record (1, 2). The gate does not print the two name servers, and the zones were made by hand (9) |
-| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, and no custodian key exists (14). Refused deletion (19). The alert has never fired (9) |
-| S39.7 | An apply waits for the reviewer. Outputs hold no secret. The preview after both applies of the launch was empty | A rejected approval (13). Repeat after a failed paid create, and the refusal of an orphan, exist only as tests (9) |
-| S39.8 | No secret in the logs. The program writes no root credential (test) | The old GitHub stacks were not imported (10) |
+| S39.3 | The gate stops a run for a zone that is not on Cloudflare | Day of the move and the DS record (1, 2). The gate does not print the two name servers, and the zones were made by hand (9e) |
+| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, and no custodian key exists (14). Refused deletion (19). The alert has never fired (9d, 20) |
+| S39.7 | An apply waits for the reviewer. Outputs hold no secret. The preview after both applies of the launch was empty | A rejected approval (13). Repeat after a failed paid create, and the refusal of an orphan, exist only as tests (9c) |
+| S39.8 | No secret in the logs. The program writes no root credential (test) | The old GitHub stacks were not imported (10c) |
 | S39.12 | `app` serves the holding page. The dates of the first serve are recorded | The website took the apex and `www` first (6). Pipeline time (S39.11) and planned dates (4) |
-| S0.2 | `vilna-release` has exactly contents, pull requests and issues write, and metadata read | It has no statuses write, and `vilnacrm-app` still has checks and workflows write (10). No refused push by the App is recorded (13) |
-| S37.2 | Environments and reviewers exist. The lint refuses a dispatch workflow without a guard | The list of App permissions (10). A refused dispatch (13). Hook workflows and `flag-kill.yml` do not exist yet (10) |
+| S0.2 | `vilna-release` has exactly contents, pull requests and issues write, and metadata read | It has no statuses write, and `vilnacrm-app` still has checks and workflows write (10a). No refused push by the App is recorded (13) |
+| S37.2 | Environments and reviewers exist. The lint refuses a dispatch workflow without a guard | The list of App permissions (10a). A refused dispatch (13). Hook workflows and `flag-kill.yml` do not exist yet (10b) |
 | S0.7 | The gate record exists. The owner accepted the launch with open stories | Its input stories S0.2, S38.1, S38.2, S39.2 and S39.3. Size of E19 and the twelve P0 items (4) |
 
 ## Owner steps
@@ -73,16 +74,27 @@ Claude writes the results into this page and the [M-WEB record](m-web-record.md)
 
 ### Decisions, one comment on [#375](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375)
 
-Accept or refuse each line. Claude then changes the text of the stories.
+The recommendations come from Claude. Nothing is decided until the owner writes it. To follow all of them, one comment is enough:
 
-5. `api`, `flags` and `shadow-api` get their records with their services, and until then they do not resolve (S3.7, S3.10).
-6. The website took the apex and `www` without a holding page before it (S3.7, S39.12).
-7. The WAF probe on prod is enough without a test with the ruleset off (S36.9).
-8. Who may use `CF-Connecting-IP`, open point 1 of ADR-52 (S3.1).
-9. Tests in place of a live proof: scratch server (S38.1), second filter layer (S1.3), orphan and repeated create (S39.7), alert
-   of the backup (S39.6), name servers read in the dashboard (S39.3).
-10. `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, no App writes statuses, and the hook workflows move
-    with their Apps (S0.2, S37.2). The GitHub stacks of the time with AWS are retired, not imported (S39.8).
+> I follow the recommendations for the decisions 5 to 10 in `docs/m-web-closing.md`. I know that 6, 7, 9a and 9b give up a
+> proof and that 10a gives up a limit.
+
+To differ, name the number and your answer. Claude then changes the text of the stories.
+
+| # | Question | Recommended | What accepting costs |
+| --- | --- | --- | --- |
+| 5 | `api`, `flags` and `shadow-api` get their records with their services, and until then they do not resolve (S3.7, S3.10) | **Accept** | Nothing is given up, the check comes later. A name without a record shows less than an error page |
+| 6 | The website took the apex and `www` without a holding page before it (S3.7, S39.12) | **Accept** | **PROOF GIVEN UP:** nobody ever saw the holding page on these two hosts. It is proven on `app`. The moment is over, so it cannot be made up in prod |
+| 7 | The WAF probe on prod is enough without a test with the ruleset off (S36.9) | **Accept** | **PROOF GIVEN UP:** the 403 does not show that our own rule blocks, because Cloudflare runs the same rules on every free zone. Switching them off would weaken a live zone |
+| 8 | Who may use `CF-Connecting-IP`, open point 1 of ADR-52 (S3.1) | **Option (a):** a backend reads only this header, behind the connector-only NetworkPolicy, after a passed header check ([Edge](edge.md#client-address)) | No proof is given up. The text "the edge always overwrites" goes, and the header check becomes a condition of the first service that reads the address. The website does not read it |
+| 9a | No scratch server for the provider (S38.1) | **Accept** | **PROOF GIVEN UP:** five known faults and a change of the reinstall fields are known from the documentation and the source, and stopped by guards, but were never tried. Read the preview with care at each provider update |
+| 9b | No separate proof of the provider firewall (S1.3) | **Accept** | **PROOF GIVEN UP:** nobody saw this filter drop a packet alone. The host filter was proven alone on 2026-12-21 ([#815](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/815)), and both together on 2026-12-23 |
+| 9c | The refusal of an orphan and the repeat after a failed create (S39.7) | **Move to S39.11**, which builds from empty accounts | Nothing is given up, the proof comes later. Until then only tests show it |
+| 9d | The alert of the state backup has never fired (S39.6) | **Do not accept.** Do step 20, it takes some minutes | An alert that never fired may be broken when the state is lost |
+| 9e | The two name servers are read in the dashboard, and the zones were made by hand (S39.3) | **Accept** | Nothing is given up: both zones exist, and the gate stops a run for a zone elsewhere |
+| 10a | `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, and no App writes statuses (S0.2, S37.2) | **Accept for the launch**, and keep "narrow `vilnacrm-app`" as an open task of E37 | **LIMIT GIVEN UP** until then: `vilnacrm-app` can write checks and workflows, and its key is an organization secret |
+| 10b | The hook workflows and `flag-kill.yml` move with their Apps to E37 (S37.2) | **Accept** | Nothing is given up, they do not exist yet |
+| 10c | The GitHub stacks of the time with AWS are retired, not imported (S39.8) | **Accept** | The proof of an empty preview falls away together with the stacks |
 
 ### Steps with an account
 
@@ -104,3 +116,5 @@ Accept or refuse each line. Claude then changes the text of the stories.
     certificate is ready (S3.2). Then a sealed secret, a rebuild, and the same secret in another namespace (S1.9).
 19. Put an empty object into `backups-copy-locked` and delete it: the lock must refuse. Not in `key-escrow`
     ([R2 buckets](r2-buckets.md)), so accept this in its place (S39.6).
+20. Start `contabo-state-backup.yml` by hand and cancel the run while the export works. The issue "Contabo state backup failed
+    or is stale" must open. Start it again: the issue must close. Record both runs (S39.6).
