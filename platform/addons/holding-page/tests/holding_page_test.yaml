@@ -322,10 +322,9 @@ tests:
     set: {parked: true}
     template: templates/httproute.yaml
     asserts:
-      - failedTemplate: {errorMessage: "parked needs enabled: true and an empty hostnames"}
-  - it: a page that is off cannot be parked
-    values: [../values.yaml]
-    set: {parked: true}
-    template: templates/httproute.yaml
+      - failedTemplate: {errorMessage: "parked needs an empty hostnames"}
+  - it: a parked page can still be switched off
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: false, parked: true, hostnames: []}
     asserts:
-      - failedTemplate: {errorMessage: "parked needs enabled: true and an empty hostnames"}
+      - hasDocuments: {count: 0}

@@ -20,7 +20,7 @@ import _site_probe as probe  # noqa: E402
 import _soak as st  # noqa: E402
 import promote as pm  # noqa: E402
 import release_record as rr  # noqa: E402
-from _release_http import HttpError  # noqa: E402
+from _release_http import HttpError, NotTextError  # noqa: E402
 
 REPO = "VilnaCRM-Org/website"
 C1, C2, C3, C4 = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
@@ -678,6 +678,20 @@ def test_an_unhealthy_answer_counts_although_the_look_failed_after_it(
     # C3 answers from the first pause on; the soak starts again after the fourth.
     assert world.pauses == 13
     assert (world.root / "plan.json").exists()
+
+
+def test_a_file_that_is_no_text_is_not_looked_at_again(
+    deployed_to_test: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = deployed_to_test
+
+    def active_holds(*_args: Any) -> list[int]:
+        raise NotTextError("deploy/chart/release.yaml of o/r")
+
+    monkeypatch.setattr(pm, "active_holds", active_holds)
+    assert world.run() == 1
+    assert world.pauses == 0 and "looking again" not in world.text
+    assert not (world.root / "plan.json").exists()
 
 
 def test_an_outage_before_the_first_observation_loses_nothing(
