@@ -1,0 +1,118 @@
+suite: kafka
+templates:
+  - templates/configmaps.yaml
+  - templates/networkpolicy.yaml
+  - templates/pdb.yaml
+  - templates/serviceaccounts.yaml
+  - templates/services.yaml
+  - templates/statefulset.yaml
+release:
+  name: kafka
+  namespace: kafka
+tests:
+  - it: is off with the base values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod
+    values: [../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in test
+    values: [../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs three brokers on three nodes in prod, two of which must stay
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - equal: {path: spec.replicas, value: 3}
+        template: templates/statefulset.yaml
+      - equal: {path: metadata.namespace, value: kafka}
+        template: templates/statefulset.yaml
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+        template: templates/statefulset.yaml
+      - equal: {path: spec.maxUnavailable, value: 1}
+        template: templates/pdb.yaml
+      - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^default.replication.factor=3$"}
+        template: templates/configmaps.yaml
+        documentSelector: {path: metadata.name, value: kafka}
+      - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^min.insync.replicas=2$"}
+        template: templates/configmaps.yaml
+        documentSelector: {path: metadata.name, value: kafka}
+  - it: runs one broker in the namespace of test
+    values: [../values-test.yaml]
+    set: {enabled: true}
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+        template: templates/statefulset.yaml
+      - equal: {path: metadata.namespace, value: kafka-test}
+        template: templates/statefulset.yaml
+      - notExists: {path: spec.template.spec.affinity}
+        template: templates/statefulset.yaml
+      - equal: {path: 'spec.ingress[0].from[0].namespaceSelector.matchLabels["vilna.io/env"]', value: test}
+        template: templates/networkpolicy.yaml
+        documentSelector: {path: metadata.name, value: kafka}
+  - it: keeps the volumes, has a small heap and no token
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/statefulset.yaml
+    asserts:
+      - equal: {path: spec.persistentVolumeClaimRetentionPolicy, value: {whenDeleted: Retain, whenScaled: Retain}}
+      - equal: {path: 'spec.volumeClaimTemplates[0].spec.resources.requests.storage', value: 20Gi}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: KAFKA_HEAP_OPTS, value: -Xms512m -Xmx512m -XX:MaxDirectMemorySize=128m}
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/apache/kafka:4\.3\.2@sha256:[0-9a-f]{64}$
+  - it: has no listener outside the cluster and none without a login
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/services.yaml
+    asserts:
+      - equal: {path: spec.type, value: ClusterIP}
+      - notExists: {path: spec.externalIPs}
+  - it: asks every client for SCRAM over TLS and every broker for a certificate
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/configmaps.yaml
+    documentSelector: {path: metadata.name, value: kafka}
+    asserts:
+      - notMatchRegex: {path: 'data["server.properties"]', pattern: "PLAINTEXT"}
+      - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^listener.security.protocol.map=CLIENT:SASL_SSL,REPLICATION:SSL,CONTROLLER:SSL$"}
+      - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^allow.everyone.if.no.acl.found=false$"}
+      - matchRegex: {path: 'data["server.properties"]', pattern: "(?m)^auto.create.topics.enable=false$"}
+  - it: refuses the native image
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, image.repository: docker.io/apache/kafka-native}
+    template: templates/statefulset.yaml
+    asserts:
+      - failedTemplate: {errorPattern: kafka-native is for local experiments only}
+  - it: refuses an image without a digest
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, image.digest: ""}
+    template: templates/statefulset.yaml
+    asserts:
+      - failedTemplate: {errorPattern: image.digest must match}
+  - it: refuses two brokers, which lose the quorum with one
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, replicas: 2}
+    template: templates/configmaps.yaml
+    asserts:
+      - failedTemplate: {errorPattern: replicas must be 1 or 3}
+  - it: refuses an environment without a cluster id
+    set: {enabled: true}
+    template: templates/configmaps.yaml
+    asserts:
+      - failedTemplate: {errorPattern: clusterId must be 22 characters}
+  - it: refuses the clients of test in the namespace of prod
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, clientEnv: test}
+    template: templates/configmaps.yaml
+    asserts:
+      - failedTemplate: {errorPattern: does not fit clientEnv}
+  - it: refuses the S3 sink while no image is reviewed
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, connectS3Sink.enabled: true}
+    template: templates/configmaps.yaml
+    asserts:
+      - failedTemplate: {errorPattern: no image with an S3 connector is reviewed}

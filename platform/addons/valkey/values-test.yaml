@@ -1,0 +1,4 @@
+# Off until the steps of docs/valkey.md, "Turn it on", are done.
+enabled: false
+namespace: valkey-test
+clientEnv: test

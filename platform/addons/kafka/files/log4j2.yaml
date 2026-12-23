@@ -1,0 +1,19 @@
+# Everything goes to the output of the container; the root file system is read-only.
+Configuration:
+  Appenders:
+    Console:
+      name: STDOUT
+      target: SYSTEM_OUT
+      PatternLayout:
+        pattern: "[%d] %p %m (%c)%n"
+  Loggers:
+    Root:
+      level: INFO
+      AppenderRef:
+        - ref: STDOUT
+    Logger:
+      # Refused requests, the audit trail of the ACLs.
+      - name: kafka.authorizer.logger
+        level: INFO
+      - name: org.apache.kafka.storage.internals.log.LogCleaner
+        level: WARN

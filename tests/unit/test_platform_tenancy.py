@@ -1586,7 +1586,15 @@ def test_check_cli_exits_2_without_a_pinned_kube_version(
 
 # Options of the chart that a service behind the edge cannot use: its project refuses
 # these kinds on purpose. They are off by default.
-REFUSED_BEHIND_THE_EDGE = {"CronJob", "PrometheusRule", "ServiceMonitor"}
+# The Job of Kafka never renders there, and the sealed password of its users comes with
+# the change that admits the first service to Kafka (docs/kafka.md, "Turn it on").
+REFUSED_BEHIND_THE_EDGE = {
+    "CronJob",
+    "Job",
+    "PrometheusRule",
+    "SealedSecret",
+    "ServiceMonitor",
+}
 
 
 def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:

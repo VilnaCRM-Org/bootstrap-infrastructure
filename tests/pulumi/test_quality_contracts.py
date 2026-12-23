@@ -120,6 +120,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_edge",
         "platform_library_chart",
         "platform_library_chart_crd",
+        "platform_event_envelope",
+        "platform_messaging_e2e",
         "platform_observability",
         "platform_rollouts_smoke",
         "platform_secrets_e2e",

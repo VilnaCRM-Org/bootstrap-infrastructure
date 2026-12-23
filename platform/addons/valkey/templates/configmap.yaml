@@ -1,0 +1,29 @@
+{{- if .Values.enabled }}
+{{- include "valkey.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: valkey
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "valkey.labels" (dict "root" . "name" "valkey") | nindent 4 }}
+data:
+  {{- range $file := list "common.sh" "cache.sh" "history.sh" "sentinel.sh" "probe.sh" }}
+  {{ $file }}: |
+    {{- $.Files.Get (printf "files/%s" $file) | nindent 4 }}
+  {{- end }}
+  store.conf: |
+    {{- .Files.Get "files/store.conf" | nindent 4 }}
+    maxmemory {{ .Values.maxmemory }}
+  {{- range $store, $users := .Values.users }}
+  {{ $store }}.users: |
+    {{- range $user := $users }}
+    {{ $user.name }} resetchannels{{ range $user.keys }} ~{{ . }}{{ end }} {{ include "valkey.commands" $ }}{{ if eq $store "history" }} +cluster|slots +cluster|shards +cluster|nodes +cluster|info +cluster|myid +cluster|keyslot +readonly +readwrite{{ end }}
+    {{- end }}
+  {{- end }}
+  # The same users find the primary through Sentinel, and may do nothing else there.
+  sentinel.users: |
+    {{- range .Values.users.cache }}
+    {{ .name }} resetkeys resetchannels &+switch-master -@all +hello +auth +ping +client|setname +client|setinfo +subscribe +unsubscribe +role +sentinel|get-master-addr-by-name +sentinel|get-primary-addr-by-name +sentinel|sentinels +sentinel|replicas +sentinel|slaves +sentinel|master +sentinel|masters +sentinel|primary +sentinel|primaries
+    {{- end }}
+{{- end }}

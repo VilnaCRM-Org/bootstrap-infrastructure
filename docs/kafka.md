@@ -1,0 +1,185 @@
+# Kafka
+
+`platform/addons/kafka` is the event bus of the services (issues 330 and 317): Apache Kafka
+4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is **off in test and
+prod**. A reviewed change switches it on, see [Turn it on](#turn-it-on).
+
+| | Prod | Test |
+| --- | --- | --- |
+| Namespace | `kafka` | `kafka-test` |
+| Brokers | 3, one per node, each also a controller | 1 |
+| Copies of a topic, needed for a write | 3, 2 | 1, 1 |
+| Heap, memory request, memory limit per broker | 512 MiB, 1 GiB, 1280 MiB | the same |
+| Volume per broker | 20 GiB, `local-path` | the same |
+
+- Services connect to `kafka.kafka.svc:9093` (test: `kafka.kafka-test.svc:9093`) with TLS and
+  SCRAM-SHA-512. No listener is reachable from outside the cluster.
+- The brokers talk to each other with mutual TLS on 9094 and 9095. Only broker pods reach
+  these ports, and only the certificate with the subject `CN=kafka` is a super user there.
+- A user without an ACL can do nothing (`allow.everyone.if.no.acl.found=false`), and no
+  topic appears by itself (`auto.create.topics.enable=false`).
+- The GraalVM image `apache/kafka-native` is refused: upstream calls it experimental.
+- `connectS3Sink.enabled: true` is refused. The Kafka image has no S3 connector and none is
+  reviewed, so the archive in object storage of S27.5 is not delivered.
+
+`local-path` does not enforce the size of a volume. Retention limits what a topic keeps, so
+every topic needs a `retention.ms` or `retention.bytes` that fits.
+
+## Names
+
+`platform/addons/kafka/files/grants.yaml` says who owns which names. It is the only place
+that opens a topic to another service. The `kafka-provision` Job refuses everything that is
+not in it, before it changes anything.
+
+| Name | Rule | Example |
+| --- | --- | --- |
+| Topic | `<context>.<stream>.v<major>`, then `.retry` or `.dlq` if needed. The beginning belongs to one service | `user.events.v1.dlq` |
+| User | A name that `grants.yaml` lists for the service | `iam-control` |
+| Consumer group, transactional id | Begins with a prefix of the service | `iam-relay` |
+
+`notifications` is the one topic without a version. user-service already writes it.
+
+A service declares its topics, users and ACLs in the values of its own chart, under
+`vilna-service.kafka` ([library chart](vilna-service-chart.md#topics-users-and-acls-in-kafka-s76)).
+To read a topic of another service, both changes are needed: an entry in `grants` here, and
+the ACL in the chart of the consumer. A grant gives `Read` and `Describe`, never `Write`.
+
+The fixtures in `tests/fixtures/platform/messaging/` hold what the three services need today.
+
+## Events
+
+`contracts/event-envelope/v1.schema.json` is the envelope of every event:
+
+```json
+{
+  "id": "0193f0a0-7c00-7000-8000-000000000001",
+  "type": "user.registered",
+  "occurredAt": "2026-12-23T10:15:30.123Z",
+  "data": {}
+}
+```
+
+- The key of the message is the id of the entity, so its events stay in order.
+- A consumer must accept the same `id` twice and must ignore members that it does not know.
+- Only additive changes are allowed. `make test-platform-versions` compares the schema with
+  the base branch and fails on anything else. A breaking change is a new file
+  `v2.schema.json` and new topics `….v2`; the producer writes both until no consumer reads
+  the old one.
+- An event that a consumer cannot process goes to `<topic>.retry` and then to `<topic>.dlq`.
+
+## kafka-provision
+
+Argo CD installs the chart of a service twice: as `<service>` in its own namespace, and as
+`<service>-kafka` in the namespace of Kafka. There the library chart renders only a
+ConfigMap, a SealedSecret and the Job `provision-<service>`, a hook that runs in every sync.
+The script `files/provision.sh`, the grants and the password of the administrator belong to
+the add-on. The Job:
+
+1. checks the whole declaration against the grants, and stops before the first change when a
+   line is not allowed;
+2. compares it with Kafka, and creates or changes only what differs. A second run reports
+   `changes: 0`;
+3. refuses to delete a topic or to reduce its partitions. A person does that by hand;
+4. sets the password and the quota of every user of the service;
+5. warns about an ACL that the service no longer declares, but does not remove it. **To take
+   a right away, a person removes the ACL by hand.**
+
+The Job holds the password of the administrator. So the admission policy
+`vilna-kafka-tenant` ([admission policies](admission-policies.md#kafka-provision)) admits in
+the namespaces of Kafka exactly this Job with exactly this script, whoever changes the chart
+of a service.
+
+## Secrets
+
+The chart creates no Secret. These must exist before the add-on goes on. Every password has
+only letters and digits.
+
+| Secret | Keys | Notes |
+| --- | --- | --- |
+| `kafka-admin` | `password` | At least 32 characters. For the user `admin`, which only the Jobs use |
+| `kafka-tls` | `tls.crt`, `tls.key`, `ca.crt` | Subject exactly `CN=kafka`; valid for server and client; the names below |
+| `kafka-user-<service>` | One key per user | The SealedSecret of the service chart, `kafka.sealedUsers.platform` |
+
+Names in the certificate, here for prod (test: `kafka-test`):
+
+```text
+kafka.kafka.svc
+kafka.kafka.svc.cluster.local
+*.kafka-headless.kafka.svc.cluster.local
+```
+
+A service needs the same `ca.crt`, which is public, and its own password.
+
+## Turn it on
+
+Nothing here is decided by this repository yet; each line is a reviewed change or a decision
+of the owner. The order matters.
+
+1. **Decide where the certificates come from.** Proposal: a private CA of cert-manager in
+   the cluster, with the certificates in `cert-manager` and the replicator that copies them.
+   cert-manager, the replicator and sealed-secrets are still off
+   ([Platform tree](platform-tree.md)).
+2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Today its
+   `additionalNamespaces` lists only `cert-manager` and `observability`.
+3. Create the secrets above. A person does this; no key passes through this repository.
+4. Set `clusterId` in `values-test.yaml` once. It is not secret and never changes:
+
+   ```bash
+   docker run --rm docker.io/apache/kafka:4.3.2 /opt/kafka/bin/kafka-storage.sh random-uuid
+   ```
+
+5. Enable the namespace `kafka-test` in `platform/addons/namespaces/values-test.yaml`, in a
+   change of its own, then `enabled: true` in `platform/addons/kafka/values-test.yaml`.
+6. Add the workload to `messaging` in the values of
+   [observability](observability.md#kafka-and-valkey), so that the alerts cover it.
+7. Generate the second Application `<service>-kafka` and lift TN001 for `kafka: true`
+   ([Platform tenancy](platform-tenancy.md)). Until then no service can provision anything.
+8. Run the drills again, watch test for a week, and repeat the steps for prod.
+
+## Alerts
+
+The rules are in the add-on observability and need no exporter: they use the state of the
+pods. `MessagingUnavailable` fires when fewer pods are ready than a write needs,
+`MessagingPodNotReady` when one is missing for longer than a restart takes, and
+`MessagingPodRestarts` when one keeps restarting.
+
+**Not covered yet:** under-replicated partitions, consumer lag and the free space of the
+volumes. Kafka shows the first two only through JMX. Add an exporter before prod.
+
+## Memory
+
+| | Requests | Limits |
+| --- | --- | --- |
+| Kafka and Valkey in prod, 3 nodes | 3.55 GiB | 4.94 GiB |
+| Kafka and Valkey in test, 1 node | 1.25 GiB | 1.75 GiB |
+
+@@MEMORY@@
+
+## Drills
+
+`make test-platform-messaging` builds a k3d cluster with three nodes, installs this add-on
+and [Valkey](valkey.md) with the values of prod and throwaway keys, and breaks them. The
+workflow `messaging-e2e.yml` runs it when a file of the two add-ons changes. It is not a
+required check. It needs Docker and about 6 GB of memory. One drill alone:
+
+```bash
+uv run python ./scripts/platform_messaging_e2e.py --only broker
+```
+
+@@KAFKA_RESULTS@@
+
+What the drills do not prove: behaviour on the real disks and network, the certificates of
+step 1, a node that is lost with its disk, and Argo CD running the hook. They set the
+tracking annotation by hand and create the passwords as plain Secrets, not through
+sealed-secrets.
+
+### Recovery
+
+- **A broker crashes or its node restarts:** nothing to do. It comes back with its volume.
+- **A broker lost its volume:** delete the claim `data-kafka-<n>` and the pod. The broker
+  formats an empty volume and copies everything from the other two. Never do this for two
+  brokers at the same time.
+- **Everything is lost:** Kafka has no backup. Sync the add-on, then every
+  `<service>-kafka`, which creates the topics, users and ACLs again. The producers then send
+  the events in their outbox again (architecture, ADR-7). An event that is no longer in an
+  outbox is gone, and consumers must accept duplicates.

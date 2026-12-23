@@ -10,6 +10,11 @@ namespaces:
     enabled: false
   holding-page:
     enabled: false
+  # The environment of test uses the namespaces with `-test` (docs/kafka.md, docs/valkey.md).
+  kafka:
+    enabled: false
+  kafka-test:
+    enabled: false
   observability:
     enabled: false
   replicator:
@@ -18,6 +23,10 @@ namespaces:
     enabled: false
   # Only in test: PT017 refuses it in prod (docs/status-page.md).
   status-page:
+    enabled: false
+  valkey:
+    enabled: false
+  valkey-test:
     enabled: false
 # Turning an entry off or removing it never deletes the live namespace.
 annotations:

@@ -25,7 +25,8 @@ classes:
     ports: [9093]
   valkey:
     namespace: valkey
-    ports: [6379]
+    # 26379 is Sentinel, which names the primary of the cache (docs/valkey.md).
+    ports: [6379, 26379]
   valkey-history:
     namespace: valkey
     ports: [6379, 16379]

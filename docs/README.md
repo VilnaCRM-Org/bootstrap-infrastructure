@@ -282,6 +282,10 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Platform tenancy](platform-tenancy.md) describes the tenant catalog, the
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
+- [Kafka](kafka.md) describes the event bus, who owns which topic, the event
+  envelope and the drills. It is off in test and prod.
+- [Valkey](valkey.md) describes the cache and the notification history. It is
+  off in test and prod.
 - [Observability](observability.md) describes the metrics store, where request
   metrics come from and how to enable it.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core

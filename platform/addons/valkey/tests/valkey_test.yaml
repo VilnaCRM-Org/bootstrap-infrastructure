@@ -1,0 +1,94 @@
+suite: valkey
+templates:
+  - templates/configmap.yaml
+  - templates/networkpolicy.yaml
+  - templates/serviceaccount.yaml
+  - templates/services.yaml
+  - templates/statefulsets.yaml
+release:
+  name: valkey
+  namespace: valkey
+tests:
+  - it: is off with the base values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod
+    values: [../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in test
+    values: [../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: has a replica of each store and three Sentinels in prod
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/statefulsets.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey}
+      - equal: {path: spec.replicas, value: 2}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
+      - equal: {path: spec.replicas, value: 3}
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
+  - it: has one pod of each store and no Sentinel in test
+    values: [../values-test.yaml]
+    set: {enabled: true}
+    template: templates/statefulsets.yaml
+    documentSelector: {path: kind, value: StatefulSet, matchMany: true}
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: metadata.namespace, value: valkey-test}
+  - it: has no Service outside the cluster
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/services.yaml
+    asserts:
+      - equal: {path: spec.type, value: ClusterIP}
+      - notExists: {path: spec.externalIPs}
+  - it: writes the rights of each service without a password
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/configmap.yaml
+    asserts:
+      - matchRegex: {path: 'data["cache.users"]', pattern: "api-gateway-service .*~rl:\\*"}
+      - matchRegex: {path: 'data["history.users"]', pattern: "notification-service .*~nh:\\*"}
+      - notMatchRegex: {path: 'data["cache.users"]', pattern: "[ ]~\\*|allkeys|nopass"}
+  - it: refuses two services that share a prefix
+    set:
+      enabled: true
+      users.cache: [{name: user-service, keys: ['us:*']}, {name: crm-service, keys: ['us:*']}]
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: 'us:\* of crm-service overlaps us:\* of user-service'}
+  - it: refuses the keys of everybody
+    set: {enabled: true, users.cache: [{name: user-service, keys: ['*']}]}
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: must be a literal beginning}
+  - it: refuses a wildcard inside a pattern
+    set: {enabled: true, users.cache: [{name: user-service, keys: ['us:*:x']}]}
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: must be a literal beginning}
+  - it: refuses a prefix without a separator
+    set: {enabled: true, users.cache: [{name: user-service, keys: ['us*']}]}
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: must end in a separator}
+  - it: refuses the users of the platform
+    set: {enabled: true, users.cache: [{name: platform, keys: ['us:*']}]}
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: bad user name}
+  - it: refuses a third replica
+    set: {enabled: true, replicas: 3}
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: replicas must be 1 or 2}
+  - it: refuses the clients of test in the namespace of prod
+    set: {enabled: true, clientEnv: test}
+    template: templates/statefulsets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: does not fit clientEnv}

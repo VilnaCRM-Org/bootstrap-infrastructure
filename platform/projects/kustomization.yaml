@@ -15,6 +15,8 @@ resources:
   - addon-replicator.yaml
   - addon-holding-page.yaml
   - addon-status-page.yaml
+  - addon-kafka.yaml
+  - addon-valkey.yaml
   - platform-tenancy.yaml
   - website.yaml
   - website-test.yaml

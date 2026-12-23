@@ -1,0 +1,1065 @@
+#!/usr/bin/env python3
+"""Drills of the add-ons kafka and valkey on a disposable k3d cluster (E5, E27).
+
+It creates a cluster with three nodes, makes throwaway keys, installs both charts with
+the values of prod, applies the declarations of three services through the real
+kafka-provision Jobs and the real admission policy, and then breaks things: it stops
+brokers, deletes volumes and kills the primary of the cache. Every drill measures what a
+client sees. The results go to ``.artifacts/platform-messaging/evidence.json`` and,
+after a review, into docs/kafka.md and docs/valkey.md.
+
+It needs Docker and about 6 GB of memory. The cluster is always deleted, except with
+``--keep``. No key or password is printed, and none outlives the work directory.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import secrets
+import shutil
+import sys
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Any
+
+import platform_tree as pt
+
+ARTIFACT_DIR = ".artifacts/platform-messaging"
+FIXTURES = "tests/fixtures/platform/messaging"
+CONSUMER = "tests/charts/vilna-service-consumer"
+LIBRARY = "charts/vilna-service"
+SERVICES = ("user-service", "api-gateway-service", "notification-service")
+KAFKA_USERS = {
+    "user-service": ("user-service",),
+    "api-gateway-service": (
+        "iam-control",
+        "iam-gateway",
+        "iam-gateway-bootstrap",
+        "iam-control-probe",
+    ),
+    "notification-service": ("notification-service",),
+}
+VALKEY_USERS = (*SERVICES, "core-service")
+KAFKA = "kafka"
+VALKEY = "valkey"
+KAFKA_CLIENT = "kafka-client"
+VALKEY_CLIENT = "valkey-client"
+TRACKING = "argocd.argoproj.io/tracking-id"
+POLICY = "vilna-kafka-tenant"
+STREAM = "user.events.v1"
+BIN = "/opt/kafka/bin"
+KAFKA_ADDRESS = "kafka.kafka.svc:9093"
+MESSAGES = 6000
+RATE = 200
+CA_ARGS = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes")
+ALWAYS_REFUSED = "SaslAuthenticationException"
+DENIED = "AuthorizationException"
+RESTRICTED = {
+    "allowPrivilegeEscalation": False,
+    "readOnlyRootFilesystem": True,
+    "capabilities": {"drop": ["ALL"]},
+}
+
+
+@dataclass
+class Run:
+    """The disposable cluster, its keys and the collected evidence."""
+
+    cfg: pt.E2EConfig
+    deps: pt.Deps
+    kube: pt.Kube
+    helm: str
+    passwords: dict[str, str] = field(default_factory=dict)
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+
+    def record(self, drill: str, **facts: Any) -> None:
+        """Keep and print the result of one drill."""
+        self.evidence.append({"drill": drill, **facts})
+        print(f"{drill}: {json.dumps(facts, sort_keys=True)}", flush=True)
+
+    def now(self) -> float:
+        """Return the monotonic clock."""
+        return self.deps.monotonic()
+
+    def apply(self, *objects: Mapping[str, Any]) -> None:
+        """Apply objects as the administrator."""
+        for chunk in objects:
+            self.kube.run("apply", "-f", "-", input_text=json.dumps(chunk))
+
+    def attempt(self, *args: str, input_text: str | None = None) -> tuple[bool, str]:
+        """Run kubectl and return whether it worked, with its output or error."""
+        try:
+            return True, self.kube.run(*args, input_text=input_text)
+        except pt.ToolError as exc:
+            return False, str(exc)
+
+    def shell(self, namespace: str, pod: str, script: str) -> tuple[bool, str]:
+        """Run a script in a client pod; stderr counts as output."""
+        inner = f"exec 2>&1; {script}"
+        return self.attempt("exec", "-n", namespace, pod, "--", "sh", "-c", inner)
+
+
+def expect(condition: bool, message: str) -> None:
+    """Fail the drill when a condition does not hold."""
+    if not condition:
+        raise pt.E2EError(message)
+
+
+def wait_for(run: Run, what: str, check: Callable[[], bool], limit: float) -> float:
+    """Wait until ``check`` holds and return the seconds that it took."""
+    start = run.now()
+    while not check():
+        if run.now() - start > limit:
+            raise pt.E2EError(f"{what} did not happen within {limit:.0f} seconds")
+        run.deps.sleep(1.0)
+    return round(run.now() - start, 1)
+
+
+# ------------------------------------------------------------------------- setup
+
+
+def create_cluster(cfg: pt.E2EConfig, deps: pt.Deps, state: pt.E2EState) -> None:
+    """Create three nodes, so that no two brokers share one."""
+    tool = state.tools["k3d"]
+    state.cluster_started = True
+    argv = [tool, "cluster", "create", cfg.name, "--servers", "1", "--agents", "2"]
+    argv += ["--image", pt._node_image(cfg.repo, "k3d"), "--no-lb"]
+    argv += ["--k3s-arg=--disable=traefik@server:0"]
+    argv += ["--k3s-arg=--disable=metrics-server@server:0"]
+    argv += ["--kubeconfig-update-default=false", "--kubeconfig-switch-context=false"]
+    argv += ["--api-port", f"{pt.LOOPBACK}:{deps.free_port(pt.LOOPBACK)}"]
+    argv += ["--wait", "--timeout", f"{cfg.timeout}s"]
+    pt._call(deps.runner, argv, timeout=cfg.timeout + 120)
+    argv = [tool, "kubeconfig", "write", cfg.name, "--output", str(cfg.kubeconfig)]
+    pt._call(deps.runner, argv, timeout=60)
+    cfg.kubeconfig.chmod(0o600)
+
+
+def make_certificates(run: Run) -> dict[str, dict[str, str]]:
+    """Return a throwaway CA and one certificate for Kafka and one for Valkey."""
+    work = run.cfg.work / "keys"
+    work.mkdir(mode=0o700)
+
+    def openssl(*args: str) -> None:
+        pt._call(run.deps.runner, ["openssl", *args], timeout=60)
+
+    ca_key, ca_crt = str(work / "ca.key"), str(work / "ca.crt")
+    openssl(
+        *("req", "-x509", *CA_ARGS, "-keyout", ca_key, "-out", ca_crt),
+        *("-subj", "/CN=drill-ca", "-days", "2"),
+    )
+    found = {}
+    for name in (KAFKA, VALKEY):
+        key, csr, crt = (str(work / f"{name}.{end}") for end in ("key", "csr", "crt"))
+        openssl("req", *CA_ARGS, "-keyout", key, "-out", csr, "-subj", f"/CN={name}")
+        extensions = work / f"{name}.ext"
+        extensions.write_text(f"subjectAltName={','.join(dns_names(name))}\n", "utf-8")
+        openssl(
+            *("x509", "-req", "-in", csr, "-CA", ca_crt, "-CAkey", ca_key),
+            *("-CAcreateserial", "-out", crt, "-days", "2"),
+            *("-extfile", str(extensions)),
+        )
+        found[name] = {
+            "tls.key": Path(key).read_text("utf-8"),
+            "tls.crt": Path(crt).read_text("utf-8"),
+            "ca.crt": Path(ca_crt).read_text("utf-8"),
+        }
+    return found
+
+
+def dns_names(name: str) -> list[str]:
+    """Return the names that docs/kafka.md and docs/valkey.md ask for."""
+    if name == KAFKA:
+        hosts = ["kafka.kafka.svc", "kafka.kafka.svc.cluster.local"]
+        hosts.append("*.kafka-headless.kafka.svc.cluster.local")
+    else:
+        hosts = ["*.valkey.svc", "*.valkey.svc.cluster.local"]
+    return [f"DNS:{host}" for host in hosts]
+
+
+def namespace(name: str, labels: Mapping[str, str]) -> dict[str, Any]:
+    """Return a Namespace with the Pod Security profile restricted."""
+    enforce = {"pod-security.kubernetes.io/enforce": "restricted"}
+    meta = {"name": name, "labels": {**enforce, **labels}}
+    return {"apiVersion": "v1", "kind": "Namespace", "metadata": meta}
+
+
+def secret(space: str, name: str, data: Mapping[str, str]) -> dict[str, Any]:
+    """Return a Secret with text values."""
+    meta = {"name": name, "namespace": space}
+    return {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "stringData": data}
+
+
+def client_properties(user: str, password: str) -> str:
+    """Return the settings of one Kafka client."""
+    module = "org.apache.kafka.common.security.scram.ScramLoginModule"
+    return (
+        "security.protocol=SASL_SSL\nsasl.mechanism=SCRAM-SHA-512\n"
+        "ssl.truststore.type=PEM\nssl.truststore.location=/client/ca.crt\n"
+        f'sasl.jaas.config={module} required username="{user}" password="{password}";\n'
+    )
+
+
+def client_pod(
+    space: str, name: str, image: str, labels: Mapping[str, str]
+) -> dict[str, Any]:
+    """Return a pod that waits for commands and has the Secret ``drill-client``."""
+    context: dict[str, Any] = {"runAsNonRoot": True, "runAsUser": 1000}
+    context["runAsGroup"] = 1000
+    context["seccompProfile"] = {"type": "RuntimeDefault"}
+    mounts = [{"name": "client", "mountPath": "/client"}]
+    mounts.append({"name": "tmp", "mountPath": "/tmp"})  # nosec B108
+    container = {
+        "name": "client",
+        "image": image,
+        "command": ["sleep", "86400"],
+        "env": [{"name": "KAFKA_HEAP_OPTS", "value": "-Xmx192m"}],
+        "securityContext": RESTRICTED,
+        "volumeMounts": mounts,
+    }
+    volumes = [{"name": "client", "secret": {"secretName": "drill-client"}}]
+    volumes.append({"name": "tmp", "emptyDir": {}})
+    spec = {
+        "automountServiceAccountToken": False,
+        "terminationGracePeriodSeconds": 0,
+        "securityContext": context,
+        "containers": [container],
+        "volumes": volumes,
+    }
+    meta = {"name": name, "namespace": space, "labels": dict(labels)}
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def pinned_image(repo: Path, addon: str) -> str:
+    """Return the image of an add-on from its values."""
+    path = repo / pt.ADDONS_DIR / addon / "values.yaml"
+    image = pt._load_yaml_file(path)["image"]
+    return f"{image['repository']}@{image['digest']}"
+
+
+def install_secrets(run: Run) -> None:
+    """Create the namespaces, the throwaway Secrets and the client pods."""
+    names = {name for users in KAFKA_USERS.values() for name in users}
+    for name in ("admin", "platform", *sorted(names), *VALKEY_USERS):
+        run.passwords.setdefault(name, secrets.token_hex(20))
+    tls = make_certificates(run)
+    run.apply(namespace(KAFKA, {}), namespace(VALKEY, {}))
+    acl = {
+        name: hashlib.sha256(run.passwords[name].encode()).hexdigest()
+        for name in VALKEY_USERS
+    }
+    run.apply(
+        secret(KAFKA, "kafka-tls", tls[KAFKA]),
+        secret(KAFKA, "kafka-admin", {"password": run.passwords["admin"]}),
+        secret(VALKEY, "valkey-tls", tls[VALKEY]),
+        secret(VALKEY, "valkey-acl", {**acl, "platform": run.passwords["platform"]}),
+    )
+    for service, users in KAFKA_USERS.items():
+        keys = {user: run.passwords[user] for user in users}
+        run.apply(secret(KAFKA, f"kafka-user-{service}", keys))
+        labels = {"vilna.io/tier": "service", "vilna.io/env": "prod"}
+        run.apply(namespace(service, {**labels, "vilna.io/service": service}))
+        install_clients(run, service, (*users,), tls[KAFKA]["ca.crt"])
+    install_clients(run, KAFKA, ("admin",), tls[KAFKA]["ca.crt"])
+
+
+def install_clients(run: Run, space: str, users: Sequence[str], ca: str) -> None:
+    """Create the client pods of one namespace with the passwords of its users."""
+    data = {f"{user}.properties": "" for user in users}
+    for user in users:
+        data[f"{user}.properties"] = client_properties(user, run.passwords[user])
+    data["wrong.properties"] = client_properties(users[0], "0" * 40)
+    data["anonymous.properties"] = (
+        "security.protocol=SSL\nssl.truststore.type=PEM\n"
+        "ssl.truststore.location=/client/ca.crt\n"
+    )
+    data["ca.crt"] = ca
+    if space == KAFKA:
+        labels = {"app.kubernetes.io/name": "kafka-provision"}
+    else:
+        data["valkey"] = run.passwords[space]
+        labels = {"vilna.io/egress-kafka": "true"}
+        both = {"vilna.io/egress-valkey": "true"}
+        both["vilna.io/egress-valkey-history"] = "true"
+        image = pinned_image(run.cfg.repo, VALKEY)
+        run.apply(secret(space, "drill-client", data))
+        run.apply(client_pod(space, VALKEY_CLIENT, image, both))
+    image = pinned_image(run.cfg.repo, KAFKA)
+    run.apply(secret(space, "drill-client", data))
+    run.apply(client_pod(space, KAFKA_CLIENT, image, labels))
+    run.apply(client_pod(space, "no-label", image, {"drill": "no-label"}))
+
+
+def install_addons(run: Run) -> None:
+    """Install the priority classes, the admission policies and both charts."""
+    classes = run.cfg.repo / pt.PRIORITY_FILE
+    run.kube.run("apply", "-f", str(classes))
+    text = render_addon(run, "admission-policies", "prod")
+    # Only this policy: the others would refuse the client pods of the drills.
+    run.apply(
+        *(
+            item
+            for item in pt._objects(pt._yaml().safe_load_all(text))
+            if item["metadata"]["name"] == POLICY
+        )
+    )
+    for name in (KAFKA, VALKEY):
+        text = render_addon(run, name, "prod")
+        run.kube.run("apply", "-f", "-", input_text=text)
+    start = run.now()
+    for space, name in workloads():
+        wait_rollout(run, space, name)
+    run.record("start", seconds=round(run.now() - start, 1))
+
+
+def render_addon(run: Run, name: str, env: str) -> str:
+    """Render one add-on, switched on."""
+    runner = run.deps.runner
+    return pt.render_enabled_addon(run.cfg.repo, name, env, run.helm, runner)
+
+
+def workloads() -> tuple[tuple[str, str], ...]:
+    """Return every StatefulSet of both add-ons."""
+    stores = ("valkey", "valkey-history", "valkey-sentinel")
+    return ((KAFKA, "kafka"), *((VALKEY, name) for name in stores))
+
+
+def wait_rollout(run: Run, space: str, name: str) -> None:
+    """Wait until every pod of a StatefulSet is ready."""
+    limit = f"--timeout={run.kube.timeout}s"
+    run.kube.run("rollout", "status", "-n", space, f"statefulset/{name}", limit)
+
+
+# ------------------------------------------------------------------ kafka-provision
+
+
+def stage_consumer(run: Run) -> Path:
+    """Copy the test consumer with the library, so that it renders a service."""
+    target = run.cfg.work / "consumer"
+    shutil.copytree(run.cfg.repo / CONSUMER, target)
+    shutil.copytree(run.cfg.repo / LIBRARY, target / "charts" / "vilna-service")
+    return target
+
+
+def tenant_objects(
+    run: Run, chart: Path, service: str, change: Callable[[dict[str, Any]], None]
+) -> list[dict[str, Any]]:
+    """Render what the second Application of a service brings to Kafka.
+
+    ``change`` may edit the declaration first. The SealedSecret is left out, because the
+    plain Secret is already there.
+    """
+    values = pt._load_yaml_file(run.cfg.repo / FIXTURES / f"{service}.yaml")
+    change(values["vilna-service"]["kafka"])
+    file = run.cfg.work / f"{service}-values.json"
+    file.write_text(json.dumps(values), encoding="utf-8")
+    argv = [run.helm, "template", service, str(chart), "--namespace", KAFKA]
+    text = pt._helm_template([*argv, "--values", str(file)], run.deps.runner)
+    found = []
+    for item in pt._objects(pt._yaml().safe_load_all(text)):
+        if item["kind"] != "SealedSecret":
+            found.append(tracked(item, service))
+    return found
+
+
+def tracked(item: Mapping[str, Any], service: str) -> dict[str, Any]:
+    """Return the object with the tracking id that Argo CD would write."""
+    group = item["apiVersion"].rpartition("/")[0]
+    meta = dict(item["metadata"])
+    where = f"{group}/{item['kind']}:{KAFKA}/{meta['name']}"
+    marks = {**meta.get("annotations", {}), TRACKING: f"{service}-kafka:{where}"}
+    return {**item, "metadata": {**meta, "annotations": marks}}
+
+
+def unchanged(_declaration: dict[str, Any]) -> None:
+    """Leave the declaration as it is."""
+
+
+def provision(
+    run: Run,
+    chart: Path,
+    service: str,
+    change: Callable[[dict[str, Any]], None] = unchanged,
+) -> tuple[bool, str]:
+    """Run the Job of a service and return whether it succeeded, with its log."""
+    job = f"provision-{service}"
+    run.kube.run("delete", "job", "-n", KAFKA, job, "--ignore-not-found")
+    objects = tenant_objects(run, chart, service, change)
+    for item in objects:
+        if item["kind"] == "Job":
+            # One attempt is enough to see a refusal.
+            item["spec"]["backoffLimit"] = 0
+    run.apply(*objects)
+
+    def finished() -> bool:
+        status = run.kube.json("get", "job", "-n", KAFKA, job).get("status", {})
+        return bool(status.get("succeeded") or status.get("failed"))
+
+    wait_for(run, f"the end of {job}", finished, 300)
+    status = run.kube.json("get", "job", "-n", KAFKA, job)["status"]
+    log = run.kube.run("logs", "-n", KAFKA, f"job/{job}")
+    return bool(status.get("succeeded")), log
+
+
+def changes(log: str) -> int:
+    """Return the number of changes that the Job reports."""
+    found = re.search(r"^changes: (\d+)$", log, re.MULTILINE)
+    return int(found.group(1)) if found else -1
+
+
+def provision_drill(run: Run, chart: Path) -> None:
+    """S27.3: the second run changes nothing, and losses and strangers are refused."""
+    for service in SERVICES:
+        counts = []
+        for _attempt in range(2):
+            done, log = provision(run, chart, service)
+            expect(done, f"the declaration of {service} failed: {log}")
+            counts.append(changes(log))
+        expect(counts[0] > 0 and counts[1] == 0, f"{service}: changes {counts}")
+        run.record("provision", service=service, first=counts[0], second=counts[1])
+    refused = {
+        "fewer partitions": lambda item: item["topics"][0].update(partitions=1),
+        "a topic is gone": lambda item: item["topics"].pop(1),
+        "foreign topic": lambda item: item["acls"].append(foreign_acl()),
+    }
+    for name, change in refused.items():
+        done, log = provision(run, chart, "user-service", change)
+        expect(not done and "nothing was changed" in log, f"{name}: not refused: {log}")
+        run.record("provision refused", case=name, reason=log.splitlines()[0])
+
+
+def foreign_acl() -> dict[str, Any]:
+    """Return an ACL on a topic of another service that no grant allows."""
+    acl = {"user": "user-service", "type": "topic", "name": "iam.events.v1"}
+    return {**acl, "pattern": "literal", "operations": ["Read"]}
+
+
+def policy_drill(run: Run, chart: Path) -> None:
+    """S5.3: the API server refuses every other object and every other Job."""
+    config, job = tenant_objects(run, chart, "user-service", unchanged)
+
+    def pod(item: dict[str, Any]) -> dict[str, Any]:
+        return item["spec"]["template"]["spec"]
+
+    def container(item: dict[str, Any]) -> dict[str, Any]:
+        return pod(item)["containers"][0]
+
+    def named(item: dict[str, Any], name: str) -> None:
+        item["metadata"]["name"] = name
+
+    edits: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], Any]]] = {
+        "the grants": (config, lambda item: named(item, "kafka-grants")),
+        "another service": (config, lambda item: named(item, "provision-crm")),
+        "command": (job, lambda item: container(item).update(command=["sh"])),
+        "variable": (job, lambda item: container(item)["env"][0].update(value="crm")),
+        "image": (job, lambda item: container(item).update(image="alpine:3")),
+        "Secret": (
+            job,
+            lambda item: pod(item)["volumes"][3]["secret"].update(secretName="x"),
+        ),
+        "private key": (
+            job,
+            lambda item: pod(item)["volumes"][5]["secret"].pop("items"),
+        ),
+        "account": (job, lambda item: pod(item).update(serviceAccountName="kafka")),
+    }
+    argv = ("apply", "--dry-run=server", "-f", "-")
+    run.kube.run("delete", "job", "-n", KAFKA, job["metadata"]["name"])
+    for item in (config, job):
+        run.kube.run(*argv, input_text=json.dumps(item))
+    for name, (source, edit) in edits.items():
+        item = json.loads(json.dumps(source))
+        edit(item)
+        done, text = run.attempt(*argv, input_text=json.dumps(item))
+        expect(not done and POLICY in text, f"the policy admits: {name}: {text}")
+    run.record("admission", admitted=2, refused=sorted(edits))
+
+
+# --------------------------------------------------------------------- kafka clients
+
+
+def produce(topic: str, user: str, value: str) -> str:
+    """Return a command that writes one message and waits for every replica in sync."""
+    return (
+        f"echo '{value}' | {BIN}/kafka-console-producer.sh"
+        f" --bootstrap-server {KAFKA_ADDRESS} --topic {topic}"
+        f" --command-config /client/{user}.properties --command-property acks=all"
+        " --command-property delivery.timeout.ms=20000"
+        " --command-property request.timeout.ms=10000"
+        " --command-property max.block.ms=20000"
+    )
+
+
+def consume(topic: str, user: str, group: str, limit: int = 15000) -> str:
+    """Return a command that reads a topic from its beginning until nothing is left."""
+    return (
+        f"{BIN}/kafka-console-consumer.sh --bootstrap-server {KAFKA_ADDRESS}"
+        f" --command-config /client/{user}.properties --topic {topic}"
+        f" --group {group} --from-beginning --timeout-ms {limit}"
+    )
+
+
+def isolation_drill(run: Run) -> None:
+    """S27.2, S27.4 and S5.6: a user reaches its own and granted topics, no others."""
+    cases = (
+        ("own topic", "user-service", produce(STREAM, "user-service", "own"), ""),
+        (
+            "granted read",
+            "api-gateway-service",
+            consume(STREAM, "iam-control", "iam-control-user-events"),
+            "",
+        ),
+        (
+            "write to a granted topic",
+            "api-gateway-service",
+            produce(STREAM, "iam-control", "x"),
+            DENIED,
+        ),
+        (
+            "write to a foreign topic",
+            "user-service",
+            produce("iam.events.v1", "user-service", "x"),
+            DENIED,
+        ),
+        (
+            "read a foreign topic",
+            "user-service",
+            consume("iam.events.v1", "user-service", "user-service"),
+            DENIED,
+        ),
+        (
+            "a foreign group",
+            "user-service",
+            consume(STREAM, "user-service", "notification-history"),
+            DENIED,
+        ),
+        (
+            "a user without an ACL",
+            "api-gateway-service",
+            produce("iam.events.v1", "iam-control-probe", "x"),
+            DENIED,
+        ),
+        (
+            "a wrong password",
+            "user-service",
+            produce(STREAM, "wrong", "x"),
+            ALWAYS_REFUSED,
+        ),
+        ("no login", "user-service", produce(STREAM, "anonymous", "x"), "Exception"),
+    )
+    for name, space, command, refusal in cases:
+        _done, text = run.shell(space, KAFKA_CLIENT, command)
+        if refusal:
+            expect(refusal in text, f"{name} was not refused: {text[-1500:]}")
+        else:
+            expect("Authorization" not in text, f"{name} failed: {text[-1500:]}")
+    run.record("kafka isolation", passed=[case[0] for case in cases])
+    network = (
+        ("no label", "no-label", "kafka.kafka.svc 9093"),
+        ("controller port", KAFKA_CLIENT, controller_address()),
+    )
+    done, text = run.shell(
+        "user-service", KAFKA_CLIENT, "nc -z -w 3 kafka.kafka.svc 9093"
+    )
+    expect(done, f"the port of the clients is closed: {text}")
+    for name, pod, address in network:
+        done, _text = run.shell("user-service", pod, f"nc -z -w 3 {address}")
+        expect(not done, f"the network lets a pod through: {name}")
+    run.record("kafka network", refused=[item[0] for item in network])
+
+
+def controller_address() -> str:
+    """Return the address of a port that only the brokers may reach."""
+    return "kafka-0.kafka-headless.kafka.svc.cluster.local 9095"
+
+
+def admin(tool: str, arguments: str) -> str:
+    """Return an administrator command."""
+    return (
+        f"{BIN}/{tool} --bootstrap-server {KAFKA_ADDRESS}"
+        f" --command-config /client/admin.properties {arguments}"
+    )
+
+
+def start_producer(run: Run, name: str) -> None:
+    """Write numbered messages in the background and keep what was acknowledged."""
+    script = (
+        f"cp /client/user-service.properties /tmp/{name}.properties;"
+        f" printf 'delivery.timeout.ms=180000\\n' >> /tmp/{name}.properties;"
+        f" (nohup {BIN}/kafka-verifiable-producer.sh --bootstrap-server {KAFKA_ADDRESS}"
+        f" --topic {STREAM} --max-messages {MESSAGES} --throughput {RATE} --acks -1"
+        f" --value-prefix {value_prefix(name)}"
+        f" --command-config /tmp/{name}.properties > /tmp/{name}.log 2>&1;"
+        f" touch /tmp/{name}.done) > /dev/null 2>&1 &"
+    )
+    done, text = run.shell("user-service", KAFKA_CLIENT, script)
+    expect(done, f"the producer did not start: {text}")
+
+
+def value_prefix(name: str) -> int:
+    """Return the number that marks the messages of one drill."""
+    return sum(name.encode())
+
+
+def acknowledged(run: Run, name: str) -> dict[str, Any]:
+    """Wait for the producer, read the topic and compare; no message may be lost."""
+
+    def finished() -> bool:
+        return run.shell("user-service", KAFKA_CLIENT, f"test -f /tmp/{name}.done")[0]
+
+    wait_for(run, "the end of the producer", finished, 420)
+    prefix = value_prefix(name)
+    script = (
+        f'sed -n \'s/.*producer_send_success.*"value":"\\([0-9.]*\\)".*/\\1/p\''
+        f" /tmp/{name}.log | sort -u > /tmp/{name}.acked;"
+        f" {consume(STREAM, 'user-service', f'user-service-{name}')} 2>/dev/null"
+        f" | grep '^{prefix}\\.' | sort > /tmp/{name}.read;"
+        f" sort -u /tmp/{name}.read > /tmp/{name}.once;"
+        f" echo counts $(wc -l < /tmp/{name}.acked)"
+        f" $(comm -23 /tmp/{name}.acked /tmp/{name}.once | wc -l)"
+        f" $(uniq -d /tmp/{name}.read | wc -l)"
+        f" $(grep -c producer_send_error /tmp/{name}.log)"
+    )
+    _done, text = run.shell("user-service", KAFKA_CLIENT, script)
+    found = re.search(r"counts (\d+) (\d+) (\d+) (\d+)", text)
+    expect(found is not None, f"no counts: {text[-1500:]}")
+    names = ("acknowledged", "lost", "duplicates", "failed")
+    values = found.groups() if found else ()
+    counts: dict[str, Any] = dict(zip(names, map(int, values)))
+    expect(counts["acknowledged"] > 0, f"nothing was written: {counts}")
+    expect(counts["lost"] == 0, f"acknowledged messages are lost: {counts}")
+    return counts
+
+
+def replicated(run: Run) -> bool:
+    """Whether every partition of every topic has all its replicas in sync."""
+    command = admin("kafka-topics.sh", "--describe --under-replicated-partitions")
+    done, text = run.shell(KAFKA, KAFKA_CLIENT, command)
+    return done and "Topic:" not in text
+
+
+def pod_ready(run: Run, space: str, pod: str) -> bool:
+    """Whether a pod exists, is not being deleted and is ready."""
+    done, text = run.attempt("get", "pod", "-n", space, pod, "-o", "json")
+    item = json.loads(text) if done else {}
+    if not item or "deletionTimestamp" in item["metadata"]:
+        return False
+    conditions = item.get("status", {}).get("conditions", [])
+    return any(c["type"] == "Ready" and c["status"] == "True" for c in conditions)
+
+
+def kill(run: Run, space: str, *pods: str) -> None:
+    """Kill pods at once, as a crash of their nodes would."""
+    flags = ("--grace-period=0", "--force", "--wait=false")
+    run.kube.run("delete", "pod", "-n", space, *pods, *flags)
+
+
+def broker_drill(run: Run) -> None:
+    """S27.5 and S5.4: one broker crashes while a producer writes with acks=all."""
+    start_producer(run, "crash")
+    run.deps.sleep(10.0)
+    kill(run, KAFKA, "kafka-1")
+    run.deps.sleep(2.0)
+    ready = wait_for(run, "kafka-1", lambda: pod_ready(run, KAFKA, "kafka-1"), 300)
+    synced = wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
+    counts = acknowledged(run, "crash")
+    run.record(
+        "one broker crashes",
+        **counts,
+        ready_seconds=ready,
+        in_sync_after_ready_seconds=synced,
+    )
+
+
+def quorum_drill(run: Run) -> None:
+    """S27.5: with two of three brokers gone a write with acks=all fails."""
+    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
+
+    def alone() -> bool:
+        pods = (("get", "pod", "-n", KAFKA, f"kafka-{i}") for i in (1, 2))
+        return not any(run.attempt(*argv)[0] for argv in pods)
+
+    wait_for(run, "the stop of two brokers", alone, 200)
+    _done, text = run.shell(
+        "user-service", KAFKA_CLIENT, produce(STREAM, "user-service", "must-fail")
+    )
+    failed = re.search(r"(\w+Exception)", text)
+    expect(failed is not None, f"a write succeeded with one broker: {text[-1500:]}")
+    start = run.now()
+    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
+
+    def writes() -> bool:
+        command = produce(STREAM, "user-service", "back")
+        return "Exception" not in run.shell("user-service", KAFKA_CLIENT, command)[1]
+
+    wait_for(run, "the next write", writes, 300)
+    back = round(run.now() - start, 1)
+    wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
+    error = failed.group(1) if failed else ""
+    run.record("two brokers stopped", error=error, writes_again_seconds=back)
+
+
+def volume_drill(run: Run) -> None:
+    """One broker loses its volume and gets everything back from the others."""
+    start = run.now()
+    lose_volumes(run, KAFKA, "kafka", 2)
+    run.deps.sleep(2.0)
+    wait_for(run, "kafka-2", lambda: pod_ready(run, KAFKA, "kafka-2"), 300)
+    wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
+    run.record("one volume lost", in_sync_seconds=round(run.now() - start, 1))
+
+
+def lose_volumes(run: Run, space: str, name: str, *numbers: int) -> None:
+    """Delete the volumes of pods and kill the pods."""
+    claims = [f"data-{name}-{number}" for number in numbers]
+    run.kube.run("delete", "pvc", "-n", space, *claims, "--wait=false")
+    kill(run, space, *(f"{name}-{number}" for number in numbers))
+
+
+def restore_drill(run: Run, chart: Path) -> None:
+    """S5.4: every broker and volume is gone; topics, users and data come back."""
+    count = f"wc -l < {outbox_file()}"
+    script = f"{consume(STREAM, 'user-service', 'user-service-outbox')} 2>/dev/null"
+    run.shell("user-service", KAFKA_CLIENT, f"{script} > {outbox_file()}")
+    before = int(run.shell("user-service", KAFKA_CLIENT, count)[1].split()[-1])
+    start = run.now()
+    run.kube.run("delete", "statefulset", "-n", KAFKA, "kafka")
+    claims = [f"data-kafka-{number}" for number in range(3)]
+    run.kube.run("delete", "pvc", "-n", KAFKA, *claims)
+    text = render_addon(run, KAFKA, "prod")
+    run.kube.run("apply", "-f", "-", input_text=text)
+    wait_rollout(run, KAFKA, "kafka")
+    counts = {}
+    for service in SERVICES:
+        done, log = provision(run, chart, service)
+        expect(done, f"the declaration of {service} failed after the loss: {log}")
+        counts[service] = changes(log)
+    declared = round(run.now() - start, 1)
+    replay = produce(STREAM, "user-service", "x").replace(
+        "echo 'x' |", f"cat {outbox_file()} |"
+    )
+    _done, text = run.shell("user-service", KAFKA_CLIENT, replay)
+    expect("Exception" not in text, f"the replay failed: {text[-1500:]}")
+    script = f"{consume(STREAM, 'user-service', 'user-service-check')} 2>/dev/null"
+    after = int(run.shell("user-service", KAFKA_CLIENT, f"{script} | wc -l")[1])
+    expect(before == after > 0, f"{before} messages before, {after} after the replay")
+    run.record(
+        "everything lost",
+        changes=counts,
+        declared_seconds=declared,
+        replayed=after,
+        total_seconds=round(run.now() - start, 1),
+    )
+
+
+def outbox_file() -> str:
+    """Return the file that stands in for the outbox of the producer."""
+    return "/tmp/outbox"  # nosec B108
+
+
+# -------------------------------------------------------------------------- valkey
+
+
+def valkey(host: str, command: str, user: str, port: int = 6379) -> str:
+    """Return a valkey-cli command of one service user."""
+    login = "REDISCLI_AUTH=$(cat /client/valkey)"
+    options = "--tls --cacert /client/ca.crt --no-auth-warning"
+    return (
+        f"{login} timeout 5 valkey-cli -h {host}.valkey.svc.cluster.local"
+        f" -p {port} {options} --user {user} {command}"
+    )
+
+
+def ask(run: Run, service: str, host: str, command: str, port: int = 6379) -> str:
+    """Run one Valkey command as a service and return the answer."""
+    script = valkey(host, command, service, port)
+    return run.shell(service, VALKEY_CLIENT, script)[1].strip()
+
+
+def primary(run: Run) -> str:
+    """Return the primary of the cache as a client finds it, or nothing."""
+    command = "sentinel get-master-addr-by-name valkey"
+    text = ask(run, "user-service", "valkey-sentinel", command, 26379)
+    found = re.search(r"valkey-\d", text)
+    return found.group(0) if found else ""
+
+
+def valkey_isolation_drill(run: Run) -> None:
+    """S5.1 and S5.6: a user reaches only its own keys and no command shows others."""
+    cache, history = primary(run), "valkey-history-0"
+    allowed = (
+        ("user-service", cache, "set us:drill 1", "OK"),
+        ("user-service", cache, "incr signin_lockout_drill", "1"),
+        ("api-gateway-service", cache, "set rl:drill 1", "OK"),
+        ("api-gateway-service", cache, "eval 'return 1' 1 rl:drill", "1"),
+        ("notification-service", history, "zadd nh:{drill}:z 1 a", "1"),
+    )
+    refused = (
+        ("user-service", cache, "get rl:drill"),
+        ("user-service", cache, "set cs:drill 1"),
+        ("api-gateway-service", cache, "get us:drill"),
+        ("api-gateway-service", cache, "eval 'return 1' 1 us:drill"),
+        ("user-service", cache, "scan 0"),
+        ("user-service", cache, "keys '*'"),
+        ("user-service", cache, "flushall"),
+        ("user-service", cache, "config get '*'"),
+        ("user-service", cache, "acl list"),
+        ("notification-service", cache, "get us:drill"),
+        ("user-service", history, "get nh:drill"),
+    )
+    for service, host, command, answer in allowed:
+        text = ask(run, service, host, command)
+        expect(text == answer, f"{service}: {command}: {text}")
+    for service, host, command in refused:
+        text = ask(run, service, host, command)
+        denied = "NOPERM" in text or "WRONGPASS" in text
+        expect(denied, f"{service}: {command} was not refused: {text}")
+    plain = f"timeout 5 valkey-cli -h {cache}.valkey.svc.cluster.local ping"
+    _done, text = run.shell("user-service", VALKEY_CLIENT, plain)
+    expect("PONG" not in text, "a connection without TLS works")
+    anonymous = f"timeout 5 valkey-cli -h {cache}.valkey.svc.cluster.local --tls"
+    _done, text = run.shell(
+        "user-service", VALKEY_CLIENT, f"{anonymous} --cacert /client/ca.crt get x"
+    )
+    expect("NOAUTH" in text, f"a connection without a login works: {text}")
+    names = [f"{item[0]}: {item[2]}" for item in refused]
+    run.record("valkey isolation", allowed=len(allowed), refused=names)
+
+
+def failover_drill(run: Run) -> None:
+    """The primary of the cache dies; Sentinel promotes the replica with the data."""
+    old = primary(run)
+    expect(ask(run, "user-service", old, "set us:kept 1") == "OK", "cannot write")
+    run.deps.sleep(2.0)
+    start = run.now()
+    kill(run, VALKEY, old)
+
+    def writes() -> bool:
+        new = primary(run)
+        if new in ("", old):
+            return False
+        return ask(run, "user-service", new, "set us:after 1") == "OK"
+
+    wait_for(run, "the next write to the cache", writes, 120)
+    away = round(run.now() - start, 1)
+    kept = ask(run, "user-service", primary(run), "get us:kept")
+    expect(kept == "1", f"the key is gone after the failover: {kept}")
+    wait_for(run, old, lambda: pod_ready(run, VALKEY, old), 180)
+
+    def follows() -> bool:
+        return "role:slave" in ask(run, "user-service", old, "info replication")
+
+    wait_for(run, "the old primary as a replica", follows, 60)
+    run.record("cache primary killed", no_writes_seconds=away, key_kept=True)
+
+
+def rebuild_history(run: Run) -> int:
+    """Stand in for the history consumer: read Kafka and write the history."""
+    read = consume("iam.events.v1", "notification-service", "notification-history")
+    read = read.replace(" --group notification-history", "")
+    _done, text = run.shell(
+        "notification-service", KAFKA_CLIENT, f"{read} 2>/dev/null | grep '^event-'"
+    )
+    events = [line for line in text.splitlines() if line.startswith("event-")]
+    for number, event in enumerate(events):
+        command = f"zadd nh:{{drill}}:z {number} {event}"
+        ask(run, "notification-service", "valkey-history", command)
+    return len(events)
+
+
+def history_drill(run: Run) -> None:
+    """S5.5: an empty history comes back from Kafka, the read marks do not."""
+    lines = "\\n".join(f"event-{number}" for number in range(10))
+    write = produce("iam.events.v1", "iam-control", "x")
+    write = write.replace("echo 'x' |", f"printf '{lines}\\n' |")
+    _done, text = run.shell("api-gateway-service", KAFKA_CLIENT, write)
+    expect("Exception" not in text, f"cannot write the events: {text[-1500:]}")
+    service, host = "notification-service", "valkey-history"
+    ask(run, service, host, "del nh:{drill}:z")
+    before = rebuild_history(run)
+    ask(run, service, host, "set nh:{drill}:w 5")
+    kill(run, VALKEY, "valkey-history-0")
+    run.deps.sleep(2.0)
+    wait_history(run)
+    kept = ask(run, service, "valkey-history-0", "zcard nh:{drill}:z")
+    expect(kept == str(before), f"a restart lost the history: {kept}")
+    start = run.now()
+    lose_volumes(run, VALKEY, "valkey-history", 0, 1)
+    run.deps.sleep(2.0)
+    wait_history(run)
+    empty = ask(run, service, host, "exists nh:{drill}:z nh:{drill}:w")
+    expect(empty == "0", f"the history is not empty: {empty}")
+    after = rebuild_history(run)
+    marks = ask(run, service, host, "exists nh:{drill}:w")
+    expect(before == after == 10, f"{before} events before, {after} after the loss")
+    expect(marks == "0", "the read mark came back")
+    run.record(
+        "history lost",
+        rebuilt=after,
+        read_marks="reset (accepted)",
+        kept_by_a_restart=True,
+        seconds=round(run.now() - start, 1),
+    )
+
+
+def wait_history(run: Run) -> None:
+    """Wait until both pods of the history are ready and agree on the slots."""
+    for number in range(2):
+        name = f"valkey-history-{number}"
+        wait_for(run, name, lambda pod=name: pod_ready(run, VALKEY, pod), 180)
+
+    def paired() -> bool:
+        text = ask(run, "notification-service", "valkey-history-0", "cluster nodes")
+        return "slave" in text and "fail" not in text
+
+    wait_for(run, "the replica of the history", paired, 120)
+
+
+def promotion_drill(run: Run) -> None:
+    """The node of the history primary is gone; a person promotes the replica."""
+    service = "notification-service"
+    ask(run, service, "valkey-history", "set nh:{drill}:kept 1")
+    text = ask(run, service, "valkey-history-0", "cluster nodes")
+    owner = next(line for line in text.splitlines() if "0-16383" in line)
+    old = 0 if "valkey-history-0" in owner else 1
+    new = f"valkey-history-{1 - old}"
+    run.deps.sleep(2.0)
+    lose_volumes(run, VALKEY, "valkey-history", old)
+    start = run.now()
+    promote = (
+        'export REDISCLI_AUTH="$(cat /etc/valkey/acl/platform)";'
+        " valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform"
+        " --no-auth-warning cluster failover takeover"
+    )
+    argv = ("exec", "-n", VALKEY, new, "--", "sh", "-c", promote)
+    text = run.kube.run(*argv)
+    expect("OK" in text, f"the promotion failed: {text}")
+
+    def writes() -> bool:
+        return ask(run, service, new, "set nh:{drill}:after 1") == "OK"
+
+    wait_for(run, "the next write to the history", writes, 60)
+    away = round(run.now() - start, 1)
+    kept = ask(run, service, new, "get nh:{drill}:kept")
+    expect(kept == "1", f"the promoted replica has lost a key: {kept}")
+    wait_history(run)
+    run.record("history promoted", key_kept=True, writes_after_command_seconds=away)
+
+
+# ------------------------------------------------------------------------- memory
+
+
+def memory(run: Run) -> None:
+    """Record the working set of every pod, for the memory budget."""
+    found = {}
+    for space, name in workloads():
+        pods = run.kube.json("get", "pods", "-n", space)["items"]
+        for pod in (item["metadata"]["name"] for item in pods):
+            if re.fullmatch(rf"{name}-\d+", pod):
+                script = "cat /sys/fs/cgroup/memory.current"
+                argv = ("exec", "-n", space, pod, "--", "sh", "-c", script)
+                found[pod] = round(int(run.kube.run(*argv)) / 1024**2)
+    run.record("memory", mebibytes=found)
+
+
+DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
+    ("provision", provision_drill),
+    ("policy", policy_drill),
+    ("isolation", lambda run, _chart: isolation_drill(run)),
+    ("valkey-isolation", lambda run, _chart: valkey_isolation_drill(run)),
+    ("broker", lambda run, _chart: broker_drill(run)),
+    ("quorum", lambda run, _chart: quorum_drill(run)),
+    ("volume", lambda run, _chart: volume_drill(run)),
+    ("failover", lambda run, _chart: failover_drill(run)),
+    ("history", lambda run, _chart: history_drill(run)),
+    ("promotion", lambda run, _chart: promotion_drill(run)),
+    ("memory", lambda run, _chart: memory(run)),
+    ("restore", restore_drill),
+)
+
+
+def run_drills(run: Run, only: Iterable[str] = ()) -> None:
+    """Install everything and run the drills in their order."""
+    install_secrets(run)
+    install_addons(run)
+    chart = stage_consumer(run)
+    for service in (KAFKA, *SERVICES):
+        pods = ("pod", "--all", "-n", service, "--for=condition=Ready")
+        run.kube.run("wait", *pods, f"--timeout={run.kube.timeout}s")
+    chosen = set(only)
+    for name, drill in DRILLS:
+        if not chosen or name in chosen:
+            drill(run, chart)
+
+
+def write_evidence(run: Run, passed: bool) -> None:
+    """Write the measured results; they hold no key and no password."""
+    folder = run.cfg.repo / ARTIFACT_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    data = {"passed": passed, "results": run.evidence}
+    text = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    (folder / "evidence.json").write_text(text, encoding="utf-8")
+
+
+def diagnose(run: Run) -> None:
+    """Print the state of the pods after a failure."""
+    for space in (KAFKA, VALKEY):
+        print(run.attempt("get", "pods", "-n", space, "-o", "wide")[1])
+    for space, name in workloads():
+        argv = ("logs", "-n", space, "--tail=25", "--prefix", "-l")
+        print(run.attempt(*argv, f"app.kubernetes.io/name={name}")[1])
+
+
+def execute(cfg: pt.E2EConfig, deps: pt.Deps, only: Sequence[str]) -> None:
+    """Create the cluster, run the drills and delete the cluster again."""
+    state = pt.E2EState()
+    try:
+        state.tools = pt._install_tools(cfg, deps)
+        create_cluster(cfg, deps, state)
+        kubeconfig = str(cfg.kubeconfig)
+        kube = pt.Kube(state.tools["kubectl"], kubeconfig, deps.runner, cfg.timeout)
+        kube = replace(kube, sleep=deps.sleep, monotonic=deps.monotonic)
+        run = Run(cfg, deps, kube, state.tools["helm"])
+        try:
+            run_drills(run, only)
+        except Exception:
+            diagnose(run)
+            write_evidence(run, False)
+            raise
+        write_evidence(run, True)
+    finally:
+        if not cfg.keep:
+            if state.cluster_started:
+                argv = [state.tools["k3d"], "cluster", "delete", cfg.name]
+                pt._call(deps.runner, argv, timeout=180)
+            shutil.rmtree(cfg.work, ignore_errors=True)
+
+
+def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:
+    """Run the CLI; side effects are injectable for tests."""
+    parser = argparse.ArgumentParser(prog="platform_messaging_e2e")
+    parser.add_argument("--root", default=str(pt.DEFAULT_ROOT))
+    parser.add_argument("--keep", action="store_true")
+    parser.add_argument("--timeout", type=int, default=600)
+    names = [name for name, _drill in DRILLS]
+    parser.add_argument("--only", action="append", choices=names, default=[])
+    args = parser.parse_args(argv)
+    deps = deps or pt.Deps()
+    name = deps.run_name().replace("ptree", "msg")
+    work = deps.workdir(name)
+    repo = Path(args.root).resolve()
+    cfg = pt.E2EConfig(repo, "k3d", name, work, args.keep, args.timeout)
+    try:
+        execute(cfg, deps, args.only)
+    except (pt.E2EError, pt.ToolError, pt.UsageError) as exc:
+        print(f"messaging e2e failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

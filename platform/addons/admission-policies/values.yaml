@@ -45,6 +45,10 @@ images:
   # older library chart; each also needs its entry in OLDER_K6 of the unit test.
   load:
     - docker.io/grafana/k6@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+  # The Job kafka-provision of a service (vilna-kafka-tenant), as the library chart names
+  # it (kafka.image). Older ones follow as in `load`.
+  kafka:
+    - docker.io/apache/kafka@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
   # Anything else that may run beside a service.
   services: []
   holdingPage:

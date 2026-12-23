@@ -1,0 +1,99 @@
+# Valkey
+
+`platform/addons/valkey` holds two stores of the services (issue 317), both Valkey 9.2.2. It
+is **off in test and prod**. A reviewed change switches it on, see [Turn it on](#turn-it-on).
+
+| | Cache | History |
+| --- | --- | --- |
+| Used by | user-service, core-service, api-gateway-service | notification-service |
+| Mode | One primary, a replica in prod | Cluster mode with one shard, a replica in prod |
+| Failover | Three Sentinels promote the replica | [A person promotes the replica](#promote-the-history) |
+| On disk | Nothing | Append-only file, written each second, on a 1 GiB volume |
+| When all pods are lost | It starts empty | It starts empty; the service fills it again from Kafka |
+| `maxmemory` | 100 MB | 100 MB |
+
+Test has one pod per store and no Sentinel.
+
+- Only TLS works, on 6379 (Sentinel: 26379). Every service has its own user and password; the
+  user `default` is off.
+- A full store **refuses writes** (`noeviction`). An evicted lockout counter would let an
+  attacker continue, and the rate limits of the gateway expect it. So every key of the cache
+  needs an expiry.
+- No service may run administrative commands or list keys (`KEYS`, `SCAN`, `FLUSHALL`,
+  `CONFIG`, `ACL`).
+- Nothing here is the only copy of business data. PostgreSQL has it.
+
+## Keys
+
+`users` in `values.yaml` gives each user the beginnings of its keys. The render refuses a
+pattern that is not a fixed beginning with one `*` at its end, and two users that share one.
+
+| User | Store | Keys |
+| --- | --- | --- |
+| `user-service` | Cache | `us:*`, and what the service writes today without a prefix (`user.*`, `signin_*`, `two_factor_*`, `oauth_state:*`, `health_check`) |
+| `core-service` | Cache | `cs:*` |
+| `api-gateway-service` | Cache | `rl:*` |
+| `notification-service` | History | `nh:*` |
+
+Remove the keys without a prefix when user-service writes only `us:`.
+
+## How a client connects
+
+| Store | Address in prod (test: `valkey-test` for the namespace) |
+| --- | --- |
+| Cache, prod | Sentinel `valkey-sentinel.valkey.svc.cluster.local:26379`, name of the primary `valkey`, with the user and password of the service for Sentinel too |
+| Cache, test | `valkey-0.valkey-test.svc.cluster.local:6379` |
+| History | Cluster client with the seed `valkey-history.valkey.svc.cluster.local:6379` |
+
+The client must verify the certificate against the `ca.crt` of the platform and use the names
+that Sentinel and the cluster return, not addresses. **Two services cannot do that yet:**
+user-service and notification-service have no setting for a private CA for Valkey. They need
+one before they can connect.
+
+A write that the primary confirmed can be lost when the primary dies before the replica has
+it: replication is asynchronous.
+
+## Secrets
+
+The chart creates no Secret. These must exist before the add-on goes on.
+
+| Secret | Keys |
+| --- | --- |
+| `valkey-acl` | `platform`: a password of at least 24 letters and digits for replication and Sentinel. One key per user of `users`: the SHA-256 of its password in lowercase hex |
+| `valkey-tls` | `tls.crt`, `tls.key`, `ca.crt`, for `*.valkey.svc` and `*.valkey.svc.cluster.local` (test: `valkey-test`) |
+
+The passwords of the services are only in their own namespaces. A pod reads the Secret when it
+starts, so restart the StatefulSets after a change, one at a time.
+
+## Turn it on
+
+The steps and the open decisions are the same as for [Kafka](kafka.md#turn-it-on): the source
+of the certificates, sealed-secrets in the namespaces `valkey` and `valkey-test`, the Secrets
+above, the namespace, then `enabled: true` in `platform/addons/valkey/values-test.yaml` and
+the entries in `messaging` of the add-on observability. Test first, prod a week later.
+
+The [alerts](kafka.md#alerts) tell when pods are missing. They do not see how full a store
+is; that needs an exporter, which must come before prod.
+
+## Promote the history
+
+Do this only when the node of the primary is lost and does not come back. When it comes back,
+its pod starts with its data and nothing needs a person. It needs access to the cluster.
+
+1. Find the pod that is not the lost one, `valkey-history-0` or `valkey-history-1`.
+2. Make it the primary. The password stays inside the pod:
+
+   ```bash
+   kubectl exec -n valkey valkey-history-1 -- sh -c 'REDISCLI_AUTH="$(cat /etc/valkey/acl/platform)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning cluster failover takeover'
+   ```
+
+3. Delete the claim and the pod of the lost one, so that it starts empty on another node and
+   follows the new primary.
+
+There is no automatic failover, because one shard has no majority that could decide it.
+
+## Drills
+
+`make test-platform-messaging` runs them together with those of [Kafka](kafka.md#drills).
+
+@@VALKEY_RESULTS@@

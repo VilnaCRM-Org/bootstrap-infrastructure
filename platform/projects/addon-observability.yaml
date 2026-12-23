@@ -22,6 +22,14 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: edge
     - server: https://kubernetes.default.svc
+      namespace: kafka
+    - server: https://kubernetes.default.svc
+      namespace: kafka-test
+    - server: https://kubernetes.default.svc
+      namespace: valkey
+    - server: https://kubernetes.default.svc
+      namespace: valkey-test
+    - server: https://kubernetes.default.svc
       namespace: website
     - server: https://kubernetes.default.svc
       namespace: website-test

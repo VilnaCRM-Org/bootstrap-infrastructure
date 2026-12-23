@@ -1,0 +1,315 @@
+"""Contracts between the add-ons kafka and valkey and the rest of the tree (E5, E27).
+
+The real script ``provision.sh`` runs here with the real grants and a stand-in for the
+tools of Kafka, so the rights of every service entry are checked without a cluster
+(S5.6). ``platform_messaging_e2e.py`` checks the same on a real one.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+pt = importlib.import_module("platform_tree")
+ADDONS = ROOT / "platform/addons"
+KAFKA = ADDONS / "kafka"
+FIXTURES = ROOT / "tests/fixtures/platform/messaging"
+GRANTS = yaml.safe_load((KAFKA / "files/grants.yaml").read_text(encoding="utf-8"))
+KINDS = {
+    "topicPrefixes": "topic-prefix",
+    "topics": "topic",
+    "users": "user",
+    "groupPrefixes": "group-prefix",
+    "transactionalPrefixes": "transactional-prefix",
+}
+# Lists of the three tools that the script asks. Everything else succeeds and is logged.
+FAKE_TOOL = """#!/bin/bash
+name="$(basename "$0")"
+case "$name $*" in
+  *--describe*|*--list*) cat "$FAKE/$name.txt" 2>/dev/null || true ;;
+  *) echo "$name $*" >> "$FAKE/log" ;;
+esac
+"""
+
+
+def load(path: str) -> Any:
+    return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+
+
+def grant_lines() -> list[str]:
+    lines = [
+        f"{KINDS[key]} {service} {name}"
+        for service, owned in GRANTS["owners"].items()
+        for key, names in owned.items()
+        for name in names
+    ]
+    for item in GRANTS["grants"]:
+        operations = ",".join(item["operations"])
+        lines.append(
+            f"grant {item['consumer']} {item['topic']} {operations} {item['group']}"
+        )
+    return lines
+
+
+class Provision:
+    """The real script with a stand-in for Kafka in one directory."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        for name in ("grants", "declaration", "users", "admin", "tls", "bin", "tmp"):
+            (root / name).mkdir()
+        text = "\n".join(grant_lines()) + "\n"
+        (root / "grants/grants").write_text(text, encoding="utf-8")
+        (root / "admin/password").write_text("a" * 32, encoding="utf-8")
+        for tool in ("topics", "acls", "configs"):
+            path = root / "bin" / f"kafka-{tool}.sh"
+            path.write_text(FAKE_TOOL, encoding="utf-8")
+            path.chmod(0o755)
+
+    def run(self, service: str, *lines: str) -> tuple[int, str]:
+        text = "\n".join(lines) + "\n"
+        (self.root / "declaration/declaration").write_text(text, encoding="utf-8")
+        for name in GRANTS["owners"][service]["users"]:
+            (self.root / "users" / name).write_text("b" * 32, encoding="utf-8")
+        env = {
+            "PATH": os.environ["PATH"],
+            "SERVICE": service,
+            "PROVISION_ROOT": str(self.root),
+            "KAFKA_BIN": str(self.root / "bin"),
+            "WORK_DIR": str(self.root / "tmp"),
+            "FAKE": str(self.root / "bin"),
+        }
+        result = subprocess.run(
+            ["bash", str(KAFKA / "files/provision.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    def answer(self, tool: str, *lines: str) -> None:
+        text = "\n".join(lines) + "\n"
+        (self.root / "bin" / f"kafka-{tool}.sh.txt").write_text(text, encoding="utf-8")
+
+    def calls(self) -> list[str]:
+        log = self.root / "bin/log"
+        return log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+@pytest.fixture
+def provision(tmp_path: Path) -> Provision:
+    return Provision(tmp_path)
+
+
+def declaration(service: str) -> list[str]:
+    """Return the lines that the library chart writes for a fixture."""
+    values = yaml.safe_load((FIXTURES / f"{service}.yaml").read_text(encoding="utf-8"))
+    kafka = values["vilna-service"]["kafka"]
+    lines = []
+    for topic in kafka.get("topics", []):
+        settings = ",".join(f"{k}={v}" for k, v in sorted(topic["config"].items()))
+        lines.append(f"topic {topic['name']} {topic['partitions']} {settings or '-'}")
+    for user in kafka["users"]:
+        rates = f"{user['producerByteRate']} {user['consumerByteRate']}"
+        lines.append(f"user {user['name']} {rates}")
+    for acl in kafka["acls"]:
+        operations = ",".join(acl["operations"])
+        what = f"{acl['type']} {acl['pattern']} {acl['name']}"
+        lines.append(f"acl {acl['user']} {what} {operations}")
+    return lines
+
+
+SERVICES = sorted(path.stem for path in FIXTURES.glob("*.yaml"))
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_what_a_service_declares_today_is_allowed(
+    provision: Provision, service: str
+) -> None:
+    code, output = provision.run(service, *declaration(service))
+    assert code == 0, output
+    # A line of the declaration may need two calls (a new user has a quota too).
+    assert re.search(r"^changes: [1-9]\d*$", output, re.MULTILINE), output
+    log = "\n".join(provision.calls())
+    assert "--delete" not in log and "--remove" not in log
+    # No password reaches a command line.
+    assert "b" * 32 not in log and "a" * 32 not in log
+
+
+@pytest.mark.parametrize("service", sorted(GRANTS["owners"]))
+@pytest.mark.parametrize("operation", ["Read", "Write", "All"])
+def test_no_service_reaches_a_topic_of_another_without_a_grant(
+    provision: Provision, service: str, operation: str
+) -> None:
+    """S5.6: every service entry against every other, and against the wildcard."""
+    user = GRANTS["owners"][service]["users"][0]
+    foreign = [
+        f"{prefix}private.v1"
+        for other, owned in GRANTS["owners"].items()
+        if other != service
+        for prefix in owned["topicPrefixes"]
+    ]
+    lines = [f"acl {user} topic literal {name} {operation}" for name in foreign]
+    lines += [f"acl {user} topic prefixed {name[:-10]} {operation}" for name in foreign]
+    lines += [f"acl {user} topic literal * {operation}"]
+    code, output = provision.run(service, f"user {user} 1048576 1048576", *lines)
+    assert code == 1 and provision.calls() == []
+    refused = [line for line in output.splitlines() if "belongs to another" in line]
+    assert len(refused) == len(lines), output
+
+
+@pytest.mark.parametrize("grant", GRANTS["grants"], ids=lambda g: g["topic"])
+def test_a_grant_never_lets_a_consumer_write(
+    provision: Provision, grant: dict[str, Any]
+) -> None:
+    owners = GRANTS["owners"].items()
+    service = next(name for name, own in owners if grant["consumer"] in own["users"])
+    user = f"user {grant['consumer']} 1048576 1048576"
+    line = f"acl {grant['consumer']} topic literal {grant['topic']}"
+    assert provision.run(service, user, f"{line} Read,Describe")[0] == 0
+    code, output = provision.run(service, user, f"{line} Write")
+    assert code == 1 and "only these operations are allowed" in output
+
+
+def test_an_unchanged_declaration_changes_nothing(provision: Provision) -> None:
+    """S27.3, with answers in the format that Kafka 4.3.2 printed in the drill."""
+    provision.answer(
+        "topics",
+        "Topic: user.events.v1\tTopicId: erWAaEwZRCyk1ACpnh3zuQ\tPartitionCount: 3"
+        "\tReplicationFactor: 1\tConfigs: min.insync.replicas=1,retention.ms=86400000",
+        "\tTopic: user.events.v1\tPartition: 0\tLeader: 0\tReplicas: 0\tIsr: 0",
+    )
+    provision.answer(
+        "acls",
+        "Current ACLs for resource `ResourcePattern(resourceType=TOPIC, "
+        "name=user.events.v1, patternType=LITERAL)`: ",
+        " \t(principal=User:user-service, host=*, operation=WRITE, "
+        "permissionType=ALLOW)",
+    )
+    provision.answer(
+        "configs",
+        "Quota configs for user-principal 'user-service' are "
+        "consumer_byte_rate=1.048576E7, producer_byte_rate=1048576.0",
+    )
+    lines = (
+        "topic user.events.v1 3 retention.ms=86400000",
+        "user user-service 1048576 10485760",
+        "acl user-service topic literal user.events.v1 Write",
+    )
+    code, output = provision.run("user-service", *lines)
+    assert (code, output.splitlines()[-1]) == (0, "changes: 0"), output
+    assert provision.calls() == []
+    fewer = lines[0].replace(" 3 ", " 2 ")
+    code, output = provision.run("user-service", fewer, *lines[1:])
+    assert code == 1 and "has 3 partitions and cannot get fewer" in output
+    code, output = provision.run("user-service", *lines[1:])
+    assert code == 1 and "this Job deletes nothing" in output
+
+
+def test_every_owner_uses_prefixes_that_no_other_owner_has() -> None:
+    for key in ("topicPrefixes", "groupPrefixes", "transactionalPrefixes"):
+        found = [
+            (name, service)
+            for service, owned in GRANTS["owners"].items()
+            for name in owned.get(key, [])
+        ]
+        for name, service in found:
+            assert "*" not in name
+            for other, owner in found:
+                assert owner == service or not other.startswith(name), (name, other)
+    users = [name for owned in GRANTS["owners"].values() for name in owned["users"]]
+    assert len(users) == len(set(users)) and "admin" not in users
+    for item in GRANTS["grants"]:
+        assert item["consumer"] in users
+        assert set(item["operations"]) <= {"Read", "Describe"}
+
+
+@pytest.mark.parametrize("name", ["kafka", "valkey"])
+def test_the_add_ons_are_off_and_pinned(name: str) -> None:
+    pin = load("platform/versions.yaml")["addons"][name]
+    values = load(f"platform/addons/{name}/values.yaml")
+    assert values["enabled"] is False
+    image = values["image"]
+    want = {"name": image["repository"], "tag": image["tag"], "digest": image["digest"]}
+    assert pin["images"] == [want]
+    chart = load(f"platform/addons/{name}/Chart.yaml")
+    assert image["tag"].split("-")[0] == chart["appVersion"]
+    for env, home in (("local", name), ("test", f"{name}-test"), ("prod", name)):
+        merged = {**values, **load(f"platform/addons/{name}/values-{env}.yaml")}
+        assert merged["enabled"] is False, env
+        assert merged["namespace"] == home, env
+        assert merged["clientEnv"] == ("test" if env == "test" else "prod"), env
+    spaces = load("platform/addons/namespaces/values.yaml")["namespaces"]
+    for home in (name, f"{name}-test"):
+        assert spaces[home] == {"enabled": False}
+    for env in ("test", "prod"):
+        live = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
+        assert not {name, f"{name}-test"} & set(live), env
+
+
+def test_the_job_of_the_services_uses_the_image_of_the_brokers() -> None:
+    image = load("platform/addons/kafka/values.yaml")["image"]
+    job = load("charts/vilna-service/values.yaml")["kafka"]["image"]
+    assert job == {"repository": image["repository"], "digest": image["digest"]}
+    allowed = load("platform/addons/admission-policies/values.yaml")["images"]["kafka"]
+    assert f"{image['repository']}@{image['digest']}" in allowed
+
+
+@pytest.mark.parametrize("name", ["kafka", "valkey"])
+def test_the_project_has_no_secret_no_job_and_no_rights(name: str) -> None:
+    spec = load(f"platform/projects/addon-{name}.yaml")["spec"]
+    assert "clusterResourceWhitelist" not in spec
+    kinds = {item["kind"] for item in spec["namespaceResourceWhitelist"]}
+    assert not kinds & {"Secret", "SealedSecret", "Job", "Role", "RoleBinding"}
+    assert load(f"platform/rbac/{name}.yaml") == {"local": [], "test": [], "prod": []}
+
+
+def test_no_operator_of_kafka_and_no_way_in_from_outside() -> None:
+    """S5.3: no Strimzi CRD, no external listener, no route to a data namespace."""
+    for path in (ROOT / "platform").rglob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        assert "strimzi.io" not in text, path
+    for name in ("kafka", "valkey"):
+        for path in (ADDONS / name / "templates").glob("*.yaml"):
+            text = path.read_text(encoding="utf-8")
+            for word in ("NodePort", "LoadBalancer", "externalIPs", "hostPort"):
+                assert word not in text, (path, word)
+            assert "HTTPRoute" not in text and "hostNetwork" not in text, path
+
+
+def test_the_e2e_covers_every_service_with_a_declaration() -> None:
+    me = importlib.import_module("platform_messaging_e2e")
+    assert sorted(me.SERVICES) == SERVICES
+    users = {name: tuple(GRANTS["owners"][name]["users"]) for name in SERVICES}
+    assert me.KAFKA_USERS == users
+    values = load("platform/addons/valkey/values.yaml")["users"]
+    names = {item["name"] for store in values.values() for item in store}
+    assert set(me.VALKEY_USERS) == names
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
+    argv = ["helm", "template", "kafka", str(KAFKA), "--set", "enabled=true"]
+    argv += ["--values", str(KAFKA / "values-prod.yaml")]
+    text = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+    maps = {
+        doc["metadata"]["name"]: doc["data"]
+        for doc in yaml.safe_load_all(text)
+        if doc and doc["kind"] == "ConfigMap"
+    }
+    assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(
+        grant_lines()
+    )

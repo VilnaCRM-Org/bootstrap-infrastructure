@@ -1,0 +1,36 @@
+suite: policy vilna-kafka-tenant (S5.3)
+templates:
+  - templates/kafka-tenant.yaml
+tests:
+  - it: is off with the add-on
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: always refuses, because the catalog trusts it before it admits a service to Kafka
+    set: {enabled: true}
+    documentIndex: 1
+    asserts:
+      - equal: {path: kind, value: ValidatingAdmissionPolicyBinding}
+      - equal: {path: spec.policyName, value: vilna-kafka-tenant}
+      - equal: {path: spec.validationActions, value: [Deny]}
+  - it: fails closed for every kind in both namespaces of Kafka
+    values: [../values-prod.yaml]
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints
+          value:
+            namespaceSelector:
+              matchExpressions:
+                - {key: kubernetes.io/metadata.name, operator: In, values: [kafka, kafka-test]}
+            resourceRules:
+              - {apiGroups: ['*'], apiVersions: ['*'], operations: [CREATE, UPDATE], resources: ['*']}
+      - lengthEqual: {path: spec.matchConditions, count: 1}
+      - lengthEqual: {path: spec.validations, count: 7}
+  - it: admits only the pinned image of the add-on kafka
+    values: [../values-prod.yaml]
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.validations[4].expression
+          pattern: "c\\.image in \\['docker\\.io/apache/kafka@sha256:[0-9a-f]{64}'\\]"

@@ -1,0 +1,149 @@
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.labels" . | nindent 4 }}
+spec:
+  serviceName: kafka-headless
+  replicas: {{ int .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "kafka.selector" . | nindent 6 }}
+  # The controllers need two of three to elect a leader, so all start at once.
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  # Time for a restarted broker to catch up before the next one stops.
+  minReadySeconds: {{ ternary 60 0 (gt (int .Values.replicas) 1) }}
+  # Neither a smaller StatefulSet nor its removal deletes a volume.
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  template:
+    metadata:
+      labels:
+        {{- include "kafka.labels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ print (tpl (.Files.Get "files/server.properties.tpl") .) (.Files.Get "files/start.sh") (.Files.Get "files/log4j2.yaml") | sha256sum }}
+    spec:
+      serviceAccountName: kafka
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: vilna-platform
+      # A broker hands over its partitions before it stops.
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if gt (int .Values.replicas) 1 }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "kafka.selector" . | nindent 18 }}
+      {{- end }}
+      containers:
+        - name: kafka
+          image: {{ include "kafka.image" . | quote }}
+          command: [/bin/bash, /etc/kafka/config/start.sh]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: CLUSTER_ID
+              value: {{ .Values.clusterId | quote }}
+            - name: HEADLESS_DOMAIN
+              value: kafka-headless.{{ .Values.namespace }}.svc.cluster.local
+            - name: KAFKA_HEAP_OPTS
+              value: -Xms{{ .Values.heap }} -Xmx{{ .Values.heap }} -XX:MaxDirectMemorySize=128m
+            - name: KAFKA_LOG4J_OPTS
+              value: -Dlog4j2.configurationFile=/etc/kafka/config/log4j2.yaml
+            # Not empty, or the start script of Kafka would turn remote JMX on.
+            - name: KAFKA_JMX_OPTS
+              value: -Djava.awt.headless=true
+            - name: LOG_DIR
+              value: /tmp
+          ports:
+            - name: client
+              containerPort: 9093
+            - name: replication
+              containerPort: 9094
+            - name: controller
+              containerPort: 9095
+          # The port of the clients opens only when the broker has read the metadata.
+          startupProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: client
+            periodSeconds: 20
+            failureThreshold: 6
+          securityContext:
+            {{- include "kafka.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.broker | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/kafka
+            - name: config
+              mountPath: /etc/kafka/config
+              readOnly: true
+            - name: tls
+              mountPath: /etc/kafka/tls
+              readOnly: true
+            - name: admin
+              mountPath: /etc/kafka/admin
+              readOnly: true
+            - name: run
+              mountPath: /run/kafka
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: kafka
+        - name: tls
+          secret:
+            secretName: {{ .Values.secrets.tls }}
+            defaultMode: 0440
+        - name: admin
+          secret:
+            secretName: {{ .Values.secrets.admin }}
+            defaultMode: 0440
+        # The private key in the form that Kafka reads; never on the disk of the node.
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ .Values.storage.className }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}
+{{- end }}

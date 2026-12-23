@@ -1,0 +1,49 @@
+{{- $domain := printf "kafka-headless.%s.svc.cluster.local" .Values.namespace -}}
+{{- $voters := list -}}
+{{- range $i := until (int .Values.replicas) -}}
+{{- $voters = append $voters (printf "%d@kafka-%d.%s:9095" $i $i $domain) -}}
+{{- end -}}
+{{- $copies := int .Values.replicas -}}
+{{- $inSync := ternary 2 1 (gt $copies 1) -}}
+process.roles=broker,controller
+controller.quorum.voters={{ join "," $voters }}
+controller.listener.names=CONTROLLER
+inter.broker.listener.name=REPLICATION
+listeners=CLIENT://:9093,REPLICATION://:9094,CONTROLLER://:9095
+listener.security.protocol.map=CLIENT:SASL_SSL,REPLICATION:SSL,CONTROLLER:SSL
+sasl.enabled.mechanisms=SCRAM-SHA-512
+listener.name.client.scram-sha-512.sasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required;
+# A connection logs in again after this time, so a changed password takes effect.
+connections.max.reauth.ms=3600000
+ssl.enabled.protocols=TLSv1.3,TLSv1.2
+ssl.keystore.type=PEM
+ssl.keystore.location=/run/kafka/keystore.pem
+ssl.truststore.type=PEM
+ssl.truststore.location=/run/kafka/truststore.pem
+listener.name.client.ssl.client.auth=none
+listener.name.replication.ssl.client.auth=required
+listener.name.controller.ssl.client.auth=required
+authorizer.class.name=org.apache.kafka.metadata.authorizer.StandardAuthorizer
+allow.everyone.if.no.acl.found=false
+# The brokers are the certificate CN=kafka. No SCRAM user can have that name, because
+# kafka-provision refuses the character `=`.
+super.users=User:admin;User:CN=kafka
+auto.create.topics.enable=false
+default.replication.factor={{ $copies }}
+min.insync.replicas={{ $inSync }}
+offsets.topic.replication.factor={{ $copies }}
+transaction.state.log.replication.factor={{ $copies }}
+transaction.state.log.min.isr={{ $inSync }}
+share.coordinator.state.topic.replication.factor={{ $copies }}
+share.coordinator.state.topic.min.isr={{ $inSync }}
+# Small and few: the defaults of 50 and 50 cost memory and files for no user of them.
+offsets.topic.num.partitions=10
+transaction.state.log.num.partitions=10
+share.coordinator.state.topic.num.partitions=5
+unclean.leader.election.enable=false
+num.partitions=1
+log.dirs=/var/lib/kafka/data
+log.retention.hours=168
+log.segment.bytes=134217728
+message.max.bytes=1048588
+controlled.shutdown.enable=true

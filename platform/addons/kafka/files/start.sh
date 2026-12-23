@@ -1,0 +1,44 @@
+#!/bin/bash
+# Starts one combined KRaft broker and controller (docs/kafka.md).
+set -euo pipefail
+umask 077
+
+readonly run=/run/kafka
+readonly tls=/etc/kafka/tls
+readonly data=/var/lib/kafka/data
+readonly node_id="${POD_NAME##*-}"
+readonly host="${POD_NAME}.${HEADLESS_DOMAIN}"
+
+if [[ ! "$node_id" =~ ^[0-9]+$ ]]; then
+  echo "the host name $POD_NAME does not end in the number of the pod" >&2
+  exit 1
+fi
+
+# One PEM file with the PKCS#8 key first and the chain after it, in memory only.
+{
+  openssl pkcs8 -topk8 -nocrypt -in "$tls/tls.key"
+  cat "$tls/tls.crt"
+} > "$run/keystore.pem"
+cat "$tls/ca.crt" > "$run/truststore.pem"
+
+{
+  cat /etc/kafka/config/server.properties
+  echo "node.id=$node_id"
+  echo "advertised.listeners=CLIENT://$host:9093,REPLICATION://$host:9094"
+} > "$run/server.properties"
+
+# Only the first start of a volume formats it. The password of admin gets into the
+# metadata only when the whole cluster is new; docs/kafka.md has the later change.
+if [[ ! -f "$data/meta.properties" ]]; then
+  password="$(< /etc/kafka/admin/password)"
+  if [[ ! "$password" =~ ^[A-Za-z0-9]{24,128}$ ]]; then
+    echo "the password of admin must be 24 to 128 letters and digits" >&2
+    exit 1
+  fi
+  /opt/kafka/bin/kafka-storage.sh format --cluster-id "$CLUSTER_ID" \
+    --config "$run/server.properties" \
+    --add-scram "SCRAM-SHA-512=[name=admin,password=$password]"
+  unset password
+fi
+
+exec /opt/kafka/bin/kafka-run-class.sh kafka.Kafka "$run/server.properties"

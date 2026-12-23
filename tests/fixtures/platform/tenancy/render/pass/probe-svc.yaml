@@ -192,6 +192,8 @@ objects:
           ports:
             - protocol: TCP
               port: 6379
+            - protocol: TCP
+              port: 26379
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
@@ -441,6 +443,8 @@ objects:
           ports:
             - protocol: TCP
               port: 6379
+            - protocol: TCP
+              port: 26379
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:

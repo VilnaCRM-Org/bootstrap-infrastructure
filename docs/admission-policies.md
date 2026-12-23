@@ -145,6 +145,28 @@ may get the right `pods/exec` there. Such requests count as synthetic and never 
 visitors, so they can make up the traffic that `minRequestRate` asks for, but cannot hide
 errors of visitors. Only Argo CD writes ConfigMaps there, from reviewed commits.
 
+### kafka-provision
+
+`vilna-kafka-tenant` protects the namespaces `kafka` and `kafka-test` (S5.3). The Job
+`provision-<service>` of a service chart holds the password of the
+[Kafka](kafka.md#kafka-provision) administrator, and the project of Argo CD limits only the
+kinds of its objects. So for every object that Argo CD writes there for another Application
+than `kafka`, the policy admits only:
+
+- the ConfigMap and the Job `provision-<service>` and the SealedSecret
+  `kafka-user-<service>`, where the Application is `<service>-kafka` or
+  `<service>-test-kafka`;
+- in that Job one container with an image from `images.kafka`, exactly the script of the
+  add-on, only the variable `SERVICE`, the ServiceAccount `kafka-provision` without a token,
+  and exactly the seven volumes of the library chart at their paths;
+- only `ca.crt` of the Secret `kafka-tls`, never the key of the brokers.
+
+It **always denies**; `mode` does not change it, because TN001 depends on it. The namespaces
+do not exist while Kafka is off, so today it refuses nothing. When the Job in
+`charts/vilna-service/templates/_kafka.tpl` changes, change the policy with it. When the
+image of Kafka changes, put the new digest into `images.kafka` and keep the old one until
+every service has the new library.
+
 ### What the platform itself creates there
 
 Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant, also

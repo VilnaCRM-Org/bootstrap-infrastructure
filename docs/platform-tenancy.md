@@ -181,7 +181,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `observability` | `vilna.io/egress-observability: "true"` | `observability` 8428, 9428 |
 | `flags` | `vilna.io/egress-flags: "true"` | `flags[-test]` 1031 |
 | `kafka` | `vilna.io/egress-kafka: "true"` | `kafka[-test]` 9093 |
-| `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379 |
+| `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379, 26379 (Sentinel) |
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
 | `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
