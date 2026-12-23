@@ -846,6 +846,7 @@
               "valkey",
               "valkey-history",
               "databases",
+              "mail",
               "gateway-control"
             ]
           }

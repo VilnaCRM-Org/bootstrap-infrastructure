@@ -10,9 +10,10 @@ apiServer:
 
 # Other namespaces with scrape targets, each with the pod ports that vmagent may
 # reach there: {namespace: edge, ports: [9100]}, {namespace: argo-rollouts, ports:
-# [8090]}, the same for argo-rollouts-crm, and {namespace: cert-manager, ports: [9402]}. They also turn on the
-# ServiceMonitors of Traefik, of the Argo Rollouts controller and of cert-manager, the
-# last one with its alerts. vmagent gets a Role in each.
+# [8090]}, the same for each other argo-rollouts-<service>, and {namespace: cert-manager,
+# ports: [9402]}. They also turn on the ServiceMonitors of Traefik, of the Argo Rollouts
+# controllers and of cert-manager, the last one with its alerts. vmagent gets a Role in
+# each.
 targets: []
 
 # Other namespaces whose own ServiceMonitors count. The operator gets a Role in each.
@@ -58,6 +59,14 @@ agent:
 # pods of these namespaces. Without `edge` in `targets` there are no request metrics,
 # and every request rule stays without data.
 services: []
+
+# Namespaces of services that bring their own alerts about their pods and Deployments
+# (docs/observability.md, "Metrics of the pods"). kube-state-metrics reads both there, and
+# vmagent copies `exported_namespace`, `exported_pod` and `exported_container` of these
+# series to `namespace`, `pod` and `container`, the labels that these alerts select by. A
+# namespace of `services` is refused here: the rules of the platform need the labels as
+# they are.
+workloads: []
 
 rules:
   # NFR-1: 99.5 percent availability, so 0.5 percent of the requests may fail.

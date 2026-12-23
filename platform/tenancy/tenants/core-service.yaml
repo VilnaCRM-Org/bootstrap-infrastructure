@@ -1,0 +1,17 @@
+tenant:
+  name: core-service
+  team: platform
+  ingress:
+    from: api-gateway
+    ports: [8080]
+  scrapePorts: [9464]
+  egress: [databases, kafka, valkey, flags, gateway-control]
+  # True as soon as the admission controls for Kafka are there (S5.3, S6.5);
+  # TN001 refuses it until then.
+  kafka: false
+  gateway: false
+  size: small
+  # Both off until the launch of the service (docs/backend-launch.md).
+  deploy:
+    test: false
+    prod: false

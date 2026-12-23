@@ -24,6 +24,18 @@ spec:
       name: argo-rollouts-crm
     - group: ''
       kind: Namespace
+      name: argo-rollouts-api-gateway
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-core-service
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-notification-service
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-user-service
+    - group: ''
+      kind: Namespace
       name: cert-manager
     - group: ''
       kind: Namespace
@@ -31,6 +43,9 @@ spec:
     - group: ''
       kind: Namespace
       name: holding-page
+    - group: ''
+      kind: Namespace
+      name: mail-test
     - group: ''
       kind: Namespace
       name: observability

@@ -47,7 +47,6 @@ NAMESPACE = "website-test"
 OTHER_NAMESPACE = "default"
 # The other service of the catalog.
 CRM_NAMESPACE = "crm-test"
-CRM_NAMESPACES = ("crm", CRM_NAMESPACE)
 HOLDING_NAMESPACE = "holding-page"
 PROBE = "admission-probe"
 RBAC_GROUP = "rbac.authorization.k8s.io"
@@ -74,8 +73,12 @@ OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
 # their pods have the label of the load. NO_JOB_RIGHT is how the API server refuses the
 # account in a namespace where it has no Role.
 ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
-# The controller of the service crm. It has a Role only there (docs/crm-launch.md).
-CRM_ROLLOUTS_USER = "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm"
+# The controller that runs the Rollouts of a namespace. It has a Role only there.
+ROLLOUTS_USERS = {
+    f"{service}{end}": f"system:serviceaccount:{addon}:{addon}"
+    for addon, service in pt.ROLLOUTS_SERVICES.items()
+    for end in ("", "-test")
+}
 # The only account that may create a pod with the label of the load.
 JOB_CONTROLLER = "system:serviceaccount:kube-system:job-controller"
 # The Job that the library chart renders; unit tests keep the two equal.
@@ -101,6 +104,35 @@ CONTROLLERS = (
         "argo-rollouts-crm/argo-rollouts-crm",
         CRM_NAMESPACE,
         NAMESPACE,
+    ),
+    # The controllers of the backend services (docs/backend-launch.md).
+    *(
+        (
+            f"Argo Rollouts of {service}",
+            "argo-rollouts-workloads",
+            f"{addon}/{addon}",
+            f"{service}-test",
+            NAMESPACE,
+        )
+        for addon, service in pt.ROLLOUTS_SERVICES.items()
+        if service not in ("website", "crm")
+    ),
+    # A namespace with routes may never have a Secret, so these end at the backends.
+    *(
+        (what, name, account, "user-service-test", NAMESPACE)
+        for what, name, account in (
+            (
+                "Sealed Secrets",
+                "sealed-secrets-unseal",
+                "sealed-secrets/sealed-secrets-controller",
+            ),
+            (
+                "the metrics operator",
+                "observability-operator",
+                "observability/victoria-metrics-operator",
+            ),
+            ("vmagent", "observability-scrape", "observability/vmagent"),
+        )
     ),
     (
         "kube-state-metrics",
@@ -659,7 +691,7 @@ def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
     """Fail unless the job policy reacts, where Argo Rollouts may create Jobs at all."""
     image = f"example.invalid/{PROBE}{DIGEST}"
     item = load_job(namespace, {"image": image})
-    user = CRM_ROLLOUTS_USER if namespace in CRM_NAMESPACES else ROLLOUTS_USER
+    user = ROLLOUTS_USERS.get(namespace, ROLLOUTS_USER)
     try:
         lines = _violations(kube, "create", item, user)
     except pt.ToolError as exc:

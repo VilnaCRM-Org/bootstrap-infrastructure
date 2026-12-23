@@ -39,6 +39,15 @@ request.namespace)
 {{- end }}
 
 {{/*
+The repository of that service, as CEL. Only the gateway has another name there: its
+namespace is api-gateway (GATEWAY_REPOSITORY in scripts/platform_services.py).
+*/}}
+{{- define "admission-policies.repository" -}}
+(request.namespace in ['api-gateway', 'api-gateway-test'] ? 'api-gateway-service' :
+{{ include "admission-policies.serviceName" . }})
+{{- end }}
+
+{{/*
 Whether a pod or pod template has the label of the synthetic load, as CEL. With it the
 pod reaches the entry point `load` of the edge (platform/tenancy, platform/addons/edge).
 */}}

@@ -18,10 +18,18 @@ from typing import Any, Protocol
 import platform_tree as pt
 
 APPSET_FILE = f"{pt.APPSETS_DIR}/{pt.SERVICES_APPSET_NAME}.yaml"
-SERVICE_REPO = "https://github.com/VilnaCRM-Org/{{ .tenant.name }}.git"
+# A service, its namespace and its repository have one name. Only the gateway differs:
+# the plan, vilna-service and the network rules call its namespace `api-gateway`.
+GATEWAY_NAME = "api-gateway"
+GATEWAY_REPOSITORY = "api-gateway-service"
+# toString: the text "false" of a parameter would count as true.
+REPOSITORY = (
+    '{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}'
+)
+SERVICE_REPO = f"https://github.com/VilnaCRM-Org/{REPOSITORY}.git"
 RELEASE_FILE = "deploy/chart/release.yaml"
-CHART_REPO = "oci://ghcr.io/vilnacrm-org/charts/{{ .tenant.name }}"
-IMAGE_REPO = "ghcr.io/vilnacrm-org/{{ .tenant.name }}"
+CHART_REPO = f"oci://ghcr.io/vilnacrm-org/charts/{REPOSITORY}"
+IMAGE_REPO = f"ghcr.io/vilnacrm-org/{REPOSITORY}"
 NAMESPACE = '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'
 # Argo CD does not validate release.yaml, so the template does. Only 64 hex characters
 # get through; anything else leaves the bare prefix, which no registry and no chart
@@ -57,6 +65,7 @@ REQUIRED_POLICIES = (
     "vilna-tenancy-rbac",
     "vilna-tenancy-externalips",
     "vilna-route-secrets",
+    "vilna-tenancy-metrics",
     "vilna-tenancy-images",
     "vilna-tenancy-load-jobs",
 )
@@ -84,6 +93,11 @@ SYNC_OPTIONS = ("ServerSideApply=true", "ApplyOutOfSyncOnly=true")
 
 Add = Callable[[str, str, str, str], None]
 Render = Callable[[str, Path, Path], str]
+
+
+def repository(service: str) -> str:
+    """Return the name of the repository, the chart and the image of ``service``."""
+    return GATEWAY_REPOSITORY if service == GATEWAY_NAME else service
 
 
 def expected_appset() -> dict[str, Any]:

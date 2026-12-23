@@ -23,6 +23,9 @@ valkey-history:
 databases:
   namespace: databases
   ports: [5432]
+mail:
+  namespace: mail
+  ports: [1025, 8025]
 gateway-control:
   namespace: api-gateway
   ports: [8081]

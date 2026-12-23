@@ -9,14 +9,15 @@ policy, whoever sends it.
 | `vilna-tenancy-rbac` | A RoleBinding that names a ClusterRole other than `view`. A Role that uses `*` in `apiGroups` or `resources`. A Role that may change `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`. A RoleBinding with any subject other than a ServiceAccount of the same namespace: no group (such as `system:authenticated`), no user and no foreign ServiceAccount |
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
-| `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
+| `vilna-route-secrets` | Every Secret in `holding-page` and in both namespaces of `website`, `crm` and `api-gateway` |
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
+| `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
 
-**Which namespaces.** The four `vilna-tenancy-*` policies apply where the label
+**Which namespaces.** The five `vilna-tenancy-*` policies apply where the label
 `vilna.io/tier` is `service`. Only the tenancy chart sets it, and a service project may not
 write Namespaces. The holding page is not a service and has no such label. Its own three
 policies select it by `kubernetes.io/metadata.name`, a label that the API server sets and
@@ -29,9 +30,12 @@ subject must all match, and the namespace too when the entry names some:
 
 | RoleBinding | Role | Only subject |
 | --- | --- | --- |
-| `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
+| `edge-traefik`, only in the namespaces of `routeSecrets` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
 | `argo-rollouts-workloads`, only in `website` and `website-test` | Role of the same name | `argo-rollouts/argo-rollouts` |
 | `argo-rollouts-workloads`, only in `crm` and `crm-test` | Role of the same name | `argo-rollouts-crm/argo-rollouts-crm` |
+| `argo-rollouts-workloads`, only in the two namespaces of each backend service | Role of the same name | `argo-rollouts-<service>/argo-rollouts-<service>` |
+| `sealed-secrets-unseal`, only for user-service, notification-service and core-service | Role of the same name | `sealed-secrets/sealed-secrets-controller` |
+| `observability-operator`, `observability-scrape`, for the same three | Role of the same name | `observability/victoria-metrics-operator`, `observability/vmagent` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
@@ -63,7 +67,7 @@ catalog. The policy does not cover the namespace `edge` itself.
 
 | Namespace | Admitted images |
 | --- | --- |
-| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services` |
+| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services`. In test that list has Schemathesis by digest, in prod nothing. `<service>` is the repository, so it is `api-gateway-service` in the namespace `api-gateway` |
 | `holding-page` | The list `images.holdingPage` |
 
 **The policy checks names and digests. It checks no signature.** It stops a pod with an image
@@ -109,7 +113,7 @@ What runs there, from the charts on 2026-12-22:
 Argo Rollouts may create and delete Jobs in the namespace of the website, for the
 [synthetic load](vilna-service-chart.md#synthetic-load-s99) of a canary. RBAC cannot look
 into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the account
-`argo-rollouts/argo-rollouts`, or `argo-rollouts-crm/argo-rollouts-crm` of the CRM, creates in a
+`argo-rollouts/argo-rollouts`, or `argo-rollouts-<service>/argo-rollouts-<service>`, creates in a
 service namespace, and every Job of anybody whose
 pods have the label of the load. It admits the Job only when:
 
@@ -159,7 +163,7 @@ of the open pull requests #842, #843 and #848:
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
 | Role and RoleBinding `status-page-reader` in `holding-page` and `website-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
-| vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces |
+| vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces. In those of the backend services Sealed Secrets and the metrics store get reviewed bindings ([Backend launch](backend-launch.md)) |
 
 The e2e tries these bindings and near misses of each, and the Job of the load with near
 misses in the name of Argo Rollouts.

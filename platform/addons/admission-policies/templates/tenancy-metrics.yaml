@@ -1,0 +1,41 @@
+{{- if .Values.enabled }}
+# The operator v0.76.0 ends every scrape with the label `namespace` of the ServiceMonitor,
+# but a relabeling of the scraped metrics runs after that. It drops one whose target is
+# `namespace`, and not for example `labelmap`. With it a service could write metrics in the
+# name of the platform or of another service, and stop or pass a canary of it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-tenancy-metrics
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        vilna.io/tier: service
+    resourceRules:
+      - apiGroups: [monitoring.coreos.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [servicemonitors]
+      - apiGroups: [operator.victoriametrics.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: ["*"]
+  validations:
+    - expression: >-
+        request.kind.group != 'monitoring.coreos.com' ||
+        object.spec.endpoints.all(e,
+        !has(e.metricRelabelings) || size(e.metricRelabelings) == 0)
+      message: a ServiceMonitor in this namespace may not use metricRelabelings
+      reason: Forbidden
+    # It turns the ServiceMonitors and PrometheusRules into its own kinds.
+    - expression: >-
+        request.kind.group != 'operator.victoriametrics.com' ||
+        request.userInfo.username ==
+        'system:serviceaccount:observability:victoria-metrics-operator'
+      message: only the metrics operator writes its own kinds in this namespace
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-metrics" "mode" .Values.mode) }}
+{{- end }}

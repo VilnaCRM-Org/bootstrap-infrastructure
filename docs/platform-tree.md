@@ -189,7 +189,7 @@ targets.
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
 | PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` or `ADDON_EXTRA_NAMESPACES` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace or, outside its own namespace, anything but these RBAC objects. Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
 | PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts` and of `status-page` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid`) also fails. |
-| PT017 | A part of the status page is on in the merged prod values: `enabled` of `status-page`, its namespace, `statusPage.enabled` of `cloudflared` or `argo-cd.statusPageReader.enabled` of `argocd` (`TEST_ONLY_SWITCHES`). A switch that is set must be a literal `false`; `null`, `0` and `"false"` fail. |
+| PT017 | A part of the status page or the mail catcher is on in the merged prod values: `enabled` of `status-page`, its namespace, `statusPage.enabled` of `cloudflared`, `argo-cd.statusPageReader.enabled` of `argocd`, or `enabled` of `mail-test` and its namespace (`TEST_ONLY_SWITCHES`). A switch that is set must be a literal `false`; `null`, `0` and `"false"` fail. |
 
 ## Local end-to-end run
 
@@ -311,7 +311,7 @@ to refresh), a real website image, or the time that a release takes on the serve
 phase starts after the S4.2 negative cases and runs on both k3d and kind unless
 noted.
 
-1. `stage` step 1 copies the fixture tenants `api-gateway` and `probe-svc` from
+1. `stage` step 1 copies the fixture tenant `probe-svc` from
    `tests/fixtures/platform/tenancy/tenants/` into the snapshot catalog when the
    real catalog has no file of that name (it prints which one it used). Step 2
    runs `projects --write`. Step 3 runs `platform_tree.py check` and
@@ -459,7 +459,8 @@ and prod**, and the website needs none of them. The local e2e runs all four.
   the upstream rights it would make a key that nobody has a copy of. Its rights include the
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
-  `observability`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
+  `observability`, in test and prod also those of `user-service`, `notification-service` and
+  `core-service`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
   in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
   must exist: without one of them the controller does not start, and nothing unseals.
 - **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.
@@ -638,7 +639,7 @@ Features that need wider rights, each in its own review:
 
 | Feature | Would need |
 | --- | --- |
-| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, off until the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
+| A second service | v1.10.2 watches one namespace or all of them. The CRM and each backend service have their own controller, an add-on `argo-rollouts-<service>`: the same chart and Roles in other namespaces, without the CRDs, off until the [CRM launch](crm-launch.md) and the [backend launch](backend-launch.md). Bump all together; a unit test compares them |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |

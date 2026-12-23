@@ -48,6 +48,8 @@ from release_record import (
 )
 
 TENANTS_DIR = "platform/tenancy/tenants"
+# A tenant whose repository has another name, as in platform_services.py.
+REPOSITORIES = {"api-gateway": "api-gateway-service"}
 IMAGE_PREFIX = "ghcr.io/vilnacrm-org"
 SEARCH_DEPTH = 50
 BRANCH_PREFIX = "release/"
@@ -118,8 +120,9 @@ class Plan:
 
 
 def catalog_services(root: Path) -> list[str]:
-    """Return the services that may be released: the stems of the tenant catalog."""
-    names = sorted(item.stem for item in (root / TENANTS_DIR).glob("*.yaml"))
+    """Return the services that may be released: the repositories of the tenants."""
+    tenants = (item.stem for item in (root / TENANTS_DIR).glob("*.yaml"))
+    names = sorted(REPOSITORIES.get(name, name) for name in tenants)
     if not names or not all(SERVICE_RE.fullmatch(name) for name in names):
         raise RefusedError("the tenant catalog is empty or holds an invalid name")
     return names

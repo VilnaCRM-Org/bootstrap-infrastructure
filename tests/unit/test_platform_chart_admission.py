@@ -42,6 +42,14 @@ def rules(*docs: Any, tenancy: bool = False) -> list[str]:
     return sorted({item.rule for item in found})
 
 
+def test_a_sealed_secret_passes_only_in_the_release_namespace() -> None:
+    sealed = {"apiVersion": "bitnami.com/v1alpha1", "kind": "SealedSecret"}
+    assert rules({**sealed, "metadata": {"name": "a"}}) == []
+    assert rules({**sealed, "metadata": {"name": "a", "namespace": "b"}}) == ["AD006"]
+    # Nothing of a plain Secret may be in a chart: its values would be public.
+    assert rules({"apiVersion": "v1", "kind": "Secret", "metadata": {}}) == ["AD005"]
+
+
 def role(*rule: dict[str, Any], name: str = "r") -> dict[str, Any]:
     return {
         "apiVersion": RBAC,

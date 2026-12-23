@@ -5,6 +5,10 @@ resources:
   - addon-argocd.yaml
   - addon-argo-rollouts.yaml
   - addon-argo-rollouts-crm.yaml
+  - addon-argo-rollouts-api-gateway.yaml
+  - addon-argo-rollouts-core-service.yaml
+  - addon-argo-rollouts-notification-service.yaml
+  - addon-argo-rollouts-user-service.yaml
   - addon-namespaces.yaml
   - addon-monitoring-crds.yaml
   - addon-observability.yaml
@@ -15,9 +19,18 @@ resources:
   - addon-cert-manager.yaml
   - addon-replicator.yaml
   - addon-holding-page.yaml
+  - addon-mail-test.yaml
   - addon-status-page.yaml
   - platform-tenancy.yaml
+  - api-gateway.yaml
+  - api-gateway-test.yaml
+  - core-service.yaml
+  - core-service-test.yaml
   - crm.yaml
   - crm-test.yaml
+  - notification-service.yaml
+  - notification-service-test.yaml
+  - user-service.yaml
+  - user-service-test.yaml
   - website.yaml
   - website-test.yaml

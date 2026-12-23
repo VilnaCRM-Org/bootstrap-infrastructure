@@ -140,6 +140,27 @@ spec:
       ports:
         - protocol: TCP
           port: 8081
+---
+# To the services of the same environment. Each of them decides with its own
+# ingress-api-gateway whether it lets the gateway in.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-services
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              vilna.io/tier: service
+              vilna.io/env: {{ $env | quote }}
+      ports:
+        - protocol: TCP
+          port: 8080
 {{- end }}
 {{- if $load }}
 ---

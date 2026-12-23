@@ -299,6 +299,68 @@ tests:
             - --namespaces=website
             - --metric-allowlist=kube_pod_container_status_restarts_total
         documentIndex: 4
+  - it: a namespace of workloads adds its pods and Deployments and the plain labels
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [user-service, core-service]}
+    template: templates/kube-state-metrics.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: user-service}
+        documentIndex: 3
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [pods], verbs: [list, watch]}
+            - {apiGroups: [apps], resources: [deployments], verbs: [list, watch]}
+        documentIndex: 3
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --resources=pods,deployments
+            - --namespaces=website,user-service,core-service
+            - --metric-allowlist=kube_pod_container_status_restarts_total,kube_pod_owner,kube_pod_status_ready,kube_deployment_status_replicas_available
+        documentIndex: 8
+  - it: kube-state-metrics reaches the API server also when only workloads are set
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, services: null, workloads: [user-service]}
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: kube-state-metrics}
+    asserts:
+      - equal: {path: kind, value: NetworkPolicy}
+  - it: vmagent copies the labels, the namespace last, because it ends the match
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [user-service, core-service]}
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: VMAgent}
+      - lengthEqual: {path: spec.inlineRelabelConfig, count: 3}
+      - equal:
+          path: spec.inlineRelabelConfig[0]
+          value:
+            if: '{job="kube-state-metrics",namespace="observability",exported_namespace=~"user-service|core-service",exported_pod!=""}'
+            sourceLabels: [exported_pod]
+            targetLabel: pod
+      - equal: {path: 'spec.inlineRelabelConfig[1].targetLabel', value: container}
+      - equal: {path: 'spec.inlineRelabelConfig[2].targetLabel', value: namespace}
+  - it: without workloads vmagent changes no label
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - notExists: {path: spec.inlineRelabelConfig}
+  - it: the platform rules keep their labels, so a namespace has one of the two roles
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [website]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "a namespace belongs in services or in workloads, not in both"}
+  - it: a name that could change the selector is refused
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: ['a"} or {']}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: workloads must be names of namespaces}
   - it: without a service there is no exporter and no rule
     values: [../values.yaml, ../values-local.yaml]
     set: {services: []}

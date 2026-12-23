@@ -1,0 +1,68 @@
+suite: mail catcher
+templates:
+  - templates/deployment.yaml
+  - templates/networkpolicy.yaml
+  - templates/service.yaml
+release: {name: mail-test, namespace: mail-test}
+tests:
+  - it: renders nothing in any environment
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs the pinned image without a token and without a relay
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: MP_SMTP_RELAY_HOST}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: MP_SMTP_FORWARD_HOST}
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          any: true
+          content: {name: MP_WEBHOOK_URL}
+      - equal: {path: 'spec.template.spec.volumes[0].emptyDir', value: {medium: Memory, sizeLimit: 64Mi}}
+  - it: refuses an image without a digest
+    set: {enabled: true, image.digest: latest}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "digest of an image must match"}
+  - it: admits only labelled pods of the test services and reaches nothing
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.podSelector, value: {}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.egress}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {vilna.io/tier: service, vilna.io/env: test}
+                  podSelector:
+                    matchLabels: {vilna.io/egress-mail: "true"}
+              ports:
+                - {protocol: TCP, port: 1025}
+                - {protocol: TCP, port: 8025}
+  - it: has the address that the services use
+    set: {enabled: true}
+    template: templates/service.yaml
+    asserts:
+      - equal: {path: metadata.name, value: mailpit}
+      - equal: {path: spec.type, value: ClusterIP}
+      - equal: {path: 'spec.ports[0].port', value: 1025}
+      - equal: {path: 'spec.ports[1].port', value: 8025}

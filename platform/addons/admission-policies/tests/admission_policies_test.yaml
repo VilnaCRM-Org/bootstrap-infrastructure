@@ -5,6 +5,7 @@ templates:
   - templates/route-secrets.yaml
   - templates/images.yaml
   - templates/load-jobs.yaml
+  - templates/tenancy-metrics.yaml
 tests:
   - it: renders nothing with the base values
     asserts:
@@ -83,7 +84,16 @@ tests:
       - matchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-crm crm'"}
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-crm (website|\\*)"}
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts (crm|\\*)"}
-      - matchRegex: {path: 'spec.variables[1].expression', pattern: "edge/traefik \\*'"}
+  - it: admits the platform bindings of the backend services only in their namespaces
+    values: [../values-prod.yaml]
+    template: templates/tenancy-rbac.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-user-service user-service'"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-api-gateway api-gateway-test'"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "/sealed-secrets-controller user-service'"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/sealed-secrets-controller (api-gateway|crm|website|\\*)"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-user-service (crm|website|core-service|\\*)"}
   - it: refuses a namespace that could change the expression
     set:
       enabled: true
@@ -114,6 +124,28 @@ tests:
     set: {enabled: true, mode: Warn}
     asserts:
       - failedTemplate: {errorPattern: "at '/mode'"}
+  - it: refuses a service that rewrites its metrics or writes the kinds of the operator
+    values: [../values-test.yaml]
+    template: templates/tenancy-metrics.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value: {matchLabels: {vilna.io/tier: service}}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [servicemonitors]}
+      - equal: {path: "spec.matchConstraints.resourceRules[1].resources", value: ["*"]}
+      - matchRegex: {path: "spec.validations[0].expression", pattern: "!has\\(e.metricRelabelings\\)"}
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "system:serviceaccount:observability:victoria-metrics-operator'$"
+  - it: admits the binding of Traefik only where no Secret may be
+    values: [../values-test.yaml]
+    template: templates/tenancy-rbac.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "edge/traefik website-test'"}
+      - notMatchRegex: {path: "spec.variables[1].expression", pattern: "edge/traefik (\\*|user-service)"}
   - it: refuses every Secret in the route namespaces
     values: [../values-local.yaml]
     template: templates/route-secrets.yaml
@@ -125,7 +157,7 @@ tests:
           value:
             - key: kubernetes.io/metadata.name
               operator: In
-              values: [crm, crm-test, holding-page, website, website-test]
+              values: [api-gateway, api-gateway-test, crm, crm-test, holding-page, website, website-test]
       - equal: {path: 'spec.validations[0].expression', value: 'false'}
   - it: ties an exemption to one Secret and one account
     values: [../values-local.yaml]
@@ -190,9 +222,10 @@ tests:
           value:
             name: own
             expression: >-
-              'ghcr.io/vilnacrm-org/' + (request.namespace.endsWith('-test') ?
+              'ghcr.io/vilnacrm-org/' + (request.namespace in ['api-gateway', 'api-gateway-test'] ?
+              'api-gateway-service' : (request.namespace.endsWith('-test') ?
               request.namespace.substring(0, size(request.namespace) - 5) :
-              request.namespace) + '@sha256:'
+              request.namespace)) + '@sha256:'
   - it: admits the own image by digest and the listed images
     values: [../values-test.yaml]
     set:
@@ -288,7 +321,11 @@ tests:
               expression: >-
                 request.userInfo.username in [
                 'system:serviceaccount:argo-rollouts:argo-rollouts',
-                'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm'] ||
+                'system:serviceaccount:argo-rollouts-api-gateway:argo-rollouts-api-gateway',
+                'system:serviceaccount:argo-rollouts-core-service:argo-rollouts-core-service',
+                'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm',
+                'system:serviceaccount:argo-rollouts-notification-service:argo-rollouts-notification-service',
+                'system:serviceaccount:argo-rollouts-user-service:argo-rollouts-user-service'] ||
                 (has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
                 'vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels &&
                 object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')

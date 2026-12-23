@@ -425,11 +425,18 @@ def test_only_the_disposable_clusters_admit_the_images_of_the_e2e() -> None:
         "mode": "Deny",
         "services": [tpt._probe_image(ROOT), stand_in],
     }
-    # The live clusters may change the mode of the images and nothing else.
-    for env in ("test", "prod"):
-        assert not {*load(ROOT, f"{ADDON}/values-{env}.yaml").get("images", {})} - {
-            "mode"
-        }
+    # Prod may change the mode of the images and nothing else. Test also admits the
+    # contract test of the backend services, by digest (docs/backend-launch.md).
+    images = {
+        env: load(ROOT, f"{ADDON}/values-{env}.yaml")["images"]
+        for env in ("test", "prod")
+    }
+    assert not {*images["prod"]} - {"mode"}
+    assert not {*images["test"]} - {"mode", "services"}
+    assert images["test"]["services"] == [
+        "docker.io/schemathesis/schemathesis@sha256:"
+        "ddf8b3c9e0b3ee7edfa65dad4d0c0e05c53fb5d92f99db379d40da01883474c7"
+    ]
 
 
 @pytest.mark.parametrize("mode", ["Audit", "Deny"])
@@ -485,9 +492,9 @@ def test_each_rollouts_controller_is_bound_where_its_rbac_puts_it() -> None:
     bindings = {
         item["account"].split("/")[0]: item["namespaces"]
         for item in load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
-        if "namespaces" in item
+        if item["name"] == "argo-rollouts-workloads"
     }
-    assert set(bindings) == {"argo-rollouts", "argo-rollouts-crm"}
+    assert set(bindings) == set(pt.ROLLOUTS_SERVICES)
     for addon, namespaces in bindings.items():
         pins = load(ROOT, f"platform/rbac/{addon}.yaml")
         found = {
@@ -500,19 +507,53 @@ def test_each_rollouts_controller_is_bound_where_its_rbac_puts_it() -> None:
         assert set(namespaces) == found, addon
 
 
+def test_sealed_secrets_is_bound_where_its_rbac_puts_it() -> None:
+    values = load(ROOT, f"{ADDON}/values.yaml")
+    bindings = {
+        item["account"]: item["namespaces"]
+        for item in values["platformBindings"]
+        if "namespaces" in item
+        and item["name"] not in ("argo-rollouts-workloads", "edge-traefik")
+    }
+    backends = {f"{name}{end}" for name in pt.SEALED_SERVICES for end in ("", "-test")}
+    assert all(set(item) == backends for item in bindings.values())
+    # Traefik reads the Secrets of the route namespaces, so none is unsealed there, and
+    # it may be bound nowhere else.
+    routes = values["routeSecrets"]["namespaces"]
+    assert not backends & set(routes)
+    traefik = [
+        item["namespaces"]
+        for item in values["platformBindings"]
+        if item["name"] == "edge-traefik"
+    ]
+    assert traefik == [routes, routes]
+    for env in pt.ENVIRONMENTS:
+        pins = load(ROOT, "platform/rbac/sealed-secrets.yaml")[env]
+        found = {item["metadata"]["namespace"] for item in pins} & backends
+        end = "" if env == "prod" else "-test"
+        want = {f"{name}{end}" for name in pt.SEALED_SERVICES}
+        assert found == (set() if env == "local" else want), env
+        chart = load(ROOT, f"platform/addons/sealed-secrets/values-{env}.yaml")
+        listed = chart.get("sealed-secrets", {}).get("additionalNamespaces", [])
+        assert set(listed) & backends == found, env
+
+
 def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:
     text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
-    users = [pa.ROLLOUTS_USER, pa.CRM_ROLLOUTS_USER]
+    addons = list(pt.ROLLOUTS_SERVICES)
+    users = [f"system:serviceaccount:{addon}:{addon}" for addon in addons]
+    assert set(pa.ROLLOUTS_USERS.values()) == set(users)
+    assert pa.ROLLOUTS_USER == users[0]
     listed = text.split("request.userInfo.username in [")[1].split("]")[0]
     assert [item.strip(" '\n") for item in listed.split(",")] == users
     images = (ROOT / ADDON / "templates/images.yaml").read_text(encoding="utf-8")
     assert f"request.userInfo.username == '{pa.JOB_CONTROLLER}'" in images
     pins = [
         (addon, user, env, objects)
-        for addon, user in zip(("argo-rollouts", "argo-rollouts-crm"), users)
+        for addon, user in zip(addons, users)
         for env, objects in load(ROOT, f"platform/rbac/{addon}.yaml").items()
     ]
-    assert len(pins) == 6
+    assert len(pins) == 3 * len(addons)
     for addon, user, env, objects in pins:
         names = {
             item["metadata"]["name"]
@@ -610,8 +651,12 @@ def test_the_job_policy_is_asked_as_the_controller_of_the_namespace() -> None:
     accounts = {
         "website": pa.ROLLOUTS_USER,
         "website-test": pa.ROLLOUTS_USER,
-        "crm": pa.CRM_ROLLOUTS_USER,
-        "crm-test": pa.CRM_ROLLOUTS_USER,
+        "crm": "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm",
+        "crm-test": "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm",
+        "user-service-test": (
+            "system:serviceaccount:argo-rollouts-user-service:argo-rollouts-user-service"
+        ),
+        "holding-page": pa.ROLLOUTS_USER,
     }
     for namespace, account in accounts.items():
         asked = []

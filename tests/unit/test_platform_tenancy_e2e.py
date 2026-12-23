@@ -554,6 +554,7 @@ def test_multi_pod_carries_every_in_cluster_class_label() -> None:
             "valkey",
             "valkey-history",
             "databases",
+            "mail",
         )
     }
     assert tpt.PODS["ext"].labels == {"vilna.io/egress": "external"}
@@ -1382,16 +1383,11 @@ def stage_run(stager: Stager, *extra: str) -> int:
 def test_stage_steps_one_to_three(stager: Stager, capsys: Any) -> None:
     assert stage_run(stager, "--helm", str(stager.helm)) == 0
     out = capsys.readouterr().out
-    assert "stage: tenant api-gateway: using the fixture" in out
     assert "stage: tenant probe-svc: using the fixture" in out
     tenants = sorted(p.name for p in (stager.root / tpt.TENANTS_DIR).glob("*.yaml"))
-    assert tenants == [
-        "api-gateway.yaml",
-        "crm.yaml",
-        "probe-svc.yaml",
-        "website.yaml",
-    ]
-    assert stager.kafka_ok == frozenset({"api-gateway", "probe-svc"})
+    real = {p.name for p in (ROOT / tpt.TENANTS_DIR).glob("*.yaml")}
+    assert tenants == sorted({"probe-svc.yaml", *real})
+    assert stager.kafka_ok == frozenset({"probe-svc"})
     projects = {p.name for p in (stager.root / tpt.PROJECTS_DIR).glob("*.yaml")}
     assert {
         "probe-svc-test-kafka.yaml",
@@ -1429,9 +1425,9 @@ def test_stage_generates_the_t19b_resourcequota_source(
 
 
 def test_stage_prefers_the_real_catalog_file(stager: Stager, capsys: Any) -> None:
-    real = stager.root / tpt.TENANTS_DIR / "api-gateway.yaml"
+    real = stager.root / tpt.TENANTS_DIR / "probe-svc.yaml"
     real.write_text(
-        (FIXTURE_TENANTS / "api-gateway.yaml")
+        (FIXTURE_TENANTS / "probe-svc.yaml")
         .read_text(encoding="utf-8")
         .replace("size: small", "size: small  # real")
         .replace("kafka: true", "kafka: false"),
@@ -1439,19 +1435,12 @@ def test_stage_prefers_the_real_catalog_file(stager: Stager, capsys: Any) -> Non
     )
     assert stage_run(stager, "--helm", str(stager.helm)) == 0
     assert (
-        "stage: tenant api-gateway: using the real catalog file"
+        "stage: tenant probe-svc: using the real catalog file"
         in capsys.readouterr().out
     )
     assert "# real" in real.read_text(encoding="utf-8")
-    assert tpt._fixture_projects(stager.root, FIXTURE_TENANTS) == [
-        f"platform/projects/{name}.yaml"
-        for name in (
-            "probe-svc",
-            "probe-svc-test",
-            "probe-svc-kafka",
-            "probe-svc-test-kafka",
-        )
-    ]
+    # The projects of a real tenant are not those of a fixture.
+    assert tpt._fixture_projects(stager.root, FIXTURE_TENANTS) == []
 
 
 def test_stage_needs_helm(stager: Stager, capsys: Any) -> None:
@@ -1502,10 +1491,6 @@ def test_append_source_changes_only_fixture_source_repos(
     assert changed == sorted(
         f"{n}.yaml"
         for n in (
-            "api-gateway",
-            "api-gateway-test",
-            "api-gateway-kafka",
-            "api-gateway-test-kafka",
             "probe-svc",
             "probe-svc-test",
             "probe-svc-kafka",

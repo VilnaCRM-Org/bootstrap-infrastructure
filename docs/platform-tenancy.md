@@ -20,7 +20,7 @@ tenant:
     from: edge          # edge | api-gateway
     ports: [8080]       # 1-4 TCP ports; 8081 is reserved for the gateway control port
   scrapePorts: []       # 0-4 TCP ports that observability may scrape
-  egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, gateway-control, external
+  egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, mail, gateway-control, external
   kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
   gateway: false        # true only for api-gateway (ingress.from must be edge)
   size: small           # a key of sizes in platform/tenancy/values.yaml
@@ -57,6 +57,7 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `ingress-edge` or `ingress-api-gateway` | from namespace `edge`, or from `api-gateway` of the same env, on `ingress.ports` |
 | NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
 | NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
+| NetworkPolicy `egress-services` | gateway only: to TCP 8080 of the namespaces with `vilna.io/tier=service` and the same `vilna.io/env`. Each service lets the gateway in with its own `ingress-api-gateway` |
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
 | NetworkPolicy `egress-synthetic-load` | only with `syntheticLoad` for the environment: pods labelled `vilna.io/egress-synthetic-load: "true"` reach Traefik in `edge` on TCP 8001. `allow-same-namespace` then leaves these pods out, so they reach that port and DNS and nothing else. It is no egress class, and it needs `ingress.from: edge` (TN001). Every cluster renders the same catalog, so `test: true` also adds it to `<name>-test` on the prod cluster, where nothing runs. |
 | RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
@@ -184,6 +185,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379 |
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
 | `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
+| `mail` | `vilna.io/egress-mail: "true"` | `mail-test` 1025, 8025: the [mail catcher](backend-launch.md#the-mail-catcher). In prod `mail`, which does not exist |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
 | `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
 
@@ -310,8 +312,8 @@ comma after a backslash, so an unchecked digest could add other Helm values. A u
 shows both with real Helm.
 
 `deploy.test: true` and `deploy.prod: true` are refused (TN016) until an add-on of that
-environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips` and
-`vilna-route-secrets` of S6.5 and `vilna-tenancy-images` and `vilna-tenancy-load-jobs` of
+environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips`,
+`vilna-tenancy-metrics` and `vilna-route-secrets` of S6.5 and `vilna-tenancy-images` and `vilna-tenancy-load-jobs` of
 S6.4, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
 and a tenant with `kafka: true` cannot be deployed until its second Application exists
 (S5.3).
@@ -409,7 +411,7 @@ Limits).
 
 - `make test-platform-tenancy` installs the pinned helm and runs
   `platform_tenancy.py check` on the repository and with the fixture catalog
-  (`tests/fixtures/platform/tenancy/tenants/`: `api-gateway` and `probe-svc`).
+  (`tests/fixtures/platform/tenancy/tenants/`: `probe-svc`).
 - `make test-platform-tree` runs the unit tests of both scripts at 100% coverage.
 - `make test-platform-cluster CLUSTER=k3d|kind` runs the tenancy phase described
   in [Platform tree](platform-tree.md#tenancy-phase-of-the-e2e).

@@ -130,18 +130,33 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
 }
+# The add-ons with an Argo Rollouts controller, and the one service whose Rollouts each
+# runs: v1.10.2 watches one namespace or all of them.
+ROLLOUTS_SERVICES: dict[str, str] = {
+    "argo-rollouts": "website",
+    "argo-rollouts-api-gateway": "api-gateway",
+    "argo-rollouts-core-service": "core-service",
+    "argo-rollouts-crm": "crm",
+    "argo-rollouts-notification-service": "notification-service",
+    "argo-rollouts-user-service": "user-service",
+}
+# Services that need a Secret and that the edge does not serve. The gateway is missing
+# on purpose: Traefik reads every Secret of its namespaces (ADR-52).
+SEALED_SERVICES = ("core-service", "notification-service", "user-service")
 # Local add-ons that run no pod, so their pin has no image (PT009).
 ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
-# Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
-# and `argo-rollouts-crm` each write one Role and RoleBinding in the namespace whose
-# Rollouts they run.
+# Extra destination namespaces per add-on dir (reviewed policy). Each controller of
+# ROLLOUTS_SERVICES writes one Role and RoleBinding in the namespace whose Rollouts it
+# runs.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
-# `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
+# `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
-    "argo-rollouts": ("website", "website-test"),
-    "argo-rollouts-crm": ("crm", "crm-test"),
+    **{
+        addon: (service, f"{service}-test")
+        for addon, service in ROLLOUTS_SERVICES.items()
+    },
     "observability": (
         "argo-rollouts",
         "cert-manager",
@@ -150,14 +165,22 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "website-test",
     ),
     "replicator": ("edge",),
-    "sealed-secrets": ("kube-system", "cert-manager", "observability"),
+    "sealed-secrets": (
+        "kube-system",
+        "cert-manager",
+        "observability",
+        *(
+            f"{service}{suffix}"
+            for service in SEALED_SERVICES
+            for suffix in ("", "-test")
+        ),
+    ),
     "status-page": ("edge", "holding-page", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
-    "argo-rollouts",
-    "argo-rollouts-crm",
+    *ROLLOUTS_SERVICES,
     "cert-manager",
     "edge",
     "observability",
@@ -167,11 +190,13 @@ RBAC_PINNED = (
 )
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
-# PT017: only the test cluster may have the status page. Each entry is an add-on and the
-# switch in its values that must stay off in prod.
+# PT017: only the test cluster may have the status page and the mail catcher. Each entry
+# is an add-on and the switch in its values that must stay off in prod.
 TEST_ONLY_SWITCHES = (
     ("argocd", ("argo-cd", "statusPageReader", "enabled")),
     ("cloudflared", ("statusPage", "enabled")),
+    ("mail-test", ("enabled",)),
+    ("namespaces", ("namespaces", "mail-test", "enabled")),
     ("namespaces", ("namespaces", "status-page", "enabled")),
     ("status-page", ("enabled",)),
 )
@@ -369,17 +394,18 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# PT012 lets three files name the API group of the Rollouts CRDs, and only as the
-# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The fourth may
-# name the label that Argo Rollouts sets on the pods of an analysis Job.
-ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
-CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
+# PT012 lets the files with the Roles of the controllers and of the status page name the
+# API group of the Rollouts CRDs, and only as the apiGroups of a rule; PT015 pins the
+# resources and verbs of these rules. The load Job policy may name the label that
+# Argo Rollouts sets on the pods of an analysis Job.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
-    ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
-    CRM_RBAC_FILE: _ARGO_RBAC_GROUP,
+    **{
+        f"{ADDONS_DIR}/{addon}/templates/rbac.yaml": _ARGO_RBAC_GROUP
+        for addon in ROLLOUTS_SERVICES
+    },
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
 }
@@ -985,7 +1011,7 @@ def _values(ck: Checker, name: str, env: str = "") -> dict[Any, Any]:
 
 
 def _check_test_only(ck: Checker) -> None:
-    """PT017: prod keeps every part of the status page off, with a literal false."""
+    """PT017: prod keeps every part of a test-only add-on off, with a literal false."""
     for name, path in TEST_ONLY_SWITCHES:
         merged = _merge(_values(ck, name), _values(ck, name, "prod"))
         parent = _dig(merged, *path[:-1])
@@ -993,7 +1019,7 @@ def _check_test_only(ck: Checker) -> None:
         # A missing switch is off in the chart; a null or a 0 is no reviewed "off".
         if switches.get(path[-1], False) is not False:
             file = f"{ADDONS_DIR}/{name}/values-prod.yaml"
-            message = "must stay false: the status page is only for the test cluster"
+            message = "must stay false: this part is only for the test cluster"
             ck.add("PT017", file, ".".join(path), message)
 
 

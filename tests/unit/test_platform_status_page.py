@@ -123,7 +123,9 @@ def test_the_whole_page_is_on_only_in_test() -> None:
         assert pt._dig(base, *path) is False, name
         for env in pt.ENVIRONMENTS:
             values = pt._merge(base, load(f"platform/addons/{name}/values-{env}.yaml"))
-            assert pt._dig(values, *path) is (env == "test"), (name, env)
+            # The mail catcher is off in test too, until a service sends mail.
+            on = env == "test" and "mail-test" not in (name, *path)
+            assert pt._dig(values, *path) is on, (name, env)
 
 
 # ---------------------------------------------------------------------- redaction

@@ -7,11 +7,23 @@ namespaces:
   # Off until the launch of the CRM (docs/crm-launch.md).
   argo-rollouts-crm:
     enabled: false
+  # Off until the launch of each service (docs/backend-launch.md).
+  argo-rollouts-api-gateway:
+    enabled: false
+  argo-rollouts-core-service:
+    enabled: false
+  argo-rollouts-notification-service:
+    enabled: false
+  argo-rollouts-user-service:
+    enabled: false
   cert-manager:
     enabled: false
   edge:
     enabled: false
   holding-page:
+    enabled: false
+  # Only in test: PT017 refuses it in prod (docs/backend-launch.md).
+  mail-test:
     enabled: false
   observability:
     enabled: false

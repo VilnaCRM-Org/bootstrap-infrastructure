@@ -1,0 +1,113 @@
+{{- if .Values.enabled }}
+{{- $target := required "serviceNamespace is required" .Values.serviceNamespace }}
+{{- $args := index .Values "argo-rollouts" "controller" "extraArgs" }}
+{{- if ne (toJson $args) (toJson (list "--namespaced" (printf "--namespace=%s" $target))) }}
+{{- fail "extraArgs must limit the controller to serviceNamespace" }}
+{{- end }}
+# Replaces the ClusterRole of the upstream chart, which reads every Secret and
+# writes workloads in every namespace. The rules are what v1.10.2 calls for a canary
+# with HTTPRoute weights and AnalysisRuns; docs/platform-tree.md lists what each
+# further feature would need. platform/rbac/argo-rollouts-core-service.yaml pins them (PT015).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-rollouts-workloads
+  namespace: {{ $target }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts/status]
+    verbs: [update, patch]
+  - apiGroups: [argoproj.io]
+    resources: [analysisruns]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [argoproj.io]
+    resources: [analysistemplates]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, watch, patch]
+  # Plugin v0.18.0 gets and updates a route that is named; it never patches.
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  # Read only because the controller waits for these caches before it starts.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, watch]
+  # Also for the Job of the AnalysisTemplate synthetic-load (S9.9). It adds no new
+  # power: whoever creates ReplicaSets here can already start any pod.
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list, watch]
+  - apiGroups: [argoproj.io]
+    resources: [experiments]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-rollouts-workloads
+  namespace: {{ $target }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-rollouts-workloads
+subjects:
+  - kind: ServiceAccount
+    name: argo-rollouts-core-service
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-rollouts-controller
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [argo-rollouts-controller-lock]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [argo-rollouts-config]
+    verbs: [get]
+  # The notification caches must sync too. The Secret does not exist: notifications
+  # are not used.
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [argo-rollouts-notification-configmap]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [argo-rollouts-notification-secret]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-rollouts-controller
+  namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-rollouts-controller
+subjects:
+  - kind: ServiceAccount
+    name: argo-rollouts-core-service
+    namespace: {{ .Release.Namespace }}
+{{- end }}

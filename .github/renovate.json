@@ -79,6 +79,26 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon argo-rollouts-api-gateway",
+      "matchDepTypes": ["argo-rollouts-api-gateway"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts-core-service",
+      "matchDepTypes": ["argo-rollouts-core-service"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts-notification-service",
+      "matchDepTypes": ["argo-rollouts-notification-service"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts-user-service",
+      "matchDepTypes": ["argo-rollouts-user-service"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon monitoring-crds",
       "matchDepTypes": ["monitoring-crds"],
       "matchFileNames": ["platform/versions.yaml"]
@@ -101,6 +121,11 @@
     {
       "groupName": "platform addon holding-page",
       "matchDepTypes": ["holding-page"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon mail-test",
+      "matchDepTypes": ["mail-test"],
       "matchFileNames": ["platform/versions.yaml"]
     },
     {

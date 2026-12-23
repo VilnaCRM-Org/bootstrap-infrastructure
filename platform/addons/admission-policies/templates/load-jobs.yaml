@@ -23,7 +23,11 @@ spec:
       expression: >-
         request.userInfo.username in [
         'system:serviceaccount:argo-rollouts:argo-rollouts',
-        'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm'] ||
+        'system:serviceaccount:argo-rollouts-api-gateway:argo-rollouts-api-gateway',
+        'system:serviceaccount:argo-rollouts-core-service:argo-rollouts-core-service',
+        'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm',
+        'system:serviceaccount:argo-rollouts-notification-service:argo-rollouts-notification-service',
+        'system:serviceaccount:argo-rollouts-user-service:argo-rollouts-user-service'] ||
         {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }}
   variables:
     - name: pod

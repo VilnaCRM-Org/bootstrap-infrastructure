@@ -19,6 +19,7 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
 | `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` |
+| `api`, prepared, in no cluster ([The host api](backend-launch.md#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com` | the gateway namespace |
 
 The website namespace is `website-test` in test and `website` in prod.
 

@@ -55,8 +55,11 @@ ADMISSION_NAMESPACE = "website-test"
 MAX_NAME = 45
 MAX_PORTS = 4
 CONTROL_PORT = 8081
-GATEWAY_NAME = "api-gateway"
+# Where the gateway reaches the services; each admits it with its own ingress policy.
+SERVICE_PORT = 8080
+GATEWAY_NAME = ps.GATEWAY_NAME
 GATEWAY_CONTROL = "ingress-gateway-control"
+GATEWAY_SERVICES = "egress-services"
 ARGO_API = "argoproj.io/v1alpha1"
 POLICY_API = "networking.k8s.io/v1"
 RBAC_GROUP = "rbac.authorization.k8s.io"
@@ -103,8 +106,7 @@ SIZE_KEYS = frozenset(
 RESERVED_NAMES = frozenset(
     {
         "argocd",
-        "argo-rollouts",
-        "argo-rollouts-crm",
+        *pt.ROLLOUTS_SERVICES,
         "cosign-system",
         "cert-manager",
         "sealed-secrets",
@@ -126,6 +128,8 @@ RESERVED_NAMES = frozenset(
         "kafka-test",
         "valkey-test",
         "databases-test",
+        "mail",
+        "mail-test",
         "tenancy-open",
     }
 )
@@ -204,6 +208,7 @@ CLASSES: dict[str, dict[str, Any]] = {
     "valkey": {"namespace": "valkey", "ports": [6379]},
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
     "databases": {"namespace": "databases", "ports": [5432]},
+    "mail": {"namespace": "mail", "ports": [1025, 8025]},
     "gateway-control": {"namespace": GATEWAY_NAME, "ports": [CONTROL_PORT]},
     "external": {
         "ports": [443, 587],
@@ -668,6 +673,7 @@ def _ingress_policy(
 
 
 def _ingress_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
+    """Who may come in, and for the gateway also its way to the services."""
     namespace = _env_ns(tenant["name"], env)
     origin = tenant["ingress"]["from"]
     source = "edge" if origin == "edge" else _env_ns(GATEWAY_NAME, env)
@@ -688,6 +694,12 @@ def _ingress_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any
         labels = {"matchLabels": {"vilna.io/egress-gateway-control": "true"}}
         peer = {"namespaceSelector": selector, "podSelector": labels}
         out.append(_ingress_policy(GATEWAY_CONTROL, namespace, peer, [CONTROL_PORT]))
+        to_services = {
+            "to": [{"namespaceSelector": selector}],
+            "ports": _ports([SERVICE_PORT]),
+        }
+        spec = _spec({}, ["Egress"], egress=[to_services])
+        out.append(_policy(GATEWAY_SERVICES, namespace, spec))
     return out
 
 
@@ -1468,7 +1480,7 @@ def _service_project(name: str, namespace: str, edge: bool) -> dict[str, Any]:
         else {"namespaceResourceBlacklist": BLACKLIST}
     )
     spec = {
-        "sourceRepos": [TENANT_SOURCE.format(name=name)],
+        "sourceRepos": [TENANT_SOURCE.format(name=ps.repository(name))],
         "destinations": [_destination(namespace)],
         "clusterResourceWhitelist": [],
         **kinds,
@@ -1479,7 +1491,7 @@ def _service_project(name: str, namespace: str, edge: bool) -> dict[str, Any]:
 
 def _kafka_project(name: str, project: str, namespace: str) -> dict[str, Any]:
     spec = {
-        "sourceRepos": [TENANT_SOURCE.format(name=name)],
+        "sourceRepos": [TENANT_SOURCE.format(name=ps.repository(name))],
         "destinations": [_destination(namespace)],
         "clusterResourceWhitelist": [],
         "namespaceResourceWhitelist": KAFKA_WHITELIST,
@@ -2044,6 +2056,7 @@ PODS: dict[str, Pod] = {
         ("kafka-p", "kafka", "kafka", {}, (9093,)),
         ("valkey", "valkey-test", "valkey", {}, (6379, 16379)),
         ("db", "databases-test", "db", {}, (5432,)),
+        ("mail", "mail-test", "mail", {}, (1025, 8025)),
         ("gw-t", "api-gateway-test", "gw", {}, (8080, 8081)),
         ("gw-p", "api-gateway", "gw", {}, (8080, 8081)),
         ("none", "probe-svc-test", "none", {}, (8080,)),
@@ -2071,6 +2084,7 @@ STANDIN_NAMESPACES = (
     "kafka",
     "valkey-test",
     "databases-test",
+    "mail-test",
 )
 EXTERNAL_KEY = "ext"
 LINK_LOCAL_KEY = "ll"
@@ -2210,6 +2224,7 @@ MATRIX = tuple(
         ("T7", "route-p", "gw-p", 8081, OPEN),
         ("T10", "edge", "gw-t", 8080, OPEN),
         ("T10", "edge", "web", 8080, OPEN),
+        ("T10", "gw-t", "multi", 8080, OPEN),
         ("T8", "multi", "obs", 8428, OPEN),
         ("T8", "multi", "obs", 9428, OPEN),
         ("T7", "multi", "kafka-t", 9093, OPEN),
@@ -2217,6 +2232,8 @@ MATRIX = tuple(
         ("T9", "multi", "valkey", 6379, OPEN),
         ("T9", "multi", "valkey", 16379, OPEN),
         ("T9", "multi", "db", 5432, OPEN),
+        ("T9", "multi", "mail", 1025, OPEN),
+        ("T9", "multi", "mail", 8025, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 587, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 443, OPEN),
         ("T9", "route", "gw-t", 8081, OPEN),
@@ -2225,6 +2242,7 @@ MATRIX = tuple(
         ("T2", "none", "kafka-t", 9093, BLOCKED),
         ("T2", "none", "valkey", 6379, BLOCKED),
         ("T2", "none", "db", 5432, BLOCKED),
+        ("T2", "none", "mail", 8025, BLOCKED),
         ("T2", "none", "gw-t", 8081, BLOCKED),
         ("T2,T4", "none", EXTERNAL_KEY, 443, BLOCKED),
         ("T4", "none", EXTERNAL_KEY, 587, BLOCKED),
