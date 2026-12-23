@@ -383,7 +383,7 @@ no longer derives the backend URL the saved plan was made for. It uploads only a
   the runner and compares the number of resources. Pulumi decrypts every secret
   during that import, so a wrong passphrase fails the job.
 - The job `alert` opens the issue "Contabo state backup failed or is stale" when
-  an export fails or the previous scheduled run was missed, cancelled or older
+  an export fails, or when the previous scheduled run was cancelled or is older
   than 30 hours. The next good run closes it. If GitHub disables the schedule
   itself, no run exists that could report it.
 

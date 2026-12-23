@@ -19,6 +19,7 @@ import contabo_site_probe as probe  # noqa: E402
 
 STACKS = ROOT / "pulumi" / "clusters"
 WORKFLOW = ROOT / ".github" / "workflows" / "contabo-site-probe.yml"
+TEAM = "billowing-feather-7733"
 LOGIN = "https://team.cloudflareaccess.com/cdn-cgi/access/login/x"
 
 
@@ -61,8 +62,8 @@ def test_hosts_of_the_test_stack() -> None:
     zone = "vilnacrmtest.com"
     assert probe.targets(_config("rehearsal"), "rehearsal") == [
         probe.Target(f"app.{zone}", False),
-        probe.Target(f"kube-rehearsal-1.{zone}", True),
-        probe.Target(f"status.{zone}", True),
+        probe.Target(f"kube-rehearsal-1.{zone}", True, TEAM),
+        probe.Target(f"status.{zone}", True, TEAM),
         probe.Target(zone, False),
         probe.Target(f"www.{zone}", False),
     ]
@@ -92,6 +93,12 @@ def test_public_hosts_count_only_while_they_are_served() -> None:
 def test_one_answer(status: int, location: str | None, login: bool, good: bool) -> None:
     found = probe.problem(_opener(status, location), probe.Target("a.test", login))
     assert (found is None) is good
+
+
+def test_the_login_of_a_foreign_team_is_a_problem() -> None:
+    opener = _opener(302, LOGIN)
+    assert probe.problem(opener, probe.Target("a.test", True, "team")) is None
+    assert probe.problem(opener, probe.Target("a.test", True, "other")) is not None
 
 
 def test_a_network_error_is_a_problem() -> None:
@@ -128,6 +135,9 @@ def test_main_reports_every_host(
     only_public = [probe.Target("a.test", False)]
     monkeypatch.setattr(probe, "targets", lambda *_: only_public)
     assert probe.main([path]) == 0
+    monkeypatch.setattr(probe, "targets", lambda *_: [])
+    assert probe.main([path]) == 1
+    assert "no published host" in capsys.readouterr().out
 
 
 def test_workflow_probes_both_stacks_without_a_secret() -> None:
@@ -142,6 +152,7 @@ def test_workflow_probes_both_stacks_without_a_secret() -> None:
     assert job["steps"][0]["with"]["ref"] == (
         "${{ github.event.repository.default_branch }}"
     )
+    assert job["steps"][-1]["if"] == "${{ !cancelled() }}"
     run = job["steps"][-1]["run"]
     for stack in ("main", "rehearsal"):
         assert f"pulumi/clusters/Pulumi.{stack}.yaml" in run

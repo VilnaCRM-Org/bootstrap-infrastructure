@@ -41,3 +41,10 @@ condition = "AND"
 regexTarget = "line"
 paths = ['''^pulumi/seed/catalogs/(test|prod)[.]json$''']
 regexes = ['''(?m)^[ \t]*"work/issue215\-operator\-executor\-ceilings/test\-source\-alias\-key\-metadata\.json": "3a9fe5c19e3cca36dff161e130e380e8e3f01205600adc4f8ec7b1f9667ac7ad",?[ \t]*$''']
+
+[[rules.allowlists]]
+description = "Public Cloudflare Access team name (part of the login address), no secret"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^pulumi/clusters/Pulumi[.]rehearsal[.]yaml$''', '''^tests/unit/test_contabo_preapply_guard[.]py$''']
+regexes = ['''(?m)^ +(accessTeam: billowing-feather-7733|page = [{]"enabled": True, "accessTeam": "billowing-feather-7733"[}])$''']

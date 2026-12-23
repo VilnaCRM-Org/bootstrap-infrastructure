@@ -1919,6 +1919,13 @@ def test_other_bucket_lock_rules_are_refused(rule: dict[str, Any]) -> None:
     assert any("lock rules must be exactly" in item for item in findings.findings)
 
 
+def test_lock_rule_with_one_key_in_two_spellings_is_refused() -> None:
+    period = {"type": "Age", "max_age_seconds": 1, "maxAgeSeconds": 2592000}
+    step = _lock_step("backups-copy-locked", condition=period)
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("one key twice" in finding for finding in findings)
+
+
 def test_lock_of_an_unlocked_bucket_and_without_inputs_is_refused() -> None:
     step = _lock_step("backups-etcd")
     for item in (step, _cf_step(guard.R2_LOCK_TYPE, inputs=None)):

@@ -159,13 +159,15 @@ edge pass already refreshes every `Ruleset`.
 Owner step: the clusters admin token needs the zone permission group
 `Cache Settings Write` and the edge read token `Cache Settings Read`
 (dashboard names `Cache Rules Edit` and `Cache Rules Read`) on the zone, next
-to the groups above. Neither token has them today; the change is in
+to the groups above. Nothing proves yet that the live tokens have them; the change is in
 `pulumi/state-backend/__main__.py` and is an owner decision (see the PR
 description). Only after `make state-backend-up` set `edgeCache.enabled: true`
 in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
 `/pulumi test up`; repeat for prod. Check while
 the website, not the holding page, serves the host, because the holding page
-never sends `immutable`. Run
+never sends `immutable`. First purge the cache of the zone once (dashboard, Caching,
+Configuration, "Purge Everything"): the rule does not remove a 404 that is already
+cached, and such a 404 can stay for a year. Run
 `curl -sI https://<zone>/_next/static/does-not-exist.js` twice: both answers
 must be a 404 with `no-store` and without `immutable`, and the second one must
 not have `cf-cache-status: HIT`.

@@ -151,23 +151,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
-      contents: read
       issues: write
     steps:
-      - name: Check out the default branch
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: '3.11'
-      - name: Install pinned uv
-        run: |
-          python3 -m pip install --user "uv==${UV_VERSION}"
-          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
-      - name: Sync locked Python dependencies
-        run: uv sync --frozen
       - name: Raise the issue on a failed or missed backup, else close it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -181,13 +166,16 @@ jobs:
           work="${RUNNER_TEMP}/contabo-backup-alert"
           mkdir -p "${work}"
 
-          # An unreadable run list counts as stale: fail closed.
+          # Only gh and jq, so that a broken Python setup cannot stop the alert as
+          # well. An unreadable run list counts as stale: fail closed.
           stale=true
           if gh api "repos/${repo}/actions/workflows/contabo-state-backup.yml/runs?event=schedule&per_page=50" \
-              > "${work}/runs.json" && .venv/bin/python scripts/contabo_drift.py gap \
-              --runs "${work}/runs.json" --current-run-id "${GITHUB_RUN_ID}" \
-              --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --max-gap-hours "${MAX_GAP_HOURS}" > "${work}/gap.json"; then
+              > "${work}/runs.json" && jq -e --arg id "${GITHUB_RUN_ID}" \
+              --argjson hours "${MAX_GAP_HOURS}" '
+                [.workflow_runs[] | select((.id | tostring) != $id)] | max_by(.created_at)
+                | . == null or ((.conclusion == "success" or .conclusion == "failure")
+                    and now - (.created_at | fromdateiso8601) <= $hours * 3600)
+              ' "${work}/runs.json" > /dev/null; then
             stale=false
           fi
 

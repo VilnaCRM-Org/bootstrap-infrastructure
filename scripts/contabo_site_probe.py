@@ -34,10 +34,11 @@ PAUSE = 20
 
 @dataclass(frozen=True)
 class Target:
-    """One hostname and whether it must ask for a login."""
+    """One hostname and whether it must ask for a login, at which team if known."""
 
     host: str
     login: bool
+    team: str | None = None
 
 
 def targets(text: str, stack: str) -> list[Target]:
@@ -46,7 +47,8 @@ def targets(text: str, stack: str) -> list[Target]:
     found = []
     for (type_token, name), item in guard.zero_trust_expected(config).items():
         if type_token == guard.ZT_ACCESS_APPLICATION_TYPE:
-            found.append(Target(item.inputs["domain"], True))
+            team = config.status_access_team
+            found.append(Target(item.inputs["domain"], True, team))
         elif name.startswith("zt-dns-public-") and config.public_serve:
             # The host of the flags serves two paths only and no page.
             if name != "zt-dns-public-flags":
@@ -74,7 +76,9 @@ def problem(opener: Opener, target: Target) -> str | None:
         return type(error).__name__
     if not target.login:
         return None if status == 200 else f"status {status}, expected 200"
-    if status == 302 and location.endswith(LOGIN_DOMAIN):
+    wanted = f"{target.team}{LOGIN_DOMAIN}" if target.team else LOGIN_DOMAIN
+    named = location == wanted if target.team else location.endswith(wanted)
+    if status == 302 and named:
         return None
     return f"status {status}, expected the redirect to the Access login"
 
@@ -96,14 +100,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args(argv)
-    opener, failed = default_opener(), False
+    opener, failed, count = default_opener(), False, 0
     for path in args.files:
         found = targets(path.read_text(encoding="utf-8"), guard.stack_name(path))
+        count += len(found)
         for target in found:
             result = probe(opener, target, time.sleep)
             failed = failed or result is not None
             print(f"- {target.host}: {result or 'ok'}")
-    return 1 if failed else 0
+    if not count:
+        print("- no published host found in the stack files")
+    return 1 if failed or not count else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

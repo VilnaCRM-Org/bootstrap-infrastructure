@@ -230,9 +230,11 @@ kubeconfig at `https://127.0.0.1:16443` (the k3s serving certificate covers
 Access opens the network path. The API server then asks for a client certificate. Each
 admin has a personal one: `CN` is the GitHub login, so the audit log names the person, and
 `O` is the group `vilna:infra-admins`. It runs for 30 days, because Kubernetes cannot
-revoke a certificate. To shut a person out at once, remove them from the GitHub team
-`infra-admins` and revoke their Access session: without the login the certificate reaches
-nothing. `scripts/contabo_kube_access.py` makes the files on the workstation of the admin.
+revoke a certificate. To shut a person out, remove them from the GitHub team
+`infra-admins` and revoke their Access session. That closes the Access path for new
+connections. The certificate stays valid until it ends for anybody who reaches port 6443
+in another way, and the binding is for the whole group. The full cut-off is to delete the
+binding `vilna-infra-admins`, or to rebuild the cluster with a new CA. `scripts/contabo_kube_access.py` makes the files on the workstation of the admin.
 The key never leaves it.
 
 **Every admin, for each environment:**
@@ -247,8 +249,10 @@ The key never leaves it.
    `kubectl --context vilna-test certificate approve admin-<login>`. The certificate is in
    `status.certificate` (base64). Delete the signing request afterwards.
 4. Save the certificate as `~/.config/vilna-kube/test-<login>.crt` and the cluster CA as
-   `~/.config/vilna-kube/test-ca.crt`. The other admin reads the CA with
-   `kubectl --context vilna-test config view --raw --minify` or copies their own file.
+   `~/.config/vilna-kube/test-ca.crt`. The other admin sends their own `test-ca.crt`, or
+   reads it with
+   `kubectl --context vilna-test -n default get configmap kube-root-ca.crt -o jsonpath='{.data.ca\.crt}'`.
+   Never send a kubeconfig or a `.key` file.
 5. `uv run python scripts/contabo_kube_access.py kubeconfig --environment test --login <login> --ca ~/.config/vilna-kube/test-ca.crt`
    refuses a certificate of another key, person or group and writes the kubeconfig.
 6. Start `cloudflared access tcp` (above), then
@@ -263,7 +267,10 @@ Not tried yet: do `rehearsal-1` first. On `main` use one node and wait until it 
 1. Do step 1 above and steps 1 to 4 of the break-glass drill. The root filesystem is on
    `/mnt`.
 2. Bring the request (`.csr`) into the rescue system. It is public data.
-3. Sign it with the client CA of k3s:
+3. Check it. The subject must be exactly `O=vilna:infra-admins` and the expected login,
+   because the CA signs any identity that the request names:
+   `openssl req -in admin.csr -noout -verify -subject`. Then sign it with the client CA
+   of k3s:
 
    ```bash
    openssl x509 -req -in admin.csr -days 30 -set_serial "0x$(openssl rand -hex 16)" -CA /mnt/var/lib/rancher/k3s/server/tls/client-ca.crt -CAkey /mnt/var/lib/rancher/k3s/server/tls/client-ca.key -extfile <(echo extendedKeyUsage=clientAuth) -out admin.crt

@@ -1639,6 +1639,8 @@ def _r2_lock_findings(step: Mapping[str, Any], op: object, urn: str) -> list[str
         return [f"{urn} {op}s an R2 bucket lock; locks are only created, never changed"]
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
+    if _key_collisions(values):
+        return [f"{urn} lock rules name one key twice"]
     condition = R2_BUCKET_LOCKS.get(str(values.get("bucketName")))
     if condition is None:
         return [f"{urn} locks a bucket that must not have a lock"]

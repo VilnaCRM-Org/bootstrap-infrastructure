@@ -23,10 +23,12 @@ rule that aborts incomplete multipart uploads after 7 days.
 | rehearsal (test) | `backups-etcd-rehearsal` | none | rehearsal etcd snapshots |
 | rehearsal (test) | `backups-pg-rehearsal` | none | rehearsal pgBackRest repository |
 
-A lock covers the whole bucket: no token can delete or overwrite an object before
-the period ends. The pre-apply guard allows a lock only as a create with exactly the
-period of this table (`R2_BUCKET_LOCKS`), and never an update or a delete. An object
-in `key-escrow` stays for ever, so write there only what the escrow story asks for.
+A lock covers the whole bucket. It stops mistakes and every token that may only read and
+write objects: such a token cannot delete or overwrite an object before the period ends.
+It does not stop a holder of the account-wide R2 write token (risk R1), who can change the
+bucket itself. The pre-apply guard allows a lock only as a create with exactly the
+period of this table (`R2_BUCKET_LOCKS`), and never an update or a delete. The lock
+of `key-escrow` has no end, so write there only what the escrow story asks for.
 
 All buckets but the etcd buckets are empty until their stories write to them. Their
 tokens do not exist yet (issue 803).
