@@ -7,8 +7,9 @@ registry, nothing else: it runs cosign with an empty home directory and a proxy 
 does not exist, so a check that wants to reach Sigstore fails and never passes by luck.
 
 ``drill`` proves both on a local registry: the owner key and the keyless signature must
-verify, and an unsigned image, an image with the signatures of another one and a foreign
-key must fail. It only needs Python and the pinned cosign (docs/offline-signatures.md).
+verify, and an unsigned image, an image with the signatures of another one, a foreign
+key and the repository of another service must fail. It only needs Python and the pinned
+cosign (docs/offline-signatures.md).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ IDENTITY = (
     r"^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure"
     r"/\.github/workflows/service-publish\.yml@(?:{commits})$"
 )
+REPOSITORY_RE = re.compile(r"VilnaCRM-Org/[A-Za-z0-9._-]+")
 IMAGE_RE = re.compile(r"([a-z0-9][a-z0-9.:/_-]*)@sha256:([0-9a-f]{64})")
 LOCAL_RE = re.compile(r"(?:localhost|127\.0\.0\.1):[0-9]{1,5}")
 INDEX = "application/vnd.oci.image.index.v1+json"
@@ -106,8 +108,14 @@ def key_flags(signing: Path, key: Path | None = None) -> list[str]:
     return ["--trusted-root", root, "--key", str(key or signing / PUBLIC_KEY)]
 
 
-def keyless_flags(signing: Path) -> list[str]:
-    """Return the flags for the certificate of ``service-publish.yml``."""
+def keyless_flags(signing: Path, repository: str) -> list[str]:
+    """Return the flags for the certificate of ``service-publish.yml``.
+
+    The identity is the same for every caller of the workflow, so the certificate must
+    also name the service, its branch ``main`` and a push.
+    """
+    if REPOSITORY_RE.fullmatch(repository) is None:
+        raise OfflineError(f"{repository!r} is not VilnaCRM-Org/REPOSITORY")
     commits = (signing / COMMITS).read_text(encoding="utf-8").split()
     if not commits or not all(re.fullmatch("[0-9a-f]{40}", item) for item in commits):
         raise OfflineError(f"{COMMITS} must list full commits")
@@ -116,6 +124,12 @@ def keyless_flags(signing: Path) -> list[str]:
         str(signing / TRUSTED_ROOT),
         "--certificate-oidc-issuer",
         ISSUER,
+        "--certificate-github-workflow-repository",
+        repository,
+        "--certificate-github-workflow-ref",
+        "refs/heads/main",
+        "--certificate-github-workflow-trigger",
+        "push",
         "--certificate-identity-regexp",
         IDENTITY.replace("{commits}", "|".join(commits)),
     ]
@@ -165,7 +179,12 @@ def tamper(image: str) -> tuple[str, Callable[[], None]]:
 
 
 def drill(
-    image: str, registry: str, signing: Path, foreign: Path, runner: Runner = run
+    image: str,
+    registry: str,
+    signing: Path,
+    foreign: Path,
+    repository: str,
+    runner: Runner = run,
 ) -> list[str]:
     """Run every case on a local registry and return the ones that went wrong."""
     if LOCAL_RE.fullmatch(registry) is None:
@@ -174,12 +193,19 @@ def drill(
     copy = mirror(image, f"{registry}/offline-drill/{name}", runner)
     fake, steal = tamper(copy)
     owner = key_flags(signing)
+    keyless = keyless_flags(signing, repository)
+    other = keyless_flags(signing, f"{repository}-other")
     results = [
         ("the key of the owner", True, verified(copy, owner, runner=runner)),
         (
             "the keyless signature, whose certificate expired long ago",
             True,
-            verified(copy, keyless_flags(signing), runner=runner),
+            verified(copy, keyless, runner=runner),
+        ),
+        (
+            "the keyless signature for the repository of another service",
+            False,
+            verified(copy, other, runner=runner),
         ),
         (
             "a foreign key",
@@ -207,10 +233,15 @@ def _parser() -> argparse.ArgumentParser:
     copy.add_argument("--to", required=True, help="repository in your registry")
     check = commands.add_parser("verify", help="check an image without Sigstore")
     check.add_argument("--registry", default="", help="host of your registry")
-    check.add_argument("--keyless", action="store_true")
+    check.add_argument(
+        "--keyless",
+        metavar="VilnaCRM-Org/REPOSITORY",
+        help="check the certificate of this service instead of the key",
+    )
     test = commands.add_parser("drill", help="prove the checks on a local registry")
     test.add_argument("--registry", default="localhost:5000")
     test.add_argument("--foreign-key", type=Path, required=True)
+    test.add_argument("--repository", required=True, help="source of the image")
     for command in (copy, check, test):
         command.add_argument("--image", required=True)
     return parser
@@ -221,9 +252,11 @@ def _execute(args: argparse.Namespace) -> int:
         print(mirror(args.image, args.to))
         return 0
     if args.command == "drill":
-        failed = drill(args.image, args.registry, args.signing, args.foreign_key)
-        return 1 if failed else 0
-    flags = keyless_flags(args.signing) if args.keyless else key_flags(args.signing)
+        cases = (args.registry, args.signing, args.foreign_key, args.repository)
+        return 1 if drill(args.image, *cases) else 0
+    flags = key_flags(args.signing)
+    if args.keyless is not None:
+        flags = keyless_flags(args.signing, args.keyless)
     good = verified(args.image, flags, args.registry)
     print("verified" if good else "NOT verified: do not run this image")
     return 0 if good else 1

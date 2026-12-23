@@ -263,6 +263,13 @@ def test_a_release_has_the_bundle_the_licences_and_the_sbom() -> None:
     assert "git rev-parse HEAD" in steps["tip"]["run"]
     assert steps["changelog"]["if"] == "${{ steps.tip.outputs.same == 'true' }}"
     assert steps["changelog"]["with"]["skip-git-pull"] == "true"
+    # The changelog step pushes the tag. A failed download after it would leave a tag
+    # that never gets a release.
+    order = [step["name"] for step in jobs["build"]["steps"]]
+    download = order.index("Get the files of the release")
+    assert download < order.index("Conventional Changelog Action")
+    assert jobs["build"]["steps"][download]["if"] == steps["changelog"]["if"]
+    assert '--commit "$GITHUB_SHA"' in jobs["bundle"]["steps"][-2]["run"]
     release = jobs["build"]["steps"][-1]["with"]
     assert release["files"].endswith("/release-files/*")
     assert release["fail_on_unmatched_files"] is True

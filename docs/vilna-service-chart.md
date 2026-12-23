@@ -1014,8 +1014,9 @@ With the analysis and the load off, the manifests are the same as with 0.7.0.
 - The k3d half of S7.11 (a minimal render admitted and a `:latest` render denied
   by the live admission policies). Of S6.4 and S6.5 the
   [admission policies](admission-policies.md) are in `platform/`, among them the image
-  list; the signature check and the policies on resource requests and non-root users are
-  not. The offline admission checker below stands in for those until they land.
+  list. The policies on resource requests and non-root users only warn so far, and the
+  [signature check](image-signatures.md) is off. The offline admission checker below stands in
+  for those until they deny.
 - `vilna-platform` ("both charts" of the story) is published with S7.9, the
   umbrella chart. This workflow publishes `vilna-service` only.
 

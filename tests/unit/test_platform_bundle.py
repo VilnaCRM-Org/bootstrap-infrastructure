@@ -353,8 +353,9 @@ def test_the_build_writes_the_files(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     argv = ["--root", str(ROOT), "build", "--out", str(tmp_path / "out")]
-    assert pb.main(argv, Helm()) == 0
+    assert pb.main([*argv, "--commit", "0123456789abcdef"], Helm()) == 0
     archive = Path(capsys.readouterr().out.strip())
+    assert archive.name.endswith("-0123456789ab.tar.gz")
     with tarfile.open(archive) as tar:
         names = {name.partition("/")[2] for name in tar.getnames()}
     assert {"definitions/edge.yaml", "images.txt", *pb.FILES, *pb.RUNBOOKS} <= names

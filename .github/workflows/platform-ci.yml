@@ -16,6 +16,8 @@ on:
       - docs/client-install.md
       - docs/runbooks/**
       - scripts/_bundle_images.py
+      # SIGNER_FLOOR: a raised floor must also fail on an old commit in platform/signing.
+      - scripts/_release_signatures.py
       - scripts/platform_bundle.py
       - scripts/platform_portability.py
       - scripts/platform_rolling_restart.py

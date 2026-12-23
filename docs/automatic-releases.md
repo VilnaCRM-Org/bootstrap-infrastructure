@@ -184,6 +184,10 @@ Way back: remove `vilna-release` there, or the same command with the list that y
 
 ### 3. Switch it on
 
+If the add-on `policy-controller` is in mode `enforce`, the commit of `service-publish.yml` that each service pins must be in
+`platform/signing/workflow-commits.txt`. The automation does not read that list, and the cluster refuses the pods of any other
+release ([image-signatures.md](image-signatures.md)).
+
 ```bash
 gh variable set RELEASE_AUTO_MERGE --body true -R VilnaCRM-Org/bootstrap-infrastructure
 ```

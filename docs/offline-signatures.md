@@ -54,7 +54,10 @@ Without `--trusted-root` cosign asks `tuf-repo-cdn.sigstore.dev` and fails. Do n
 
 The keyless signature has a certificate of Sigstore that is valid for about ten minutes, so it
 is always expired when you check it. That is no error: the log entry inside the signature
-proves that it was made in time, and the check passes (add `--keyless` to try it).
+proves that it was made in time, and the check passes. To try it, add
+`--keyless VilnaCRM-Org/website`, the repository that the image was built from. The certificate
+must name this repository, its branch `main` and a push, because all services sign with the same
+workflow.
 
 It can fail later if Sigstore changes its keys and your `trusted_root.json` is too old or too
 new to have the right ones. Then:
@@ -75,8 +78,8 @@ when Sigstore adds a log or an authority, and compare the sha256 in the same way
 ## The drill
 
 It mirrors a published image into a registry on this machine and expects the key and the
-keyless signature to pass. A foreign key, a changed image and a changed image with the
-signatures of the real one must fail.
+keyless signature to pass. A foreign key, the repository of another service, a changed image and
+a changed image with the signatures of the real one must fail.
 
 ```bash
 docker run --rm -d --name offline-drill -p 127.0.0.1:5000:5000 registry:3.0.0
@@ -87,7 +90,7 @@ cosign generate-key-pair --output-key-prefix foreign
 ```
 
 ```bash
-python scripts/offline_signatures.py drill --image ghcr.io/vilnacrm-org/website@sha256:<digest> --foreign-key foreign.pub
+python scripts/offline_signatures.py drill --image ghcr.io/vilnacrm-org/website@sha256:<digest> --foreign-key foreign.pub --repository VilnaCRM-Org/website
 ```
 
 It passed on 2026-12-23 with the image that `deploy/chart/release.yaml` of the website names

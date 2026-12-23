@@ -43,7 +43,9 @@ Platform CI checks that each commit is on `main` and not older than the first si
 
 **When a service moves its pin of `service-publish.yml`**, add the new commit to both files
 first, in a pull request of its own. Remove an old commit once no service runs an image from it.
-Otherwise `enforce` refuses the next image.
+Otherwise `enforce` refuses the next image. The automatic releases
+([automatic-releases.md](automatic-releases.md)) do not read this list: they accept every version
+since `SIGNER_FLOOR`, so with `enforce` they can merge a release that the cluster then refuses.
 
 What it does not check: the key of the owner. `scripts/_release_signatures.py` does, before
 every release.

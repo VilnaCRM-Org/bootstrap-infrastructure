@@ -269,6 +269,10 @@ release is not a surprise:
 trivy image --scanners vuln --severity CRITICAL ghcr.io/vilnacrm-org/<service>@sha256:<digest>
 ```
 
+The automatic releases do not ask for this scan: they accept an image of every workflow version
+since `SIGNER_FLOOR` in `scripts/_release_signatures.py`. Once every service has moved its pin,
+raise `SIGNER_FLOOR` to the first commit of `main` with the scan.
+
 ## Dependency updates
 
 | What | Tool | Where |

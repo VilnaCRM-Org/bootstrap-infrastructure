@@ -336,11 +336,14 @@ def archive_findings(names: Sequence[str]) -> Iterator[Finding]:
             yield Finding("PB009", name, "Pulumi is not for clients")
 
 
-def build(bundle: Bundle, out: Path) -> Path:
-    """Package the chart and write the bundle; return the path of the bundle."""
+def build(bundle: Bundle, out: Path, commit: str = "") -> Path:
+    """Package the chart and write the bundle; return the path of the bundle.
+
+    A release names its commit, because two bundles of one chart version can differ.
+    """
     out.mkdir(parents=True, exist_ok=True)
     version = str(bundle.meta["version"])
-    title = f"vilna-platform-bundle-{version}"
+    title = "-".join(filter(None, ("vilna-platform-bundle", version, commit[:12])))
     folder = bundle.work / title
     folder.mkdir()
     done = bundle.run(bundle.helm, "package", str(bundle.chart), "-d", str(folder))
@@ -451,6 +454,7 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("signers", help="check the commits that may sign")
     make = commands.add_parser("build")
     make.add_argument("--out", type=Path, required=True)
+    make.add_argument("--commit", default="", help="part of the name of a release")
     stage = commands.add_parser("stage", help="write the chart with its components")
     stage.add_argument("--out", type=Path, required=True)
     return parser
@@ -473,7 +477,7 @@ def _execute(args: argparse.Namespace, work: Path, runner: Runner) -> int:
         shutil.copytree(bundle.chart, args.out)
         return 0
     if args.command == "build":
-        print(build(bundle, args.out))
+        print(build(bundle, args.out, args.commit))
         return 0
     findings = check(bundle)
     for finding in findings:

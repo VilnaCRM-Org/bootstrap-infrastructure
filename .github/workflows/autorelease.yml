@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm
-          python3 -I scripts/platform_bundle.py --helm "$RUNNER_TEMP/tools/bin/helm" build --out "$RUNNER_TEMP/bundle"
+          python3 -I scripts/platform_bundle.py --helm "$RUNNER_TEMP/tools/bin/helm" build --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/bundle"
       - name: Hand the files to the release
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -75,6 +75,14 @@ jobs:
           else
             echo "::notice::main has a newer commit, whose run makes the release"
           fi
+
+      # Before the next step, which pushes the tag: a tag without its release is never repaired.
+      - name: Get the files of the release
+        if: ${{ steps.tip.outputs.same == 'true' }}
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release-files
 
       - name: Conventional Changelog Action
         id: changelog
@@ -127,12 +135,6 @@ jobs:
                 await delay(backoffMs);
               }
             }
-
-      - name: Get the files of the release
-        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
-        with:
-          name: release-files
-          path: ${{ runner.temp }}/release-files
 
       - name: Create Release
         uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b

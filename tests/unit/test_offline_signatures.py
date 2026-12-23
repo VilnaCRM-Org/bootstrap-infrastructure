@@ -18,6 +18,7 @@ off = importlib.import_module("offline_signatures")
 
 DIGEST = "a" * 64
 IMAGE = f"ghcr.io/vilnacrm-org/website@sha256:{DIGEST}"
+SERVICE = "VilnaCRM-Org/website"
 
 
 class Cosign:
@@ -106,7 +107,7 @@ def test_a_check_cannot_reach_sigstore_or_reuse_its_cache(
 def test_no_check_skips_the_transparency_log(monkeypatch: pytest.MonkeyPatch) -> None:
     signing = Path("s")
     monkeypatch.setattr(Path, "read_text", lambda *_, **__: "a" * 40)
-    for flags in (off.key_flags(signing), off.keyless_flags(signing)):
+    for flags in (off.key_flags(signing), off.keyless_flags(signing, SERVICE)):
         assert flags[:2] == ["--trusted-root", "s/trusted_root.json"]
         assert not [flag for flag in flags if "insecure" in flag or "private" in flag]
 
@@ -114,7 +115,15 @@ def test_no_check_skips_the_transparency_log(monkeypatch: pytest.MonkeyPatch) ->
 def test_only_the_listed_versions_of_the_workflow_may_sign(tmp_path: Path) -> None:
     file = tmp_path / off.COMMITS
     file.write_text(f"{'a' * 40}\n{'b' * 40}\n")
-    wanted = off.keyless_flags(tmp_path)[-1]
+    flags = off.keyless_flags(tmp_path, SERVICE)
+    wanted = flags[-1]
+    prefix = "--certificate-github-workflow-"
+    pinned = {flag: flags[at + 1] for at, flag in enumerate(flags) if prefix in flag}
+    assert pinned == {
+        f"{prefix}repository": SERVICE,
+        f"{prefix}ref": "refs/heads/main",
+        f"{prefix}trigger": "push",
+    }
     name = (
         "https://github.com/VilnaCRM-Org/bootstrap-infrastructure"
         "/.github/workflows/service-publish.yml@"
@@ -125,7 +134,10 @@ def test_only_the_listed_versions_of_the_workflow_may_sign(tmp_path: Path) -> No
     for text in ("", "main\n"):
         file.write_text(text)
         with pytest.raises(off.OfflineError, match="full commits"):
-            off.keyless_flags(tmp_path)
+            off.keyless_flags(tmp_path, SERVICE)
+    for repository in ("", "website", "other/website", f"{SERVICE}/x"):
+        with pytest.raises(off.OfflineError, match="is not VilnaCRM-Org/REPOSITORY"):
+            off.keyless_flags(tmp_path, repository)
 
 
 def test_a_check_finds_the_login_of_a_private_registry() -> None:
@@ -147,34 +159,39 @@ def test_drill_passes_when_only_the_real_image_verifies(
     registry: tuple[str, dict[str, bytes]], capsys: pytest.CaptureFixture[str]
 ) -> None:
     host, store = registry
-    cosign = Cosign(0, 0, 0, 0, 1, 1, 1)
-    assert off.drill(IMAGE, host, ROOT / off.SIGNING, Path("foreign.pub"), cosign) == []
-    assert capsys.readouterr().out.count("ok: ") == 5
+    cosign = Cosign(0, 0, 0, 0, 1, 1, 1, 1)
+    signing = ROOT / off.SIGNING
+    key = Path("foreign.pub")
+    assert off.drill(IMAGE, host, signing, key, SERVICE, cosign) == []
+    assert capsys.readouterr().out.count("ok: ") == 6
     checked = [call[0][-1] for call in cosign.calls[2:]]
     fake = checked[-1]
     assert checked == [
-        *[f"{host}/offline-drill/website@sha256:{DIGEST}"] * 3,
+        *[f"{host}/offline-drill/website@sha256:{DIGEST}"] * 4,
         fake,
         fake,
     ]
     other = fake.rpartition(":")[2]
     assert json.loads(store[f"sha256:{other}"])["annotations"] == {"tampered": "true"}
     assert store[f"sha256-{other}"] == b"signatures"
-    assert "foreign.pub" in cosign.calls[4][0]
+    assert SERVICE in cosign.calls[3][0]
+    assert f"{SERVICE}-other" in cosign.calls[4][0]
+    assert "foreign.pub" in cosign.calls[5][0]
 
 
 def test_drill_names_a_changed_image_that_passes(
     registry: tuple[str, dict[str, bytes]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    cosign = Cosign(0, 0, 0, 0, 1, 1, 0)
-    failed = off.drill(IMAGE, registry[0], ROOT / off.SIGNING, Path("f"), cosign)
+    cosign = Cosign(0, 0, 0, 0, 1, 1, 1, 0)
+    signing = ROOT / off.SIGNING
+    failed = off.drill(IMAGE, registry[0], signing, Path("f"), SERVICE, cosign)
     assert failed == ["a changed image with the signatures of the real one"]
     assert "FAIL: a changed image with" in capsys.readouterr().out
 
 
 def test_drill_writes_only_to_this_machine() -> None:
     with pytest.raises(off.OfflineError, match="needs a registry such as"):
-        off.drill(IMAGE, "ghcr.io", Path("s"), Path("f"), Cosign())
+        off.drill(IMAGE, "ghcr.io", Path("s"), Path("f"), SERVICE, Cosign())
     with pytest.raises(off.OfflineError, match="only to a registry on this machine"):
         off.tamper(IMAGE)
 
@@ -202,13 +219,13 @@ def test_the_commands(
 
     monkeypatch.setattr(off, "verified", verified)
     assert off.main(["verify", "--image", IMAGE]) == 0
-    assert off.main(["verify", "--image", IMAGE, "--keyless"]) == 1
+    assert off.main(["verify", "--image", IMAGE, "--keyless", SERVICE]) == 1
     assert ["--key" in flags for flags in seen] == [True, False]
     monkeypatch.setattr(off, "mirror", lambda image, to: f"{to}!")
     assert off.main(["mirror", "--image", IMAGE, "--to", "reg.example/web"]) == 0
     results: Iterator[list[str]] = iter([[], ["case"]])
     monkeypatch.setattr(off, "drill", lambda *_: next(results))
-    command = ["drill", "--image", IMAGE, "--foreign-key", "f"]
+    command = ["drill", "--image", IMAGE, "--foreign-key", "f", "--repository", SERVICE]
     assert [off.main(command), off.main(command)] == [0, 1]
     assert "reg.example/web!" in capsys.readouterr().out
 

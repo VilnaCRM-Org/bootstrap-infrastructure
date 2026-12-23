@@ -4,8 +4,7 @@ For a client who runs VilnaCRM without us (S7.9, S7.10, S23.4; issues 452, 453 a
 only Helm and `kubectl`. Nothing of our hosting (Contabo, Cloudflare, Pulumi) is needed.
 
 **State:** the bundle has the shared components of the platform. Databases, Kafka, Valkey and
-feature flags are not in it yet; the switch table marks what is missing. No bundle has been
-published so far.
+feature flags are not in it yet; the switch table marks what is missing.
 
 ## Checklist
 
@@ -20,7 +19,7 @@ published so far.
 - [ ] One DNS record for each host, pointing at your load balancer or nodes.
 - [ ] A copy of the bundle from the releases of our repository. It has no signature yet, and who can
       change a release can change `SHA256SUMS` too. So **compare the SHA-256 of the archive itself**
-      (`sha256sum vilna-platform-bundle-<version>.tar.gz`) with the one that we tell you over another
+      (`sha256sum vilna-platform-bundle-<version>-<commit>.tar.gz`) with the one that we tell you over another
       channel, such as the phone. This covers the charts, the digests of all components and the key
       `cosign.pub`. The key alone is not enough: it proves only the images of our own services.
 - [ ] Your own sealing key, stored offline **before** the first Secret is sealed
