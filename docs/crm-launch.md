@@ -20,7 +20,7 @@ saw what the column "Must be seen" says. Otherwise stop.
 | Add-on `argo-rollouts-crm` | An Application without objects. A second controller, because v1.10.2 watches one namespace or all of them |
 | Edge, holding page, observability, status page | They render the same objects as before. `app` stays on the holding page |
 | `promote.yml`, `service-rollback.yml` | Runs for the website work as before. The CRM has its own schedule, and its jobs are skipped until its own switch is on |
-| `release-pr.yml` | Its list comes from the tenant catalog, so it now also names `crm` and says `none` until `release.yaml` exists there |
+| `release-pr.yml` | The CRM has its own schedule there too. Its runs say `none` until `release.yaml` exists in `crm` |
 | Cloudflare cache rule | Not created. The switch `edgeCache.app` is not in any stack file, so no preview shows a change |
 
 ## One service cannot stop the other
@@ -41,8 +41,8 @@ Six things are still shared:
 1. **The branch `deploy/prod` of `crm` must exist before `deploy.prod: true`.** Argo CD reads all services in one
    ApplicationSet. A missing branch stops the updates of the website too. A `release.yaml` that is not valid YAML probably
    does the same, in test from step 7 on. It was not tried. The required check `release / Release shape` refuses such a file.
-2. `RELEASE_AUTOMATION_ENABLED` and `RELEASE_AUTO_MERGE` count for both services. A refused CRM release makes the run of
-   `release-pr.yml` red, but the website release still opens.
+2. `RELEASE_AUTOMATION_ENABLED` and `RELEASE_AUTO_MERGE` count for both services. Each service has its own runs of
+   `release-pr.yml`, and the App merges only where the [rules of the service](automatic-releases.md) are complete.
 3. Traefik, the metrics store and the nodes. Step 6 restarts Traefik once.
 4. The entry point for the synthetic load. Its listener has no host, so after step 6 a route of the CRM could name a host
    of the website there. Visitors never use it. The website canary would lose its requests and pause. Step 2
@@ -55,13 +55,13 @@ Six things are still shared:
 ## Decisions of the owner
 
 Decided on 2026-12-24: the CRM gets its own rollouts controller, not one with rights in all namespaces. It costs 50m CPU and
-128 MiB in test, twice that in prod.
+128 MiB in test, twice that in prod. The robot may merge CRM releases too, after the settings of
+[Automatic releases](automatic-releases.md) for `crm`.
 
-Still open. Neither is needed for the merge of the platform pull request:
+Still open. It is not needed for the merge of the platform pull request:
 
 | Before | Question | Recommended |
 | --- | --- | --- |
-| Step 4 | May the robot merge CRM releases too? `RELEASE_AUTO_MERGE` is one switch for both, and the approval of 2026-12-23 is about the website | Answer before the App is installed on `crm`. If not, the switch must become separate first |
 | Step 10 | The app is public on `app.vilnacrm.com` as soon as it serves. Is it ready for that, with its API? | Only after a check in test |
 
 ## Part 1: before the first release
