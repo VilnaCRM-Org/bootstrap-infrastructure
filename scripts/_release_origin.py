@@ -20,7 +20,7 @@ from typing import Any
 
 from _release_change import ChangeError, files
 from _release_history import Releases
-from _release_http import GitHub
+from _release_http import GitHub, NotTextError
 from release_record import RELEASE_PATH, SHA_RE, parse
 
 # Who may merge code that is released: account id and login. The id decides, because a
@@ -206,7 +206,7 @@ class Origin:
         """Return a file as text; raise when it is absent or no plain text."""
         try:
             found = self.github.file(self.repo, name, ref)
-        except UnicodeDecodeError:
+        except NotTextError:
             found = None
         if found is None or CONTROL_RE.search(found[0]):
             raise OriginError(f"{name} of {ref} is missing or not plain text")

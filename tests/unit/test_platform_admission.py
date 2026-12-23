@@ -587,6 +587,34 @@ def test_no_service_of_the_chart_selects_the_load_pods() -> None:
     assert all(f"'{name}'" in policy for name in labels if "egress" not in name)
 
 
+def test_the_job_policy_is_asked_as_the_controller_of_the_namespace() -> None:
+    accounts = {
+        "website": pa.ROLLOUTS_USER,
+        "website-test": pa.ROLLOUTS_USER,
+        "crm": pa.CRM_ROLLOUTS_USER,
+        "crm-test": pa.CRM_ROLLOUTS_USER,
+    }
+    for namespace, account in accounts.items():
+        asked = []
+
+        def runner(argv: list[str], **_kwargs: Any) -> Any:
+            asked.append(argv[argv.index("--as") + 1])  # noqa: B023
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        kube = pa.pt.Kube(
+            runner=runner,
+            sleep=lambda _: None,
+            monotonic=lambda: 0.0,
+            kubectl="kc",
+            kubeconfig="cfg",
+            timeout=10,
+        )
+        # Nothing refused the Job, so the policy is not active there.
+        with pytest.raises(pa.pt.E2EError, match=f"in namespace {namespace}$"):
+            pa._require_job_policy(kube, namespace)
+        assert asked == [account]
+
+
 def test_the_review_fails_where_the_job_policy_does_not_react(capsys: Any) -> None:
     cluster = Cluster("Audit")
     cluster.without_role = set()

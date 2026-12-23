@@ -126,7 +126,7 @@ class History:
             return RECORD.replace("a" * 40, self.prod), "blob"
         found = self.trees[ref].get(path)
         if found and found[1] == "binary":
-            b"\xff".decode()
+            raise web.NotTextError(path)
         return (found[1], "blob") if found else None
 
     def call(self, method: str, path: str, payload: Any = None) -> Any:

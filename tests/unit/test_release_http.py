@@ -110,7 +110,7 @@ def test_file_returns_text_and_blob_or_none() -> None:
 )
 def test_a_path_without_a_text_file_is_a_failed_request(document: Any) -> None:
     opener = FakeOpener(json.dumps(document).encode())
-    with pytest.raises(web.HttpError, match="is no text file"):
+    with pytest.raises(web.NotTextError, match="^a of o/r is no text file$"):
         web.GitHub(TOKEN, opener).file("o/r", "a", SHA)
 
 
@@ -153,6 +153,14 @@ def test_registry_token_is_none_for_an_unreadable_package() -> None:
         assert web.Registry(FakeOpener(http_error(status))).token("x") is None
     with pytest.raises(web.HttpError):
         web.Registry(FakeOpener(http_error(502))).token("x")
+
+
+@pytest.mark.parametrize(
+    "body", [b"[]", b"no json", b"\xff", b'{"annotations": ["a"]}', b"[" * 100_000]
+)
+def test_a_tag_without_a_manifest_is_a_failed_request(body: bytes) -> None:
+    with pytest.raises(web.HttpError, match="is no manifest"):
+        web.Registry(FakeOpener(body)).manifest("a/b", "source-1", "anonymous")
 
 
 def test_manifest_digest_is_computed_from_the_bytes() -> None:

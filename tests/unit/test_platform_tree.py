@@ -2565,7 +2565,9 @@ def test_the_controller_of_the_crm_is_a_copy_of_the_first() -> None:
         # Off until the launch of the CRM (docs/crm-launch.md).
         assert got == {**want, "enabled": False}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
-        assert "argo-rollouts-crm" not in spaces["namespaces"], env
+        # The namespace may come first, never the add-on.
+        space = spaces["namespaces"].get("argo-rollouts-crm", {"enabled": False})
+        assert space["enabled"] or not got["enabled"], env
     want, got = (load(ROOT, f"{item}/values.yaml") for item in (ROLLOUTS, crm))
     # The first add-on owns the CRDs.
     del want["argo-rollouts"]["crdAnnotations"]
