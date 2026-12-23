@@ -455,3 +455,11 @@ assert_help_target() {
   [[ "$output" == *"uv run cyclonedx-py environment"* ]]
   [[ "$output" == *"python-environment.cdx.json"* ]]
 }
+
+@test "make test-guardrails runs the pre-apply guard offline" {
+  run make -n test-guardrails
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"uv run python ./scripts/contabo_guard_battery.py"* ]]
+  [[ "$output" != *" -e "* ]]
+}

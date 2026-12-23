@@ -39,7 +39,9 @@ def test_documentation_links_point_to_files() -> None:
     dead = [
         f"{page.relative_to(ROOT)}: {target}"
         for page in pages
-        for target in re.findall(r"\]\(([^)#\s]+)[^)]*\)", page.read_text())
+        for target in re.findall(
+            r"\]\(([^)#\s]+)[^)]*\)", re.sub(r"`[^`\n]*`", "", page.read_text())
+        )
         if "://" not in target
         and not target.startswith("mailto:")
         and not (page.parent / target).exists()
@@ -263,3 +265,12 @@ def test_issue20_closeout_evidence_tracks_external_manual_steps() -> None:
 
     assert "No secret values" in closeout  # nosec B101
     assert "SecretAccessKey" not in closeout  # nosec B101
+
+
+def test_dependabot_watches_the_pulumi_projects() -> None:
+    """Both live projects pin their packages below ``pulumi/``, not in ``uv.lock``."""
+    updates = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
+    watched = {(u["package-ecosystem"], u["directory"]) for u in updates["updates"]}
+    assert ("pip", "/pulumi") in watched  # nosec B101
+    for project in ("clusters", "state-backend"):
+        assert (ROOT / "pulumi" / project / "requirements.txt").is_file()  # nosec B101
