@@ -68,6 +68,9 @@ only when all of the following hold:
   hash covers the version, changing only `provider_version` in the front
   matter, even together with the pin, fails until the record is signed again.
 
+It also reads `pulumi/clusters/requirements.txt` and refuses a line that is not an
+exact `name==x.y.z` pin.
+
 The `apply-guard` job of the workflow runs `pin` before every `up`, so an
 unsigned or stale record blocks every apply.
 

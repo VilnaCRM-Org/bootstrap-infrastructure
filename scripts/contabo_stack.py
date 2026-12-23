@@ -77,6 +77,16 @@ CREDENTIAL_ENV = (
     "CNTB_OAUTH2_USER",
     "CNTB_OAUTH2_PASS",
 )
+# Which human step (docs/cluster-secrets.md, "Human steps") provides each input.
+HUMAN_STEP_INPUTS = {
+    "H1 (Contabo API credentials)": CREDENTIAL_ENV,
+    "H2 (Cloudflare account and API token)": ("R2_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"),
+    "H3 (state backend token and passphrase)": (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "PULUMI_CONFIG_PASSPHRASE",
+    ),
+}
 PAGE_SIZE = 100
 REDACTED = "[redacted]"
 SENSITIVE_KEY_PARTS = (
@@ -160,6 +170,22 @@ def credentials_from_env(environ: Mapping[str, str]) -> Credentials:
     if missing:
         raise StackError(f"missing environment variables: {', '.join(missing)}")
     return Credentials(*(environ[name] for name in CREDENTIAL_ENV))
+
+
+def missing_human_steps(environ: Mapping[str, str]) -> list[str]:
+    """Return one line per human step with an empty input; names only, no value.
+
+    Without ``R2_ACCOUNT_ID`` a preview uses a throw-away local backend, so only
+    the Contabo credentials are needed; the workflow itself refuses ``up`` then.
+    """
+    steps = dict(HUMAN_STEP_INPUTS)
+    if not environ.get("R2_ACCOUNT_ID"):
+        steps = {step: names for step, names in steps.items() if step.startswith("H1")}
+    empty = {
+        step: [name for name in names if not environ.get(name)]
+        for step, names in steps.items()
+    }
+    return [f"{step}: {', '.join(names)}" for step, names in empty.items() if names]
 
 
 def credential_values(environ: Mapping[str, str]) -> tuple[str, ...]:
@@ -790,6 +816,7 @@ def run_checks(
         guard.check_firewall_steps(preview, config),
         guard.check_edge_tls(preview, config),
         guard.check_zero_trust(preview, config),
+        guard.check_r2_account(preview, config),
         guard.check_unset_import(config, operation),
         guard.check_unset_product(config, operation),
     ]
@@ -1430,6 +1457,7 @@ def _build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     found = commands.add_parser("discover", help="list instances and firewalls")
     found.add_argument("--output", type=Path)
+    commands.add_parser("preflight", help="name the human step of a missing input")
     backend = commands.add_parser(
         "backend-url", help="build the R2 state-backend login URL (G1)"
     )
@@ -1505,6 +1533,18 @@ def _write_json(path: Path, document: object) -> None:
     """Write a JSON document with a trailing newline."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+
+
+def _run_preflight(_args: argparse.Namespace, context: Context) -> int:
+    """Refuse a run whose human steps are not done; print input names only."""
+    missing = missing_human_steps(context.environ)
+    if missing:
+        raise StackError(
+            "human step not done (docs/cluster-secrets.md), empty inputs: "
+            + "; ".join(missing)
+        )
+    print("every input of the human steps H1 to H3 that this run needs is set")
+    return EXIT_OK
 
 
 def _run_discover(args: argparse.Namespace, context: Context) -> int:
@@ -1650,6 +1690,7 @@ def _run_verify_dispatch(args: argparse.Namespace, _context: Context) -> int:
 
 
 COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
+    "preflight": _run_preflight,
     "discover": _run_discover,
     "backend-url": _run_backend_url,
     "check": _run_check,

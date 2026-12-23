@@ -160,10 +160,9 @@ edge pass already refreshes every `Ruleset`.
 Owner step: the clusters admin token needs the zone permission group
 `Cache Settings Write` and the edge read token `Cache Settings Read`
 (dashboard names `Cache Rules Edit` and `Cache Rules Read`) on the zone, next
-to the groups above. The live tokens do not have them: the permission is in
-`pulumi/state-backend/__main__.py` since 2026-12-22, 18:15 (Asia/Tbilisi), and the last
-`make state-backend-up` in the local history of the owner's machine ran at 02:52 on that day. Only after `make state-backend-up` set `edgeCache.enabled: true`
-in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
+to the groups above. The live tokens do not have them yet: `make state-backend-up`
+has not run since the permission came into `pulumi/state-backend/__main__.py`. After it,
+set `edgeCache.enabled: true` in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
 `/pulumi test up`; repeat for prod. Check while
 the website, not the holding page, serves the host, because the holding page
 never sends `immutable`. First purge the cache of the zone once (dashboard, Caching,

@@ -166,6 +166,26 @@ def test_main_reports_every_host(
     assert "no published host" in capsys.readouterr().out
 
 
+def test_workflow_watches_the_schedules_without_a_secret() -> None:
+    """S39.6 and S37.2: the watch runs outside the workflows that it watches."""
+    job = yaml.safe_load(WORKFLOW.read_text("utf-8"))["jobs"]["watch"]
+    assert job["needs"] == "dispatch-guard"
+    assert job["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "issues": "write",
+    }
+    assert job["steps"][0]["with"]["ref"] == (
+        "${{ github.event.repository.default_branch }}"
+    )
+    run = job["steps"][-1]["run"]
+    assert (
+        "contabo-state-backup.yml/runs?branch=main&event=schedule&status=success" in run
+    )
+    for command in ("schedule_watch.py", "gh issue create", "gh issue close"):
+        assert command in run
+
+
 def test_workflow_probes_both_stacks_without_a_secret() -> None:
     text = WORKFLOW.read_text("utf-8")
     document: dict[Any, Any] = yaml.safe_load(text)

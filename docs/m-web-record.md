@@ -20,8 +20,9 @@ These are the only steps that a person must do.
 | H8 | Permissions of the organization GitHub App | Organization owner | Consent of an owner | The App secrets date from 2026-12-20 and 2026-12-22. The consent date is to be recorded by the owner |
 
 Without the state credentials nothing changes: `/pulumi ... up` and `Contabo State Backup`
-refuse to run without `R2_ACCOUNT_ID`, and `pulumi login` fails without the R2 keys. A
-preview without `R2_ACCOUNT_ID` uses an empty temporary backend.
+refuse to run without `R2_ACCOUNT_ID`, and `contabo_stack.py preflight` stops a preview or
+an `up` with an empty input and names its step, H1, H2 or H3. A preview without
+`R2_ACCOUNT_ID` uses an empty temporary backend and needs only H1.
 
 ## Cost
 
@@ -38,7 +39,8 @@ when the stack files declare another number of servers.
 - The sum has 4 servers, 1.13 EUR for about 100 GB on R2, a region fee of 5 EUR and
   20 percent VAT. The working rate is 1.19 USD per EUR.
 - The prices are the planning values of the strategy, section 10.2. The owner compares
-  them with the first invoice: price per server, the UK region fee and any setup fee.
+  them with the first invoice: price per server, the UK region fee and any setup fee. The
+  fields `invoiceDate` and `setupFeeEur` under `prices` in the ledger are empty until then.
 - The memory figures behind the choice of server are planning values as well (S30.5).
 - All servers run on the monthly term. The owner confirms it on the order page.
 
@@ -53,7 +55,27 @@ when the stack files declare another number of servers.
 | Cost | Under the cap in all three scenarios |
 | Data | Every service starts empty |
 | Host placement (R53) | Open: ask Contabo support whether the three servers are on different hosts |
-| P0 items outside M-WEB (S0.6, S21.6, S24.1, S25.6, S26.2 to S26.4, S28.5, S30.5, S31.5, S39.1, S39.5) | Open: owner and date for each before the P1 exit |
+| Size of E19 (website) | 32 engineer-days in 14 stories, from the plan. The owner keeps the scope and launches without the sign-up form |
+
+### P0 items outside M-WEB
+
+The website does not need them. Each needs an owner and a date before the P1 exit. All
+twelve issues are open on 2026-12-23.
+
+| Story | Issue | Subject | Owner | Date |
+| --- | --- | --- | --- | --- |
+| S0.6 | #374 | Issue and pull request clean-up | to be recorded by the owner | to be recorded by the owner |
+| S21.6 | #601 | E21 spike report and estimates | to be recorded by the owner | to be recorded by the owner |
+| S24.1 | #612 | arm64 check of every base image | to be recorded by the owner | to be recorded by the owner |
+| S25.6 | #622 | E25 spike record | to be recorded by the owner | to be recorded by the owner |
+| S26.2 | #624 | agentgateway matrix | to be recorded by the owner | to be recorded by the owner |
+| S26.3 | #625 | Traefik matrix | to be recorded by the owner | to be recorded by the owner |
+| S26.4 | #626 | Envoy Gateway matrix | to be recorded by the owner | to be recorded by the owner |
+| S28.5 | #637 | E28 spike record | to be recorded by the owner | to be recorded by the owner |
+| S30.5 | #650 | Platform memory measurement | to be recorded by the owner | to be recorded by the owner |
+| S31.5 | #656 | E31 decision record | to be recorded by the owner | to be recorded by the owner |
+| S39.1 | #761 | Register of old ids and AWS sweep | to be recorded by the owner | to be recorded by the owner |
+| S39.5 | #765 | Mail relay and outbound port check | to be recorded by the owner | to be recorded by the owner |
 
 ## Open prod
 

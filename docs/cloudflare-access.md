@@ -618,15 +618,20 @@ neither the host nor the rule exists. The enable order and the way back are in
 
 ## External probe
 
-`contabo-site-probe.yml` asks every published name from outside, twice an hour, without a
-secret (issue 392). The list comes from the stack files, so a new host is probed when its
-switch is merged. A served public host must answer 200. A `kube-<node>` or `status` host
-must send a visitor without a login to the login page of our own Access team. Only the test
-file names it (`statusPage.teamDomain`); it counts for every stack of the same Cloudflare
-account, so give the probe both files. After three failed tries
-the job opens the issue "A published hostname fails the external probe" and updates its
-text; the next good run closes it. GitHub can start a schedule late, so an outage of a few
-minutes can pass unseen.
+`contabo-site-probe.yml` asks every published name from outside, without a secret (issue
+392). Its schedule asks for two runs an hour; GitHub can start them late or drop some, so a
+short outage can pass unseen. The list comes from the stack files, so a new host is probed
+when its switch is merged. A served public host must answer 200. A `kube-<node>` or `status`
+host must send a visitor without a login to the login page of our own Access team. Only the
+test file names it (`statusPage.teamDomain`); it counts for every stack of the same
+Cloudflare account, so give the probe both files. After three failed tries the job opens the
+issue "A published hostname fails the external probe" and updates its text; the next good
+run closes it.
+
+The job `watch` of the same workflow opens the issue "A scheduled check stopped or the state
+backup is late" when GitHub does not run a workflow of this repository, or when no scheduled
+state backup was good in the last 30 hours. If somebody disables this workflow itself,
+nothing reports it.
 
 By hand: `uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.*.yaml`.
 

@@ -11,7 +11,9 @@ credential-free job split (H3) and the backend-URL consistency check (G1).
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -478,6 +480,7 @@ def test_pulumi_permissions_are_least_privilege() -> None:
         "pull-requests": "write",
     }
     assert PULUMI_JOBS["apply-report"]["permissions"] == {
+        "actions": "read",
         "issues": "write",
         "pull-requests": "write",
     }
@@ -1299,6 +1302,55 @@ def test_apply_report_includes_the_reinstall_result() -> None:
     step = _steps(PULUMI_JOBS, "apply-report")[0]
     assert step["env"]["REINSTALL_RESULT"] == "${{ needs.reinstall-run.result }}"
     assert "reinstall=${REINSTALL_RESULT}" in step["run"]
+
+
+@pytest.mark.parametrize(("api_status", "expected"), [(0, "apply 61s"), (1, "unknown")])
+def test_apply_report_lists_the_stage_durations(
+    tmp_path: Path, api_status: int, expected: str
+) -> None:
+    """S39.7: the comment holds a duration per job, also when the API fails."""
+    jobs = [
+        ("apply", "success", "2026-12-23T10:00:00Z", "2026-12-23T10:01:01Z"),
+        ("reinstall", "skipped", "2026-12-23T10:01:01Z", "2026-12-23T10:01:01Z"),
+        ("report", None, "2026-12-23T10:01:01Z", None),
+    ]
+    keys = ("name", "conclusion", "started_at", "completed_at")
+    answer = {"jobs": [dict(zip(keys, job, strict=True)) for job in jobs]}
+    (tmp_path / "jobs.json").write_text(json.dumps(answer), "utf-8")
+    fake = tmp_path / "gh"
+    fake.write_text(
+        "#!/bin/bash\n"
+        'if [ "$1" = api ]; then\n'
+        f"  [ {api_status} = 0 ] || exit 1\n"
+        f'  jq -r "${{@: -1}}" "{tmp_path}/jobs.json"\n'
+        "else\n"
+        '  echo "${@: -1}"\n'
+        "fi\n",
+        "utf-8",
+    )
+    fake.chmod(0o755)
+    (step,) = _steps(PULUMI_JOBS, "apply-report")
+    names = {*step["env"], "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"}
+    environment = dict.fromkeys(names, "x") | {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+    result = subprocess.run(
+        ["bash", "-c", step["run"]],
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert f"Stage durations: {expected}." in result.stdout
+
+
+def test_preflight_runs_first_and_every_python_pin_is_checked() -> None:
+    """S39.2 and S1.1: the human steps and the exact pins stop a run early."""
+    for job in ("preview-run", "apply-plan"):
+        run = _secret_step(job)["run"]
+        preflight = run.index("contabo_stack.py preflight")
+        assert preflight < run.index("pulumi login")
+        assert preflight < run.index("contabo_stack.py discover")
+    guards = "".join(s.get("run", "") for s in _steps(PULUMI_JOBS, "apply-guard"))
+    assert '--requirements "${PROJECT_DIR}/requirements.txt"' in guards
 
 
 def test_repo_revision_is_logged_and_reported() -> None:

@@ -31,6 +31,8 @@ that step.
 | Before | Question |
 | --- | --- |
 | Step 7 | The site reports its own health, and a rollback after a finished promotion takes about 11 to 22 minutes. Accept both? ([The risk that remains](service-release.md#the-risk-that-remains)) |
+| Step 13 | Has step 6 of [Edge](edge.md#enable) passed in test: weights, and a Traefik restart under load? It is a condition, not a choice |
+| Step 13 | Without kube credentials nobody can check that no prod pod breaks the hostPort policy ([Edge](edge.md#hostport-policy)). Accept the risk? Such a pod keeps running, but does not start again |
 | Step 13 | Make kube credentials for prod first ([Personal kube credentials](cloudflare-access.md#personal-kube-credentials), not tried yet, start with test), or accept that nobody can look into the cluster? Without them step 18 is the first proof of everything in prod |
 | Step 13 | No alert reaches a person yet. Choose a receiver first ([Observability](observability.md)), or accept it? |
 | Step 16 | Accept the open items of the website, listed in `docs/runbooks/first-serve.md` of `website`? |
@@ -72,7 +74,7 @@ prod in that time.
 | 15 | Owner | Pause the watch, when `deploy/prod` exists and no run of `promote.yml` is in progress: `gh variable delete PROMOTION_AUTOMATION_ENABLED -R VilnaCRM-Org/bootstrap-infrastructure` | `gh variable list` does not show it. The text `false` is not enough | Set it to `true`, but not between 16 and 20 |
 | 16 | Claude, owner merges | `deploy.prod: true` in `platform/tenancy/tenants/website.yaml`. Never before step 10 | The checks of the pull request are green. With credentials: the Application of the website is Healthy | Revert. Nobody can reach the pods |
 | 17 | Claude, owner merges | Take the apex and `www` out of the hosts of the holding page in prod | The checks are green | Revert, and the holding page has the hosts again |
-| 18 | Claude, owner approves | **First serve, on `www` only.** `publicHosts` in `Pulumi.main.yaml`: `enabled: true`, `serve: true`, `hosts: [www]`, prod apply | 1 create `zt-dns-public-www`, 1 update `zt-config-main-ingress`. Then the [checks from outside](#checks-of-steps-18-and-19) on `www` | Revert step 17: the holding page answers. Or `serve: false`: `www` answers 404 |
+| 18 | Claude, owner approves | **First serve, on `www` only.** `publicHosts` in `Pulumi.main.yaml`: `enabled: true`, `serve: true`, `hosts: [www]`, prod apply | 1 create `zt-dns-public-www`, 1 update `zt-config-main-ingress`. Then the [checks from outside](#checks-of-steps-18-and-19) on `www` | `serve: false` and a prod apply: `www` answers 404. Quicker, but not proven: revert step 17, and the holding page should answer, because its route is older. If the website still answers, use `serve: false` |
 | 19 | Owner | **The apex.** `hosts: [apex, www, app]`, prod apply | 2 creates `zt-dns-public-apex` and `zt-dns-public-app`, 1 update `zt-config-main-ingress`. The same checks on the apex. `app` shows the holding page | As in step 18. The DNS records stay |
 | 20 | Owner | End the pause: step 7 again, both commands | The run writes the tag `prod/healthy-<commit>` after about five minutes. The tag is **permanent** | On `failed` nothing older exists: do the way back of step 18, close the `hold-prod` issue when prod is healthy, release a newer version |
 | 21 | Claude | Start **Uptime check** in `website` and **Contabo Site Probe** here. Write the date into [Time to first serve](time-to-first-serve.md) | Both runs are green | |

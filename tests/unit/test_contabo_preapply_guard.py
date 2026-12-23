@@ -1197,6 +1197,34 @@ def test_main_pin_ok_and_findings(
     assert guard.main(argv) == guard.EXIT_FINDINGS
 
 
+@pytest.mark.parametrize(
+    ("text", "ok"),
+    [
+        ("# comment\n\npulumi==3.223.0\npulumi-cloudflare==6.15.0\n", True),
+        ("pulumi>=3.223.0\n", False),
+        ("pulumi==3.*\n", False),
+        ("pulumi\n", False),
+        ("-r other.txt\n", False),
+        ("pulumi==3.223.0 ; python_version > '3'\n", False),
+        ("", False),
+    ],
+)
+def test_main_pin_requires_exact_python_requirements(
+    tmp_path: Path, text: str, ok: bool
+) -> None:
+    """S1.1: every provider package of the project is an exact pin."""
+    argv = ["pin", "--pulumi-yaml", str(_write(tmp_path, "Pulumi.yaml", PULUMI_YAML))]
+    argv += ["--record", str(_write(tmp_path, "record.md", _record()))]
+    argv += ["--requirements", str(_write(tmp_path, "requirements.txt", text))]
+    assert guard.main(argv) == (guard.EXIT_OK if ok else guard.EXIT_FINDINGS)
+
+
+def test_committed_python_requirements_are_exact_pins() -> None:
+    """The committed file passes the check that the apply runs."""
+    path = Path(__file__).resolve().parents[2] / "pulumi/clusters/requirements.txt"
+    assert guard.check_requirements(path.read_text("utf-8")).ok
+
+
 def test_main_pin_distinguishes_syntax_errors_from_findings(tmp_path: Path) -> None:
     """A YAML syntax error and an unreadable file exit 3; a bad pin exits 1."""
     record = _write(tmp_path, "record.md", _record())

@@ -370,6 +370,12 @@ def _warn_ignored_public_hosts(settings: dict[str, Any] | None) -> None:
         )
 
 
+def endpoints(node_names: list[str], settings: dict[str, Any] | None) -> dict[str, str]:
+    """Return the Kubernetes API address per node; only with an Access host."""
+    names = node_names if settings and _access_ready(settings) else []
+    return {node: f"https://{_hostname(node, settings or {})}" for node in names}
+
+
 def declare(
     provider: Any,
     account_id: str,
