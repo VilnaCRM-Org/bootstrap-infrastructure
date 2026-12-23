@@ -2512,6 +2512,7 @@ def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
 def test_pt012_only_the_rollouts_rbac_may_name_the_api_group(tree: Path) -> None:
     rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
     write(tree, pt.ARGO_RBAC_FILE, rule)
+    write(tree, pt.CRM_RBAC_FILE, rule)
     write(tree, pt.STATUS_RBAC_FILE, rule)
     write(tree, f"{ROLLOUTS}/templates/other.yaml", rule)
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
@@ -2548,6 +2549,56 @@ def test_the_rollouts_project_cannot_grant_cluster_wide_rights() -> None:
     for docs in load(ROOT, RBAC_FILE).values():
         assert {doc["kind"] for doc in docs} == {"Role", "RoleBinding"}
         assert {doc["roleRef"]["kind"] for doc in docs if "roleRef" in doc} == {"Role"}
+
+
+def renamed(node: Any) -> Any:
+    """What the add-on of the website would be for the service crm."""
+    text = yaml.safe_dump(node, sort_keys=True).replace("website", "crm")
+    return yaml.safe_load(text)
+
+
+def test_the_controller_of_the_crm_is_a_copy_of_the_first() -> None:
+    crm = "platform/addons/argo-rollouts-crm"
+    for env in pt.ENVIRONMENTS:
+        want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"))
+        got = load(ROOT, f"{crm}/values-{env}.yaml")
+        # Off until the launch of the CRM (docs/crm-launch.md).
+        assert got == {**want, "enabled": False}, env
+        spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
+        # The namespace may come first, never the add-on.
+        space = spaces["namespaces"].get("argo-rollouts-crm", {"enabled": False})
+        assert space["enabled"] or not got["enabled"], env
+    want, got = (load(ROOT, f"{item}/values.yaml") for item in (ROLLOUTS, crm))
+    # The first add-on owns the CRDs.
+    del want["argo-rollouts"]["crdAnnotations"]
+    assert got["argo-rollouts"].pop("installCRDs") is False
+    assert got == want
+    archive = "charts/argo-rollouts-2.43.12.tgz"
+    first, second = ((ROOT / item / archive).read_bytes() for item in (ROLLOUTS, crm))
+    assert first == second
+
+
+def test_the_controller_of_the_crm_has_the_same_rights_in_its_own_namespaces() -> None:
+    first, second = (
+        load(ROOT, RBAC_FILE),
+        load(ROOT, "platform/rbac/argo-rollouts-crm.yaml"),
+    )
+    assert first.keys() == second.keys()
+    for env, docs in second.items():
+        spaces = {doc["metadata"]["namespace"] for doc in docs}
+        service = "crm" if env == "prod" else "crm-test"
+        assert spaces == {"argo-rollouts-crm", service}
+        for want, got in zip(first[env], docs, strict=True):
+            assert got["metadata"]["name"] == want["metadata"]["name"]
+            assert got.get("rules") == want.get("rules")
+            assert got.get("roleRef") == want.get("roleRef")
+            account = {"kind": "ServiceAccount", "name": "argo-rollouts-crm"}
+            subject = {**account, "namespace": "argo-rollouts-crm"}
+            assert got.get("subjects", [subject]) == [subject]
+    spec = load(ROOT, "platform/projects/addon-argo-rollouts-crm.yaml")["spec"]
+    assert spec["clusterResourceWhitelist"] == []
+    targets = {item["namespace"] for item in spec["destinations"]}
+    assert targets == {"argo-rollouts-crm", "crm", "crm-test"}
 
 
 # ------------------------------------------------ objects wrapped in a List

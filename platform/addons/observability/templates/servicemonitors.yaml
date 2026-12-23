@@ -50,16 +50,16 @@ spec:
           sourceLabels: [__name__]
           regex: traefik_(router|service)_(requests_total|request_duration_seconds_.+)|traefik_config_.+|process_.+
 {{- end }}
-{{- if eq .namespace "argo-rollouts" }}
+{{- if has .namespace (list "argo-rollouts" "argo-rollouts-crm") }}
 ---
 # The phase and the ready pods of every Rollout.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: argo-rollouts
+  name: {{ .namespace }}
 spec:
   namespaceSelector:
-    matchNames: [argo-rollouts]
+    matchNames: [{{ .namespace }}]
   selector:
     matchLabels:
       app.kubernetes.io/name: argo-rollouts

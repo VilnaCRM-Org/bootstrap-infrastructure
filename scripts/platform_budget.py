@@ -34,10 +34,12 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # The share of each add-on in MB, from the memory plan in migration-strategy.md, 10.2.
 # These request more than that plan, and nobody has measured yet that less is enough:
 # Argo Rollouts 268 (plan 70), cloudflared 134 (100), edge 210 (200) and Sealed Secrets,
-# still off (40). The plan does not know holding-page and status-page.
+# still off (40). The plan does not know holding-page, status-page and the second
+# controller argo-rollouts-crm, still off, which gets what the first one has.
 SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,
+    "argo-rollouts-crm": 270,
     "cert-manager": 120,
     "cloudflared": 135,
     "edge": 210,

@@ -10,11 +10,11 @@ apiServer:
 
 # Other namespaces with scrape targets, each with the pod ports that vmagent may
 # reach there: {namespace: edge, ports: [9100]}, {namespace: argo-rollouts, ports:
-# [8090]}, {namespace: cert-manager, ports: [9402]}, {namespace: argocd, ports: [8082]}
-# and {namespace: cloudflared, ports: [2000]}. They also turn on the ServiceMonitors of
-# Traefik, of the Argo Rollouts controller, of cert-manager, of the Argo CD controller
-# and of the tunnel, the last three with their alerts. vmagent gets a Role in each; the
-# one in `argocd` is part of the add-on argocd (metricsReader there).
+# [8090]}, the same for argo-rollouts-crm, {namespace: cert-manager, ports: [9402]},
+# {namespace: argocd, ports: [8082]} and {namespace: cloudflared, ports: [2000]}. They also
+# turn on the ServiceMonitors of Traefik, of the Argo Rollouts controllers, of cert-manager,
+# of the Argo CD controller and of the tunnel, the last three with their alerts. vmagent
+# gets a Role in each; the one in `argocd` is part of the add-on argocd (metricsReader there).
 targets: []
 
 # Other namespaces whose own ServiceMonitors count. The operator gets a Role in each.

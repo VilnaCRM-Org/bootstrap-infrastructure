@@ -129,7 +129,13 @@ spec:
           annotations:
             summary: This is a test of the receiver. Nothing is wrong.
         {{- end }}
-        {{- range $job := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
+        {{- $jobs := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
+        {{- range .Values.targets }}
+        {{- if eq .namespace "argo-rollouts-crm" }}
+        {{- $jobs = append $jobs "argo-rollouts-crm-metrics" }}
+        {{- end }}
+        {{- end }}
+        {{- range $job := $jobs }}
         - alert: MetricsSourceMissing
           expr: absent(up{job="{{ $job }}"} == 1)
           for: 10m
@@ -137,6 +143,6 @@ spec:
             job: {{ $job }}
             severity: warning
           annotations:
-            summary: No metrics from {{ $job }}; {{ ternary "nobody is told about a canary that waits" "canaries of all services are inconclusive" (eq $job "argo-rollouts-metrics") }}.
+            summary: No metrics from {{ $job }}; {{ ternary "nobody is told about a canary that waits" "canaries of all services are inconclusive" (hasPrefix "argo-rollouts" $job) }}.
         {{- end }}
 {{- end }}

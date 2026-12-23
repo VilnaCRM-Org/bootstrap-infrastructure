@@ -25,12 +25,13 @@ nobody can change.
 **The bindings of the platform.** Platform controllers need rights in these namespaces, so
 the policy admits exactly the RoleBindings listed in `platformBindings`, and those of one
 environment in `environmentBindings` of its values file. The name, the role and the only
-subject must all match:
+subject must all match, and the namespace too when the entry names some:
 
 | RoleBinding | Role | Only subject |
 | --- | --- | --- |
 | `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
-| `argo-rollouts-workloads` | Role of the same name | `argo-rollouts/argo-rollouts` |
+| `argo-rollouts-workloads`, only in `website` and `website-test` | Role of the same name | `argo-rollouts/argo-rollouts` |
+| `argo-rollouts-workloads`, only in `crm` and `crm-test` | Role of the same name | `argo-rollouts-crm/argo-rollouts-crm` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
@@ -108,7 +109,8 @@ What runs there, from the charts on 2026-12-22:
 Argo Rollouts may create and delete Jobs in the namespace of the website, for the
 [synthetic load](vilna-service-chart.md#synthetic-load-s99) of a canary. RBAC cannot look
 into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the account
-`argo-rollouts/argo-rollouts` creates in a service namespace, and every Job of anybody whose
+`argo-rollouts/argo-rollouts`, or `argo-rollouts-crm/argo-rollouts-crm` of the CRM, creates in a
+service namespace, and every Job of anybody whose
 pods have the label of the load. It admits the Job only when:
 
 | Field | Must be |

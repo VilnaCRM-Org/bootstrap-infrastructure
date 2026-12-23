@@ -1,0 +1,12 @@
+apiVersion: v2
+name: argo-rollouts-crm
+description: A second Argo Rollouts controller, for the namespace of the service crm only (issue 417). Umbrella over the vendored upstream argo-rollouts chart pinned in platform/versions.yaml.
+type: application
+version: 2.43.12
+annotations:
+  vilnacrm.io/upstream-sha256: 168cc101a210affb29bfe6c1e84db5675d77432592974caa346ad999a3429c5e
+dependencies:
+  - name: argo-rollouts
+    version: 2.43.12
+    repository: https://argoproj.github.io/argo-helm
+    condition: enabled

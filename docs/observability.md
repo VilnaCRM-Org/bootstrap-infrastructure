@@ -381,11 +381,12 @@ environment is enough:
 2. Set `enabled: true` in `monitoring-crds` and in `observability`.
 3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
    `{namespace: edge, ports: [9100]}`. An analysis needs the edge;
-   `CanaryNeedsAttention` needs Argo Rollouts. `{namespace: argocd, ports: [8082]}` and
+   `CanaryNeedsAttention` needs Argo Rollouts. The controller of the CRM is a target of its own,
+   `argo-rollouts-crm`, with its own alert. `{namespace: argocd, ports: [8082]}` and
    `{namespace: cloudflared, ports: [2000]}` bring the alerts of Argo CD and of the tunnel. Each
    also changes `platform/rbac/observability.yaml` when it is not in it for the environment; the
-   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test and prod have all four.
-   When a
+   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test and prod have all of them
+   but the CRM. When a
    service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
