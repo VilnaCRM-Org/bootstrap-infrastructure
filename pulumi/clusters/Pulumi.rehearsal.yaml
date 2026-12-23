@@ -52,10 +52,10 @@ config:
   # docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeTls:
     enabled: true
-  # No-store cache response rule for static 404s (issue 694). Off until the
-  # admin token has Cache Settings Write; see docs/cloudflare-edge-tls.md.
+  # No-store cache response rule for static 404s (issue 694). The apply needs
+  # Cache Settings Write on the admin token; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeCache:
-    enabled: false
+    enabled: true
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,

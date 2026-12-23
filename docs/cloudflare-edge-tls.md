@@ -2,8 +2,8 @@
 
 Pulumi (`pulumi/clusters/_edge_tls.py`) manages four zone settings and one
 managed WAF ruleset for the zone of each environment (`rehearsal` is
-`vilnacrmtest.com`, `main` is `vilnacrm.com`). Everything is off until the
-owner steps below are done.
+`vilnacrmtest.com`, `main` is `vilnacrm.com`). The switches are on in both
+stack files; an environment has the settings after its apply.
 
 ## What is set
 
@@ -121,7 +121,8 @@ can be run by hand from any machine; it is not wired into CI.
 ## Rollback
 
 Every resource has `protect` and `retainOnDelete`, so setting `enabled: false`
-does not revert anything; the live settings stay. To change a setting, change it
+does not revert anything; the live settings stay, and after an apply the preview fails on
+the protected deletes. To change a setting, change it
 in a reviewed PR. The pre-apply guard allows only the strict values above, so
 loosening a value also needs a guard change in the same review. The guard also refuses
 any zone setting or WAF ruleset change while the committed `edgeTls.enabled`
@@ -150,9 +151,10 @@ phase: do not add cache response rules in the dashboard, because the next
 `up` would overwrite or conflict with them. Add further rules in this program
 and the guard together.
 
-It is off in both stacks (`contabo-clusters:edgeCache: {enabled: false}`),
-separate from `edgeTls`; with the switch off nothing is declared and the
-preview does not change. The pre-apply guard refuses any ruleset step of this
+The switch is `contabo-clusters:edgeCache: {enabled: true}` in each stack file,
+separate from `edgeTls`. The rule is `protect`ed, so the switch alone never removes it:
+once the rule is applied, every preview without it fails, also a preview of `main` before
+the pull request is merged. Merge on the day of the apply. The pre-apply guard refuses any ruleset step of this
 phase while the switch is off, and otherwise requires exactly this zone, the
 exact expression, one enabled `set_cache_control` rule with exactly these four
 directives and nothing else, `protect` and `retainOnDelete`. The nightly drift
@@ -163,8 +165,8 @@ Owner step: the clusters admin token needs the zone permission group
 (dashboard names `Cache Rules Edit` and `Cache Rules Read`) on the zone, next
 to the groups above. The live tokens do not have them yet: `make state-backend-up`
 has not run since the permission came into `pulumi/state-backend/__main__.py`. After it,
-set `edgeCache.enabled: true` in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
-`/pulumi test up`; repeat for prod. Check while
+run `/pulumi test preview` (one Ruleset create) and `/pulumi test up` on the pull request that turns
+the rule on, then the same for prod ([Website launch](website-launch.md), steps 3, 4 and 12). Check while
 the website, not the holding page, serves the host, because the holding page
 never sends `immutable`. First purge the cache of the zone once (dashboard, Caching,
 Configuration, "Purge Everything"): the rule does not remove a 404 that is already
