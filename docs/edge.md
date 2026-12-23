@@ -139,9 +139,16 @@ To turn it on, first take steps 1 to 6 of the
    `edge-ep-web` to `edge-ep-websecure`. Otherwise the alerts and a canary do not count the
    requests over HTTPS.
 
-The hosts move only after that, when the address of their origin in the tunnel configuration
-changes to HTTPS on port 443 of `traefik.edge.svc.cluster.local`. Check: each host answers
-over HTTPS, and the certificate is one of Let's Encrypt.
+Nothing uses the listener yet. The tunnel still goes to HTTP on port 80, and today the
+preview refuses any other address ([Cloudflare Access](cloudflare-access.md), `edgeService`).
+To move the hosts, a separate change under `pulumi/clusters` must:
+
+- allow `https://traefik.edge.svc.cluster.local:443` in `_zero_trust.py` and in
+  `scripts/contabo_preapply_guard.py`;
+- set `originRequest.originServerName` of each host to its public name. The certificate covers
+  only the public names, so without it cloudflared should refuse the origin and answer 502
+  (not tested). Never use `noTLSVerify` instead;
+- move one host first and check it over HTTPS.
 
 The e2e does the first step with a certificate of the private CA and checks with a client in
 place of the connector: TLS 1.2 and 1.3 work, TLS 1.1 fails in the handshake, both ALPN

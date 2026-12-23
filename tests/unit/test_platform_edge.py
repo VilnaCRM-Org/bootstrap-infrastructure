@@ -794,7 +794,8 @@ def test_e2e_turns_on_https_in_the_order_of_the_docs(
     assert copy["cert-manager"]["originCertificate"] == certificate
     assert copy["cert-manager"]["issuers"] == spaces["cert-manager"]["issuers"]
     values = copy["replicator"]
-    assert values["kubernetes-replicator"]["replicationEnabled"] == {"secrets": True}
+    only_secrets = {"secrets": True, "configMaps": False}
+    assert values["kubernetes-replicator"]["replicationEnabled"] == only_secrets
     assert "tls" not in copy["edge"]["gateway"]
     gateway = listeners["edge"]["gateway"]
     assert gateway["tls"] == {"enabled": True}

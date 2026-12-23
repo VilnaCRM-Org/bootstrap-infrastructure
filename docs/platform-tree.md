@@ -460,8 +460,8 @@ and prod**, and the website needs none of them. The local e2e runs all four.
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
   `observability`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
-  in one reviewed pull request. No namespace with routes may be in it (ADR-52). A namespace
-  must exist before the controller starts; it skips a missing one until its next start.
+  in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
+  must exist: without one of them the controller does not start, and nothing unseals.
 - **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.
 
 ### cert-manager
@@ -475,7 +475,7 @@ and prod**, and the website needs none of them. The local e2e runs all four.
 | Value | Issuers | Credential |
 | --- | --- | --- |
 | `issuers.cloudflareDns01` | `letsencrypt-staging`, `letsencrypt-prod` | the Cloudflare token, one SealedSecret for both |
-| `issuers.http01` (client switch) | `letsencrypt-http01-staging`, `letsencrypt-http01-prod` | none |
+| `issuers.http01` (client switch; needs more rules in the pinned RBAC) | `letsencrypt-http01-staging`, `letsencrypt-http01-prod` | none |
 | `issuers.privateCa` (client switch) | `private-ca` | none; cert-manager creates the CA |
 
 `privateKeySecretRef` in the ACME issuers is no credential to provide: cert-manager writes the
@@ -484,7 +484,8 @@ key of its own ACME account there.
 - **Do not turn `enabled` back off** in `cert-manager` or `sealed-secrets` while their objects
   exist. The upstream charts cannot protect their CRDs from Argo CD, so a sync with prune
   deletes the CRDs, and with them every Certificate or every SealedSecret and the Secrets
-  that came from them. Set the replica count to 0 instead.
+  that came from them. To stop Sealed Secrets, set `sealed-secrets.createController: false`.
+  To stop cert-manager, set `cert-manager.replicaCount: 0`.
 - **Bump cert-manager before it is turned on in test.** v1.21.3 has the known bug
   CVE-2026-97054. v1.21.4 of 2026-12-17 has the fix and is 14 days old on 2026-12-31.
 - To bump it, replace `charts/*.tgz`, then set the versions and the annotation in
@@ -512,7 +513,7 @@ those of the environment, for example `values-test.yaml`.
 | 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
 | 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |
-| 6. Replicator | `namespaces`: `replicator`. Then `enabled: true` and `kubernetes-replicator.replicationEnabled.secrets: true` in `replicator`, with `secrets` in the pinned ClusterRole and Role. **This one needs an explicit decision of the owner** | The Secret `origin-tls` exists in `edge` |
+| 6. Replicator | `namespaces`: `replicator`. Then `enabled: true` in `replicator`, and under `kubernetes-replicator.replicationEnabled` both `secrets: true` and `configMaps: false`, with `secrets` in place of `configmaps` in `platform/rbac/replicator.yaml`. **This one needs an explicit decision of the owner** | The Secret `origin-tls` exists in `edge` |
 | 7. HTTPS listener | [Edge](edge.md#https-to-the-origin) | There |
 
 A cluster that never leaves the tunnel needs steps 1 and 2 only.

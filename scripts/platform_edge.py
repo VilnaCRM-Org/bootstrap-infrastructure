@@ -1011,7 +1011,7 @@ def _install_tls(session: Session, hosts: Sequence[str]) -> None:
     _sync(session, "turn on the namespace of the replicator", [NAMESPACES])
     certificate = {"enabled": True, "issuer": "private-ca", "dnsNames": list(hosts)}
     _merge_local(session, CERT_MANAGER, {"originCertificate": certificate})
-    secrets = {"replicationEnabled": {"secrets": True}}
+    secrets = {"replicationEnabled": {"secrets": True, "configMaps": False}}
     switch = {
         "enabled": True,
         "apiServer": {"cidrs": _api_server(session)},
@@ -1068,7 +1068,7 @@ def _tls_ready(session: Session, host: str) -> dict[str, Any]:
 
 
 def _check_tls(session: Session, host: str) -> None:
-    """TLS 1.2 is the floor, ALPN works, and no odd header name passes (S3.2)."""
+    """TLS 1.2 is the floor, ALPN works, and forged headers are dropped (S3.2)."""
     answer = _tls_ready(session, host)["answer"]
     if CLIENT_ADDRESS not in answer or FORGED_ADDRESS in answer:
         raise pt.E2EError(f"HTTPS treats the headers in another way: {answer!r}")
@@ -1083,6 +1083,10 @@ def _check_tls(session: Session, host: str) -> None:
     if got != {"1.2": "handshake", "1.1": "alert 70"}:
         raise pt.E2EError(f"TLS 1.1 was not refused by the edge: {got}")
     _note("TLS 1.1 is refused")
+
+
+def _check_header_names(session: Session, host: str) -> None:
+    """No header with an odd name reaches the backend over HTTPS (S3.2)."""
     for name in BAD_HEADERS:
         got = _tls_probe(session, host, "1.2", "http/1.1", ECHO_PATH, name)
         answer = got.get("answer", "")
@@ -1154,6 +1158,7 @@ def run_e2e(session: Session) -> None:
         _check_intruder(session)
         _install_tls(session, hosts)
         _check_tls(session, www)
+        _check_header_names(session, www)
         _open_edge_namespace(session)
         _check_policy(session)
     except (pt.E2EError, pt.ToolError):
