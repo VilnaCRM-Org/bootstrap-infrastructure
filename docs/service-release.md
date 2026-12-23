@@ -131,14 +131,14 @@ The release passes when all of these are true:
 | --- | --- |
 | No issue with the label `hold-prod` that the owner has not lifted | Issues of the service |
 | Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
-| Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the 2 hours again | The observations |
+| Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the time again. [The first promotion](#the-first-promotion) needs only 30 minutes | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
 | The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible) and of at most 40 minutes, in test **and** in prod | The chart at the released commit in Git |
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
 
 A release that fails a check of the last row stops the run with an error. The other gates only wait. When nothing but the
-2 hours is missing, the same run looks again every 15 minutes. It ends at once when time alone cannot help: a hold, a
+soak is missing, the same run looks again every 15 minutes. It ends at once when time alone cannot help: a hold, a
 deployment of prod without a verdict, a withdrawn release, a chart without the canary analysis. Two failed reads in a row
 are tolerated, the third fails the run.
 
@@ -157,6 +157,16 @@ release pull requests until it is in prod:
 
 **The first release needs two.** The first release that test ever serves has no canary, so it cannot pass. The second one
 can. **The first deployment to prod has no canary for the same reason:** its analysis ran only in test.
+
+### The first promotion
+
+**The very first promotion needs 30 minutes instead of 2 hours,** because nobody visits prod yet (decision of the owner,
+2026-12-23). Every other gate is the same. In one run that is three looks, 15 minutes apart.
+
+It is the first one only while `deploy/prod` does not exist **and** no tag `prod/*` does. Both are read in every look, and no
+input, variable or label changes the time. A read that fails is no answer: the look does not count, and the third one in a
+row fails the run. Right before the write the job `promote` asks again and refuses when the branch exists. From then on
+every promotion needs the 2 hours.
 
 ## How prod moves
 
@@ -403,7 +413,7 @@ note, "Before the key exists".
 | 13 | Claude | The hosts of the holding page in test already belong to the website (done with step 11). Check from outside: 20 answers of `https://vilnacrmtest.com/version.json` in a row name the commit in `release.yaml` of `main` ([Hand over](holding-page.md#hand-over-to-the-website)) |
 | 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm two points first.** (a) For this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). (b) After a promotion has finished, a rollback takes about 11 to 22 minutes, because the old version runs all canary steps again and the fast rollback (`rollbackWindow`) stays off. This is an estimate from the steps. During a canary the cluster stops a bad version by itself, much faster ([How fast a bad version is gone](#how-fast-a-bad-version-is-gone)). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
 | 15 | Claude | Wait until a run of `promote.yml` says `test serves` the first release ([start it by hand](#when-the-workflows-run) if the schedule is late). The history starts empty, and only a release that follows an observed one can pass. If the second release came too early, release one more |
-| 16 | Owner | This release also becomes the first one in prod, and no gate checks that the chart accepts the prod values. The website chart refuses them until `missingChunksNotCached` is set in `values-prod.yaml`, after the [cache rule](cloudflare-edge-tls.md) was checked in test. Then merge the second release pull request, and no other for a little over two hours after its canary has ended. Then the first promotion creates the branch `deploy/prod` |
+| 16 | Owner | This release also becomes the first one in prod, and no gate checks that the chart accepts the prod values. The website chart refuses them until `missingChunksNotCached` is set in `values-prod.yaml`, after the [cache rule](cloudflare-edge-tls.md) was checked in test. Then merge the second release pull request, and no other for about an hour after its canary has ended ([why not two](#the-first-promotion)). Then the first promotion creates the branch `deploy/prod` |
 | 17 | Claude, owner merges | Measure in test, when `deploy/prod` exists: a bad version that the cluster aborts, and a newer release during a canary ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)). **The steps and the bad version are in [Release drills](release-drills.md)**, drills 1 and 2 |
 
 **Prod**
