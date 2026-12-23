@@ -101,21 +101,23 @@ def _entries(items: Sequence[Mapping[str, Any]], key: str) -> list[Any]:
     return [entry for item in items for entry in item.get(key) or []]
 
 
+def _boards(docs: Sequence[Mapping[Any, Any]]) -> Iterator[Mapping[Any, Any]]:
+    """Yield every dashboard that a ConfigMap holds as text."""
+    maps = (doc.get("data") or {} for doc in docs if doc.get("kind") == "ConfigMap")
+    for text in itertools.chain.from_iterable(data.values() for data in maps):
+        found = pt._objects(pt._yaml().safe_load_all(text))
+        yield from (board for board in found if board.get("kind") == "Dashboard")
+
+
 def _dashboard_queries(docs: Sequence[Mapping[Any, Any]]) -> Iterator[tuple[str, str]]:
     """Yield the place and the text of every query of the dashboards."""
-    for doc in docs:
-        if doc.get("kind") != "ConfigMap":
-            continue
-        for text in (doc.get("data") or {}).values():
-            for board in pt._objects(pt._yaml().safe_load_all(text)):
-                if board.get("kind") != "Dashboard":
-                    continue
-                name = pt._dig(board, "metadata", "name")
-                for panel in pt._dig(board, "spec", "panels").values():
-                    title = pt._dig(panel, "spec", "display", "name")
-                    for query in pt._dig(panel, "spec", "queries"):
-                        spec = pt._dig(query, "spec", "plugin", "spec")
-                        yield f"dashboard {name}, {title}", spec["query"]
+    for board in _boards(docs):
+        name = pt._dig(board, "metadata", "name")
+        for panel in pt._dig(board, "spec", "panels").values():
+            title = pt._dig(panel, "spec", "display", "name")
+            for query in pt._dig(panel, "spec", "queries"):
+                spec = pt._dig(query, "spec", "plugin", "spec")
+                yield f"dashboard {name}, {title}", spec["query"]
 
 
 def _queries(rendered: str) -> Iterator[tuple[str, str]]:

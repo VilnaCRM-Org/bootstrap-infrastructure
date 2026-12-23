@@ -111,7 +111,7 @@ tests:
     asserts:
       - exists: {path: 'data["edge.yaml"]'}
       - exists: {path: 'data["platform.yaml"]'}
-      - matchRegex: {path: 'data["service-website.yaml"]', pattern: exported_namespace="website-test",name="website"}
+      - matchRegex: {path: 'data["service-website.yaml"]', pattern: exported_namespace="website-test", name="website"}
       - notMatchRegex: {path: 'data["service-website.yaml"]', pattern: SERVICE|NAMESPACE}
   - it: nobody may connect to the dashboards, and they reach only the store
     values: [../values.yaml, ../values-test.yaml]
