@@ -31,7 +31,7 @@ saw what the column "Must be seen" says. Otherwise stop.
 | Runs | One run of `promote.yml` or `service-rollback.yml` works for one service. The concurrency groups of the CRM end in `-crm` |
 | Switch | `CRM_PROMOTION_AUTOMATION_ENABLED` for the CRM, `PROMOTION_AUTOMATION_ENABLED` for the website. An empty one never falls back to the other |
 | Token | The App token of a run is limited to the repository of its service |
-| Checks | Signature, merge origin (`BASELINES`), soak, probes and watch are the same code with the values of the service. One is missing for now: `release-pr.yml` demands only from the website that its image keeps the files of the release before ([below](#not-proven-yet)) |
+| Checks | Signature, merge origin (`BASELINES`), soak, probes and watch are the same code with the values of the service. So is the rule that an image [keeps the files of the last release](service-release.md#an-image-keeps-the-files-of-the-last-release) |
 | Cluster | Own namespaces, quota, project and rollouts controller. The controller has no right in the namespace of the website |
 
 A broken `release.yaml` in one repository, also one that is no text, refuses only the release of that service.
@@ -57,21 +57,21 @@ Six things are still shared:
 Decided on 2026-12-24: the CRM gets its own rollouts controller, not one with rights in all namespaces. It costs 50m CPU and
 128 MiB in test, twice that in prod.
 
-Still open. Neither is needed for the merge of the platform pull request:
+Also decided on 2026-12-24. The conditions stay:
 
-| Before | Question | Recommended |
-| --- | --- | --- |
-| Step 4 | May the robot merge CRM releases too? `RELEASE_AUTO_MERGE` is one switch for both, and the approval of 2026-12-23 is about the website | Answer before the App is installed on `crm`. If not, the switch must become separate first |
-| Step 10 | The app is public on `app.vilnacrm.com` as soon as it serves. Is it ready for that, with its API? | Only after a check in test |
+| Decision | Condition |
+| --- | --- |
+| The robot may merge CRM releases too, with the shared switch `RELEASE_AUTO_MERGE` | The [settings of the automatic releases](automatic-releases.md#the-settings) are done for `crm` too, after step 9. They are the same as for `website`: the ruleset `main: code needs a person` demands the review by a person for every file except `release.yaml`, and only then the App may skip the approvals of the classic protection. Until then a person merges |
+| The app, with its API, may be public on `app.vilnacrm.com` | Before step 13, a check shows that `api.vilnacrm.com` answers. On 2026-12-24 neither it nor `api.vilnacrmtest.com` resolved, so sign-in could not work |
 
 ## Part 1: before the first release
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
 | 1 | Owner | Merge the platform pull request | Status page of test: `tenancy-crm`, `argo-rollouts-crm` and every other Application are Synced and Healthy | Revert. The two empty namespaces stay |
-| 2 | Owner | **First set up publishing,** because the merges start it. In `crm`: the environment `publish` for `main` only, with `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` ([Service publish](service-publish.md)), and the publish switch that the runbook of `crm` names. Then merge the image pull request, and after it the chart pull request. They must bring [these things](#what-crm-must-bring). **From now on the owner merges every pull request to `main` of `crm`, without auto-merge.** Another merge stops every CRM release until a reviewed pull request here moves `BASELINES` in `scripts/_release_origin.py` | The checks on `main` are green, and `service-ci.yml` ran. The chart renders HTTPRoutes only for `app.vilnacrmtest.com` and `app.vilnacrm.com` | Revert |
-| 3 | Owner | Look at the publish run of the last merge. Leave the packages private until step 4 is done | A signed image and a chart of the same commit | Delete the switch |
-| 4 | Owner | In `crm`: the five [rulesets for the App](service-release.md#rulesets-for-the-app) (the same files, with `crm` in place of `website` in the command), `main: checks` with `release / Release shape`, `main: history`, and `gh label create hold-prod -R VilnaCRM-Org/crm`. The check may be required only when its workflow is on `main`, or no pull request can be merged. **Only then** install the App `vilna-release` on `crm` too, and after that make the packages `crm` and `charts/crm` public. In the other order each scheduled `release-pr.yml` run is red | As a person, `git push origin main:refs/heads/release/test` is refused | Remove `crm` from the installation |
+| 2 | Owner | In `crm`, with the publish switch **off**, merge in this order: the image pull request, the chart pull request, and the workflows pull request with the caller of `service-ci.yml` and `chart-testing.yml`. They must bring [these things](#what-crm-must-bring). **From now on the owner merges every pull request to `main` of `crm`, without auto-merge.** Another merge stops every CRM release until a reviewed pull request here moves `BASELINES` in `scripts/_release_origin.py` | `gh variable list -R VilnaCRM-Org/crm` does not show `CRM_PUBLISH_ENABLED`. The checks on `main` are green, and the jobs of `publish.yml` are skipped. The chart renders HTTPRoutes only for `app.vilnacrmtest.com` and `app.vilnacrm.com` | Revert |
+| 3 | Owner | In `crm`, in this order: (a) The rulesets [`main: checks` and `main: history`](service-release.md#proposed-rules-for-main). `main: checks` requires **two** checks: `release / Release shape`, and the check of `chart-testing.yml`; copy its name from a pull request on which it ran. (b) The environment `publish` for `main` only, with `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` ([Service publish](service-publish.md)). (c) **Only then** `gh variable set CRM_PUBLISH_ENABLED -R VilnaCRM-Org/crm --body true`. (d) Merge the next pull request that changes more than `release.yaml`. Only a push to `main` publishes, so nothing is published before it. Leave the packages private until step 4 is done | After (a), a new pull request reports both checks as required. After (d), the publish run is green, with a signed image and a chart of the same commit | `gh variable delete CRM_PUBLISH_ENABLED -R VilnaCRM-Org/crm`. Then `autorelease.yml` pushes the old image again |
+| 4 | Owner | In `crm`: the five [rulesets for the App](service-release.md#rulesets-for-the-app) (the same files, with `crm` in place of `website` in the command), and `gh label create hold-prod -R VilnaCRM-Org/crm`. **Only then** install the App `vilna-release` on `crm` too, and after that make the packages `crm` and `charts/crm` public. In the other order each scheduled `release-pr.yml` run is red. The App gets no exception on `main` here: not in a ruleset, and not yet in the classic protection, which goes on asking it for the approvals. **Do not create `main: review`:** it gives the App an exception in a ruleset of `main`, and then the App refuses every automatic merge | As a person, `git push origin main:refs/heads/release/test` is refused. `vilna-release` is in no list of exceptions for `main` | Remove `crm` from the installation |
 | 5 | Claude, owner approves | `app: true` under `edgeCache` in the stack of test, test apply, merge on the same day ([Static 404 cache rule](cloudflare-edge-tls.md#static-404-cache-rule-issue-694)). The same pull request sets `argo-rollouts-crm: {enabled: true}` in the values of the add-on `namespaces`, so that the namespace exists before its users, and the new digest of `namespaces` in `platform/versions.yaml` | 1 update of `edge-cache-static-no-store`, nothing else in the preview. After the merge the Application `namespaces` is Synced. The path of the rule is `/static/`; compare it with the built image first | `app` off and an apply |
 
 ## Part 2: test
@@ -80,8 +80,12 @@ Still open. Neither is needed for the merge of the platform pull request:
 | --- | --- | --- | --- | --- |
 | 6 | Claude, owner merges | Pull request A, [platform on](#pull-request-a-platform-on), for test | Status page: `argo-rollouts-crm`, `edge` and `observability` are Healthy, and the website still answers during the restart of Traefik. If one stays failed for 10 minutes, the next commit on `main` starts it again | A new commit with the old values. `argo-rollouts-crm` then also needs a [prune by hand](platform-tree.md#turn-it-off) |
 | 7 | Claude, owner merges | Pull request B, [serve](#pull-request-b-serve), for test | `app.vilnacrmtest.com` answers 404 until the first release runs. That is expected, and **Contabo Site Probe** opens an issue about it. Go on with step 8 at once. If a release was merged after step 4 already, it is deployed now | [Holding page back](#holding-page-back) |
-| 8 | Owner | Start **Release PR** with `service` `crm` and merge its pull request in `crm`. If the newest published commit is released already, there is no pull request; check that release | 20 answers of `https://app.vilnacrmtest.com/version.json` in a row name the commit of `release.yaml`. A missing file under `/static/` gives 404 with `no-store` twice, never `cf-cache-status: HIT` | Release a newer commit, or the holding page |
+| 8 | Owner | Start **Release PR** with `service` `crm` and merge its pull request in `crm`. A person merges it, also when `RELEASE_AUTO_MERGE` is on for the website: the App refuses while the settings for `crm` are missing, and that run is then red. If the newest published commit is released already, there is no pull request; check that release | 20 answers of `https://app.vilnacrmtest.com/version.json` in a row name the commit of `release.yaml`. A missing file under `/static/` gives 404 with `no-store` twice, never `cf-cache-status: HIT` | Release a newer commit, or the holding page |
 | 9 | Owner | `gh variable set CRM_PROMOTION_AUTOMATION_ENABLED -R VilnaCRM-Org/bootstrap-infrastructure --body true`, then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure -f service=crm` | The run says `test serves` the commit. Then merge a second release and no other for about an hour after its canary. When the canary has ended, start **Promote** again with the same command. The first promotion creates `deploy/prod` in `crm`. **Permanent:** the branch and its tags | Delete the variable |
+
+**After step 9 the robot can take over the merges.** Do steps 1 and 2 of [Automatic releases](automatic-releases.md#the-settings)
+with `SERVICE=crm`, with the check of step 1 between them. Never do step 2 without step 1: the key of the App could then
+bring any code to prod.
 
 The first release has no canary. The second one is the first proof of the canary, its load and its analysis. The first
 promoted release must render in prod: check `helm template` with the prod values of the chart before the merge.
@@ -103,8 +107,11 @@ Do not stop between 11 and 14: nobody watches the CRM in prod in that time.
 
 The same as `website` ([Service release](service-release.md), owner step 5): the chart in `deploy/chart` with a placeholder
 `release.yaml`, the callers of `service-publish.yml` (with `paths-ignore: [deploy/chart/release.yaml]`) and of
-`service-ci.yml`, the build argument `COMMIT_SHA`, and `/version.json` with that commit and `Cache-Control: no-store`.
-Its HTTPRoute names only `app.<zone>`, also on the load entry point.
+`service-ci.yml`, the workflow `chart-testing.yml`, the build argument `COMMIT_SHA`, and `/version.json` with that commit
+and `Cache-Control: no-store`. Its HTTPRoute names only `app.<zone>`, also on the load entry point.
+
+`chart-testing.yml` runs the chart tests with the pinned helm and helm-unittest. It must run on every pull request, without a
+filter on paths: a required check that does not run blocks the merge, also of a release.
 
 ### Pull request A: platform on
 
@@ -186,9 +193,6 @@ chart must stay within the quota, also with the pods of a canary.
 ## Not proven yet
 
 - No cluster has run the second controller, and no canary of the CRM has run.
-- `PREDECESSOR_SERVICES` in `scripts/release_pr.py` names only the website. Until `crm` is added, a CRM image without the
-  files of the release before is accepted, and an open page can miss a script during a rollout. Add it when the image of the
-  CRM records `PREDECESSOR_DIGEST`, before the second release in prod.
 - The expressions of `promote.yml` were checked by unit tests, not on GitHub. Look at the first run of each schedule: the
   name of the run names the service.
 - Whether the oldest route wins in Traefik.

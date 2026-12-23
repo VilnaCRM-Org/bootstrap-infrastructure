@@ -19,8 +19,8 @@ A build that fails a check opens nothing and fails the run; other services are n
 
 ### An image keeps the files of the last release
 
-An open page loads more scripts later. So the image of `website` also holds the files of the image before it, which its
-publish takes from the released image. The signed provenance names that image (`PREDECESSOR_DIGEST`). For the services in
+An open page loads more scripts later. So the images of `website` and `crm` also hold the files of the image before,
+which the publish takes from the released image. The signed provenance names that image (`PREDECESSOR_DIGEST`). For the services in
 `PREDECESSOR_SERVICES` of `scripts/release_pr.py`, `release-pr.yml` compares it, on every platform, with `image.digest`
 of `release.yaml` on `main`:
 
