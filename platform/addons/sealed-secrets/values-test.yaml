@@ -1,0 +1,5 @@
+# Off until the first sealed value is needed (docs/platform-tree.md, "Switch-on order").
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]

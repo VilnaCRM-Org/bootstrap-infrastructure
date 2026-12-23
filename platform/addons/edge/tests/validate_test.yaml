@@ -20,6 +20,30 @@ tests:
     set: {traefik: {ports: {websecure: {enabled: true}}}}
     asserts:
       - failedTemplate: {errorPattern: "needs traefik.ports.websecure.enabled=false"}
+  - it: HTTPS listeners without their entry point fail the render
+    set: {gateway: {tls: {enabled: true}}}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.tls needs traefik.ports.websecure.enabled=true"}
+  - it: HTTPS listeners with TLS 1.1 fail the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
+    set: {traefik.providers.file.content.tls.options.default.minVersion: VersionTLS11}
+    asserts:
+      - failedTemplate: {errorPattern: "minVersion VersionTLS12"}
+  - it: HTTPS listeners that keep header aliases fail the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
+    set: {traefik.ports.websecure.http.aliasHeadersStrategy: keep}
+    asserts:
+      - failedTemplate: {errorPattern: "websecure must treat request headers"}
+  - it: HTTPS listeners that trust forwarded headers fail the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
+    set: {traefik.ports.websecure.forwardedHeaders.insecure: true}
+    asserts:
+      - failedTemplate: {errorPattern: "websecure must treat request headers"}
+  - it: HTTPS listeners without a certificate fail the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
+    set: {gateway.tls.secretName: ""}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.tls.secretName must be set"}
   - it: an extra entry point fails the render
     set: {traefik: {ports: {tlspass: {port: 8444, protocol: TCP, expose: {default: true}}}}}
     asserts:

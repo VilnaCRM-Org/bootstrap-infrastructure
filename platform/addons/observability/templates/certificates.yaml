@@ -1,0 +1,68 @@
+{{- if .Values.enabled }}
+{{- range .Values.targets }}
+{{- if eq .namespace "cert-manager" }}
+# The certificates of cert-manager (S4.11). Let's Encrypt certificates live 90 days and
+# renew 30 days before the end, so a certificate in its last 14 days has failed to renew
+# for two weeks. The name and the namespace of the certificate are in `name` and
+# `exported_namespace`. `max` because each replica of the controller reports.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cert-manager
+spec:
+  namespaceSelector:
+    matchNames: [cert-manager]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cert-manager
+      app.kubernetes.io/component: controller
+  endpoints:
+    - port: http-metrics
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: certmanager_certificate_(expiration_timestamp_seconds|ready_status)|process_.+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: certificates
+spec:
+  groups:
+    - name: certificates
+      rules:
+        # 0 means that there is no certificate yet; CertificateNotReady reports that.
+        - alert: CertificateExpiresSoon
+          expr: >-
+            max by (exported_namespace, name)
+            (certmanager_certificate_expiration_timestamp_seconds{namespace="observability"} > 0)
+            - time() < {{ mul 14 24 3600 }}
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              The certificate {{ "{{ $labels.exported_namespace }}/{{ $labels.name }}" }} expires
+              in less than 14 days and has not renewed.
+        - alert: CertificateNotReady
+          expr: >-
+            max by (exported_namespace, name)
+            (certmanager_certificate_ready_status{namespace="observability",condition="True"}) == 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              The certificate {{ "{{ $labels.exported_namespace }}/{{ $labels.name }}" }} is not
+              ready for 1 hour.
+        - alert: MetricsSourceMissing
+          expr: absent(up{job="cert-manager"} == 1)
+          for: 10m
+          labels:
+            job: cert-manager
+            severity: warning
+          annotations:
+            summary: No metrics from cert-manager; nobody is told about a certificate that expires.
+{{- end }}
+{{- end }}
+{{- end }}

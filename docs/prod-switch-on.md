@@ -69,7 +69,8 @@ refuses it.
 - **cert-manager and Sealed Secrets.** Cloudflare ends the TLS connection of visitors, and
   the connector reaches Traefik over HTTP inside the cluster. No certificate is needed at
   the origin and nothing in this list needs a Secret. cert-manager would bring rights on
-  Secrets and a DNS token into the cluster for a certificate that nobody reads.
+  Secrets and a DNS token into the cluster for a certificate that nobody reads. Their own order
+  is in [Platform tree](platform-tree.md#switch-on-order).
 - **The host `flags`.** It has no service behind it yet.
 - **A signature check in the cluster** (policy-controller). The release workflows verify the
   signatures before a digest gets into a release ([Images](admission-policies.md#images)).

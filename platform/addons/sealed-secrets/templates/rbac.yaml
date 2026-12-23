@@ -1,0 +1,87 @@
+{{- if .Values.enabled }}
+{{- $values := index .Values "sealed-secrets" }}
+{{- $key := index $values.podAnnotations "vilnacrm.io/sealing-key-namespace" }}
+{{- if ne (toString $values.keyrenewperiod) "0" }}
+{{- fail "sealed-secrets.keyrenewperiod must be 0: first boot brings the only sealing key" }}
+{{- end }}
+{{- if or (has $key $values.additionalNamespaces) (has .Release.Namespace $values.additionalNamespaces) }}
+{{- fail "sealed-secrets.additionalNamespaces must not name the namespace of the key or of the controller" }}
+{{- end }}
+# In the namespace of the sealing key the controller only reads. Without `create` a start
+# without a key fails instead of making a key that nobody has a copy of, and a
+# SealedSecret in that namespace never unseals. RBAC cannot narrow a list to a label, so
+# the account can read the other Secrets there too. platform/rbac/sealed-secrets.yaml pins
+# all of it (PT015).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sealed-secrets-key
+  namespace: {{ $key }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [list]
+  # An old name of the key that the controller also asks for at each start.
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [sealed-secrets-key]
+    verbs: [get]
+  # The controller watches its key namespace for SealedSecrets as well.
+  - apiGroups: [bitnami.com]
+    resources: [sealedsecrets]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sealed-secrets-key
+  namespace: {{ $key }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sealed-secrets-key
+subjects:
+  - kind: ServiceAccount
+    name: sealed-secrets-controller
+    namespace: {{ .Release.Namespace }}
+{{- range $values.additionalNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sealed-secrets-unseal
+  namespace: {{ . }}
+rules:
+  - apiGroups: [bitnami.com]
+    resources: [sealedsecrets]
+    verbs: [get, list, watch]
+  - apiGroups: [bitnami.com]
+    resources: [sealedsecrets/status]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, get, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  # At its start the controller asks whether the namespace exists.
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [{{ . }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sealed-secrets-unseal
+  namespace: {{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: sealed-secrets-unseal
+subjects:
+  - kind: ServiceAccount
+    name: sealed-secrets-controller
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,105 @@
+# cert-manager and its issuers. Do not turn `enabled` back off in an environment
+# that has Certificates: the upstream chart cannot mark its CRDs Prune=false, so
+# Argo CD would delete them and every Certificate. Set the replica counts to 0.
+enabled: false
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+
+# Every issuer is off by default. docs/platform-tree.md has the owner steps.
+issuers:
+  # Issuers letsencrypt-staging and letsencrypt-prod. The only issuers that need a
+  # credential: the Cloudflare token of the zone, as a SealedSecret in this namespace.
+  cloudflareDns01:
+    enabled: false
+    zones: []
+    tokenSecret:
+      name: cloudflare-dns01-token
+      key: api-token
+      # What kubeseal prints for this name, namespace and cluster. It is not a secret.
+      encryptedValue: ""
+  # Client switch: Issuers letsencrypt-http01-staging and
+  # letsencrypt-http01-prod, solved through an ingress class.
+  http01:
+    enabled: false
+    ingressClassName: ""
+  # Client switch: Issuer private-ca with a CA that cert-manager creates.
+  privateCa:
+    enabled: false
+    commonName: private-ca
+  # Issuers follow the webhook that validates them.
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+
+# The certificate of the HTTPS listener of the edge, as Secret `origin-tls`. The add-on
+# `replicator` copies it to `edge` (docs/platform-tree.md).
+originCertificate:
+  enabled: false
+  issuer: ""
+  dnsNames: []
+
+cert-manager:
+  global:
+    leaderElection:
+      namespace: cert-manager
+    # The upstream ClusterRoles read and write every Secret of the cluster;
+    # templates/rbac.yaml replaces them.
+    rbac:
+      create: false
+  # One namespace only. This also turns ClusterIssuers off. The shim would make
+  # Certificates from annotated Ingresses, which nobody uses here.
+  extraArgs:
+    - --namespace=cert-manager
+    - --controllers=*,-ingress-shim
+  crds:
+    enabled: true
+  # DNS-01 self-checks over HTTPS, so no pod needs outbound port 53.
+  dns01RecursiveNameservers: https://1.1.1.1/dns-query
+  dns01RecursiveNameserversOnly: true
+  image:
+    repository: quay.io/jetstack/cert-manager-controller
+    tag: v1.21.3
+    digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  webhook:
+    image:
+      repository: quay.io/jetstack/cert-manager-webhook
+      tag: v1.21.3
+      digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 128Mi
+  cainjector:
+    # It serves only the two webhook configurations of cert-manager.
+    extraArgs:
+      - --namespace=cert-manager
+      - --enable-certificates-data-source=false
+      - --enable-customresourcedefinitions-injectable=false
+      - --enable-apiservices-injectable=false
+    image:
+      repository: quay.io/jetstack/cert-manager-cainjector
+      tag: v1.21.3
+      digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+  acmesolver:
+    image:
+      repository: quay.io/jetstack/cert-manager-acmesolver
+      tag: v1.21.3
+      digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+  # A Helm hook that only waits for the webhook; Argo CD health covers it.
+  startupapicheck:
+    enabled: false

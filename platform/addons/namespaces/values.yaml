@@ -4,11 +4,17 @@
 namespaces:
   argo-rollouts:
     enabled: false
+  cert-manager:
+    enabled: false
   edge:
     enabled: false
   holding-page:
     enabled: false
   observability:
+    enabled: false
+  replicator:
+    enabled: false
+  sealed-secrets:
     enabled: false
   # Only in test: PT017 refuses it in prod (docs/status-page.md).
   status-page:

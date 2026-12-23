@@ -1,0 +1,80 @@
+# vmalert-tool tests of the rules in platform/addons/observability/templates/certificates.yaml,
+# rendered for the environment local, the only one that scrapes cert-manager so far. The
+# clock of vmalert-tool starts at 2000-01-01 (946684800), so 947984800 is about 15 days ahead.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: a certificate is reported in its last 14 days, once for two replicas
+    interval: 1m
+    input_series:
+      - series: certmanager_certificate_expiration_timestamp_seconds{namespace="observability",exported_namespace="cert-manager",name="origin-tls",pod="a"}
+        values: 947984800x1700
+      - series: certmanager_certificate_expiration_timestamp_seconds{namespace="observability",exported_namespace="cert-manager",name="origin-tls",pod="b"}
+        values: 947984800x1700
+      # 90 days: far away. 0: not issued yet.
+      - series: certmanager_certificate_expiration_timestamp_seconds{namespace="observability",exported_namespace="cert-manager",name="fresh",pod="a"}
+        values: 954460800x1700
+      - series: certmanager_certificate_expiration_timestamp_seconds{namespace="observability",exported_namespace="cert-manager",name="new",pod="a"}
+        values: 0x1700
+      # A series that another namespace makes up.
+      - series: certmanager_certificate_expiration_timestamp_seconds{namespace="website-test",exported_namespace="cert-manager",name="forged",pod="a"}
+        values: 1x1700
+    alert_rule_test:
+      # 1300000 s after the start minus 23 hours = 14 days and 2 hours
+      - eval_time: 23h
+        groupname: certificates
+        alertname: CertificateExpiresSoon
+        exp_alerts: []
+      - eval_time: 27h
+        groupname: certificates
+        alertname: CertificateExpiresSoon
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              exported_namespace: cert-manager
+              name: origin-tls
+            exp_annotations:
+              summary: The certificate cert-manager/origin-tls expires in less than 14 days and has not renewed.
+
+  - name: a certificate that is never issued is reported, and so is a silent cert-manager
+    interval: 1m
+    input_series:
+      - series: certmanager_certificate_ready_status{namespace="observability",exported_namespace="cert-manager",name="new",condition="True"}
+        values: 0x90
+      - series: certmanager_certificate_ready_status{namespace="observability",exported_namespace="cert-manager",name="new",condition="False"}
+        values: 1x90
+      - series: certmanager_certificate_ready_status{namespace="observability",exported_namespace="cert-manager",name="good",condition="True"}
+        values: 1x90
+      - series: certmanager_certificate_ready_status{namespace="observability",exported_namespace="cert-manager",name="good",condition="False"}
+        values: 0x90
+      - series: up{namespace="observability",job="cert-manager"}
+        values: 1x40 0x50
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: certificates
+        alertname: CertificateNotReady
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: certificates
+        alertname: CertificateNotReady
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              exported_namespace: cert-manager
+              name: new
+            exp_annotations:
+              summary: The certificate cert-manager/new is not ready for 1 hour.
+      - eval_time: 30m
+        groupname: certificates
+        alertname: MetricsSourceMissing
+        exp_alerts: []
+      - eval_time: 80m
+        groupname: certificates
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels:
+              job: cert-manager
+              severity: warning
+            exp_annotations:
+              summary: No metrics from cert-manager; nobody is told about a certificate that expires.
