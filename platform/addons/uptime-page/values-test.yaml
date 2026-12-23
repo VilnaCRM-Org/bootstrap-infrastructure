@@ -1,0 +1,3 @@
+# The pod runs before the host exists: zeroTrust.uptimePage of the stack file publishes it
+# (docs/uptime-page.md, "Enable").
+enabled: true

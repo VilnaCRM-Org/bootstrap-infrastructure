@@ -1,0 +1,139 @@
+# Configuration of Gatus. Everything that the page shows is public: names, groups,
+# conditions and status codes. So no address of the cluster may appear here.
+# Renaming a group or an endpoint starts its history again.
+
+# The port of the page would serve them to everybody.
+metrics: false
+
+web:
+  port: 8081
+
+storage:
+  type: sqlite
+  path: /data/uptime.db
+  caching: true
+  maximum-number-of-results: 100
+  maximum-number-of-events: 50
+
+# Without internet at the test server nothing is measured, instead of "everything is down".
+# Not a resolver of Cloudflare: an outage of Cloudflare must count as an outage.
+connectivity:
+  checker:
+    target: 9.9.9.9:53
+    interval: 60s
+
+ui:
+  title: VilnaCRM uptime
+  description: Uptime of the VilnaCRM services, measured from outside.
+  header: VilnaCRM uptime
+  dashboard-heading: Are the VilnaCRM services up?
+  dashboard-subheading: Each public address is asked once a minute through the internet. While the monitor itself is away, nothing is measured.
+  link: https://vilnacrm.com
+  default-sort-by: name
+
+# hide-errors: the text of a network error can hold an address of the cluster.
+# dont-resolve-failed-conditions: a resolved [BODY] would show a part of the answer.
+x-ui: &ui
+  hide-hostname: true
+  hide-url: true
+  hide-port: true
+  hide-errors: true
+  dont-resolve-failed-conditions: true
+
+# "[STATUS] != any(403, 429)" fails together with the first condition when Cloudflare or
+# the host refuses the monitor. It adds no failure, it only names the reason.
+x-page: &page
+  interval: 60s
+  headers: &headers
+    User-Agent: VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrmtest.com)
+  client: &client
+    timeout: 10s
+    ignore-redirect: true
+  ui: *ui
+
+x-website: &website
+  <<: *page
+  conditions:
+    - "[STATUS] == 200"
+    - "[STATUS] != any(403, 429)"
+    - '[BODY] == pat(*og:site_name" content="VilnaCRM"*)'
+    - "[RESPONSE_TIME] < 5000"
+
+# The app is not there yet. Its host shows the holding page, and the name says so.
+x-holding-page: &holding-page
+  <<: *page
+  conditions:
+    - "[STATUS] == 200"
+    - "[STATUS] != any(403, 429)"
+    - "[BODY] == pat(*VilnaCRM is being prepared*)"
+    - "[RESPONSE_TIME] < 5000"
+
+# Cloudflare renews about 30 days before the end. Apart from the pages, because a late
+# renewal is no outage; an invalid certificate fails the pages as well.
+x-certificate: &certificate
+  interval: 1h
+  client: *client
+  ui: *ui
+  conditions:
+    - "[CONNECTED] == true"
+    - "[CERTIFICATE_EXPIRATION] > 336h"
+
+# The template lines are comments, so that this file is valid YAML before the render too.
+x-live: &live
+  group: Live services
+  # {{ with .Values.alerts.type }}
+  # Three failures in a row, so one lost request tells nobody.
+  alerts:
+    - type: "{{ . }}"
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true
+  # {{ end }}
+
+x-test: &test
+  group: Test environment
+
+# A disabled entry is not asked and not on the page. Each one waits for its service: set
+# the real address and a marker of its answer, then remove `enabled`.
+endpoints:
+  - name: Website
+    url: https://vilnacrm.com/
+    <<: [*live, *website]
+  - name: Website with www
+    url: https://www.vilnacrm.com/
+    <<: [*live, *website]
+  - name: App (opening soon)
+    url: https://app.vilnacrm.com/
+    <<: [*live, *holding-page]
+  - name: Security certificate
+    url: tls://vilnacrm.com:443
+    <<: [*live, *certificate]
+  - name: API
+    enabled: false
+    url: https://api.vilnacrm.com/
+    <<: [*live, *page]
+    conditions: ["[STATUS] == 200"]
+  - name: Accounts and sign-in
+    enabled: false
+    url: https://api.vilnacrm.com/
+    <<: [*live, *page]
+    conditions: ["[STATUS] == 200"]
+  # Takes the place of "App (opening soon)".
+  - name: App
+    enabled: false
+    url: https://app.vilnacrm.com/
+    <<: [*live, *page]
+    conditions: ["[STATUS] == 200"]
+
+  - name: Website
+    url: https://vilnacrmtest.com/
+    <<: [*test, *website]
+  - name: Website with www
+    url: https://www.vilnacrmtest.com/
+    <<: [*test, *website]
+  - name: App (opening soon)
+    url: https://app.vilnacrmtest.com/
+    <<: [*test, *holding-page]
+  - name: Security certificate
+    url: tls://vilnacrmtest.com:443
+    <<: [*test, *certificate]

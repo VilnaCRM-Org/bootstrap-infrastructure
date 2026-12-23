@@ -107,6 +107,11 @@
       "groupName": "platform addon status-page",
       "matchDepTypes": ["status-page"],
       "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon uptime-page",
+      "matchDepTypes": ["uptime-page"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }

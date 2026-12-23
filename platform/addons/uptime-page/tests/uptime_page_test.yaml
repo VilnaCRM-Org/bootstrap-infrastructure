@@ -1,0 +1,161 @@
+suite: uptime page
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+  - templates/networkpolicy.yaml
+  - templates/persistentvolumeclaim.yaml
+  - templates/service.yaml
+tests:
+  - it: renders one object of each kind with the committed values of test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 1}
+  - it: renders nothing with the committed values of prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed local values
+    values: [../values.yaml, ../values-local.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: runs hardened, without a token, and never two pods on one history
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: spec.strategy, value: {type: Recreate}}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - notExists: {path: spec.template.spec.initContainers}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value: &hardened
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+      - equal:
+          path: spec.template.spec.containers[1].securityContext
+          value: *hardened
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 128Mi}}
+      - equal:
+          path: spec.template.spec.containers[1].resources
+          value: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 32Mi}}
+  - it: the Service leads to the proxy, which has neither the history nor the checks
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - equal:
+          path: spec.ports
+          value: [{name: http, port: 80, targetPort: http}]
+        template: templates/service.yaml
+      - equal:
+          path: spec.template.spec.containers[1].ports
+          value: [{name: http, containerPort: 8080}]
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[1].volumeMounts
+          value:
+            - {name: proxy-config, mountPath: /etc/uptime-page, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        template: templates/deployment.yaml
+  - it: Gatus reads one file by subPath, because it refuses the second copy of a whole mount
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: GATUS_CONFIG_PATH, value: /etc/gatus}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - {name: config, mountPath: /etc/gatus/gatus.yaml, subPath: gatus.yaml, readOnly: true}
+            - {name: data, mountPath: /data}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: data, persistentVolumeClaim: {claimName: uptime-page}}
+  - it: Argo CD never deletes the history
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/persistentvolumeclaim.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+      - equal: {path: spec.accessModes, value: [ReadWriteOnce]}
+      - equal: {path: spec.resources.requests.storage, value: 128Mi}
+      # The default class of k3s, as for the metrics store.
+      - notExists: {path: spec.storageClassName}
+  - it: admits only the connector and reaches only the DNS and public HTTPS
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.podSelector, value: {}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: cloudflared}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: cloudflared}
+              ports: [{protocol: TCP, port: 8080}]
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: kube-system}
+                  podSelector:
+                    matchLabels: {k8s-app: kube-dns}
+              ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+            - to:
+                - ipBlock:
+                    cidr: 0.0.0.0/0
+                    except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+              ports: [{protocol: TCP, port: 443}]
+            - to: [{ipBlock: {cidr: 9.9.9.9/32}}]
+              ports: [{protocol: TCP, port: 53}]
+  - it: has no messages and no Secret until a receiver is chosen
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - notMatchRegex: {path: 'data["gatus.yaml"]', pattern: "alerts:|alerting"}
+        template: templates/configmap.yaml
+      - lengthEqual: {path: spec.template.spec.volumes, count: 4}
+        template: templates/deployment.yaml
+  - it: with a receiver the provider comes from the Secret, and only prod sends
+    values: [../values.yaml, ../values-test.yaml]
+    set: {alerts.type: slack}
+    asserts:
+      - matchRegex:
+          path: data["gatus.yaml"]
+          pattern: '(?s)x-live: &live\n  group: Live services\n[^&]*- type: "slack"\n.*x-test: &test\n  group: Test environment\n\n'
+        template: templates/configmap.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: alerts
+            mountPath: /etc/gatus/alerting.yaml
+            subPath: alerting.yaml
+            readOnly: true
+        template: templates/deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: alerts
+            secret:
+              secretName: uptime-page-alerts
+              items: [{key: alerting.yaml, path: alerting.yaml}]
+        template: templates/deployment.yaml
+  - it: refuses an image without a digest
+    values: [../values.yaml, ../values-test.yaml]
+    set: {proxyImage.digest: latest}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: digest of an image must match ^sha256:[0-9a-f]{64}$

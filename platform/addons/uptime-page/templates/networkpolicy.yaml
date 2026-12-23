@@ -1,0 +1,60 @@
+{{- if .Values.enabled }}
+# Everything is denied but these paths: the ingress connector reads the page through the
+# proxy, and Gatus asks the public hosts. Nothing inside the cluster can be asked except
+# the DNS. The page has no IPv6 rule, because the pods have only IPv4 addresses.
+# Kubelet probes come from the node, which kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: uptime-page
+  labels:
+    {{- include "uptime-page.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudflared
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+    # connectivity.checker in files/gatus.yaml: a public resolver, only to see whether the
+    # monitor itself has internet.
+    - to:
+        - ipBlock:
+            cidr: 9.9.9.9/32
+      ports:
+        - protocol: TCP
+          port: 53
+{{- end }}
