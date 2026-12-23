@@ -108,6 +108,10 @@ class ProdBranch:
         refs = self._refs()
         return {name: sha for name, sha in refs.items() if TAG_RE.fullmatch(name)}
 
+    def tagged(self) -> bool:
+        """Return whether any deployment or verdict was ever tagged."""
+        return bool(self._refs())
+
     def state(self, commit: str) -> str:
         """Return the state of a commit of the branch, ``""`` when it is unknown."""
         refs = self._refs()
