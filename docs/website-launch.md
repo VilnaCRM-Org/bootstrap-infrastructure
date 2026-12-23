@@ -41,7 +41,7 @@ that step.
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
-| 1 | Claude | The platform pull request #886 is merged since 2026-12-23. Look at test | `https://status.vilnacrmtest.com`: every Application is Synced and Healthy, and `== website-test` lists the Rollout | Revert the merge |
+| 1 | Owner | The platform pull request #886 is merged since 2026-12-23. Look at test | `https://status.vilnacrmtest.com`: every Application is Synced and Healthy, and `== website-test` lists the Rollout | Revert the merge |
 | 2 | Owner | Give the Cloudflare tokens the cache permission: make a bootstrap token ([State backend](state-backend.md), section 1), run `make state-backend-preview`, then `make state-backend-up`, store the offline export (section 4), revoke the bootstrap token | The preview updates exactly four tokens in place (admin and edge read, test and prod). It creates, replaces and deletes nothing | Remove the two permission names in `pulumi/state-backend`, and run both commands again |
 | 3 | Claude, owner approves | `edgeCache.enabled: true` in `Pulumi.rehearsal.yaml`, test apply | 1 create: `edge-cache-static-no-store` | The rule stays when the switch is off. Delete it in the Cloudflare dashboard |
 | 4 | Owner | Cloudflare dashboard, zone `vilnacrmtest.com`: Caching, Configuration, **Purge Everything**. Then run twice `curl -sI https://vilnacrmtest.com/_next/static/chunks/nope.js` | Both times 404 with `no-store`, without `immutable`, and never `cf-cache-status: HIT` | Not needed, the cache fills again |
@@ -110,6 +110,6 @@ preview. Read this before you approve it.
 | Page | What it says | What counts |
 | --- | --- | --- |
 | [Edge](edge.md#enable), step 4, and [Public hosts](cloudflare-access.md#public-hosts-s310) | Open all hosts with the holding page first, in two applies | Right for test. In prod the hosts open in steps 18 and 19, after the website runs, with `enabled` and `serve` in one apply |
-| [Edge](edge.md#enable) | Prod only after every check has passed in test, and the hostPort check is required for prod | That is the rule. Only the owner can waive a check that needs kube credentials (steps 5 and 6, hostPort), in writing, before step 13 |
+| [Edge](edge.md#enable) | Prod only after every check has passed in test, and the hostPort check is required for prod | That is the rule. Without kube credentials the owner can accept only the hostPort risk, in writing, before step 13. Step 6 of the edge stays a condition |
 | `docs/runbooks/first-serve.md` of `website`, step 1 | Check the Service with `kubectl port-forward` before the hand-over | Only possible with kube credentials. Otherwise step 18 is the check |
 | The same page, "Open items" | The release flow accepts an image with a stale predecessor | It refuses it since 2026-12-23 ([why](service-release.md#an-image-keeps-the-files-of-the-last-release)) |
