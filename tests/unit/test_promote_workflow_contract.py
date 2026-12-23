@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import _site_probe as st  # noqa: E402
+import _soak as st_soak  # noqa: E402
 import prod_watch as pw  # noqa: E402
 import promote as pm  # noqa: E402
 
@@ -62,6 +63,13 @@ def test_the_selection_reads_only_and_holds_no_secret() -> None:
     assert DOCUMENT["permissions"] == JOBS["dispatch-guard"]["permissions"] == {}
     assert SELECT["permissions"] == {"actions": "read", "contents": "read"}
     assert "environment" not in SELECT and "secrets." not in str(SELECT)
+
+
+def test_the_job_outlives_the_longest_wait() -> None:
+    # The rest is for the set-up, the last look and the signatures.
+    assert pm.WAIT + 20 * 60 <= SELECT["timeout-minutes"] * 60 <= 5 * 60 * 60
+    # Looks are never so rare that one that fails ends the soak.
+    assert pm.MAX_FAILURES * pm.PAUSE < st_soak.MAX_GAP
 
 
 def test_the_one_service_is_the_same_everywhere() -> None:

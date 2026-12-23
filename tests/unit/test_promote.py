@@ -20,6 +20,7 @@ import _site_probe as probe  # noqa: E402
 import _soak as st  # noqa: E402
 import promote as pm  # noqa: E402
 import release_record as rr  # noqa: E402
+from _release_http import HttpError  # noqa: E402
 
 REPO = "VilnaCRM-Org/website"
 C1, C2, C3, C4 = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
@@ -189,6 +190,8 @@ class World:
         self.state_run: str | None = None
         self.capsys = capsys
         self.text = ""
+        self.pauses = 0
+        self.during: Any = None
         monkeypatch.setattr(pm, "Verifier", lambda *_args: self.verifier)
         monkeypatch.setattr(pm, "GitHub", self._client)
         monkeypatch.setattr(pm, "observe", self._observe)
@@ -209,6 +212,13 @@ class World:
             raise probe.StateError("no answer")
         return self.serves
 
+    def _sleep(self, seconds: float) -> None:
+        """Let the time pass; ``during`` may change the world in every pause."""
+        self.now += int(seconds)
+        self.pauses += 1
+        if self.during:
+            self.during(self.pauses)
+
     def run(self, command: str = "select") -> int:
         (self.root / "output").unlink(missing_ok=True)
         (self.root / "plan.json").unlink(missing_ok=True)
@@ -223,7 +233,7 @@ class World:
             argv += ["--plan", str(self.root / "plan.json")]
         env = {"GH_TOKEN": self.token}
         env |= {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1"}
-        world = pm.World(env, None, str, lambda: self.now + 0.5)  # type: ignore[arg-type]
+        world = pm.World(env, None, str, lambda: self.now + 0.5, self._sleep)  # type: ignore[arg-type]
         code = pm.main(argv, world)
         captured = self.capsys.readouterr()
         self.text = captured.out + captured.err
@@ -457,10 +467,8 @@ def test_a_refused_origin_fails_the_run_before_the_signatures(
 
 
 def test_a_release_without_chart_files_is_refused(world: World) -> None:
+    # Known at the first look, not only after the soak.
     del world.github.chart["values-prod.yaml"]
-    world.serve(C2)
-    world.serve(C3, runs=8)
-    world.now += 900
     assert world.run() == 1
     assert "has no deploy/chart/values-prod.yaml" in world.text
 
@@ -528,21 +536,146 @@ def test_a_rollout_in_test_that_does_not_end_fails_the_run(
     deployed_to_test: World,
 ) -> None:
     world = deployed_to_test
-    world.github.merged = "1970-01-12T14:01:40Z"  # NOW + 900
+    world.github.merged = "1970-01-12T13:46:40Z"  # NOW
     # The old release still answers, or both: at first that is a normal canary.
-    assert world.serve(C2, runs=6) is None
-    world.now += 900
+    world.serves = C2
     assert world.run() == 1
+    assert world.pauses == 6
     assert f"test does not serve {C3} 90 minutes after its merge" in world.text
     assert "AnalysisRun" in world.text
     # The observation counts all the same.
     text = (world.root / "state.json").read_text(encoding="utf-8")
     assert st.load(text, "website", world.now + 1)[0][-1].seen == world.now
-    # Once it is healthy, a short outage is no alarm, but a long one is.
-    assert world.serve(C3) is None
-    assert world.serve(None, runs=5) is None
-    world.now += 900
+
+
+def test_an_outage_of_test_during_the_soak_fails_the_run_only_when_it_lasts(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+
+    def during(pause: int) -> None:
+        world.serves = C3 if pause < 3 else None
+
+    world.during, world.serves = during, C2
     assert world.run() == 1
+    # Served last in the second look, and expected again for 75 minutes.
+    assert world.pauses == 8
+    assert "after its merge" in world.text
+
+
+# One run looks until the release passes
+
+
+def test_one_run_is_enough_for_the_rollout_and_the_whole_soak(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+
+    def during(pause: int) -> None:
+        # The canary ends after half an hour.
+        world.serves = {1: None}.get(pause, C3)
+
+    world.during, world.serves = during, C2
+    assert world.run() == 0
+    assert world.pauses == 10
+    assert "not yet: test does not serve it now" in world.text
+    assert "not yet: healthy for 105 of 120 minutes" in world.text
+    plan = json.loads((world.root / "plan.json").read_text(encoding="utf-8"))
+    # The plan is as young as the last look, so the next job accepts it.
+    assert plan["made"] == world.now
+    assert (world.root / "output").read_text() == "promote=true\n"
+
+
+@pytest.mark.parametrize("change", ["hold", "rollback", "withdrawn", "canary off"])
+def test_a_run_that_waits_ends_when_waiting_is_useless(
+    deployed_to_test: World, change: str
+) -> None:
+    world = deployed_to_test
+
+    def during(pause: int) -> None:
+        world.serves = C3
+        if pause < 4:
+            return
+        if change == "hold":
+            world.github.issues = [{"number": 7}]
+        elif change == "rollback":
+            # The same run watches the new head of deploy/prod, so it must not wait.
+            world.github.history["deploy/prod"] = [record(C1).render()]
+            world.github.healthy = []
+        elif change == "withdrawn":
+            world.github.history["main"].insert(0, None)
+        else:
+            world.github.chart["values-prod.yaml"] = "{}"
+
+    world.during, world.serves = during, C2
+    assert world.run() == 0
+    assert world.pauses == 4
+    assert (world.root / "output").read_text() == "promote=false\n"
+    text = (world.root / "state.json").read_text(encoding="utf-8")
+    assert st.load(text, "website", world.now + 1)[0][-1].seen == world.now
+
+
+def test_a_run_does_not_wait_for_a_soak_that_can_never_count(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+    assert world.run() == 0
+    assert "its canary compared nothing" in world.text and world.pauses == 0
+
+
+def test_a_run_does_not_wait_for_ever(deployed_to_test: World) -> None:
+    world = deployed_to_test
+
+    def during(pause: int) -> None:
+        # One bad answer an hour starts the soak again and again.
+        world.serves = None if pause % 4 == 0 else C3
+
+    world.during, world.serves = during, C2
+    assert world.run() == 0
+    assert world.pauses == pm.WAIT // pm.PAUSE
+    assert (world.root / "output").read_text() == "promote=false\n"
+
+
+@pytest.mark.parametrize(("failures", "code"), [(2, 0), (3, 1)])
+def test_a_short_outage_of_github_does_not_cost_the_soak(
+    deployed_to_test: World, monkeypatch: pytest.MonkeyPatch, failures: int, code: int
+) -> None:
+    world = deployed_to_test
+    real, broken = world.github.branch, range(4, 4 + failures)
+
+    def branch(repo: str, name: str) -> str | None:
+        if world.pauses in broken:
+            raise HttpError(503, "GET /repos")
+        return real(repo, name)
+
+    monkeypatch.setattr(world.github, "branch", branch)
+    world.during, world.serves = lambda _pause: setattr(world, "serves", C3), C2
+    assert world.run() == code
+    assert world.text.count("looking again") == 2
+    assert (world.root / "plan.json").exists() is (code == 0)
+    # Three looks are missing, which is not a gap yet.
+    assert world.pauses == (9 if code == 0 else 6)
+
+
+def test_an_outage_at_the_end_of_the_time_is_an_error(
+    deployed_to_test: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = deployed_to_test
+    last = pm.WAIT // pm.PAUSE
+    real = world.github.branch
+
+    def branch(repo: str, name: str) -> str | None:
+        if world.pauses == last:
+            raise HttpError(503, "GET /repos")
+        return real(repo, name)
+
+    def during(pause: int) -> None:
+        world.serves = None if pause % 4 == 0 else C3
+
+    monkeypatch.setattr(world.github, "branch", branch)
+    world.during, world.serves = during, C2
+    assert world.run() == 1
+    assert world.pauses == last
 
 
 def test_nothing_is_expected_in_test_before_the_service_is_deployed(

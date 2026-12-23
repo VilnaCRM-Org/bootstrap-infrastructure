@@ -863,6 +863,7 @@ def test_template_sync_workflows_keep_guardrails() -> None:
         assert sync_job["concurrency"]["cancel-in-progress"] is True
         assert sync_job["timeout-minutes"] == 20
 
+    assert app_workflow["jobs"]["repo-sync"]["environment"] == "org-deploy-app"
     assert app_workflow["jobs"]["repo-sync"]["permissions"] == {"contents": "read"}
     assert (
         _checkout_step(

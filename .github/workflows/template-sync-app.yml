@@ -20,6 +20,9 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
+    # Only a job on `main` gets the App key from this environment (#370). It has a
+    # required reviewer, so every scheduled sync waits for an approval.
+    environment: org-deploy-app
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

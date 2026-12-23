@@ -36,7 +36,9 @@ jobs:
     needs: dispatch-guard
     if: vars.PROMOTION_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    # While a release only has to soak, one run keeps looking (WAIT in scripts/promote.py):
+    # GitHub starts most of the scheduled runs hours late or never.
+    timeout-minutes: 240
     # A second run would read the state before the first one has stored it.
     concurrency:
       group: promote-select

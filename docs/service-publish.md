@@ -365,7 +365,12 @@ repeats its own HTTP calls with the same attempts and pauses, for the answers 40
 bytes that come back must still have the published digest.
 
 One command waits at most 65 seconds for the registry. A Sigstore outage adds at most 140
-seconds to one signing call, and each of its attempts can wait for the registry. The job still stops after 60 minutes, and then it fails.
+seconds to one signing call, and each of its attempts can wait for the registry.
+
+All these waits share one deadline, 45 minutes after the start of the install step. A
+wait that would end later is refused with `no time is left for another attempt; run the
+publish again`. The job itself stops after 60 minutes, so it fails with a clear message
+and not in the middle of a signature.
 
 Two effects of the delay are not repeated, because they look like a real error. cosign
 skips an attestation that it cannot read, so a verification can report `no matching

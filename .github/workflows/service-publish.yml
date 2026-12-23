@@ -419,6 +419,20 @@ jobs:
           fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" "$downloads/helm.tar.gz"
           echo "${HELM_SHA256}  $downloads/helm.tar.gz" | sha256sum --check --strict -
           tar -xzf "$downloads/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          # Every wait for a registry or for Sigstore goes through "retry-pause <seconds>". It refuses
+          # when the wait would end more than 45 minutes after this step. The call that failed is then
+          # the last one, so the job fails with its error before the limit of 60 minutes cancels it.
+          echo "RETRY_UNTIL=$(($(date +%s) + 45 * 60))" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/bin/retry-pause" <<'PAUSE'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if (($(date +%s) + $1 > RETRY_UNTIL)); then
+            echo "::error::no time is left for another attempt; run the publish again" >&2
+            exit 1
+          fi
+          sleep "$1"
+          PAUSE
+          chmod 0755 "$RUNNER_TEMP/bin/retry-pause"
           # GHCR can answer "not found" for content that it has just stored, also after an earlier read
           # of the same digest worked. "registry-retry <command>" runs a command that reads the registry
           # up to 4 times, but only while it fails with such an answer, HTTP 429 or 5xx. The output and
@@ -444,7 +458,7 @@ jobs:
               answer="cosign found nothing"
             fi
             echo "::warning::$1: ${answer%%$'\n'*}; again in $pause s" >&2
-            sleep "$pause"
+            retry-pause "$pause" || break
           done
           cat "$out"
           cat "$err" >&2
@@ -873,7 +887,7 @@ jobs:
               [[ "$attempt" -lt 4 ]] || break
               delay=$((attempt * attempt * 10))
               echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
-              sleep "$delay"
+              retry-pause "$delay" || return "$status"
             done
             echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
             return "$status"
@@ -1080,7 +1094,7 @@ jobs:
               exit 1
             fi
             echo "::warning::the registry did not find the pushed manifest to tag it; repeating in ${pauses[attempt-1]} seconds"
-            sleep "${pauses[attempt-1]}"
+            retry-pause "${pauses[attempt-1]}"
           done
           mapfile -t digests < <(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$log")
           if [[ "${#digests[@]}" -ne 1 || ( -n "$lagged" && "${digests[0]}" != "$lagged" ) ]]; then
@@ -1140,7 +1154,7 @@ jobs:
               [[ "$attempt" -lt 4 ]] || break
               delay=$((attempt * attempt * 10))
               echo "::warning::cosign $1: Sigstore did not answer (attempt $attempt of 4); next attempt in ${delay}s"
-              sleep "$delay"
+              retry-pause "$delay" || return "$status"
             done
             echo "::error::cosign $1: Sigstore did not answer in 4 attempts"
             return "$status"
@@ -1229,7 +1243,8 @@ jobs:
                       with opener.open(request, timeout=60) as response:
                           return response.read()
                   except urllib.error.HTTPError as error:
-                      if error.code not in PASSING or pause is None:
+                      late = pause is not None and time.time() + pause > int(env["RETRY_UNTIL"])
+                      if error.code not in PASSING or pause is None or late:
                           fail(f"{method} {url} answered HTTP {error.code}")
                       print(f"::warning::{method} {url} answered HTTP {error.code}; again in {pause} s")
                       time.sleep(pause)

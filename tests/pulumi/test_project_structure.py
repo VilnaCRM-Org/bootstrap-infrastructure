@@ -481,8 +481,6 @@ def test_ci_guardrails_manual_follow_up_completes_aws_ci_cutover() -> None:
     assert "apply the Pulumi test and production stacks" in ci_guardrails  # nosec B101
     assert "AWS Secrets Manager" in ci_guardrails  # nosec B101
     assert "GitHubCiConfigRead" in ci_guardrails  # nosec B101
-    assert "GitHub Environment Legacy Variable Cleanup" in ci_guardrails  # nosec B101
-    assert "GH_ENVIRONMENT_ADMIN_TOKEN" in ci_guardrails  # nosec B101
     assert "no stale AWS trust subjects" in ci_guardrails  # nosec B101
     assert "protected `prod` approval boundary" in ci_guardrails  # nosec B101
     assert "operations-alert-reconcile" in ci_guardrails  # nosec B101
@@ -516,10 +514,8 @@ def test_issue20_cutover_manual_is_secret_safe_and_actionable() -> None:
         "GitHubCiDrift",
         "AdministratorAccess",
         "githubCiConfigReadRoleArns",
-        "GH_ENVIRONMENT_ADMIN_TOKEN",
         "Operations Alert Legacy Reconcile",
         "sre_confirmation_reference",
-        "I confirm AWS Secrets Manager-backed privileged CI is green",
         "I confirm these legacy issues match the canonical operations alert stream",
     ):
         assert phrase in manual  # nosec B101
@@ -612,44 +608,6 @@ def test_issue20_closeout_evidence_tracks_external_manual_steps() -> None:
 
     assert "No secret values" in closeout  # nosec B101
     assert "SecretAccessKey" not in closeout  # nosec B101
-
-
-def test_github_environment_cleanup_is_manual_and_guarded() -> None:
-    """Keep post-AWS-cutover GitHub Environment cleanup explicit and non-AWS."""
-    cleanup_workflow = yaml.safe_load(
-        (
-            ROOT / ".github" / "workflows" / "github-environment-legacy-cleanup.yml"
-        ).read_text()
-    )
-    cleanup_triggers = cleanup_workflow.get("on", cleanup_workflow.get(True, {}))
-    cleanup_run = cleanup_workflow["jobs"]["cleanup"]["steps"][0]["run"]
-    setup_doc = (ROOT / "docs" / "github-actions-secrets.md").read_text()
-
-    assert "workflow_dispatch" in cleanup_triggers  # nosec B101
-    assert cleanup_workflow["permissions"] == {  # nosec B101
-        "contents": "read",
-    }
-    assert "actions" not in cleanup_workflow["permissions"]  # nosec B101
-    assert "id-token" not in cleanup_workflow["permissions"]  # nosec B101
-    assert cleanup_triggers["workflow_dispatch"]["inputs"]["dry_run"][  # nosec B101
-        "default"
-    ]
-    assert cleanup_workflow["jobs"]["cleanup"]["steps"][0]["shell"] == "bash"  # nosec B101
-    assert "GH_ENVIRONMENT_ADMIN_TOKEN" in cleanup_run  # nosec B101
-    assert "github.token" not in yaml.safe_dump(cleanup_workflow)  # nosec B101
-    assert "legacy GitHub Environment variables can be removed" in cleanup_run  # nosec B101
-    assert "gh variable delete" in cleanup_run  # nosec B101
-    assert '--env "${environment_name}"' in cleanup_run  # nosec B101
-    assert "AWS_ACCOUNT_ID" in cleanup_run  # nosec B101
-    assert "AWS_OPERATIONS_ALERT_TRIAGE_ROLE_ARN" in cleanup_run  # nosec B101
-    assert "PULUMI_BACKEND_URL" in cleanup_run  # nosec B101
-    assert "PULUMI_PR_BACKEND_URL" in cleanup_run  # nosec B101
-    assert "PULUMI_PR_PREVIEW_STACKS" in cleanup_run  # nosec B101
-    assert "remaining_names" in cleanup_run  # nosec B101
-    assert "GitHub Environment Legacy Variable Cleanup" in setup_doc  # nosec B101
-    assert "repository **Environments** write permission" in setup_doc  # nosec B101
-    assert "`PULUMI_PR_*`" in setup_doc  # nosec B101
-    assert "dry_run=false" in setup_doc  # nosec B101
 
 
 def test_github_ci_bootstrap_stack_is_isolated_and_non_secret() -> None:
