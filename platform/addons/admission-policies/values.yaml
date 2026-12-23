@@ -31,3 +31,22 @@ routeSecrets:
   # account that writes the Secret, such as
   # system:serviceaccount:sealed-secrets:sealed-secrets-controller.
   exemptions: []
+# Which images may run in the service namespaces and beside the holding page (S6.4). A
+# service always runs ghcr.io/vilnacrm-org/<service>@sha256:<digest>. The lists hold what
+# else runs there, by digest. Unit tests compare them with the charts that run the image.
+images:
+  # Own switch: the same meaning as `mode` above.
+  mode: Audit
+  # The synthetic load of the library chart (charts/vilna-service, syntheticLoad.image).
+  # Argo Rollouts may create Jobs with these images only, and only they may run in a pod
+  # with the label of the load. They have no signature of ours: a signature check must
+  # exempt exactly these digests.
+  # First the current image. After it older ones, as long as a service still uses an
+  # older library chart; each also needs its entry in OLDER_K6 of the unit test.
+  load:
+    - docker.io/grafana/k6@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+  # Anything else that may run beside a service.
+  services: []
+  holdingPage:
+    # platform/addons/holding-page, image.
+    - ghcr.io/static-web-server/static-web-server:2.44.3@sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717

@@ -1,0 +1,66 @@
+{{- if .Values.enabled }}
+{{- range (include "admission-policies.scopes" . | fromYamlArray) }}
+{{- $service := eq .prefix "vilna-tenancy" }}
+{{- $images := $.Values.images }}
+{{- $listed := ternary (concat $images.load $images.services) $images.holdingPage $service }}
+---
+# Which images may run (S6.4). The policy checks names, NOT signatures: it admits every
+# digest of the own image. It judges pods, so it does not matter which object creates them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ .prefix }}-images
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      {{- toYaml .selector | nindent 6 }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: images
+      expression: >-
+        {{- include "admission-policies.podImages" "object" | nindent 8 }}
+    # A change of a running pod, such as removing a finalizer, brings no new image.
+    - name: before
+      expression: >-
+        oldObject == null ? [] :
+        {{- include "admission-policies.podImages" "oldObject" | nindent 8 }}
+    {{- if $service }}
+    # A service runs its own image: the namespace is its name, with -test in test.
+    - name: own
+      expression: >-
+        'ghcr.io/vilnacrm-org/' +
+        {{- include "admission-policies.serviceName" . | nindent 8 }} + '@sha256:'
+    {{- end }}
+  validations:
+    - expression: >-
+        variables.images.all(i, i in variables.before ||
+        i in {{ $listed | toJson | replace "\"" "'" }}
+        {{- if $service }} ||
+        (i.startsWith(variables.own) &&
+        i.substring(size(variables.own)).matches('^[0-9a-f]{64}$'))
+        {{- end }})
+      message: >-
+        a pod in this namespace may run only {{ ternary "the image of its own service by digest and " "" $service }}the
+        images listed in platform/addons/admission-policies
+      reason: Forbidden
+    {{- if $service }}
+    # A pod that gets the label later counts as a new one, so its old images do not help.
+    - expression: >-
+        !{{ include "admission-policies.hasLoadLabel" "object" | nindent 8 | trim }} ||
+        variables.images.all(i, i in {{ $images.load | toJson | replace "\"" "'" }} ||
+        (i in variables.before &&
+        {{- include "admission-policies.hasLoadLabel" "oldObject" | nindent 8 }}))
+      message: >-
+        only the image of the synthetic load may run in a pod with the label
+        vilna.io/egress-synthetic-load
+      reason: Forbidden
+    {{- end }}
+---
+{{ include "admission-policies.binding" (dict "name" (printf "%s-images" .prefix) "mode" $images.mode) }}
+{{- end }}
+{{- end }}
