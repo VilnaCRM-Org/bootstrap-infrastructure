@@ -113,6 +113,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "operator_seed_installation",
         "operator_seed_observation",
         "platform_admission",
+        "platform_budget",
         "platform_canary_e2e",
         "platform_chart_admission",
         "platform_chart_admission_cases",
