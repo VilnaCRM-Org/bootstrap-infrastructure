@@ -557,8 +557,8 @@ Enable order. Test was opened this way. Prod opens after the website runs there,
    cloudflared (no rule yet). `flags.<zone>` has no record and does not
    resolve.
 5. Step two, routes: set `serve: true`, preview (expect one tunnel config
-   update only), approved `up`. Check: the apex, `www` and `app` answer from
-   the holding-page route (in test only `app`, see [edge](edge.md#enable)); an
+   update only), approved `up`. Check: `app` answers from the holding-page
+   route, the apex and `www` from the website (see [edge](edge.md#enable)); an
    external scan of the names finds no Argo CD,
    Grafana or kube API. With `flags` listed (S9.6): `curl -sI
    https://flags.<zone>/` gives 404 and `curl -s -o /dev/null -w

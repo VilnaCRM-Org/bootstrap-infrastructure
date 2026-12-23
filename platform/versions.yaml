@@ -346,7 +346,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:f034d81c545992144f78a82935afe2f3df365a1a9815e840db52fdee6838053f
+      digest: sha256:acb11c68f8649d7fe926464843b3ad7f806557357ca645f47cc69244dd981977
     released: 2026-11-15
     adopted: 2026-12-22
     images:
