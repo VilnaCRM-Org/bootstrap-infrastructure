@@ -109,6 +109,9 @@ holding page before the first release of the website. Until that release runs, b
 Do not revert the change: that would also undo `Deny` and `deploy.test`. Test does not show how
 Traefik breaks the tie.
 
+**Prod does steps 1 and 3 in one change,** because no public host leads to the cluster yet. The
+proof of step 2 is the first serve on `www` ([Website launch](website-launch.md), step 18).
+
 Steps:
 
 1. Merge the website route for apex and `www` while the holding route still
