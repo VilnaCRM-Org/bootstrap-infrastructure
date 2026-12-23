@@ -40,6 +40,7 @@ tests:
   - it: the test Gateway serves the test hosts and admits website-test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge}
     asserts:
       - equal: {path: "spec.listeners[?(@.name == 'apex')].hostname", value: vilnacrmtest.com}
       - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrmtest.com}
@@ -99,6 +100,15 @@ tests:
     template: charts/traefik/templates/deployment.yaml
     asserts:
       - notContains: {path: "spec.template.spec.containers[0].ports", content: {name: load}, any: true}
+  - it: the entry point of the load is on in test
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge-load}
+    asserts:
+      - equal: {path: "spec.listeners[0].port", value: 8001}
+      - equal:
+          path: "spec.listeners[0].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [website-test]
   - it: the load has its own ClusterIP Service
     values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
     template: charts/traefik/templates/service.yaml

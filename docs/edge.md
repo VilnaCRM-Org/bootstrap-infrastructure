@@ -43,7 +43,7 @@ The website namespace is `website-test` in test and `website` in prod.
 The canary of a quiet site is judged by a load Job
 ([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). Its requests use an entry
 point of their own, so that they are counted apart from visitors and no visitor can fake
-them. It is off in every environment. To turn it on, in `values-<env>.yaml` of the edge:
+them. It is on in test and off in prod. To turn it on, in `values-<env>.yaml` of the edge:
 
 ```yaml
 traefik:
