@@ -666,7 +666,7 @@ def catalog(root: Path, *names: str) -> Path:
 
 
 def test_the_catalog_of_this_repository_is_the_allow_list(tmp_path: Path) -> None:
-    assert rp.catalog_services(ROOT) == ["website"]
+    assert rp.catalog_services(ROOT) == ["crm", "website"]
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
         rp.catalog_services(tmp_path)
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):

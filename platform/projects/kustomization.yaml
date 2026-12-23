@@ -4,6 +4,7 @@ resources:
   - platform-root.yaml
   - addon-argocd.yaml
   - addon-argo-rollouts.yaml
+  - addon-argo-rollouts-crm.yaml
   - addon-namespaces.yaml
   - addon-monitoring-crds.yaml
   - addon-observability.yaml
@@ -18,5 +19,7 @@ resources:
   - addon-kafka.yaml
   - addon-valkey.yaml
   - platform-tenancy.yaml
+  - crm.yaml
+  - crm-test.yaml
   - website.yaml
   - website-test.yaml

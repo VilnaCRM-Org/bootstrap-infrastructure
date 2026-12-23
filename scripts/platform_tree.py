@@ -133,7 +133,8 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
 # Local add-ons that run no pod, so their pin has no image (PT009).
 ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
-# writes one Role and RoleBinding in the namespace whose Rollouts it runs.
+# and `argo-rollouts-crm` each write one Role and RoleBinding in the namespace whose
+# Rollouts they run.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
@@ -141,6 +142,7 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # namespace only in test (TEST_NAMESPACE_ADDONS).
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
+    "argo-rollouts-crm": ("crm", "crm-test"),
     "observability": (
         "argo-rollouts",
         "cert-manager",
@@ -165,6 +167,7 @@ TEST_NAMESPACE_ADDONS = frozenset({"kafka", "valkey"})
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
     "argo-rollouts",
+    "argo-rollouts-crm",
     "cert-manager",
     "edge",
     "observability",
@@ -376,17 +379,19 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# PT012 lets two files name the API group of the Rollouts CRDs, and only as the
-# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The third may
-# name the label that Argo Rollouts sets on the pods of an analysis Job, and the fourth
+# PT012 lets three files name the API group of the Rollouts CRDs, and only as the
+# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The fourth may
+# name the label that Argo Rollouts sets on the pods of an analysis Job, and the fifth
 # the annotation by which its policy tells who writes into the namespaces of Kafka.
 ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
+CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 KAFKA_TENANT_FILE = f"{ADDONS_DIR}/admission-policies/templates/kafka-tenant.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
     ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
+    CRM_RBAC_FILE: _ARGO_RBAC_GROUP,
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
     KAFKA_TENANT_FILE: re.compile(r"'argocd\.argoproj\.io/tracking-id'"),

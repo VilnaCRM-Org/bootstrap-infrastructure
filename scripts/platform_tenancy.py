@@ -104,6 +104,7 @@ RESERVED_NAMES = frozenset(
     {
         "argocd",
         "argo-rollouts",
+        "argo-rollouts-crm",
         "cosign-system",
         "cert-manager",
         "sealed-secrets",

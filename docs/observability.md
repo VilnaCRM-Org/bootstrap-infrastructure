@@ -274,7 +274,8 @@ environment is enough:
 2. Set `enabled: true` in `monitoring-crds` and in `observability`.
 3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
    `{namespace: edge, ports: [9100]}`. An analysis needs the edge;
-   `CanaryNeedsAttention` needs Argo Rollouts. Both also change
+   `CanaryNeedsAttention` needs Argo Rollouts. The controller of the CRM is a target of its own,
+   `argo-rollouts-crm`, with its own alert. Both also change
    `platform/rbac/observability.yaml` when they are not in it for the environment. Test and
    prod have both. When a
    service chart ships a ServiceMonitor, add its namespace to `watch` and to

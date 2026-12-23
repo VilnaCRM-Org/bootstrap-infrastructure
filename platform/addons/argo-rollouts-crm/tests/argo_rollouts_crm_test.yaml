@@ -1,0 +1,214 @@
+suite: argo-rollouts-crm
+templates:
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+  - charts/argo-rollouts/templates/controller/clusterrole.yaml
+  - charts/argo-rollouts/templates/controller/clusterrolebinding.yaml
+  - charts/argo-rollouts/templates/aggregate-roles.yaml
+  - charts/argo-rollouts/templates/controller/configmap.yaml
+  - charts/argo-rollouts/templates/controller/deployment.yaml
+  - charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
+  - charts/argo-rollouts/templates/crds/rollout-crd.yaml
+tests:
+  - it: is off with the base values (the dependency condition drops the subchart)
+    values: [../values.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off with the switch (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: false}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the plugin binary is checked before the controller can use it
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - lengthEqual: {path: spec.template.spec.initContainers, count: 1}
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: 'cp \S+ /plugins/gatewayapi\necho "\$\{PLUGIN_SHA256\}  /plugins/gatewayapi" \| sha256sum -c -'
+      - equal: {path: 'spec.template.spec.initContainers[0].command', value: [/bin/sh, -ec]}
+      - matchRegex: {path: 'spec.template.spec.initContainers[0].env[0].value', pattern: '^[0-9a-f]{64}$'}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: gatewayapi-plugin, mountPath: /plugins, readOnly: true}
+  - it: the controller loads the plugin from the pod and downloads nothing
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/configmap.yaml
+    asserts:
+      - equal:
+          path: data.trafficRouterPlugins
+          value: "- location: file:///plugins/gatewayapi\n  name: argoproj-labs/gatewayAPI"
+  - it: the chart renders no cluster-wide RBAC
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    templates:
+      - charts/argo-rollouts/templates/controller/clusterrole.yaml
+      - charts/argo-rollouts/templates/controller/clusterrolebinding.yaml
+      - charts/argo-rollouts/templates/aggregate-roles.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the controller has Roles in its own namespace and in the service namespace only
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    release: {namespace: argo-rollouts-crm}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - matchRegex: {path: kind, pattern: '^Role(Binding)?$'}
+      - matchRegex: {path: metadata.namespace, pattern: '^(argo-rollouts-crm|crm-test)$'}
+      - equal: {path: metadata.namespace, value: crm-test}
+        documentIndex: 0
+  - it: the service namespace Role has no Secret and no Deployment, and Jobs without update
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: rules, count: 12}
+      - notContains: {path: rules, content: {resources: [secrets]}, any: true}
+      - notContains: {path: rules, content: {resources: [deployments]}, any: true}
+      - contains:
+          path: rules
+          content: {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, delete]}
+      - contains:
+          path: rules
+          content: {apiGroups: [gateway.networking.k8s.io], resources: [httproutes], verbs: [get, update]}
+  - it: the only readable Secret is the notification Secret by name
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    documentIndex: 2
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [secrets]
+            resourceNames: [argo-rollouts-notification-secret]
+            verbs: [list, watch]
+          count: 1
+  - it: the controller watches the namespace of its Role
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespaced}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespace=crm}
+  - it: a controller that is not limited to the namespace does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, argo-rollouts.controller.extraArgs: []}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorMessage: extraArgs must limit the controller to serviceNamespace}
+  - it: a controller limited to another namespace does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, serviceNamespace: crm}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorMessage: extraArgs must limit the controller to serviceNamespace}
+  - it: renders no CRD, because the add-on argo-rollouts owns them
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/crds/rollout-crd.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the namespace accepts only the scrape of vmagent and reaches only DNS, the test API server and the metrics store
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: observability}
+                    podSelector:
+                      matchLabels: {app.kubernetes.io/name: vmagent}
+                ports: [{protocol: TCP, port: 8090}]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: kube-system}
+                    podSelector:
+                      matchLabels: {k8s-app: kube-dns}
+                ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+              - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+                ports: [{protocol: TCP, port: 6443}]
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: observability}
+                    podSelector:
+                      matchLabels: {app.kubernetes.io/name: vmsingle}
+                ports: [{protocol: TCP, port: 8428}]
+  - it: prod reaches the API server on its three servers
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock: {cidr: 10.89.0.1/32}
+              - ipBlock: {cidr: 10.89.0.2/32}
+              - ipBlock: {cidr: 10.89.0.3/32}
+            ports: [{protocol: TCP, port: 6443}]
+  - it: an enabled add-on without API server endpoints does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, apiServer.cidrs: []}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: an open range does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, apiServer.cidrs: [10.89.1.1/32, 0.0.0.0/0]}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: apiServer.cidrs entry "0.0.0.0/0" must be an IPv4 range of /12 or smaller
+  - it: prod runs two replicas on different nodes with a PodDisruptionBudget
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --leader-elect}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+  - it: prod keeps one controller during a drain
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
+    asserts:
+      - equal: {path: spec.minAvailable, value: 1}
+  - it: is off in every environment until the launch of the CRM
+    template: templates/rbac.yaml
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod until the launch of the CRM
+    template: templates/rbac.yaml
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: binds only its own account in the namespace of the CRM
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    release: {namespace: argo-rollouts-crm}
+    template: templates/rbac.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.namespace, value: crm}
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: argo-rollouts-crm, namespace: argo-rollouts-crm}]
