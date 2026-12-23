@@ -91,11 +91,11 @@ sends the lines to the Kafka topic `flags.evaluations.v1`. That shipper (Vector)
 the platform yet; it comes with S37.11.
 
 **The Kafka exporter of the relay is not used.** While Kafka is down, it keeps one
-goroutine for every evaluation: 9549 evaluations left 9545 of them and 61 MiB, and
+goroutine for every evaluation: 9546 evaluations left 9541 of them and 57 MiB, and
 nothing limits it. At the memory limit the relay dies, and all flags fall back to the
 defaults. The webhook exporter behaves the same way; with it the relay stopped answering
 after about 9000 evaluations. With the log, the number of goroutines stayed the same and
-all 9545 events were in Kafka 12 seconds after it came back.
+all 9527 events were in Kafka 12 seconds after it came back.
 
 For the shipper:
 
@@ -163,8 +163,11 @@ next one. Nobody needs `kubectl` for this.
 3. **Namespace.** `namespaces.flags.enabled: true` in
    `platform/addons/namespaces/values-<env>.yaml`.
 4. **Token.** The add-on `sealed-secrets` must be on.
-   - Add `flags` to its `additionalNamespaces`, with the RBAC pins (PT015). Do this only
-     when the namespace exists: without it the controller does not start.
+   - Add `flags` to its `additionalNamespaces`, only when the namespace exists: without it
+     the controller does not start. This writes a Role into `flags`, so
+     `ADDON_EXTRA_NAMESPACES` in `scripts/platform_tree.py`,
+     `platform/rbac/sealed-secrets.yaml` and `platform/projects/addon-sealed-secrets.yaml`
+     change as well.
    - Owner: create a fine-grained GitHub token with only `Contents: read` on the
      repositories in `sources`. Seal it like the
      [token of the zone](platform-tree.md#switch-on-order), with `--namespace flags` and
@@ -180,8 +183,9 @@ next one. Nobody needs `kubectl` for this.
    `platform/rbac/observability.yaml` and the project of `observability` change as well.
 6. **Switch.** `enabled: true` in `platform/addons/flags/values-<env>.yaml`.
 
-Check it: in test, the [status page](status-page.md) shows the Application `flags` and its
-pod. The pod is ready only after the relay has read every flag file. In prod the first
+Check it: in test, the [status page](status-page.md) must show the Application `flags` as
+healthy, which it is only after the relay has read every flag file. The page shows no pods or
+events of `flags`, because this namespace is not in its list. In prod the first
 proof is a service that gets a flag, until somebody has kube credentials
 ([edge](edge.md), "Without kubectl").
 

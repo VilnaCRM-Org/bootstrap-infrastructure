@@ -45,7 +45,7 @@ The packages were run in small scratch programs against the relay, not in `crm`,
 | S28.1: a merged change is live within about 60 s | Yes, 17 to 30 s, with a stand-in for GitHub |
 | S28.1: GitHub cannot be reached | A running relay keeps the last flags, which is better than the story asks. A relay that never read them does not start, and services use their default |
 | S28.4: steps at 1, 5 and 25 % | Yes: 1.2, 5.0 and 24.8 % of 3000 users, and nobody drops out |
-| S28.4: progressive ramp | Yes: 0, 26, 53, 78, 100 % |
+| S28.4: progressive ramp | Yes: 0, 26, 52, 77, 100 % |
 | S28.4: exporter target down | The Kafka exporter fails this: evaluation goes on, but memory grows without a limit. Log and Vector pass it |
 | S28.3: origin that is not on the list is refused | **No, not by the relay.** It allows every origin and cannot be configured. The edge has to do it |
 

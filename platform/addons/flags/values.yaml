@@ -25,7 +25,7 @@ retriever:
   tokenSecret: ""
   # One flag file per service: {repository: VilnaCRM-Org/website, branch: main,
   # path: deploy/flags/test.yaml}. One file that cannot be read or parsed stops the
-  # updates of all of them (docs/feature-flags.md, "Limits").
+  # updates of all of them (docs/feature-flags.md, "When something breaks").
   sources: []
   # For `configmap`: name of a service -> text of its flag file.
   definitions: {}

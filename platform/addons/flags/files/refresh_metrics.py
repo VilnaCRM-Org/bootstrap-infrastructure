@@ -5,6 +5,8 @@ The relay writes this date only to /info, as JSON. The standard library is enoug
 
 import http.server
 import json
+import signal
+import sys
 import urllib.request
 from datetime import datetime
 
@@ -45,5 +47,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Write no line per scrape."""
 
 
+def main(port: int = 9102) -> None:
+    # The first process of a container ignores SIGTERM without a handler. The old pod
+    # would then stay for the whole grace period.
+    signal.signal(signal.SIGTERM, lambda *_args: sys.exit(0))
+    http.server.ThreadingHTTPServer(("", port), Handler).serve_forever()
+
+
 if __name__ == "__main__":
-    http.server.ThreadingHTTPServer(("", 9102), Handler).serve_forever()
+    main()

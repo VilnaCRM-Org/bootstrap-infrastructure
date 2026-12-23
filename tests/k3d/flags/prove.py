@@ -370,19 +370,20 @@ def usage() -> dict[str, float]:
 
 
 def rollout() -> None:
-    """A rollout costs each of the 10 open connections at most one request.
-
-    The old pod closes them when it stops. New connections are never refused.
-    """
+    """A rollout refuses no new connection; each open one may lose one request."""
     merge("website", {"website.banner": flag({"variation": "on"})})
     wait("on", 60, lambda: is_on("website.banner"))
     with ThreadPoolExecutor() as pool:
-        answers = pool.submit(client, "load", "website.banner", "25")
+        command = ("load", "website.banner", "25")
+        new = pool.submit(client, *command, "new")
+        kept = pool.submit(client, *command)
         time.sleep(3)
         kubectl("-n", "flags", "rollout", "restart", "deploy/flags")
         kubectl("-n", "flags", "rollout", "status", "deploy/flags", "--timeout=90s")
-        load = answers.result()
-    show("rollout", load["answers"] > 0 and load["errors"] <= 10, load=load)
+        facts = {"new_connections": new.result(), "open_connections": kept.result()}
+    good = all(load["answers"] > 0 for load in facts.values())
+    good = good and facts["new_connections"]["errors"] == 0
+    show("rollout", good and facts["open_connections"]["errors"] <= 10, **facts)
 
 
 def shipped() -> None:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import http.client
 import http.server
+import os
+import signal
 import threading
 import types
 from collections.abc import Iterator
@@ -105,6 +107,21 @@ def test_a_relay_that_is_gone_gives_no_metric(
 
 def test_only_the_metric_is_served(port: int) -> None:
     assert get(port, "/info")[0] == 404
+
+
+def test_the_script_ends_when_the_pod_stops() -> None:
+    before = signal.getsignal(signal.SIGTERM)
+    # Without the handler of the script the signal must not end the test run.
+    signal.signal(signal.SIGTERM, lambda *_args: pytest.fail("no handler"))
+    timer = threading.Timer(0.5, os.kill, (os.getpid(), signal.SIGTERM))
+    timer.start()
+    try:
+        with pytest.raises(SystemExit) as ended:
+            script.main(port=0)
+    finally:
+        timer.cancel()
+        signal.signal(signal.SIGTERM, before)
+    assert ended.value.code == 0
 
 
 # --------------------------------------------------------------- shared contracts
