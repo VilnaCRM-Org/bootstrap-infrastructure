@@ -15,7 +15,7 @@ The gates: no ``hold-prod`` issue that the owner has not lifted; the commit is o
 prod has a verdict; the test site serves the commit now and has done so for the whole
 soak, after another commit; its canary analysis is on in test and prod; every commit up
 to it was merged by a trusted person; its artifacts carry the signatures of the trusted
-build.
+build. Only the soak of the very first promotion is shorter.
 
 A branch is resolved to its commit once, because GitHub accepts a tag of the same name.
 """
@@ -55,6 +55,8 @@ REPOSITORY = f"{ORG}/bootstrap-infrastructure"
 WORKFLOW = ".github/workflows/promote.yml"
 STARTS = frozenset({"schedule", "workflow_dispatch", "workflow_run"})
 SOAK = 2 * 60 * 60
+# Nobody visits prod before the first promotion, so the owner accepted a shorter soak.
+FIRST_SOAK = 30 * 60
 # A rollout has an hour, like in prod, and Argo CD some minutes before it.
 LATE = 75 * 60
 PAUSE = 15 * 60
@@ -188,6 +190,17 @@ class Selector:
                 return f"not newer than {other}, which was deployed to prod"
         return ""
 
+    def _soak(self, prod: str | None) -> int:
+        """Return how long test must have served the release, in seconds.
+
+        Only the branch and its tags decide, both read in this look. An error of either
+        ends the look. The tags outlive the branch, so an absent branch alone is no
+        proof that nothing was ever deployed.
+        """
+        if prod is None and not ProdBranch(self.github, self.service).tagged():
+            return FIRST_SOAK
+        return SOAK
+
     def _canary_gap(self, sha: str) -> str:
         files = self._chart(sha)
         return analysis_gap(files, "test") or analysis_gap(files, "prod")
@@ -229,7 +242,7 @@ class Selector:
             return fixed, False
         sha = seen.release.source_sha
         canary = self._canary_gap(sha)
-        young = soaked(seen.stretches, sha, SOAK, seen.now)
+        young = soaked(seen.stretches, sha, self._soak(seen.prod), seen.now)
         compared = any(item.commit != sha for item in seen.stretches)
         return young or canary, bool(young) and compared and not canary
 

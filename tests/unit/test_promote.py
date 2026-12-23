@@ -72,7 +72,8 @@ class FakeGitHub:
         self.artifacts: list[dict[str, Any]] = []
         self.runs: dict[int, dict[str, Any]] = {}
         self.own = [OLDER, OWN]
-        # Commits of deploy/prod with the verdict "healthy".
+        # Commits of deploy/prod with the verdict "healthy". The protected tag is there
+        # without the branch too, so only a test that empties this is a first promotion.
         self.healthy = [self.commit("deploy/prod", 0)]
 
     @staticmethod
@@ -777,8 +778,114 @@ def test_nothing_is_expected_in_test_before_the_service_is_deployed(
     assert world.serve(None, runs=20) is None
 
 
-def test_the_soak_is_never_shorter_than_an_hour() -> None:
-    assert pm.SOAK == 7200 and pm.SOAK >= 3600
+# The first promotion
+
+
+def test_the_two_soaks_are_fixed_numbers() -> None:
+    assert (pm.SOAK, pm.FIRST_SOAK) == (2 * 60 * 60, 30 * 60)
+    source = (ROOT / "scripts/promote.py").read_text(encoding="utf-8")
+    assert source.count("FIRST_SOAK") == 2
+
+
+@pytest.fixture
+def first(world: World) -> World:
+    """Prod has neither the branch nor a tag."""
+    world.github.healthy = []
+    return world
+
+
+def _after(world: World, seconds: int) -> str | None:
+    """Return what is chosen ``seconds`` after test began to serve C3 alone."""
+    world.serve(C2)
+    world.serve(C3)
+    world.now += seconds - 900
+    return world.serve(C3)
+
+
+def test_the_first_promotion_needs_half_an_hour(first: World) -> None:
+    assert _after(first, 29 * 60) is None
+    assert "healthy for 29 of 30 minutes" in first.text
+    first.now += 60 - 900
+    assert first.serve(C3) == C3
+
+
+def test_the_first_soak_begins_when_the_canary_has_ended(first: World) -> None:
+    first.serve(C2)
+    first.serve(None, runs=3)
+    assert first.serve(C3, runs=2) is None
+    assert "healthy for 15 of 30 minutes" in first.text
+    assert first.serve(None) is None
+    assert first.serve(C3, runs=2) is None
+    assert first.serve(C3) == C3
+
+
+def test_the_first_promotion_keeps_the_other_gates(first: World) -> None:
+    assert first.serve(C3, runs=5) is None
+    assert "no other commit was seen before it" in first.text
+    first.github.issues = [{"number": 7}]
+    assert _after(first, 30 * 60) is None
+    assert "has not lifted: [7]" in first.text
+
+
+@pytest.mark.parametrize("left", ["branch and tag", "branch", "tag"])
+def test_every_later_promotion_needs_two_hours(world: World, left: str) -> None:
+    if "branch" in left:
+        world.github.history["deploy/prod"] = [record(C1).render()]
+    if "tag" not in left:
+        # The verdict is read from the tag, so without it nothing may follow at all.
+        world.github.healthy = []
+    assert _after(world, 30 * 60) is None
+    reason = "has no verdict" if left == "branch" else "healthy for 30 of 120 minutes"
+    assert reason in world.text
+    chosen = world.serve(C3, runs=6)
+    assert chosen == (None if left == "branch" else C3)
+
+
+def test_a_branch_that_appears_while_a_run_waits_asks_for_two_hours(
+    first: World,
+) -> None:
+    first.deploy("true")
+
+    def during(pause: int) -> None:
+        first.serves = C3
+        if pause == 2:
+            first.github.history["deploy/prod"] = [record(C1).render()]
+            first.github.healthy = [first.github.commit("deploy/prod", 0)]
+
+    first.during, first.serves = during, C2
+    assert first.run() == 0
+    assert "healthy for 30 of 120 minutes" in first.text
+    # The first look after the canary is the second one, so eight more follow.
+    assert first.pauses == 9 and first.chosen() == C3
+
+
+@pytest.mark.parametrize("status", [0, 401, 403, 500, 502])
+@pytest.mark.parametrize("broken", ["branch", "tags"])
+def test_an_unreadable_prod_is_never_a_first_promotion(
+    first: World, monkeypatch: pytest.MonkeyPatch, broken: str, status: int
+) -> None:
+    first.serve(C2)
+    first.serve(C3, runs=2)
+    branch, call = first.github.branch, first.github.call
+
+    def no_branch(repo: str, name: str) -> str | None:
+        if name == "deploy/prod":
+            raise HttpError(status, name)
+        return branch(repo, name)
+
+    def no_tags(method: str, path: str, payload: Any = None) -> Any:
+        if "matching-refs" in path:
+            raise HttpError(status, path)
+        return call(method, path, payload)
+
+    if broken == "branch":
+        monkeypatch.setattr(first.github, "branch", no_branch)
+    else:
+        monkeypatch.setattr(first.github, "call", no_tags)
+    first.now += 900
+    assert first.run() == 1
+    assert not (first.root / "plan.json").exists()
+    assert not (first.root / "output").exists()
 
 
 # The stored state

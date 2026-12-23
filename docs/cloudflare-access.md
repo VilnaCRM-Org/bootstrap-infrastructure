@@ -523,7 +523,7 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]`: `flags` stays out until S9.6, and then it does not resolve at all. Adding `flags` later is one reviewed change that adds its record and its two rules. |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and then it does not resolve at all. Adding `flags` later is one reviewed change that adds its record and its two rules. |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
@@ -557,8 +557,8 @@ Enable order. Test was opened this way. Prod opens after the website runs there,
    cloudflared (no rule yet). `flags.<zone>` has no record and does not
    resolve.
 5. Step two, routes: set `serve: true`, preview (expect one tunnel config
-   update only), approved `up`. Check: the apex, `www` and `app` answer from
-   the holding-page route (in test only `app`, see [edge](edge.md#enable)); an
+   update only), approved `up`. Check: `app` answers from the holding-page
+   route, the apex and `www` from the website (see [edge](edge.md#enable)); an
    external scan of the names finds no Argo CD,
    Grafana or kube API. With `flags` listed (S9.6): `curl -sI
    https://flags.<zone>/` gives 404 and `curl -s -o /dev/null -w

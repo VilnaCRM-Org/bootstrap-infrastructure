@@ -3665,28 +3665,24 @@ def test_public_record_is_refused_while_public_hosts_are_off() -> None:
 
 
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
-    """Prod keeps the switches off; test follows the enable order (S3.10)."""
+    """Both stacks publish the M-WEB set (S3.10)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         committed = guard.parse_stack_config(text, name)
-        if name == "rehearsal":
-            # Test is switched on first: records, then (when serve) routes.
-            assert committed.public_hosts == ("apex", "www", "app")
-            assert committed.public_serve is True
-        else:
-            assert committed.public_hosts == ()
-            assert committed.public_serve is False
-            assert not any(
-                n.startswith("zt-dns-public") for n in _expected_names(committed)
-            )
+        everything = ("apex", "www", "app")
+        assert committed.public_hosts == everything
+        # Prod may go back with serve: false; the records stay (step 18, way back).
+        assert committed.public_serve or name == "main"
+        assert {
+            n for n in _expected_names(committed) if n.startswith("zt-dns-public")
+        } == {f"zt-dns-public-{key}" for key in committed.public_hosts}
         # Pulumi rewrites the file during a preview (top-level values become
         # strings, comments are lost); the switches live below zeroTrust and
         # stay booleans, so the flipped file parses to the same M-WEB set.
         document = yaml.safe_load(text)
         public = document["config"]["contabo-clusters:zeroTrust"]["publicHosts"]
-        assert public["hosts"] == ["apex", "www", "app"]
-        public.update(enabled=True, serve=True)
+        public.update(hosts=list(everything), serve=True)
         if "contabo-clusters:clusterRebuild" in document["config"]:
             document["config"]["contabo-clusters:clusterRebuild"] = "1"
         flipped = guard.parse_stack_config(yaml.safe_dump(document), name)

@@ -29,12 +29,15 @@ reinstall took 6 min 36 s
 ([run 51215239961](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51215239961),
 2026-12-23 01:07:55 to 01:14:31 UTC).
 
+Prod gets no such measurement from the launch either: the website takes the apex and `www`
+before any public host is opened, so the holding page never answers there.
+
 ## Dates of the first serves
 
 | Milestone | Planned date | Actual date | Evidence |
 | --- | --- | --- | --- |
-| Holding page (apex, `www`, `app`) | not set | test: only `app`, 2026-12-23; prod: not measured yet | test: `https://app.vilnacrmtest.com/` serves the holding page with 200. The apex and `www` never served it, because the website took them first |
-| Website first serve (S19.6, P2) | not set | test: 2026-12-23; prod: not measured yet | test: `https://vilnacrmtest.com/version.json` names version 1.7.0, commit `614bbbba` |
+| Holding page (apex, `www`, `app`) | not set | test: only `app`, 2026-12-23; prod: only `app`, 2026-12-23 | test: `https://app.vilnacrmtest.com/` serves the holding page with 200; prod: `https://app.vilnacrm.com/` does too, since [run 51417762817](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51417762817). In both, the apex and `www` never served it, because the website took them first |
+| Website first serve (S19.6, P2) | not set | test: 2026-12-23; prod: 2026-12-23, `www` at 23:16 and the apex at 23:33 (Asia/Tbilisi) | test: `https://vilnacrmtest.com/version.json` names version 1.7.0, commit `614bbbba`; prod: `https://vilnacrm.com/version.json` names version 1.9.0, commit `bede51cc`. Applies: `www` in [run 51415048888](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51415048888), the apex in [run 51417762817](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51417762817) |
 | First API (end of P2) | not set | not measured yet | not measured yet |
 | crm first serve (P4) | not set | not measured yet | not measured yet |
 
