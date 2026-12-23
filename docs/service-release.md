@@ -376,6 +376,9 @@ bypass also means that its key can push other code there without a check; the [c
 history](#who-may-merge-released-code) keeps that out of a release. It can neither delete nor rewrite `main`, because
 `main: history` is a ruleset of its own without a bypass.
 
+**Do not create `main: review` while `RELEASE_AUTO_MERGE` is on.** The App refuses to merge where it may bypass a ruleset of
+`main`, so every automatic merge would stop.
+
 **Open decision of the owner:** ([Automatic releases](automatic-releases.md) do not need it.) `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
 Either `vilnacrm-app` gets the bypass there as well, or that workflow opens a pull request. It is decided together with
 the key of that App, after the first release. Until then `main: review` stays off.
