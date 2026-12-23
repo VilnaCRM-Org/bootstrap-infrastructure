@@ -93,6 +93,7 @@ jobs:
             --directory "${RUNNER_TEMP}/pulumi"
           echo "${RUNNER_TEMP}/pulumi" >> "${GITHUB_PATH}"
       - name: Log in, export and encrypt the stack (no Contabo credential)
+        id: export
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -109,6 +110,12 @@ jobs:
           gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
             --output "${out}/${STACK}.json.gpg" "${out}/${STACK}.json" \
             3<<< "${PULUMI_CONFIG_PASSPHRASE}"
+          # S1.4: no secret may stand in the state unencrypted. A finding never
+          # stops the backup; the last step fails the job after the upload.
+          plaintext=clean
+          .venv/bin/python scripts/contabo_state_scan.py "${out}/${STACK}.json" \
+            || plaintext=found
+          echo "plaintext=${plaintext}" >> "${GITHUB_OUTPUT}"
           resources() { jq -e '.deployment.resources | length | select(. > 0)' "$1"; }
           exported="$(resources "${out}/${STACK}.json")"
           shred -u "${out}/${STACK}.json"
@@ -139,6 +146,14 @@ jobs:
           path: ${{ runner.temp }}/contabo-backup/${{ matrix.stack }}.json.gpg
           if-no-files-found: error
           retention-days: 90
+      - name: Fail when the state holds an unencrypted secret
+        env:
+          PLAINTEXT: ${{ steps.export.outputs.plaintext }}
+        run: |
+          if [ "${PLAINTEXT}" != clean ]; then
+            echo "::error::the state export holds an unencrypted secret, or the scan failed; see the export step"
+            exit 1
+          fi
 
   alert:
     name: Open or close the backup alert issue (no credentials)

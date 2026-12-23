@@ -43,6 +43,7 @@ PACKAGE_NAME = "contabo"
 PROVIDER_SOURCE = "terraform-provider"
 PROVIDER_NAME = "contabo/contabo"
 EXACT_VERSION = re.compile(r"\d+\.\d+\.\d+")
+EXACT_REQUIREMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==\d+\.\d+\.\d+")
 FRONT_MATTER_OPEN = "---\n"
 FRONT_MATTER_CLOSE = "\n---\n"
 RECORD_KEYS = ("provider_version", "reviewed_by", "reviewed_on", "content_sha256")
@@ -416,6 +417,20 @@ def check_pin(pulumi_yaml_text: str, record_text: str) -> GuardResult:
     # Owner decision 2026-12-20: the review signature is optional; only the
     # recorded provider_version must match the exact pin.
     return GuardResult("pin", tuple(findings))
+
+
+def check_requirements(text: str) -> GuardResult:
+    """Require an exact ``name==x.y.z`` pin on every line of a requirements file."""
+    lines = [line.strip() for line in text.splitlines()]
+    packages = [line for line in lines if line and not line.startswith("#")]
+    findings = [
+        f"requirements line {line!r} is not an exact name==x.y.z pin"
+        for line in packages
+        if not EXACT_REQUIREMENT.fullmatch(line)
+    ]
+    if not packages:
+        findings.append("the requirements file pins no package")
+    return GuardResult("requirements-pin", tuple(findings))
 
 
 def _validate_review(reviewed_by: str, reviewed_on: str) -> None:
@@ -2674,6 +2689,7 @@ def _build_parser() -> argparse.ArgumentParser:
     for sub in (pin, sign):
         sub.add_argument("--pulumi-yaml", type=Path, required=True)
         sub.add_argument("--record", type=Path, required=True)
+    pin.add_argument("--requirements", type=Path)
     sign.add_argument("--reviewed-by", required=True)
     sign.add_argument("--reviewed-on", required=True)
     firewall = commands.add_parser(
@@ -2698,8 +2714,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _run_pin(args: argparse.Namespace) -> list[GuardResult]:
-    """Check the pin against the record."""
-    return [check_pin(_read_text(args.pulumi_yaml), _read_text(args.record))]
+    """Check the pin against the record, and the Python pins when given."""
+    results = [check_pin(_read_text(args.pulumi_yaml), _read_text(args.record))]
+    if args.requirements is not None:
+        results.append(check_requirements(_read_text(args.requirements)))
+    return results
 
 
 def _run_sign(args: argparse.Namespace) -> list[GuardResult]:

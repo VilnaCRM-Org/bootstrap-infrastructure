@@ -99,3 +99,68 @@ jobs:
               --body-file "${body}" --label "${label}"
           fi
           exit 1
+
+  watch:
+    name: Watch for stopped schedules and a late state backup
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      # Issues 766 and 377 (S39.6, S37.2): a disabled workflow cannot report itself.
+      # Standard-library Python only, so no setup step can stop this check.
+      - name: Check, then open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          run_url="${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}"
+          title="A scheduled check stopped or the state backup is late"
+          label="schedule-watch"
+          body="${RUNNER_TEMP}/watch.md"
+          workflows="${RUNNER_TEMP}/workflows.json"
+          backups="${RUNNER_TEMP}/backups.json"
+
+          # An unreadable answer is a problem: the script refuses an empty file.
+          gh api "repos/${repo}/actions/workflows?per_page=100" > "${workflows}" || true
+          gh api "repos/${repo}/actions/workflows/contabo-state-backup.yml/runs?branch=main&status=success&per_page=5" \
+            > "${backups}" || true
+          good=false
+          if python3 scripts/schedule_watch.py --workflows "${workflows}" \
+              --backups "${backups}" > "${body}"; then
+            good=true
+          fi
+          cat "${body}"
+          printf '\nRun: %s\nRunbook: docs/cloudflare-access.md, "External probe".\n' \
+            "${run_url}" >> "${body}"
+
+          gh label create "${label}" --repo "${repo}" --force --color B60205 \
+            --description "A scheduled check stopped or the state backup is late" > /dev/null
+          number="$(gh issue list --repo "${repo}" --state open --label "${label}" \
+            --json number,title --limit 100 | jq -r --arg title "${title}" \
+            '[.[] | select(.title == $title)] | sort_by(.number) | (.[0].number // empty)')"
+
+          if [ "${good}" = true ]; then
+            if [ -n "${number}" ]; then
+              gh issue close "${number}" --repo "${repo}" \
+                --comment "Every scheduled check runs again: ${run_url}"
+            fi
+            exit 0
+          fi
+          if [ -n "${number}" ]; then
+            gh issue edit "${number}" --repo "${repo}" --body-file "${body}"
+          else
+            gh issue create --repo "${repo}" --title "${title}" \
+              --body-file "${body}" --label "${label}"
+          fi
+          exit 1

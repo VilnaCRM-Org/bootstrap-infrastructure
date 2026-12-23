@@ -29,7 +29,22 @@ def test_committed_ledger_is_under_the_cap(capsys: pytest.CaptureFixture[str]) -
         "displayed prices: 68.32 EUR, 81.30 USD of 125 USD, ok",
         "crossed-out monthly prices: 81.76 EUR, 97.29 USD of 125 USD, ok",
         "worst exchange rate: 81.76 EUR, 106.28 USD of 125 USD, ok",
+        "price source: planning values of the strategy, section 10.2; "
+        "setup fee: to be recorded by the owner",
     ]
+
+
+def test_a_recorded_setup_fee_is_shown_apart_from_the_monthly_total(
+    directory: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = directory / "cost-ledger.json"
+    ledger = json.loads(path.read_text("utf-8"))
+    ledger["prices"] |= {"source": "invoice", "setupFeeEur": 9}
+    path.write_text(json.dumps(ledger), "utf-8")
+    assert cost.main(["--directory", str(directory)]) == 0
+    out = capsys.readouterr().out
+    assert "price source: invoice; setup fee: 9.00 EUR once" in out
+    assert "68.32 EUR, 81.30 USD" in out
 
 
 def test_a_scenario_over_the_cap_names_the_plan_change(
@@ -40,7 +55,8 @@ def test_a_scenario_over_the_cap_names_the_plan_change(
     path.write_text(json.dumps(ledger), "utf-8")
     assert cost.main(["--directory", str(directory)]) == 1
     lines = capsys.readouterr().out.splitlines()
-    assert [line.endswith("another provider") for line in lines] == [False, False, True]
+    flagged = [line.endswith("another provider") for line in lines[:3]]
+    assert flagged == [False, False, True]
 
 
 def test_another_number_of_servers_is_refused(

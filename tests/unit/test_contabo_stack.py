@@ -1352,6 +1352,31 @@ def test_r2_backend_url_refuses_empty_account_id(account_id: str) -> None:
         stack.r2_backend_url(account_id)
 
 
+ALL_INPUTS = {
+    name: f"value-of-{name}"
+    for names in stack.HUMAN_STEP_INPUTS.values()
+    for name in names
+}
+
+
+@pytest.mark.parametrize("name", sorted(ALL_INPUTS))
+def test_main_preflight_names_the_human_step_of_each_missing_input(
+    name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S39.2: every missing credential fails and names its step, never a value."""
+    assert stack.main(["preflight"], environ=ALL_INPUTS) == 0
+    broken = {**ALL_INPUTS, name: ""}
+    if name == "R2_ACCOUNT_ID":
+        # Without the R2 backend a preview needs only the Contabo credentials.
+        assert stack.main(["preflight"], environ=broken) == 0
+        return
+    assert stack.main(["preflight"], environ=broken) == stack.EXIT_REFUSED
+    (step,) = [s for s, names in stack.HUMAN_STEP_INPUTS.items() if name in names]
+    output = capsys.readouterr()
+    assert f"{step}: {name}" in output.err
+    assert "value-of-" not in output.err + output.out
+
+
 def test_main_backend_url_prints_and_refuses_empty(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

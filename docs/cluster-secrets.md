@@ -145,9 +145,9 @@ Create exactly one app per environment, `vilnacrm-argocd-prod` and
 
 | Step | Owner | Date |
 | --- | --- | --- |
-| H1 Contabo account and API credentials (organization secrets above) | Kravalg | to be recorded by the owner |
-| H2 Cloudflare account and API token (R2) | Kravalg | to be recorded by the owner |
-| H3 State backend passphrase and token per `docs/state-backend.md` | Kravalg | to be recorded by the owner |
+| H1 Contabo account and API credentials (organization secrets above) | Kravalg | 2026-12-17 |
+| H2 Cloudflare account and API token (R2) | Kravalg | 2026-12-17 |
+| H3 State backend passphrase and token per `docs/state-backend.md` | Kravalg | 2026-12-20 |
 | `generate` test and prod, escrow copies handed to custodians | Kravalg | to be recorded by the owner |
 | Argo CD GitHub App created and installed | Kravalg | to be recorded by the owner |
 | bootstrap project applied (etcd and R2 tokens written, `docs/r2-buckets.md`) | Kravalg | to be recorded by the owner |
@@ -179,9 +179,8 @@ every node.
 
 Not claimed here:
 
-- the live grant review of the Cloudflare token, the Pulumi state-export scan,
-  the unseal after a rebuild and the strict-scope check (S1.13);
-- the owner-recorded H1 to H3 steps and the custody dates and fingerprints;
+- the live grant review of the Cloudflare token, the unseal after a rebuild and the strict-scope check (S1.13);
+- the custody dates and fingerprints;
 - that test and prod values actually differ: `check` sees names only and the
   generator creates fresh values per run;
 - that the GitHub secret equals the offline copy: `verify-escrow` compares the

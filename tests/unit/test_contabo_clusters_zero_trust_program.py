@@ -208,6 +208,18 @@ def test_full_set_of_resources(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
     assert set(rec.exports["tunnelIds"]) == {"ingress", "host-n-1", "host-n-2"}
     assert rec.exports["tunnelIds"]["host-n-1"].value == "zt-tunnel-host-n-1-id"
+    # S39.7: the address of each cluster API is a stack output.
+    assert rec.exports["clusterEndpoints"] == {
+        "n-1": "https://kube-n-1.example.test",
+        "n-2": "https://kube-n-2.example.test",
+    }
+    assert set(rec.exports) == {
+        "instanceIds",
+        "peerIpv4",
+        "r2Buckets",
+        "tunnelIds",
+        "clusterEndpoints",
+    }
     assert rec.warnings == []
 
 
@@ -292,6 +304,7 @@ def test_placeholder_declares_only_tunnels_and_warns(
     (warning,) = rec.warnings
     assert "REPLACE_WITH_" in warning
     assert set(rec.exports["tunnelIds"]) == {"ingress", "host-n-1", "host-n-2"}
+    assert rec.exports["clusterEndpoints"] == {}
 
 
 def test_node_with_placeholder_import_is_skipped(
@@ -1039,6 +1052,7 @@ EXPECTED_RETURNS = {
     "_ingress_rules": 1,
     "_public_records": 2,
     "_warn_ignored_public_hosts": 0,
+    "endpoints": 1,
     "declare": 3,
 }
 ALLOWED_STORES = [("declare", "hosts[node]", "_tunnel")]
