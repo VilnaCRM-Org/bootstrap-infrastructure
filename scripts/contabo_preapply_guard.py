@@ -1894,20 +1894,10 @@ def _wanted_expressions(values: Mapping[str, Any], config: StackConfig) -> list[
     return wanted
 
 
-def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
-    """Tie one zone setting or ruleset step to the committed zone."""
-    urn = step_urn(step)
-    inputs = step_state(step).get("inputs")
-    values = inputs if isinstance(inputs, Mapping) else {}
-    zone_id = config.zone_id
-    committed = bool(zone_id) and not str(zone_id).startswith("REPLACE_WITH_")
-    if not committed or values.get("zoneId") != zone_id:
-        return [
-            f"{urn} zoneId is {values.get('zoneId')!r}; it must equal the "
-            f"committed zeroTrust.zoneId of stack {config.stack}"
-        ]
-    if step_state(step).get("type") != RULESET_TYPE:
-        return []
+def _ruleset_expression_findings(
+    values: Mapping[str, Any], config: StackConfig, urn: str
+) -> list[str]:
+    """Require the exact expressions in order; the cache phase no other rule."""
     rules = values.get("rules")
     wanted = _wanted_expressions(values, config)
     findings = []
@@ -1928,6 +1918,23 @@ def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[st
                 f"it must be {want!r}"
             )
     return findings
+
+
+def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
+    """Tie one zone setting or ruleset step to the committed zone."""
+    urn = step_urn(step)
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    zone_id = config.zone_id
+    committed = bool(zone_id) and not str(zone_id).startswith("REPLACE_WITH_")
+    if not committed or values.get("zoneId") != zone_id:
+        return [
+            f"{urn} zoneId is {values.get('zoneId')!r}; it must equal the "
+            f"committed zeroTrust.zoneId of stack {config.stack}"
+        ]
+    if step_state(step).get("type") != RULESET_TYPE:
+        return []
+    return _ruleset_expression_findings(values, config, urn)
 
 
 def _is_cache_step(step: Mapping[str, Any]) -> bool:
