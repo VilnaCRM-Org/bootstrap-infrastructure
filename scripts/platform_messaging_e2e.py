@@ -515,8 +515,8 @@ def policy_drill(run: Run, chart: Path) -> None:
 def platform_objects() -> tuple[dict[str, Any], ...]:
     """Return what Argo CD writes for other add-ons and what the policy must let pass.
 
-    The Role and its binding are those of the metrics of Kafka. The others have no namespace: a rule for
-    all resources would refuse them for the whole cluster.
+    The Role and its binding are those of the metrics of Kafka. The others have no
+    namespace: a rule for all resources would refuse them for the whole cluster.
     """
     group = "rbac.authorization.k8s.io"
 
