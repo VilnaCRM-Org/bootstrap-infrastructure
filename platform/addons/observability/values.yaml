@@ -89,6 +89,8 @@ alertmanager:
   # `none` nobody is told, and the alert AlertsReachNobody fires all the time as a
   # reminder. See docs/observability.md, "Who sees an alert".
   receiver: ""
+  # True fires the alert TestAlert, to see that a message arrives. Set it back afterwards.
+  testAlert: false
   # Needed for `slack`. The address of the webhook is a secret, so it is not in Git: it is
   # the key `url` of a Secret in this namespace, which this add-on does not create.
   slack:

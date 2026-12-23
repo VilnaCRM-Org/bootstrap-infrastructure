@@ -148,6 +148,16 @@ take 0.11 seconds would show more than 0.2. For 0.2, add that bound in the edge 
 | `NodeOomKill` | The kernel killed a process for memory in the last 15 minutes | warning |
 | `CanaryNeedsAttention` | A Rollout is paused, aborted, invalid or failed for `rules.stuckCanaryMinutes` (15) | critical |
 
+What to do when one about Argo CD fires. Nobody has kube credentials for the live clusters, so the
+way is Git and the [status page](status-page.md) of test:
+
+| Alert | Do |
+| --- | --- |
+| `AppSyncFailed` | Look at the last commit that changed the add-on or service. Revert it, or fix it with a new commit; both start a new sync. If a project was changed too, see [below](#after-a-merge-that-also-changes-a-project) |
+| `AppOutOfSync` | Something changes the object in the cluster, or the sync never starts. Any commit on `main` starts one. When it stays, compare the fields that a controller writes with Git |
+| `AppUnhealthy` | Look at the other alerts of the same time first (nodes, memory, metrics). When it began with a commit, revert that one |
+| `AppStuck` | A release waits (see [`CanaryNeedsAttention`](#when-canaryneedsattention-fires)), or an object never becomes ready. Revert the commit it began with |
+
 The first four need `argocd` in `targets`, and those of the tunnel need `cloudflared`. An alert
 from inside the cluster is silent when the cluster is dead. For the website, the workflow
 `Contabo Site Probe` looks from outside every 30 minutes and opens an issue.
@@ -269,13 +279,14 @@ values file or into `configRawYaml`: Git is public.
 
    The project `addon-observability` must not get the kind SealedSecret instead: it reaches the
    namespaces of the website, where Traefik can read Secrets, and check ED009 refuses it.
-5. When the Secret exists, set the values above in a second pull request. The render then
+5. When the Secret exists, set the values above in a second pull request, with the new digest
+   of the add-on in `platform/versions.yaml`. The render then
    opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no
    host names, so this is every public address. Without the Secret the new pod does not start.
 6. `AlertsReachNobody` stops only with Slack. Check that a test alert arrives. It needs no kube
-   credentials: set `tunnel.connectors` in the values of the environment to one more than the
-   connectors that run. After about 10 minutes `TunnelConnectorMissing` arrives. Revert it, and the
-   message that it is resolved arrives too.
+   credentials: set `alertmanager.testAlert: true` in the values of the environment, with the new
+   digest. `TestAlert` arrives a few minutes after the sync. Revert it, and the message that it is
+   resolved arrives too.
 
 ## No data is never success
 
@@ -346,7 +357,8 @@ allowed host, so a visitor could read every path of the store and also delete it
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
-requests more than its share of the plan, or when the sum is above 60 percent of the memory or 70
+requests more than its share of the plan, when an add-on brings pods of a kind that it cannot
+count, such as a CronJob, or when the sum is above 60 percent of the memory or 70
 percent of the CPUs of the nodes that are left with one node down. On 2026-12-23:
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |

@@ -121,6 +121,14 @@ spec:
           annotations:
             summary: The alerting of this cluster works.
         {{- end }}
+        {{- if .Values.alertmanager.testAlert }}
+        - alert: TestAlert
+          expr: vector(1)
+          labels:
+            severity: warning
+          annotations:
+            summary: This is a test of the receiver. Nothing is wrong.
+        {{- end }}
         {{- range $job := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
         - alert: MetricsSourceMissing
           expr: absent(up{job="{{ $job }}"} == 1)

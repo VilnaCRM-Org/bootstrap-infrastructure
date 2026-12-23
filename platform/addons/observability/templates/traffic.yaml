@@ -21,9 +21,12 @@ spec:
     {{- $rollout := printf "namespace=\"observability\",exported_namespace=\"%s\",name=\"%s\"" $service.namespace $service.name }}
     - name: {{ $service.name }}-traffic
       rules:
+        # Traefik creates the series of a code at its first answer. rate() would not count that
+        # value, so the share is taken from increase().
         - alert: ServerErrors
           expr: >-
-            ({{ include "observability.errorRatio" (dict "metric" $routers "selector" $selector "window" "5m") }}) > {{ $traffic.errorRatio }}
+            sum(increase({{ $routers }}{ {{- $selector }},code=~"5.."}[5m]))
+            > {{ $traffic.errorRatio }} * sum(increase({{ $routers }}{ {{- $selector }}}[5m]))
             and sum(increase({{ $routers }}{ {{- $selector }},code=~"5.."}[5m])) >= {{ $traffic.minErrors }}
           for: 1m
           labels:

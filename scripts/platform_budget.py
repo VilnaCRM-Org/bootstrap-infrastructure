@@ -105,6 +105,11 @@ def _demand(resources: Any) -> Demand:
     )
 
 
+def _has_pods(doc: Mapping[Any, Any]) -> bool:
+    spec = doc.get("spec") or {}
+    return doc.get("kind") == "Pod" or "template" in spec or "jobTemplate" in spec
+
+
 def _workload(doc: Mapping[Any, Any], nodes: int) -> tuple[int, list[Any]] | None:
     """Return the number of pods and the resources of each container of one object."""
     kind, spec = doc.get("kind"), doc.get("spec") or {}
@@ -115,13 +120,24 @@ def _workload(doc: Mapping[Any, Any], nodes: int) -> tuple[int, list[Any]] | Non
     if kind in OPERATOR_KINDS:
         sidecar = [spec.get("configReloaderResources")] if OPERATOR_KINDS[kind] else []
         return int(spec.get("replicaCount", 1)), [spec.get("resources"), *sidecar]
+    if _has_pods(doc):
+        raise pt.UsageError(f"cannot count the pods of the kind {kind}")
     return None
+
+
+def _workloads(
+    name: str, docs: Sequence[Mapping[Any, Any]], nodes: int
+) -> list[tuple[int, list[Any]]]:
+    """Return the pods of one add-on. The share of Argo CD covers its one-time Job."""
+    if name in WITHOUT_REQUESTS:
+        docs = [doc for doc in docs if doc.get("kind") != "Job"]
+    return [found for found in (_workload(doc, nodes) for doc in docs) if found]
 
 
 def addon_demand(name: str, docs: Sequence[Mapping[Any, Any]], nodes: int) -> Demand:
     """Sum the pods of one add-on; every container needs a memory request."""
     total = Demand()
-    workloads = [found for found in (_workload(doc, nodes) for doc in docs) if found]
+    workloads = _workloads(name, docs, nodes)
     for pods, containers in workloads:
         for resources in containers:
             one = _demand(resources)

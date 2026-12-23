@@ -8,16 +8,40 @@ release:
   name: observability
   namespace: observability
 values: [../values.yaml, ../values-prod.yaml]
+# The tests must not depend on whether prod has a receiver.
+set:
+  alertmanager.receiver: none
+  alertmanager.heartbeat.enabled: false
+  alertmanager.testAlert: false
 tests:
-  - it: today nobody is notified, no Secret exists and HTTPS is closed
+  - it: without a receiver nobody is notified, no Secret is read and HTTPS is closed
     asserts:
       - hasDocuments: {count: 2}
         template: templates/alerting.yaml
       - lengthEqual: {path: spec.egress, count: 2}
         template: templates/networkpolicy.yaml
         documentSelector: {path: metadata.name, value: alertmanager}
-      - equal: {path: 'spec.groups[2].rules[0].alert', value: AlertsReachNobody}
+      - equal:
+          path: 'spec.groups[2].rules[0]'
+          value:
+            alert: AlertsReachNobody
+            expr: vector(1)
+            labels: {severity: warning}
+            annotations: {summary: "Alertmanager has no receiver, so nobody is notified of any alert."}
         template: templates/rules.yaml
+      - notMatchRegexRaw: {pattern: TestAlert}
+        template: templates/rules.yaml
+  - it: a test alert fires at once and takes the route of every other alert
+    set: {alertmanager.testAlert: true}
+    template: templates/rules.yaml
+    asserts:
+      - equal:
+          path: 'spec.groups[2].rules[1]'
+          value:
+            alert: TestAlert
+            expr: vector(1)
+            labels: {severity: warning}
+            annotations: {summary: This is a test of the receiver. Nothing is wrong.}
   - it: Slack reads its address from a file of a Secret that is not in Git
     set:
       alertmanager.receiver: slack
@@ -68,7 +92,7 @@ tests:
       - equal: {path: 'spec.groups[2].rules[1].alert', value: Heartbeat}
         template: templates/rules.yaml
   - it: Slack without a channel does not render
-    set: {alertmanager.receiver: slack}
+    set: {alertmanager.receiver: slack, alertmanager.slack.channel: ""}
     template: templates/metrics.yaml
     asserts:
       - failedTemplate: {errorMessage: "alertmanager.receiver slack needs slack.channel such as #alerts"}

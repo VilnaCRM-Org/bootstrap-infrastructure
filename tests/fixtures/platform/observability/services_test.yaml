@@ -169,19 +169,6 @@ tests:
         eval_time: 28m
         exp_samples: []
 
-  - name: a missing receiver is itself an alert
-    interval: 1m
-    input_series: []
-    alert_rule_test:
-      - eval_time: 1m
-        groupname: monitoring
-        alertname: AlertsReachNobody
-        exp_alerts:
-          - exp_labels:
-              severity: warning
-            exp_annotations:
-              summary: Alertmanager has no receiver, so nobody is notified of any alert.
-
   - name: both burn-rate alerts fire on lasting errors
     interval: 1m
     input_series:

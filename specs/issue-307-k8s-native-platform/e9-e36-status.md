@@ -35,7 +35,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.3 (#685) Cross-service e2e | Waits | The backends |
 | S36.4 (#686) Prod smoke and content probe | Partly done | `scripts/prod_watch.py` checks the commit that prod serves after a release. A marker text needs a change in `scripts/contabo_site_probe.py`, which changed on 2026-12-23 |
 | S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
-| S36.6 (#688) Canary signal at low traffic | Partly done | The canary reads the edge and the synthetic load. Without data it pauses, never passes, and fires `CanaryNeedsAttention`. The story wants an abort after a deadline, and an abort after 60 minutes by the reaper of S37.4. Neither exists; see the decisions |
+| S36.6 (#688) Canary signal at low traffic | Partly done | The canary reads the edge and the synthetic load. Without data it pauses, never passes, and fires `CanaryNeedsAttention`. In prod the release workflow ends a canary that is still paused after about an hour: it puts the release before back and holds the next ones, unless the release is itself a rollback or nothing older exists. In test it only pauses. Open: the abort inside the cluster, by the reaper of S37.4; see the decisions |
 | S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
 | S36.8 (#690) Rate limit and country block | Needed now, needs a decision | Tried in Traefik, measured and withdrawn: its limit forgets a visitor after about 3 seconds of rest and lets the full burst through again, so it cannot hold the 10000 requests in 5 minutes of the story. Both belong to Cloudflare, see below. Until then `TrafficFlood` reports a flood and stops nothing |
 | S36.9 (#691) HTTPS and TLS floor | Closed | |
@@ -63,7 +63,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.31 (#713) Pins of workflows | Later | No `uses:` with a branch or a tag is left here. The one rule for all repositories is open |
 | S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |
 | S36.33 (#715) Runner image on GHCR | Proposed drop | |
-| S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist. Restore follows the databases |
+| S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts. Open: a failed certificate and the check of the documents. Restore follows the databases |
 | S36.35 (#717) Security baseline document | Waits | S36.13 and S36.27 |
 | S36.36 (#718) Rotation and expiry | Waits | The rotation per secret is in `cluster-secrets.json`; expiry dates are not. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
 | S36.37 (#719) Evidence collector | Waits | S36.35. Its AWS part is a proposed drop |
@@ -87,7 +87,7 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 
 | Story or part | Why it can go |
 | --- | --- |
-| S36.33 Runner image on GHCR | It exists so that ECR can be removed. AWS is gone, and no workflow pulls an image of ECR |
+| S36.33 Runner image on GHCR | It exists so that ECR can be removed. AWS is gone, and no workflow uses a private image of ECR. The Redis image of Argo CD still comes from the public registry `ecr-public.aws.com`; it needs no account. The criterion that CI fails on a reference to ECR goes too, or that image must move first |
 | S36.21, the AWS part (PM-199 to PM-201, "the empty AWS accounts") | There is no AWS account left to list |
 | S36.26, the IAM pins and the access analyzer | Already recorded as void in the story; the criterion on exceptions can go with it |
 | S36.37, the AWS evidence | Its accounts are gone. The workflow `Well-Architected Data Validation` only checks evidence files that are in the repository; it collects nothing |
@@ -113,6 +113,7 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
    bound in Traefik and a restart. The third keeps one error on a quiet site from raising an alarm.
 8. **Path for the sealed address:** agree to the narrow change of the checks that the receiver needs
    ([list](../../docs/observability.md#turn-on-a-receiver))?
-9. **Canary without data:** is a pause with an alert enough, or must it abort (S36.6)? A pause keeps
-   the old version for the visitors, but waits for a person.
+9. **Canary without data (S36.6):** in prod the release workflow rolls it back after about an hour. Is
+   that enough, and may a paused canary in test wait for a person? The story asks for an abort inside
+   the cluster.
 10. The proposed drops.

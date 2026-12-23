@@ -71,6 +71,20 @@ def test_a_container_without_a_request_is_refused_except_for_argo_cd() -> None:
     counted = pb.addon_demand("argocd", docs, nodes=1)
     assert (counted.memory, counted.limit) == (450e6, 450e6)
     assert pb.addon_demand("argocd", [], nodes=1) == pb.Demand()
+    assert pb.addon_demand("argocd", [workload("Job"), *docs], nodes=1) == counted
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        workload("Job", resources()),
+        {"kind": "CronJob", "spec": {"jobTemplate": {}}},
+        {"kind": "Pod", "spec": {"containers": []}},
+    ],
+)
+def test_pods_that_cannot_be_counted_are_refused(doc: Any) -> None:
+    with pytest.raises(pt.UsageError, match=f"the pods of the kind {doc['kind']}"):
+        pb.addon_demand("edge", [doc], nodes=1)
 
 
 def test_problems_name_the_add_on() -> None:

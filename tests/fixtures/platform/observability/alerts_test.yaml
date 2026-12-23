@@ -708,3 +708,22 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "Alerts do not reach Alertmanager or its receiver."}
+
+  - name: the first 5xx answers come at once, and their series did not exist before
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x40
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: 0+20x40
+      - series: 'traefik_router_requests_total{namespace="observability",code="503",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: _x20 8x20
+    alert_rule_test:
+      - {eval_time: 19m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - eval_time: 23m
+        groupname: website-traffic
+        alertname: ServerErrors
+        exp_alerts:
+          - exp_labels: {service: website, severity: critical}
+            exp_annotations: {summary: "website answers more than 1 percent of the requests with 5xx."}
+      - {eval_time: 35m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}

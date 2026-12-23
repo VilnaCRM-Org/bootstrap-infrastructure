@@ -229,7 +229,7 @@ tests:
           errorMessage: alertmanager.receiver must be set to none or slack
   - it: the Alertmanager configuration has no target and no secret
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
+    set: {enabled: true, alertmanager.receiver: none, alertmanager.heartbeat.enabled: false}
     template: templates/alerting.yaml
     documentIndex: 1
     asserts:
