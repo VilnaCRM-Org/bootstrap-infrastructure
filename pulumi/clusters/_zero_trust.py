@@ -58,7 +58,16 @@ SESSION_DURATION = "8h"
 TUNNEL_DOMAIN = "cfargotunnel.com"
 # Public hosts (issue 416): fixed list, not configurable. Keys double as the
 # ``hosts`` entries and the ``zt-dns-public-<key>`` resource names.
-PUBLIC_LABELS = {"apex": None, "www": "www", "app": "app", "flags": "flags"}
+# ``api``, ``shadow-api`` and ``flags`` (S3.7, issue 413) have no backend yet, so no
+# stack file lists them.
+PUBLIC_LABELS = {
+    "apex": None,
+    "www": "www",
+    "app": "app",
+    "api": "api",
+    "shadow-api": "shadow-api",
+    "flags": "flags",
+}
 PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
 EDGE_SERVICES = frozenset(
     {
@@ -259,8 +268,8 @@ def _public_keys(public: dict[str, Any]) -> list[str]:
     """Return the declared public host keys in fixed order.
 
     ``hosts`` is required when the hosts are enabled: exposing a host is always
-    an explicit choice. The M-WEB value is apex, www and app; ``flags`` waits
-    for its own story (S9.6).
+    an explicit choice. The M-WEB value is apex, www and app; the other hosts
+    wait for their backends (``flags``: S9.6, ``shadow-api``: S37.8).
     """
     chosen = public.get("hosts")
     if (

@@ -94,9 +94,9 @@ def test_a_login_without_a_known_team_is_a_problem() -> None:
 
 
 def test_public_hosts_count_only_while_they_are_served() -> None:
-    on = {"enabled": True, "serve": True, "hosts": ["apex", "flags"]}
+    on = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
     public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
-    assert public == ["vilnacrm.com"]
+    assert public == ["app.vilnacrm.com", "vilnacrm.com", "www.vilnacrm.com"]
     off = on | {"serve": False}
     assert all(t.login for t in _targets(_config("main", off), "main"))
 

@@ -516,14 +516,14 @@ to resume.
 ## Public hosts (S3.10)
 
 Issue #416. Design: `specs/issue-416-public-hosts/architecture.md`. The apex,
-`www`, `app` and `flags` of each zone can resolve to Cloudflare and reach the
-edge Service through the ingress tunnel. Everything is off until the owner
+`www`, `app`, `api`, `shadow-api` and `flags` of each zone can resolve to Cloudflare and
+reach the edge Service through the ingress tunnel. Everything is off until the owner
 enables it. The object is `zeroTrust.publicHosts` in the stack file:
 
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and then it does not resolve at all. Adding `flags` later is one reviewed change that adds its record and its two rules. |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and `api` and `shadow-api` until their services exist. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
@@ -534,7 +534,7 @@ read token (`CLOUDFLARE_R2_READ_TOKEN`, `contabo-pulumi.yml`), which by design
 has no DNS permission, so an import could not read the live record. A
 conflicting record is deleted by hand first, then Pulumi creates the record.
 
-The four names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
+The six names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
 stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
 
 Enable order. Test was opened this way. Prod opens after the website runs there, first with
@@ -565,8 +565,45 @@ Enable order. Test was opened this way. Prod opens after the website runs there,
    '%{http_code}' -X POST https://flags.<zone>/ofrep/v1/evaluate/flags` gives
    404 until the relay route exists.
 
+### Hosts without a backend: `api`, `shadow-api` and `flags` (S3.7)
+
+Issue #413. The code, the guard and the tests know these hosts, but no stack file lists
+them, so they have no record and do not resolve. A unit test refuses them in a stack file:
+the pull request that opens one changes that test too. Open a host only when:
+
+- **`api`:** the gateway runs behind a route of the edge.
+- **`shadow-api`:** as `api`, and the gateway checks the shadow token, answers with
+  `Cache-Control: no-store`, and Cloudflare bypasses the cache for the host (S37.8).
+- **`flags`:** the flag relay runs behind a route of the edge (S9.6).
+
+Expected preview for hosts that are added to `[apex, www, app]` with `serve: true`:
+
+| Added to `hosts` | Creates | Updates | Resources |
+| --- | --- | --- | --- |
+| One host | 1 | 1 | `zt-dns-public-<key>`, and `zt-config-<stack>-ingress` |
+| All three | 3 | 1 | Three records, and the same tunnel config |
+
+What a host answers after the apply, while it has no backend:
+
+| Request | Answer |
+| --- | --- |
+| `api` or `shadow-api`, any path | 404 with the text `404 page not found`, from Traefik: the edge has no listener for the host |
+| `flags`, an OFREP evaluation path | The same 404 from Traefik |
+| `flags`, any other path | 404 without a text, from the connector |
+
+The site probe (`contabo-site-probe.yml`) asks only the hosts with a page (apex, `www`, `app`), so
+the story that opens another host also adds its check.
+
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched.
+
+The preview and the `up` first ask `cloudflare-dns.com` for the name servers of the zone (S39.3). While that service does
+not answer, they stop after three attempts, and **this rollback is blocked as well**. The message says that the zone cannot
+be checked. Run the command again. There is no switch to skip the gate. If it cannot wait, the owner removes the public
+hosts from the ingress tunnel in the Zero Trust dashboard; this way was never tried. Prod then differs from `main`: the
+nightly drift check reports it. An `up` from an unchanged config does not see the change and does not open the hosts again,
+because it compares the config only with the stored state. So apply `serve: false` as soon as the service answers, and
+to open the hosts again apply `serve: true` after that.
 
 Removing a record (one host, or all): the records are `protect`ed and
 `retainOnDelete`, and the pre-apply guard refuses every Cloudflare delete, so
@@ -588,7 +625,7 @@ expected set from the committed config (`public_hosts`, `public_serve`,
 `public_edge`): the records `zt-dns-public-<key>` of the listed hosts as
 proxied CNAMEs of the zone's names that point at the ingress tunnel id, and
 the ingress tunnel config as exactly the public rules in program order
-(apex, `www`, `app`, then for `flags` the OFREP-path rule and a 404 for the
+(apex, `www`, `app`, `api`, `shadow-api`, then for `flags` the OFREP-path rule and a 404 for the
 rest of that host) followed by the catch-all 404. Any other record, rule,
 service, path or `originRequest` key is refused; with `publicHosts` off the
 ingress config must be the bare 404. The nightly drift edge pass already

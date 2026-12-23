@@ -139,6 +139,8 @@ def test_every_export_is_restored_before_it_is_uploaded() -> None:
         'init "${STACK}" --secrets-provider passphrase',
         'import --stack "${STACK}"',
         '[ "${restored}" != "${exported}" ]',
+        'after="$(fingerprint "${drill}/restored.json")"',
+        '[ "${after}" = "${before}" ] || content=differs',
         'shred -u "${drill}/${STACK}.json" "${drill}/restored.json"',
     ):
         assert command in proof
@@ -155,14 +157,34 @@ def test_an_unencrypted_secret_fails_the_job_after_the_upload() -> None:
     assert run.index("stack export") < scan < run.index("shred -u")
     assert "|| plaintext=found" in run
     last = _steps()[-1]
-    assert last["env"] == {"PLAINTEXT": "${{ steps.export.outputs.plaintext }}"}
+    assert last["env"] == {
+        "PLAINTEXT": "${{ steps.export.outputs.plaintext }}",
+        "CONTENT": "${{ steps.export.outputs.content }}",
+    }
     assert export["id"] == "export"
-    for value, status in (("clean", 0), ("found", 1), ("", 1)):
-        environment = {"PLAINTEXT": value, "PATH": "/usr/bin:/bin"}
+    for plaintext, content, status in (
+        ("clean", "same", 0),
+        ("found", "same", 1),
+        ("", "same", 1),
+        ("clean", "differs", 1),
+        ("clean", "", 1),
+        ("found", "differs", 1),
+    ):
+        environment = {
+            "PLAINTEXT": plaintext,
+            "CONTENT": content,
+            "PATH": "/usr/bin:/bin",
+        }
         result = subprocess.run(
-            ["bash", "-c", last["run"]], env=environment, check=False
+            ["bash", "-c", last["run"]],
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
         )
         assert result.returncode == status
+        problems = (plaintext != "clean") + (content != "same")
+        assert result.stdout.count("::error::") == problems
 
 
 def test_alert_job_reports_failures_and_missed_runs_without_a_secret() -> None:

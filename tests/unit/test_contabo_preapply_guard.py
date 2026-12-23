@@ -3531,6 +3531,37 @@ def test_public_hosts_all_four_in_program_order_when_listed() -> None:
     }
 
 
+def test_public_hosts_without_a_backend_are_ready_but_in_no_stack_file() -> None:
+    """S3.7: one record per host and one tunnel config; both stacks leave them out."""
+    later = ("api", "shadow-api", "flags")
+    everything = _public_config(
+        serve=True, edgeService=PUBLIC_EDGE, hosts=list(guard.PUBLIC_KEYS)
+    )
+    pages = _public_config(
+        serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app"]
+    )
+    wanted, current = map(guard.zero_trust_expected, (everything, pages))
+    changed = {
+        name
+        for (kind, name) in wanted
+        if wanted[kind, name] != current.get((kind, name))
+    }
+    assert changed == {
+        "zt-config-main-ingress",
+        *(f"zt-dns-public-{key}" for key in later),
+    }
+    rules = wanted[(guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")]
+    assert rules.inputs["config"]["ingresses"][3:5] == [
+        {"hostname": "api.example.test", "service": PUBLIC_EDGE},
+        {"hostname": "shadow-api.example.test", "service": PUBLIC_EDGE},
+    ]
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    for name in ("main", "rehearsal"):
+        text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
+        zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
+        assert not set(zone["publicHosts"]["hosts"]) & set(later)
+
+
 def test_public_hosts_are_required_when_enabled() -> None:
     with pytest.raises(guard.GuardInputError, match="publicHosts.hosts"):
         _public_config(serve=False)
