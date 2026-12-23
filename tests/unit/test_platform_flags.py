@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import http.server
 import os
+import re
 import signal
 import threading
 import types
@@ -185,6 +186,8 @@ def test_the_proof_uses_the_pinned_images() -> None:
     pins = load("platform/versions.yaml")["addons"]["flags"]["images"]
     python = next(pin for pin in pins if pin["name"].endswith("/python"))
     reference = f"{python['name']}:{python['tag']}"
-    for name in ("scene.yaml", "prove.py"):
-        text = (ROOT / "tests/k3d/flags" / name).read_text(encoding="utf-8")
-        assert reference in text, name
+    proof = ROOT / "tests/k3d/flags"
+    assert f'"{reference}"' in (proof / "prove.py").read_text(encoding="utf-8")
+    scene = (proof / "scene.yaml").read_text(encoding="utf-8")
+    images = re.findall(r"image: (.+)", scene)
+    assert images == [f'"@{{images.{name}}}"' for name in ("python", "kafka", "vector")]
