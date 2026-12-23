@@ -823,11 +823,13 @@ A missing rule, a target that is down and an error count without a ratio are the
 inconclusive. `make test-library-chart` evaluates every query with vmalert-tool for these
 cases (`tests/fixtures/platform/analysis/analysis_test.yaml`).
 
-**Limit.** A pod is a load pod by its label `vilna.io/egress-synthetic-load`. Whoever can
-start a pod in the website namespace can set it and send requests that count as
-synthetic. That cannot hide errors of visitors, because those are judged apart, but it
-can make up the traffic that `minRequestRate` asks for. Only Argo CD and Argo Rollouts
-start pods there, both from reviewed commits.
+**Limit.** A pod is a load pod by its label `vilna.io/egress-synthetic-load`. The
+[admission policies](admission-policies.md#jobs-of-argo-rollouts) let only the k6 image run
+with it once they deny. Whoever can start a pod in the website namespace can still run k6
+with a script of his own and send requests that count as synthetic. That cannot hide
+errors of visitors, because those are judged apart, but it can make up the traffic that
+`minRequestRate` asks for. Only Argo CD and Argo Rollouts start pods there, both from
+reviewed commits.
 
 ### Before it is enabled
 
@@ -847,8 +849,10 @@ The controller may create and delete Jobs in the website namespace; see
 [Argo Rollouts](platform-tree.md#argo-rollouts). The class `vilna-test` exists in every
 environment, so the Job has the lowest priority in prod as well.
 
-The k6 image has no signature of ours. Once the image policy of S6.4 checks the website
-namespaces, it needs an exemption or a signed copy.
+The k6 image must be in `images.load` of the [admission policies](admission-policies.md#images),
+with the digest of the library chart that the service uses. It has no signature of ours, so
+a later signature check in the cluster needs an exemption for exactly the digests in
+`images.load`, or a signed copy.
 
 ### Values of the website
 
@@ -974,7 +978,7 @@ cosign on the runner.
 | Version | Digest | State |
 | --- | --- | --- |
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
-| 0.8.0 | From the job summary of its publish run | Published when the change to `Chart.yaml` is on `main` |
+| 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
@@ -1000,9 +1004,10 @@ With the analysis and the load off, the manifests are the same as with 0.7.0.
 ### Deferred
 
 - The k3d half of S7.11 (a minimal render admitted and a `:latest` render denied
-  by the live admission policies) depends on S6.4 and S6.5, which are outside
-  M-WEB and not in `platform/`. The offline admission checker below stands in
-  until they land.
+  by the live admission policies). Of S6.4 and S6.5 the
+  [admission policies](admission-policies.md) are in `platform/`, among them the image
+  list; the signature check and the policies on resource requests and non-root users are
+  not. The offline admission checker below stands in for those until they land.
 - `vilna-platform` ("both charts" of the story) is published with S7.9, the
   umbrella chart. This workflow publishes `vilna-service` only.
 
