@@ -1,7 +1,7 @@
 #!/bin/sh
 # probe.sh <port> [cluster]: ready when the server answers and, with `cluster`, has a
 # primary for every slot.
-REDISCLI_AUTH="$(cat /etc/valkey/acl/platform)"
+REDISCLI_AUTH="$(cat /run/valkey/password)"
 export REDISCLI_AUTH
 cli() {
   valkey-cli -h 127.0.0.1 -p "$PORT" --tls --cacert /etc/valkey/tls/ca.crt \

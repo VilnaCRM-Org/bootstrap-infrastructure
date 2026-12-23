@@ -46,6 +46,7 @@ follow() {
 # both pods as a failed node with the name of this pod, until somebody removes it.
 forget() {
   id="$(ask "$self" 6379 cluster myid)"
+  [ -n "$id" ] || return 0
   for pod in "$self" "$peer"; do
     ask "$pod" 6379 cluster nodes | grep -F ",$(address "$self") " | cut -d ' ' -f 1 |
       while read -r node; do

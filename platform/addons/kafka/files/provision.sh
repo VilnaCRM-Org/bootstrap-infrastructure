@@ -16,6 +16,10 @@ readonly work="${WORK_DIR:-/tmp}/provision"
 export KAFKA_HEAP_OPTS="-Xmx160m" LOG_DIR=/tmp
 
 readonly name_re='[a-z][a-z0-9.-]{2,99}'
+# What check_topic lets a declaration set, and so what the Job may set back.
+readonly settings=(cleanup.policy message.timestamp.type min.cleanable.dirty.ratio
+  retention.ms retention.bytes max.message.bytes segment.bytes segment.ms
+  min.compaction.lag.ms max.compaction.lag.ms delete.retention.ms)
 readonly topic_re='^([a-z][a-z0-9-]*\.){1,6}v[1-9][0-9]*(\.(retry|dlq))?$'
 
 declare -A owned_topic=() owned_user=() granted=() granted_group=()
@@ -227,7 +231,7 @@ tool() {
   "$bin/$name" --bootstrap-server "$bootstrap" --command-config "$work/admin" "$@"
 }
 
-declare -A live_topics=() live_acls=()
+declare -A live_topics=() live_configs=() live_acls=()
 # kafka-acls.sh lists DESCRIBE_CONFIGS and wants DescribeConfigs.
 declare -rA operation_names=([all]=All [alter]=Alter [alterconfigs]=AlterConfigs
   [create]=Create [delete]=Delete [describe]=Describe [describeconfigs]=DescribeConfigs
@@ -235,14 +239,26 @@ declare -rA operation_names=([all]=All [alter]=Alter [alterconfigs]=AlterConfigs
 
 read_cluster() {
   local line resource type name pattern user operation
-  local topic_line='^Topic: ([^[:space:]]+).*PartitionCount: ([0-9]+).*Configs: ?(.*)$'
+  local topic_line='^Topic: ([^[:space:]]+).*PartitionCount: ([0-9]+)'
+  local config_topic='^Dynamic configs for topic (.*) are:'
+  local config_line='^ +([a-z.]+)=(.*) sensitive=(true|false) '
   local acl_resource='resourceType=([A-Z_]+), name=([^,]+), patternType=([A-Z]+)'
   local acl_entry='principal=User:([^,]+), host=\*, operation=([A-Z_]+), permissionType=ALLOW'
   tool kafka-topics.sh --describe > "$work/topics"
   while IFS= read -r line; do
     [[ "$line" =~ $topic_line ]] || continue
-    live_topics["${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]} ${BASH_REMATCH[3]}"
+    live_topics["${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]}"
   done < "$work/topics"
+  # Only what was set on a topic; the list above also shows settings of the brokers.
+  tool kafka-configs.sh --describe --entity-type topics > "$work/configs"
+  name=""
+  while IFS= read -r line; do
+    if [[ "$line" =~ $config_topic ]]; then
+      name="${BASH_REMATCH[1]}"
+    elif [[ -n "$name" && "$line" =~ $config_line ]]; then
+      live_configs["$name ${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]}"
+    fi
+  done < "$work/configs"
   tool kafka-acls.sh --list > "$work/acls"
   resource=""
   while IFS= read -r line; do
@@ -267,7 +283,7 @@ check_losses() {
   done
   for name in "${!topics[@]}"; do
     [[ -n "${live_topics[$name]:-}" ]] || continue
-    partitions="${live_topics[$name]%% *}"
+    partitions="${live_topics[$name]}"
     ((${topics[$name]%% *} >= partitions)) ||
       problem "topic $name has $partitions partitions and cannot get fewer"
   done
@@ -280,7 +296,7 @@ changed() {
 }
 
 apply_topics() {
-  local name partitions config live pair missing
+  local name partitions config pair missing key extra
   local -a pairs arguments
   for name in "${!topics[@]}"; do
     read -r partitions config <<< "${topics[$name]}"
@@ -294,19 +310,28 @@ apply_topics() {
       changed "created topic $name"
       continue
     fi
-    live="${live_topics[$name]}"
-    if ((partitions > ${live%% *})); then
+    if ((partitions > live_topics["$name"])); then
       tool kafka-topics.sh --alter --topic "$name" --partitions "$partitions" > /dev/null
       changed "topic $name has $partitions partitions"
     fi
     missing=""
     for pair in "${pairs[@]}"; do
-      [[ ",${live#* }," == *",$pair,"* ]] || missing+="${missing:+,}$pair"
+      [[ "${live_configs["$name ${pair%%=*}"]:-}" == "${pair#*=}" ]] || missing+="${missing:+,}$pair"
     done
     if [[ -n "$missing" ]]; then
       tool kafka-configs.sh --alter --entity-type topics --entity-name "$name" \
         --add-config "$missing" > /dev/null
       changed "topic $name: $missing"
+    fi
+    extra=""
+    for key in "${settings[@]}"; do
+      [[ -z "${live_configs["$name $key"]:-}" || ",$config" == *",$key="* ]] ||
+        extra+="${extra:+,}$key"
+    done
+    if [[ -n "$extra" ]]; then
+      tool kafka-configs.sh --alter --entity-type topics --entity-name "$name" \
+        --delete-config "$extra" > /dev/null
+      changed "topic $name without $extra"
     fi
   done
 }

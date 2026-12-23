@@ -65,8 +65,14 @@ The chart creates no Secret. These must exist before the add-on goes on.
 | `valkey-acl` | `platform`: a password of at least 24 letters and digits for replication and Sentinel. One key per user of `users`: the SHA-256 of its password in lowercase hex |
 | `valkey-tls` | `tls.crt`, `tls.key`, `ca.crt`, for `*.valkey.svc` and `*.valkey.svc.cluster.local` (test: `valkey-test`) |
 
-The passwords of the services are only in their own namespaces. A pod reads the Secret when it
-starts, so restart the StatefulSets after a change, one at a time.
+The passwords of the services are only in their own namespaces. A pod reads the Secrets only
+when it starts:
+
+- **New password of a service, or a renewed certificate:** restart the three StatefulSets, one
+  after the other. Automate this before the first renewal of a certificate.
+- **New password `platform`:** the pods log in to each other with it, so an old and a new pod
+  cannot work together. Delete all pods of the namespace at once. **This empties the cache**,
+  with the lockout and rate-limit counters. The history comes back from its volume.
 
 ## Turn it on
 
@@ -90,8 +96,10 @@ its pod starts with its data and nothing needs a person. It needs access to the 
    kubectl exec -n valkey valkey-history-1 -- sh -c 'REDISCLI_AUTH="$(cat /etc/valkey/acl/platform)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning cluster failover takeover'
    ```
 
-3. Delete the claim and the pod of the lost one, so that it starts empty on another node and
-   follows the new primary.
+3. Make sure that the lost node is off, then delete its Node object. Without that its pod stays
+   in `Terminating` and no new one starts.
+4. Delete the claim of the lost pod, `data-valkey-history-<n>`, and the pod if it still exists.
+   A new one starts empty on another node and follows the new primary.
 
 There is no automatic failover, because one shard has no majority that could decide it.
 

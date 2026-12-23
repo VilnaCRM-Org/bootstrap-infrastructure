@@ -70,7 +70,7 @@ The fixtures in `tests/fixtures/platform/messaging/` hold what the three service
 ## kafka-provision
 
 Argo CD installs the chart of a service twice: as `<service>` in its own namespace, and as
-`<service>-kafka` in the namespace of Kafka. There the library chart renders only a
+`<service>-kafka` in the namespace of Kafka (test: `<service>-test-kafka` in `kafka-test`). There the library chart renders only a
 ConfigMap, a SealedSecret and the Job `provision-<service>`, a hook that runs in every sync.
 The script `files/provision.sh`, the grants and the password of the administrator belong to
 the add-on. The Job:
@@ -78,7 +78,7 @@ the add-on. The Job:
 1. checks the whole declaration against the grants, and stops before the first change when a
    line is not allowed;
 2. compares it with Kafka, and creates or changes only what differs. A second run reports
-   `changes: 0`;
+   `changes: 0`. A setting that is gone from the declaration goes back to that of the brokers;
 3. refuses to delete a topic or to reduce its partitions. A person does that by hand;
 4. sets the password and the quota of every user of the service;
 5. removes every ACL of the users of the service that is not in the declaration.
@@ -116,6 +116,21 @@ kafka.kafka.svc.cluster.local
 
 A service needs the same `ca.crt`, which is public, and its own password.
 
+### Renew them
+
+The brokers read both Secrets only when they start.
+
+- **Certificate:** after every renewal, restart the brokers one at a time
+  (`kubectl rollout restart -n kafka statefulset/kafka`). Without it they use the old
+  certificate until it expires, and an alert that watches cert-manager stays silent. Automate
+  this before the first renewal.
+- **Password of `admin`:** a new Secret alone locks out every Job, because Kafka keeps the old
+  password. A person first sets the new one with `kafka-configs.sh --alter --entity-type users
+  --entity-name admin --add-config-file <file>`, as `provision.sh` does for a service, and
+  then changes the Secret.
+- **Password of a service:** change both SealedSecrets in one release. The next sync sets it,
+  and the pods of the service need a restart.
+
 ## Turn it on
 
 Nothing here is decided by this repository yet; each line is a reviewed change or a decision
@@ -128,17 +143,14 @@ of the owner. The order matters.
 2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Today its
    `additionalNamespaces` lists only `cert-manager` and `observability`.
 3. Create the secrets above. A person does this; no key passes through this repository.
-4. Set `clusterId` in `values-test.yaml` once. It is not secret and never changes:
-
-   ```bash
-   docker run --rm docker.io/apache/kafka:4.3.2 /opt/kafka/bin/kafka-storage.sh random-uuid
-   ```
-
+4. Leave `clusterId` in `values-test.yaml` and `values-prod.yaml` as it is. It is not secret,
+   and it must never change after the first start.
 5. Enable the namespace `kafka-test` in `platform/addons/namespaces/values-test.yaml`, in a
    change of its own, then `enabled: true` in `platform/addons/kafka/values-test.yaml`.
 6. Add the workload to `messaging` in the values of
    [observability](observability.md#kafka-and-valkey), so that the alerts cover it.
-7. Generate the second Application `<service>-kafka` and lift TN001 for `kafka: true`
+7. Generate the second Application, `<service>-test-kafka` in test and `<service>-kafka` in
+   prod, and lift TN001 for `kafka: true`
    ([Platform tenancy](platform-tenancy.md)). Until then no service can provision anything.
    The Application needs the sync option `FailOnSharedResource=true`. Without it a hook with
    the name of a foreign object could make Argo CD delete that object, because the policy
@@ -178,6 +190,8 @@ required check. It needs Docker and about 6 GB of memory. One drill alone:
 ```bash
 uv run python ./scripts/platform_messaging_e2e.py --only broker
 ```
+
+It runs `provision` first when the drill needs the topics.
 
 @@KAFKA_RESULTS@@
 

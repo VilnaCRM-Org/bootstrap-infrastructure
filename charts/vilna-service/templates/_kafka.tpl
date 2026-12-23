@@ -39,6 +39,9 @@ allow. The rules here only find a mistake before a release.
 {{- if gt (len $v.name) 50 -}}
 {{- fail (printf "vilna-service: name %q is too long for the objects provision-<name> and kafka-user-<name>" $v.name) -}}
 {{- end -}}
+{{- if not $kafka.users -}}
+{{- fail "vilna-service: kafka.users is empty; the Job needs at least one user" -}}
+{{- end -}}
 {{- $topics := dict -}}
 {{- range $topic := $kafka.topics -}}
 {{- if hasKey $topics $topic.name -}}
@@ -247,8 +250,6 @@ spec:
 {{/* Everything of the release in the namespace of Kafka. */}}
 {{- define "vilna-service.kafkaall" -}}
 {{- $docs := list (include "vilna-service.kafkaconfigmap" .) -}}
-{{- if .v.kafka.users -}}
 {{- $docs = append $docs (include "vilna-service.kafkasealedsecret" (dict "root" .root "v" .v "data" .v.kafka.sealedUsers.platform)) -}}
-{{- end -}}
 {{- join "\n---\n" (append $docs (include "vilna-service.kafkajob" .)) -}}
 {{- end -}}

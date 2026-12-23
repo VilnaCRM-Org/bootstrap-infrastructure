@@ -36,8 +36,10 @@ KINDS = {
 # Lists of the three tools that the script asks. Everything else succeeds and is logged.
 FAKE_TOOL = """#!/bin/bash
 name="$(basename "$0")"
+kind=""
+case "$*" in *"--describe --entity-type topics"*) kind="-topics" ;; esac
 case "$name $*" in
-  *--describe*|*--list*) cat "$FAKE/$name.txt" 2>/dev/null || true ;;
+  *--describe*|*--list*) cat "$FAKE/$name$kind.txt" 2>/dev/null || true ;;
   *) echo "$name $*" >> "$FAKE/log" ;;
 esac
 """
@@ -104,7 +106,8 @@ class Provision:
 
     def answer(self, tool: str, *lines: str) -> None:
         text = "\n".join(lines) + "\n"
-        (self.root / "bin" / f"kafka-{tool}.sh.txt").write_text(text, encoding="utf-8")
+        name = "configs.sh-topics" if tool == "topic-configs" else f"{tool}.sh"
+        (self.root / "bin" / f"kafka-{name}.txt").write_text(text, encoding="utf-8")
 
     def calls(self) -> list[str]:
         log = self.root / "bin/log"
@@ -209,6 +212,13 @@ def test_an_unchanged_declaration_changes_nothing(provision: Provision) -> None:
         "Quota configs for user-principal 'user-service' are "
         "consumer_byte_rate=1.048576E7, producer_byte_rate=1048576.0",
     )
+    provision.answer(
+        "topic-configs",
+        "Dynamic configs for topic user.events.v1 are:",
+        "  retention.ms=86400000 sensitive=false "
+        "synonyms={DYNAMIC_TOPIC_CONFIG:retention.ms=86400000}",
+        "  follower.x=1 sensitive=false synonyms={}",
+    )
     lines = (
         "topic user.events.v1 3 retention.ms=86400000",
         "user user-service 1048576 10485760",
@@ -222,6 +232,26 @@ def test_an_unchanged_declaration_changes_nothing(provision: Provision) -> None:
     assert code == 1 and "has 3 partitions and cannot get fewer" in output
     code, output = provision.run("user-service", *lines[1:])
     assert code == 1 and "this Job deletes nothing" in output
+
+
+def test_a_setting_that_is_not_declared_any_more_is_removed(
+    provision: Provision,
+) -> None:
+    provision.answer("topics", "Topic: user.a.v1\tTopicId: x\tPartitionCount: 1")
+    provision.answer(
+        "topic-configs",
+        "Dynamic configs for topic user.b.v1 are:",
+        "Dynamic configs for topic user.a.v1 are:",
+        "  cleanup.policy=compact sensitive=false synonyms={}",
+        "  retention.ms=1 sensitive=false synonyms={}",
+        "  follower.x=1 sensitive=false synonyms={}",
+    )
+    topic = "topic user.a.v1 1 retention.ms=2"
+    code, output = provision.run("user-service", topic)
+    assert code == 0 and output.splitlines()[-1] == "changes: 2", output
+    added, removed = provision.calls()
+    assert added.endswith("--entity-name user.a.v1 --add-config retention.ms=2")
+    assert removed.endswith("--entity-name user.a.v1 --delete-config cleanup.policy")
 
 
 def test_a_right_that_is_not_declared_any_more_is_removed(

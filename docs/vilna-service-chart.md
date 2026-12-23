@@ -394,7 +394,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS37 | With `kafka.enabled`, `name` has at most 50 characters. | `name %q is too long for the objects provision-<name> and kafka-user-<name>` |
 | VS38 | No topic and no user is declared twice. | `kafka.topics: %s is declared twice` or `kafka.users: %s is declared twice` |
 | VS39 | A topic begins with a prefix of the service and is named `<context>.<stream>.v<major>`, with `.retry` or `.dlq` after it if needed. `legacyTopics` are excepted. | `kafka.topics: %s does not begin with a prefix of %s (%s)` or `kafka.topics: %s must be named ...` |
-| VS40 | A user has the name of the service or begins with one of its prefixes, and has a key in `sealedUsers.platform`. | `kafka.users: %s does not begin with a prefix of %s` or `kafka.sealedUsers.platform has no password of %s` |
+| VS40 | There is at least one user. A user has the name of the service or begins with one of its prefixes, and has a key in `sealedUsers.platform`. | `kafka.users is empty; ...`, `kafka.users: %s does not begin with a prefix of %s` or `kafka.sealedUsers.platform has no password of %s` |
 | VS41 | An ACL names a declared user and only operations that its type allows. On a topic of another service only a literal `Read` and `Describe`, and with `kafka.grants` only what is granted. | `kafka.acls: %s on %s %s: ...` |
 | VS42 | An ACL of the type `cluster` has the name `kafka-cluster` and the pattern `literal`. | `kafka.acls: %s on %s %s: the name must be kafka-cluster and the pattern literal` |
 

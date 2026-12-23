@@ -56,3 +56,6 @@ if [ "${#REDISCLI_AUTH}" -lt 24 ]; then
   exit 1
 fi
 export REDISCLI_AUTH
+# For probe.sh: the server knows the password of its start until it restarts, but the file
+# of the Secret changes under it.
+printf %s "$REDISCLI_AUTH" > "$run/password"

@@ -380,7 +380,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:f3b4ec14603292fd12b6c81711a9d25be37e69d855f601d4e0f40138a37f5f78
+      digest: sha256:b82b508be227baa40aa8a8cde57ec1d211495d97a2f93529a59d8f287c0ab6a0
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -395,7 +395,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:12781f22b1b3d11fb596e273b7a1f21391d9ba00f0cf780663fd1bb1bc77428c
+      digest: sha256:b5b63bc4f009f21f2ca8842ef3f2cba43a300982215af93c379b73dd4a99d5f7
     released: 2026-12-09
     adopted: 2026-12-23
     images:

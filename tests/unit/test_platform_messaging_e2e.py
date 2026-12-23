@@ -147,7 +147,7 @@ class Cluster:
         self.jobs[name] = count = self.jobs.get(name, 0) + 1
         if name == "user-service" and count in (3, 4, 5):
             return "problem: x\nnothing was changed\n"
-        return f"checked\nchanges: {3 if count == 1 else 0}\n"
+        return f"checked\nchanges: {3 if count == 1 else int(count in (6, 7))}\n"
 
     def admission(self, command: str) -> str | int:
         """Admit the objects that the drill tries first."""
@@ -270,6 +270,8 @@ def test_a_failed_drill_leaves_evidence_and_no_cluster(
     assert "acknowledged messages are lost" in capsys.readouterr().err
     assert evidence(repo)["passed"] is False
     assert "k3d cluster delete msg-1" in cluster.calls
+    # The topic must exist first, although nobody asked for that drill.
+    assert any("job/provision-user-service" in call for call in cluster.calls)
     assert not any("must-fail" in call for call in cluster.calls)
 
 
@@ -287,6 +289,15 @@ def test_without_tools_there_is_no_cluster_to_delete(
     cluster.add("install-tools", 1)
     assert me.main(["--root", str(repo)], deps) == 1
     assert not any("cluster" in call for call in cluster.calls)
+
+
+def test_a_setting_that_stays_after_its_removal_fails(
+    cluster: Cluster, run: Any
+) -> None:
+    real = cluster.job_log
+    cluster.add("logs -n kafka", lambda c: real(c).replace("changes: 1", "changes: 0"))
+    with pytest.raises(pt.E2EError, match="a setting removed and set again"):
+        me.provision_drill(run, me.stage_consumer(run))
 
 
 def test_a_wait_ends(run: Any) -> None:

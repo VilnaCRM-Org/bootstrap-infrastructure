@@ -434,6 +434,19 @@ def provision_drill(run: Run, chart: Path) -> None:
         done, log = provision(run, chart, "user-service", change)
         expect(not done and "nothing was changed" in log, f"{name}: not refused: {log}")
         run.record("provision refused", case=name, reason=log.splitlines()[0])
+    counts = []
+    # A setting that is gone from the declaration goes back to that of the brokers.
+    for change in (without_message_limit, unchanged, unchanged):
+        done, log = provision(run, chart, "user-service", change)
+        expect(done, f"a changed setting failed: {log}")
+        counts.append(changes(log))
+    expect(counts == [1, 1, 0], f"a setting removed and set again: changes {counts}")
+    run.record("provision setting", changes=counts)
+
+
+def without_message_limit(declaration: dict[str, Any]) -> None:
+    """Take the size limit off the topic of the notifications."""
+    del declaration["topics"][3]["config"]["max.message.bytes"]
 
 
 def foreign_acl() -> dict[str, Any]:
@@ -477,7 +490,8 @@ def policy_drill(run: Run, chart: Path) -> None:
         "another role": (platform_objects()[0], lambda item: named(item, "admin")),
     }
     argv = ("apply", "--dry-run=server", "-f", "-")
-    run.kube.run("delete", "job", "-n", KAFKA, job["metadata"]["name"])
+    name = job["metadata"]["name"]
+    run.kube.run("delete", "job", "-n", KAFKA, name, "--ignore-not-found")
     admitted = (config, job, *platform_objects())
     for item in admitted:
         run.kube.run(*argv, input_text=json.dumps(item))
@@ -1016,6 +1030,8 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("restore", restore_drill),
 )
 
+WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
+
 
 def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     """Install everything and run the drills in their order."""
@@ -1026,6 +1042,9 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
         pods = ("pod", "--all", "-n", service, "--for=condition=Ready")
         run.kube.run("wait", *pods, f"--timeout={run.kube.timeout}s")
     chosen = set(only)
+    if chosen - WITHOUT_TOPICS:
+        # Every other drill needs the topics, the users and their rights.
+        chosen.add("provision")
     for name, drill in DRILLS:
         if not chosen or name in chosen:
             drill(run, chart)
