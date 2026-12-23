@@ -31,16 +31,15 @@ config:
     zoneId: ab691b1703ae35c31088fc45151b08fb
     accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f
     accessGithubTeam: infra-admins
-    # Public hosts (issue 416, S3.10). Off until the owner enables them in two
-    # reviewed steps: `enabled` (records; every host still answers 404), check,
-    # then `serve` (routes); see docs/cloudflare-access.md. `hosts` is required
-    # once enabled and picks from apex, www, app, flags; M-WEB leaves flags out
-    # until S9.6. Unknown keys are refused. Existing records are never
+    # Public hosts (issue 416, S3.10). Prod opens in two applies, both with
+    # `enabled` (records) and `serve` (routes): first www alone, then apex, www
+    # and app; see docs/website-launch.md, steps 18 and 19. `hosts` picks from
+    # apex, www, app, flags; M-WEB leaves flags out until S9.6. Unknown keys are refused. Existing records are never
     # imported: delete a conflicting record by hand first.
     publicHosts:
-      enabled: false
-      serve: false
-      hosts: [apex, www, app]
+      enabled: true
+      serve: true
+      hosts: [www]
       edgeService: http://traefik.edge.svc.cluster.local:80
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Off until
   # zeroTrust.zoneId is committed and the admin token has Zone Settings Write
