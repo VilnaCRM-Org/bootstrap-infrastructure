@@ -12,10 +12,17 @@ Gated by the committed non-secret stack config object ``edgeCache`` (see
 ``Pulumi.main.yaml``); the zone id and name come from ``zeroTrust``. The
 caller passes the explicit ``cloudflare.Provider``, so no token enters state.
 
+Optional second rule for the CRM single-page app: ``app: true`` in the same
+object (only the literal ``true``, and only while ``enabled`` is true) adds a
+rule for ``app.<zone>`` and paths under ``/static/`` (where rsbuild puts the
+hashed files of the CRM), same action. A phase has one ruleset per zone, so it
+is a second rule of the same ruleset. Without ``app`` nothing changes.
+
 * ``enabled`` not true (the default): nothing is declared.
 * ``enabled`` true with a missing or ``REPLACE_WITH_`` zone id or name:
   nothing is declared and a warning is logged.
-* everything set: one zone ruleset with one rule, protected and retained.
+* everything set: one zone ruleset with one rule (two with ``app``), protected
+  and retained.
 
 API names checked against ``pulumi-cloudflare==6.15.0`` (wheel sha256
 4b6bf8a8..., 2026-12-22; nothing has run against Cloudflare):
@@ -37,6 +44,7 @@ import pulumi
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 CACHE_PHASE = "http_response_cache_settings"
 STATIC_PATH = "/_next/static/"
+APP_STATIC_PATH = "/static/"
 ERROR_CODE = 400
 # The directives the rule changes; the pre-apply guard mirrors this exactly.
 ACTION_PARAMETERS = {
@@ -61,6 +69,20 @@ def expression(zone_name: str) -> str:
     )
 
 
+def app_expression(zone_name: str) -> str:
+    """Return the rule expression for the CRM app host of the zone."""
+    return (
+        f'(http.host eq "app.{zone_name}" and '
+        f'starts_with(http.request.uri.path, "{APP_STATIC_PATH}") and '
+        f"http.response.code ge {ERROR_CODE})"
+    )
+
+
+def _app_enabled(settings: dict[str, Any]) -> bool:
+    """Return True only for the literal ``app: true`` of an enabled object."""
+    return settings.get("app") is True
+
+
 def declare(
     provider: Any,
     stack: str,
@@ -79,6 +101,27 @@ def declare(
             "still a REPLACE_WITH_ placeholder; no cache response rule is declared"
         )
         return None
+    rules = [
+        {
+            "action": "set_cache_control",
+            "action_parameters": ACTION_PARAMETERS,
+            "expression": expression(zone_name),
+            "description": "Static errors are never cached (immutable 404)",
+            "enabled": True,
+        }
+    ]
+    hosts = [zone_name, f"www.{zone_name}"]
+    if _app_enabled(settings):
+        rules.append(
+            {
+                "action": "set_cache_control",
+                "action_parameters": ACTION_PARAMETERS,
+                "expression": app_expression(zone_name),
+                "description": "CRM app static errors are never cached",
+                "enabled": True,
+            }
+        )
+        hosts.append(f"app.{zone_name}")
     cloudflare.Ruleset(
         "edge-cache-static-no-store",
         zone_id=zone_id,
@@ -86,17 +129,9 @@ def declare(
         phase=CACHE_PHASE,
         name=f"{stack} static error no-store",
         description="No-store for 4xx and 5xx answers under /_next/static/",
-        rules=[
-            {
-                "action": "set_cache_control",
-                "action_parameters": ACTION_PARAMETERS,
-                "expression": expression(zone_name),
-                "description": "Static errors are never cached (immutable 404)",
-                "enabled": True,
-            }
-        ],
+        rules=rules,
         opts=pulumi.ResourceOptions(
             provider=provider, protect=True, retain_on_delete=True
         ),
     )
-    return {"zoneId": zone_id, "hosts": [zone_name, f"www.{zone_name}"]}
+    return {"zoneId": zone_id, "hosts": hosts}

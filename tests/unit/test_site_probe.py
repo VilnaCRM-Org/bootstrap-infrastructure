@@ -118,6 +118,14 @@ def test_other_spellings_of_no_store_and_bypass_count() -> None:
 
 
 def test_every_site_has_both_environments_and_no_shared_host() -> None:
+    hosts = []
     for site in st.SITES.values():
         assert set(site) == {"test", "prod"}
-        assert not set(site["test"]) & set(site["prod"])
+        hosts += [*site["test"], *site["prod"]]
+    # Not between two services either: one would be judged by the pages of the other.
+    assert len(hosts) == len(set(hosts))
+
+
+def test_the_crm_has_only_the_host_of_the_app() -> None:
+    want = {"test": ("app.vilnacrmtest.com",), "prod": ("app.vilnacrm.com",)}
+    assert st.SITES["crm"] == want

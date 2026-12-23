@@ -74,6 +74,11 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon argo-rollouts-crm",
+      "matchDepTypes": ["argo-rollouts-crm"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon monitoring-crds",
       "matchDepTypes": ["monitoring-crds"],
       "matchFileNames": ["platform/versions.yaml"]
