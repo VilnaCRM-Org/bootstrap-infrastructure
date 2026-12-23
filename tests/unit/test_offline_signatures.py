@@ -137,10 +137,10 @@ def test_a_check_finds_the_login_of_a_private_registry() -> None:
 
 def test_the_trust_root_names_the_public_sigstore_services() -> None:
     root = json.loads((ROOT / off.SIGNING / off.TRUSTED_ROOT).read_text())
-    assert "https://rekor.sigstore.dev" in {log["baseUrl"] for log in root["tlogs"]}
-    assert "https://fulcio.sigstore.dev" in {
-        authority["uri"] for authority in root["certificateAuthorities"]
-    }
+    logs = {log["baseUrl"] for log in root["tlogs"]}
+    authorities = {item["uri"] for item in root["certificateAuthorities"]}
+    assert logs >= {"https://rekor.sigstore.dev"}
+    assert authorities >= {"https://fulcio.sigstore.dev"}
 
 
 def test_drill_passes_when_only_the_real_image_verifies(

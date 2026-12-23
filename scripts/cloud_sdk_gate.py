@@ -104,8 +104,7 @@ def _composer_lock(text: str) -> Names:
 
 def _go_mod(text: str) -> Names:
     for line in text.splitlines():
-        words = line.partition("//")[0].split()
-        yield from (word for word in words if word.startswith("github.com/"))
+        yield from line.partition("//")[0].split()
 
 
 def _cargo_toml(text: str) -> Names:
@@ -212,7 +211,7 @@ def findings(root: Path, names: Sequence[str]) -> Iterator[str]:
         except (ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError):
             yield f"{name}: cannot be read, so the gate cannot check it"
             continue
-        for item in sorted(filter(SDK.fullmatch, wanted)):
+        for item in sorted(item for item in wanted if SDK.fullmatch(item)):
             yield f"{name}: {item} belongs to the SDK of AWS"
 
 
