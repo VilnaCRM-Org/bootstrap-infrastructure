@@ -226,7 +226,7 @@ node network; only a workload created by hand could.
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
 | 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. In test only `app` does; the apex and `www` answer `404 page not found` until the website is released |
 | 5 | In test only, as soon as there are kube credentials: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
-| 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 404 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
+| 6 | In test, under load from outside: a canary of the website, which changes the weights, and at another time a [restart of Traefik](#restart-traefik) | The number of 404, 502 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
 Step 2 is one change because each side needs the other. The holding page needs the
 CRDs of the edge. Traefik loads no route, and the Gateway is not `Programmed`, until
@@ -263,7 +263,37 @@ leave `serve` on.
 
 After a 200 the kubectl checks of steps 1 and 2 stay **pending** in test: the state of the
 Applications, the Gateway and the HTTPRoute. Read them on the status page once it runs, and
-before the public hosts of prod are opened. Steps 5 and 6 need the credentials in any case.
+before the public hosts of prod are opened. Step 5 needs the credentials in any case. Step 6 does not.
+
+### Restart Traefik
+
+A higher number in `traefik.deployment.podAnnotations` of `values-test.yaml` changes the pod
+template, so Argo CD rolls the Deployment as it does for an upgrade. It needs a pull request with
+the new chart digest in `platform/versions.yaml`, and no kubectl.
+
+1. **Merge only when no canary of the website runs, and start none for 20 minutes after.** The
+   analysis accepts no gap in the metrics of Traefik and no more than one 5xx in 300 requests. A
+   restart in the middle can abort a good release, or pause it, and only a newer release ends a
+   pause without kubectl.
+2. Start the measurement from outside before the merge. Argo CD sees the commit within about 3
+   minutes. Ask a path that Cloudflare does not cache, and note status and commit of each answer:
+
+   ```bash
+   end=$(( $(date +%s) + 900 ))
+   while [ "$(date +%s)" -lt "$end" ]; do
+     curl -s -m 5 -w ' %{http_code} %{time_total}\n' https://vilnacrmtest.com/version.json |
+       tr -d '\n' | sed "s/^/$(date +%T) /"; echo
+     sleep 0.1
+   done > restart.log
+   ```
+
+3. The [status page](status-page.md) must show a Traefik pod that is younger than the merge.
+   Without it the log measures nothing.
+
+The canary part is the same loop during the next release. Its start and end change the weights.
+
+This does not measure a restart in the middle of a canary, a Traefik that crashes (test has one
+pod, so every host fails until it is back) or the two pods of prod.
 
 ### Check the client address
 

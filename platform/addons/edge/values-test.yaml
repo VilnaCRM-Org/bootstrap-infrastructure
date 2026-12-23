@@ -10,6 +10,10 @@ gateway:
     app: {hostname: app.vilnacrmtest.com, namespaces: [holding-page]}
   loadNamespaces: [website-test]
 traefik:
+  deployment:
+    # A higher number restarts Traefik, without kubectl (docs/edge.md, "Restart Traefik").
+    podAnnotations:
+      vilna.io/restart: "1"
   # Entry point of the synthetic load. Both values are equal (ED010).
   ports:
     load: {enabled: true}
