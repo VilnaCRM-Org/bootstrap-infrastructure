@@ -12,7 +12,6 @@ import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
-GOVERNANCE_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "pulumi-governance.yml"
 GOVERNANCE_STATUS_CONTEXT = "Governance Apply"
 # The complete global required-status-check set enforced by the live `main`
 # ruleset. "Governance Apply" is intentionally NOT here: it is an informational

@@ -900,9 +900,23 @@ def write_stub(directory: Path, name: str, body: str) -> None:
 def registry_retry() -> str:
     """Return the retry command that the install step writes."""
     script = step("Install buildx, syft, cosign and helm")["run"]
-    head, body = script.split("<<'SH'\n#!/usr/bin/env bash\n")
-    assert head.endswith('cat > "$RUNNER_TEMP/bin/registry-retry" ')
-    return body.split("\nSH\n")[0] + "\n"
+    return written(script, "registry-retry", "SH")
+
+
+@functools.cache
+def retry_pause() -> str:
+    """Return the only command that waits; the install step writes it too."""
+    script = step("Install buildx, syft, cosign and helm")["run"]
+    return written(script, "retry-pause", "PAUSE")
+
+
+def written(script: str, name: str, end: str) -> str:
+    head, body = script.split(f"<<'{end}'\n#!/usr/bin/env bash\n")
+    assert head.endswith(f'cat > "$RUNNER_TEMP/bin/{name}" ')
+    return body.split(f"\n{end}\n")[0] + "\n"
+
+
+FAR = str(2**40)
 
 
 def run_step(
@@ -913,10 +927,12 @@ def run_step(
     output = tmp_path / "gh-output"
     output.write_text("", encoding="utf-8")
     write_stub(tmp_path / "tools", "registry-retry", registry_retry())
+    write_stub(tmp_path / "tools", "retry-pause", retry_pause())
     base = {
         "PATH": f"{tmp_path / 'bin'}:{tmp_path / 'tools'}:{os.environ['PATH']}",
         "RUNNER_TEMP": str(runner),
         "GITHUB_OUTPUT": str(output),
+        "RETRY_UNTIL": FAR,
     }
     result = subprocess.run(  # nosec B603
         [BASH, "--noprofile", "--norc", "-c", step(name)["run"]],
@@ -2202,6 +2218,7 @@ def test_tagging_waits_longer_for_ghcr_and_gives_up_after_four_attempts(
             calls.append(request.full_url)
             raise urllib.error.HTTPError(request.full_url, 404, "", Message(), None)
 
+    monkeypatch.setenv("RETRY_UNTIL", FAR)
     for name, value in tag_env("ghcr.io", TARGET="ghcr", REGISTRY_TOKEN="x").items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(urllib.request, "build_opener", lambda *_args: Missing())
@@ -3118,10 +3135,11 @@ def retry(tmp_path: Path, message: str, times: int) -> tuple[int, str, str]:
     write_stub(tmp_path / "bin", "tool", 'echo "result $*"\n')
     refuse(tmp_path, "tool", "read", message, times)
     write_stub(tmp_path / "bin", "registry-retry", registry_retry())
+    write_stub(tmp_path / "bin", "retry-pause", retry_pause())
     path = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
     result = subprocess.run(  # nosec B603
         [str(tmp_path / "bin/registry-retry"), "tool", "read", "a b"],
-        env={"PATH": path, "RUNNER_TEMP": str(tmp_path)},
+        env={"PATH": path, "RUNNER_TEMP": str(tmp_path), "RETRY_UNTIL": FAR},
         capture_output=True,
         text=True,
         check=False,
@@ -3148,6 +3166,69 @@ def test_every_other_answer_fails_at_once_with_its_own_status(
     code, _, stderr = retry(tmp_path, REFUSALS[refusal], 1)
     assert code == 7 and stderr == REFUSALS[refusal] + "\n"
     assert matched(tmp_path) == 1 and sleeps(tmp_path) == []
+
+
+# All waits together end long before the job is cancelled
+
+
+@covered_read
+def test_a_read_is_not_repeated_when_the_time_is_over(
+    tmp_path: Path, name: str, tool: str, match: str, message: str
+) -> None:
+    env = {**seed_read(tmp_path, name), "RETRY_UNTIL": "0"}
+    refuse(tmp_path, tool, match, message, 1)
+    result, out = run_step(tmp_path, name, env)
+    assert result.returncode != 0 and out == {}
+    assert matched(tmp_path) == 1 and sleeps(tmp_path) == []
+    assert "no time is left for another attempt" in result.stderr
+    # The reason is still the answer of the registry.
+    assert message.strip() in result.stderr
+
+
+def test_signing_is_not_repeated_when_the_time_is_over(tmp_path: Path) -> None:
+    seed_image(tmp_path)
+    fail_calls(tmp_path, OUTAGES["502"], 2)
+    env = {**sign_env(tmp_path), "RETRY_UNTIL": "0"}
+    result, out = run_step(tmp_path, "Sign and attest the image", env)
+    assert result.returncode == 1 and out == {}
+    assert len(calls_of(tmp_path)) == 2 and sleeps(tmp_path) == []
+    assert OUTAGES["502"] in result.stderr
+
+
+def test_the_chart_push_is_not_repeated_when_the_time_is_over(tmp_path: Path) -> None:
+    env = {**lag_env(tmp_path, 1), "RETRY_UNTIL": "0"}
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 1 and out == {}
+    calls = lag_calls(tmp_path)
+    assert len([c for c in calls if c.startswith("helm push")]) == 1
+    assert not [c for c in calls if c.startswith("sleep")]
+
+
+def test_tagging_is_not_repeated_when_the_time_is_over(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]]
+) -> None:
+    host, handler = tag_registry
+    env = {**tag_env(host), "RETRY_UNTIL": "0"}
+    assert tag_failure(tmp_path, env).endswith("answered HTTP 404")
+    seed_tags(handler, env)
+    result, _ = run_step(tmp_path, TAG_STEP, env)
+    assert result.returncode == 0
+
+
+def test_every_wait_after_the_install_has_the_same_end() -> None:
+    install = step("Install buildx, syft, cosign and helm")["run"]
+    minutes = re.search(
+        r"RETRY_UNTIL=\$\(\(\$\(date \+%s\) \+ (\d+) \* 60\)\)", install
+    )
+    assert minutes is not None and install.count('>> "$GITHUB_ENV"') == 1
+    # The rest is for the last call and for a publish that needs no repetition.
+    limit = load(WORKFLOW)["jobs"]["publish"]["timeout-minutes"]
+    assert int(minutes[1]) + 15 <= limit == 60
+    assert retry_pause().count("sleep ") == 1
+    for item in publish_steps():
+        script = item.get("run", "").replace(retry_pause(), "")
+        if item["name"] != "Start the local registry":
+            assert not re.search(r"^\s*sleep ", script, re.MULTILINE), item["name"]
 
 
 def test_every_registry_read_after_the_push_uses_the_retry_command() -> None:

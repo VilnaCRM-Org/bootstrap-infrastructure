@@ -84,21 +84,18 @@ dispatch never cancels running work.
 
 ## Allowlists
 
-All existing dispatchable workflows, `release-pr.yml` and `promote.yml` among them, use the maintainers `Kravalg,dmytrocraft`
+All existing dispatchable workflows, `release-pr.yml`, `promote.yml` and `service-rollback.yml` among them, use the maintainers `Kravalg,dmytrocraft`
 (see `AGENTS.md`).
 
-The org currently uses the single existing App `vilnacrm-app` (bot login
-`vilnacrm-app[bot]`) instead of the five separate Apps in the plan. Until those
-Apps exist, the bots below are future entries; add `vilnacrm-app[bot]` only where
-the App must dispatch. Maintainers are always `Kravalg,dmytrocraft`.
+Of the separate Apps in the plan only `vilna-release` exists, and it dispatches
+nothing. The bots below are future entries. No guard admits `vilnacrm-app[bot]`,
+because its key can still be read in several repositories (#370). Maintainers are always `Kravalg,dmytrocraft`.
 
 | Future workflow | Allowlist |
 | --- | --- |
 | `flag-kill.yml` | `vilna-dispatch[bot]`, `vilna-hook-relay[bot]` + maintainers |
-| `service-rollback.yml` | maintainers |
 
-Each of these three workflows must call the guard first, and every later job must
-`needs:` it.
+This workflow must call the guard first, and every later job must `needs:` it.
 
 ## Hook-input rule
 

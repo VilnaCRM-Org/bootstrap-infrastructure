@@ -115,6 +115,11 @@ inherited. Service roles, state buckets and keys live in the governance stack;
 immutable boundaries and dedicated governance runners live in the operator
 bootstrap stack.
 
+The accounts behind this stack are gone. This repository no longer has the
+governance runner or the central **Governance Promotion** reporter (both workflows
+were deleted on 2026-12-23), and its `main` does not require that check. The
+contract below is for generated service repositories.
+
 The required **Governance Promotion** check enforces success before merge for
 governance-touching PRs. It is bound to the dedicated environment-protected GitHub App issuer and exact PR
 head, and requires successful test apply, test drift, prod apply and prod drift with an

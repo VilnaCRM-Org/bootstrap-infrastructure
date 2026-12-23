@@ -7,6 +7,12 @@ name: Contabo State Backup
 # stack export`, which touches state, never the Contabo API. The dispatch
 # guard restricts the manual trigger to the two maintainers (docs/
 # dispatch-guards.md); the schedule is unaffected by it.
+#
+# Issue 766 (S39.6): each export is restored before it counts. The encrypted file
+# is decrypted again and imported into an empty file backend on the runner; Pulumi
+# decrypts every secret for that, so a wrong passphrase or a damaged file fails the
+# job. `alert` opens one issue when an export fails or a scheduled run was missed,
+# and closes it after the next good run.
 
 on:
   schedule:
@@ -29,6 +35,7 @@ env:
   PULUMI_SHA256: 4297489a17a71981d212c0e47db2b3f59e67fbaf0fddf52226def8b71538d519
   UV_VERSION: 0.9.21
   PULUMI_SKIP_UPDATE_CHECK: 'true'
+  MAX_GAP_HOURS: '30'
 
 jobs:
   dispatch-guard:
@@ -102,7 +109,29 @@ jobs:
           gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase-fd 3 \
             --output "${out}/${STACK}.json.gpg" "${out}/${STACK}.json" \
             3<<< "${PULUMI_CONFIG_PASSPHRASE}"
+          resources() { jq -e '.deployment.resources | length | select(. > 0)' "$1"; }
+          exported="$(resources "${out}/${STACK}.json")"
           shred -u "${out}/${STACK}.json"
+
+          # Restore proof: only the encrypted file and the passphrase are used.
+          drill="${RUNNER_TEMP}/contabo-restore"
+          mkdir -p "${drill}/backend" "${drill}/project"
+          printf 'name: contabo-clusters\nruntime: yaml\n' > "${drill}/project/Pulumi.yaml"
+          gpg --batch --yes --decrypt --passphrase-fd 3 \
+            --output "${drill}/${STACK}.json" "${out}/${STACK}.json.gpg" \
+            3<<< "${PULUMI_CONFIG_PASSPHRASE}"
+          restore=(env "PULUMI_BACKEND_URL=file://${drill}/backend"
+            pulumi -C "${drill}/project" --non-interactive stack)
+          "${restore[@]}" init "${STACK}" --secrets-provider passphrase
+          "${restore[@]}" import --stack "${STACK}" --file "${drill}/${STACK}.json"
+          "${restore[@]}" export --stack "${STACK}" --file "${drill}/restored.json"
+          restored="$(resources "${drill}/restored.json")"
+          shred -u "${drill}/${STACK}.json" "${drill}/restored.json"
+          if [ "${restored}" != "${exported}" ]; then
+            echo "::error::the restored stack has ${restored} resources, not ${exported}"
+            exit 1
+          fi
+          echo "Restored ${restored} resources of ${STACK} from the encrypted export"
       - name: Upload the encrypted export only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -110,3 +139,69 @@ jobs:
           path: ${{ runner.temp }}/contabo-backup/${{ matrix.stack }}.json.gpg
           if-no-files-found: error
           retention-days: 90
+
+  alert:
+    name: Open or close the backup alert issue (no credentials)
+    needs: [dispatch-guard, backup]
+    if: >-
+      always() &&
+      needs.dispatch-guard.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # A scheduled and a manual run must not both find no open issue and create two.
+    # GitHub keeps only the newest waiting job; it judges the last scheduled run again.
+    concurrency:
+      group: contabo-state-backup-alert
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Raise the issue on a failed or missed backup, else close it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BACKUP_RESULT: ${{ needs.backup.result }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          run_url="${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}"
+          title="Contabo state backup failed or is stale"
+          label="contabo-state-backup"
+          work="${RUNNER_TEMP}/contabo-backup-alert"
+          mkdir -p "${work}"
+
+          # Only gh and jq, so that a broken Python setup cannot stop the alert as
+          # well. An unreadable run list counts as stale: fail closed.
+          stale=true
+          if gh api "repos/${repo}/actions/workflows/contabo-state-backup.yml/runs?event=schedule&per_page=50" \
+              > "${work}/runs.json" && jq -e --arg id "${GITHUB_RUN_ID}" \
+              --argjson hours "${MAX_GAP_HOURS}" '
+                [.workflow_runs[] | select((.id | tostring) != $id)] | max_by(.created_at)
+                | . == null or ((.conclusion == "success" or .conclusion == "failure")
+                    and now - (.created_at | fromdateiso8601) <= $hours * 3600)
+              ' "${work}/runs.json" > /dev/null; then
+            stale=false
+          fi
+
+          gh label create "${label}" --repo "${repo}" --force --color B60205 \
+            --description "The daily Contabo state backup failed or is late" > /dev/null
+          number="$(gh issue list --repo "${repo}" --state open --label "${label}" \
+            --json number,title --limit 100 | jq -r --arg title "${title}" \
+            '[.[] | select(.title == $title)] | sort_by(.number) | (.[0].number // empty)')"
+
+          if [ "${BACKUP_RESULT}" = success ] && [ "${stale}" = false ]; then
+            if [ -n "${number}" ]; then
+              gh issue close "${number}" --repo "${repo}" \
+                --comment "The state backup is good again: ${run_url}"
+            fi
+            exit 0
+          fi
+          printf 'Export and restore check of this run: %s.\nPrevious scheduled run missed, late or cancelled: %s.\nRun: %s\nRunbook: docs/state-backend.md, "Restore a stack from the daily export".\n' \
+            "${BACKUP_RESULT}" "${stale}" "${run_url}" > "${work}/body.md"
+          if [ -n "${number}" ]; then
+            gh issue comment "${number}" --repo "${repo}" --body-file "${work}/body.md"
+          else
+            gh issue create --repo "${repo}" --title "${title}" \
+              --body-file "${work}/body.md" --label "${label}"
+          fi

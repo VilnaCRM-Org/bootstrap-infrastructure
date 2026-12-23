@@ -218,19 +218,10 @@ Pulumi config. Use `put-secret-value` with a private local JSON file, and use
 
 ## Legacy GitHub Environment Cleanup
 
-After AWS-only privileged CI is green, run **GitHub Environment Legacy Variable Cleanup**
-with `dry_run=true`. The workflow needs a
-`GH_ENVIRONMENT_ADMIN_TOKEN` with repository **Environments** write permission.
-GitHub documents **Environments** read for inventory and write for deletion on
-the [environment-variable endpoints](https://docs.github.com/en/rest/actions/variables#delete-an-environment-variable).
-Repository **Variables** permission is a different scope and is not required
-by this cleanup workflow.
-Store it only in the protected `governance` environment, never as a repository
-secret. The cleanup job is restricted to `main` and waits for the environment
-reviewer before receiving this token. Remove the temporary token after cutover.
-Review the planned deletion of legacy keys, including old `PULUMI_PR_*`
-variables, then rerun with `dry_run=false` and the documented confirmation
-sentence from the cutover manual.
+The workflow **GitHub Environment Legacy Variable Cleanup** was deleted on 2026-12-23. It waited for
+AWS-backed CI to be green, which can never happen again. An administrator removes old `AWS_*` and `PULUMI_*`
+variables of an environment by hand: `gh variable list --env <environment>`, then
+`gh variable delete <name> --env <environment>`. `GH_ENVIRONMENT_ADMIN_TOKEN` is not needed any more.
 
 If legacy operations-alert issues need reconciliation and no new queued alert
 exists to create a canonical issue, use **Operations Alert Canonical Backfill**
@@ -238,6 +229,51 @@ with an SRE-confirmed `stable_event_json` object first. Then use
 **Operations Alert Legacy Reconcile** and provide the required
 `sre_confirmation_reference`.
 
+
+## Organisation GitHub App key (issue #370)
+
+The private key of the App `vilnacrm-app` (id 941231) is the organisation secret `VILNACRM_APP_PRIVATE_KEY`. In a
+repository that may read it, a workflow on **any branch** can read it. So everybody who may push a branch there can act as
+the App: write contents, pull requests, issues, checks and workflow files in every repository where it is installed. An
+environment that admits only `main` closes this, because a job gets its secrets only on `main`.
+
+State on 2026-12-23, read from the default branches (names and triggers only):
+
+| Repository | Workflows that use the key | Next step |
+| --- | --- | --- |
+| `website` | `autorelease.yml` | Done: environment `org-deploy-app`, no access to the organisation secret |
+| `bootstrap-infrastructure` | `template-sync-app.yml` | Reads the environment `org-deploy-app`. Owner: take the repository off the list of the organisation secret |
+| `core-service` | `autorelease.yml`, `template-sync-app.yml` | Environment |
+| `core-service` | `code-lint-and-prettify.yml`, `graphql-diff.yml` | They run on `pull_request`, never on `main`: use `GITHUB_TOKEN` |
+| `crm` | `autorelease.yml`, `main-verification.yml` | Environment |
+| `php-service-template` | `autorelease.yml`, `template-sync-app.yml` | Environment |
+| `ui-toolkit` | `autorelease.yml` | Environment |
+
+Rules for every job with the key:
+
+- it names `environment: org-deploy-app`, and asks `actions/create-github-app-token` for the smallest `permission-*` and
+  `repositories:`;
+- it never runs on `pull_request_target` or `workflow_run`, and never checks out code that nobody reviewed;
+- the repository is public. On GitHub Free a private repository has no such environments.
+
+`vilnacrm-app` stays in the bypass lists of the repositories whose release pushes the changelog to `main` (owner decision,
+2026-12-22).
+
+**Owner steps, one repository at a time.** Never print the key or type it on a command line.
+
+1. Create the environment `org-deploy-app` with the only deployment branch `main`. Check:
+   `gh api repos/VilnaCRM-Org/<repo>/environments/org-deploy-app/deployment-branch-policies --jq '[.branch_policies[].name]'`
+   shows `["main"]`.
+2. Store `VILNACRM_APP_ID` and `VILNACRM_APP_PRIVATE_KEY` in it, the key from a file:
+   `gh secret set VILNACRM_APP_PRIVATE_KEY --env org-deploy-app --repo VilnaCRM-Org/<repo> < <key file>`. An environment
+   secret wins over the organisation secret, so nothing breaks in between.
+3. Merge the workflow change, and see one green run on `main`.
+4. Take the repository off the list of the organisation secret. When the list is empty, delete the secret.
+5. **Last, change the key,** because somebody may have copied the old one: create a new key in the App settings, store it in
+   every environment, see one green run of each, then delete the old key and the files. If the old key is deleted first, the
+   jobs fail until the new one is stored.
+
+The way back for steps 3 and 4 is to revert the change and to add the repository to the list again.
 
 ## Privileged operator project
 

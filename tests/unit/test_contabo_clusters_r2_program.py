@@ -18,8 +18,20 @@ import pytest
 
 CLUSTERS_DIR = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
 ACCOUNT = "fb15399f7f93bedd6ccff4e5b0f27f43"
-MAIN_BUCKETS = ["backups-etcd"]
-REHEARSAL_BUCKETS = ["backups-etcd-rehearsal"]
+MAIN_BUCKETS = [
+    "backups-etcd",
+    "backups-pg",
+    "log-archive",
+    "backups-copy-locked",
+    "pulumi-state-backup",
+    "key-escrow",
+]
+REHEARSAL_BUCKETS = ["backups-etcd-rehearsal", "backups-pg-rehearsal"]
+MAIN_LOCKS = {
+    "log-archive": {"type": "Age", "max_age_seconds": 34560000},
+    "backups-copy-locked": {"type": "Age", "max_age_seconds": 2592000},
+    "key-escrow": {"type": "Indefinite"},
+}
 
 
 @dataclass
@@ -174,15 +186,29 @@ def test_a4a_no_api_token(monkeypatch: pytest.MonkeyPatch) -> None:
         assert "api_token" not in kwargs
 
 
-@pytest.mark.parametrize(
-    ("stack", "names"), [("prod", MAIN_BUCKETS), ("test", REHEARSAL_BUCKETS)]
-)
-def test_a5_one_bucket_and_no_lock(
-    monkeypatch: pytest.MonkeyPatch, stack: str, names: list[str]
+@pytest.mark.parametrize(("stack", "locks"), [("prod", MAIN_LOCKS), ("test", {})])
+def test_a5_only_the_listed_buckets_are_locked(
+    monkeypatch: pytest.MonkeyPatch, stack: str, locks: dict[str, Any]
 ) -> None:
+    """S1.5: a locked bucket carries a whole-bucket lock, protect and retain."""
     rec = _run(monkeypatch, stack)
-    assert [k["name"] for _n, k in rec.of("R2Bucket")] == names
-    assert rec.of("R2BucketLock") == []
+    found = {}
+    for name, kwargs in rec.of("R2BucketLock"):
+        bucket = kwargs["bucket_name"]
+        assert name == f"r2-lock-{bucket}"
+        assert (kwargs["account_id"], kwargs["jurisdiction"]) == (ACCOUNT, "default")
+        (dependency,) = kwargs["opts"]["depends_on"]
+        assert dependency.id == f"r2-{bucket}-id"
+        assert kwargs["opts"]["protect"] is True
+        assert kwargs["opts"]["retain_on_delete"] is True
+        (rule,) = kwargs["rules"]
+        assert (rule["id"], rule["enabled"], rule["prefix"]) == (
+            "whole-bucket",
+            True,
+            "",
+        )
+        found[bucket] = rule["condition"]
+    assert found == locks
 
 
 def test_a6_instances_and_firewall_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:

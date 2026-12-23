@@ -14,29 +14,6 @@ def workflow(name):
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
 
 
-def test_retired_route_cannot_post_success(tmp_path):
-    """Old dispatch fails without posting status, feedback or credentials."""
-    document = workflow("pulumi-governance.yml")
-    assert document["permissions"] == {}
-    assert set(document["jobs"]) == {"retired"}
-    job = document["jobs"]["retired"]
-    assert job["permissions"] == {}
-    assert len(job["steps"]) == 1
-    script = "gh() { echo forbidden-gh-call; };\n" + job["steps"][0]["run"]
-    result = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", script],
-        env={"PATH": "/usr/bin:/bin"},
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode != 0
-    assert "forbidden-gh-call" not in result.stdout
-    assert "state=success" not in result.stdout
-    assert "uses" not in job["steps"][0]
-
-
 @pytest.mark.parametrize(
     "credential",
     [

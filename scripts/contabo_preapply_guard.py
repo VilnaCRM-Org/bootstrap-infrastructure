@@ -70,8 +70,9 @@ DESTRUCTIVE_OPS = frozenset(
     }
 )
 PROTECTED_KINDS = ("Instance", "Firewall")
-# Issue 386: Cloudflare R2 resources of ``pulumi/clusters``. The first three
-# may be created or updated (with protect and retainOnDelete); the zone is
+# Issue 386: Cloudflare R2 resources of ``pulumi/clusters``. Buckets and
+# lifecycles may be created or updated (with protect and retainOnDelete), a lock
+# may only be created, with the exact rule of ``R2_BUCKET_LOCKS``; the zone is
 # protected from any destructive step but stays off the allowlist until a story
 # that declares one.
 # Issue 751: the Zero Trust resources of ``pulumi/clusters/_zero_trust.py`` (two
@@ -104,6 +105,8 @@ EDGE_ZONE_SETTINGS = frozenset(
         ("always_use_https", "on"),
         ("min_tls_version", "1.2"),
         ("tls_1_3", "on"),
+        # 0 means "respect the origin headers" (issue 384).
+        ("browser_cache_ttl", 0),
     }
 )
 FREE_MANAGED_RULESET_ID = "77454fe2d30c4220b5701f6fdfb893ba"
@@ -145,6 +148,10 @@ PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
 ZT_STATUS_KEY = "status-page"
 ZT_STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
 ZT_STATUS_REFUSED_STACK = "main"
+ZT_STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
+ZT_TEAM_DOMAIN = re.compile(
+    r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
+)
 EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
@@ -152,12 +159,31 @@ UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
 DELETE_TRANSITION_KEY = "deleteobjectstransition"
 # Buckets each stack may declare; mirrors pulumi/clusters/_r2_layout.py
 # (``buckets_for_stack``), which a unit test keeps in sync.
+R2_MAIN_BUCKETS = frozenset(
+    {
+        "backups-etcd",
+        "backups-pg",
+        "log-archive",
+        "backups-copy-locked",
+        "pulumi-state-backup",
+        "key-escrow",
+    }
+)
+R2_REHEARSAL_BUCKETS = frozenset({"backups-etcd-rehearsal", "backups-pg-rehearsal"})
 R2_STACK_BUCKETS = {
-    "prod": frozenset({"backups-etcd"}),
-    "main": frozenset({"backups-etcd"}),
-    "test": frozenset({"backups-etcd-rehearsal"}),
-    "rehearsal": frozenset({"backups-etcd-rehearsal"}),
+    "prod": R2_MAIN_BUCKETS,
+    "main": R2_MAIN_BUCKETS,
+    "test": R2_REHEARSAL_BUCKETS,
+    "rehearsal": R2_REHEARSAL_BUCKETS,
 }
+# Bucket -> condition of its one whole-bucket lock rule (issue 796); a bucket that
+# is not listed has no lock.
+R2_BUCKET_LOCKS: dict[str, dict[str, Any]] = {
+    "log-archive": {"type": "Age", "maxAgeSeconds": 400 * 86400},
+    "backups-copy-locked": {"type": "Age", "maxAgeSeconds": 30 * 86400},
+    "key-escrow": {"type": "Indefinite"},
+}
+R2_LOCK_RULE_ID = "whole-bucket"
 R2_JURISDICTION = "default"
 # fix-brief-5: every non-same/read preview step must carry a resource type on
 # this allowlist. Anything else (an unexpected Contabo resource type such as
@@ -889,6 +915,8 @@ class StackConfig:
     public_edge: str | None = None
     # ``zeroTrust.statusPage.enabled`` (issue 384); refused for the prod stack.
     status_page: bool = False
+    # Team of ``zeroTrust.statusPage.teamDomain``: the connector checks the login too.
+    status_access_team: str | None = None
 
 
 def stack_name(path: Path) -> str:
@@ -1158,7 +1186,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_cache_enabled=_edge_cache_enabled(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, label),
-        status_page=_parse_status_page(config, stack, label),
+        **_parse_status_page(config, stack, label),
     )
 
 
@@ -1227,26 +1255,48 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
     }
 
 
-def _parse_status_page(config: Mapping[str, Any], stack: str, label: str) -> bool:
-    """Return whether the status page is on (issue 384); refuse it for prod.
+def _is_team_domain(value: object) -> bool:
+    """Return True for an unset or a valid team domain."""
+    return value is None or (
+        isinstance(value, str) and ZT_TEAM_DOMAIN.fullmatch(value) is not None
+    )
 
-    Mirrors the program: only ``enabled: true`` counts, any other key is refused.
+
+def _parse_status_page(
+    config: Mapping[str, Any], stack: str, label: str
+) -> dict[str, Any]:
+    """Return the status page fields (issue 384); refuse the page for prod.
+
+    Mirrors the program: only ``enabled: true`` counts, any key but ``teamDomain``
+    is refused.
     """
     zero_trust = config.get(ZERO_TRUST_KEY)
     raw = zero_trust.get("statusPage") if isinstance(zero_trust, Mapping) else None
     if raw is None:
-        return False
-    if not isinstance(raw, Mapping) or set(raw) != {"enabled"}:
+        return {}
+    if (
+        not isinstance(raw, Mapping)
+        or "enabled" not in raw
+        or set(raw) - ZT_STATUS_SETTING_KEYS
+    ):
         raise GuardInputError(
-            f"{label} zeroTrust.statusPage must be an object with only enabled"
+            f"{label} zeroTrust.statusPage must be an object with only enabled "
+            "and teamDomain"
+        )
+    domain = raw.get("teamDomain")
+    if not _is_team_domain(domain):
+        raise GuardInputError(
+            f"{label} zeroTrust.statusPage.teamDomain must be "
+            "<team>.cloudflareaccess.com"
         )
     if raw["enabled"] is not True:
-        return False
+        return {}
     if stack == ZT_STATUS_REFUSED_STACK:
         raise GuardInputError(
             f"{label} zeroTrust.statusPage is only for the test cluster"
         )
-    return True
+    team = domain.partition(".")[0] if domain else None
+    return {"status_page": True, "status_access_team": team}
 
 
 def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
@@ -1587,6 +1637,30 @@ def _r2_layout_findings(
     return findings
 
 
+def _r2_lock_findings(step: Mapping[str, Any], op: object, urn: str) -> list[str]:
+    """Allow a lock only as a create with the exact reviewed rule of its bucket."""
+    if op != "create":
+        return [f"{urn} {op}s an R2 bucket lock; locks are only created, never changed"]
+    inputs = step_state(step).get("inputs")
+    values = inputs if isinstance(inputs, Mapping) else {}
+    if _key_collisions(values):
+        return [f"{urn} lock rules name one key twice"]
+    condition = R2_BUCKET_LOCKS.get(str(values.get("bucketName")))
+    if condition is None:
+        return [f"{urn} locks a bucket that must not have a lock"]
+    wanted = [
+        {"id": R2_LOCK_RULE_ID, "enabled": True, "prefix": "", "condition": condition}
+    ]
+    if canonical_rules(values.get("rules")) == canonical_rules(wanted):
+        return []
+    return [f"{urn} lock rules must be exactly {wanted!r}"]
+
+
+def canonical_rules(rules: object) -> str:
+    """Return the rules as JSON, so that ``True`` and ``1`` stay different."""
+    return json.dumps(_normalized(rules), sort_keys=True, default=str)
+
+
 def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
     """Require a proxied CNAME that targets a ``cfargotunnel.com`` host."""
     inputs = step_state(step).get("inputs")
@@ -1617,7 +1691,11 @@ def _zone_setting_findings(step: Mapping[str, Any], urn: str) -> list[str]:
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     pair = (values.get("settingId"), values.get("value"))
-    if all(isinstance(item, str) for item in pair) and pair in EDGE_ZONE_SETTINGS:
+    # Compared by type too: False and 0.0 are not the number 0.
+    if any(
+        pair == allowed and type(pair[1]) is type(allowed[1])
+        for allowed in EDGE_ZONE_SETTINGS
+    ):
         return []
     return [
         f"{urn} zone setting {pair[0]!r} is {pair[1]!r}; only "
@@ -1721,11 +1799,7 @@ def _type_specific_findings(
     """Return the per-type rules of a create, update or import step."""
     findings: list[str] = []
     if type_token == R2_LOCK_TYPE:
-        findings.append(
-            f"{urn} {op}s an R2 bucket lock; R2 bucket locks are deferred to issue #796"
-            if op in ("create", "import")
-            else f"{urn} updates an R2 bucket lock; locks are never changed"
-        )
+        findings.extend(_r2_lock_findings(step, op, urn))
     findings.extend(_r2_layout_findings(step, type_token, urn))
     if type_token == DNS_RECORD_TYPE:
         findings.extend(_dns_record_findings(step, urn))
@@ -1863,6 +1937,8 @@ ZT_ID_OPS = frozenset({"same", "update", "import"})
 # Bridge metadata of a step's inputs, dropped at the top level only.
 ZT_METADATA_KEYS = frozenset({"__defaults", "__meta"})
 ZT_SLOT = "<reference slot>"
+ZT_AUDIENCE_SLOT = "<audience slot>"
+ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT})
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
@@ -1878,11 +1954,13 @@ def _is_committed(value: object) -> bool:
 
 @dataclass(frozen=True)
 class _Ref:
-    """The one reference slot of a resource: an id of another resource."""
+    """One reference slot of a resource: an output of another resource."""
 
     prop: str
     target: tuple[str, str]
     template: str = "{}"
+    slot: str = ZT_SLOT
+    output: str = "id"
 
 
 @dataclass(frozen=True)
@@ -1890,13 +1968,16 @@ class _Expected:
     """The canonical inputs of one expected resource."""
 
     inputs: dict[str, Any]
-    ref: _Ref | None = None
+    refs: tuple[_Ref, ...] = ()
 
 
 def _zt_tunnel_expected(
-    config: StackConfig, key: str, name: str, ingresses: Any
+    config: StackConfig, key: str, name: str, ingresses: Any, *refs: _Ref
 ) -> Any:
-    """Return the expected tunnel and tunnel config entries of one tunnel."""
+    """Return the expected tunnel and tunnel config entries of one tunnel.
+
+    ``refs`` are the reference slots of the ingress rules.
+    """
     account = config.account_id
     tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-{key}")
     return {
@@ -1909,7 +1990,7 @@ def _zt_tunnel_expected(
                 "tunnelId": ZT_SLOT,
                 "config": {"ingresses": ingresses},
             },
-            _Ref("tunnelId", tunnel),
+            (_Ref("tunnelId", tunnel), *refs),
         ),
     }
 
@@ -1949,10 +2030,10 @@ def _zt_access_expected(
     }
     return {
         (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{node}"): _Expected(
-            application, _Ref("policies", policy)
+            application, (_Ref("policies", policy),)
         ),
         (DNS_RECORD_TYPE, f"zt-dns-{node}"): _Expected(
-            record, _Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX)
+            record, (_Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),)
         ),
     }
 
@@ -2004,7 +2085,7 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
                 "proxied": True,
                 "content": ZT_SLOT,
             },
-            _Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),
+            (_Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),),
         )
         for key in config.public_hosts
     }
@@ -2020,13 +2101,36 @@ def _zt_access_ready(config: StackConfig) -> bool:
 
 def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
     """Return the ingress tunnel and its config; always ends in the bare 404."""
-    rules = _zt_public_rules(config) if config.public_serve else []
+    rules: list[dict[str, Any]] = []
+    refs: list[_Ref] = []
+    if config.public_serve:
+        rules.extend(_zt_public_rules(config))
     if config.status_page and _zt_access_ready(config):
-        host = f"status.{config.zone_name}"
-        rules.append({"hostname": host, "service": ZT_STATUS_SERVICE})
+        rule, refs = _zt_status_rule(config)
+        rules.append(rule)
     rules.append(dict(ZT_CATCH_ALL))
     name = f"{config.stack}-ingress"
-    return _zt_tunnel_expected(config, name, name, rules)
+    return _zt_tunnel_expected(config, name, name, rules, *refs)
+
+
+def _zt_status_rule(config: StackConfig) -> tuple[dict[str, Any], list[_Ref]]:
+    """Return the status page rule and the slot of its audience tag, if any."""
+    rule: dict[str, Any] = {
+        "hostname": f"status.{config.zone_name}",
+        "service": ZT_STATUS_SERVICE,
+    }
+    if config.status_access_team is None:
+        return rule, []
+    rule["originRequest"] = {
+        "access": {
+            "required": True,
+            "teamName": config.status_access_team,
+            "audTags": [ZT_AUDIENCE_SLOT],
+        }
+    }
+    application = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_STATUS_KEY}")
+    ref = _Ref("config", application, slot=ZT_AUDIENCE_SLOT, output="aud")
+    return rule, [ref]
 
 
 def _zt_host_expected(
@@ -2137,7 +2241,7 @@ def _zt_mismatch(path: str, actual: object, expected: object) -> str:
 
 
 def _zt_diff_mapping(
-    path: str, actual: object, expected: dict[str, Any], slots: list[Any]
+    path: str, actual: object, expected: dict[str, Any], slots: dict[str, Any]
 ) -> list[str]:
     """Compare two mappings key by key; extra and missing keys differ."""
     if not isinstance(actual, dict):
@@ -2154,27 +2258,34 @@ def _zt_diff_mapping(
     return found
 
 
+def _zt_diff_list(
+    path: str, actual: object, expected: list[Any], slots: dict[str, Any]
+) -> list[str]:
+    """Compare two lists item by item; another length differs as a whole."""
+    if not (isinstance(actual, list) and len(actual) == len(expected)):
+        return [_zt_mismatch(path, actual, expected)]
+    return [
+        item
+        for index, (a, e) in enumerate(zip(actual, expected, strict=True))
+        for item in _zt_diff(f"{path}[{index}]", a, e, slots)
+    ]
+
+
 def _zt_diff(
-    path: str, actual: object, expected: object, slots: list[Any]
+    path: str, actual: object, expected: object, slots: dict[str, Any]
 ) -> list[str]:
     """Return how the actual value differs from the expected one, exactly.
 
     A reference slot matches anything and records the actual value. Scalars
     compare by type too, so ``True`` never equals ``1``.
     """
-    if expected == ZT_SLOT:
-        slots.append(actual)
+    if isinstance(expected, str) and expected in ZT_SLOTS:
+        slots[expected] = actual
         return []
     if isinstance(expected, dict):
         return _zt_diff_mapping(path, actual, expected, slots)
     if isinstance(expected, list):
-        if not (isinstance(actual, list) and len(actual) == len(expected)):
-            return [_zt_mismatch(path, actual, expected)]
-        return [
-            item
-            for index, (a, e) in enumerate(zip(actual, expected, strict=True))
-            for item in _zt_diff(f"{path}[{index}]", a, e, slots)
-        ]
+        return _zt_diff_list(path, actual, expected, slots)
     if actual == expected and type(actual) is type(expected):
         return []
     return [_zt_mismatch(path, actual, expected)]
@@ -2190,16 +2301,16 @@ class _ZtStep:
     steps: Mapping[tuple[str, str], Mapping[str, Any]]
 
 
-def _step_id(step: Mapping[str, Any]) -> str | None:
-    """Return the resource id a preview step carries, else None."""
+def _step_output(step: Mapping[str, Any], name: str) -> str | None:
+    """Return a string output (or the resource id) of a preview step, else None."""
     for key in ("newState", "oldState"):
         state = step.get(key)
         if not isinstance(state, Mapping):
             continue
         outputs = state.get("outputs")
-        nested = outputs.get("id") if isinstance(outputs, Mapping) else None
-        for candidate in (state.get("id"), nested):
-            # The unknown placeholder is never a real id.
+        nested = outputs.get(name) if isinstance(outputs, Mapping) else None
+        for candidate in (state.get("id") if name == "id" else None, nested):
+            # The unknown placeholder is never a real value.
             if isinstance(candidate, str) and candidate not in (
                 "",
                 UNKNOWN_PLACEHOLDER,
@@ -2247,11 +2358,11 @@ def _zt_ref_findings(ctx: _ZtStep, ref: _Ref, actual: object) -> list[str]:
         if not _zt_bound(ctx, label, step):
             findings.append(f"{ctx.urn} {label} shows no dependency on {name}")
         return findings
-    resource_id = _step_id(step)
-    if op not in ZT_ID_OPS or resource_id is None:
-        return [f"{ctx.urn} {label} refers to {name}, which has no usable id"]
-    expected = ref.template.format(resource_id)
-    return _ref_equals(ctx.urn, label, actual, expected, f"the id of {name}")
+    value = _step_output(step, ref.output)
+    if op not in ZT_ID_OPS or value is None:
+        return [f"{ctx.urn} {label} refers to {name}, which has no usable {ref.output}"]
+    expected = ref.template.format(value)
+    return _ref_equals(ctx.urn, label, actual, expected, f"the {ref.output} of {name}")
 
 
 def _ref_equals(
@@ -2280,16 +2391,14 @@ def _zt_content_findings(
     findings = [
         f"{urn} inputs have colliding keys {name!r}" for name in _key_collisions(raw)
     ]
-    slots: list[Any] = []
+    slots: dict[str, Any] = {}
     findings.extend(
         f"{urn} {item}"
         for item in _zt_diff("", _normalized(raw), expected.inputs, slots)
     )
-    if expected.ref is not None:
-        ctx = _ZtStep(urn, step.get("op"), state, index)
-        findings.extend(
-            _zt_ref_findings(ctx, expected.ref, slots[0] if slots else None)
-        )
+    ctx = _ZtStep(urn, step.get("op"), state, index)
+    for ref in expected.refs:
+        findings.extend(_zt_ref_findings(ctx, ref, slots.get(ref.slot)))
     return findings
 
 
@@ -2372,8 +2481,9 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     pass. ``same`` steps are compared like the rest (inputs from the new state,
     else the old state; none is refused), which catches an earlier out-of-band
     change or bad apply on the next preview; their references must be literal
-    ids. The three reference slots (tunnel id of a config, policy id of an
-    application, tunnel id in DNS content) must be the real id of the paired
+    ids. The reference slots (tunnel id of a config, policy id of an
+    application, tunnel id in DNS content, and the audience tag of the status
+    page application in its ingress rule) must be the real value of the paired
     expected resource, or the unknown placeholder only on a create while that
     resource is created in the same preview and the step's dependency info
     names it. Limit: a placeholder on create proves only that the value depends

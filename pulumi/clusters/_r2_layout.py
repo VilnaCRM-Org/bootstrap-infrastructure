@@ -10,9 +10,9 @@ therefore returns ``prod`` or ``test`` in CI. ``prod`` and ``main`` map to the
 ``main`` layout; ``test`` and ``rehearsal`` map to the ``rehearsal`` layout.
 Any other stack name raises ``ValueError`` so an unknown stack declares nothing.
 
-Scope: main declares ``backups-etcd`` and rehearsal declares
-``backups-etcd-rehearsal``. A follow-up story adds the other FR-108 buckets and
-their locks.
+Locks (issue 796) cover the whole bucket. A lock is only ever created: the
+pre-apply guard refuses every later change, so a wrong period needs its own
+reviewed change of the guard.
 """
 
 from __future__ import annotations
@@ -33,16 +33,31 @@ STACK_LAYOUTS = {
 }
 
 
+DAY = 86400
+LOCK_RULE_ID = "whole-bucket"
+
+
 @dataclass(frozen=True)
 class BucketSpec:
-    """One bucket name."""
+    """One bucket and the condition of its lock, None for a bucket without one."""
 
     name: str
+    lock: dict[str, Any] | None = None
 
 
 _LAYOUTS: dict[str, tuple[BucketSpec, ...]] = {
-    "main": (BucketSpec("backups-etcd"),),
-    "rehearsal": (BucketSpec("backups-etcd-rehearsal"),),
+    "main": (
+        BucketSpec("backups-etcd"),
+        BucketSpec("backups-pg"),
+        BucketSpec("log-archive", {"type": "Age", "max_age_seconds": 400 * DAY}),
+        BucketSpec("backups-copy-locked", {"type": "Age", "max_age_seconds": 30 * DAY}),
+        BucketSpec("pulumi-state-backup"),
+        BucketSpec("key-escrow", {"type": "Indefinite"}),
+    ),
+    "rehearsal": (
+        BucketSpec("backups-etcd-rehearsal"),
+        BucketSpec("backups-pg-rehearsal"),
+    ),
 }
 
 
@@ -73,3 +88,8 @@ def lifecycle_rules() -> list[dict[str, Any]]:
             },
         }
     ]
+
+
+def lock_rules(condition: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the only lock rule: the whole bucket, under this condition."""
+    return [{"id": LOCK_RULE_ID, "enabled": True, "prefix": "", "condition": condition}]

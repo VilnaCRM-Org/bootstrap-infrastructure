@@ -3,7 +3,9 @@
 * ``locate`` names the last trusted run of ``promote.yml`` that stored what the test
   site served.
 * ``select`` adds one observation of the test site, and then checks every gate for the
-  release that ``main`` names now. It writes nothing outside its run.
+  release that ``main`` names now. It writes nothing outside its run. While the release
+  only has to be served for longer, the same run looks again every 15 minutes: GitHub
+  starts a scheduled run hours late or never, and a pause of an hour ends the soak.
 
 Only that one release is a candidate. A release that ``main`` has replaced or withdrawn
 is never promoted, however long it was healthy.
@@ -54,6 +56,11 @@ WORKFLOW = ".github/workflows/promote.yml"
 SOAK = 2 * 60 * 60
 # A rollout has an hour, like in prod, and Argo CD some minutes before it.
 LATE = 75 * 60
+PAUSE = 15 * 60
+# Enough for a release that was merged just now: rollout, soak and one look more.
+WAIT = LATE + SOAK + PAUSE
+# Three failed looks in a row are an error, but not yet a gap (_soak.py).
+MAX_FAILURES = 3
 ARTIFACT_PAGES = 30
 CHART_DIR = "deploy/chart"
 
@@ -193,8 +200,8 @@ class Selector:
             files[name] = found[0]
         return files
 
-    def gap(self, seen: Seen) -> str:
-        """Return the first gate that the current release does not pass, or ``""``."""
+    def _fixed_gap(self, seen: Seen) -> str:
+        """Return the first gate that waiting does not open, or ``""``."""
         if seen.release is None:
             return "main names no release"
         sha = seen.release.source_sha
@@ -202,12 +209,28 @@ class Selector:
             return "main names several artifacts for it, so it is unclear which soaked"
         if seen.holds:
             return f"{HOLD_LABEL} issues that the owner has not lifted: {seen.holds}"
-        return (
-            self._order_gap(sha, seen.main, seen.prod)
-            or self._state_gap(seen.prod)
-            or soaked(seen.stretches, sha, SOAK, seen.now)
-            or self._canary_gap(sha)
-        )
+        return self._order_gap(sha, seen.main, seen.prod) or self._state_gap(seen.prod)
+
+    def gap(self, seen: Seen, in_test: bool) -> tuple[str, bool]:
+        """Return the first gate that the current release does not pass, or ``""``.
+
+        The flag says whether time alone may open it. ``in_test`` says whether the test
+        cluster follows the releases at all.
+        """
+        gap, may_pass = self._gap(seen)
+        if gap and seen.release is not None and in_test:
+            self.check_test(seen, seen.release)
+        return gap, may_pass and in_test
+
+    def _gap(self, seen: Seen) -> tuple[str, bool]:
+        fixed = self._fixed_gap(seen)
+        if fixed or seen.release is None:
+            return fixed, False
+        sha = seen.release.source_sha
+        canary = self._canary_gap(sha)
+        young = soaked(seen.stretches, sha, SOAK, seen.now)
+        compared = any(item.commit != sha for item in seen.stretches)
+        return young or canary, bool(young) and compared and not canary
 
     def check_test(self, seen: Seen, release: ReleaseRecord) -> None:
         """Fail the run when the rollout of the current release in test does not end.
@@ -244,6 +267,7 @@ class World:
     opener: Opener
     runner: Callable[[Sequence[str]], str]
     now: Callable[[], float]
+    sleep: Callable[[float], None] = time.sleep
 
 
 def _stored(args: argparse.Namespace, now: int) -> tuple[list[Stretch], list[int]]:
@@ -284,9 +308,14 @@ def _output(path: Path, key: str, value: str) -> None:
         handle.write(f"{key}={value}\n")
 
 
-def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
-    selector = Selector(github, Verifier(args.root, world.runner), args.service)
-    releases = selector.releases
+def _look(
+    args: argparse.Namespace,
+    world: World,
+    selector: Selector,
+    known: tuple[Sequence[Stretch], Sequence[int]],
+) -> Seen:
+    """Read everything once and store the observation."""
+    github, releases = selector.github, selector.releases
     main = main_commit(github, releases.repo)
     prod = ProdBranch(github, args.service).head()
     release = releases.record(main)
@@ -294,25 +323,69 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     commits = [item.source_sha for item in dict.fromkeys(named)]
     commit = _observed(world, args.service, commits)
     now = int(world.now())
-    before, holds = _stored(args, now)
+    before, holds = known
     stretches = advance(before, commit, now)
     # Stored before any gate, so that a refusal does not cost the soak.
     args.state_out.write_text(dump(args.service, stretches, holds), encoding="utf-8")
     holds = active_holds(github, releases.repo, holds)
     args.state_out.write_text(dump(args.service, stretches, holds), encoding="utf-8")
-    seen = Seen(main, prod, release, commits, stretches, holds, now)
-    gap = selector.gap(seen)
+    return Seen(main, prod, release, commits, stretches, holds, now)
+
+
+def _kept(
+    args: argparse.Namespace,
+    known: tuple[Sequence[Stretch], Sequence[int]],
+    now: int,
+) -> tuple[Sequence[Stretch], Sequence[int]]:
+    """Return what a failed look has stored, so that an unhealthy answer counts."""
+    if not args.state_out.exists():
+        return known
+    return load(args.state_out.read_text(encoding="utf-8"), args.service, now)
+
+
+def _wait_for(
+    args: argparse.Namespace, world: World, selector: Selector
+) -> tuple[Seen, str]:
+    """Look until time alone changes nothing; return the last look and its gap."""
+    now = int(world.now())
+    end = now + WAIT
+    known: tuple[Sequence[Stretch], Sequence[int]] = _stored(args, now)
+    in_test = is_deployed(args.root, args.service, "test")
+    failures = 0
+    while True:
+        try:
+            seen = _look(args, world, selector, known)
+            gap, may_pass = selector.gap(seen, in_test)
+            if seen.release is not None and not gap:
+                # ``release.yaml`` may be forged, so the checks of the release are
+                # repeated. Here, because an outage must not cost the soak.
+                prove(selector.github, selector.verifier, seen.release)
+        except HttpError as error:
+            failures += 1
+            if failures == MAX_FAILURES or world.now() + PAUSE > end:
+                raise
+            known = _kept(args, known, int(world.now()))
+            print(f"::warning::{error}; looking again")
+        else:
+            failures, known = 0, (seen.stretches, seen.holds)
+            if not may_pass or seen.now + PAUSE > end:
+                return seen, gap
+            print(f"not yet: {gap}")
+        print(f"the next look is in {PAUSE // 60} minutes", flush=True)
+        world.sleep(PAUSE)
+
+
+def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
+    selector = Selector(github, Verifier(args.root, world.runner), args.service)
+    seen, gap = _wait_for(args, world, selector)
+    release = seen.release
     if release is None or gap:
         print(f"nothing to promote: {gap}")
         _output(args.github_output, "promote", "false")
-        if release is not None and is_deployed(args.root, args.service, "test"):
-            selector.check_test(seen, release)
         return
-    # ``release.yaml`` may be forged, so the checks of the release are repeated.
-    prove(github, selector.verifier, release)
     print(f"{release.source_sha} passes every gate")
-    plan = asdict(Promotion(release, prod))
-    args.plan.write_text(seal(plan, world.env, now), encoding="utf-8")
+    plan = asdict(Promotion(release, seen.prod))
+    args.plan.write_text(seal(plan, world.env, seen.now), encoding="utf-8")
     _output(args.github_output, "promote", "true")
 
 

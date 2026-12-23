@@ -18,9 +18,9 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   (issue 792). ``rehearsal`` attached first as the statefulness canary;
   ``main`` attaches after its nodes are verified (RI019).
 
-* the R2 buckets of the stack (issue 386, S1.5; layout in ``_r2_layout.py``),
-  each with a lifecycle that only aborts stale multipart uploads (a follow-up
-  story adds the other buckets and their locks). Every R2 resource is protected and
+* the R2 buckets of the stack (issues 386 and 796, S1.5; layout in
+  ``_r2_layout.py``), each with a lifecycle that only aborts stale multipart
+  uploads, and a lock where the layout has one. Every R2 resource is protected and
   retained on delete. The Cloudflare provider is declared explicitly without
   ``api_token``: the Terraform provider reads ``CLOUDFLARE_API_TOKEN`` from the
   environment, so the token never enters Pulumi state.
@@ -62,6 +62,7 @@ from _r2_layout import (
     buckets_for_stack,
     layout_key,
     lifecycle_rules,
+    lock_rules,
 )
 
 import pulumi
@@ -137,7 +138,7 @@ def _firewall(instances: list[contabo.Instance]) -> pulumi.Output[Any]:
 def _r2_buckets(
     account_id: str, specs: tuple[BucketSpec, ...], provider: cloudflare.Provider
 ) -> list[str]:
-    """Declare each bucket and its lifecycle; return the names."""
+    """Declare each bucket, its lifecycle and its lock; return the names."""
     for spec in specs:
         options = pulumi.ResourceOptions(
             provider=provider, protect=True, retain_on_delete=True
@@ -164,6 +165,15 @@ def _r2_buckets(
             rules=lifecycle_rules(),
             opts=dependent,
         )
+        if spec.lock is not None:
+            cloudflare.R2BucketLock(
+                f"r2-lock-{spec.name}",
+                account_id=account_id,
+                bucket_name=spec.name,
+                jurisdiction=JURISDICTION,
+                rules=lock_rules(spec.lock),
+                opts=dependent,
+            )
     return [spec.name for spec in specs]
 
 

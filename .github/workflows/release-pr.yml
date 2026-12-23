@@ -21,6 +21,11 @@ on:
         type: string
         required: false
         default: ''
+      allow-stale-predecessor:
+        description: Urgent fix only. Release an image that lacks the files of the last release; needs a service.
+        type: boolean
+        required: false
+        default: false
 
 permissions: {}
 
@@ -76,10 +81,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SERVICE: ${{ inputs.service }}
           SOURCE_SHA: ${{ inputs.source-sha }}
+          # Empty on the schedule; anything but `true` refuses such an image.
+          ALLOW_STALE: ${{ inputs.allow-stale-predecessor }}
         run: |
           set -euo pipefail
           python3 scripts/release_pr.py plan --service "$SERVICE" \
-            --source-sha "$SOURCE_SHA" --output-dir "$RUNNER_TEMP/plans" \
+            --source-sha "$SOURCE_SHA" --allow-stale-predecessor "$ALLOW_STALE" \
+            --output-dir "$RUNNER_TEMP/plans" \
             --github-output "$GITHUB_OUTPUT" \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Hand the plans to the job with the App token

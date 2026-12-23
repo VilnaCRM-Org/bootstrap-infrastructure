@@ -1886,12 +1886,83 @@ def test_m1_import_without_protect_is_refused() -> None:
     assert any("lacks protect=True" in finding for finding in findings)
 
 
-@pytest.mark.parametrize("op", ["create", "import"])
-def test_m1_lock_create_and_import_are_refused(op: str) -> None:
-    findings = guard.check_preview(
-        {"steps": [_cf_step(guard.R2_LOCK_TYPE, op)]}
-    ).findings
-    assert any("deferred to issue #796" in finding for finding in findings)
+def _lock_step(bucket: str, op: str = "create", **rule: Any) -> dict[str, Any]:
+    condition = guard.R2_BUCKET_LOCKS.get(bucket, {"type": "Indefinite"})
+    whole = {
+        "id": "whole-bucket",
+        "enabled": True,
+        "prefix": "",
+        "condition": condition,
+    }
+    inputs = {"bucketName": bucket, "rules": [whole | rule]}
+    return _cf_step(guard.R2_LOCK_TYPE, op, inputs=inputs)
+
+
+@pytest.mark.parametrize("bucket", sorted(guard.R2_BUCKET_LOCKS))
+def test_reviewed_bucket_lock_create_passes(bucket: str) -> None:
+    assert guard.check_preview({"steps": [_lock_step(bucket)]}).findings == ()
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"enabled": False},
+        {"enabled": 1},
+        {"prefix": "a/"},
+        {"id": "other"},
+        {"condition": {"type": "Age", "maxAgeSeconds": 86400}},
+        {"extra": True},
+    ],
+)
+def test_other_bucket_lock_rules_are_refused(rule: dict[str, Any]) -> None:
+    findings = guard.check_preview({"steps": [_lock_step("key-escrow", **rule)]})
+    assert any("lock rules must be exactly" in item for item in findings.findings)
+
+
+def test_lock_rule_with_one_key_in_two_spellings_is_refused() -> None:
+    period = {"type": "Age", "max_age_seconds": 1, "maxAgeSeconds": 2592000}
+    step = _lock_step("backups-copy-locked", condition=period)
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("one key twice" in finding for finding in findings)
+
+
+def test_lock_of_an_unlocked_bucket_and_without_inputs_is_refused() -> None:
+    step = _lock_step("backups-etcd")
+    for item in (step, _cf_step(guard.R2_LOCK_TYPE, inputs=None)):
+        findings = guard.check_preview({"steps": [item]}).findings
+        assert any("must not have a lock" in finding for finding in findings)
+
+
+def test_bucket_locks_match_the_layout() -> None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters"))
+    layout = importlib.import_module("_r2_layout")
+    specs = {
+        s.name: s.lock for n in ("main", "test") for s in layout.buckets_for_stack(n)
+    }
+    locks = {name: guard._normalized(lock) for name, lock in specs.items() if lock}
+    assert locks == guard.R2_BUCKET_LOCKS
+    (rule,) = layout.lock_rules({"type": "Indefinite"})
+    assert guard.canonical_rules([rule]) == guard.canonical_rules(
+        _lock_step("key-escrow")["newState"]["inputs"]["rules"]
+    )
+
+
+@pytest.mark.parametrize(
+    "type_token",
+    [
+        "aws:ec2/natGateway:NatGateway",
+        "aws:ecr/repository:Repository",
+        "aws:eks/cluster:Cluster",
+        "aws:rds/instance:Instance",
+        "aws:lb/loadBalancer:LoadBalancer",
+        "contabo:index/objectStorage:ObjectStorage",
+    ],
+)
+def test_forbidden_hosting_types_are_refused(type_token: str) -> None:
+    """S1.2: only the listed resource types may ever be planned."""
+    step = {"op": "create", "urn": "urn:x::a", "newState": {"type": type_token}}
+    findings = guard.check_preview({"steps": [step]}).findings
+    assert any("not on the allowed" in finding for finding in findings)
 
 
 @pytest.mark.parametrize("missing", ["protect", "retainOnDelete"])
@@ -1925,11 +1996,10 @@ def test_b2_forced_replace_fixture_is_refused(type_token: str) -> None:
     assert sum("Cloudflare resource" in finding for finding in findings) == 3
 
 
-def test_b3_lock_update_is_refused() -> None:
-    findings = guard.check_preview(
-        {"steps": [_cf_step(guard.R2_LOCK_TYPE, "update")]}
-    ).findings
-    assert any("updates an R2 bucket lock" in finding for finding in findings)
+@pytest.mark.parametrize("op", ["update", "import"])
+def test_b3_lock_update_and_import_are_refused(op: str) -> None:
+    findings = guard.check_preview({"steps": [_lock_step("key-escrow", op)]}).findings
+    assert any("never changed" in finding for finding in findings)
 
 
 @pytest.mark.parametrize("type_token", R2_TYPES)
@@ -2217,6 +2287,7 @@ GOOD_PAIRS = [
     ("always_use_https", "on"),
     ("min_tls_version", "1.2"),
     ("tls_1_3", "on"),
+    ("browser_cache_ttl", 0),
 ]
 
 
@@ -2293,6 +2364,10 @@ def test_edge_valid_ruleset_passes(op: str) -> None:
     [
         ("min_tls_version", "1.0"),
         ("min_tls_version", 1.2),
+        ("browser_cache_ttl", 14400),
+        ("browser_cache_ttl", "0"),
+        ("browser_cache_ttl", False),
+        ("browser_cache_ttl", 0.0),
         ("always_use_https", "off"),
         ("tls_1_3", "off"),
         ("ssl", "flexible"),
@@ -3596,7 +3671,153 @@ def test_committed_status_page_is_on_only_for_test() -> None:
         assert parsed.status_page is (name == "rehearsal")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
         committed[name] = zone.get("statusPage")
-    assert committed == {"main": None, "rehearsal": {"enabled": True}}
+    assert committed["main"] is None
+    page = committed["rehearsal"]
+    assert set(page) == {"enabled", "teamDomain"}
+    assert page["enabled"] is True
+    # The runbook records the team domain that the owner chose.
+    runbook = root.parents[1] / "docs" / "cloudflare-access.md"
+    assert f"`{page['teamDomain']}`" in runbook.read_text(encoding="utf-8")
+
+
+def _status_document(app_op: str, config_op: str, tag: str, **app: Any) -> Any:
+    """Return a rehearsal preview of the status page application and its rule."""
+    stack = "urn:pulumi:test::contabo-clusters::"
+    host = "status.example.test"
+    tunnel_urn = f"{stack}{guard.ZT_TUNNEL_TYPE}::zt-tunnel-rehearsal-ingress"
+    policy_urn = f"{stack}{guard.ZT_ACCESS_POLICY_TYPE}::zt-policy-admins"
+    app_urn = f"{stack}{guard.ZT_ACCESS_APPLICATION_TYPE}::zt-app-status-page"
+    config_urn = f"{stack}{guard.ZT_TUNNEL_CONFIG_TYPE}::zt-config-rehearsal-ingress"
+    organization = {"name": "VilnaCRM-Org", "team": "t", "identityProviderId": "idp"}
+
+    def step(op: str, urn: str, inputs: Any, **state: Any) -> dict[str, Any]:
+        type_token = urn.split("::")[2]
+        return {
+            "op": op,
+            "urn": urn,
+            "newState": {"type": type_token, "inputs": inputs} | state,
+        }
+
+    login = {"required": True, "teamName": "example-team", "audTags": [tag]}
+    page = {"hostname": host, "service": guard.ZT_STATUS_SERVICE}
+    rules = [
+        page | {"originRequest": {"access": login}},
+        {"service": "http_status:404"},
+    ]
+    return [
+        step(
+            "same",
+            tunnel_urn,
+            {
+                "accountId": "acc",
+                "name": "rehearsal-ingress",
+                "configSrc": "cloudflare",
+            },
+            id="tunnel-id",
+        ),
+        step(
+            "same",
+            policy_urn,
+            {
+                "accountId": "acc",
+                "name": "rehearsal-admins",
+                "decision": "allow",
+                "includes": [{"githubOrganization": organization}],
+            },
+            id="policy-id",
+        ),
+        step(
+            app_op,
+            app_urn,
+            {
+                "accountId": "acc",
+                "name": host,
+                "domain": host,
+                "type": "self_hosted",
+                "allowedIdps": ["idp"],
+                "autoRedirectToIdentity": True,
+                "appLauncherVisible": False,
+                "sessionDuration": "8h",
+                "policies": [{"id": "policy-id", "precedence": 1}],
+            },
+            **app,
+        ),
+        step(
+            config_op,
+            config_urn,
+            {
+                "accountId": "acc",
+                "tunnelId": "tunnel-id",
+                "config": {"ingresses": rules},
+            },
+            propertyDependencies={"config": [app_urn], "tunnelId": [tunnel_urn]},
+        ),
+    ]
+
+
+def _status_config() -> Any:
+    zone = {
+        "enabled": True,
+        "zoneName": "example.test",
+        "zoneId": "zone",
+        "accessIdentityProviderId": "idp",
+        "accessGithubTeam": "t",
+        "statusPage": {
+            "enabled": True,
+            "teamDomain": "example-team.cloudflareaccess.com",
+        },
+    }
+    text = _stack_yaml(
+        MAIN_NODES,
+        **{
+            "contabo-clusters:zeroTrust": zone,
+            "contabo-clusters:cloudflareAccountId": "acc",
+        },
+    )
+    return guard.parse_stack_config(text, "rehearsal")
+
+
+@pytest.mark.parametrize(
+    ("app_op", "config_op", "tag", "app", "message"),
+    [
+        ("same", "update", "real-tag", {"outputs": {"aud": "real-tag"}}, None),
+        ("same", "same", "real-tag", {"outputs": {"aud": "real-tag"}}, None),
+        ("create", "create", guard.UNKNOWN_PLACEHOLDER, {}, None),
+        ("same", "update", "other", {"outputs": {"aud": "real-tag"}}, "not the aud of"),
+        ("same", "update", "app-id", {"id": "app-id"}, "no usable aud"),
+        (
+            "same",
+            "update",
+            guard.UNKNOWN_PLACEHOLDER,
+            {"outputs": {"aud": guard.UNKNOWN_PLACEHOLDER}},
+            "no usable aud",
+        ),
+        ("create", "update", guard.UNKNOWN_PLACEHOLDER, {}, "created in this preview"),
+        ("create", "create", "literal", {}, "not the unknown placeholder"),
+    ],
+)
+def test_status_rule_audience_must_be_the_tag_of_its_application(
+    app_op: str, config_op: str, tag: str, app: dict[str, Any], message: str | None
+) -> None:
+    steps = _status_document(app_op, config_op, tag, **app)
+    findings = _zt_check(steps, _status_config())
+    if message is None:
+        assert findings == []
+    else:
+        assert [message in item for item in findings] == [True]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"required": False}, {"teamName": "other"}, {"audTags": ["a", "real-tag"]}],
+)
+def test_status_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> None:
+    steps = _status_document("same", "update", "real-tag", outputs={"aud": "real-tag"})
+    rules = steps[-1]["newState"]["inputs"]["config"]["ingresses"]
+    rules[0]["originRequest"]["access"].update(change)
+    assert _zt_check(steps, _status_config())
+    del rules[0]["originRequest"]
+    assert _zt_check(steps, _status_config())
 
 
 # ------------------------------------------- cache response rule (issue 694)

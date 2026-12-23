@@ -1,5 +1,9 @@
 # Multi-Repo IAM/OIDC Governance Stack
 
+> **Removed with AWS:** the AWS accounts were emptied on 2026-12-11. The governance runner
+> `pulumi-governance.yml` and the central reporter `governance-promotion.yml` were deleted on 2026-12-23,
+> so nothing in this repository runs an apply or issues `Governance Promotion`. The text below is historical.
+
 The governance stack is a separate Pulumi project at `pulumi/governance` that
 provisions the per-repo CI credentials (state buckets, KMS keys, and the
 `GitHubCiPreview/Apply/Drift` + `GitHubCiConfigRead` roles) for every

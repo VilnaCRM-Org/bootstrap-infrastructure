@@ -36,7 +36,9 @@ jobs:
     needs: dispatch-guard
     if: vars.PROMOTION_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    # While a release only has to soak, one run keeps looking (WAIT in scripts/promote.py):
+    # GitHub starts most of the scheduled runs hours late or never.
+    timeout-minutes: 240
     # A second run would read the state before the first one has stored it.
     concurrency:
       group: promote-select
@@ -110,7 +112,8 @@ jobs:
             --plan "$RUNNER_TEMP/plan.json" --github-output "$GITHUB_OUTPUT" \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Store the observation
-        if: ${{ !cancelled() }}
+        # Also when the run is cancelled: it may hold hours of observations.
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: promotion-state-website
