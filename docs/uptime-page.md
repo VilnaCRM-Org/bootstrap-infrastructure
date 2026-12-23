@@ -103,7 +103,7 @@ were full, the files took 4.4 MiB, of which 4 MiB is the write-ahead log, which 
 
 **A reinstall of the test server deletes the history**, because the volume is on its disk.
 There is no backup: the history helps to look back, it is no record. Turning the page off keeps
-the volume (`Prune=false,Delete=false`).
+the volume (`keep`, and `Prune=false,Delete=false`).
 
 ## Messages
 
@@ -141,7 +141,8 @@ One pod has two containers:
    kubelet and the proxy.
 2. `proxy` (nginx, port 8080) is what the tunnel reaches. Gatus cannot send headers of its
    own, so the proxy adds `X-Robots-Tag: noindex, nofollow` and the security headers. It lets
-   only GET and HEAD through and replaces the text of server errors.
+   only GET and HEAD through and replaces the text of server errors. Port 8082 answers only the
+   readiness probe of the kubelet.
 
 The tunnel leads straight to the proxy, past Traefik, so the page also answers while the edge
 of test is broken.
@@ -154,7 +155,11 @@ of test is broken.
   it got.
 - The NetworkPolicy admits only the ingress connector on 8080. The pod reaches only the DNS of
   the cluster, public addresses on port 443, and 9.9.9.9 on port 53. It cannot ask anything
-  inside the cluster, not even by a wrong entry.
+  inside the cluster or any node of test and prod, not even by a wrong entry.
+- A flood cannot stop the checks. The proxy lets 20 requests a second and 40 at a time through,
+  for all visitors together, and answers the rest with 429. A first visit needs about ten. During
+  a flood a real visitor can get the 429 too; the measuring goes on. There is no limit per
+  address, because every request comes from the connector.
 - The pod has no ServiceAccount token, no right in the cluster, no root user and a read-only
   root file system. It runs with the Pod Security profile `restricted`.
 - Access logs are off, so no address of a visitor is stored.
@@ -173,6 +178,7 @@ chart, on a workstation:
 | First results of all eight checks | 2 seconds |
 | Memory of `gatus` | 19 to 38 MiB; peak 74 MiB with 7 checks a second and 400 page requests |
 | Memory of `proxy` | 3 to 8 MiB; peak 9 MiB |
+| 20,000 requests in 3 seconds, 100 at a time | 104 answered, the rest 429; `gatus` used 0.06 seconds of CPU, and its probe always answered |
 | Size of the page for a new visitor | 190 KiB compressed |
 | Time of the first page and its data at the pod | 4 ms and 1 ms |
 
@@ -187,19 +193,31 @@ Needs: the ingress connector of test, which runs.
 2. Look at [status.vilnacrmtest.com](https://status.vilnacrmtest.com): the Applications
    `uptime-page`, `namespaces` and `cloudflared` are Synced and Healthy. `Healthy` includes that
    the page answers through the proxy. **Do not go on before that.**
-3. Open a second pull request that adds `uptime` to `publicHosts.hosts` in
-   `pulumi/clusters/Pulumi.rehearsal.yaml`. The tests
+3. Add `uptime` to the **next pull request that runs `/pulumi test up` anyway**. It needs no pull
+   request of its own, but it cannot be in the one of step 1 (see below). The change is `uptime`
+   in `publicHosts.hosts` of `pulumi/clusters/Pulumi.rehearsal.yaml`, and three tests that pin
+   the list:
    `test_the_host_is_not_published_before_the_pod_runs`,
    `test_committed_public_hosts_follow_enable_order_and_survive_rewrite` and
-   `test_hosts_of_the_test_stack` pin the list, so change them too.
-4. Run `/pulumi test preview` on it. It must show exactly one create (`zt-dns-public-uptime`) and
-   one update (`zt-config-rehearsal-ingress`).
+   `test_hosts_of_the_test_stack`.
+4. Run `/pulumi test preview` on it. For this page it must show exactly one create
+   (`zt-dns-public-uptime`) and one update (`zt-config-rehearsal-ingress`).
 5. Run `/pulumi test up` while the pull request is open; the **owner approves** the run in the
    environment `contabo-test`. For some seconds the host can answer 404, until the connector has
    the new rule.
-6. Check the page as below, then **merge** (owner).
+6. Check the page as below, then **merge** on the same day (owner). A nightly drift check between
+   the apply and the merge fails, because `main` does not know the protected record yet.
 
 There is no step for prod.
+
+**Why the host is not in the first pull request.** Argo CD deploys only what is on `main`, and
+`/pulumi test up` runs only while its pull request is open (`Refuse a stale PR head` in
+`contabo-pulumi.yml`).
+
+- Apply first, then merge: the host is public while no pod runs, and answers 502.
+- Merge first: the pull request is closed, so its apply is refused. Until another pull request
+  applies the change, the site probe asks `uptime.vilnacrmtest.com` every half hour, because it
+  reads `main`, and opens an issue. The nightly drift check is red as well (`pending`).
 
 ### Check after the first deployment
 
@@ -228,7 +246,42 @@ There is no step for prod.
 
 1. Take the host away first, as in "Removing a record" in
    [Cloudflare Access](cloudflare-access.md#public-hosts-s310), with the URN
-   `zt-dns-public-uptime`. In an emergency first set `uptimePage.enabled: false` in the add-on
-   `cloudflared`; after the merge the host answers 502.
-2. Set the other switches to `false`. Argo CD never empties an Application by itself, so the pod
-   and the volume stay until somebody with kube credentials deletes them.
+   `zt-dns-public-uptime`.
+2. Set `enabled: false` in `platform/addons/uptime-page/values-test.yaml` and leave `keep: true`.
+   After the merge Argo CD removes the Deployment, the Service, the ConfigMap and the policy
+   `uptime-page` by itself. The closed network (`default-deny`) and the history stay. They are
+   also the reason why it works: Argo CD never prunes the last object of an add-on.
+3. Check it. Only the policy `default-deny`, the volume claim and `kube-root-ca.crt` may be left:
+
+   ```bash
+   kubectl --context <cluster-context> -n uptime-page \
+     get deployment,pod,service,configmap,networkpolicy,pvc
+   ```
+
+   Do not delete the pod or the Deployment by hand: while the switch is on, both come back. If
+   objects are left after the merge, start the manual sync with prune of the
+   [holding page](holding-page.md#remove-the-add-on), with `application uptime-page`.
+
+**In an emergency** start with step 2; from then on the host answers 502. The pull request
+changes these files, and nothing else:
+
+| File | Change |
+| --- | --- |
+| `platform/addons/uptime-page/values-test.yaml` | `enabled: false` |
+| `platform/versions.yaml` | `addons.uptime-page.chart.digest`, from `uv run python scripts/platform_versions.py digest --chart platform/addons/uptime-page` |
+| `platform/addons/uptime-page/tests/uptime_page_test.yaml` | The counts in "is on with the committed values of test" |
+| `tests/unit/test_platform_status_page.py` | `test_the_whole_page_is_on_only_in_test`, which covers both pages |
+
+To cut only the way from the connector, set `uptimePage.enabled: false` in
+`platform/addons/cloudflared/values-test.yaml` instead. That needs the digest of `cloudflared` in
+`platform/versions.yaml`, the egress rule and the count in "test adds only the status page and the
+uptime page as origins" (`cloudflared_test.yaml`), and the same unit test.
+
+**To remove everything, with the history:** after step 2 set `keep: false` and turn off
+`uptime-page` in the add-on `namespaces`, in one pull request. Argo CD deletes neither the
+namespace nor the volume claim (`Prune=false`), and it leaves the last objects alone. So delete the
+namespace by hand after the merge. This deletes the history for good:
+
+```bash
+kubectl --context <cluster-context> delete namespace uptime-page
+```

@@ -1,6 +1,16 @@
 # Public uptime page (docs/uptime-page.md). On only in test: PT017 refuses it in prod.
 # What is checked is in files/gatus.yaml.
 enabled: false
+# Where the namespace exists: the closed network and the history stay while `enabled` is
+# false. So `enabled: false` alone removes the pod, the Service and the ConfigMap.
+keep: false
+# The public addresses of all nodes, which no check may reach. The same list as
+# cluster.nodeCidrs in platform/tenancy/values.yaml (a unit test compares them).
+nodeCidrs:
+  - 85.190.234.133/32
+  - 185.177.116.94/32
+  - 212.90.121.155/32
+  - 217.76.61.160/32
 # Gatus, and the proxy before it. Repository, tag and digest of both equal the pins
 # addons.uptime-page (PT009 and a unit test).
 image:

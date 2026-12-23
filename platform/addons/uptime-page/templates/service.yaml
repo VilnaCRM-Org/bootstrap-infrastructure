@@ -1,5 +1,5 @@
 {{- if .Values.enabled }}
-# The origin of the tunnel rule for the uptime host (zeroTrust.uptimePage).
+# The origin of the tunnel rule for the uptime host (`uptime` in zeroTrust.publicHosts).
 apiVersion: v1
 kind: Service
 metadata:

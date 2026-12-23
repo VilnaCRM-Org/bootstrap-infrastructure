@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from typing import Any
 
-import pytest
 import yaml
 from test_platform_tree_support import ROOT, pt
 
@@ -112,6 +111,11 @@ def test_the_proxy_reaches_gatus_and_keeps_the_page_out_of_search_engines() -> N
     assert not re.search(r"location[^}]*add_header", proxy)
     assert "if ($request_method !~ ^(GET|HEAD)$) {\n      return 405;" in proxy
     assert "access_log off;" in proxy
+    # The limits have one key for everybody: every request comes from the connector.
+    assert re.findall(r"limit_(?:req|conn)_zone (\S+)", proxy) == ["$server_port"] * 2
+    assert "limit_req zone=requests burst=" in proxy
+    assert "limit_conn connections " in proxy
+    assert "proxy_max_temp_file_size 0;" in proxy
 
 
 def test_both_images_equal_the_pins() -> None:
@@ -136,20 +140,28 @@ def test_it_has_no_right_in_the_cluster() -> None:
         assert "uptime-page" not in file.read_text(encoding="utf-8")
 
 
-SWITCHES = [
-    ("cloudflared", ("uptimePage", "enabled")),
-    ("namespaces", ("namespaces", "uptime-page", "enabled")),
-    ("uptime-page", ("enabled",)),
-]
+def test_prod_refuses_every_switch() -> None:
+    """``test_platform_status_page.py`` checks the values of all these switches."""
+    assert {
+        ("cloudflared", ("uptimePage", "enabled")),
+        ("namespaces", ("namespaces", "uptime-page", "enabled")),
+        ("uptime-page", ("enabled",)),
+    } <= set(pt.TEST_ONLY_SWITCHES)
 
 
-@pytest.mark.parametrize(("name", "path"), SWITCHES)
-def test_every_switch_is_on_in_test_and_refused_in_prod(
-    name: str, path: tuple[str, ...]
-) -> None:
-    assert (name, path) in pt.TEST_ONLY_SWITCHES
-    assert pt._dig(load(f"platform/addons/{name}/values-test.yaml"), *path) is True
-    assert not pt._dig(load(f"platform/addons/{name}/values-prod.yaml"), *path)
+def test_the_closed_network_stays_exactly_where_the_namespace_exists() -> None:
+    """Without the namespace Argo CD could not create it; without it no prune."""
+    for env in ("local", "test", "prod"):
+        page = load(f"platform/addons/uptime-page/values-{env}.yaml")
+        spaces = load(f"platform/addons/namespaces/values-{env}.yaml")
+        exists = pt._dig(spaces, "namespaces", "uptime-page", "enabled")
+        assert bool(page.get("keep")) is bool(exists) is (env == "test")
+
+
+def test_no_check_can_reach_a_node() -> None:
+    values = load("platform/addons/uptime-page/values.yaml")
+    tenancy = load("platform/tenancy/values.yaml")
+    assert values["nodeCidrs"] == tenancy["cluster"]["nodeCidrs"]
 
 
 def test_the_host_is_not_published_before_the_pod_runs() -> None:
