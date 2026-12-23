@@ -49,7 +49,7 @@ GitHub reports a conflict.
 ### When the workflows run
 
 `release-pr.yml` and `promote.yml` ask GitHub for a run every 15 minutes, but GitHub drops most of these runs. On
-2026-12-22 and 23 they got one scheduled run in about 4 to 9 hours, and GitHub promises no upper limit. Nothing is lost by it, only time:
+2026-12-22 and 23 they got one scheduled run in about 4 to 7.5 hours, and GitHub promises no upper limit. Nothing is lost by it, only time:
 
 - **A release pull request can come hours late.** When a publish is finished and no pull request opens, a maintainer
   starts **Release PR** by hand (Actions, or `gh workflow run release-pr.yml`). The publish workflow does not

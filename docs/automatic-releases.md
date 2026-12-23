@@ -10,7 +10,7 @@ How a release works is in [Service release](service-release.md).
 | Step | By | Time |
 | --- | --- | --- |
 | Build, sign and publish | `website` | 5 to 12 minutes on 2026-12-23 |
-| Start of `release-pr.yml` | The schedule of GitHub | **Often 4 to 9 hours, without an upper limit** |
+| Start of `release-pr.yml` | The schedule of GitHub | **Often 4 to 7.5 hours, without an upper limit** |
 | Verify, open the pull request, wait for `release / Release shape`, merge | `release-pr.yml`, one run | A few minutes. The check takes about 90 seconds |
 | Canary in test | The cluster | About 10 minutes |
 | Start of `promote.yml` | The schedule of GitHub | **The same** |
@@ -93,7 +93,8 @@ jq -n --argjson team "$TEAM_ID" '{
     required_review_thread_resolution: false,
     allowed_merge_methods: ["squash"],
     required_reviewers: [{
-      file_patterns: ["*", ".*", "**", "**/*", "**/.*", ".*/**", ".*/**/*", "!deploy/chart/release.yaml"],
+      file_patterns: ["*", ".*", "**", "**/*", "**/.*", ".*/**", ".*/**/*", ".*/.*",
+        "**/.*/**", "**/.*/**/*", "**/.*/.*", "**/.*/**/.*", "!deploy/chart/release.yaml"],
       minimum_approvals: 1,
       reviewer: {id: $team, type: "Team"}}]}}]
 }' | gh api repos/VilnaCRM-Org/website/rulesets --input -
@@ -168,7 +169,8 @@ workflows. In this order:
 3. Create a new key and delete the old one. GitHub does not delete the only key of an App.
 4. Look at every commit on `deploy/prod` and on `main` of `website` since the last known good run, and at the branches of
    the open pull requests.
-5. Store the new key as `RELEASE_APP_PRIVATE_KEY`, and end the suspension.
+5. Store the new key as `RELEASE_APP_PRIVATE_KEY`, and end the suspension, at least an hour
+   after step 1: a token that the thief already has can live that long.
 
 ## What the key of the App can do
 
