@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
-import difflib
 import hashlib
 import http.client
 import io
@@ -22,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from _render_diff import _cell, _details_block, _unified_diff
 
 MINIMUM_RELEASE_AGE_DAYS = 14
 SCHEMA_VERSION = 1
@@ -37,9 +37,10 @@ ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
 TOOL_NAMES = ("helm", "kubeconform", "helm-unittest", "kubectl", "k3d", "kind")
 DEFAULT_INSTALL_TOOLS = ("helm", "kubeconform")
+INSTALL_TOOL_NAMES = (*TOOL_NAMES, "trivy")
 CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 NODE_IMAGE_TOOLS = ("k3d", "kind")
-PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
+PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign", "trivy")
 HOST_TOOL_NAMES = ("cloudflared",)
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
@@ -78,7 +79,6 @@ _FIXTURE_NAME = re.compile(r"(PV\d{3})-[A-Za-z0-9-]+\.yaml", re.ASCII)
 _RENOVATE_UNSUPPORTED = re.compile(r"(?<!\\)\(\?(?!:|<[A-Za-z_][A-Za-z0-9_]*>)")
 _RENOVATE_NAMED_GROUP = re.compile(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>")
 _YAML_DOC_SEPARATOR = re.compile(r"(?m)^---[ \t]*$")
-_CELL_UNSAFE = re.compile(r"[^A-Za-z0-9._:/+\- ]")
 _CONTAINER_KEYS = ("containers", "initContainers", "ephemeralContainers")
 
 # (URL template, files); each file is (archive member template, path under
@@ -116,7 +116,14 @@ _TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
         "v{version}/kind-{os}-{arch}",
         ((None, "bin/kind", 0o755),),
     ),
+    "trivy": (
+        "https://github.com/aquasecurity/trivy/releases/download/"
+        "v{version}/trivy_{version}_Linux-{bits}.tar.gz",
+        (("trivy", "bin/trivy", 0o755),),
+    ),
 }
+# Trivy names its archives by its own architecture words.
+_TRIVY_BITS = {"amd64": "64bit", "arm64": "ARM64"}
 _PLUGIN_MANIFEST = "helm-plugins/unittest/plugin.yaml"
 _MACHINE_ARCH = {
     "x86_64": "linux-amd64",
@@ -1369,7 +1376,9 @@ def _download_verified(
 ) -> bytes:
     """Download one tool archive and verify its pinned sha256."""
     os_name, cpu = arch.split("-", 1)
-    url = _TOOL_URLS[name][0].format(version=pin["version"], os=os_name, arch=cpu)
+    url = _TOOL_URLS[name][0].format(
+        version=pin["version"], os=os_name, arch=cpu, bits=_TRIVY_BITS[cpu]
+    )
     archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
     actual = hashlib.sha256(archive).hexdigest()
     if actual != pin["sha256"][arch]:
@@ -1456,13 +1465,13 @@ def install_tools(
 
 
 def parse_only(value: str) -> tuple[str, ...]:
-    """Parse an ``--only`` comma list into known tool names in TOOL_NAMES order."""
+    """Parse an ``--only`` comma list into tool names in INSTALL_TOOL_NAMES order."""
     names = {item.strip() for item in value.split(",")}
-    unknown = sorted(name for name in names if name not in TOOL_NAMES)
+    unknown = sorted(name for name in names if name not in INSTALL_TOOL_NAMES)
     if unknown:
-        known = ", ".join(TOOL_NAMES)
+        known = ", ".join(INSTALL_TOOL_NAMES)
         raise UsageError(f"--only: unknown tool(s) {unknown!r}; known: {known}")
-    return tuple(name for name in TOOL_NAMES if name in names)
+    return tuple(name for name in INSTALL_TOOL_NAMES if name in names)
 
 
 def _list_items(document: Mapping[Any, Any]) -> list[Any] | None:
@@ -1827,11 +1836,6 @@ def pin_rows(
     return rows
 
 
-def _cell(value: object, limit: int = 80) -> str:
-    text = _CELL_UNSAFE.sub("?", str(value))
-    return text[:limit] + ("..." if len(text) > limit else "")
-
-
 def _pin_table(rows: Sequence[tuple[str, str, str, str]]) -> str:
     if not rows:
         return "No pin changes.\n"
@@ -1845,45 +1849,9 @@ def _pin_table(rows: Sequence[tuple[str, str, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _fence(text: str) -> str:
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
-    return "`" * max(3, longest + 1)
-
-
 def _read_render(directory: Path, key: str, env_name: str) -> str:
     target = directory / key / f"{env_name}.yaml"
     return target.read_text(encoding="utf-8") if target.is_file() else ""
-
-
-def _unified_diff(base: str, head: str, label: str) -> list[str]:
-    return list(
-        difflib.unified_diff(
-            base.splitlines(),
-            head.splitlines(),
-            fromfile=f"base/{label}",
-            tofile=f"head/{label}",
-            lineterm="",
-        )
-    )
-
-
-def _details_block(title: str, lines: Sequence[str], limit: int) -> str | None:
-    added = sum(1 for line in lines[2:] if line.startswith("+"))
-    removed = sum(1 for line in lines[2:] if line.startswith("-"))
-    summary = f"{_cell(title)}: +{added} -{removed} lines"
-    overhead = len(summary) + 200
-    if limit <= overhead:
-        return None
-    body = "\n".join(lines)
-    note = ""
-    if len(body) > limit - overhead:
-        body = body[: limit - overhead - 40].rsplit("\n", 1)[0]
-        note = "\n... diff truncated ..."
-    fence = _fence(body)
-    return (
-        f"<details><summary>{summary}</summary>\n\n"
-        f"{fence}diff\n{body}{note}\n{fence}\n\n</details>\n"
-    )
 
 
 def _diffable_keys(base: Mapping[Any, Any], head: Mapping[Any, Any]) -> list[str]:

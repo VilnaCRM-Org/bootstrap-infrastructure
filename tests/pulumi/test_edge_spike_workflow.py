@@ -67,6 +67,7 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
         "Edge Spike (k3d)",
         "Canary E2E (k3d)",
         "R2 Backup Inventory",
+        "Platform Registers",
         "Release PR",
         "Promote",
     ]

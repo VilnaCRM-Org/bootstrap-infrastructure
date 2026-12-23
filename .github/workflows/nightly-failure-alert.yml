@@ -16,6 +16,7 @@ on:
       - Edge Spike (k3d)
       - Canary E2E (k3d)
       - R2 Backup Inventory
+      - Platform Registers
       - Release PR
       - Promote
     types: [completed]

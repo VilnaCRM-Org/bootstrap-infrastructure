@@ -1,0 +1,160 @@
+# Platform guardrails
+
+The guardrails of epic E36 that need only the CI of this repository. Only the pin rule runs
+in a check that the ruleset of `main` already requires (`Structural`). A maintainer decides
+whether the others become required. GR001 to GR005 look at the add-ons, not at
+`platform/tenancy`, which has its own checks.
+
+| Rule | Fails on | Where it runs |
+| --- | --- | --- |
+| GR001 | RBAC with a wildcard, a ClusterRole, a secret read, `bind`, `escalate` or `impersonate`, a binding to a ClusterRole of somebody else, or a subject of a binding that PT015 does not pin, without a reason | `Validate pins and render diff` |
+| GR002 | A stateful object without `Prune=false,Delete=false` and without a reason | the same job |
+| GR003 | A stateful object that the pull request no longer renders, without the label `approved-config-change` | the same job |
+| GR004 | A CRITICAL finding of Trivy in the rendered manifests without a reason | the same job |
+| GR005 | A reason that is malformed, that nothing needs, or that allows too much | the same job |
+| Pin rule | A `uses:` that is not a full commit SHA | `Structural` |
+| Registers | A layer, add-on or team without an owner, a secret without a date, a control without evidence, a deleted control | `Cost delta and controls` |
+| Cost | A monthly total over the cap, or a price scenario that is gone | `Cost delta and controls` |
+
+Run them locally:
+
+```bash
+make test-platform-versions
+```
+
+```bash
+make test-platform-guardrails
+```
+
+## Reasons
+
+`make test-platform-guardrails` renders each add-on for test and prod with `enabled=true`,
+so an add-on that is still off is checked too. The reviewed reasons are in
+[`platform/guardrails/reasons.yaml`](../platform/guardrails/reasons.yaml). For most
+add-ons `platform/rbac/` (PT015) pins the exact rules; the reasons say why. An add-on that is
+not in `RBAC_PINNED`, such as `argocd`, can get a new rule of a kind that its reason allows. When a pull request
+fails, first try to make the right smaller. Add a reason only when that is not possible.
+
+## Stateful objects
+
+Stateful are Namespaces, volumes and claims, CRDs, a StatefulSet with claim templates, and
+the custom resources of CloudNativePG, Strimzi and VictoriaMetrics that hold data. A new
+kind goes into `STATEFUL_KINDS` of `scripts/platform_guardrails.py`.
+
+A move to another add-on or namespace counts as a removal, because the new object starts
+empty. GR003 compares what the base branch and the pull request render with their committed
+values. To remove such an object on purpose:
+
+1. Make a backup and prove that it restores.
+2. A maintainer reviews the removal and adds the label `approved-config-change`.
+3. Run the failed job again. It reads the labels at that moment.
+
+With both options Argo CD leaves the object in the cluster, so delete it there by hand. A
+push after the label keeps the label: check the diff again before the merge.
+
+## Pin rule
+
+Every `uses:` in `.github`, of a workflow, a reusable workflow or a local action, names a
+full 40-digit commit SHA. Only a path in this repository needs none. The rule is
+`scripts/workflow_pins.py`. Services follow the same rule for the workflows that they call
+here, with the release in a comment: `@<sha> # v0.53.0`.
+
+## Manifest diff of a service
+
+`service-diff.yml` renders `deploy/chart` for test and prod on both sides and keeps one
+comment with the difference. When `release.yaml` changes, it compares the two published
+charts by digest, which is what Argo CD applies. When the chart does not render, the check
+fails and names the file. A service calls it like this:
+
+```yaml
+name: service-diff
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+jobs:
+  manifests:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/service-diff.yml@<commit SHA>
+```
+
+Use `pull_request`, never `pull_request_target`: the job runs helm on files of the pull
+request. A pull request of a fork gets the diff in the job summary only.
+
+## Policy parity
+
+The old Pulumi policy pack has eight rules, all for AWS. The new stack has no AWS resource,
+and the [pre-apply guard](ci-guardrails.md) refuses every type that is not on its list.
+`tests/unit/test_policy_parity.py` proves that for each family and for IAM.
+
+| Old rule | In the new stack |
+| --- | --- |
+| Required tags | Open: proposed to drop, because Contabo and Cloudflare resources have no such tags. [Owners](#owners) would replace them |
+| Region allowlist | None. The region of a server is in the reviewed stack file, and a live server cannot move |
+| No public S3 bucket | The guard checks the R2 buckets and refuses the AWS type |
+| Encrypted storage | The AWS types are refused; R2 encrypts at rest |
+| Logging | The AWS types are refused; [Observability](observability.md) |
+| No IAM wildcard | IAM types are refused; GR001 for Kubernetes |
+| Safe production database | The AWS types are refused; GR002 and GR003 |
+| No open admin port | The guard checks the Contabo firewall |
+
+The accepted exceptions PM-197 and PM-215 (IAM Access Analyzer) are in the
+[parity matrix](../specs/issue-307-k8s-native-platform/parity-matrix.md).
+
+## Secret rotation
+
+[`secret-rotation.json`](registers/secret-rotation.json) has a line for each secret that a
+workflow or `cluster-secrets.json` names. `clusterOnly` adds, by hand, what exists only in a
+cluster. A line has the class, the owner and two dates, never a value.
+
+| Class | Days |
+| --- | --- |
+| `personal-token`, `provider-token` | 90 |
+| `app-key`, `cluster-key`, `signing-key` | 365 |
+| `identifier` | none: an id or a login name, it changes with its key |
+
+`lastRotated: null` means that nobody has recorded the date. Then `rotateBy` counts from
+the day on which the register started, so it is a deadline and not a proof of age. Many of
+these secrets never expire at the provider: `rotateBy` is our own limit. If a provider sets
+an earlier end, write that date.
+
+After a rotation (how: [Cluster secrets](cluster-secrets.md)) set `lastRotated` and
+`rotateBy`. `Platform Registers` runs each Monday and fails 31 to 37 days before a date. Then
+`Nightly Failure Alert` opens an issue.
+
+## Owners
+
+[`owners.json`](registers/owners.json) names who answers for each layer, add-on and tenant
+team. The team of a tenant is in `platform/tenancy/tenants` and becomes the label
+`vilna.io/team` of its namespaces. 
+
+On the first day of a month `Platform Registers` publishes the artifact
+`platform-evidence`, kept for 90 days:
+
+- one file per layer (k3s, edge, databases, Kafka) with the results of its scheduled
+  workflows in the last month. A scheduled workflow of a live layer without one success fails the run;
+- what each owner requests in the clusters, and the total of the cost ledger.
+
+## Cost delta
+
+`Cost delta and controls` compares `pulumi/clusters/cost-ledger.json` with the base branch.
+When a pull request changes `pulumi/clusters`, it gets a comment with the monthly
+difference. Over the cap the check fails. The cap of the base counts too, so raise the cap
+in a pull request of its own. The check knows only what the ledger lists: `Unit` compares
+the number of servers with the stack files, and a new resource with another price needs its
+own line. `internetEgress` is the net price of outgoing traffic in euros per month.
+
+## Open and proposed
+
+A maintainer decides the proposals.
+
+| Story | State |
+| --- | --- |
+| S36.26 | Proposed drop: the tag rule and a new policy pack for Pulumi |
+| S36.27 | Open: an admission policy that denies the delete in the cluster, the options on the objects with an "Open" reason, and a prune test on k3d. All change add-ons |
+| S36.28 | Open: each service must call `service-diff.yml` |
+| S36.30 | Open: record the first Scorecard score as the baseline |
+| S36.36 | PM-186 promises 90 days. Proposed: 365 days for keys whose change needs a reinstall or a new signature |
+| S36.39 | Proposed drop: a cost-center label. Open: an owner label on the workloads of the add-ons |

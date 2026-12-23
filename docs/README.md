@@ -284,6 +284,10 @@ Continuous integration runs automatically on every pull request. You can also va
   `make test-platform-tenancy`.
 - [Observability](observability.md) describes the metrics store, where request
   metrics come from and how to enable it.
+- [Platform guardrails](platform-guardrails.md) describes the gates for RBAC, stateful objects,
+  manifests, secret dates, owners and cost, and the reasons they accept.
+- [Platform security baseline](platform-security-baseline.md) has the threats, the controls and the
+  checklist for a new add-on.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.

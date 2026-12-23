@@ -935,3 +935,20 @@ EOF
   [[ "$output" == *"uv run cyclonedx-py environment"* ]]
   [[ "$output" == *"python-environment.cdx.json"* ]]
 }
+
+@test "make test-platform-guardrails installs trivy and passes the approval" {
+  run make -n test-platform-guardrails
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--only trivy"* ]]
+  [[ "$output" == *"platform_guardrails.py check"* ]]
+  [[ "$output" == *'--approved "false"'* ]]
+  run make -n test-platform-guardrails PLATFORM_REMOVAL_APPROVED=true
+  [[ "$output" == *'--approved "true"'* ]]
+}
+
+@test "make report-owners renders the add-ons and writes the report" {
+  run make -n report-owners
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"platform_versions.py render"* ]]
+  [[ "$output" == *"platform_evidence.py owners"* ]]
+}

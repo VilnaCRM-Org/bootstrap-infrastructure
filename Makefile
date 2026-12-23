@@ -220,6 +220,24 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 		--repo-root . --output-dir .artifacts/platform-versions \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
 
+PLATFORM_REMOVAL_APPROVED ?= false
+
+.PHONY: test-platform-guardrails
+test-platform-guardrails: ## Check RBAC reasons, stateful objects and critical findings of the add-on renders (GR001-GR005); run make test-platform-versions first.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only trivy
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_guardrails.py check \
+		--approved "$(PLATFORM_REMOVAL_APPROVED)"
+
+.PHONY: report-owners
+report-owners: ## Write the requests by owner and the cost ledger total to .artifacts/evidence/owners.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py render \
+		--pins platform/versions.yaml --out .artifacts/evidence-render
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_evidence.py owners \
+		--render-dir .artifacts/evidence-render --out .artifacts/evidence/owners
+
 # The same image as VMALERT_TOOL_IMAGE of the observability rules (S9.2).
 ANALYSIS_VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
 
