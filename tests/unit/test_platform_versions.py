@@ -521,7 +521,7 @@ def test_u30_malformed_local_digest_is_pv005_only(tmp_path: Path) -> None:
     assert rules_of(run_data(tmp_path, data, fixture=True)) == ["PV005"]
 
 
-def test_tree_digest_algorithm_is_stable_and_ignores_noise(tmp_path: Path) -> None:
+def test_tree_digest_algorithm_is_stable(tmp_path: Path) -> None:
     chart = _copy_chart(tmp_path)
     digest = pv._tree_digest(chart)
     lines = "".join(
@@ -531,10 +531,18 @@ def test_tree_digest_algorithm_is_stable_and_ignores_noise(tmp_path: Path) -> No
         if item.is_file()
     )
     assert digest == "sha256:" + hashlib.sha256(lines.encode()).hexdigest()
-    (chart / ".DS_Store").write_bytes(b"noise")
-    assert pv._tree_digest(chart) == digest
     (chart / "templates" / "extra.yaml").write_text("a: 1\n", encoding="utf-8")
     assert pv._tree_digest(chart) != digest
+
+
+@pytest.mark.parametrize("name", ["__pycache__", ".DS_Store"])
+def test_tree_digest_refuses_what_tools_leave(tmp_path: Path, name: str) -> None:
+    """Neither a digest that CI cannot repeat nor a file that nobody checks."""
+    chart = _copy_chart(tmp_path)
+    nested = chart / "templates" / "nested" / name
+    nested.mkdir(parents=True)
+    with pytest.raises(pv.UsageError, match="must not be in a pinned chart"):
+        pv._tree_digest(chart)
 
 
 def test_tree_digest_includes_packaged_subcharts(tmp_path: Path) -> None:
@@ -853,7 +861,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 22)),
+        deps=deps(dt.date(2026, 12, 23)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []
@@ -1664,7 +1672,8 @@ def test_pv015_malformed_key_file_is_a_finding(tmp_path: Path, text: str) -> Non
 
 # --- PV016: the one-time age waiver -------------------------------------------
 
-WAIVER_DAY = dt.date(2026, 12, 22)
+# A day of the waiver on which no pin of the real file is from the future.
+WAIVER_DAY = dt.date(2026, 12, 23)
 WAIVER_END = dt.date(2026, 12, 31)
 
 
@@ -1704,7 +1713,7 @@ WAIVER_CHANGES: dict[str, Callable[[Any], Any]] = {
     "release date": lambda d: d["age_waiver"].update(released=dt.date(2026, 12, 16)),
     "end date": lambda d: d["age_waiver"].update(expires=dt.date(2027, 1, 31)),
     "approval in the future": lambda d: d["age_waiver"].update(
-        approved=dt.date(2026, 12, 23)
+        approved=dt.date(2026, 12, 24)
     ),
     "approval before the release": lambda d: d["age_waiver"].update(
         approved=dt.date(2026, 12, 16)

@@ -54,6 +54,21 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon cert-manager",
+      "matchDepTypes": ["cert-manager"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon sealed-secrets",
+      "matchDepTypes": ["sealed-secrets"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon replicator",
+      "matchDepTypes": ["replicator"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon argo-rollouts",
       "matchDepTypes": ["argo-rollouts"],
       "matchFileNames": ["platform/versions.yaml"]

@@ -42,7 +42,7 @@ The page must not look healthy because a part of it is old. So it says:
 | `WARNING: no Gateway has answered` | The HTTPRoute has no parent status: no controller has seen it |
 | `WARNING: only the first 500 ...` | The list is longer than one request returns |
 | `Alerts: WARNING: vmalert does not answer` | Nobody knows which alerts fire. The rest of the page is valid |
-| `Alerts: WARNING: ... rules have no result` | vmalert runs, but its queries fail, for example without the metrics store. It then keeps its old alerts and starts no new ones |
+| `Alerts: WARNING: ... rules have no result` | vmalert runs, but its queries fail, for example without the metrics store, or a group has `stopped`: its last run is older than 5 minutes. It then keeps its old alerts and starts no new ones |
 | `not allowed` | The Role of that namespace is missing |
 
 The limit of 10 minutes comes from Argo CD: it compares every Application each 120 seconds

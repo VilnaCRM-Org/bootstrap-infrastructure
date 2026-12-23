@@ -38,7 +38,8 @@ Not managed, on purpose:
 
 The origin listener (TLS floor, ALPN, invalid-header dropping) belongs to the
 edge stories S3.1 (#407) and S3.2: the edge is Traefik, reached through the
-tunnel over plain HTTP until S3.2 adds the HTTPS origin listener. The hand-over
+tunnel over plain HTTP. The HTTPS origin listener exists and is off
+([HTTPS to the origin](edge.md#https-to-the-origin)). The hand-over
 contract is in `specs/issue-691-edge-tls/architecture.md`.
 
 ## Owner steps

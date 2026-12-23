@@ -1,0 +1,48 @@
+# The exact RBAC that the add-on replicator may render, per environment (PT015).
+# Labels and annotations are not compared. `secrets` in the ClusterRole would let it read
+# every Secret of the cluster: that is a decision of its own (docs/platform-tree.md).
+test: &all
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: replicator-read
+    rules:
+      - apiGroups: ['']
+        resources: [configmaps, namespaces]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: replicator-read
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: replicator-read
+    subjects:
+      - kind: ServiceAccount
+        name: replicator
+        namespace: replicator
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: replicator-write
+      namespace: edge
+    rules:
+      - apiGroups: ['']
+        resources: [configmaps]
+        verbs: [create, delete, patch, update]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: replicator-write
+      namespace: edge
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: replicator-write
+    subjects:
+      - kind: ServiceAccount
+        name: replicator
+        namespace: replicator
+local: *all
+prod: *all

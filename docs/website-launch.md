@@ -16,12 +16,25 @@ wins. Tick a step only when you saw what the column "Must be seen" says. Otherwi
 
 | Fact | How it was seen |
 | --- | --- |
-| Test serves version 1.7.0, commit `614bbbba`, its first release | `https://vilnacrmtest.com/version.json` |
+| Test serves version 1.8.0, commit `2a43b00e` ([website#602](https://github.com/VilnaCRM-Org/website/pull/602)). It cannot go to prod, see [below](#the-release-that-must-not-go-to-prod) | `https://vilnacrmtest.com/version.json` |
 | Cloudflare keeps a missing script of test for a year | Second request of a missing chunk: 404, `immutable`, `cf-cache-status: HIT` |
 | The live Cloudflare tokens cannot set the rule against that | [Why](cloudflare-edge-tls.md#static-404-cache-rule-issue-694) |
-| `PROMOTION_AUTOMATION_ENABLED` does not exist, nor the branch `deploy/prod` and the label `hold-prod` | GitHub |
+| The label `hold-prod` and the required check `release / Release shape` exist in `website` (step 6), and `PROMOTION_AUTOMATION_ENABLED` is `true` (step 7). The branch `deploy/prod` does not exist yet | GitHub |
+| The backup buckets of prod are applied (step 11) | [Run 51353443808](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51353443808) |
+| Pull request A of step 13 (#893) is merged: the policies and the namespaces of prod | GitHub |
 | The apex, `www` and `app` of `vilnacrm.com` have no address in the DNS | `dig` |
 | In prod all add-ons of the website are off. The three servers run and are paid | `platform/addons/*/values-prod.yaml` |
+
+### The release that must not go to prod
+
+`2a43b00e` was built before step 5. Its chart does not have `missingChunksNotCached` for prod, so it does not render
+there. The release that contains step 5 ([website#601](https://github.com/VilnaCRM-Org/website/pull/601)) must be promoted
+before the prod deploy of step 16.
+
+The promotion does not know this. It would write `2a43b00e` to `deploy/prod` after its two hours in test, and nothing
+newer could follow, because a release that prod never served gets no verdict
+([why](service-release.md#the-state-of-a-deployment)). So an issue with the label `hold-prod` must be open in `website`
+until the release of step 8 is merged. Then the owner closes it, because only the release that `main` names can go to prod.
 
 ## Decisions of the owner
 
@@ -31,7 +44,7 @@ that step.
 | Before | Question |
 | --- | --- |
 | Step 7 | The site reports its own health, and a rollback after a finished promotion takes about 11 to 22 minutes. Accept both? ([The risk that remains](service-release.md#the-risk-that-remains)) |
-| Step 13 | Has step 6 of [Edge](edge.md#enable) passed in test: weights, and a Traefik restart under load? ADR-52 requires it, and it needs kube credentials for test |
+| Step 13, pull request B | Has step 6 of [Edge](edge.md#enable) passed in test: weights, and a Traefik restart under load? ADR-52 requires it. It needs no kube credentials ([Restart Traefik](edge.md#restart-traefik)), only the numbers and your acceptance. It is no condition of pull request A, because the merge of A is the restart that is measured |
 | Step 13 | Without kube credentials nobody can check that no prod pod breaks the hostPort policy ([Edge](edge.md#hostport-policy)). Accept the risk? Such a pod keeps running, but does not start again |
 | Step 13 | Make kube credentials for prod first ([Personal kube credentials](cloudflare-access.md#personal-kube-credentials), not tried yet, start with test), or accept that nobody can look into the cluster? Without them step 18 is the first proof of everything in prod |
 | Step 13 | No alert reaches a person yet. Choose a receiver first ([Observability](observability.md)), or accept it? |
@@ -46,22 +59,23 @@ that step.
 | 3 | Claude, owner approves | One pull request turns the edge settings on for test and prod. **Do step 11 first**, then steps 3, 4 and 12 and the merge without a night between them. Begin when **Contabo Drift** of the day has finished (about 12:00) and merge before 05:43 (Asia/Tbilisi). That check compares with `main`, fails on a rule that is not merged, and its issue then blocks every prod apply. If that happens, merge, start Contabo Drift by hand, and do the prod apply from another open pull request that is up to date with `main`. Here: the test apply | 1 create: `edge-cache-static-no-store` | Delete the rule in the Cloudflare dashboard. It is protected in the state, so the switch alone cannot remove it: then the owner's [state step](cloudflare-access.md#public-hosts-s310) ("Removing a record"), and a pull request with the switch off |
 | 4 | Owner | Cloudflare dashboard, zone `vilnacrmtest.com`: Caching, Configuration, **Purge Everything**. Then run twice `curl -sI https://vilnacrmtest.com/_next/static/chunks/nope.js` | Both times 404 with `no-store`, without `immutable`, and never `cf-cache-status: HIT` | Not needed, the cache fills again |
 | 5 | Claude, owner merges himself, no auto-merge | In `website`: `missingChunksNotCached: true` in `deploy/chart/values-prod.yaml` | The run of `publish.yml` on `main` is green | Revert |
-| 6 | Owner | In `website`: `gh label create hold-prod -R VilnaCRM-Org/website`. Then make `release / Release shape` a required check of `main` ([Proposed rules](service-release.md#proposed-rules-for-main)) | The check is listed as required on an open pull request | Delete the ruleset |
-| 7 | Owner | `gh variable set PROMOTION_AUTOMATION_ENABLED --body true -R VilnaCRM-Org/bootstrap-infrastructure`, then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure` | The run says `test serves 614bbbba...`. **Wait for this line before step 8:** a release can go to prod only after another one was observed | Delete the variable |
-| 8 | Owner | `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure`, then merge the pull request `chore(#438): release ...` in `website` | The pull request names the commit of step 5 or a newer one. The status page shows the canary steps to their end, and `/version.json` of test names the new commit | A bad canary stops by itself. Then fix on `main`, wait 20 minutes, release again |
+| 6 | Owner | In `website`: `gh label create hold-prod -R VilnaCRM-Org/website`. Then make `release / Release shape` a required check of `main` ([Proposed rules](service-release.md#proposed-rules-for-main)). Done on 2026-12-23 | The check is listed as required on an open pull request | Delete the ruleset |
+| 7 | Owner | `gh variable set PROMOTION_AUTOMATION_ENABLED --body true -R VilnaCRM-Org/bootstrap-infrastructure`, then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure` | The run says `test serves <commit>`. **Wait for this line before step 8:** a release can go to prod only after another one was observed. Done on 2026-12-23 | Delete the variable |
+| 8 | Owner | `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure`, then merge the pull request `chore(#438): release ...` in `website`. After the merge close the [`hold-prod` issue](#the-release-that-must-not-go-to-prod) | The pull request names the commit of step 5 or a newer one, never `2a43b00e`. The status page shows the canary steps to their end, and `/version.json` of test names the new commit | A bad canary stops by itself. Then fix on `main`, wait 20 minutes, release again |
 | 9 | Claude | In `website`: `make check-served-assets SITE_URL=https://vilnacrmtest.com COMMIT=<full commit>` | No missing file | Release a newer commit |
-| 10 | Owner | `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`. Merge no other release for a little over two hours after the canary | The run ends with a promotion. `deploy/prod` exists, with a tag `prod/<date>.1`. **Permanent:** the branch and its tags can never be rewritten or deleted | Nothing in prod reads the branch before step 16. A newer release replaces the record |
+| 10 | Owner | `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`. Merge no other release for a little over two hours after the canary | The run ends with a promotion of the commit of step 8. `deploy/prod` exists, with a tag `prod/<date>.1`. **Permanent:** the branch and its tags can never be rewritten or deleted | Nothing in prod reads the branch before step 16. But no newer release can replace the record before step 20, so check the commit first |
 
 After step 10 the measurements of [step 17 of the release order](service-release.md#owner-steps) are possible in
-test. They are not a condition of the launch. If you do them, finish with a good release that was promoted.
+test. They are not a condition of the launch. If you do them, finish with a good release that test serves alone. It is
+not promoted yet: until step 20 `deploy/prod` has no verdict.
 
 ## Part 2: prod, before any visitor
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
-| 11 | Owner | Before step 3: prod apply of the backup buckets, on any open pull request that is up to date with `main` and changes nothing in `pulumi/clusters`. They are in the program already, so every prod preview shows them until this is done | 13 creates: 5 buckets, 5 lifecycles, 3 locks. After the apply a second `/pulumi prod preview` shows no change | **Permanent**, see [the locks](#the-locks-of-step-11) |
+| 11 | Owner | Done on 2026-12-23, before step 3: prod apply of the backup buckets, on any open pull request that is up to date with `main` and changes nothing in `pulumi/clusters`. They were in the program already, so every prod preview showed them until then | 13 creates: 5 buckets, 5 lifecycles, 3 locks. After the apply a second `/pulumi prod preview` shows no change | **Permanent**, see [the locks](#the-locks-of-step-11) |
 | 12 | Claude, owner approves | Right after step 4, on the pull request of step 3: the prod apply. Purge the zone `vilnacrm.com` as in step 4. Then the owner merges the pull request and starts **Contabo Drift** by hand: it reads the new rule back for the first time and must be clean | 6 creates: 4 zone settings, `edge-waf-managed` and `edge-cache-static-no-store` | Change the settings in the dashboard. They are protected like the rule of step 3 |
-| 13 | Claude, owner merges | The four pull requests of [Switching on the platform in prod](prod-switch-on.md), one after the other | The check of each step there | [Going back](prod-switch-on.md#going-back) there |
+| 13 | Claude, owner merges | Pull requests A (merged on 2026-12-23) and B of [Switching on the platform in prod](prod-switch-on.md), one after the other | The check of each step there | [Going back](prod-switch-on.md#going-back) there |
 | 14 | Claude | `dig +short vilnacrm.com`, and the same for `www` and `app` | No answer. If there is one, the owner writes the record down and deletes it right before the approval of step 18 or 19 | Write the old value back in the dashboard |
 
 ## Part 3: open prod
@@ -72,9 +86,9 @@ prod in that time.
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
 | 15 | Owner | Pause the watch, when `deploy/prod` exists and no run of `promote.yml` is in progress: `gh variable delete PROMOTION_AUTOMATION_ENABLED -R VilnaCRM-Org/bootstrap-infrastructure` | `gh variable list` does not show it. The text `false` is not enough | Set it to `true`, but not between 16 and 20 |
-| 16 | Claude, owner merges | `deploy.prod: true` in `platform/tenancy/tenants/website.yaml`. Never before step 10 | The checks of the pull request are green. With credentials: the Application of the website is Healthy | Revert. Nobody can reach the pods |
-| 17 | Claude, owner merges | Take the apex and `www` out of the hosts of the holding page in prod | The checks are green | Revert, and the holding page has the hosts again |
-| 18 | Claude, owner approves | **First serve, on `www` only.** `publicHosts` in `Pulumi.main.yaml`: `enabled: true`, `serve: true`, `hosts: [www]`, prod apply | 1 create `zt-dns-public-www`, 1 update `zt-config-main-ingress`. Then the [checks from outside](#checks-of-steps-18-and-19) on `www` | `serve: false` and a prod apply: `www` answers 404. Quicker, but not proven: revert step 17, and the holding page should answer, because its route is older. If the website still answers, use `serve: false` |
+| 16 | Claude, owner merges | `deploy.prod: true` in `platform/tenancy/tenants/website.yaml`, in one pull request with step 17 (C of [Switching on the platform in prod](prod-switch-on.md)). Never before step 10. Since B another commit must have reached `main`, 10 minutes after B or later, and that commit needs 10 minutes too ([why](prod-switch-on.md#if-a-sync-fails)) | The checks of the pull request are green. With credentials: the Application of the website is Healthy | None needed: nobody can reach the pods. Step 17 does not stop them, it changes only the routing |
+| 17 | Claude, owner merges | In the same pull request: take the apex and `www` out of the hosts of the holding page in prod | The checks are green | A new commit that lists the two hosts again. It changes only the routing, and the pods of the website keep running. Do not revert the whole pull request, because `deploy.prod: false` stops no pod and no new release would arrive |
+| 18 | Claude, owner approves | **First serve, on `www` only.** `publicHosts` in `Pulumi.main.yaml`: `enabled: true`, `serve: true`, `hosts: [www]`, prod apply | 1 create `zt-dns-public-www`, 1 update `zt-config-main-ingress`. Then the [checks from outside](#checks-of-steps-18-and-19) on `www` | `serve: false` and a prod apply: `www` answers 404. Quicker, but not proven: list the two hosts of step 17 again, and the holding page should answer, because its route is older. If the website still answers, use `serve: false` |
 | 19 | Owner | **The apex.** `hosts: [apex, www, app]`, prod apply | 2 creates `zt-dns-public-apex` and `zt-dns-public-app`, 1 update `zt-config-main-ingress`. The same checks on the apex. `app` shows the holding page | As in step 18. The DNS records stay |
 | 20 | Owner | End the pause: step 7 again, both commands | The run writes the tag `prod/healthy-<commit>` after about five minutes. The tag is **permanent** | On `failed` nothing older exists: do the way back of step 18, close the `hold-prod` issue when prod is healthy, release a newer version |
 | 21 | Claude | Start **Uptime check** in `website` and **Contabo Site Probe** here. Write the date into [Time to first serve](time-to-first-serve.md) | Both runs are green | |
@@ -110,6 +124,6 @@ pull request and every prod preview shows it. Read this before you approve it.
 | Page | What it says | What counts |
 | --- | --- | --- |
 | [Edge](edge.md#enable), step 4, and [Public hosts](cloudflare-access.md#public-hosts-s310) | Open all hosts with the holding page first, in two applies | Right for test. In prod the hosts open in steps 18 and 19, after the website runs, with `enabled` and `serve` in one apply |
-| [Edge](edge.md#enable) | Prod only after every check has passed in test, and the hostPort check is required for prod | That is the rule. Without kube credentials the owner can accept only the hostPort risk, in writing, before step 13. Step 6 of the edge stays a condition |
+| [Edge](edge.md#enable) | Prod only after every check has passed in test, and the hostPort check is required for prod | That is the rule. Without kube credentials the owner can accept only the hostPort risk, in writing, before step 13. Step 6 of the edge stays a condition of pull request B; it needs no credentials |
 | `docs/runbooks/first-serve.md` of `website`, step 1 | Check the Service with `kubectl port-forward` before the hand-over | Only possible with kube credentials. Otherwise step 18 is the check |
 | The same page, "Open items" | The release flow accepts an image with a stale predecessor | It refuses it since 2026-12-23 ([why](service-release.md#an-image-keeps-the-files-of-the-last-release)) |

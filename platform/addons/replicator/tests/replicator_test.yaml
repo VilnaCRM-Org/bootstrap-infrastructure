@@ -1,0 +1,84 @@
+suite: replicator
+release: {name: replicator, namespace: replicator}
+templates:
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+tests:
+  - it: is off with the base values (the dependency condition drops the subchart)
+    values: [../values.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in test (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: nobody reaches the replicator, and it reaches only DNS and the API server
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 2}
+  - it: it reads ConfigMaps everywhere, no Secret, and writes in the targets only
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 5}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [configmaps, namespaces], verbs: [get, list, watch]}
+        documentIndex: 1
+      - equal: {path: metadata.namespace, value: edge}
+        documentIndex: 3
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [configmaps], verbs: [create, delete, patch, update]}
+        documentIndex: 3
+  - it: the switch for Secrets widens the pinned RBAC, so it needs its own review
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, kubernetes-replicator.replicationEnabled.secrets: true}
+    template: templates/rbac.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: 'rules[0].resources', value: [configmaps, secrets, namespaces]}
+  - it: roles and accounts are never copied
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, kubernetes-replicator.replicationEnabled.roles: true}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorPattern: allows only configMaps and secrets}
+  - it: a replicator without a kind does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, kubernetes-replicator.replicationEnabled.configMaps: false}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorPattern: needs configMaps or secrets}
+---
+suite: replicator controller
+release: {name: replicator, namespace: replicator}
+templates:
+  - charts/kubernetes-replicator/templates/deployment.yaml
+  - charts/kubernetes-replicator/templates/rbac.yaml
+values: [../values.yaml, ../values-test.yaml]
+set: {enabled: true}
+tests:
+  - it: the upstream chart renders no RBAC
+    template: charts/kubernetes-replicator/templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: only cert-manager may push, and Secrets are off
+    template: charts/kubernetes-replicator/templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: -push-allowed-source-namespaces=cert-manager
+      - contains: {path: 'spec.template.spec.containers[0].args', content: -replicate-secrets=false}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: -allow-all}

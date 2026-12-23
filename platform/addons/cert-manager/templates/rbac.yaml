@@ -1,0 +1,209 @@
+{{- if .Values.enabled }}
+{{- $ns := .Release.Namespace }}
+# Replaces the RBAC of the upstream chart, whose ClusterRoles read and write the Secrets
+# of every namespace. The controller and the cainjector run with --namespace, so every
+# Secret, Issuer, Certificate, Order and Challenge that they touch is in this namespace.
+# Only three rights are cluster-wide, and none is on a Secret. platform/rbac/cert-manager.yaml
+# pins all of it (PT015).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-manager
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [cert-manager-controller]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+  - apiGroups: [cert-manager.io]
+    resources: [certificaterequests, certificates, issuers]
+    verbs: [get, list, patch, update, watch]
+  - apiGroups: [cert-manager.io]
+    resources: [certificaterequests]
+    verbs: [create, delete]
+  - apiGroups: [cert-manager.io]
+    resources: [certificaterequests/status, certificates/status, issuers/status]
+    verbs: [patch, update]
+  - apiGroups: [cert-manager.io]
+    resources: [certificaterequests/finalizers, certificates/finalizers, issuers/finalizers]
+    verbs: [update]
+  - apiGroups: [acme.cert-manager.io]
+    resources: [challenges, orders]
+    verbs: [create, delete, get, list, patch, update, watch]
+  - apiGroups: [acme.cert-manager.io]
+    resources: [challenges/status, orders/status]
+    verbs: [patch, update]
+  - apiGroups: [acme.cert-manager.io]
+    resources: [challenges/finalizers, orders/finalizers]
+    verbs: [update]
+  # The challenge controller waits for these three caches, also without HTTP-01.
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  {{- if .Values.issuers.http01.enabled }}
+  # The solver of HTTP-01.
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [create, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [create, delete, update]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-manager
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cert-manager
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager
+    namespace: {{ $ns }}
+---
+# The webhook creates its own certificate authority.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-manager-webhook
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [cert-manager-webhook-ca]
+    verbs: [get, list, update, watch]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-manager-webhook
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cert-manager-webhook
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager-webhook
+    namespace: {{ $ns }}
+---
+# The cainjector copies that authority into the two webhook configurations.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cert-manager-cainjector
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [cert-manager-cainjector-leader-election]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cert-manager-cainjector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: cert-manager-cainjector
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager-cainjector
+    namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cert-manager-cainjector
+rules:
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+    verbs: [get, list, watch]
+  - apiGroups: [admissionregistration.k8s.io]
+    resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
+    resourceNames: [cert-manager-webhook]
+    verbs: [patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-cainjector
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cert-manager-cainjector
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager-cainjector
+    namespace: {{ $ns }}
+---
+# The webhook asks the API server whether an account may approve a request. The
+# resource `signers` has no namespace, so the right of the controller has none either.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cert-manager-approve
+rules:
+  - apiGroups: [cert-manager.io]
+    resources: [signers]
+    resourceNames: [issuers.cert-manager.io/*]
+    verbs: [approve]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-approve
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cert-manager-approve
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager
+    namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cert-manager-webhook
+rules:
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cert-manager-webhook
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cert-manager-webhook
+subjects:
+  - kind: ServiceAccount
+    name: cert-manager-webhook
+    namespace: {{ $ns }}
+{{- end }}

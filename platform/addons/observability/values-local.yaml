@@ -6,6 +6,8 @@ apiServer:
 targets:
   - namespace: argo-rollouts
     ports: [8090]
+  - namespace: cert-manager
+    ports: [9402]
 services:
   - name: website
     namespace: website-test

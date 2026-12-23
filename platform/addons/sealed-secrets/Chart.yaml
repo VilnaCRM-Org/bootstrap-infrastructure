@@ -1,0 +1,12 @@
+apiVersion: v2
+name: sealed-secrets
+description: Sealed Secrets controller with the sealing key of first boot (S4.3, issue 421). Umbrella over the vendored upstream sealed-secrets chart pinned in platform/versions.yaml.
+type: application
+version: 2.22.0
+annotations:
+  vilnacrm.io/upstream-sha256: 1ed23bb224652aa6c8477979d4bddccd207205b27b12b120f62f360890c80606
+dependencies:
+  - name: sealed-secrets
+    version: 2.22.0
+    repository: https://bitnami.github.io/sealed-secrets
+    condition: enabled

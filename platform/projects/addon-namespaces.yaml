@@ -21,6 +21,9 @@ spec:
       name: argo-rollouts
     - group: ''
       kind: Namespace
+      name: cert-manager
+    - group: ''
+      kind: Namespace
       name: edge
     - group: ''
       kind: Namespace
@@ -28,6 +31,12 @@ spec:
     - group: ''
       kind: Namespace
       name: observability
+    - group: ''
+      kind: Namespace
+      name: replicator
+    - group: ''
+      kind: Namespace
+      name: sealed-secrets
     - group: ''
       kind: Namespace
       name: status-page

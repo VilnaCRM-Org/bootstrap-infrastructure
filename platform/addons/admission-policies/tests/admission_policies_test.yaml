@@ -14,8 +14,13 @@ tests:
     documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
     asserts:
       - equal: {path: spec.validationActions, value: [Deny]}
-  - it: only audits in prod
+  - it: denies in prod
     values: [../values-prod.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+  - it: only audits by default
+    set: {enabled: true}
     documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
     asserts:
       - equal: {path: spec.validationActions, value: [Warn, Audit]}
@@ -231,8 +236,7 @@ tests:
             variables.images.all(i, i in variables.before ||
             i in ['ghcr.io/a/b:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000000'])
   - it: switches the image policies apart from the others
-    values: [../values-prod.yaml]
-    set: {mode: Deny}
+    set: {enabled: true, mode: Deny}
     templates: [templates/images.yaml, templates/load-jobs.yaml]
     documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
     asserts:
@@ -352,8 +356,7 @@ tests:
             has(object.spec.activeDeadlineSeconds) &&
             object.spec.activeDeadlineSeconds <= 7260
   - it: binds the job policy with the mode of the images
-    values: [../values-prod.yaml]
-    set: {images.mode: Deny}
+    set: {enabled: true, images.mode: Deny}
     template: templates/load-jobs.yaml
     documentIndex: 1
     asserts:
