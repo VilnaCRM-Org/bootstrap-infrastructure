@@ -146,11 +146,11 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
     code, err = cli(check_args(ROOT, TENANT_FILES), runner_for(PASS, calls), capsys)
     assert (code, err) == (0, "")
     names = [argv[2] for argv, _kwargs in calls]
-    # TN016 renders the policies of test, because the website is deployed there.
+    # TN016 renders the policies of both environments: the website is deployed in both.
     assert sorted(names) == [
         f"tenancy-{name}"
         for name in (
-            "admission-policies",
+            *["admission-policies"] * 2,
             "api-gateway",
             "crm",
             "probe-svc",

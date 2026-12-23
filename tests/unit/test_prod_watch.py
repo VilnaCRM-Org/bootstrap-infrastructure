@@ -259,8 +259,8 @@ def test_nothing_is_watched_before_a_cluster_follows_the_branch(
     assert "deploy/prod does not exist yet" in capsys.readouterr().out
 
 
-def test_the_real_catalog_does_not_deploy_to_prod_yet() -> None:
-    assert not pw.is_deployed(ROOT, "website", "prod")
+def test_the_real_catalog_deploys_to_prod() -> None:
+    assert pw.is_deployed(ROOT, "website", "prod")
 
 
 def test_an_unreadable_deployment_gets_no_verdict(

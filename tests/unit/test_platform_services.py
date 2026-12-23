@@ -65,7 +65,7 @@ def findings(root: Path, docs: dict[str, list[Any]] | None = None) -> list[str]:
 
 def test_the_committed_objects_are_the_expected_ones() -> None:
     assert load(ROOT, APPSET) == tps.expected_appset()
-    assert load(ROOT, WEBSITE)["tenant"]["deploy"] == {"test": True, "prod": False}
+    assert load(ROOT, WEBSITE)["tenant"]["deploy"] == {"test": True, "prod": True}
 
 
 def test_the_crm_is_deployed_only_where_its_controller_runs() -> None:
