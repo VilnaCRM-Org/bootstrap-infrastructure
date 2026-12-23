@@ -142,7 +142,9 @@ One pod has two containers:
 2. `proxy` (nginx, port 8080) is what the tunnel reaches. Gatus cannot send headers of its
    own, so the proxy adds `X-Robots-Tag: noindex, nofollow` and the security headers. It lets
    only GET and HEAD through and replaces the text of server errors. Port 8082 answers only the
-   readiness probe of the kubelet.
+   readiness probe of the kubelet. A browser and Cloudflare may keep only good answers for files,
+   for five minutes; pages, results and every error are `no-store`.
+   `make test-platform-tenancy` tests this in the real image.
 
 The tunnel leads straight to the proxy, past Traefik, so the page also answers while the edge
 of test is broken.

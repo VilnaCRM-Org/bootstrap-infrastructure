@@ -126,6 +126,11 @@ def test_both_images_equal_the_pins() -> None:
         for item in (values["proxyImage"], values["image"])
     ]
     assert used == pins
+    # `make test-platform-tenancy` tests the proxy in the same image.
+    proxy = values["proxyImage"]
+    image = f"{proxy['repository']}:{proxy['tag']}@{proxy['digest']}"
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert f"UPTIME_PROXY_IMAGE = {image}\n" in makefile
 
 
 def test_it_has_no_right_in_the_cluster() -> None:

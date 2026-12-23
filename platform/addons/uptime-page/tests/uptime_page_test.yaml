@@ -184,7 +184,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["gatus.yaml"]
-          pattern: '(?s)x-live: &live\n  group: Live services\n[^&]*- type: "slack"\n.*x-test: &test\n  group: Test environment\n\n'
+          pattern: '(?s)x-live: &live\n[^&]*- type: "slack"\n[^&]*  group: Live services\n[^&]*x-test: &test\n  group: Test environment\n\n'
         template: templates/configmap.yaml
       - contains:
           path: spec.template.spec.containers[0].volumeMounts

@@ -98,8 +98,13 @@ def test_public_hosts_count_only_while_they_are_served() -> None:
     on = uptime | {"hosts": [key for key in uptime["hosts"] if key != "uptime"]}
     public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
     assert public == ["app.vilnacrm.com", "vilnacrm.com", "www.vilnacrm.com"]
-    test = [t.host for t in _targets(_config("rehearsal", uptime), "rehearsal")]
-    assert "uptime.vilnacrmtest.com" in test
+    rehearsal = _targets(_config("rehearsal", uptime), "rehearsal")
+    assert [t.host for t in rehearsal if not t.login] == [
+        "app.vilnacrmtest.com",
+        "uptime.vilnacrmtest.com",
+        "vilnacrmtest.com",
+        "www.vilnacrmtest.com",
+    ]
     off = on | {"serve": False}
     assert all(t.login for t in _targets(_config("main", off), "main"))
 

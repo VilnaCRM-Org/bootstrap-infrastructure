@@ -80,7 +80,6 @@ x-certificate: &certificate
 
 # The template lines are comments, so that this file is valid YAML before the render too.
 x-live: &live
-  group: Live services
   # {{ with .Values.alerts.type }}
   # Three failures in a row, so one lost request tells nobody.
   alerts:
@@ -89,6 +88,7 @@ x-live: &live
       success-threshold: 2
       send-on-resolved: true
   # {{ end }}
+  group: Live services
 
 x-test: &test
   group: Test environment

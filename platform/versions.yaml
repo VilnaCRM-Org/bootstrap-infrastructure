@@ -400,7 +400,7 @@ addons:
       path: platform/addons/uptime-page
       upstream: false
       version: 0.1.0
-      digest: sha256:884df55d2e3963cef8cfe3c4faf7c6eab0c2d5a94cd7c165f151243b9bf20b6e
+      digest: sha256:fd58566508f50a3f102a2433cf3609f3f61388007b4df1056e2344a86a9ba3c2
     released: 2026-10-28
     adopted: 2026-12-23
     images:
