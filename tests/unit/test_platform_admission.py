@@ -483,12 +483,39 @@ def test_the_probe_pod_passes_pod_security_and_the_quota() -> None:
     assert len(set(names)) == 3
 
 
+def test_each_rollouts_controller_is_bound_where_its_rbac_puts_it() -> None:
+    bindings = {
+        item["account"].split("/")[0]: item["namespaces"]
+        for item in load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
+        if "namespaces" in item
+    }
+    assert set(bindings) == {"argo-rollouts", "argo-rollouts-crm"}
+    for addon, namespaces in bindings.items():
+        pins = load(ROOT, f"platform/rbac/{addon}.yaml")
+        found = {
+            item["metadata"]["namespace"]
+            for env in pt.ENVIRONMENTS
+            for item in pins[env]
+            if item["kind"] == "RoleBinding"
+            and item["metadata"]["name"] == "argo-rollouts-workloads"
+        }
+        assert set(namespaces) == found, addon
+
+
 def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:
     text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
-    assert f"request.userInfo.username == '{pa.ROLLOUTS_USER}'" in text
+    users = [pa.ROLLOUTS_USER, pa.CRM_ROLLOUTS_USER]
+    listed = text.split("request.userInfo.username in [")[1].split("]")[0]
+    assert [item.strip(" '\n") for item in listed.split(",")] == users
     images = (ROOT / ADDON / "templates/images.yaml").read_text(encoding="utf-8")
     assert f"request.userInfo.username == '{pa.JOB_CONTROLLER}'" in images
-    for env, objects in load(ROOT, "platform/rbac/argo-rollouts.yaml").items():
+    pins = [
+        (addon, user, env, objects)
+        for addon, user in zip(("argo-rollouts", "argo-rollouts-crm"), users)
+        for env, objects in load(ROOT, f"platform/rbac/{addon}.yaml").items()
+    ]
+    assert len(pins) == 6
+    for addon, user, env, objects in pins:
         names = {
             item["metadata"]["name"]
             for item in objects
@@ -501,7 +528,7 @@ def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> Non
             if item["kind"] == "RoleBinding" and item["roleRef"]["name"] in names
             for subject in item["subjects"]
         }
-        assert accounts == {pa.ROLLOUTS_USER}, env
+        assert accounts == {user}, (addon, env)
 
 
 def test_the_load_label_is_the_one_of_the_network_policies() -> None:
@@ -631,6 +658,34 @@ def test_the_review_reports_a_live_cronjob_that_is_not_the_load(capsys: Any) -> 
     assert pa.CRON_POLICY in err
     listed = [call for call in cluster.calls if "get roles" in call]
     assert all("roles,rolebindings,services,cronjobs" in call for call in listed)
+
+
+def test_the_job_policy_is_asked_as_the_controller_of_the_namespace() -> None:
+    accounts = {
+        "website": pa.ROLLOUTS_USER,
+        "website-test": pa.ROLLOUTS_USER,
+        "crm": pa.CRM_ROLLOUTS_USER,
+        "crm-test": pa.CRM_ROLLOUTS_USER,
+    }
+    for namespace, account in accounts.items():
+        asked = []
+
+        def runner(argv: list[str], **_kwargs: Any) -> Any:
+            asked.append(argv[argv.index("--as") + 1])  # noqa: B023
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        kube = pa.pt.Kube(
+            runner=runner,
+            sleep=lambda _: None,
+            monotonic=lambda: 0.0,
+            kubectl="kc",
+            kubeconfig="cfg",
+            timeout=10,
+        )
+        # Nothing refused the Job, so the policy is not active there.
+        with pytest.raises(pa.pt.E2EError, match=f"in namespace {namespace}$"):
+            pa._require_job_policy(kube, namespace)
+        assert asked == [account]
 
 
 def test_the_review_fails_where_the_job_policy_does_not_react(capsys: Any) -> None:

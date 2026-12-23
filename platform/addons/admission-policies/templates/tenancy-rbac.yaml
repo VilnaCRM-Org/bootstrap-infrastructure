@@ -1,7 +1,10 @@
 {{- if .Values.enabled }}
 {{- $platform := list }}
 {{- range concat .Values.platformBindings .Values.environmentBindings }}
-{{- $platform = append $platform (printf "%s %s %s" .name .role .account) }}
+{{- $entry := printf "%s %s %s" .name .role .account }}
+{{- range .namespaces | default (list "*") }}
+{{- $platform = append $platform (printf "%s %s" $entry .) }}
+{{- end }}
 {{- end }}
 {{- range (include "admission-policies.scopes" . | fromYamlArray) }}
 ---
@@ -28,13 +31,15 @@ spec:
         object.subjects != null ? object.subjects : []
     # The platform binds its own controllers in these namespaces (values.yaml). Name,
     # role and the only subject must all match, so a copy of such a binding gives
-    # nothing to anyone but that controller.
+    # nothing to anyone but that controller. The last word of an entry is the only
+    # namespace of the binding, or * for all of them.
     - name: platformBinding
       expression: >-
         size(variables.subjects) == 1 &&
         variables.subjects.all(s, s.kind == 'ServiceAccount' && has(s.namespace) &&
-        (object.metadata.name + ' ' + object.roleRef.kind + '/' + object.roleRef.name +
-        ' ' + s.namespace + '/' + s.name) in {{ $platform | toJson | replace "\"" "'" }})
+        ['*', request.namespace].exists(where, (object.metadata.name + ' ' +
+        object.roleRef.kind + '/' + object.roleRef.name + ' ' + s.namespace + '/' +
+        s.name + ' ' + where) in {{ $platform | toJson | replace "\"" "'" }}))
     - name: rules
       expression: >-
         request.resource.resource == 'roles' && has(object.rules) &&

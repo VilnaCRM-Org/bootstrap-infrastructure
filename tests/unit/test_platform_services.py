@@ -68,6 +68,13 @@ def test_the_committed_objects_are_the_expected_ones() -> None:
     assert load(ROOT, WEBSITE)["tenant"]["deploy"] == {"test": True, "prod": True}
 
 
+def test_the_crm_is_deployed_only_where_its_controller_runs() -> None:
+    deploy = load(ROOT, "platform/tenancy/tenants/crm.yaml")["tenant"]["deploy"]
+    for env in ("test", "prod"):
+        controller = load(ROOT, f"platform/addons/argo-rollouts-crm/values-{env}.yaml")
+        assert controller["enabled"] or not deploy[env], env
+
+
 def test_every_cluster_creates_only_its_own_environment() -> None:
     seen = {}
     for env in pt.ENVIRONMENTS:

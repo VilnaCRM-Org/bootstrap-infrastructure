@@ -46,6 +46,9 @@ SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
 REVIEWED = ("roles", "rolebindings", "services", "cronjobs")
 NAMESPACE = "website-test"
 OTHER_NAMESPACE = "default"
+# The other service of the catalog.
+CRM_NAMESPACE = "crm-test"
+CRM_NAMESPACES = ("crm", CRM_NAMESPACE)
 HOLDING_NAMESPACE = "holding-page"
 PROBE = "admission-probe"
 RBAC_GROUP = "rbac.authorization.k8s.io"
@@ -68,10 +71,12 @@ WRITE_VERBS = (
 )
 TRAEFIK = {"kind": "ServiceAccount", "name": "traefik", "namespace": "edge"}
 OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
-# The job policy judges every Job of this account, and the Jobs of others only when
+# The job policy judges every Job of these accounts, and the Jobs of others only when
 # their pods have the label of the load. NO_JOB_RIGHT is how the API server refuses the
 # account in a namespace where it has no Role.
 ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
+# The controller of the service crm. It has a Role only there (docs/crm-launch.md).
+CRM_ROLLOUTS_USER = "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm"
 # The only account that may create a pod with the label of the load.
 JOB_CONTROLLER = "system:serviceaccount:kube-system:job-controller"
 # It creates the Jobs of a CronJob.
@@ -87,12 +92,28 @@ EGRESS_CLASS = "vilna.io/egress-gateway-control"
 NO_JOB_RIGHT = 'cannot create resource "jobs"'
 # The platform controllers with a Role in a service namespace: RoleBinding and Role have
 # the same name (platformBindings in the values of the add-on).
+# The last two name a service namespace that admits it and one that must not, if any.
 CONTROLLERS = (
-    ("Argo Rollouts", "argo-rollouts-workloads", "argo-rollouts/argo-rollouts"),
+    (
+        "Argo Rollouts",
+        "argo-rollouts-workloads",
+        "argo-rollouts/argo-rollouts",
+        NAMESPACE,
+        CRM_NAMESPACE,
+    ),
+    (
+        "Argo Rollouts of the CRM",
+        "argo-rollouts-workloads",
+        "argo-rollouts-crm/argo-rollouts-crm",
+        CRM_NAMESPACE,
+        NAMESPACE,
+    ),
     (
         "kube-state-metrics",
         "kube-state-metrics",
         "observability/kube-state-metrics",
+        NAMESPACE,
+        "",
     ),
 )
 DIGEST = "@sha256:" + "a" * 64
@@ -340,16 +361,19 @@ def _traefik_cases() -> Iterator[Case]:
 
 def _controller_cases() -> Iterator[Case]:
     """The bindings of the other platform controllers, and near misses."""
-    for what, name, account in CONTROLLERS:
+    for what, name, account, home, other in CONTROLLERS:
         namespace, account_name = account.split("/")
         subject = {"kind": "ServiceAccount", "name": account_name}
         exact = [{**subject, "namespace": namespace}]
-        place = f"{NAMESPACE}/{name}"
+        place = f"{home}/{name}"
         yield Case(f"RoleBinding of {what}", "", binding(f"Role/{name}", exact, place))
+        if other:
+            item = binding(f"Role/{name}", exact, f"{other}/{name}")
+            yield Case(f"RoleBinding of {what} in {other}", RBAC_POLICY, item)
         for miss, item in (
             ("to a ClusterRole", binding(f"ClusterRole/{name}", exact, place)),
             ("to another Role", binding(f"Role/{PROBE}", exact, place)),
-            ("under another name", binding(f"Role/{name}", exact)),
+            ("under another name", binding(f"Role/{name}", exact, f"{home}/{PROBE}")),
             ("and a second subject", binding(f"Role/{name}", [*exact, OWN], place)),
         ):
             yield Case(f"RoleBinding of {what} {miss}", RBAC_POLICY, item)
@@ -726,8 +750,9 @@ def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
     """Fail unless the job policy reacts, where Argo Rollouts may create Jobs at all."""
     image = f"example.invalid/{PROBE}{DIGEST}"
     item = load_job(namespace, {"image": image})
+    user = CRM_ROLLOUTS_USER if namespace in CRM_NAMESPACES else ROLLOUTS_USER
     try:
-        lines = _violations(kube, "create", item, ROLLOUTS_USER)
+        lines = _violations(kube, "create", item, user)
     except pt.ToolError as exc:
         if NO_JOB_RIGHT not in str(exc):
             raise

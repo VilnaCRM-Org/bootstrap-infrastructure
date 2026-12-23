@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sys
+from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -25,6 +27,16 @@ STEPS: list[dict[str, Any]] = SELECT["steps"]
 
 
 DOWNLOAD, UPLOAD = ("actions/download-artifact@", "actions/upload-artifact@")
+CRONS = {"website": "3,18,33,48 * * * *", "crm": "10,25,40,55 * * * *"}
+SERVICE_EXPR = (
+    "inputs.service || (github.event.schedule == '10,25,40,55 * * * *' "
+    "&& 'crm') || 'website'"
+)
+CRM_SWITCH, WEBSITE_SWITCH = (
+    "CRM_PROMOTION_AUTOMATION_ENABLED",
+    "PROMOTION_AUTOMATION_ENABLED",
+)
+SWITCH = f"(vars[({SERVICE_EXPR}) == 'crm' && '{CRM_SWITCH}' || '{WEBSITE_SWITCH}'])"
 SAME_ACTOR = (
     "(github.event_name != 'workflow_dispatch' "
     "|| github.triggering_actor == github.actor)"
@@ -44,17 +56,27 @@ def step(prefix: str, name: str | None = None) -> dict[str, Any]:
 
 def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
     assert DOCUMENT[True] == {
-        "schedule": [{"cron": "3,18,33,48 * * * *"}],
-        "workflow_dispatch": None,
+        "schedule": [{"cron": CRONS["website"]}, {"cron": CRONS["crm"]}],
+        "workflow_dispatch": {
+            "inputs": {
+                "service": {
+                    "description": DOCUMENT[True]["workflow_dispatch"]["inputs"][
+                        "service"
+                    ]["description"],
+                    "required": False,
+                    "default": "website",
+                    "type": "choice",
+                    "options": ["website", "crm"],
+                }
+            }
+        },
     }
     guard = JOBS["dispatch-guard"]
     assert guard["uses"] == "./.github/workflows/dispatch-guard.yml"
     assert guard["with"] == {"allowlist": "Kravalg,dmytrocraft"}
     assert SELECT["needs"] == "dispatch-guard"
     assert SELECT["if"] == (
-        "vars.PROMOTION_AUTOMATION_ENABLED == 'true' "
-        "&& github.ref == 'refs/heads/main' "
-        f"&& {SAME_ACTOR}"
+        f"{SWITCH} == 'true' && github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
 
 
@@ -72,18 +94,99 @@ def test_the_job_outlives_the_longest_wait() -> None:
     assert pm.MAX_FAILURES * pm.PAUSE < st_soak.MAX_GAP
 
 
-def test_the_one_service_is_the_same_everywhere() -> None:
-    assert [DOCUMENT["env"]["SERVICE"]] == list(st.SITES) == ["website"]
-    for job in (SELECT, PROMOTE):
+def test_one_run_serves_one_service_the_same_everywhere() -> None:
+    assert list(st.SITES) == ["website", "crm"]
+    assert DOCUMENT["env"]["SERVICE"] == "${{ " + SERVICE_EXPR + " }}"
+    for job in (SELECT, PROMOTE, JOBS["watch"]):
         assert "strategy" not in job and "SERVICE" not in str(job.get("env"))
         assert job["concurrency"]["cancel-in-progress"] is False
+
+
+def evaluate(expression: str, schedule: str, service: str, **switches: str) -> Any:
+    """Evaluate a real expression of the workflow.
+
+    `&&` and `||` return one of their operands, as `and` and `or` do in Python. A
+    missing variable is empty.
+    """
+    text = expression.replace("&&", " and ").replace("||", " or ")
+    names = {
+        "inputs": SimpleNamespace(service=service),
+        "github": SimpleNamespace(event=SimpleNamespace(schedule=schedule)),
+        "vars": defaultdict(str, switches),
+    }
+    return eval(text, {"__builtins__": {}}, names)  # noqa: S307  # nosec B307
+
+
+def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
+    # The cron literal of the expression is the second cron of `on.schedule`.
+    crons = [item["cron"] for item in DOCUMENT[True]["schedule"]]
+    assert crons == [CRONS["website"], CRONS["crm"]]
+    assert f"== '{crons[1]}'" in DOCUMENT["env"]["SERVICE"]
+    assert crons[0] not in DOCUMENT["env"]["SERVICE"]
+    real = DOCUMENT["env"]["SERVICE"].removeprefix("${{").removesuffix("}}").strip()
+    runs = {
+        (crons[0], ""): "website",
+        (crons[1], ""): "crm",
+        ("", "crm"): "crm",
+        ("", "website"): "website",
+    }
+    for (schedule, service), want in runs.items():
+        assert evaluate(real, schedule, service) == want
+        on = {CRM_SWITCH: "of crm", WEBSITE_SWITCH: "of website"}
+        assert evaluate(SWITCH, schedule, service, **on) == f"of {want}"
+        # A switch without a value never falls back to the one of the other service.
+        other = WEBSITE_SWITCH if want == "crm" else CRM_SWITCH
+        assert evaluate(SWITCH, schedule, service, **{other: "true"}) == ""
+    # A dispatch always carries the input, whose default is the website.
+    choice = DOCUMENT[True]["workflow_dispatch"]["inputs"]["service"]
+    assert choice["default"] == "website"
+    assert choice["options"] == sorted(st.SITES, reverse=True) == ["website", "crm"]
+    assert "required" in choice and choice["type"] == "choice"
+
+
+def test_the_run_is_named_after_its_service() -> None:
+    assert DOCUMENT["run-name"] == "Promote ${{ " + SERVICE_EXPR + " }}"
+    # `env` is not available in a run name, so no other context may sneak in.
+    assert "env." not in DOCUMENT["run-name"]
+
+
+def test_each_service_has_its_own_switch_and_never_reads_the_other() -> None:
+    conditions = [JOBS[name]["if"] for name in ("select", "promote", "watch")]
+    for condition in conditions:
+        assert SWITCH in condition
+        # Every read of `vars` goes through the one index; no direct variable.
+        assert condition.replace(SWITCH, "").count("vars.") == 0
+        assert condition.count("vars[") == 1
+    # The crm switch is never the website one, so an empty crm variable stays off.
+    rest = str(JOBS).replace(str(SWITCH), "")
+    assert CRM_SWITCH not in rest and WEBSITE_SWITCH not in rest
+    assert f"{SWITCH} == 'true'" in SELECT["if"]
+    assert f"{SWITCH} == 'true'" in PROMOTE["if"]
+    assert f"{SWITCH} != ''" in JOBS["watch"]["if"]
+    # The name picked is a literal pair: crm gets its own, anything else the website's.
+    assert SWITCH.count(CRM_SWITCH) == 1
+    assert SWITCH.endswith(f"|| '{WEBSITE_SWITCH}'])")
+
+
+def test_groups_are_separate_per_service_and_website_names_are_unchanged() -> None:
+    suffix = "${{ (" + SERVICE_EXPR + ") == 'crm' && '-crm' || '' }}"
+    for job, base in (
+        ("select", "promote-select"),
+        ("promote", "deploy-prod"),
+        ("watch", "watch-prod"),
+    ):
+        group = JOBS[job]["concurrency"]["group"]
+        assert group == base + suffix
+        # The website evaluates to exactly the old name; crm to the suffixed one.
+        assert group.replace(suffix, "") == base
+    assert "-crm" in suffix
 
 
 def test_only_a_selected_release_reaches_the_job_with_the_key() -> None:
     assert PROMOTE["needs"] == ["dispatch-guard", "select"]
     # The switch is read again when this job starts.
     assert PROMOTE["if"] == (
-        "vars.PROMOTION_AUTOMATION_ENABLED == 'true' "
+        f"{SWITCH} == 'true' "
         "&& needs.select.outputs.promote == 'true' "
         f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
@@ -106,7 +209,8 @@ def test_the_token_may_only_write_contents_of_the_service() -> None:
         "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",
         "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}",
         "owner": "VilnaCRM-Org",
-        "repositories": "website",
+        # Only the repository of the service of this run, never a list or a wildcard.
+        "repositories": "${{ env.SERVICE }}",
         "permission-contents": "write",
         "permission-issues": "read",
     }
@@ -118,7 +222,8 @@ def test_the_token_may_only_write_contents_of_the_service() -> None:
 def test_the_state_comes_only_from_the_located_run() -> None:
     names = [item.get("id") for item in STEPS]
     assert names.index("locate") < names.index("select")
-    take, store = step(DOWNLOAD), step(UPLOAD, "promotion-state-website")
+    state = "promotion-state-${{ env.SERVICE }}"
+    take, store = step(DOWNLOAD), step(UPLOAD, state)
     assert take["if"] == "steps.locate.outputs.run-id != ''"
     # A failed download fails the run before anything is stored.
     assert "continue-on-error" not in TEXT
@@ -129,7 +234,8 @@ def test_the_state_comes_only_from_the_located_run() -> None:
     assert take["with"]["run-id"] == "${{ steps.locate.outputs.run-id }}"
     assert take["with"]["path"] == "${{ runner.temp }}/before"
     assert take["with"]["name"] == store["with"]["name"]
-    assert store["with"]["name"] == "promotion-state-website"
+    assert store["with"]["name"] == state
+    assert "promotion-state-website" not in TEXT
     assert store["with"]["path"] == "${{ runner.temp }}/after/state.json"
     # A refusal must not cost the soak.
     assert store["if"] == "${{ always() }}"
@@ -162,7 +268,7 @@ def test_prod_is_watched_whatever_happened_to_the_promotion() -> None:
     # `always()`: after a failed, cancelled or skipped promotion too. The switch off
     # stops promotions only; without any value nothing was ever deployed.
     assert job["if"] == (
-        f"{GUARDED} && vars.PROMOTION_AUTOMATION_ENABLED != '' "
+        f"{GUARDED} && {SWITCH} != '' "
         f"&& github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
     # It takes nothing from the other jobs.
@@ -170,7 +276,8 @@ def test_prod_is_watched_whatever_happened_to_the_promotion() -> None:
     assert "environment" not in job and "secrets." not in str(job)
     assert job["permissions"] == {"contents": "read"}
     assert pw.LIMIT < job["timeout-minutes"] * 60
-    assert job["concurrency"] == {"group": "watch-prod", "cancel-in-progress": False}
+    assert job["concurrency"]["cancel-in-progress"] is False
+    assert job["concurrency"]["group"].startswith("watch-prod")
 
 
 def test_every_verdict_is_settled_with_the_key() -> None:
@@ -200,6 +307,11 @@ ROLLBACK: dict[Any, Any] = yaml.safe_load(ROLLBACK_TEXT)
 
 def test_only_a_maintainer_starts_a_rollback() -> None:
     assert set(ROLLBACK[True]) == {"workflow_dispatch"}
+    choice = ROLLBACK[True]["workflow_dispatch"]["inputs"]["service"]
+    assert choice["type"] == "choice" and choice["default"] == "website"
+    assert choice["required"] is True
+    assert choice["options"] == ["website", "crm"] == list(reversed(sorted(st.SITES)))
+    assert ROLLBACK["env"]["SERVICE"] == "${{ inputs.service }}"
     assert set(ROLLBACK["jobs"]) == {"dispatch-guard", "rollback"}
     assert ROLLBACK["jobs"]["dispatch-guard"] == JOBS["dispatch-guard"]
     job = ROLLBACK["jobs"]["rollback"]
@@ -212,7 +324,10 @@ def test_only_a_maintainer_starts_a_rollback() -> None:
 def test_no_stop_and_no_waiting_promotion_blocks_a_rollback() -> None:
     job = ROLLBACK["jobs"]["rollback"]
     assert "vars.PROMOTION" not in str(job)
-    assert job["concurrency"]["group"] != PROMOTE["concurrency"]["group"]
+    group = job["concurrency"]["group"]
+    assert not group.startswith(("promote-", "deploy-prod", "watch-prod"))
+    # The website keeps its name; the crm has its own.
+    assert group == "service-rollback${{ inputs.service == 'crm' && '-crm' || '' }}"
     assert job["concurrency"]["cancel-in-progress"] is False
 
 
@@ -222,9 +337,12 @@ def test_the_rollback_uses_the_same_steps_as_the_promotion() -> None:
     assert steps[:2] == promote[:2]
     mint = dict(promote[3]["with"])
     del mint["permission-issues"]
-    assert steps[2] == {**promote[3], "with": mint}
+    # An empty name would give the token every repository of the App.
+    allowed = " || ".join(f'"$SERVICE" == {name}' for name in st.SITES)
+    assert steps[2]["run"] == f"[[ {allowed} ]]" and "if" not in steps[2]
+    assert steps[3] == {**promote[3], "with": mint}
     assert ROLLBACK_TEXT.count("secrets.") == 1
-    last = steps[3]
+    last = steps[4]
     assert last["env"]["TAG"] == "${{ inputs.tag }}"
     assert '--tag "$TAG"' in last["run"] and "${{" not in last["run"]
-    assert len(steps) == 4
+    assert len(steps) == 5
