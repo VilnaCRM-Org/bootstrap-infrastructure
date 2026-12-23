@@ -63,7 +63,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: STATUS_NAMESPACES
-            value: argocd edge holding-page website-test crm-test
+            value: argocd crm-test edge holding-page website-test
   - it: admits only the connector and reaches only the DNS, the API server and vmalert
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}
@@ -112,11 +112,15 @@ tests:
       - contains:
           path: rules
           content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list]}
-        documentIndex: 4
-      - lengthEqual: {path: rules, count: 3}
         documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list]}
+        documentIndex: 6
       - lengthEqual: {path: rules, count: 3}
         documentIndex: 2
+      - lengthEqual: {path: rules, count: 3}
+        documentIndex: 4
   - it: a service namespace must be a namespace of the page
     values: [../values.yaml, ../values-test.yaml]
     set: {serviceNamespaces: [website]}

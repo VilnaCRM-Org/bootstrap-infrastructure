@@ -40,7 +40,7 @@ test:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: status-page-reader, namespace: website-test}
-    # The only namespace with a service, so also its Rollouts.
+    # A service runs here, so also its Rollouts.
     rules:
       - apiGroups: ['']
         resources: [pods, events]
@@ -62,7 +62,7 @@ test:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: status-page-reader, namespace: crm-test}
-    # The only namespace with a service, so also its Rollouts.
+    # A service runs here, so also its Rollouts.
     rules:
       - apiGroups: ['']
         resources: [pods, events]

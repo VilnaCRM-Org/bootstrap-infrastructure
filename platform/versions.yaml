@@ -257,7 +257,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:0451ff831433dc38f072b51048ba978e377acf6b36127518446fa7846ed10a37
+      digest: sha256:7ead69b79cedff521d6dd9115f632f8e563fb2f56acbba713f671070655d12c1
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -351,7 +351,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:cc925b1aeac344ee6d7705b63502c7ef564c99b53f22d1b2e51d42a5baddc6fa
+      digest: sha256:f6ac76d2bf60ccee0a24f02c2f85961340b38c26a0f0fee726e4ad84a34e6408
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -381,7 +381,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:1d294d3bebb15a3039bf5abee675a11eae394d4748495d30cead519fde0c7ade
+      digest: sha256:d07646a20accbdbec074491805ef19ed4124b57bed67039edcf68a7de0d6e782
     released: 2026-11-15
     adopted: 2026-12-22
     images:

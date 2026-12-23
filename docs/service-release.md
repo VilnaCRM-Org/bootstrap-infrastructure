@@ -381,10 +381,14 @@ history](#who-may-merge-released-code) keeps that out of a release. It can neith
 **Never give `vilna-release` a bypass in a ruleset of `main`,** for example in one that asks for all approvals. The App refuses
 to merge where it may bypass a ruleset of `main`, so every automatic merge would stop.
 
+**The third ruleset is not tried yet.** If its [check](automatic-releases.md#1-keep-code-behind-a-person) fails, the owner deletes it,
+automatic merging stays off, and a ruleset that asks for a review of every pull request is the next candidate, also without
+a bypass for `vilna-release`.
+
 The classic branch protection stays, because it asks for the approvals of the whole pull request. `vilna-release` gets its only
 exception there, and only after the third ruleset is checked ([step 2](automatic-releases.md#2-let-the-app-skip-the-review)).
 
-The ruleset that exists today, `main: PR only, no direct push`, lets `@Kravalg` push directly. Such a push
+`website` has a fourth ruleset, `main: PR only, no direct push` (29735634). It stays. It lets `@Kravalg` push directly. Such a push
 has no pull request, so nothing after it can be released until `BASELINES` is moved.
 
 ## Manual run

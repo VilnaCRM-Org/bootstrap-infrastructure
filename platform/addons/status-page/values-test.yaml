@@ -4,10 +4,10 @@ enabled: true
 apiServer:
   cidrs: [10.89.1.1/32]
 namespaces:
+  - crm-test
   - edge
   - holding-page
   - website-test
-  - crm-test
-serviceNamespaces: [website-test, crm-test]
+serviceNamespaces: [crm-test, website-test]
 alerts:
   enabled: true

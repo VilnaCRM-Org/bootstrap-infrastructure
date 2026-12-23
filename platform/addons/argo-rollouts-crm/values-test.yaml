@@ -1,4 +1,4 @@
-# On before the CRM serves (docs/crm-launch.md, step 5).
+# On before the CRM serves (docs/crm-launch.md, step 6).
 enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:

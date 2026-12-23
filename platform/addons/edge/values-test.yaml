@@ -3,7 +3,7 @@ apiServer:
   cidrs: [10.89.1.1/32]
 environment: test
 gateway:
-  # Only the holding page may own `app` until crm has its first release.
+  # The holding page owns `app` until crm is deployed (docs/crm-launch.md, step 7).
   listeners:
     apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, website-test]}
     www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}
