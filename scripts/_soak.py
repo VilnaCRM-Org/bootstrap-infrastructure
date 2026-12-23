@@ -13,7 +13,7 @@ from typing import Any
 
 from release_record import SHA_RE
 
-# The workflow runs every 15 minutes, but GitHub delays and drops scheduled runs.
+# While a release soaks, a run looks every 15 minutes (promote.py). It may miss some.
 MAX_GAP = 60 * 60
 # Different commits, not interruptions: a closed stretch is dropped when its commit
 # comes back, so the commit before it is never pushed out.

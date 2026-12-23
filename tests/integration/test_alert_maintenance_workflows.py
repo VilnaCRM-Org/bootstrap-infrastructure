@@ -80,19 +80,6 @@ elif args[:2] == ["issue", "create"]:
     data["created_body"] = Path(option("--body-file")).read_text()
     save()
     print("https://github.com/example/infra/issues/99")
-elif args[:2] == ["variable", "list"]:
-    environment = option("--env")
-    data.setdefault("listed", []).append(environment)
-    save()
-    if environment == data.get("unreadable"):
-        sys.exit(1)
-    print("\n".join(data["variables"][environment]))
-elif args[:2] == ["variable", "delete"]:
-    environment = option("--env")
-    assert set(data["variables"]) <= set(data.get("listed", []))
-    data["variables"][environment].remove(args[2])
-    data.setdefault("deleted", []).append([environment, args[2]])
-    save()
 else:
     raise AssertionError(args)
 """
@@ -337,86 +324,3 @@ def test_backfill_rejects_search_hit_without_exact_body_marker(tmp_path):
     assert result.returncode == 1
     assert "without the exact fingerprint marker" in result.stderr
     assert all(call[:2] == ["issue", "list"] for call in state["calls"])
-
-
-@pytest.mark.parametrize("dry_run", ["true", "false"])
-def test_cleanup_visits_test_preview_and_preserves_unlisted_variables(
-    tmp_path, dry_run
-):
-    environments = ("test-preview", "test", "prod-preview", "prod")
-    variables = [
-        "PULUMI_PR_BACKEND_URL",
-        "PULUMI_PR_PREVIEW_STACKS",
-        "AWS_TEST_ACCOUNT_ID",
-        "OTHER",
-    ]
-    result, state = run_workflow(
-        tmp_path,
-        "github-environment-legacy-cleanup.yml",
-        "cleanup",
-        "Remove legacy GitHub Environment variables",
-        {"variables": {name: list(variables) for name in environments}},
-        GH_ENVIRONMENT_ADMIN_TOKEN="test-placeholder",
-        DRY_RUN=dry_run,
-        CONFIRMATION=(
-            "I confirm AWS Secrets Manager-backed privileged CI is green and "
-            "legacy GitHub Environment variables can be removed"
-        ),
-    )
-    assert result.returncode == 0, result.stderr
-    for name in environments:
-        assert state["variables"][name] == (
-            variables if dry_run == "true" else ["AWS_TEST_ACCOUNT_ID", "OTHER"]
-        )
-
-
-@pytest.mark.parametrize("dry_run", ["true", "false"])
-@pytest.mark.parametrize("unreadable", ["test-preview", "test", "prod-preview", "prod"])
-def test_cleanup_unreadable_inventory_fails_before_any_deletion(
-    tmp_path, dry_run, unreadable
-):
-    variables = {
-        name: ["AWS_REGION"]
-        for name in ("test-preview", "test", "prod-preview", "prod")
-    }
-    result, state = run_workflow(
-        tmp_path,
-        "github-environment-legacy-cleanup.yml",
-        "cleanup",
-        "Remove legacy GitHub Environment variables",
-        {"variables": variables, "unreadable": unreadable},
-        GH_ENVIRONMENT_ADMIN_TOKEN="test-placeholder",
-        DRY_RUN=dry_run,
-        CONFIRMATION=(
-            "I confirm AWS Secrets Manager-backed privileged CI is green and "
-            "legacy GitHub Environment variables can be removed"
-        ),
-    )
-    assert result.returncode != 0
-    assert "::error::" in result.stderr
-    assert "inventory is incomplete" in result.stderr
-    assert state["variables"] == variables
-    assert not state.get("deleted")
-    assert "Would delete" not in result.stdout
-
-
-@pytest.mark.parametrize("dry_run", ["", "TRUE", "invalid"])
-def test_cleanup_shell_boundary_rejects_invalid_boolean_before_inventory(
-    tmp_path, dry_run
-):
-    result, state = run_workflow(
-        tmp_path,
-        "github-environment-legacy-cleanup.yml",
-        "cleanup",
-        "Remove legacy GitHub Environment variables",
-        {},
-        GH_ENVIRONMENT_ADMIN_TOKEN="test-placeholder",
-        DRY_RUN=dry_run,
-        CONFIRMATION=(
-            "I confirm AWS Secrets Manager-backed privileged CI is green and "
-            "legacy GitHub Environment variables can be removed"
-        ),
-    )
-    assert result.returncode != 0
-    assert "::error:: dry_run must be true or false" in result.stderr
-    assert state == {}

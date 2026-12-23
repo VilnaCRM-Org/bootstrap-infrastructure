@@ -5,6 +5,8 @@ certificate names this repository's ``service-publish.yml`` at a commit of ``mai
 that is not older than ``SIGNER_FLOOR``, the service repository, a push to its
 ``main`` and the exact source commit. The image must also carry both attestation
 types with both methods, each with one statement per platform about this image.
+
+The verified provenance also says which image the build was given as its predecessor.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ import subprocess  # nosec B404
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from release_record import ORG, SHA_RE
 
@@ -31,6 +34,8 @@ ATTESTATION_TYPES = {
     "spdxjson": "https://spdx.dev/Document",
     "slsaprovenance1": "https://slsa.dev/provenance/v1",
 }
+PROVENANCE = "slsaprovenance1"
+PREDECESSOR_ARG = "build-arg:PREDECESSOR_DIGEST"
 PLATFORMS = 2
 TIMEOUT = 300
 
@@ -103,9 +108,14 @@ class Verifier:
 
     def verify(
         self, repo: str, source_sha: str, image: str, image_digest: str, chart: str
-    ) -> None:
-        """Raise ``SignatureError`` unless every check of the module text holds."""
+    ) -> frozenset[str | None]:
+        """Raise ``SignatureError`` unless every check of the module text holds.
+
+        Return the predecessors that the statements name; ``None`` stands for a build
+        without one. More than one value means that the platforms differ.
+        """
         reference = f"{image}@{image_digest}"
+        predecessors: set[str | None] = set()
         for flags in self._methods(repo, source_sha):
             self.runner(["cosign", "verify", *flags, reference])
             self.runner(["cosign", "verify", *flags, chart])
@@ -113,13 +123,27 @@ class Verifier:
                 output = self.runner(
                     ["cosign", "verify-attestation", *flags, "--type", kind, reference]
                 )
-                _check_statements(output, predicate, image, image_digest)
+                found = _statements(output, predicate, image, image_digest)
+                if kind == PROVENANCE:
+                    predecessors.update(_predecessor(item) for item in found)
+        return frozenset(predecessors)
 
 
-def _check_statements(output: str, predicate: str, image: str, digest: str) -> None:
+def _predecessor(statement: Any) -> str | None:
+    """Return the predecessor digest that BuildKit recorded, if there is one."""
+    try:
+        definition = statement["predicate"]["buildDefinition"]
+        arguments = definition["externalParameters"]["request"]["args"]
+        return str(arguments[PREDECESSOR_ARG])
+    except (KeyError, TypeError):
+        return None
+
+
+def _statements(output: str, predicate: str, image: str, digest: str) -> list[Any]:
+    """Return the statements; refuse any that is not about this image."""
     subject = [{"name": image, "digest": {"sha256": digest.removeprefix("sha256:")}}]
     try:
-        statements = [
+        statements: list[Any] = [
             json.loads(base64.b64decode(json.loads(line)["payload"]))
             for line in output.splitlines()
             if line.strip()
@@ -129,6 +153,7 @@ def _check_statements(output: str, predicate: str, image: str, digest: str) -> N
             for item in statements
         )
     except (KeyError, TypeError, ValueError):
-        valid = False
+        statements, valid = [], False
     if not valid:
         raise SignatureError(f"the {predicate} attestations do not match the image")
+    return statements

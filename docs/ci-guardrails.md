@@ -21,7 +21,7 @@ excludes them. Generated service repositories still require them.
 
 | Check | Local command | Purpose |
 | --- | --- | --- |
-| `Governance Promotion` | Trusted main controller and dedicated App | Same-head test/prod deployment proof; enroll after controller installation and real live validation |
+| `Governance Promotion` | Trusted main controller and dedicated App | Same-head test/prod deployment proof (service repositories only; the central reporter `governance-promotion.yml` was removed on 2026-12-23) |
 | `Ruff` | `make test-ruff` | Lint, import-order, formatting drift, and McCabe complexity |
 | `Ty` | `make test-ty` | Fast static typing diagnostics |
 | `Maintainability` | `make test-maintainability` | Radon/Xenon complexity and maintainability gates |
@@ -470,10 +470,8 @@ The workflows are committed, but source installation is distinct from live cutov
    verify all required privileged CI and saved-plan execution with current evidence.
 3. Keep the protected `prod` approval boundary and every other installed command
    environment. Verify required reviewers, main-only branch rules and no stale AWS trust subjects.
-4. Run **GitHub Environment Legacy Variable Cleanup** with `dry_run=true` first.
-   Its temporary `GH_ENVIRONMENT_ADMIN_TOKEN` belongs only in protected
-   `governance`; review exact variable deletions and remove the token afterward.
-   No cleanup is automatic or permitted merely because local tests pass.
+4. Remove old GitHub Environment variables by hand
+   ([steps](github-actions-secrets.md#legacy-github-environment-cleanup)).
 5. Before fingerprint-v2 consumption, reconcile streams through protected
    `operations-alert-reconcile`. Backfill and closure each require an HTTPS
    `sre_confirmation_reference` to sanitized SRE confirmation. Follow the

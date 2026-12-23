@@ -93,6 +93,14 @@ def test_inputs_reach_scripts_only_through_the_environment() -> None:
             assert "${{" not in item.get("run", "")
 
 
+def test_an_image_without_the_last_files_needs_an_explicit_input() -> None:
+    declared = DOCUMENT[True]["workflow_dispatch"]["inputs"]["allow-stale-predecessor"]
+    assert (declared["type"], declared["default"]) == ("boolean", False)
+    step = next(item for item in steps("plan") if item.get("id") == "plan")
+    assert step["env"]["ALLOW_STALE"] == "${{ inputs.allow-stale-predecessor }}"
+    assert '--allow-stale-predecessor "$ALLOW_STALE"' in step["run"]
+
+
 def test_the_cosign_pin_equals_the_pin_file() -> None:
     pins = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
     cosign = pins["tools"]["cosign"]

@@ -209,18 +209,8 @@ Expected loader summary (historical):
 
 ## Legacy GitHub Environment Cleanup
 
-After AWS-only privileged CI is green, run
-`GitHub Environment Legacy Variable Cleanup` with `dry_run=true`. Review the
-planned deletions. The workflow requires `GH_ENVIRONMENT_ADMIN_TOKEN` because
-GitHub's default token cannot delete repository environment variables. Store
-this temporary token only in the protected `governance` environment. The job
-requires main and reviewer approval. Remove the token after cleanup. Then
-rerun with `dry_run=false`. Supply this confirmation for both runs; the explicit
-`dry_run` input still controls whether any deletion is attempted:
-
-```text
-I confirm AWS Secrets Manager-backed privileged CI is green and legacy GitHub Environment variables can be removed
-```
+The cleanup workflow was deleted with the other AWS workflows. See
+[the manual steps](github-actions-secrets.md#legacy-github-environment-cleanup).
 
 Run `Operations Alert Legacy Reconcile` separately if legacy alert issues need
 manual reconciliation, and provide the required `sre_confirmation_reference`.
