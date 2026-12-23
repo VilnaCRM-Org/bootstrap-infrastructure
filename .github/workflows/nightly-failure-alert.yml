@@ -1,17 +1,23 @@
 name: Nightly Failure Alert
 
 # A failed scheduled run of a nightly workflow is otherwise only visible in the
-# Actions tab. This workflow opens one issue per workflow and comments on it
+# Actions tab. The same holds for the release workflows, `Promote` also when the end
+# of `Release PR` has started it. This workflow opens one issue per workflow and comments on it
 # while it stays open, so a failing nightly suite cannot go unnoticed. It checks
 # out nothing and runs no code from the failed run. A job that reaches its time
-# limit can end the run as cancelled, so that conclusion alerts too. Only an issue
-# that this workflow's bot opened is reused.
+# limit can end the run as cancelled, so that conclusion alerts too, but not for the
+# release workflows, where a newer waiting run replaces an older one every day. Only an
+# issue that this workflow's bot opened is reused. The name of a run is its `run-name`,
+# for example `Promote crm`, so each service has its own issue and the conditions below
+# use the path.
 on:
   workflow_run:
     workflows:
       - Edge Spike (k3d)
       - Canary E2E (k3d)
       - R2 Backup Inventory
+      - Release PR
+      - Promote
     types: [completed]
 
 concurrency:
@@ -27,7 +33,13 @@ permissions: {}
 jobs:
   alert:
     name: Open or update the failure issue
-    if: ${{ contains(fromJSON('["failure", "timed_out", "cancelled"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.event == 'schedule' }}
+    if: >-
+      (contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion)
+      || (github.event.workflow_run.conclusion == 'cancelled'
+      && !contains(fromJSON('[".github/workflows/release-pr.yml", ".github/workflows/promote.yml"]'), github.event.workflow_run.path)))
+      && (github.event.workflow_run.event == 'schedule'
+      || (github.event.workflow_run.event == 'workflow_run'
+      && github.event.workflow_run.path == '.github/workflows/promote.yml'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -44,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           title="Nightly failed: ${WORKFLOW_NAME}"
-          body="The scheduled run of \`${WORKFLOW_NAME}\` ended as ${RUN_CONCLUSION} on \`${RUN_SHA}\`: ${RUN_URL}"
+          body="The automatic run of \`${WORKFLOW_NAME}\` ended as ${RUN_CONCLUSION} on \`${RUN_SHA}\`: ${RUN_URL}"
           existing="$(
             gh issue list --state open --author "app/github-actions" --search "\"${title}\" in:title" \
               --json number,title --jq "[.[] | select(.title == \"${title}\")] | first | .number // empty"
