@@ -215,6 +215,7 @@ jobs:
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
           .venv/bin/python scripts/contabo_stack.py preflight
+          .venv/bin/python scripts/contabo_stack.py delegation --stack "${STACK}"
           if [ -n "${R2_ACCOUNT_ID}" ]; then
             backend_url="$(.venv/bin/python scripts/contabo_stack.py \
               backend-url --account-id "${R2_ACCOUNT_ID}")"
@@ -629,6 +630,7 @@ jobs:
           out="${RUNNER_TEMP}/contabo"
           mkdir -p "${out}"
           .venv/bin/python scripts/contabo_stack.py preflight
+          .venv/bin/python scripts/contabo_stack.py delegation --stack "${STACK}"
           pulumi login "${PREVIEW_BACKEND_URL}"
           .venv/bin/python scripts/contabo_stack.py discover \
             --output "${out}/instances.json"
