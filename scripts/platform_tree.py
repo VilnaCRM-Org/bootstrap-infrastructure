@@ -942,7 +942,10 @@ def _check_test_only(ck: Checker) -> None:
     """PT017: prod keeps every part of the status page off, with a literal false."""
     for name, path in TEST_ONLY_SWITCHES:
         merged = _merge(_values(ck, name), _values(ck, name, "prod"))
-        if _dig(merged, *path) not in (None, False):
+        parent = _dig(merged, *path[:-1])
+        switches = parent if isinstance(parent, dict) else {}
+        # A missing switch is off in the chart; a null or a 0 is no reviewed "off".
+        if switches.get(path[-1], False) is not False:
             file = f"{ADDONS_DIR}/{name}/values-prod.yaml"
             message = "must stay false: the status page is only for the test cluster"
             ck.add("PT017", file, ".".join(path), message)

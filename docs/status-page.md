@@ -100,7 +100,7 @@ application by hand, the page would be open. The application is protected in Pul
 DNS record depends on it, and the nightly drift check covers it. The tunnel could check the
 token (`originRequest.access`), but the audience tag that it needs exists only after the
 application does: in one apply the pre-apply guard would have to accept an unknown value in
-a tunnel rule, which it refuses on purpose.
+a tunnel rule, which it refuses on purpose. So it is step 4 of [Enable](#enable).
 
 The NetworkPolicy denies everything but the ingress connector on port 8080, DNS and the
 API server. The pod runs with the Pod Security profile `restricted`.
@@ -116,6 +116,15 @@ Prod never has the page. PT017 fails when a switch below is on in the prod value
 Pulumi program and the pre-apply guard refuse `zeroTrust.statusPage` for the stack `main`,
 and the prod values list no namespace, so even a forced render has no rights. The
 admission policies of prod do not know its RoleBinding either (`environmentBindings`).
+
+## What is live while the page is off
+
+`environmentBindings` in `values-test.yaml` of the add-on `admission-policies` does not
+depend on the switches below. The live policies `vilna-tenancy-rbac` and
+`vilna-holding-page-rbac` of **test** already admit the RoleBinding `status-page-reader` for
+the ServiceAccount `status-page/status-page`, although the page is off. The entry gives no
+right: the RoleBinding, its Role and the account do not exist until the page is on. Remove
+the entry when the page is given up.
 
 ## Enable
 
@@ -138,6 +147,14 @@ Only in test, after steps 1 and 2 of the [edge](edge.md): the Roles need the nam
    (`zt-config-rehearsal-ingress`). Then run the approved `/pulumi test up`.
 3. In a private browser window open the page and check that it asks for the GitHub login.
    Check that an account outside the team is refused. Only then sign in as a member.
+4. Let the tunnel check the login too, as soon as Cloudflare has created the application and
+   before anybody relies on the page. Read the audience tag of the application
+   `status.vilnacrmtest.com` in the Zero Trust dashboard; it is an identifier and no
+   secret. In a third pull request add `originRequest.access` with `required: true`, the
+   team name and this tag to the rule of the status host. The program and the pre-apply
+   guard do not know the key yet, so that pull request extends both, with the exact values.
+   The preview must show one update (`zt-config-rehearsal-ingress`). After the approved
+   `/pulumi test up` repeat step 3.
 
 | Answer after the login | Meaning |
 | --- | --- |

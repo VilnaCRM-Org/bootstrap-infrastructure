@@ -2404,7 +2404,7 @@ def pt017(root: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("file", ["values.yaml", "values-prod.yaml"])
-@pytest.mark.parametrize("value", [True, "true", 1])
+@pytest.mark.parametrize("value", [True, "true", 1, 0, None, "false"])
 @pytest.mark.parametrize(("name", "path"), pt.TEST_ONLY_SWITCHES)
 def test_pt017_refuses_every_part_in_prod(
     switches: Path, name: str, path: tuple[str, ...], value: Any, file: str
