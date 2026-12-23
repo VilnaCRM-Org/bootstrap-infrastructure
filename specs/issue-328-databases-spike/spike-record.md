@@ -8,7 +8,8 @@
 
 ## Result
 
-1. **CloudNativePG 1.31 with PostgreSQL 19.0 passes every case of E25.** Prod still waits for
+1. **CloudNativePG 1.31 with PostgreSQL 19.0 passes every case of E25 that this repository
+   decides.** The services are not all on PostgreSQL 19 yet (S25.5). Prod still waits for
    19.1 by the rule of the plan.
 2. **The pgBackRest plugin fails on PostgreSQL 19.** Both published sidecar images refuse the
    server version. It works on PostgreSQL 18.
@@ -34,7 +35,9 @@ failures are the result.
 | pgBackRest | Dalibo cnpg-i-pgbackrest 0.0.3, sidecar `0.0.3` (pgBackRest 2.58.0) and `latest` (2.59.1) |
 
 The first runs used the manifests of the vendors. The last ones used
-`platform/addons/databases` itself with its own RBAC and network policies.
+`platform/addons/databases` as it was before the reviews, with its own RBAC and network
+policies, plain Secrets and one more policy for the local store. The helper scripts were
+thrown away with the cluster; S25.1 and S25.2 ask for them in the repository, which is open.
 
 ## E25: cluster, logins, Pooler, sizing
 
@@ -48,7 +51,8 @@ The first runs used the manifests of the vendors. The last ones used
 | S25.3 gateway through the Pooler | Fails, as the story expects | The lock stays on the server connection after the client has left, and the next direct session does not get it; `NOTIFY` never arrives |
 | S25.3 prepared statements | Pass | `pgbench -M prepared` through the Pooler without an error; `max_prepared_statements=200` |
 | S25.4 sizing | Pass | `scripts/platform_databases.py size`, below |
-| S25.5 gate and fallback | Pass | 18.7 upgraded in place to 19.0 in 42 s with one instance; 200,000 rows, the same sum, checksums on |
+| S25.5 fallback to 18 | Pass | 18.7 upgraded in place to 19.0 in 42 s with one instance; 200,000 rows, the same sum, checksums on |
+| S25.5 files of the services | **Open** | user-service has PostgreSQL 19, api-gateway still 16, core-service is on MongoDB; the CI check for it does not exist |
 
 Timeouts in `options` of the connection string reach the server through the Pooler
 (`statement_timeout` was `1234ms` on both ways), although PgBouncer lists `options` under
@@ -170,6 +174,10 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 ## Not proven
 
 - Nothing ran on the Contabo nodes or against R2.
+- No alert fired in a running vmalert, so for a blocked store (S31.2) and for a key without
+  rights (S31.3) only the rule tests show it. NFR-40 is not confirmed.
+- After the restore the rows were compared, not a checksum.
+- No PHP client went through the Pooler, and no Pooler pod was stopped under load (S2.4).
 - No restore of a target near the end of the retention window, and no expiry of old backups.
 - No full disk. `local-path` sets no limit, so the test would have filled the host.
 - No sealed values: the runs used plain Secrets with the same names.

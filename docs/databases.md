@@ -61,9 +61,10 @@ proxy that faces the internet.
 | gateway | `pg-rw.databases.svc:5432` | Advisory locks and `LISTEN` need a session |
 | migrations of every service | `pg-rw.databases.svc:5432` | They take an advisory lock |
 
-All use `sslmode=require`; the cluster and the Pooler refuse a connection without TLS. In transaction mode a session lock stays on the server
-connection after the client has left: the spike measured that a lock taken through the
-Pooler blocked the next direct session. Never point the gateway or a migration at it.
+All use `sslmode=require`; the cluster and the Pooler are set to refuse a connection without
+TLS. In transaction mode a session lock stays on the server connection after the client has
+left: the spike measured that a lock taken through the Pooler blocked the next direct session.
+Never point the gateway or a migration at it.
 
 `pgbouncer.parameters` keeps the contract of user-service: 200 prepared statements per
 client, a wait of at most 5 seconds for a connection, and the four tracked settings
@@ -96,8 +97,21 @@ Memory of the add-on per environment:
 | Test (one node) | 0.7 GiB | 1.9 GiB |
 | Prod (three nodes) | 2.0 GiB | 5.1 GiB |
 
-Both fit the plan, which reserves about 5.5 GB for all prod data. Of the 48 GB that are left
-when one prod node is down, the plan uses 25 GB at its peak with 7.0 GB of node overhead.
+Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
+
+| | Test | Prod |
+| --- | --- | --- |
+| Plan for all data of the environment | 1.85 GB | 5.5 GB, also for Kafka and Valkey |
+| Left of it at the requests of this add-on | 1.1 GB | 3.4 GB |
+| Left of it at the limits | nothing, 0.2 GB over | nothing |
+| Memory of the cluster | 24 GB | 72 GB, 48 GB with one node down |
+
+**Both clusters have room, the group "data" of the plan does not at full load.** The plan has a
+peak of 25 GB with 7.0 GB of node overhead (measured on 2026-12-17; the table in
+`architecture.md` still has 3.1 GB and a peak of 21 GB). If every part of this add-on reached
+its limit, prod would need about 3.4 GB more, 28 of 48 GB. Test would need about 11 of 24 GB:
+2.3 GB of overhead, 3.0 GB of platform, 1.85 GB of data, 1.95 GB of apps and 2.0 GB for this
+add-on on top. Kafka and Valkey must count with the limits above.
 
 ## Failure behaviour
 
@@ -219,7 +233,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
 
    Run it once for the access key ID (`backup.encryptedCredentials.id`) and once for the
    secret access key (`backup.encryptedCredentials.secret`).
-2. Make the key that encrypts the backups. The first command writes it only in encrypted form,
+2. Make the key that encrypts the backups. Set `ESCROW_DIR` to the folder of
+   [Cluster secrets](cluster-secrets.md), outside the repository. The first command writes it only in encrypted form,
    into the escrow folder, and asks twice for a passphrase; use the one of the escrow. The
    second one seals it for `backup.encryptedCredentials.sse-key`:
 
@@ -239,15 +254,15 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    (set -eo pipefail; umask 077; d=$(mktemp -d -p /dev/shm); trap 'rm -rf "$d"' EXIT; for s in server:barman-cloud:serverAuth client:barman-cloud-client:clientAuth; do IFS=: read -r side name use <<< "$s"; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -addext "extendedKeyUsage=$use" -keyout "$d/$side.key" -out "$d/$side.crt"; for f in crt key; do echo "plugin.encryptedTls.$side.$f:"; kubeseal --raw --scope strict --namespace databases --name "barman-cloud-$side-tls" --cert sealing-test.crt --from-file="$d/$side.$f"; echo; done; done)
    ```
 
-4. Make and seal one password per service. Nothing prints the password itself:
+4. Decide how a password reaches the service ([Databases and logins](#databases-and-logins)).
+   This comes before step 5: for sealing twice, each password must be sealed for both
+   namespaces in the same run, because nobody can read it afterwards.
+5. Make and seal one password per service. Nothing prints the password itself:
 
    ```bash
    (set -eo pipefail; for name in core gateway users; do echo "databases.$name.encryptedPassword:"; openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --scope strict --namespace databases --name "$name-login" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
    ```
 
-5. Decide how a password reaches the service ([Databases and logins](#databases-and-logins)).
-   For sealing twice, step 4 must seal each password for both namespaces in the same run,
-   because nobody can read it afterwards.
 6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
    record.
 
@@ -263,7 +278,7 @@ One pull request per step, test completely before prod. Refresh the digests in
 | 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0` and the copy to `backups-copy-locked` | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing` |
 | 5. Restore drill | Story S2.8 | The rows of the chosen time |
-| 6. Services | The way for the passwords (owner step 5), then the connection of each service in its own chart | Its readiness probe |
+| 6. Services | The way for the passwords (owner step 4), then the connection of each service in its own chart | Its readiness probe |
 
 ## Accepted risk
 
@@ -275,7 +290,8 @@ its certificate.
 ## Upgrades
 
 - **Plugin:** `platform/versions.yaml`, both images in `values.yaml` and
-  `files/objectstores-crd.yaml` change together; a unit test compares them. A new sidecar
+  `files/objectstores-crd.yaml` (indented for yamllint) change together; a unit test compares
+  them. A new sidecar
   image restarts the instances one by one, the primary last.
 - **Operator:** read the release notes for the next minor. Version 1.31 supports Kubernetes
   1.35 to 1.37 and lists 1.34, which the clusters run, as tested only.
