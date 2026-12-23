@@ -547,6 +547,12 @@ edge-spike-report: ## Recompute the verdict of a saved edge harness report.
 edge-tls-probe: ## Probe a hostname for HTTPS redirect, TLS 1.2 floor and h2 (HOST=example.com, WAF=1 adds the managed-WAF probe).
 	uv run python scripts/edge_tls_probe.py --host "$(HOST)"$(if $(WAF), --waf)
 
+# Read-only measurement of a rollout or a restart from outside: HOST=<hostname>.
+.PHONY: measure-site
+
+measure-site: ## Measure codes, versions, gaps and canary weights of a public site until Ctrl-C (HOST=example.com, MINUTES=120, UNTIL_SETTLED=1 stops after the rollout).
+	uv run python scripts/measure_site.py --host "$(HOST)"$(if $(MINUTES), --minutes "$(MINUTES)")$(if $(UNTIL_SETTLED), --until-settled)
+
 test-battery:
 	$(MAKE) test-pulumi
 	$(MAKE) test-repository-catalogs

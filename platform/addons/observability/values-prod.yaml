@@ -1,5 +1,4 @@
-# Off until test is proven.
-enabled: false
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
@@ -21,6 +20,6 @@ metrics:
 services:
   - name: website
     namespace: website
-# Nobody is notified. The owner step of docs/observability.md comes before prod is on.
+# Nobody is notified until the owner step of docs/observability.md is done.
 alertmanager:
   receiver: none

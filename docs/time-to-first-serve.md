@@ -29,6 +29,9 @@ reinstall took 6 min 36 s
 ([run 51215239961](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51215239961),
 2026-12-23 01:07:55 to 01:14:31 UTC).
 
+Prod gets no such measurement from the launch either: the website takes the apex and `www`
+before any public host is opened, so the holding page never answers there.
+
 ## Dates of the first serves
 
 | Milestone | Planned date | Actual date | Evidence |

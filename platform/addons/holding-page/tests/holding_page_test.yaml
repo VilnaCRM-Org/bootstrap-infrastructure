@@ -17,8 +17,9 @@ tests:
     template: templates/deployment.yaml
     asserts:
       - hasDocuments: {count: 1}
-  - it: renders nothing with the committed prod values
+  - it: renders nothing when prod is switched off
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: false}
     asserts:
       - hasDocuments: {count: 0}
   - it: renders nothing with the committed local values
@@ -141,12 +142,12 @@ tests:
       - equal: {path: "spec.parentRefs[0].kind", value: Gateway}
       - notExists: {path: "spec.parentRefs[0].sectionName"}
       - equal: {path: "spec.rules[0].backendRefs[0].name", value: holding-page}
-  - it: the prod route lists the explicit hosts of the prod zone
+  - it: the prod route keeps only the host app of the prod zone
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/httproute.yaml
     asserts:
-      - equal: {path: spec.hostnames, value: [vilnacrm.com, www.vilnacrm.com, app.vilnacrm.com]}
+      - equal: {path: spec.hostnames, value: [app.vilnacrm.com]}
   - it: the Gateway reference and listener come from values
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true, gateway: {name: public, namespace: gw, sectionName: http}}

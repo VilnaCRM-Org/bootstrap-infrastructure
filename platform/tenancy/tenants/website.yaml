@@ -11,7 +11,7 @@ tenant:
   size: small
   deploy:
     test: true
-    prod: false
+    prod: true
   syntheticLoad:
     test: true
-    prod: false
+    prod: true
