@@ -1,0 +1,32 @@
+# Status page of the TEST cluster (docs/status-page.md). Off in every environment, and
+# PT017 refuses it in prod. A pod reads the state of `argocd` and of the
+# namespaces below and writes one text file; a second container without a token serves it.
+enabled: false
+# The container that serves the file, and the one that reads the cluster. Repository, tag
+# and digest of both equal the pins addons.status-page (PT009 and a unit test).
+image:
+  repository: ghcr.io/static-web-server/static-web-server
+  tag: 2.44.3
+  digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+reporterImage:
+  repository: docker.io/library/python
+  tag: 3.14.10-alpine3.24
+  digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+# Namespaces the page reports on. Each one gets a Role and a RoleBinding, so it must
+# exist and be in ADDON_EXTRA_NAMESPACES, the project and platform/rbac/status-page.yaml.
+# The Role for `argocd` is in the add-on argocd (statusPageReader), because no other
+# add-on may write there.
+namespaces: []
+# Seconds between two reports.
+intervalSeconds: 60
+resources:
+  reporter:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  server:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}

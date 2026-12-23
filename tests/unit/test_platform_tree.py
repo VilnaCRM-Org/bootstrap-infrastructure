@@ -2384,6 +2384,53 @@ def test_cli_check_helm_keeps_pt010_when_the_class_file_cannot_load(
     assert "PT010" in capsys.readouterr().err
 
 
+# ---------------------------------------- PT017, the parts that prod never has
+
+
+@pytest.fixture
+def switches(tmp_path: Path) -> Path:
+    for name, _path in pt.TEST_ONLY_SWITCHES:
+        for file in ("values.yaml", "values-prod.yaml"):
+            target = tmp_path / "platform/addons" / name / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "platform/addons" / name / file, target)
+    return tmp_path
+
+
+def pt017(root: Path) -> list[str]:
+    checker = pt.Checker(root)
+    pt._check_test_only(checker)
+    return [item.render() for item in checker.findings]
+
+
+@pytest.mark.parametrize("file", ["values.yaml", "values-prod.yaml"])
+@pytest.mark.parametrize("value", [True, "true", 1, 0, None, "false"])
+@pytest.mark.parametrize(("name", "path"), pt.TEST_ONLY_SWITCHES)
+def test_pt017_refuses_every_part_in_prod(
+    switches: Path, name: str, path: tuple[str, ...], value: Any, file: str
+) -> None:
+    assert pt017(switches) == []
+    if file == "values.yaml":
+        prod = switches / "platform/addons" / name / "values-prod.yaml"
+        prod.write_text("{}\n", encoding="utf-8")
+    target = switches / "platform/addons" / name / file
+    data = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    node = data
+    for key in path[:-1]:
+        node = node.setdefault(key, {})
+    node[path[-1]] = value
+    target.write_text(yaml.safe_dump(data), encoding="utf-8")
+    assert pt017(switches) == [
+        f"PT017 platform/addons/{name}/values-prod.yaml {'.'.join(path)}: must stay "
+        "false: the status page is only for the test cluster"
+    ]
+
+
+def test_pt017_is_part_of_the_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pt, "TEST_ONLY_SWITCHES", (("cloudflared", ("enabled",)),))
+    assert "PT017" in {item.rule for item in pt.run_check(ROOT)}
+
+
 # ------------------------------------------------------------ PT015, pinned RBAC
 
 ROLLOUTS = "platform/addons/argo-rollouts"

@@ -38,7 +38,7 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
   `zero-trust` check (below) also pins the contents of every such step and
   refuses any input key the program does not set. With `publicHosts` (below)
   the same check expects the public records and ingress rules the committed
-  config declares and nothing else.
+  config declares and nothing else, and so it does for the status page.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -510,9 +510,23 @@ ingress config must be the bare 404. The nightly drift edge pass already
 covers `DnsRecord` and tunnel config URNs, so the new resources are checked
 without a change to the token.
 
+## Status page (test only)
+
+Issue #384. `zeroTrust.statusPage: {enabled: true}` adds one host, `status.<zone>`, to the
+ingress tunnel: an Access application with the same policy, login method and session as the
+kube API hosts (`zt-app-status-page`), a proxied CNAME that depends on it
+(`zt-dns-status-page`), and a tunnel rule to the Service of the add-on. The rule goes past
+Traefik, so the page also answers while the edge is broken.
+
+It is off. Only the boolean `true` counts, any other key is refused, and the program and
+the pre-apply guard refuse it for the stack `main`. While a `REPLACE_WITH_` value is left,
+neither the host nor the rule exists. The enable order and the way back are in
+[status page](status-page.md).
+
 ## Follow-ups
 
-- Admin kube credentials (kubeconfig issuance).
+- Admin kube credentials (kubeconfig issuance). Until then the
+  [status page](status-page.md) can show the state of the test cluster.
 - A console login on running nodes (reviewed `rootPassword` or user path).
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.

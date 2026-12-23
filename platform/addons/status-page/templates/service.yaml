@@ -1,0 +1,17 @@
+{{- if .Values.enabled }}
+# The origin of the tunnel rule for the status host (zeroTrust.statusPage).
+apiVersion: v1
+kind: Service
+metadata:
+  name: status-page
+  labels:
+    {{- include "status-page.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "status-page.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}

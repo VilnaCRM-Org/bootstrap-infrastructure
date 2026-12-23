@@ -241,7 +241,7 @@ VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1
 CLUSTER ?= k3d
 
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
-test-platform-tree: ## Check the platform tree offline (PT001-PT014) and run its unit tests at 100% coverage.
+test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \

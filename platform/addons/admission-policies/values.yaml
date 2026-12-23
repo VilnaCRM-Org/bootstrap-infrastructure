@@ -20,6 +20,8 @@ platformBindings:
   - name: kube-state-metrics
     role: Role/kube-state-metrics
     account: observability/kube-state-metrics
+# More entries of one environment, in its own values file. Prod has none.
+environmentBindings: []
 # Namespaces with routes that Traefik serves: the holding page and both namespaces of
 # every tenant with `ingress.from: edge` (a unit test compares the list). A tenant that
 # needs a Secret needs another way to it first, not an entry less here.

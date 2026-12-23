@@ -10,6 +10,9 @@ namespaces:
     enabled: false
   observability:
     enabled: false
+  # Only in test: PT017 refuses it in prod (docs/status-page.md).
+  status-page:
+    enabled: false
 # Turning an entry off or removing it never deletes the live namespace.
 annotations:
   argocd.argoproj.io/sync-options: Prune=false,Delete=false

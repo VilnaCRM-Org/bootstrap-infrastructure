@@ -2,6 +2,46 @@
 # ApplicationSet and Notifications controllers on, one replica per component.
 # Image tags carry the digests pinned in platform/versions.yaml.
 argo-cd:
+  # Read by extraObjects below. PT017 refuses it in prod.
+  statusPageReader:
+    enabled: false
+  # The Role by which the status page of the test cluster lists Applications and reads the
+  # pods here (docs/status-page.md). It is in this add-on because no other add-on may write
+  # to this namespace. Read-only: no Secret, no ConfigMap, no exec, no port-forward and no
+  # write. tests/statuspagereader_test.yaml pins it.
+  extraObjects:
+    - |
+      {{- if .Values.statusPageReader.enabled }}
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: status-page-reader
+        namespace: argocd
+      rules:
+        - apiGroups: [""]
+          resources: [pods, events]
+          verbs: [list]
+        - apiGroups: [apps]
+          resources: [deployments]
+          verbs: [list]
+        - apiGroups: [argoproj.io]
+          resources: [applications]
+          verbs: [list]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: status-page-reader
+        namespace: argocd
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: Role
+        name: status-page-reader
+      subjects:
+        - kind: ServiceAccount
+          name: status-page
+          namespace: status-page
+      {{- end }}
   crds:
     install: true
     keep: true

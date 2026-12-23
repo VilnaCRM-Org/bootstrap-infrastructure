@@ -1,6 +1,6 @@
 {{- if .Values.enabled }}
 {{- $platform := list }}
-{{- range .Values.platformBindings }}
+{{- range concat .Values.platformBindings .Values.environmentBindings }}
 {{- $platform = append $platform (printf "%s %s %s" .name .role .account) }}
 {{- end }}
 {{- range (include "admission-policies.scopes" . | fromYamlArray) }}

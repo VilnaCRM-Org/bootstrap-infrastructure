@@ -1,0 +1,6 @@
+# Never enabled in prod: PT017 refuses it. No namespace is listed, so even a forced
+# render gives the page no right to read anything.
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
