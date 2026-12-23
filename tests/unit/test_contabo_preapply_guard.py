@@ -3891,14 +3891,24 @@ CACHE_EXPRESSION = (
 )
 
 
-def _cache_config(enabled: Any = True, tls: Any = False) -> Any:
+CACHE_APP_EXPRESSION = (
+    '(http.host eq "app.example.test" and '
+    'starts_with(http.request.uri.path, "/static/") and '
+    "http.response.code ge 400)"
+)
+
+
+def _cache_config(enabled: Any = True, tls: Any = False, app: Any = None) -> Any:
     zero_trust = {"zoneId": EDGE_ZONE, "zoneName": "example.test"}
+    cache: dict[str, Any] = {"enabled": enabled}
+    if app is not None:
+        cache["app"] = app
     return guard.parse_stack_config(
         _stack_yaml(
             MAIN_NODES,
             **{
                 "contabo-clusters:zeroTrust": zero_trust,
-                "contabo-clusters:edgeCache": {"enabled": enabled},
+                "contabo-clusters:edgeCache": cache,
                 "contabo-clusters:edgeTls": {"enabled": tls},
             },
         ),
@@ -3962,6 +3972,7 @@ def test_cache_expression_matches_the_program(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert guard.cache_expression("example.test") == CACHE_EXPRESSION
+    assert guard.cache_app_expression("example.test") == CACHE_APP_EXPRESSION
     monkeypatch.syspath_prepend(
         str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters")
     )
@@ -3970,6 +3981,7 @@ def test_cache_expression_matches_the_program(
     program = importlib.import_module("_edge_cache")
     monkeypatch.delitem(sys.modules, "_edge_cache", raising=False)
     assert program.expression("example.test") == CACHE_EXPRESSION
+    assert program.app_expression("example.test") == CACHE_APP_EXPRESSION
     assert program.CACHE_PHASE == guard.CACHE_PHASE
     camel = {
         "".join(
@@ -3987,8 +3999,11 @@ def test_cache_expression_matches_the_program(
         ({"phase": "http_request_cache_settings"}, "phase"),
         ({"kind": "root"}, "kind"),
         ({"accountId": "acct"}, "accountId"),
-        ({"rules": []}, "exactly one rule"),
-        ({"rules": [_cache_rule(), _cache_rule()]}, "exactly one rule"),
+        ({"rules": []}, "one or two rules"),
+        ({"rules": []}, "exactly 1 rule"),
+        ({"rules": [_cache_rule(), _cache_rule()]}, "exactly 1 rule"),
+        ({"rules": [_cache_rule()] * 3}, "one or two rules"),
+        ({"rules": "x"}, "exactly 1 rule"),
         ({"rules": ["x"]}, "'set_cache_control'"),
         ({"rules": [_cache_rule(action="set_cache_settings")]}, "'set_cache_control'"),
         ({"rules": [_cache_rule(enabled=False)]}, "enabled"),
@@ -4054,6 +4069,111 @@ def test_cache_snake_case_parameters_compare_equal() -> None:
     )
     step = _cache_ruleset(rules=[rule])
     assert _edge_findings(step, _cache_config()) == []
+
+
+def test_cache_app_switch_parses_strictly() -> None:
+    assert _cache_config(app=True).edge_cache_app is True
+    for value in (False, "true", 1, None):
+        assert _cache_config(app=value).edge_cache_app is False
+    assert _cache_config(enabled=False, app=True).edge_cache_app is False
+    plain = guard.parse_stack_config(_stack_yaml(MAIN_NODES), "main")
+    assert plain.edge_cache_app is False
+
+
+def _app_ruleset(op: str = "create", **overrides: Any) -> Any:
+    rules = [_cache_rule(), _cache_rule(expression=CACHE_APP_EXPRESSION)]
+    return _cache_ruleset(op, rules=rules, **overrides)
+
+
+@pytest.mark.parametrize("op", ["create", "update", "import", "same"])
+def test_cache_app_two_rules_pass_when_switch_on(op: str) -> None:
+    assert _edge_findings(_app_ruleset(op), _cache_config(app=True)) == []
+
+
+def test_cache_app_two_rules_refused_when_switch_off() -> None:
+    for config in (_cache_config(), _cache_config(app="true")):
+        findings = _edge_findings(_app_ruleset(), config)
+        assert any("exactly 1 rule" in f for f in findings), findings
+
+
+def test_cache_app_one_rule_refused_when_switch_on() -> None:
+    findings = _edge_findings(_cache_ruleset(), _cache_config(app=True))
+    assert any("exactly 2 rule" in f for f in findings), findings
+    assert any("rule 2 expression is None" in f for f in findings), findings
+
+
+def _app_rules(**second: Any) -> list[dict[str, Any]]:
+    return [_cache_rule(), _cache_rule(expression=CACHE_APP_EXPRESSION, **second)]
+
+
+@pytest.mark.parametrize(
+    ("rules", "needle"),
+    [
+        (list(reversed(_app_rules())), "rule 1 expression"),
+        ([_cache_rule(), _cache_rule()], "rule 2 expression"),
+        ([_cache_rule(expression=CACHE_APP_EXPRESSION)] * 2, "rule 1 expression"),
+        (_app_rules() + [_cache_rule()], "one or two rules"),
+        (_app_rules() + [_cache_rule()], "exactly 2 rule"),
+        ([_cache_rule()], "exactly 2 rule"),
+        (_app_rules(action="set_cache_settings"), "second cache rule action"),
+        (_app_rules(enabled=False), "second cache rule must be enabled"),
+        (_app_rules(actionParameters=None), "second cache rule actionParameters"),
+        (
+            _app_rules(actionParameters={"noStore": {"operation": "set"}}),
+            "second cache rule actionParameters",
+        ),
+        (
+            _app_rules(
+                actionParameters={
+                    **_cache_rule()["actionParameters"],
+                    "sMaxage": {"operation": "set", "value": 1},
+                }
+            ),
+            "second cache rule actionParameters",
+        ),
+        (
+            [
+                _cache_rule(),
+                _cache_rule(expression=CACHE_APP_EXPRESSION.replace("/static/", "/")),
+            ],
+            "rule 2 expression",
+        ),
+        (
+            [
+                _cache_rule(),
+                _cache_rule(expression=CACHE_APP_EXPRESSION.replace("400", "500")),
+            ],
+            "rule 2 expression",
+        ),
+        (
+            [
+                _cache_rule(expression='(http.host eq "evil.test")'),
+                _cache_rule(expression=CACHE_APP_EXPRESSION),
+            ],
+            "rule 1 expression",
+        ),
+        (["x", _cache_rule(expression=CACHE_APP_EXPRESSION)], "cache rule action"),
+        ([_cache_rule(), "x"], "second cache rule action"),
+    ],
+)
+def test_cache_app_tampered_ruleset_refused(rules: list[Any], needle: str) -> None:
+    findings = _edge_findings(_cache_ruleset(rules=rules), _cache_config(app=True))
+    assert any(needle in finding for finding in findings), findings
+
+
+def test_cache_app_first_rule_is_still_judged_with_two_rules() -> None:
+    rules = [_cache_rule(enabled=False), _cache_rule(expression=CACHE_APP_EXPRESSION)]
+    findings = _edge_findings(_cache_ruleset(rules=rules), _cache_config(app=True))
+    assert any("cache rule must be enabled" in f for f in findings), findings
+
+
+def test_committed_stack_files_do_not_turn_the_cache_app_rule_on() -> None:
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    for name in ("main", "rehearsal"):
+        config = guard.parse_stack_config(
+            (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8"), name
+        )
+        assert config.edge_cache_app is False
 
 
 @pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))

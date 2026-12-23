@@ -21,6 +21,9 @@ spec:
       name: argo-rollouts
     - group: ''
       kind: Namespace
+      name: argo-rollouts-crm
+    - group: ''
+      kind: Namespace
       name: cert-manager
     - group: ''
       kind: Namespace

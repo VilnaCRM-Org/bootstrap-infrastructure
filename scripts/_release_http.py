@@ -42,6 +42,15 @@ class HttpError(Exception):
         self.status = status
 
 
+class NotTextError(HttpError):
+    """GitHub answered, but the path holds no text file. Asking again does not help."""
+
+    def __init__(self, where: str) -> None:
+        """Say what is wrong instead of blaming the transport."""
+        super().__init__(0, where)
+        self.args = (f"{where} is no text file",)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Turn every redirect into an error."""
 
@@ -133,7 +142,13 @@ class GitHub:
             if error.status == 404:
                 return None
             raise
-        return base64.b64decode(document["content"]).decode(), document["sha"]
+        # A service owns this path, so it may be a folder or hold any bytes. One refused
+        # service must not stop the run for the others.
+        try:
+            text = base64.b64decode(document["content"]).decode()
+            return text, str(document["sha"])
+        except (KeyError, TypeError, ValueError):
+            raise NotTextError(f"{path} of {repo}") from None
 
 
 @dataclass(frozen=True)
@@ -175,5 +190,10 @@ class Registry:
             if error.status == 404:
                 return None
             raise
-        digest = f"sha256:{hashlib.sha256(data).hexdigest()}"
-        return Manifest(digest, json.loads(data))
+        # A service writes this package; a refused one must not stop the others.
+        try:
+            document = json.loads(data)
+            dict((document.get("annotations") or {}).items())
+        except (AttributeError, RecursionError, ValueError):
+            raise HttpError(0, f"{reference} of {repository} is no manifest") from None
+        return Manifest(f"sha256:{hashlib.sha256(data).hexdigest()}", document)
