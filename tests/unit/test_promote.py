@@ -657,6 +657,71 @@ def test_a_short_outage_of_github_does_not_cost_the_soak(
     assert world.pauses == (9 if code == 0 else 6)
 
 
+def test_an_unhealthy_answer_counts_although_the_look_failed_after_it(
+    deployed_to_test: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = deployed_to_test
+    real = pm.active_holds
+
+    def active_holds(*args: Any) -> list[int]:
+        if world.pauses == 4:
+            raise HttpError(503, "GET /issues")
+        return real(*args)
+
+    def during(pause: int) -> None:
+        world.serves = None if pause == 4 else C3
+
+    monkeypatch.setattr(pm, "active_holds", active_holds)
+    world.during, world.serves = during, C2
+    assert world.run() == 0
+    # C3 answers from the first pause on; the soak starts again after the fourth.
+    assert world.pauses == 13
+    assert (world.root / "plan.json").exists()
+
+
+def test_an_outage_before_the_first_observation_loses_nothing(
+    deployed_to_test: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = deployed_to_test
+    real = world.github.branch
+
+    def branch(repo: str, name: str) -> str | None:
+        if world.pauses == 0:
+            raise HttpError(503, "GET /repos")
+        return real(repo, name)
+
+    def during(pause: int) -> None:
+        world.serves = C2 if pause == 1 else C3
+
+    monkeypatch.setattr(world.github, "branch", branch)
+    world.during = during
+    assert world.run() == 0
+    assert world.pauses == 10
+    assert (world.root / "plan.json").exists()
+
+
+def test_an_outage_while_the_release_is_proven_does_not_cost_the_soak(
+    deployed_to_test: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world = deployed_to_test
+    real, calls = pm.prove, []
+
+    def prove(*args: Any) -> None:
+        calls.append(world.pauses)
+        if len(calls) == 1:
+            raise HttpError(503, "GET /repos")
+        real(*args)
+
+    def during(pause: int) -> None:
+        world.serves = C3
+
+    monkeypatch.setattr(pm, "prove", prove)
+    world.during, world.serves = during, C2
+    assert world.run() == 0
+    assert calls == [9, 10]
+    assert (world.root / "plan.json").exists()
+
+
 def test_an_outage_at_the_end_of_the_time_is_an_error(
     deployed_to_test: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

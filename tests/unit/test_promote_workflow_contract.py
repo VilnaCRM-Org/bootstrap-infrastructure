@@ -132,7 +132,7 @@ def test_the_state_comes_only_from_the_located_run() -> None:
     assert store["with"]["name"] == "promotion-state-website"
     assert store["with"]["path"] == "${{ runner.temp }}/after/state.json"
     # A refusal must not cost the soak.
-    assert store["if"] == "${{ !cancelled() }}"
+    assert store["if"] == "${{ always() }}"
 
 
 def test_values_reach_scripts_only_through_the_environment() -> None:

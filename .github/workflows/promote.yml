@@ -112,7 +112,8 @@ jobs:
             --plan "$RUNNER_TEMP/plan.json" --github-output "$GITHUB_OUTPUT" \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Store the observation
-        if: ${{ !cancelled() }}
+        # Also when the run is cancelled: it may hold hours of observations.
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: promotion-state-website

@@ -370,7 +370,7 @@ seconds to one signing call, and each of its attempts can wait for the registry.
 All these waits share one deadline, 45 minutes after the start of the install step. A
 wait that would end later is refused with `no time is left for another attempt; run the
 publish again`. The job itself stops after 60 minutes, so it fails with a clear message
-and not in the middle of a signature.
+and not in the middle of a wait.
 
 Two effects of the delay are not repeated, because they look like a real error. cosign
 skips an attestation that it cannot read, so a verification can report `no matching

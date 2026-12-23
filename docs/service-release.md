@@ -113,6 +113,9 @@ A release that fails a check of the last row stops the run with an error. The ot
 deployment of prod without a verdict, a withdrawn release, a chart without the canary analysis. Two failed reads in a row
 are tolerated, the third fails the run.
 
+**After you revoke a person in `MERGERS` or the signing key, open a [`hold-prod`](#stop-promotions) issue.** A run that
+already waits uses the lists of its start, for up to 3 hours and 30 minutes. Lift the hold when that run has ended.
+
 **Only the release that `main` names now is a candidate.** A release that was replaced or withdrawn never reaches prod,
 however long it was healthy. The price: **if a new release is merged at least every two hours, none of them reaches prod.**
 Prod moves only when no release was merged for a little over two hours. To get one out on a busy day, hold the merges of

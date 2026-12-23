@@ -332,6 +332,17 @@ def _look(
     return Seen(main, prod, release, commits, stretches, holds, now)
 
 
+def _kept(
+    args: argparse.Namespace,
+    known: tuple[Sequence[Stretch], Sequence[int]],
+    now: int,
+) -> tuple[Sequence[Stretch], Sequence[int]]:
+    """Return what a failed look has stored, so that an unhealthy answer counts."""
+    if not args.state_out.exists():
+        return known
+    return load(args.state_out.read_text(encoding="utf-8"), args.service, now)
+
+
 def _wait_for(
     args: argparse.Namespace, world: World, selector: Selector
 ) -> tuple[Seen, str]:
@@ -345,10 +356,15 @@ def _wait_for(
         try:
             seen = _look(args, world, selector, known)
             gap, may_pass = selector.gap(seen, in_test)
+            if seen.release is not None and not gap:
+                # ``release.yaml`` may be forged, so the checks of the release are
+                # repeated. Here, because an outage must not cost the soak.
+                prove(selector.github, selector.verifier, seen.release)
         except HttpError as error:
             failures += 1
             if failures == MAX_FAILURES or world.now() + PAUSE > end:
                 raise
+            known = _kept(args, known, int(world.now()))
             print(f"::warning::{error}; looking again")
         else:
             failures, known = 0, (seen.stretches, seen.holds)
@@ -367,8 +383,6 @@ def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
         print(f"nothing to promote: {gap}")
         _output(args.github_output, "promote", "false")
         return
-    # ``release.yaml`` may be forged, so the checks of the release are repeated.
-    prove(github, selector.verifier, release)
     print(f"{release.source_sha} passes every gate")
     plan = asdict(Promotion(release, seen.prod))
     args.plan.write_text(seal(plan, world.env, seen.now), encoding="utf-8")
