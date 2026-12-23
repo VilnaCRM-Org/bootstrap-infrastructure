@@ -60,6 +60,11 @@ The fixtures in `tests/fixtures/platform/messaging/` hold what the three service
 ```
 
 - The key of the message is the id of the entity, so its events stay in order.
+- A producer of `user.events.v1` or `iam.*` writes the event into an outbox in the same database
+  transaction as its data, and sends it from there. Other consumers decide on these events, and
+  after the loss of Kafka the outbox is the only copy.
+- The plan wants version 7 for `id`. The schema accepts version 5 too, because user-service
+  derives some ids from the data.
 - A consumer must accept the same `id` twice and must ignore members that it does not know.
 - Only additive changes are allowed. `make test-platform-versions` compares the schema with
   the base branch and fails on anything else. A breaking change is a new file
@@ -185,8 +190,8 @@ volumes. Kafka shows the first two only through JMX. Add an exporter before prod
 | Kafka and Valkey in prod, 3 nodes | 3.55 GiB | 4.94 GiB |
 | Kafka and Valkey in test, 1 node | 1.25 GiB | 1.75 GiB |
 
-It fits. The plan expects 21.4 GB in steady use for both clusters, 7.0 GB of it for the nodes
-themselves. Even when both add-ons use their whole limits **on top of** that plan, prod needs
+It fits. The measurements of 2026-12 put both clusters at 21.4 GB in steady use, 7.0 GB of it for
+the nodes themselves; the plan still says 17.5 and 3.1 GB. Even when both add-ons use their whole limits **on top of** that plan, prod needs
 about 21 GB of 72 GB, or of 48 GB while one node is down, and test about 8 GB of 24 GB. While
 a node is down its broker waits; it does not move to another node.
 @@USE@@
@@ -219,5 +224,5 @@ sealed-secrets.
   brokers at the same time.
 - **Everything is lost:** Kafka has no backup. Sync the add-on, then every
   `<service>-kafka`, which creates the topics, users and ACLs again. The producers then send
-  the events in their outbox again (architecture, ADR-7). An event that is no longer in an
+  the events in their outbox again (architecture, "Kafka", rows Outbox and DR). An event that is no longer in an
   outbox is gone, and consumers must accept duplicates.

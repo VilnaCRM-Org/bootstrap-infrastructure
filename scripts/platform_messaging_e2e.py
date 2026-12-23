@@ -48,6 +48,10 @@ KAFKA = "kafka"
 VALKEY = "valkey"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
+VALKEY_LABELS = {
+    "vilna.io/egress-valkey": "true",
+    "vilna.io/egress-valkey-history": "true",
+}
 TRACKING = "argocd.argoproj.io/tracking-id"
 POLICY = "vilna-kafka-tenant"
 STREAM = "user.events.v1"
@@ -58,6 +62,8 @@ RATE = 200
 CA_ARGS = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes")
 ALWAYS_REFUSED = "SaslAuthenticationException"
 DENIED = "AuthorizationException"
+# A client without a login gets no reason: the broker closes the connection.
+DROPPED = r"Bootstrap broker .* disconnected"
 RESTRICTED = {
     "allowPrivilegeEscalation": False,
     "readOnlyRootFilesystem": True,
@@ -265,10 +271,20 @@ def install_secrets(run: Run) -> None:
     for service, users in KAFKA_USERS.items():
         keys = {user: run.tokens[user] for user in users}
         run.apply(secret(KAFKA, f"kafka-user-{service}", keys))
-        labels = {"vilna.io/tier": "service", "vilna.io/env": "prod"}
-        run.apply(namespace(service, {**labels, "vilna.io/service": service}))
+        run.apply(service_namespace(service))
         install_clients(run, service, (*users,), tls[KAFKA]["ca.crt"])
+    image = pinned_image(run.cfg.repo, VALKEY)
+    for service in sorted(set(VALKEY_USERS) - set(SERVICES)):
+        data = {"valkey": run.tokens[service], "ca.crt": tls[VALKEY]["ca.crt"]}
+        run.apply(service_namespace(service), secret(service, "drill-client", data))
+        run.apply(client_pod(service, VALKEY_CLIENT, image, VALKEY_LABELS))
     install_clients(run, KAFKA, ("admin",), tls[KAFKA]["ca.crt"])
+
+
+def service_namespace(service: str) -> dict[str, Any]:
+    """Return the namespace of a service in prod."""
+    labels = {"vilna.io/tier": "service", "vilna.io/env": "prod"}
+    return namespace(service, {**labels, "vilna.io/service": service})
 
 
 def install_clients(run: Run, space: str, users: Sequence[str], ca: str) -> None:
@@ -287,11 +303,9 @@ def install_clients(run: Run, space: str, users: Sequence[str], ca: str) -> None
     else:
         data["valkey"] = run.tokens[space]
         labels = {"vilna.io/egress-kafka": "true"}
-        both = {"vilna.io/egress-valkey": "true"}
-        both["vilna.io/egress-valkey-history"] = "true"
         image = pinned_image(run.cfg.repo, VALKEY)
         run.apply(secret(space, "drill-client", data))
-        run.apply(client_pod(space, VALKEY_CLIENT, image, both))
+        run.apply(client_pod(space, VALKEY_CLIENT, image, VALKEY_LABELS))
     image = pinned_image(run.cfg.repo, KAFKA)
     run.apply(secret(space, "drill-client", data))
     run.apply(client_pod(space, KAFKA_CLIENT, image, labels))
@@ -613,14 +627,19 @@ def isolation_drill(run: Run) -> None:
             produce(STREAM, "wrong", "x"),
             ALWAYS_REFUSED,
         ),
-        ("no login", "user-service", produce(STREAM, "anonymous", "x"), "Exception"),
+        ("no login", "user-service", produce(STREAM, "anonymous", "x"), DROPPED),
     )
     for name, space, command, refusal in cases:
         _done, text = run.shell(space, KAFKA_CLIENT, command)
         if refusal:
-            expect(refusal in text, f"{name} was not refused: {text[-1500:]}")
+            found = re.search(refusal, text) is not None
+            expect(found, f"{name} was not refused: {text[-1500:]}")
+        elif "consumer" in command:
+            # It ends with a TimeoutException, because nothing more comes.
+            found = "own" in text.splitlines()
+            expect(found, f"{name} shows no message: {text[-1500:]}")
         else:
-            expect("Authorization" not in text, f"{name} failed: {text[-1500:]}")
+            expect("Exception" not in text, f"{name} failed: {text[-1500:]}")
     run.record("kafka isolation", passed=[case[0] for case in cases])
     network = (
         ("no label", "no-label", "kafka.kafka.svc 9093"),
@@ -855,9 +874,38 @@ def primary(run: Run) -> str:
     return found.group(0) if found else ""
 
 
+def valkey_prefixes(repo: Path) -> list[tuple[str, str, str]]:
+    """Return the store, the user and the beginning of the keys of every entry."""
+    path = repo / pt.ADDONS_DIR / VALKEY / "values.yaml"
+    return [
+        (store, user["name"], key.removesuffix("*"))
+        for store, users in pt._load_yaml_file(path)["users"].items()
+        for user in users
+        for key in user["keys"]
+    ]
+
+
+def every_user_drill(run: Run, hosts: Mapping[str, str]) -> None:
+    """Every user writes its own keys and reads those of no other, in both stores."""
+    entries = valkey_prefixes(run.cfg.repo)
+    refused = 0
+    for store, user, prefix in entries:
+        text = ask(run, user, hosts[store], f"set {prefix}own 1")
+        expect(text == "OK", f"{user} cannot write its own key {prefix}own: {text}")
+        for other, owner, foreign in entries:
+            if owner == user:
+                continue
+            text = ask(run, user, hosts[other], f"get {foreign}own")
+            denied = "NOPERM" in text or "WRONGPASS" in text
+            expect(denied, f"{user} reads {foreign}own of {owner}: {text}")
+            refused += 1
+    run.record("valkey users", users=len(entries), foreign_reads_refused=refused)
+
+
 def valkey_isolation_drill(run: Run) -> None:
     """S5.1 and S5.6: a user reaches only its own keys and no command shows others."""
     cache, history = primary(run), "valkey-history-0"
+    every_user_drill(run, {"cache": cache, "history": history})
     allowed = (
         ("user-service", cache, "set us:drill 1", "OK"),
         ("user-service", cache, "incr us:lockout", "1"),

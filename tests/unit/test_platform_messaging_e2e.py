@@ -96,7 +96,7 @@ class Cluster:
             (r"must-fail", "org.apache.kafka.common.errors.TimeoutException: x"),
             (
                 r"properties acks=all.*anonymous|/client/anonymous",
-                "DisconnectException: refused",
+                "WARN Bootstrap broker kafka:9093 (id: -1) disconnected",
             ),
             (r"/client/wrong", "SaslAuthenticationException: failed"),
             (r"iam-control\.properties .*echo|'x' \|.*iam-control", me.DENIED),
@@ -112,6 +112,8 @@ class Cluster:
         """Return the answers of the two stores."""
         return [
             (r"cli -h \S+ ping", "Error: Connection reset by peer"),
+            (r"--group iam-control-user-events", "own\nTimeoutException"),
+            (r"--user \S+ get \w+:own$", "NOPERM keys"),
             (r"--tls --cacert /client/ca.crt get x", "NOAUTH Authentication required."),
             (r"user-service get rl:|user-service set cs:", "NOPERM keys"),
             (r"gateway-service get us:|1 us:drill", "NOPERM keys"),
@@ -314,7 +316,12 @@ FAILURES = [
     ("provision", r"logs -n kafka", "changes: 1\n", r"changes \[1, 1\]"),
     ("policy", r"--dry-run=server", "", "the policy admits: the grants"),
     ("isolation", r"'own'", "AuthorizationException", "own topic failed"),
+    ("isolation", r"'own'", "TimeoutException", "own topic failed"),
+    ("isolation", r"user-events", "TimeoutException", "read shows no message"),
+    ("isolation", r"/client/anonymous", "TimeoutException", "no login was not"),
     ("isolation", r"/client/wrong", "", "a wrong password was not refused"),
+    ("valkey-isolation", r"core-service set cs:own", "", "core-service cannot write"),
+    ("valkey-isolation", r"core-service get us:own", "1", "reads us:own of user"),
     ("isolation", r"kafka-client .*svc 9093", 1, "port of the clients is closed"),
     ("isolation", r"no-label ", "", "lets a pod through: no label"),
     ("valkey-isolation", r"set us:drill", "ERR", "user-service: set us:drill 1"),

@@ -15,8 +15,12 @@ on:
       - charts/vilna-service/templates/_all.tpl
       - charts/vilna-service/templates/_kafka.tpl
       - charts/vilna-service/templates/_validate.tpl
+      - charts/vilna-service/values.yaml
+      - charts/vilna-service/values.schema.json
+      - tests/charts/vilna-service-consumer/**
       - tests/fixtures/platform/messaging/**
       - scripts/platform_messaging_e2e.py
+      - scripts/platform_tree.py
       - .github/workflows/messaging-e2e.yml
   workflow_dispatch:
 
