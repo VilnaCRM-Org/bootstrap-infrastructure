@@ -256,7 +256,7 @@ Start it **before** the merge or the workflow, on a machine that stays awake. Te
 Every 10 seconds a line shows the share of each version. It ends:
 
 - with `UNTIL_SETTLED=1`, when two versions answered and then one alone for 5 minutes, whichever it is;
-- with Ctrl-C at any time, and always after 120 minutes (`MINUTES=<number>` changes that).
+- with Ctrl-C at any time (`make` then adds `Interrupt`, which is no failure), and always after 120 minutes (`MINUTES=<number>` changes that).
 
 The report has the requests per second, the codes, each bad answer, the first and last answer of every version, the longest
 time without a good answer, and start and end of each share of the requests. The shares are found in the answers and not

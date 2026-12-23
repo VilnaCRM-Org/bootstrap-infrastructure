@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import math
 import re
 import signal
 import ssl
@@ -160,13 +161,23 @@ def _clients(value: str) -> int:
     return int(value)
 
 
+def _minutes(value: str) -> float:
+    try:
+        minutes = float(value)
+    except ValueError:
+        minutes = math.nan
+    if not 0 < minutes < math.inf:
+        raise argparse.ArgumentTypeError("a positive number")
+    return minutes
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Measure a public site from outside.")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--host", type=_host, help="Host to ask, such as example.com.")
     source.add_argument("--report", type=Path, help="Only read this log again.")
     parser.add_argument("--clients", type=_clients, default=CLIENTS)
-    parser.add_argument("--minutes", type=float, default=120, help="Longest time.")
+    parser.add_argument("--minutes", type=_minutes, default=120, help="Longest time.")
     parser.add_argument(
         "--until-settled",
         action="store_true",

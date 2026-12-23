@@ -77,6 +77,14 @@ def test_a_newer_release_replaces_the_canary() -> None:
     ]
 
 
+def test_a_short_canary_between_quiet_hours_is_found() -> None:
+    assert _shape(_run((3400, "a"), (360, "ab"), (3400, "a"))) == [
+        (0, {"a": 100}),
+        (3400, {"a": 50, "b": 50}),
+        (3760, {"a": 100}),
+    ]
+
+
 def test_a_small_drift_is_no_new_weight() -> None:
     drift = _run((600, "ab"), (600, "ab" * 12 + "a"), rate=40)
     assert len(timeline.phases(drift)) == 1
@@ -108,6 +116,15 @@ def test_settled_needs_a_rollout_and_then_one_version(
     parts: list[tuple[int, str]], expected: bool
 ) -> None:
     assert timeline.settled(_run(*parts, rate=2), 300) is expected
+
+
+def test_an_outage_is_not_a_version_that_answers_alone() -> None:
+    canary = _run((60, "ab"), rate=2)
+    back = Answer(T0 + 420, 0.1, "200", NEW)
+    assert timeline.settled([*canary, back], 300) is False
+    steady = _run((60, "ab"), (310, "b"), rate=2)
+    down = Answer(T0 + 410, 5, "TimeoutError")
+    assert timeline.settled([*steady, down], 300) is False
 
 
 def test_nothing_is_settled_without_a_good_answer() -> None:
@@ -270,7 +287,7 @@ def test_until_settled_ends_after_the_rollout(
         _options("--minutes", "0.01", *(["--until-settled"] if wanted else []))
     )
     begin = time.monotonic()
-    late = Answer(T0 + 400, 0.1, "200", NEW)
+    late = Answer(T0 + 371, 0.1, "200", NEW)
     site.measure(options, recorder, threading.Event(), lambda _host: late)
     assert (time.monotonic() - begin < 0.5) is wanted
 
@@ -304,6 +321,10 @@ def test_an_old_log_is_never_overwritten(
         ["--host", "example.test", "--clients", "0"],
         ["--host", "example.test", "--clients", "21"],
         ["--host", "example.test", "--clients", "x"],
+        ["--host", "example.test", "--minutes", "0"],
+        ["--host", "example.test", "--minutes", "nan"],
+        ["--host", "example.test", "--minutes", "inf"],
+        ["--host", "example.test", "--minutes", "x"],
         ["--host", "example.test", "--report", "log"],
     ],
 )

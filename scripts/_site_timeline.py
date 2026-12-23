@@ -21,6 +21,11 @@ from itertools import accumulate, pairwise
 MIN_GAIN = 15.0
 # Smaller changes than 5 percentage points are noise of the load balancing.
 MIN_CHANGE = 0.05
+# The change is measured on this many answers on each side, about half a minute. Over a
+# longer time a short canary between two quiet hours would look like nothing.
+NEARBY = 1000
+# A version answers alone only while good answers come at least this often, in seconds.
+MAX_SILENCE = 30.0
 MAX_LISTED = 20
 SHORT = 8
 
@@ -80,9 +85,13 @@ def _cut(sums: Mapping[str, list[int]], low: int, high: int) -> int | None:
     for middle in range(low + 1, high):
         left, right = part(low, middle), part(middle, high)
         gain = _fit(left) + _fit(right) - whole
-        if gain > best and _change(left, right) >= MIN_CHANGE:
+        if gain > best:
             best, where = gain, middle
-    return where
+    if where is None:
+        return None
+    left = part(max(low, where - NEARBY), where)
+    right = part(where, min(high, where + NEARBY))
+    return where if _change(left, right) >= MIN_CHANGE else None
 
 
 def phases(answers: Sequence[Answer]) -> list[Phase]:
@@ -126,9 +135,13 @@ def settled(answers: Sequence[Answer], seconds: float) -> bool:
     good = [item for item in answers if item.good]
     if not good:
         return False
-    recent = bisect_left(good, good[-1].start - seconds, key=lambda item: item.start)
+    since = good[-1].start - seconds
+    recent = bisect_left(good, since, key=lambda item: item.start)
     before = {item.commit for item in good[:recent]}
-    return len({item.commit for item in good[recent:]}) == 1 and len(before) > 1
+    moments = [since, *(item.start for item in good[recent:]), answers[-1].start]
+    steady = all(after - last <= MAX_SILENCE for last, after in pairwise(moments))
+    alone = len({item.commit for item in good[recent:]}) == 1
+    return steady and alone and len(before) > 1
 
 
 def _clock(moment: float) -> str:

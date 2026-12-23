@@ -30,7 +30,7 @@ BI=VilnaCRM-Org/bootstrap-infrastructure WEB=VilnaCRM-Org/website
 ### The bad version
 
 It differs from a good one only in `deploy/chart/values-test.yaml` of `website`. Its liveness probe asks for a path that
-does not exist, so Kubernetes restarts the container about every two minutes. The site itself is good, so
+does not exist, so Kubernetes restarts the container 2 to 4 minutes after its start, and then about every 4 minutes. The site itself is good, so
 `/version.json` still names the commit and the drill can be measured. The pull request adds this below
 `priorityClassName: vilna-test`:
 
@@ -44,7 +44,7 @@ does not exist, so Kubernetes restarts the container about every two minutes. Th
 ```
 
 - **Why the analysis catches it.** The check `restarts` allows no restart. It looks first 5 minutes after the canary has
-  its weight, and the container has restarted once or twice by then. While it restarts, the canary answers nothing for some
+  its weight, and the container has restarted once by then. While it restarts, the canary answers nothing for some
   seconds, so the check of the errors can fail too.
 - **Why it cannot hurt prod.** Three things stand between:
   1. The change is in the values of test only. In prod the same release runs with the normal probe. Rendered on 2026-12-23:
@@ -95,10 +95,10 @@ serves the one before.
 
 | # | Who | Do | Must be seen |
 | --- | --- | --- | --- |
-| 6 | Owner | `gh workflow run release-pr.yml -R "$BI" -f service=website -f source-sha=<commit A>` | A release pull request names A |
+| 6 | Owner | Close a release pull request of B, if the schedule has opened one. It would block step 8. Then `gh workflow run release-pr.yml -R "$BI" -f service=website -f source-sha=<commit A>` | A release pull request names A |
 | 7 | Claude, then owner | Claude starts `make measure-site HOST=vilnacrmtest.com UNTIL_SETTLED=1`. Then the owner merges the release pull request of A | |
-| 8 | Owner | **At once** `gh workflow run release-pr.yml -R "$BI" -f service=website -f allow-stale-predecessor=true` | After about 2 minutes a release pull request names B, with a warning about the last release |
-| 9 | Owner | Merge it as soon as the live line shows A with about half of the requests, and before A has been there for 8 minutes. After about 10 minutes the canary is finished, and this would be a normal release | A disappears less than 3 minutes after the merge. B gets half of the requests, and after about 10 minutes all |
+| 8 | Owner | **At once** `gh workflow run release-pr.yml -R "$BI" -f service=website -f source-sha=<commit B> -f allow-stale-predecessor=true` | After about 2 minutes a release pull request names B, with a warning about the last release |
+| 9 | Owner | Merge it as soon as the live line shows A with about half of the requests, and before A has been there for 6 minutes. After about 10 minutes the canary is finished, and the commit needs up to 3 to arrive. Later it is a normal release and not this drill | A disappears less than 3 minutes after the merge. B gets half of the requests, and after about 10 minutes all |
 | 10 | Owner | Merge no release for a little over two hours. Start `gh workflow run promote.yml -R "$BI"` | Test serves B alone. Prod gets it by itself when `deploy/prod` has a verdict |
 
 `allow-stale-predecessor` is right here. B was built before the release of A, so it lacks the files of A, which only test
@@ -124,12 +124,16 @@ Both versions are good, so visitors see no difference.
 **Know the price:** the release that is rolled back never returns to prod. The next newer one can, after its two hours.
 Choose a release that can wait.
 
+**Do not miss it.** As soon as the launch release is healthy, any scheduled run of `promote.yml` can promote the next one,
+with nobody measuring. So open an issue with the label `hold-prod` in `website` before the launch ends, and let the owner
+close it right before step 1.
+
 | # | Who | Do | Must be seen |
 | --- | --- | --- | --- |
-| 1 | Owner | `gh workflow run promote.yml -R "$BI"`, when test serves the release alone. It waits through the rest of the two hours by itself | The log of the run says that only time is missing |
+| 1 | Owner | Close the `hold-prod` issue, then `gh workflow run promote.yml -R "$BI"`, when test serves the release alone. It waits through the rest of the two hours by itself | The log of the run says that only time is missing |
 | 2 | Claude, then owner | When the job `Deploy the release to prod` starts, Claude starts `make measure-site HOST=vilnacrm.com UNTIL_SETTLED=1` | A second version answers within 1 to 4 minutes, with 25 % of the requests, and with 50 % about 10 minutes later |
 | 3 | Owner | While it has 25 %: `gh workflow run service-rollback.yml -R "$BI"`, without a tag | The run says which release replaced which. The new version disappears less than 3 minutes after the commit |
-| 4 | Owner | `gh workflow run promote.yml -R "$BI"` | The job `watch` calls the rollback healthy after about 5 minutes |
+| 4 | Owner | `gh workflow run promote.yml -R "$BI"` | The job `watch` calls the rollback healthy after about 10 to 12 minutes, because the watch of the replaced release ends first |
 
 **What to read.** The time of the rollback commit, and the last answer of the new version in the report:
 

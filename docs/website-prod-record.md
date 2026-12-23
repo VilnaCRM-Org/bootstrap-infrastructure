@@ -16,6 +16,7 @@ decides, accepts and signs. Nobody writes for the owner.
 | The apex answers with the website | not measured yet | Step 19. **The 7 days begin here** |
 | The verdict `healthy` | not measured yet | Tag `prod/healthy-<commit>`, run of `promote.yml` |
 | `make check-served-assets` and `make smoke-prod`, both hosts | not measured yet | Output |
+| Alerts of the error budget and the probes are active, on day 1 (S19.6) | not measured yet | [Observability](observability.md#who-sees-an-alert), first runs of both probes |
 | Bad answers between the apply and the end of the checks | not measured yet | Report of `make measure-site HOST=vilnacrm.com` |
 
 Copy the date into [Time to first serve](time-to-first-serve.md#dates-of-the-first-serves) too.
@@ -58,18 +59,22 @@ fix. A breach before the first serve of crm does not restart a window.
 | End: 7 days later | not measured yet |
 
 **What is a breach?** The plan names 99.5 % a month for the API (NFR-1) and no objective for the website before S19.13.
-Proposal until then, for the owner to accept: an alert `ErrorBudgetBurnFast` or `ErrorBudgetBurnSlow`, or more than 50
-minutes of failed probes in the 7 days, which is 0.5 % of them.
+Proposal until then, for the owner to accept: an alert `ErrorBudgetBurnFast` or `ErrorBudgetBurnSlow`, or outages of more
+than 50 minutes together, which is 0.5 % of 7 days. An outage counts from the last good probe to the next good one, unless
+something else shows that it was shorter. So after a failed probe start **Uptime check** by hand, again and again until it
+is green.
 
 Accepted: to be recorded by the owner.
 
 **What can be seen.** No alert of the cluster reaches a person yet, and nobody has kube credentials for prod
 ([Who sees an alert](observability.md#who-sees-an-alert)). Until that changes, write "not visible" for the alerts, never
-"none". The probes from outside run about twice an hour at best, so a short outage can be missed:
+"none". The probes from outside are planned every 30 minutes, but in December 2026 GitHub started **Uptime check** only 4 to
+5 times a day. So an outage of some hours can be missed. Set `START` to the day of the first serve:
 
 ```bash
+START=YYYY-MM-DD
 gh issue list -R VilnaCRM-Org/website --label uptime-alert --state all --json number,createdAt,closedAt,url
-gh run list -R VilnaCRM-Org/website --workflow uptime-check.yml --limit 400 --json conclusion,createdAt --jq 'group_by(.conclusion) | map({(.[0].conclusion): length}) | add'
+gh run list -R VilnaCRM-Org/website --workflow uptime-check.yml --created ">=$START" --limit 400 --json conclusion,createdAt --jq 'group_by(.conclusion) | map({(.[0].conclusion): length}) | add'
 gh issue list -R VilnaCRM-Org/bootstrap-infrastructure --label contabo-site-probe --state all --json number,createdAt,closedAt,url
 gh issue list -R VilnaCRM-Org/website --label hold-prod --state all --json number,createdAt,closedAt,url
 ```
