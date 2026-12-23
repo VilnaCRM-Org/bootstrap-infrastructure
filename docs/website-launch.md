@@ -1,6 +1,6 @@
 # Website launch: from today to the first serve in prod
 
-The one order of all steps from 2026-12-23 until `https://vilnacrm.com` serves the website.
+The one order of all steps until `https://vilnacrm.com` served the website, on 2026-12-23.
 The details stay in the linked pages. When a page gives another order for the launch, this page
 wins. Tick a step only when you saw what the column "Must be seen" says. Otherwise stop.
 
@@ -12,33 +12,31 @@ wins. Tick a step only when you saw what the column "Must be seen" says. Otherwi
   step than this page is not approved.
 - **Permanent** marks what nobody can take back.
 
-## Where we are on 2026-12-23
+## Where we are after the launch
+
+The website is open in prod since 2026-12-23. The steps below stay as the record of the order, and
+for the way back. State of 2026-12-23, 23:45 (Asia/Tbilisi):
 
 | Fact | How it was seen |
 | --- | --- |
-| Test serves version 1.8.0, commit `2a43b00e` ([website#602](https://github.com/VilnaCRM-Org/website/pull/602)). It cannot go to prod, see [below](#the-release-that-must-not-go-to-prod) | `https://vilnacrmtest.com/version.json` |
-| Cloudflare keeps a missing script of test for a year | Second request of a missing chunk: 404, `immutable`, `cf-cache-status: HIT` |
-| The live Cloudflare tokens cannot set the rule against that | [Why](cloudflare-edge-tls.md#static-404-cache-rule-issue-694) |
-| The label `hold-prod` and the required check `release / Release shape` exist in `website` (step 6), and `PROMOTION_AUTOMATION_ENABLED` is `true` (step 7). The branch `deploy/prod` does not exist yet, and [website#603](https://github.com/VilnaCRM-Org/website/issues/603) holds every promotion | GitHub |
-| The backup buckets of prod are applied (step 11) | [Run 51353443808](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51353443808) |
-| Pull request A of step 13 (#893) is merged: the policies and the namespaces of prod | GitHub |
-| The apex, `www` and `app` of `vilnacrm.com` have no address in the DNS | `dig` |
-| In prod all add-ons of the website are off. The three servers run and are paid | `platform/addons/*/values-prod.yaml` |
+| `www.vilnacrm.com` answers since 23:16 and `vilnacrm.com` since 23:33, with version 1.9.0, commit `bede51cc` | `/version.json` from outside; applies [51415048888](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51415048888) and [51417762817](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51417762817) |
+| `app.vilnacrm.com` serves the holding page | 200, title and `noindex` |
+| `deploy/prod` is at `119d543c`, and the watch called it healthy | Tag `prod/healthy-119d543c…` in `website`, [run 51420501705](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51420501705) |
+| `PROMOTION_AUTOMATION_ENABLED` is `true`, and the hold [website#603](https://github.com/VilnaCRM-Org/website/issues/603) is closed | GitHub |
+| Test serves the same commit | `https://vilnacrmtest.com/version.json` |
 
 ### The release that must not go to prod
 
-**Never promote a release that cannot render in prod.** The promotion does not check this. Until step 20 nobody watches
-prod, so `deploy/prod` gets no verdict and refuses everything newer
-([why](service-release.md#the-state-of-a-deployment)). Later the watch calls such a release failed after an hour.
+**Never promote a release that cannot render in prod.** The promotion does not check this. Until step 20 nobody watched
+prod, so `deploy/prod` got no verdict and refused everything newer
+([why](service-release.md#the-state-of-a-deployment)). Since then the watch calls such a release failed after an hour.
 
 `2a43b00e` is such a release. It was built before step 5, so its chart does not have `missingChunksNotCached` for prod.
-The release that contains step 5 ([website#601](https://github.com/VilnaCRM-Org/website/pull/601)) must be promoted
+The release that contains step 5 ([website#601](https://github.com/VilnaCRM-Org/website/pull/601)) was promoted
 instead, before the prod deploy of step 16.
 
-Until then the issue [website#603](https://github.com/VilnaCRM-Org/website/issues/603) with the label `hold-prod` stops
-every promotion. Only the owner lifts it: as the first action of step 10, when test serves the release of step 8 and step 9 is good.
-Expect the full two hours in test after that: a run that finds a hold ends at once, and the schedule alone is often too
-late to count them.
+Until then the issue [website#603](https://github.com/VilnaCRM-Org/website/issues/603) with the label `hold-prod` stopped
+every promotion. The owner lifted it on 2026-12-23. A run that finds a hold ends at once.
 
 ## Decisions of the owner
 
