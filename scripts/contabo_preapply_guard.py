@@ -1338,7 +1338,11 @@ def _edge_cache_enabled(config: Mapping[str, Any]) -> bool:
 def _edge_cache_app(config: Mapping[str, Any]) -> bool:
     """Return True only for ``edgeCache.app: true`` while ``enabled`` is true."""
     edge_cache = config.get(EDGE_CACHE_KEY)
-    return _edge_cache_enabled(config) and edge_cache.get("app") is True
+    return (
+        _edge_cache_enabled(config)
+        and isinstance(edge_cache, Mapping)
+        and edge_cache.get("app") is True
+    )
 
 
 def _optional_string(value: object) -> str | None:
