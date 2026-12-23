@@ -19,7 +19,7 @@ wins. Tick a step only when you saw what the column "Must be seen" says. Otherwi
 | Test serves version 1.8.0, commit `2a43b00e` ([website#602](https://github.com/VilnaCRM-Org/website/pull/602)). It cannot go to prod, see [below](#the-release-that-must-not-go-to-prod) | `https://vilnacrmtest.com/version.json` |
 | Cloudflare keeps a missing script of test for a year | Second request of a missing chunk: 404, `immutable`, `cf-cache-status: HIT` |
 | The live Cloudflare tokens cannot set the rule against that | [Why](cloudflare-edge-tls.md#static-404-cache-rule-issue-694) |
-| The label `hold-prod` and the required check `release / Release shape` exist in `website` (step 6), and `PROMOTION_AUTOMATION_ENABLED` is `true` (step 7). The branch `deploy/prod` does not exist yet | GitHub |
+| The label `hold-prod` and the required check `release / Release shape` exist in `website` (step 6), and `PROMOTION_AUTOMATION_ENABLED` is `true` (step 7). The branch `deploy/prod` does not exist yet, and [website#603](https://github.com/VilnaCRM-Org/website/issues/603) holds every promotion | GitHub |
 | The backup buckets of prod are applied (step 11) | [Run 51353443808](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51353443808) |
 | Pull request A of step 13 (#893) is merged: the policies and the namespaces of prod | GitHub |
 | The apex, `www` and `app` of `vilnacrm.com` have no address in the DNS | `dig` |
@@ -27,14 +27,17 @@ wins. Tick a step only when you saw what the column "Must be seen" says. Otherwi
 
 ### The release that must not go to prod
 
-`2a43b00e` was built before step 5. Its chart does not have `missingChunksNotCached` for prod, so it does not render
-there. The release that contains step 5 ([website#601](https://github.com/VilnaCRM-Org/website/pull/601)) must be promoted
-before the prod deploy of step 16.
+**Never promote a release that cannot render in prod.** Prod would never serve it, so `deploy/prod` has no verdict and
+refuses everything newer ([why](service-release.md#the-state-of-a-deployment)). The promotion does not check this.
 
-The promotion does not know this. It would write `2a43b00e` to `deploy/prod` after its two hours in test, and nothing
-newer could follow, because a release that prod never served gets no verdict
-([why](service-release.md#the-state-of-a-deployment)). So an issue with the label `hold-prod` must be open in `website`
-until the release of step 8 is merged. Then the owner closes it, because only the release that `main` names can go to prod.
+`2a43b00e` is such a release. It was built before step 5, so its chart does not have `missingChunksNotCached` for prod.
+The release that contains step 5 ([website#601](https://github.com/VilnaCRM-Org/website/pull/601)) must be promoted
+instead, before the prod deploy of step 16.
+
+Until then the issue [website#603](https://github.com/VilnaCRM-Org/website/issues/603) with the label `hold-prod` stops
+every promotion. Only the owner lifts it: after the release of step 8 is merged and test serves it, and before step 10.
+Expect the full two hours in test after that: a run that finds a hold ends at once, and the schedule alone is often too
+late to count them.
 
 ## Decisions of the owner
 
@@ -61,9 +64,9 @@ that step.
 | 5 | Claude, owner merges himself, no auto-merge | In `website`: `missingChunksNotCached: true` in `deploy/chart/values-prod.yaml` | The run of `publish.yml` on `main` is green | Revert |
 | 6 | Owner | In `website`: `gh label create hold-prod -R VilnaCRM-Org/website`. Then make `release / Release shape` a required check of `main` ([Proposed rules](service-release.md#proposed-rules-for-main)). Done on 2026-12-23 | The check is listed as required on an open pull request | Delete the ruleset |
 | 7 | Owner | `gh variable set PROMOTION_AUTOMATION_ENABLED --body true -R VilnaCRM-Org/bootstrap-infrastructure`, then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure` | The run says `test serves <commit>`. **Wait for this line before step 8:** a release can go to prod only after another one was observed. Done on 2026-12-23 | Delete the variable |
-| 8 | Owner | `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure`, then merge the pull request `chore(#438): release ...` in `website`. After the merge close the [`hold-prod` issue](#the-release-that-must-not-go-to-prod) | The pull request names the commit of step 5 or a newer one, never `2a43b00e`. The status page shows the canary steps to their end, and `/version.json` of test names the new commit | A bad canary stops by itself. Then fix on `main`, wait 20 minutes, release again |
+| 8 | Owner | `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure`, then merge the pull request `chore(#438): release ...` in `website` | The pull request names the commit of step 5 or a newer one, never `2a43b00e`. The status page shows the canary steps to their end, and `/version.json` of test names the new commit | A bad canary stops by itself. Then fix on `main`, wait 20 minutes, release again |
 | 9 | Claude | In `website`: `make check-served-assets SITE_URL=https://vilnacrmtest.com COMMIT=<full commit>` | No missing file | Release a newer commit |
-| 10 | Owner | `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`. Merge no other release for a little over two hours after the canary | The run ends with a promotion of the commit of step 8. `deploy/prod` exists, with a tag `prod/<date>.1`. **Permanent:** the branch and its tags can never be rewritten or deleted | Nothing in prod reads the branch before step 16. But no newer release can replace the record before step 20, so check the commit first |
+| 10 | Owner | When step 9 is good, close the [`hold-prod` issue](#the-release-that-must-not-go-to-prod). Then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`. Merge no other release for a little over two hours after that | The run ends with a promotion of the commit of step 8. `deploy/prod` exists, with a tag `prod/<date>.1`. **Permanent:** the branch and its tags can never be rewritten or deleted | Nothing in prod reads the branch before step 16. But no newer release can replace the record before step 20, so check the commit first |
 
 After step 10 the measurements of [step 17 of the release order](service-release.md#owner-steps) are possible in
 test. They are not a condition of the launch. If you do them, finish with a good release that test serves alone. It is
