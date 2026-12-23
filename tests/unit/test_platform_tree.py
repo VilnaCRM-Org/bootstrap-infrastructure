@@ -1151,13 +1151,13 @@ def test_walk_merge_and_dig() -> None:
 
 def test_tree_digest_matches_platform_versions(tree: Path) -> None:
     pv = importlib.import_module("platform_versions")
-    write(tree, f"{ADDON}/.DS_Store", b"finder")
     assert pt.tree_digest(tree / ADDON) == pv._tree_digest(tree / ADDON)
 
 
-def test_tree_digest_refuses_a_python_cache(tree: Path) -> None:
-    write(tree, f"{ADDON}/files/__pycache__/report.cpython-314.pyc", b"cache")
-    with pytest.raises(pt.UsageError, match="delete this Python cache"):
+@pytest.mark.parametrize("name", ["__pycache__/x.cpython-314.pyc", ".DS_Store"])
+def test_tree_digest_refuses_what_tools_leave(tree: Path, name: str) -> None:
+    write(tree, f"{ADDON}/templates/nested/{name}", b"x")
+    with pytest.raises(pt.UsageError, match="must not be in a pinned chart"):
         pt.tree_digest(tree / ADDON)
 
 

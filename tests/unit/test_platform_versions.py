@@ -521,7 +521,7 @@ def test_u30_malformed_local_digest_is_pv005_only(tmp_path: Path) -> None:
     assert rules_of(run_data(tmp_path, data, fixture=True)) == ["PV005"]
 
 
-def test_tree_digest_algorithm_is_stable_and_ignores_noise(tmp_path: Path) -> None:
+def test_tree_digest_algorithm_is_stable(tmp_path: Path) -> None:
     chart = _copy_chart(tmp_path)
     digest = pv._tree_digest(chart)
     lines = "".join(
@@ -531,16 +531,17 @@ def test_tree_digest_algorithm_is_stable_and_ignores_noise(tmp_path: Path) -> No
         if item.is_file()
     )
     assert digest == "sha256:" + hashlib.sha256(lines.encode()).hexdigest()
-    (chart / ".DS_Store").write_bytes(b"noise")
     (chart / "templates" / "extra.yaml").write_text("a: 1\n", encoding="utf-8")
     assert pv._tree_digest(chart) != digest
 
 
-def test_tree_digest_refuses_a_python_cache(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["__pycache__", ".DS_Store"])
+def test_tree_digest_refuses_what_tools_leave(tmp_path: Path, name: str) -> None:
     """Neither a digest that CI cannot repeat nor a file that nobody checks."""
     chart = _copy_chart(tmp_path)
-    (chart / "templates" / "__pycache__").mkdir()
-    with pytest.raises(pv.UsageError, match="delete this Python cache"):
+    nested = chart / "templates" / "nested" / name
+    nested.mkdir(parents=True)
+    with pytest.raises(pv.UsageError, match="must not be in a pinned chart"):
         pv._tree_digest(chart)
 
 
