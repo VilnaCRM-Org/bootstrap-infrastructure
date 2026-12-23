@@ -30,12 +30,15 @@ spec:
     - name: databases
       rules:
         # A segment waits, and none has left in the last 5 minutes (FR-15). An idle server
-        # writes none, so its age alone says nothing. -1 means that none ever left.
+        # writes none, so its age alone says nothing. -1 means that none ever left. Only the
+        # primary has the age, so what lies around on a standby is not reported.
         - alert: DatabaseArchiveLag
           expr: >-
             max by (pod) (cnpg_collector_pg_wal_archive_status{ {{- $own }},value="ready"}) > 0
-            unless on (pod)
-            max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{ {{- $own }}} >= 0) < 300
+            and on (pod) (
+              max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{ {{- $own }}}) >= 300
+              or max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{ {{- $own }}}) < 0
+            )
           for: 1m
           labels:
             severity: critical

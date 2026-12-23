@@ -356,7 +356,7 @@ noted.
 5. On kind it prints `e2e: netpol probes skipped on kind (enforcement proof runs
    on k3d with kube-router)`. On k3d it runs the NetworkPolicy matrix (T2-T11):
    - Stand-in namespaces (`tenancy-open`, `edge`, `observability`, `flags-test`,
-     `kafka-test`, `kafka`, `valkey-test`, `databases-test`) are created when
+     `kafka-test`, `kafka`, `valkey-test`, `databases`) are created when
      absent, each with a listener pod from the pinned probe image
      (`build_images.netpol-probe`, UID 65534, PSA `restricted`).
    - External stand-in: a Docker network on the first free `/28` of TEST-NET-2

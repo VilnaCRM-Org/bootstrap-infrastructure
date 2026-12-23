@@ -43,6 +43,7 @@ tests:
       - equal: {path: spec.postgresql.parameters.io_method, value: worker}
       - equal: {path: spec.enableSuperuserAccess, value: false}
       - equal: {path: spec.postgresql.pg_hba, value: [hostnossl all all all reject]}
+      - equal: {path: spec.postgresql.parameters.log_parameter_max_length, value: "0"}
   - it: three instances in prod, one per node, and a commit waits for one standby
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
     set: {cluster.allowFirstRelease: true}
@@ -112,6 +113,7 @@ tests:
     documentSelector: {path: kind, value: Pooler}
     asserts:
       - equal: {path: spec.pgbouncer.poolMode, value: transaction}
+      - equal: {path: spec.deploymentStrategy.rollingUpdate, value: {maxSurge: 0, maxUnavailable: 1}}
       - equal: {path: spec.pgbouncer.parameters.max_prepared_statements, value: "200"}
       - equal:
           path: spec.pgbouncer.parameters.track_extra_parameters
@@ -149,6 +151,13 @@ tests:
       - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: "Prune=false,Delete=false"}
 
   # Backups
+  - it: another major version writes to another archive
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.image.tag: 18.7-202612070809-minimal-trixie}
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - equal: {path: "spec.plugins[0].parameters", value: {barmanObjectName: pg, serverName: pg-18}}
   - it: the window is 14 days in prod
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
     set: {cluster.allowFirstRelease: true}

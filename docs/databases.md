@@ -150,10 +150,11 @@ spec:
     - name: pg
       plugin:
         name: barman-cloud.cloudnative-pg.io
-        parameters: {barmanObjectName: pg, serverName: pg}
+        parameters: {barmanObjectName: pg, serverName: pg-19}
 ```
 
-`barmanObjectName: pg` also brings the key.
+`barmanObjectName: pg` also brings the key. `serverName` is `pg-` and the major version that
+wrote the backup; each major version has its own archive.
 
 The network policies select the cluster `pg` by name, so a restore through Argo CD needs its
 own policy; story S2.8 adds it with the drill. A target before the first base backup fails
@@ -191,7 +192,16 @@ cluster:
     digest: sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
 ```
 
-A later change of the tag to 19 makes the operator run `pg_upgrade` in place.
+A later change of the tag to 19 makes the operator run `pg_upgrade` in place; the services are
+down meanwhile. The chart then writes to a new archive, `pg-19`, and `pg-18` stays as it is:
+
+1. In the same pull request set `backup.schedule` to about an hour after the merge. Until that
+   base backup is completed, version 19 has nothing to restore from.
+2. A point in time before the upgrade needs the image of 18 and `serverName: pg-18`. No restore
+   crosses the upgrade.
+3. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
+
+The spike upgraded a small cluster with one instance and did not test the archive afterwards.
 
 ## Owner steps
 

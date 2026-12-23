@@ -47,11 +47,14 @@ spec:
       - hostnossl all all all reject
     parameters:
       io_method: worker
-      # An idle server still archives its WAL every minute, so little can be lost.
+      # A segment that is not full is archived within a minute, so little can be lost.
       archive_timeout: 60s
       wal_compression: "on"
       pg_stat_statements.track: top
       log_min_duration_statement: 1s
+      # Slow statements without their values: those can be customer data.
+      log_parameter_max_length: "0"
+      log_parameter_max_length_on_error: "0"
       {{- toYaml $cluster.parameters | nindent 6 }}
   {{- if $backup.enabled }}
   plugins:
@@ -59,6 +62,9 @@ spec:
       isWALArchiver: true
       parameters:
         barmanObjectName: pg
+        # An own archive per major version: after an upgrade the new server would write over
+        # the segments that the backups of the old one need.
+        serverName: pg-{{ regexFind "^[0-9]+" $cluster.image.tag }}
   {{- end }}
 {{- range $name, $database := .Values.databases }}
 ---
@@ -105,6 +111,12 @@ spec:
     name: pg
   type: rw
   instances: {{ .Values.pooler.instances }}
+  # No extra pod during a rollout: its connections would exceed the limits of the logins.
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   pgbouncer:
     poolMode: transaction
     parameters:

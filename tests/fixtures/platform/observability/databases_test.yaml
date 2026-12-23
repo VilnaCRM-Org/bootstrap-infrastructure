@@ -20,6 +20,9 @@ tests:
         values: 0x120
       - series: cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics",pod="pg-2"}
         values: 9000x120
+      # A segment left over on a standby, which has no archiver metric.
+      - series: cnpg_collector_pg_wal_archive_status{namespace="observability",job="pg-metrics",pod="pg-3",value="ready"}
+        values: 1x120
       - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-1",value="expected"}
         values: 1x120
       - series: cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",pod="pg-1",value="observed"}

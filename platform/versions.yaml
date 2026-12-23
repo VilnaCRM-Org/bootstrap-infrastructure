@@ -237,7 +237,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:795b3140a93bd45314df13f267d99d298547bc2b39d4980b7b9c5806a5359918
+      digest: sha256:d46a1eee3d21ad3a0ff9f42c2b560a284482fbc475acae7a05409f9328ed05bb
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -322,7 +322,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:f770e8ce5f2198ec60cdf571bbde859047e67d2bf6f4ebe25fdefb3a051e7795
+      digest: sha256:c8c8ceddc8000cc45bade677986688ab51fac02e2163060913bd50bd695b3967
     released: 2026-11-27
     adopted: 2026-12-22
     images:
