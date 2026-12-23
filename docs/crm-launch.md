@@ -6,8 +6,8 @@ The order of all steps until the CRM app answers on `https://app.vilnacrmtest.co
 saw what the column "Must be seen" says. Otherwise stop.
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
-- Begin only after the website serves in prod and its first release is `healthy`
-  ([Website launch](website-launch.md)).
+- The website serves in prod since 2026-12-23, 23:33 Asia/Tbilisi ([Website launch](website-launch.md)). Before part 3 its
+  release must have the tag `prod/healthy-<commit>` in `website`.
 - **Permanent** marks what nobody can take back.
 - Every `gh` command names its repository. Keep the `-R`: the same command in a folder of `crm` works on the wrong one.
 
@@ -54,9 +54,13 @@ Six things are still shared:
 
 ## Decisions of the owner
 
+Decided on 2026-12-24: the CRM gets its own rollouts controller, not one with rights in all namespaces. It costs 50m CPU and
+128 MiB in test, twice that in prod.
+
+Still open. Neither is needed for the merge of the platform pull request:
+
 | Before | Question | Recommended |
 | --- | --- | --- |
-| Step 6 | A second rollouts controller for the CRM, or one with rights in all namespaces? | The second one. It costs 50m CPU and 128 MiB in test, twice that in prod |
 | Step 4 | May the robot merge CRM releases too? `RELEASE_AUTO_MERGE` is one switch for both, and the approval of 2026-12-23 is about the website | Answer before the App is installed on `crm`. If not, the switch must become separate first |
 | Step 10 | The app is public on `app.vilnacrm.com` as soon as it serves. Is it ready for that, with its API? | Only after a check in test |
 
