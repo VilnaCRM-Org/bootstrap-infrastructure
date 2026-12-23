@@ -106,17 +106,38 @@ def _demand(resources: Any) -> Demand:
 
 
 def _has_pods(doc: Mapping[Any, Any]) -> bool:
+    """Tell a pod template from others, such as the one of a SealedSecret."""
     spec = doc.get("spec") or {}
-    return doc.get("kind") == "Pod" or "template" in spec or "jobTemplate" in spec
+    pod = pt._dig(spec, "template", "spec", "containers")
+    return doc.get("kind") == "Pod" or bool(pod) or "jobTemplate" in spec
+
+
+def _containers(pod: Any) -> list[Any]:
+    """Return the resources of what runs all the time, sidecars included.
+
+    An init container runs before the others, so it only counts when it needs more than
+    all of them. That is refused, because the sum would then be too small.
+    """
+    init = pt._dig(pod, "initContainers") or []
+    always = [item for item in init if item.get("restartPolicy") == "Always"]
+    running = [
+        item.get("resources") for item in (pt._dig(pod, "containers") or []) + always
+    ]
+    total = sum(map(_demand, running), Demand())
+    for item in init:
+        one = _demand(item.get("resources"))
+        if item not in always and (one.memory > total.memory or one.cpu > total.cpu):
+            raise pt.UsageError("an init container requests more than its pod")
+    return running
 
 
 def _workload(doc: Mapping[Any, Any], nodes: int) -> tuple[int, list[Any]] | None:
     """Return the number of pods and the resources of each container of one object."""
     kind, spec = doc.get("kind"), doc.get("spec") or {}
     if kind in ("Deployment", "StatefulSet", "DaemonSet"):
-        containers = pt._dig(spec, "template", "spec", "containers") or []
+        containers = _containers(pt._dig(spec, "template", "spec"))
         pods = nodes if kind == "DaemonSet" else int(spec.get("replicas", 1))
-        return pods, [item.get("resources") for item in containers]
+        return pods, containers
     if kind in OPERATOR_KINDS:
         sidecar = [spec.get("configReloaderResources")] if OPERATOR_KINDS[kind] else []
         return int(spec.get("replicaCount", 1)), [spec.get("resources"), *sidecar]

@@ -193,7 +193,8 @@ spec:
         # restart of the receiving side, does not fire.
         - alert: MetricsLost
           expr: >-
-            (sum(increase(vmagent_remotewrite_samples_dropped_total{namespace="observability"}[5m])) or vector(0))
+            (sum(increase(vm_persistentqueue_bytes_dropped_total{namespace="observability"}[5m])) or vector(0))
+            + (sum(increase(vmagent_remotewrite_packets_dropped_total{namespace="observability"}[5m])) or vector(0))
             + (sum(increase(vmalert_remotewrite_dropped_rows_total{namespace="observability"}[5m])) or vector(0))
             + (max(vm_storage_is_read_only{namespace="observability"}) or vector(0)) > 0
           for: 10m

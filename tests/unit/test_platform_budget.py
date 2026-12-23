@@ -52,6 +52,31 @@ def test_pods_and_containers_are_summed() -> None:
     assert demand.limit == 200 * MIB * 8
 
 
+def test_the_template_of_a_sealed_secret_brings_no_pod() -> None:
+    template = {"metadata": {"name": "token"}, "type": "Opaque"}
+    docs = [{"kind": "SealedSecret", "spec": {"template": template}}]
+    assert pb.addon_demand("cert-manager", docs, nodes=1) == pb.Demand()
+
+
+@pytest.mark.parametrize(
+    ("init", "memory"),
+    [
+        ({"resources": resources("100Mi")}, 100),
+        ({"resources": resources("30Mi"), "restartPolicy": "Always"}, 130),
+        ({"resources": resources("101Mi")}, None),
+        ({"resources": resources("1Mi", "51m")}, None),
+    ],
+)
+def test_init_containers(init: Any, memory: int | None) -> None:
+    doc = workload("Deployment", resources())
+    doc["spec"]["template"]["spec"]["initContainers"] = [init]
+    if memory is None:
+        with pytest.raises(pt.UsageError, match="an init container requests more"):
+            pb.addon_demand("edge", [doc], nodes=1)
+    else:
+        assert pb.addon_demand("edge", [doc], nodes=1).memory == memory * MIB
+
+
 def test_custom_resources_of_the_operator_count_with_their_sidecar() -> None:
     sidecar = resources("25Mi")
     agent = {"resources": resources(), "configReloaderResources": sidecar}

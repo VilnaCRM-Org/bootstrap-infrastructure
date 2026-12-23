@@ -42,6 +42,9 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if not (regexMatch "^[1-9][0-9]*d$" (toString .Values.metrics.retention)) -}}
 {{- fail "metrics.retention must be a number of days such as 7d" -}}
 {{- end -}}
+{{- if and (or .Values.alertmanager.heartbeat.enabled .Values.alertmanager.testAlert) (not .Values.services) -}}
+{{- fail "alertmanager.heartbeat and testAlert need at least one entry in services, which brings the rules" -}}
+{{- end -}}
 {{- end -}}
 
 {{/* `true` when the namespace is in `targets`, else empty. */}}

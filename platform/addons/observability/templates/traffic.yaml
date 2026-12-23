@@ -21,13 +21,16 @@ spec:
     {{- $rollout := printf "namespace=\"observability\",exported_namespace=\"%s\",name=\"%s\"" $service.namespace $service.name }}
     - name: {{ $service.name }}-traffic
       rules:
-        # Traefik creates the series of a code at its first answer. rate() would not count that
-        # value, so the share is taken from increase().
+        # Traefik creates the series of a code at its first answer. Only increase_pure() counts
+        # that value whatever its size. It would also count the whole past of Traefik when the
+        # store is new or had a gap, so Traefik must have been measured 6 minutes ago, which is
+        # longer than the window.
         - alert: ServerErrors
           expr: >-
-            sum(increase({{ $routers }}{ {{- $selector }},code=~"5.."}[5m]))
-            > {{ $traffic.errorRatio }} * sum(increase({{ $routers }}{ {{- $selector }}}[5m]))
-            and sum(increase({{ $routers }}{ {{- $selector }},code=~"5.."}[5m])) >= {{ $traffic.minErrors }}
+            sum(increase_pure({{ $routers }}{ {{- $selector }},code=~"5.."}[5m]))
+            > {{ $traffic.errorRatio }} * sum(increase_pure({{ $routers }}{ {{- $selector }}}[5m]))
+            and sum(increase_pure({{ $routers }}{ {{- $selector }},code=~"5.."}[5m])) >= {{ $traffic.minErrors }}
+            and on () (count(up{namespace="observability",job="traefik-metrics"} offset 6m) > 0)
           for: 1m
           labels:
             service: {{ $service.name }}

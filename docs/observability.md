@@ -117,7 +117,7 @@ that CloudFront and AWS WAF had (S36.11).
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `ServiceDown` | A Rollout wants pods and has none available for 2 minutes | critical |
-| `ServerErrors` | More than 1 percent of the answers of 5 minutes are 5xx, and at least 5, for 1 minute | critical |
+| `ServerErrors` | More than 1 percent of the answers of 5 minutes are 5xx, and at least 5, for 1 minute. Silent in the first 6 minutes after the store starts or Traefik was not measured | critical |
 | `SlowResponses` | The p95 is above 0.25 seconds for 5 minutes, with at least 50 requests in each 5 minutes | warning |
 | `TrafficFlood` | More than 1000 requests a minute for 5 minutes. A run of `measure_site.py` can cause it | warning |
 | `TrafficDrop` | The last hour has less than a quarter of the quietest same hour of the days before. Two of those days must have data, and each at least 400 requests | warning |
@@ -170,7 +170,7 @@ from inside the cluster is silent when the cluster is dead. For the website, the
 | `MetricsSourceMissing` | Traefik, kube-state-metrics, Argo Rollouts or Argo CD is not scraped for 10 minutes | warning |
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
 | `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
-| `MetricsLost` | vmagent or vmalert drops data, or the store is read-only, for 10 minutes | critical |
+| `MetricsLost` | The queue of vmagent overflows, the store rejects its data, vmalert drops data, or the store is read-only, for 10 minutes | critical |
 | `MonitoringMemoryHigh` | VictoriaMetrics, vmagent or vmalert uses 80 percent of its memory limit. The other parts do not report theirs | warning |
 | `RulesFail` | vmalert cannot evaluate a rule for 15 minutes | warning |
 | `NotificationsFail` | Alertmanager cannot send, or vmalert cannot reach it, for 10 minutes | critical |
@@ -415,15 +415,21 @@ A new kind or namespace of an add-on needs its AppProject, which the Application
 Nothing orders it before the add-on. When the add-on comes first, Argo CD refuses the sync, tries
 five times and then waits for the next commit. So check after such a merge that `root` and each
 changed add-on are Synced at the merged commit. If one is not, any later commit on `main` starts
-it again.
+it again. The website keeps running meanwhile, because a refused sync changes nothing.
+
+The [status page](status-page.md) shows this for test. In prod nobody can see it yet: there is no
+status page, nobody has kube credentials, and the alerts that would tell are part of the add-on
+that waits. So always follow such a merge with another commit on `main`, 15 minutes later or more,
+when `root` has synced the projects. Any merge that is due anyway will do.
 
 Go back in two pull requests:
 
 1. Revert the whole merge, then put back `platform/projects` and the new namespaces in
    `ADDON_EXTRA_NAMESPACES` of `scripts/platform_tree.py`. The tests, the `Makefile` and the
    scripts must go back with the add-ons, or the checks fail.
-2. Wait until Argo CD has removed the objects. Then revert `platform/projects` and
-   `ADDON_EXTRA_NAMESPACES`.
+2. Wait until Argo CD has removed the objects: the status page shows it for test. For prod, wait a
+   day after the first merge and make sure that another commit followed it. Then revert
+   `platform/projects` and `ADDON_EXTRA_NAMESPACES`. Waiting longer does no harm.
 
 In one step the project may lose a namespace while objects are left in it, and Argo CD can then
 not remove them.

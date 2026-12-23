@@ -42,7 +42,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.10 (#692) Edge logs and metrics | Metrics done | Requests, 4xx and 5xx per route, on the dashboard Edge. Limited requests wait for S36.8. The logs wait for S9.3, the blocked counters for S36.7 |
 | S36.11 (#693) Alert parity | Partly done | This pull request: 5xx, latency, flood, drop, availability. Three differ from the story: the drop compares with the days before and not with a week ago, the latency is judged at 0.25 and not 0.2 seconds, and 5xx count over 5 minutes and from 5 errors on, not over 1 minute (decisions below). Each old alarm is mapped in the [parity matrix](parity-matrix.md). The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
 | S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest is a change of `pulumi/clusters` of its own, which needs a gated run on the live zone |
-| S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. See the proposed drops |
+| S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. Open: tokens that can only write, a plan that shows their scope, and a recorded attempt to delete. See the proposed drops |
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
 | S36.15 (#697) Log archive | Waits | S9.3 |
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
@@ -58,7 +58,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.26 (#708) Policy pack for the new stack | Later | `scripts/contabo_preapply_guard.py` guards the plans today. The rest is a policy pack of its own |
 | S36.27 (#709) Stateful prune safety | Waits | The databases. `Prune=false` protects the namespaces and the CRDs of the Gateway API, Argo Rollouts and the monitoring. Not protected: the CRDs of cert-manager, Sealed Secrets and Traefik. Those of Argo CD have only `Delete=false`. The metrics volume has no such option; the operator keeps it when the store object goes |
 | S36.28 (#710) Rendered diff on pull requests | Waits | Service pull requests, after pull request 900 |
-| S36.29 (#711) RBAC gate | Mostly done | PT015 pins every rule of the pinned add-ons and fails on any change. Open: a check for wildcards in the service charts |
+| S36.29 (#711) RBAC gate | Mostly done | PT015 pins every rule of the pinned add-ons and fails on any change. Open: a check for wildcards in the service charts, and the add-on argocd, whose rules (one with wildcards, from its upstream chart) are not pinned |
 | S36.30 (#712) Scorecard and manifest scan | Half done | The nightly Scorecard runs. The manifest scan belongs to the session on the supply chain |
 | S36.31 (#713) Pins of workflows | Later | No `uses:` with a branch or a tag is left here. The one rule for all repositories is open |
 | S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |

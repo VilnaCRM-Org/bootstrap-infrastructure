@@ -537,7 +537,9 @@ tests:
         values: 70x60
       - series: 'vm_available_memory_bytes{namespace="observability",job="vmsingle-metrics"}'
         values: 100x60
-      - series: 'vmagent_remotewrite_samples_dropped_total{namespace="observability"}'
+      - series: 'vm_persistentqueue_bytes_dropped_total{namespace="observability"}'
+        values: 5x60
+      - series: 'vmagent_remotewrite_packets_dropped_total{namespace="observability"}'
         values: 5x60
       - series: 'vmalert_remotewrite_dropped_rows_total{namespace="observability"}'
         values: 0x60
@@ -574,7 +576,7 @@ tests:
         values: 85x60
       - series: 'vm_available_memory_bytes{namespace="observability",job="vmsingle-metrics"}'
         values: 100x60
-      - series: 'vmagent_remotewrite_samples_dropped_total{namespace="observability"}'
+      - series: 'vmalert_remotewrite_dropped_rows_total{namespace="observability"}'
         values: 0+5x60
       - series: 'vmalert_execution_errors_total{namespace="observability"}'
         values: 0+1x60
@@ -717,7 +719,7 @@ tests:
       - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
         values: 0+20x40
       - series: 'traefik_router_requests_total{namespace="observability",code="503",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
-        values: _x20 8x20
+        values: _x20 40x20
     alert_rule_test:
       - {eval_time: 19m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
       - eval_time: 23m
@@ -727,3 +729,91 @@ tests:
           - exp_labels: {service: website, severity: critical}
             exp_annotations: {summary: "website answers more than 1 percent of the requests with 5xx."}
       - {eval_time: 35m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+
+  - name: a new store sees the errors of the past, which are no alarm
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: _x10 1x30
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: _x10 100000+20x30
+      - series: 'traefik_router_requests_total{namespace="observability",code="503",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: _x10 5000x30
+    alert_rule_test:
+      - {eval_time: 10m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 11m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 12m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 13m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 14m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 15m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 16m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 17m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 18m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 19m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 20m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 21m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 22m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 23m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 24m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 25m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 26m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 27m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 28m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 29m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 30m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+
+  - name: after a gap in the metrics the errors of the past are no alarm
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x15 _x10 1x30
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: 100000+20x15 _x10 100500+20x30
+      - series: 'traefik_router_requests_total{namespace="observability",code="503",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: 5000x15 _x10 5000x30
+    alert_rule_test:
+      - {eval_time: 26m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 27m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 28m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 29m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 30m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 31m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 32m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 33m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 34m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 35m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 36m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 37m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 38m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 39m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 40m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 41m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 42m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 43m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+      - {eval_time: 44m, groupname: website-traffic, alertname: ServerErrors, exp_alerts: []}
+
+  - name: vmagent loses data because its queue on disk is full
+    interval: 1m
+    input_series:
+      - series: 'vm_persistentqueue_bytes_dropped_total{namespace="observability"}'
+        values: 0+5x60
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: saturation
+        alertname: MetricsLost
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Metrics are dropped or the store is read-only, so alerts and canaries judge old data."}
+
+  - name: vmagent loses data because the store rejects it
+    interval: 1m
+    input_series:
+      - series: 'vmagent_remotewrite_packets_dropped_total{namespace="observability"}'
+        values: 0+5x60
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: saturation
+        alertname: MetricsLost
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Metrics are dropped or the store is read-only, so alerts and canaries judge old data."}
