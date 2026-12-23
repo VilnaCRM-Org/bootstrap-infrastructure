@@ -40,7 +40,20 @@ test:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: status-page-reader, namespace: website-test}
-    rules: *rules
+    # The only namespace with a service, so also its Rollouts.
+    rules:
+      - apiGroups: ['']
+        resources: [pods, events]
+        verbs: [list]
+      - apiGroups: [apps]
+        resources: [deployments]
+        verbs: [list]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gateways, httproutes]
+        verbs: [list]
+      - apiGroups: [argoproj.io]
+        resources: [rollouts]
+        verbs: [list]
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: status-page-reader, namespace: website-test}

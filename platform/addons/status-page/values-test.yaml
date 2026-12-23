@@ -7,3 +7,6 @@ namespaces:
   - edge
   - holding-page
   - website-test
+serviceNamespaces: [website-test]
+alerts:
+  enabled: true

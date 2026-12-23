@@ -154,6 +154,27 @@ tests:
               ports: [{protocol: TCP, port: 8428}]
       - notExists: {path: spec.egress}
       - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+  - it: in test the status page may ask vmalert, in prod nobody may
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: alert}
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector:
+              matchLabels: {kubernetes.io/metadata.name: status-page}
+            podSelector:
+              matchLabels: {app.kubernetes.io/name: status-page}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+  - it: without readers only vmagent reaches vmalert
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: alert}
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - lengthEqual: {path: "spec.ingress[0].from", count: 1}
   - it: every other pod of the namespace is isolated
     values: [../values.yaml, ../values-local.yaml]
     template: templates/networkpolicy.yaml

@@ -43,7 +43,8 @@ The website namespace is `website-test` in test and `website` in prod.
 The canary of a quiet site is judged by a load Job
 ([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). Its requests use an entry
 point of their own, so that they are counted apart from visitors and no visitor can fake
-them. It is on in test and off in prod. To turn it on, in `values-<env>.yaml` of the edge:
+them. It is on in the values of both environments; prod runs it only once the edge itself is
+on there. The switches in `values-<env>.yaml` of the edge:
 
 ```yaml
 traefik:
@@ -205,13 +206,15 @@ needs a reviewed exemption first.
 
 ## Enable
 
-This is the only order; the other pages refer to it. Do test first, and prod only
+This is the only order; the other pages refer to it, and
+[Switching on prod](prod-switch-on.md) adds the steps around it: there the public hosts of step 4 come last. Do test first, and prod only
 after every check has passed in test. The k3d end-to-end test enables the add-ons in
 the same order, through Argo CD.
 
 Before the start, the owner has accepted ADR-52, and no pod breaks the hostPort
 policy. **For prod this check is required:** run the command above, and give each pod it
-lists an exemption. Test skips it, because nobody has kube credentials for that cluster.
+lists an exemption. Without kube credentials only the owner can accept the risk below in writing
+instead. Test skips it, because nobody has kube credentials for that cluster.
 The risk there is a pod that breaks the policy: it keeps running, but cannot start again
 after a restart. Nothing that the platform tree deploys to test sets a hostPort or uses the
 node network; only a workload created by hand could.
@@ -384,7 +387,9 @@ state of `main`.
   header is not met. The owner has not decided yet whether backends read
   `CF-Connecting-IP` instead (ADR-52, open point 1). Until then no backend may trust
   a client-address header.
-- The website is the first user, so there is no TLS listener. S3.2 adds the
-  origin HTTPS listener with its certificate.
+- There is no TLS listener and no certificate at the origin, and the website does not need
+  them: Cloudflare ends the TLS connection, redirects HTTP to HTTPS
+  ([Cloudflare edge TLS](cloudflare-edge-tls.md)), and the connector reaches Traefik inside
+  the cluster. S3.2 adds both with cert-manager when a host leaves the tunnel.
 - Not proven before the first enable: the API server egress on the WireGuard
   network, and two proxies on two real nodes.

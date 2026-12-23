@@ -43,7 +43,7 @@ Whether a pod or pod template has the label of the synthetic load, as CEL. With 
 pod reaches the entry point `load` of the edge (platform/tenancy, platform/addons/edge).
 */}}
 {{- define "admission-policies.hasLoadLabel" -}}
-(has({{ . }}.metadata.labels) &&
+(has({{ . }}.metadata) && has({{ . }}.metadata.labels) &&
 'vilna.io/egress-synthetic-load' in {{ . }}.metadata.labels &&
 {{ . }}.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')
 {{- end }}

@@ -13,5 +13,10 @@ metrics:
 services:
   - name: website
     namespace: website-test
+alert:
+  readers:
+    - namespace: status-page
+      podLabels:
+        app.kubernetes.io/name: status-page
 alertmanager:
   receiver: none

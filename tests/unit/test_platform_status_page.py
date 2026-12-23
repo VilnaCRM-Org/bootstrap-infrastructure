@@ -23,6 +23,7 @@ NOW = datetime(2026, 12, 23, 0, 30, tzinfo=timezone.utc)
 LIFETIME = timedelta(minutes=2)
 ALLOWED = {
     ("argoproj.io", "applications"),
+    ("argoproj.io", "rollouts"),
     ("", "pods"),
     ("", "events"),
     ("gateway.networking.k8s.io", "gateways"),
@@ -70,6 +71,12 @@ def rights() -> dict[str, set[tuple[str, str]]]:
     return {item["metadata"]["namespace"]: granted(item["rules"]) for item in roles}
 
 
+def service_namespaces() -> list[str]:
+    values = load("platform/addons/status-page/values-test.yaml")
+    names: list[str] = values["serviceNamespaces"]
+    return names
+
+
 def test_the_rights_are_only_the_agreed_kinds() -> None:
     assert set().union(*rights().values()) == ALLOWED
 
@@ -91,7 +98,7 @@ def test_the_page_has_no_cluster_wide_right_and_none_outside_test() -> None:
 
 def test_the_report_asks_each_namespace_for_exactly_what_its_role_allows() -> None:
     api = FakeApi()
-    rp.report(api, list(rights()), NOW, LIFETIME)
+    rp.report(api, rp.Places(list(rights()), service_namespaces()), NOW, LIFETIME)
     asked: dict[str, set[tuple[str, str]]] = {}
     for version, namespace, plural in api.asked:
         group = version.rpartition("/")[0]
@@ -151,6 +158,14 @@ GITHUB = "gh" + "p_" + "a1" * 18
         ("redis://user:pw@host/0", "user:pw"),
         ("GET /reset?mail=a&code=77 200", "code=77"),
         ("mail to jane.doe+x@example.org failed", "jane.doe"),
+        ("secret-init=hunter2", "hunter2"),
+        ("client-secret-init: hunter2", "hunter2"),
+        ("SECRET-INIT: hunter2", "hunter2"),
+        ("my-argocd-redis-secret-init: hunter2", "hunter2"),
+        ("secret-init:hunter2", "hunter2"),
+        ('"secret-init": "hunter2"', "hunter2"),
+        ("secret-init-value: hunter2", "hunter2"),
+        ("client_secret: hunter2", "hunter2"),
         ("client 203.0.113.9 and 8.8.8.8", "8.8.8.8"),
         ("client 2606:4700::1111 said", "2606:4700::1111"),
     ],
@@ -170,6 +185,9 @@ def test_clean_hides_credentials_and_people(line: str, hidden: str) -> None:
         "forbidden: User cannot list resource httproutes in the namespace edge",
         f"pulled sha256:{'0a' * 32}",
         "GET /apis/apps/v1/namespaces/edge/deployments/traefik failed",
+        "secret-init: ready=True restarts=0 terminated Completed exit=0",
+        "Pod argocd-redis-secret-init-x7k2p: phase=Succeeded",
+        "2026-12-23 Normal Done Job/argocd-redis-secret-init: finished",
     ],
 )
 def test_clean_keeps_what_a_diagnosis_needs(line: str) -> None:
@@ -254,6 +272,14 @@ OBJECTS: dict[str, list[dict[str, Any]]] = {
                 "reconciledAt": "2026-12-23T00:27:00Z",
                 "resources": [
                     {"kind": "Service", "name": "ok", "status": "Synced"},
+                    {"kind": "Job", "name": "hook-ok", "hook": True},
+                    {
+                        "kind": "Job",
+                        "name": "hook-bad",
+                        "hook": True,
+                        "health": {"status": "Degraded", "message": "failed"},
+                    },
+                    {"kind": "Job", "name": "unknown"},
                     {
                         "kind": "Gateway",
                         "namespace": "edge",
@@ -270,6 +296,24 @@ OBJECTS: dict[str, list[dict[str, Any]]] = {
                 "sync": {"status": "Synced"},
                 "health": {"status": "Healthy"},
                 "reconciledAt": "2026-12-22T23:19:59Z",
+            },
+        ),
+        meta("new"),
+    ],
+    "website-test/rollouts": [
+        meta(
+            "website",
+            spec={"replicas": 2, "strategy": {"canary": {"steps": [{}, {}, {}]}}},
+            status={
+                "phase": "Paused",
+                "message": "CanaryPauseStep",
+                "currentStepIndex": 1,
+                "readyReplicas": 2,
+                "stableRS": "aaa",
+                "currentPodHash": "bbb",
+                "abort": True,
+                "canary": {"weights": {"canary": {"weight": 50}}},
+                "conditions": [condition("Healthy", "False", "waits")],
             },
         ),
         meta("new"),
@@ -374,7 +418,7 @@ class FakeApi:
 
 
 def test_report_answers_the_open_checks_of_the_edge() -> None:
-    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    text = rp.report(FakeApi(), rp.Places(["edge"]), NOW, LIFETIME)
     lines = text.splitlines()
     assert lines[1:3] == [
         "State of 2026-12-23 04:30:00 Tbilisi (00:30:00 UTC).",
@@ -386,6 +430,7 @@ def test_report_answers_the_open_checks_of_the_edge() -> None:
         "    operation: one or more objects failed",
         "    SyncError: retry",
         "    Gateway/edge/edge OutOfSync Degraded no route",
+        "    Job//hook-bad hook Degraded failed",
         "Gateway edge: gatewayClass=traefik",
         "    Programmed=True R",
         "    listener web routes=1",
@@ -404,11 +449,27 @@ def test_report_answers_the_open_checks_of_the_edge() -> None:
     assert lines[newest + 1] == "  2026-12-01 Normal Old Pod/p: first"
     assert "ok" not in text.split("== edge")[0].split()
     assert "never-shown" not in text
+    assert "hook-ok" not in text
+    # No status and no hook: nobody knows its state.
+    assert any(line.startswith("    Job//unknown unknown") for line in lines)
+
+
+def test_the_report_shows_a_canary_only_where_a_service_runs() -> None:
+    places = rp.Places(["edge", "website-test"], ["website-test"])
+    lines = rp.report(FakeApi(), places, NOW, LIFETIME).splitlines()
+    place = lines.index(
+        "Rollout website: phase=Paused step=1/3 canary_weight=50 wanted=2 ready=2 "
+        "stable=aaa current=bbb aborted=True"
+    )
+    assert lines[place + 1] == "    CanaryPauseStep"
+    assert lines[place + 2] == "    Healthy=False R waits"
+    assert "Rollout new: step=0/0 ready=0" in lines
+    assert place > lines.index("== website-test")
 
 
 def test_a_stopped_controller_does_not_look_healthy() -> None:
     """Without the check these lines would only say Synced and Healthy, or nothing."""
-    lines = rp.report(FakeApi(), [], NOW, LIFETIME).splitlines()
+    lines = rp.report(FakeApi(), rp.Places([]), NOW, LIFETIME).splitlines()
     (old,) = [line for line in lines if line.startswith("Application holding-page:")]
     assert old.startswith(
         "Application holding-page: WARNING: OLD STATE, last compared by Argo CD "
@@ -428,14 +489,16 @@ def test_the_age_limit_is_above_the_refresh_interval_of_argo_cd() -> None:
 
 
 def test_a_route_without_an_answer_is_a_warning() -> None:
-    lines = rp.report(FakeApi(), ["edge"], NOW, LIFETIME).splitlines()
+    lines = rp.report(FakeApi(), rp.Places(["edge"]), NOW, LIFETIME).splitlines()
     place = lines.index("HTTPRoute lost:")
     assert lines[place + 1].startswith("    WARNING: no Gateway has answered")
     assert sum("no Gateway has answered" in line for line in lines) == 1
 
 
 def test_a_cut_list_is_a_warning() -> None:
-    lines = rp.report(FakeApi(cut=True), ["edge"], NOW, LIFETIME).splitlines()
+    lines = rp.report(
+        FakeApi(cut=True), rp.Places(["edge"]), NOW, LIFETIME
+    ).splitlines()
     for kind in ("Application", "Pod", "Deployment", "Gateway", "HTTPRoute"):
         assert f"{kind}: WARNING: only the first 500 are shown" in lines
     assert "Events: WARNING: only 500 were read, newer ones can be missing" in lines
@@ -456,7 +519,7 @@ def test_every_message_of_the_api_is_cleaned(monkeypatch: pytest.MonkeyPatch) ->
         return poisoned
 
     monkeypatch.setitem(globals(), "OBJECTS", poison(OBJECTS))
-    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    text = rp.report(FakeApi(), rp.Places(["edge"]), NOW, LIFETIME)
     # One count per place: sync, condition, health, events, exits, conditions.
     assert text.count(r"{\"password\":[hidden]") >= 10
     assert "hunter2" not in text and "jane.doe" not in text
@@ -464,19 +527,21 @@ def test_every_message_of_the_api_is_cleaned(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_report_says_what_it_cannot_read() -> None:
     plurals = [plural for _group, plural in ALLOWED]
-    lines = rp.report(FakeApi(*plurals), ["edge"], NOW, LIFETIME).splitlines()
+    lines = rp.report(
+        FakeApi(*plurals), rp.Places(["edge"]), NOW, LIFETIME
+    ).splitlines()
     for kind in ("Application", "Deployment", "Pod", "Gateway", "HTTPRoute", "Events"):
         assert f"{kind}: not allowed" in lines
 
 
 def test_report_says_when_a_kind_has_no_object() -> None:
-    lines = rp.report(FakeApi(), ["empty"], NOW, LIFETIME).splitlines()
+    lines = rp.report(FakeApi(), rp.Places(["empty"]), NOW, LIFETIME).splitlines()
     assert {f"{kind.name}: none" for kind in (*rp.KINDS, *rp.ROUTING)} <= set(lines)
 
 
 def test_report_has_a_largest_size(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rp, "MAX_REPORT_CHARS", 50)
-    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    text = rp.report(FakeApi(), rp.Places(["edge"]), NOW, LIFETIME)
     assert text.endswith("\n[the report is cut here]\n") and len(text) < 90
 
 
@@ -484,7 +549,7 @@ def test_a_failure_of_the_script_is_on_the_page(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setitem(OBJECTS, "edge/pods", ["no object"])  # type: ignore[list-item]
-    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    text = rp.report(FakeApi(), rp.Places(["edge"]), NOW, LIFETIME)
     failed = "WARNING: THE REPORT FAILED (AttributeError)."
     assert text.splitlines()[4].startswith(failed)
     assert "Deployment traefik: " in text and "no object" not in text
@@ -535,7 +600,7 @@ def test_a_silent_api_server_ends_the_round_at_the_first_timeout(
     accepted = start(lambda connection: None)
     monkeypatch.setattr(rp, "TIMEOUT_SECONDS", 0.3)
     began = time.monotonic()
-    text = rp.report(api, ["argocd", "edge", "holding-page"], NOW, LIFETIME)
+    text = rp.report(api, rp.Places(["argocd", "edge", "holding-page"]), NOW, LIFETIME)
     assert time.monotonic() - began < 2
     assert len(accepted) == 1
     lines = text.splitlines()
@@ -558,7 +623,7 @@ def test_a_slow_api_server_cannot_hold_a_round_longer_than_its_limit(
     start(drip)
     monkeypatch.setattr(rp, "ROUND_SECONDS", 0.5)
     began = time.monotonic()
-    text = rp.report(api, ["edge"], NOW, LIFETIME)
+    text = rp.report(api, rp.Places(["edge"]), NOW, LIFETIME)
     assert time.monotonic() - began < 2
     assert "WARNING: THE API SERVER DOES NOT ANSWER (TimeoutError)" in text
 
@@ -666,6 +731,106 @@ def test_api_errors_are_short_and_close_the_connection(
     assert Connection.closed == 1
 
 
+# ------------------------------------------------------------------------- alerts
+
+RULE = {"name": "Quiet", "health": "ok", "lastEvaluation": "2026-12-23T00:29:00Z"}
+ALERTS = [
+    {
+        "state": "firing",
+        "name": "ErrorBudgetBurnFast",
+        "activeAt": "2026-12-23T00:20:00Z",
+        "labels": {"service": "website", "severity": "critical"},
+        "annotations": {"summary": "too many; token=hunter2"},
+        "expression": "never-shown",
+    },
+    {"state": "pending", "name": "Bare"},
+]
+
+
+def rules_answer(*rules: dict[str, Any]) -> Answer:
+    groups = [{"rules": list(rules)}, {"rules": None}]
+    return Answer(200, json.dumps({"data": {"groups": groups}}).encode())
+
+
+def alerts(monkeypatch: pytest.MonkeyPatch, value: Any) -> list[str]:
+    """The part of the report about the alerts; ``value`` answers the request."""
+
+    class Plain(Connection):
+        def __init__(self, address: str, timeout: int) -> None:
+            assert (address, timeout) == ("vmalert:8080", rp.TIMEOUT_SECONDS)
+
+    monkeypatch.setattr(http.client, "HTTPConnection", Plain)
+    monkeypatch.setattr(Connection, "seen", [])
+    answer(monkeypatch, value)
+    places = rp.Places([], [], "vmalert:8080")
+    lines: list[str] = rp.report(FakeApi(), places, NOW, LIFETIME).splitlines()
+    # The token of the ServiceAccount must never go to another server.
+    assert Connection.seen == [("GET", "/api/v1/rules?type=alert", {})]
+    return lines[lines.index("== Alerts") + 1 :]
+
+
+def test_the_report_lists_the_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines = alerts(monkeypatch, rules_answer(RULE, {**RULE, "alerts": ALERTS}))
+    assert lines[0] == (
+        "Alert ErrorBudgetBurnFast: state=firing severity=critical service=website "
+        "since=2026-12-23T00:20:00Z"
+    )
+    assert "too many" in lines[1] and "hunter2" not in lines[1]
+    assert lines[2] == "Alert Bare: state=pending"
+    assert "never-shown" not in "".join(lines)
+    assert alerts(monkeypatch, rules_answer(RULE)) == ["Alerts: none"]
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"health": "err", "lastError": "no answer from the store"}, "no answer from"),
+        ({"lastEvaluation": "0001-01-01T00:00:00Z"}, "not run yet"),
+    ],
+)
+def test_alerts_without_a_working_query_are_a_warning(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, str], reason: str
+) -> None:
+    """vmalert keeps the old alerts then, and answers 200."""
+    blind = {**RULE, "name": "Blind", **change}
+    lines = alerts(monkeypatch, rules_answer(RULE, blind))
+    want = "Alerts: WARNING: 1 of 2 rules have no result, so their alerts are old or"
+    assert lines[0].startswith(want)
+    assert lines[1].startswith(f"    Blind: {reason}")
+    assert "Alerts: none" not in lines
+    old = alerts(monkeypatch, rules_answer({**blind, "alerts": ALERTS}))
+    assert "Alert Bare: state=pending" in old
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        (Answer(503, b""), "HTTP 503"),
+        (Answer(200, b"no json"), "the answer is no JSON"),
+        (Answer(200, b"{}"), "the answer has no rule"),
+        (TimeoutError("x"), "TimeoutError"),
+    ],
+)
+def test_a_silent_vmalert_is_a_warning_and_no_good_news(
+    monkeypatch: pytest.MonkeyPatch, value: Any, reason: str
+) -> None:
+    (line,) = alerts(monkeypatch, value)
+    want = f"Alerts: WARNING: vmalert does not answer ({reason}), so they are unknown"
+    assert line == want
+
+
+def test_the_page_may_reach_exactly_the_vmalert_that_it_asks() -> None:
+    page = load("platform/addons/status-page/values-test.yaml")
+    metrics = load("platform/addons/observability/values-test.yaml")
+    assert page["alerts"]["enabled"] is True
+    labels = {"app.kubernetes.io/name": "status-page"}
+    want = [{"namespace": "status-page", "podLabels": labels}]
+    assert metrics["alert"]["readers"] == want
+    for env in ("prod", "local"):
+        values = load(f"platform/addons/observability/values-{env}.yaml")
+        assert "readers" not in values.get("alert", {})
+
+
 # --------------------------------------------------------------------------- loop
 
 
@@ -687,6 +852,8 @@ def test_main_replaces_one_file_and_waits(
         "KUBERNETES_SERVICE_HOST": "10.43.0.1",
         "KUBERNETES_SERVICE_PORT": "443",
         "STATUS_NAMESPACES": "argocd edge",
+        "STATUS_SERVICE_NAMESPACES": "",
+        "STATUS_ALERTS_ADDRESS": "",
         "STATUS_INTERVAL_SECONDS": "60",
     }
     rp.main(environ, rounds=2, target=target)
@@ -694,5 +861,6 @@ def test_main_replaces_one_file_and_waits(
     assert [item.name for item in tmp_path.iterdir()] == ["index.txt"]
     text = target.read_text(encoding="ascii")
     assert "== argocd" in text and "== edge" in text
+    assert "== Alerts" not in text
     # The report itself must never reach the log of the container.
     assert capsys.readouterr().err == "report written\n" * 2

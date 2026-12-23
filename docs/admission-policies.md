@@ -10,8 +10,8 @@ policy, whoever sends it.
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
 | `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
-| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load and another image than that of the load |
-| `vilna-tenancy-load-jobs` | A Job of Argo Rollouts that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
+| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
+| `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -96,7 +96,8 @@ What runs there, from the charts on 2026-12-22:
 - **Own switch.** `images.mode` is separate from `mode`, so the two can go to `Deny` one after
   the other. The first service needs both. `images.mode` also switches the policy on the
   [Jobs of Argo Rollouts](#jobs-of-argo-rollouts).
-- **The k6 image has no signature of ours.** When a signature check comes to the cluster, its
+- **The k6 image has no signature of ours.** No signature check runs in the cluster yet, so
+  there is nothing to exempt. When one comes (policy-controller, the rest of S6.4), its
   exemption must name exactly the digests in `images.load`: no tag, no wildcard and not the
   repository `docker.io/grafana/k6`.
 - A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
@@ -107,10 +108,13 @@ What runs there, from the charts on 2026-12-22:
 Argo Rollouts may create and delete Jobs in the namespace of the website, for the
 [synthetic load](vilna-service-chart.md#synthetic-load-s99) of a canary. RBAC cannot look
 into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the account
-`argo-rollouts/argo-rollouts` creates in a service namespace, and admits it only when:
+`argo-rollouts/argo-rollouts` creates in a service namespace, and every Job of anybody whose
+pods have the label of the load. It admits the Job only when:
 
-| Field of the pod | Must be |
+| Field | Must be |
 | --- | --- |
+| `parallelism`, `completions` | At most 1 |
+| `activeDeadlineSeconds` | Set, and at most 7260: the longest load of the library chart (120 minutes) and one minute |
 | Images | Listed in `images.load`. No init container |
 | `automountServiceAccountToken` | `false`, written out |
 | `serviceAccountName` | Empty or `default` |
@@ -119,10 +123,11 @@ into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the acco
 | Mount paths | `/load` and `/tmp`, so nothing replaces a file of the image |
 | Environment | Only the variables of the library chart, as plain values, with `K6_AUTO_EXTENSION_RESOLUTION: "false"`. So no other `K6_*`, no `valueFrom`, no `envFrom`. No pull Secret |
 | Label | `vilna.io/egress-synthetic-load: "true"`, so the NetworkPolicy of the load applies, and no other label `vilna.io/egress*`: NetworkPolicies add up |
-| Priority and node | The class `vilna-test`. No `tolerations`, `nodeSelector`, `nodeName` or `affinity` |
+| Other labels | `app.kubernetes.io/name` is `<service>-load`. Else only `app.kubernetes.io/part-of` and the labels that Argo Rollouts and Kubernetes add. So no Service of the library chart selects the pod, and no visitor reaches it |
+| Priority and node | The class `vilna-test`. No `tolerations`, `nodeSelector`, `nodeName`, `affinity` or `runtimeClassName` |
 
-It narrows what the account can do and gives no right to anybody. Jobs of other accounts are
-not judged here, but the image policy judges their pods. The chart tests pin the rendered Job
+It narrows what the account can do and gives no right to anybody. Other Jobs of other accounts
+are not judged here, but the image policy judges their pods. The chart tests pin the rendered Job
 to `tests/fixtures/platform/admission/load-job.yaml`, which the e2e sends, so a change of the
 load in the library fails there and not in a release. Change the policy and the library in
 one pull request, because the unit tests compare the policy with the current chart. The policy
@@ -132,13 +137,13 @@ A Job that is refused does not abort a canary: it stays without data and waits.
 
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
 the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
-in `images.load` run in such a pod, also when a running pod gets the label later. **What stays
-open:** whoever can create a pod in the namespace can still run k6 there with a script or a
-command of his own; the check of arguments is only for Jobs of Argo Rollouts. No policy
-compares the script in the ConfigMap. Such requests count as synthetic and never as
+in `images.load` run in such a pod, and admits a new one only from the Job controller of
+Kubernetes. No running pod can get the label later, and none with it gets a debug container. A Job with the label must have the form
+above, whoever sends it. **What stays open:** no policy compares the script in the ConfigMap
+`<service>-load`, so whoever can write it decides what k6 sends. And no policy judges `kubectl exec`, so nobody
+may get the right `pods/exec` there. Such requests count as synthetic and never as
 visitors, so they can make up the traffic that `minRequestRate` asks for, but cannot hide
-errors of visitors. Only Argo CD and Argo Rollouts create pods there, both from reviewed
-commits.
+errors of visitors. Only Argo CD writes ConfigMaps there, from reviewed commits.
 
 ### What the platform itself creates there
 

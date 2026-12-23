@@ -67,11 +67,16 @@ WRITE_VERBS = (
 )
 TRAEFIK = {"kind": "ServiceAccount", "name": "traefik", "namespace": "edge"}
 OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
-# The only account whose Jobs the job policy judges, and how the API server refuses it
-# in a namespace where it has no Role.
+# The job policy judges every Job of this account, and the Jobs of others only when
+# their pods have the label of the load. NO_JOB_RIGHT is how the API server refuses the
+# account in a namespace where it has no Role.
 ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
+# The only account that may create a pod with the label of the load.
+JOB_CONTROLLER = "system:serviceaccount:kube-system:job-controller"
 # The Job that the library chart renders; unit tests keep the two equal.
 LOAD_JOB = Path(__file__).parents[1] / "tests/fixtures/platform/admission/load-job.yaml"
+# The longest load of the library chart: maxDurationMinutes 120 and one minute more.
+MAX_LOAD_SECONDS = 120 * 60 + 60
 EGRESS_CLASS = "vilna.io/egress-gateway-control"
 NO_JOB_RIGHT = 'cannot create resource "jobs"'
 # The platform controllers with a Role in a service namespace: RoleBinding and Role have
@@ -369,6 +374,7 @@ def _image_cases() -> Iterator[Case]:
         ("a name that only starts the same", pod(f"{name}-x{DIGEST}")),
         ("the same name in another registry", pod(f"quay.io/{name}{DIGEST}")),
         ("a tag", pod(f"{name}:1.0.0")),
+        ("the tag latest", pod(f"{name}:latest")),
         ("a tag and a digest", pod(f"{name}:1.0.0{DIGEST}")),
         ("neither tag nor digest", pod(name)),
         ("another digest of the load", pod(LOAD_IMAGE.partition("@")[0] + DIGEST)),
@@ -396,7 +402,12 @@ def _load_label_cases() -> Iterator[Case]:
     ):
         item = pod(*images)
         item["metadata"]["labels"] = {tpt.LOAD_LABEL: value}
-        yield Case(f"Pod with the label of the load and {what}", policy, item)
+        name = f"Pod with the label of the load and {what}"
+        yield Case(name, policy, item, JOB_CONTROLLER)
+    alone = pod(LOAD_IMAGE)
+    alone["metadata"]["labels"] = {tpt.LOAD_LABEL: "true"}
+    name = "Pod with the label of the load that no Job created"
+    yield Case(name, IMAGE_POLICY, alone)
 
 
 def _job_volumes() -> Iterator[tuple[str, dict[str, Any]]]:
@@ -471,6 +482,7 @@ def _job_pods() -> Iterator[tuple[str, dict[str, Any]]]:
         "nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": required}
     }
     egress = {"vilna.io/egress": "external"}
+    renamed = {"app.kubernetes.io/name": "website"}
     for what, item in (
         ("a mounted token", load_job(automountServiceAccountToken=True)),
         ("the default for the token", mounting),
@@ -481,7 +493,10 @@ def _job_pods() -> Iterator[tuple[str, dict[str, Any]]]:
         ("a node selector", load_job(nodeSelector={"kubernetes.io/os": "linux"})),
         ("the name of a node", load_job(nodeName="node")),
         ("an affinity", load_job(affinity=affinity)),
+        ("a runtime class", load_job(runtimeClassName="crun")),
         ("a higher priority", load_job(priorityClassName="vilna-prod")),
+        ("the name of the service on its pods", load_job(labels=renamed)),
+        ("an unknown label on its pods", load_job(labels={"app": PROBE})),
         ("no label of the load", unlabelled),
         ("another value of the label", load_job(labels={tpt.LOAD_LABEL: "false"})),
         ("the label of external egress", load_job(labels=egress)),
@@ -490,13 +505,39 @@ def _job_pods() -> Iterator[tuple[str, dict[str, Any]]]:
         yield what, item
 
 
+def _job_bounds() -> Iterator[tuple[str, dict[str, Any]]]:
+    """How many pods the Job runs, and for how long."""
+    for what, change in (
+        ("two pods at once", {"parallelism": 2}),
+        ("two pods in a row", {"completions": 2}),
+        ("a longer deadline", {"activeDeadlineSeconds": MAX_LOAD_SECONDS + 1}),
+        ("no deadline", {"activeDeadlineSeconds": None}),
+    ):
+        job = load_job()
+        job["spec"].update(change)
+        yield what, job
+
+
 def _job_cases() -> Iterator[Case]:
     """Argo Rollouts may create the load Job, and near misses of it."""
     yield Case("Job of the synthetic load", "", load_job(), ROLLOUTS_USER)
-    # The policy judges Argo Rollouts only. The image policy judges the pod later.
+    # Argo Rollouts adds this label to the pods.
+    labelled = load_job(labels={"analysisrun.argoproj.io/uid": PROBE})
+    yield Case("Job of the load with the label of its run", "", labelled, ROLLOUTS_USER)
+    longest = load_job()
+    longest["spec"].update(
+        activeDeadlineSeconds=MAX_LOAD_SECONDS, parallelism=1, completions=1
+    )
+    yield Case("Job of the longest load", "", longest, ROLLOUTS_USER)
+    # The policy judges a Job of others only with the label of the load. The image
+    # policy judges the pods of the rest later.
     other = load_job(container={"image": FOREIGN_IMAGE})
-    yield Case("Job of another account", "", other)
-    for kind in (_job_containers, _job_volumes, _job_environments, _job_pods):
+    yield Case("Job of another account with the label", JOB_POLICY, other)
+    plain = copy.deepcopy(other)
+    del plain["spec"]["template"]["metadata"]["labels"][tpt.LOAD_LABEL]
+    yield Case("Job of another account without the label", "", plain)
+    kinds = (_job_containers, _job_volumes, _job_environments, _job_pods, _job_bounds)
+    for kind in kinds:
         for what, item in kind():
             name = f"Job of Argo Rollouts with {what}"
             yield Case(name, JOB_POLICY, item, ROLLOUTS_USER)
@@ -755,8 +796,10 @@ def _check_update(kube: pt.Kube) -> None:
 
 
 def _check_label(kube: pt.Kube) -> None:
-    """A pod that exists may not get the label of the load. Its image does not exist."""
-    item = pod(OWN_IMAGE)
+    """A pod that exists may not get the label of the load, also not with its image."""
+    item = pod(LOAD_IMAGE)
+    # It needs to exist and not to run.
+    item["spec"]["containers"][0]["imagePullPolicy"] = "Never"
     kube.run(*pt.APPLY, "-f", "-", input_text=json.dumps(item))
     space = ("--namespace", NAMESPACE)
     try:

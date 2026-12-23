@@ -1,5 +1,5 @@
 suite: edge values that do not match the mode
-values: [../values.yaml, ../values-prod.yaml]
+values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml]
 set: {enabled: true}
 release: {name: edge, namespace: edge}
 templates: [templates/gateway-api.yaml]
@@ -57,22 +57,22 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "needs traefik.ports.web.hostPort 80"}
   - it: hostPort mode on another port fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/hostport.yaml]
     set: {traefik: {ports: {web: {hostPort: 8080}}}}
     asserts:
       - failedTemplate: {errorPattern: "needs traefik.ports.web.hostPort 80"}
   - it: hostPort mode with another TLS port fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/hostport.yaml]
     set: {traefik: {ports: {websecure: {hostPort: 8443}}}}
     asserts:
       - failedTemplate: {errorPattern: "needs traefik.ports.websecure.hostPort 443"}
   - it: hostPort mode with a surge pod fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/hostport.yaml]
     set: {traefik: {updateStrategy: {rollingUpdate: {maxSurge: 1}}}}
     asserts:
       - failedTemplate: {errorPattern: "maxSurge 0"}
   - it: hostPort mode with a LoadBalancer Service fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/hostport.yaml]
     set: {traefik: {service: {spec: {type: LoadBalancer}}}}
     asserts:
       - failedTemplate: {errorPattern: "needs traefik.service.spec.type ClusterIP"}
@@ -81,17 +81,17 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "externalTrafficPolicy Local"}
   - it: serviceLB mode without the Local policy fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/servicelb.yaml]
     set: {traefik: {service: {spec: {externalTrafficPolicy: Cluster}}}}
     asserts:
       - failedTemplate: {errorPattern: "externalTrafficPolicy Local"}
   - it: serviceLB mode with a hostPort fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/servicelb.yaml]
     set: {traefik: {ports: {web: {hostPort: 80}}}}
     asserts:
       - failedTemplate: {errorPattern: "allows no hostPort on the Traefik pods"}
   - it: a TLS port other than 443 fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/servicelb.yaml]
     set: {traefik: {ports: {websecure: {exposedPort: 8443}}}}
     asserts:
       - failedTemplate: {errorPattern: "websecure.exposedPort must be 443"}
@@ -128,42 +128,42 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "additionalServices other than load are not allowed"}
   - it: the load outside tunnel mode fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {edge: {mode: serviceLB}}
     asserts:
       - failedTemplate: {errorPattern: "needs edge.mode tunnel"}
   - it: a hostPort of the load fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {traefik: {ports: {load: {hostPort: 8001}}}}
     asserts:
       - failedTemplate: {errorPattern: "without hostPort"}
   - it: the load on the Service of the tunnel fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {traefik: {ports: {load: {expose: {default: true}}}}}
     asserts:
       - failedTemplate: {errorPattern: "exposed only on the Service load"}
   - it: a public Service of the load fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {traefik: {service: {additionalServices: {load: {spec: {type: LoadBalancer}}}}}}
     asserts:
       - failedTemplate: {errorPattern: "must be only type ClusterIP"}
   - it: external addresses of the load fail the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {traefik: {service: {additionalServices: {load: {spec: {externalIPs: [192.0.2.1]}}}}}}
     asserts:
       - failedTemplate: {errorPattern: "must be only type ClusterIP"}
   - it: trusted headers of the load fail the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {traefik: {ports: {load: {forwardedHeaders: {insecure: true}}}}}
     asserts:
       - failedTemplate: {errorPattern: "must treat request headers"}
   - it: the load without a namespace fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {gateway: {loadNamespaces: []}}
     asserts:
       - failedTemplate: {errorPattern: "needs gateway.loadNamespaces"}
   - it: the load of a namespace without a listener fails the render
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {gateway: {loadNamespaces: [crm]}}
     asserts:
       - failedTemplate: {errorPattern: "crm has no listener"}
