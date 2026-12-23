@@ -253,7 +253,7 @@ tests:
         alertname: SlowResponses
         exp_alerts:
           - exp_labels: {service: website, severity: warning}
-            exp_annotations: {summary: "One of 20 requests to website takes longer than 0.2 seconds in the cluster."}
+            exp_annotations: {summary: "One of 20 requests to website takes longer than 0.25 seconds in the cluster."}
 
   - name: a handful of slow answers
     interval: 1m
@@ -365,6 +365,8 @@ tests:
   - name: the connector loses every connection
     interval: 1m
     input_series:
+      - series: 'up{namespace="observability",job="kube-state-metrics"}'
+        values: 1x60
       - series: 'cloudflared_tunnel_ha_connections{namespace="observability",pod="a"}'
         values: 4x5 0x30
     alert_rule_test:
@@ -388,6 +390,8 @@ tests:
   - name: the connector is gone with its metrics
     interval: 1m
     input_series:
+      - series: 'up{namespace="observability",job="kube-state-metrics"}'
+        values: 1x60
       - series: 'cloudflared_tunnel_ha_connections{namespace="observability",pod="a"}'
         values: 4x5 stale _x30
     alert_rule_test:
@@ -508,6 +512,8 @@ tests:
   - name: a node that does not report
     interval: 1m
     input_series:
+      - series: 'up{namespace="observability",job="kube-state-metrics"}'
+        values: 1x60
       - series: 'up{namespace="observability",job="node-exporter",node="n1"}'
         values: 1x5 0x30
     alert_rule_test:
@@ -610,3 +616,56 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "Metrics are dropped or the store is read-only, so alerts and canaries judge old data."}
+
+  # A new pod of an exporter is a new series whose first value is the old count.
+  - name: node-exporter and kube-state-metrics are replaced, nothing happened
+    interval: 1m
+    input_series:
+      - series: 'node_vmstat_oom_kill{namespace="observability",node="n1",pod="a"}'
+        values: 3x30 stale _x40
+      - series: 'node_vmstat_oom_kill{namespace="observability",node="n1",pod="b"}'
+        values: _x32 3x40
+      - series: 'kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="website-test",exported_pod="website-aaaa-x1y2z",exported_container="website",pod="a"}'
+        values: 4x30 stale _x40
+      - series: 'kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="website-test",exported_pod="website-aaaa-x1y2z",exported_container="website",pod="b"}'
+        values: _x32 4x40
+    alert_rule_test:
+      - {eval_time: 34m, groupname: nodes, alertname: NodeOomKill, exp_alerts: []}
+      - {eval_time: 40m, groupname: nodes, alertname: NodeOomKill, exp_alerts: []}
+      - {eval_time: 34m, groupname: website-traffic, alertname: ContainerRestarts, exp_alerts: []}
+      - {eval_time: 40m, groupname: website-traffic, alertname: ContainerRestarts, exp_alerts: []}
+
+  - name: the store and Alertmanager restart for one minute
+    interval: 1m
+    input_series:
+      - series: 'vmalert_alerts_send_errors_total{namespace="observability"}'
+        values: 0x20 2x60
+      - series: 'vmalert_execution_errors_total{namespace="observability"}'
+        values: 0x20 12x60
+      - series: 'vmalert_remotewrite_dropped_rows_total{namespace="observability"}'
+        values: 0x20 12x60
+    alert_rule_test:
+      - {eval_time: 26m, groupname: saturation, alertname: NotificationsFail, exp_alerts: []}
+      - {eval_time: 31m, groupname: saturation, alertname: NotificationsFail, exp_alerts: []}
+      - {eval_time: 26m, groupname: saturation, alertname: MetricsLost, exp_alerts: []}
+      - {eval_time: 31m, groupname: saturation, alertname: MetricsLost, exp_alerts: []}
+      - {eval_time: 36m, groupname: saturation, alertname: RulesFail, exp_alerts: []}
+
+  - name: vmagent is away, the tunnel and the nodes are well
+    interval: 1m
+    input_series:
+      - series: 'cloudflared_tunnel_ha_connections{namespace="observability",pod="a"}'
+        values: 4x30 _x20
+      - series: 'up{namespace="observability",job="node-exporter",node="n1"}'
+        values: 1x30 _x20
+    alert_rule_test:
+      - {eval_time: 29m, groupname: saturation, alertname: NothingMeasured, exp_alerts: []}
+      - {eval_time: 45m, groupname: tunnel, alertname: TunnelDown, exp_alerts: []}
+      - {eval_time: 45m, groupname: tunnel, alertname: TunnelConnectorMissing, exp_alerts: []}
+      - {eval_time: 45m, groupname: nodes, alertname: NodeMissing, exp_alerts: []}
+      - eval_time: 45m
+        groupname: saturation
+        alertname: NothingMeasured
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "No target is scraped, probably because vmagent is down. The other alerts see nothing."}

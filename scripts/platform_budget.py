@@ -31,9 +31,10 @@ CPU_SHARE = 0.70
 # architecture.md. Test: the 2.35 GB for its one server of docs/observability.md. Both
 # are estimates until they are measured on the clusters.
 SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
-# The share of each add-on in MB (migration-strategy.md, 3.13). Argo Rollouts got 70
-# there; its two controllers in prod request 268, and nobody has measured yet that less
-# is enough. The last two are not in that plan; they are what they are allowed today.
+# The share of each add-on in MB, from the memory plan in migration-strategy.md, 10.2.
+# These request more than that plan, and nobody has measured yet that less is enough:
+# Argo Rollouts 268 (plan 70), cloudflared 134 (100), edge 210 (200) and Sealed Secrets,
+# still off (40). The plan does not know holding-page and status-page.
 SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,

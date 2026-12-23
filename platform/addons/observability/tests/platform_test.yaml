@@ -1,6 +1,7 @@
 suite: nodes, delivery, tunnel, traffic and dashboards
 templates:
   - templates/dashboards.yaml
+  - templates/networkpolicy.yaml
   - templates/delivery.yaml
   - templates/nodes.yaml
   - templates/traffic.yaml
@@ -41,10 +42,10 @@ tests:
   - it: prod expects three nodes and two connectors
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - matchRegex: {path: 'spec.groups[0].rules[0].expr', pattern: '< 3$'}
+      - matchRegex: {path: 'spec.groups[0].rules[0].expr', pattern: '< 3 and on \(\) \(count\(up'}
         template: templates/nodes.yaml
         documentIndex: 5
-      - matchRegex: {path: 'spec.groups[0].rules[1].expr', pattern: '< 2$'}
+      - matchRegex: {path: 'spec.groups[0].rules[1].expr', pattern: '< 2 and on \(\) \(count\(up'}
         template: templates/tunnel.yaml
         documentIndex: 1
   - it: without the targets there is no alert about Argo CD and the tunnel
@@ -58,19 +59,34 @@ tests:
     template: templates/traffic.yaml
     asserts:
       - equal: {path: 'spec.groups[0].name', value: website-traffic}
-      - matchRegex: {path: 'spec.groups[0].rules[3].expr', pattern: 'offset 6d\)\)\) >= 400\)$'}
+      - matchRegex: {path: 'spec.groups[0].rules[3].expr', pattern: 'offset 6d\)\)\) >= 400\) and on \(\) \(count\(.+ offset 6d\)\)\) >= 2\)$'}
       - notMatchRegex: {path: 'spec.groups[0].rules[3].expr', pattern: offset 7d}
-  - it: a store of one day cannot compare days
+  - it: a store of two days cannot compare two days
     values: [../values.yaml, ../values-prod.yaml]
-    set: {metrics.retention: 1d}
+    set: {metrics.retention: 2d}
     template: templates/traffic.yaml
     asserts:
-      - failedTemplate: {errorMessage: "metrics.retention must be 2d or more, because TrafficDrop compares with the days before"}
-  - it: prod has no dashboards until somebody can open them
+      - failedTemplate: {errorMessage: "metrics.retention must be 3d or more, because TrafficDrop compares with two days before"}
+  - it: without dashboards nothing is rendered and the store admits no Perses
     values: [../values.yaml, ../values-prod.yaml]
-    template: templates/dashboards.yaml
+    set: {dashboards.enabled: false}
     asserts:
       - hasDocuments: {count: 0}
+        template: templates/dashboards.yaml
+      - notContains:
+          path: spec.ingress[0].from
+          content: {podSelector: {matchLabels: {app.kubernetes.io/name: perses}}}
+        template: templates/networkpolicy.yaml
+        documentSelector: {path: metadata.name, value: metrics}
+  - it: the store admits the dashboards in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: metrics}
+    asserts:
+      - contains:
+          path: spec.ingress[0].from
+          content: {podSelector: {matchLabels: {app.kubernetes.io/name: perses}}}
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 8428}]}
   - it: the dashboards are read-only and their proxy knows one host
     values: [../values.yaml, ../values-test.yaml]
     template: templates/dashboards.yaml

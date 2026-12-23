@@ -26,16 +26,17 @@ spec:
   groups:
     - name: tunnel
       rules:
-        # Absent metrics count as down: without a connector there are none.
+        # Absent metrics of the tunnel count as down: without a connector there are none.
+        # When nothing at all is scraped, only NothingMeasured fires.
         - alert: TunnelDown
-          expr: (sum(cloudflared_tunnel_ha_connections{namespace="observability"}) or vector(0)) == 0
+          expr: (sum(cloudflared_tunnel_ha_connections{namespace="observability"}) or vector(0)) == 0 and on () (count(up{namespace="observability"} == 1) > 0)
           for: 2m
           labels:
             severity: critical
           annotations:
             summary: No connection of the tunnel is seen, so every public host is probably down.
         - alert: TunnelConnectorMissing
-          expr: (count(cloudflared_tunnel_ha_connections{namespace="observability"} > 0) or vector(0)) < {{ int .Values.tunnel.connectors }}
+          expr: (count(cloudflared_tunnel_ha_connections{namespace="observability"} > 0) or vector(0)) < {{ int .Values.tunnel.connectors }} and on () (count(up{namespace="observability"} == 1) > 0)
           for: 10m
           labels:
             severity: warning

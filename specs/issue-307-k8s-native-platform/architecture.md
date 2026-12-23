@@ -207,7 +207,7 @@ Memory budget (test and prod together, estimates to be measured in P0):
 | `databases`                                                                                                                 | CloudNativePG operator, cluster `pg`, Pooler, sealed role passwords and S3 keys, restore-drill CronJob                                                          |
 | `kafka`                                                                                                                     | Kafka StatefulSet, `kafka-admin` SealedSecret, provision Jobs (one per service)                                                                                 |
 | `valkey`                                                                                                                    | `valkey` and `valkey-history`                                                                                                                                   |
-| `observability`                                                                                                             | VictoriaMetrics, VictoriaLogs, Vector, Alertmanager, alert-bridge, k6 Jobs                                                                                      |
+| `observability`                                                                                                             | VictoriaMetrics, VictoriaLogs, Vector, Alertmanager, node-exporter, Perses, alert-bridge, k6 Jobs                                                               |
 | `flags`                                                                                                                     | GO Feature Flag relay proxy and its GitHub token                                                                                                                |
 | `user-service`, `core-service`, `api-gateway`, `notification-service`, `crm`, `website`                                     | One namespace per service in prod and a `-test` twin in test (decided 2026-12-12, OQ-HOST-1), label `vilna.io/tier=service`, `policy.sigstore.dev/include=true` |
 
@@ -820,6 +820,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 - Decision: Perses (Apache-2.0) is a required add-on. There is one dashboard per service, rendered from the library chart, and dashboards for edge, database, Kafka, cost and platform, all kept as code in git.
 - Consequences: a small memory cost inside the budget; UI edits are lost on sync.
 - Rejected: Grafana (AGPL); no dashboards.
+- Proposed amendment (2026-12-23, S36.19; the owner decides): the add-on `observability` renders the dashboard per service from one template for each entry of its `services`, instead of the library chart. One check can then prove that every metric of a dashboard is collected, and a service chart needs no rights in the namespace `observability`. A service that wants panels of its own waits for a later change.
 
 ### ADR-32 Three CD test-gate layers
 

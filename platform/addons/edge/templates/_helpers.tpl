@@ -19,26 +19,6 @@ app.kubernetes.io/instance: {{ .Release.Name }}-{{ .Release.Namespace }}
 {{- $found | uniq | sortAlpha | toJson -}}
 {{- end -}}
 
-{{/*
-The limit per visitor (S36.8). Behind the tunnel every request comes from the connector,
-so a limit without this header would count all visitors as one. In the other modes a
-visitor could write the header itself.
-*/}}
-{{- define "edge.validateRateLimit" -}}
-{{- if has "rate-limit@file" (.Values.traefik.ports.web.http.middlewares | default list) -}}
-{{- $limit := dig "http" "middlewares" "rate-limit" "rateLimit" dict .Values.traefik.providers.file.content -}}
-{{- if ne (toJson $limit.sourceCriterion) (toJson (dict "requestHeaderName" "CF-Connecting-IP")) -}}
-{{- fail "the middleware rate-limit must count by the header CF-Connecting-IP" -}}
-{{- end -}}
-{{- if ne .Values.edge.mode "tunnel" -}}
-{{- fail "the middleware rate-limit needs edge.mode tunnel" -}}
-{{- end -}}
-{{- if not (and $limit.average $limit.period $limit.burst) -}}
-{{- fail "the middleware rate-limit needs average, period and burst" -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-
 {{/* `true` when the entry point of the synthetic load is on, else empty. */}}
 {{- define "edge.load" -}}
 {{- if eq (toString .Values.traefik.ports.load.enabled) "true" }}true{{ end -}}
@@ -62,10 +42,8 @@ visitor could write the header itself.
 {{- if ne (toJson $service.spec) (toJson (dict "type" "ClusterIP")) -}}
 {{- fail "traefik.service.additionalServices.load.spec must be only type ClusterIP" -}}
 {{- end -}}
-{{- $web := pick $t.ports.web.http "aliasHeadersStrategy" "middlewares" | deepCopy -}}
-{{- $_ := set $web "middlewares" (without $web.middlewares "rate-limit@file") -}}
-{{- if or $port.forwardedHeaders (ne (toJson $port.http) (toJson $web)) -}}
-{{- fail "traefik.ports.load must treat request headers as traefik.ports.web does, without the rate limit" -}}
+{{- if or $port.forwardedHeaders (ne (toJson $port.http) (toJson (pick $t.ports.web.http "aliasHeadersStrategy" "middlewares"))) -}}
+{{- fail "traefik.ports.load must treat request headers as traefik.ports.web does" -}}
 {{- end -}}
 {{- if not .Values.gateway.loadNamespaces -}}
 {{- fail "traefik.ports.load needs gateway.loadNamespaces" -}}
@@ -160,7 +138,6 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{- end -}}
 {{- include "edge.validateLoad" . -}}
-{{- include "edge.validateRateLimit" . -}}
 {{- include "edge.validateTls" . -}}
 {{- if or ($web.forwardedHeaders).insecure ($web.forwardedHeaders).trustedIPs -}}
 {{- fail "traefik.ports.web.forwardedHeaders must trust nobody" -}}

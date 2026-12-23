@@ -26,10 +26,10 @@ rows:
         unit: requests/sec
         queries:
           - {expr: 'sum by (router) (rate(traefik_router_requests_total{namespace="observability",code=~"5.."}[5m]))', legend: '{{router}}'}
-      - title: 4xx answers per second by code, 429 is the rate limit
+      - title: 4xx answers per second by route and code
         unit: requests/sec
         queries:
-          - {expr: 'sum by (code) (rate(traefik_router_requests_total{namespace="observability",code=~"4.."}[5m]))', legend: '{{code}}'}
+          - {expr: 'sum by (router, code) (rate(traefik_router_requests_total{namespace="observability",code=~"4.."}[5m]))', legend: '{{router}} {{code}}'}
       - title: Latency by route, 95th percentile
         unit: seconds
         queries:

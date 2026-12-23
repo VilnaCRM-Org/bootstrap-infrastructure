@@ -134,7 +134,7 @@ spec:
     - name: nodes
       rules:
         - alert: NodeMissing
-          expr: (count(up{namespace="observability",job="node-exporter"} == 1) or vector(0)) < {{ int .Values.nodes.count }}
+          expr: (count(up{namespace="observability",job="node-exporter"} == 1) or vector(0)) < {{ int .Values.nodes.count }} and on () (count(up{namespace="observability"} == 1) > 0)
           for: 5m
           labels:
             severity: critical
@@ -163,8 +163,9 @@ spec:
             severity: critical
           annotations:
             summary: {{ `The disk of the node {{ $labels.node }} has less than 15 percent free. Below 5 percent the kubelet evicts pods.` }}
+        # increase() would count the first value of a new pod of node-exporter as new kills.
         - alert: NodeOomKill
-          expr: sum by (node) (increase(node_vmstat_oom_kill{namespace="observability"}[15m])) > 0
+          expr: sum by (node) (increase_prometheus(node_vmstat_oom_kill{namespace="observability"}[15m])) > 0
           labels:
             severity: warning
           annotations:
@@ -173,6 +174,14 @@ spec:
     # the cluster can tell (S36.23).
     - name: saturation
       rules:
+        # Without vmagent every other alert is silent or would name a wrong cause.
+        - alert: NothingMeasured
+          expr: absent(up{namespace="observability"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: No target is scraped, probably because vmagent is down. The other alerts see nothing.
         - alert: MonitoringMemoryHigh
           expr: max by (job) (process_resident_memory_anon_bytes{namespace="observability"} / vm_available_memory_bytes{namespace="observability"}) > 0.8
           for: 15m
@@ -180,18 +189,20 @@ spec:
             severity: warning
           annotations:
             summary: {{ `The pod of {{ $labels.job }} uses more than 80 percent of its memory limit.` }}
+        # In the next three the window is shorter than `for`, so one short failure, such as a
+        # restart of the receiving side, does not fire.
         - alert: MetricsLost
           expr: >-
-            (sum(increase(vmagent_remotewrite_samples_dropped_total{namespace="observability"}[15m])) or vector(0))
-            + (sum(increase(vmalert_remotewrite_dropped_rows_total{namespace="observability"}[15m])) or vector(0))
+            (sum(increase(vmagent_remotewrite_samples_dropped_total{namespace="observability"}[5m])) or vector(0))
+            + (sum(increase(vmalert_remotewrite_dropped_rows_total{namespace="observability"}[5m])) or vector(0))
             + (max(vm_storage_is_read_only{namespace="observability"}) or vector(0)) > 0
-          for: 5m
+          for: 10m
           labels:
             severity: critical
           annotations:
             summary: Metrics are dropped or the store is read-only, so alerts and canaries judge old data.
         - alert: RulesFail
-          expr: sum(increase(vmalert_execution_errors_total{namespace="observability"}[15m])) > 0
+          expr: sum(increase(vmalert_execution_errors_total{namespace="observability"}[5m])) > 0
           for: 15m
           labels:
             severity: warning
@@ -199,9 +210,9 @@ spec:
             summary: vmalert cannot evaluate a rule, so its alert is silent.
         - alert: NotificationsFail
           expr: >-
-            (sum(increase(alertmanager_notifications_failed_total{namespace="observability"}[15m])) or vector(0))
-            + (sum(increase(vmalert_alerts_send_errors_total{namespace="observability"}[15m])) or vector(0)) > 0
-          for: 5m
+            (sum(increase(alertmanager_notifications_failed_total{namespace="observability"}[5m])) or vector(0))
+            + (sum(increase(vmalert_alerts_send_errors_total{namespace="observability"}[5m])) or vector(0)) > 0
+          for: 10m
           labels:
             severity: critical
           annotations:

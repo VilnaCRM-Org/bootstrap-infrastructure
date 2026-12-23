@@ -4,8 +4,8 @@
 {{- with .Values.rules.traffic }}
 {{- $traffic := . }}
 {{- $days := trimSuffix "d" (toString $.Values.metrics.retention) | int }}
-{{- if lt $days 2 }}
-{{- fail "metrics.retention must be 2d or more, because TrafficDrop compares with the days before" }}
+{{- if lt $days 3 }}
+{{- fail "metrics.retention must be 3d or more, because TrafficDrop compares with two days before" }}
 {{- end }}
 # The successors of the edge, traffic and availability alarms of the old stack (S36.11).
 # They look at what visitors get at the router; the burn-rate alerts of the group of the
@@ -50,15 +50,17 @@ spec:
           annotations:
             summary: {{ $service.name }} gets more than {{ int $traffic.floodPerMinute }} requests per minute.
         # The old alarm compared with the hour a week ago. The store keeps {{ $days }} days, so
-        # this compares with the quietest same hour of the days before: a day with a peak
-        # or without data cannot fire it alone.
+        # this compares with the quietest same hour of the days before. Two of them must have
+        # data, so that one day with a peak cannot fire it.
         - alert: TrafficDrop
+          {{- $hours := list }}
+          {{- range $day := untilStep 1 $days 1 }}
+          {{- $hours = append $hours (printf "sum(increase(%s{%s}[1h] offset %dd))" $routers $selector $day) }}
+          {{- end }}
           expr: >-
             ({{ include "observability.whileMeasured" (printf "increase(%s{%s}[1h])" $routers $selector) }})
-            < {{ $traffic.dropShare }} * (min(
-            {{- range $day := untilStep 1 $days 1 }}
-            {{- if gt $day 1 }}, {{ end }}sum(increase({{ $routers }}{ {{- $selector }}}[1h] offset {{ $day }}d))
-            {{- end }}) >= {{ int $traffic.dropMinRequests }})
+            < {{ $traffic.dropShare }} * (min({{ join ", " $hours }}) >= {{ int $traffic.dropMinRequests }})
+            and on () (count({{ join ", " $hours }}) >= 2)
           for: 15m
           labels:
             service: {{ $service.name }}
@@ -81,8 +83,9 @@ spec:
             severity: warning
           annotations:
             summary: {{ $service.name }} runs with fewer ready pods than wanted for 15 minutes.
+        # increase() would count old restarts again after a new pod of kube-state-metrics.
         - alert: ContainerRestarts
-          expr: sum(increase(kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="{{ $service.namespace }}",exported_pod=~"{{ $service.name }}-[0-9a-z]+-[0-9a-z]+"}[15m])) >= 3
+          expr: sum(increase_prometheus(kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="{{ $service.namespace }}",exported_pod=~"{{ $service.name }}-[0-9a-z]+-[0-9a-z]+"}[15m])) >= 3
           labels:
             service: {{ $service.name }}
             severity: warning

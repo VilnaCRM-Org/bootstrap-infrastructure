@@ -44,6 +44,15 @@ OWN_METRICS = frozenset(
 )
 _ALLOWLIST = "--metric-allowlist="
 _STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+# What may hold a word that is no metric: labels, windows, the lists of by() and on().
+_NO_METRIC = re.compile(
+    r"\{[^}]*\}|\[[^\]]*\]"
+    r"|\b(?:by|without|on|ignoring|group_left|group_right)\s*\([^)]*\)"
+)
+_BARE = re.compile(r"(?<![\w:.])([a-zA-Z_:][\w:]*)(?![\w:]*\s*[({])")
+_KEYWORDS = frozenset(
+    {"and", "or", "unless", "bool", "offset", "group_left", "group_right"}
+)
 _SELECTOR = re.compile(r"([a-zA-Z_:][\w:]*)\s*\{")
 
 
@@ -65,6 +74,13 @@ def rule_groups(rendered: str) -> list[Any]:
 def metric_names(expression: str) -> set[str]:
     """Return the metrics of a query; the add-on writes each with a selector."""
     return set(_SELECTOR.findall(_STRING.sub('""', expression)))
+
+
+def bare_metrics(expression: str) -> set[str]:
+    """Return the metrics without a selector, which ``metric_names`` cannot see."""
+    text = _STRING.sub('""', expression)
+    text = _NO_METRIC.sub(lambda match: "{}" if match[0][0] == "{" else "", text)
+    return set(_BARE.findall(text)) - _KEYWORDS
 
 
 def _kept(docs: Sequence[Mapping[Any, Any]]) -> Iterator[str]:
@@ -128,9 +144,9 @@ def lint(renders: Mapping[str, str]) -> list[str]:
     problems: dict[str, None] = {}
     for env, text in renders.items():
         for where, expression in _queries(text):
+            for name in sorted(bare_metrics(expression)):
+                problems[f"{env}: {where}: {name} needs a selector in braces"] = None
             names = metric_names(expression)
-            if not names and where.startswith("dashboard "):
-                problems[f"{env}: {where}: a metric needs a selector in braces"] = None
             wanted = sorted(names - OWN_METRICS - recorded)
             for name in itertools.filterfalse(kept.fullmatch, wanted):
                 problems[f"{env}: {where}: nothing collects {name}"] = None

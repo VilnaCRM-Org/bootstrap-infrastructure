@@ -21,7 +21,7 @@ platform/
 │       └── values-{local,test,prod}.yaml
 │   ├── namespaces/                  # creates the namespaces of the other add-ons
 │   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
-│   ├── observability/               # VictoriaMetrics and vmagent (see observability.md)
+│   ├── observability/               # metrics, alerts, node-exporter and Perses (see observability.md)
 │   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
 │   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
 ├── projects/
@@ -509,7 +509,7 @@ those of the environment, for example `values-test.yaml`.
 | Step | Change | Check |
 | --- | --- | --- |
 | 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
-| 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs only step 1 | A test alert arrives |
+| 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs step 1 and a reviewed change of PT015 and PT008, named there | A test alert arrives |
 | 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
 | 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |

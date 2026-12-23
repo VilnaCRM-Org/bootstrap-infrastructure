@@ -556,16 +556,9 @@ def _plain_values(load: bool) -> dict[str, Any]:
     return pt._merge(http, _load_values(load))
 
 
-def _tls_values(root: Path, env: str) -> dict[str, Any]:
-    """The values that turn on the HTTPS listeners; the load stays off.
-
-    HTTPS gets the middlewares that the environment sets for HTTP: the rate limit.
-    """
-    values = pt._merge(_load_values(False), pt._load_yaml_file(root / TLS_VALUES))
-    own = pt._load_yaml_file(root / f"{CHART}/values-{env}.yaml")
-    middlewares = _dig(own, TRAEFIK, "ports", "web", "http", "middlewares")
-    http = {"middlewares": middlewares} if middlewares else {}
-    return pt._merge(values, {TRAEFIK: {"ports": {"websecure": {"http": http}}}})
+def _tls_values(root: Path) -> dict[str, Any]:
+    """The values that turn on the HTTPS listeners; the load stays off."""
+    return pt._merge(_load_values(False), pt._load_yaml_file(root / TLS_VALUES))
 
 
 def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
@@ -577,7 +570,7 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
         for load in (False, True):
             docs = render(helm, root, env, ADDON, runner, _plain_values(load))
             found += findings(env, docs, pin, project, load)
-        docs = render(helm, root, env, ADDON, runner, _tls_values(root, env))
+        docs = render(helm, root, env, ADDON, runner, _tls_values(root))
         found += findings(env, docs, pin, project, tls=True)
         page = render(helm, root, env, HOLDING, runner)
         found += [

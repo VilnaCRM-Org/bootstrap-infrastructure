@@ -92,6 +92,11 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "observability.podLabels" "vmalert" | nindent 14 }}
+        {{- if .Values.dashboards.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: perses
+        {{- end }}
         {{- range .Values.metrics.clients }}
         - namespaceSelector:
             matchLabels:

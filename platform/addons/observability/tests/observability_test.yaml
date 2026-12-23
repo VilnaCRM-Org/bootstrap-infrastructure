@@ -144,7 +144,7 @@ tests:
       - isKind: {of: Role}
       - equal: {path: metadata.name, value: vmagent-config}
       - equal: {path: 'rules[0].resourceNames', value: [vmagent-metrics]}
-  - it: the store admits vmagent and the analysis of Argo Rollouts, on one port
+  - it: the store admits the monitoring and the analysis of Argo Rollouts, on one port
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/networkpolicy.yaml
@@ -164,6 +164,9 @@ tests:
                       app.kubernetes.io/name: vmalert
                       app.kubernetes.io/instance: metrics
                       managed-by: vm-operator
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: perses
                 - namespaceSelector:
                     matchLabels: {kubernetes.io/metadata.name: argo-rollouts}
                   podSelector:

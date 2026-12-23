@@ -61,3 +61,16 @@ tests:
         groupname: website-traffic
         alertname: TrafficDrop
         exp_alerts: []
+
+  - name: a new store with one day before, which had a peak
+    interval: 5m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x700
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: _x250 0+50x100 5000+5x350
+    alert_rule_test:
+      - eval_time: 50h
+        groupname: website-traffic
+        alertname: TrafficDrop
+        exp_alerts: []

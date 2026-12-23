@@ -158,8 +158,25 @@ def test_dashboards_are_read_and_need_a_selector() -> None:
     assert lint(empty, kept, board("rate(a_total{}[5m])")) == []
     lost = "test: dashboard edge, Load: nothing collects b"
     assert lint(kept, board("b{}")) == [lost]
-    bare = "test: dashboard edge, Load: a metric needs a selector in braces"
+    bare = "test: dashboard edge, Load: a_total needs a selector in braces"
     assert lint(kept, board("a_total")) == [bare]
+
+
+def test_a_metric_without_a_selector_is_found_in_a_rule_too() -> None:
+    found = lint(monitor("a"), alert("X", "sum by (pod) (a{}) / foo_total > 0"))
+    assert found == ["test: rule X: foo_total needs a selector in braces"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "vector(1)",
+        'min(sum(increase(a{b="c d"}[1h] offset 1d)), a{}) >= 4e2',
+        "a{} and on (x) group_left (y) (a{} unless a{} == bool 1) or a{x=~'z'}",
+    ],
+)
+def test_words_that_are_no_metrics(query: str) -> None:
+    assert po.bare_metrics(query) == set()
 
 
 def test_allowlists_recorded_and_own_metrics_are_known() -> None:

@@ -36,22 +36,22 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
 | S36.6 (#688) Canary signal at low traffic | Done | The canary reads the edge and the synthetic load (S9.9); no data pauses it. The criterion says "aborts": the owner accepted or changes that with S9.9 |
 | S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
-| S36.8 (#690) Rate limit and country block | Rate limit done, on in test | Prod after the header check in test. The country block needs a decision, see below |
+| S36.8 (#690) Rate limit and country block | Needed now, needs a decision | Tried in Traefik, measured and withdrawn: its limit forgets a visitor after about 3 seconds of rest and lets the full burst through again, so it cannot hold 1000 requests in 5 minutes. Both belong to Cloudflare, see below. Until then `TrafficFlood` reports a flood and stops nothing |
 | S36.9 (#691) HTTPS and TLS floor | Closed | |
-| S36.10 (#692) Edge logs and metrics | Metrics done | Requests, 4xx, 5xx and limited (429) per route, on the dashboard Edge. The logs wait for S9.3, the blocked counters for S36.7 |
-| S36.11 (#693) Alert parity | Done for the website | This pull request: 5xx, latency, flood, drop, availability. The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
+| S36.10 (#692) Edge logs and metrics | Metrics done | Requests, 4xx and 5xx per route, on the dashboard Edge. Limited requests wait for S36.8. The logs wait for S9.3, the blocked counters for S36.7 |
+| S36.11 (#693) Alert parity | Partly done | This pull request: 5xx, latency, flood, drop, availability. Two differ from the story: the drop compares with the days before and not with a week ago, and the latency is judged at 0.25 and not 0.2 seconds (decisions below). Open: the mapping of each old alarm in the parity matrix (T36.11.3). The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
 | S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest changes `pulumi/clusters` after pull request 897 |
 | S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. See the proposed drops |
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
 | S36.15 (#697) Log archive | Waits | S9.3 |
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
-| S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Deploy messages follow later |
-| S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test. Databases, Kafka and cost follow with their exporters |
-| S36.19 (#701) Dashboard per service | Done for the website | This pull request: rendered by the add-on for each entry of `services`, not by the library chart, because one place then checks the metrics. The deploy durations are missing |
+| S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Then a reviewed change of two checks lets the sealed address in ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
+| S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |
+| S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, rendered by the add-on for each entry of `services` and not by the library chart (proposed amendment of ADR-31). Open: the deploy durations, and a check that fails for a service without a dashboard |
 | S36.20 (#702) Previews | Waits | The frontends |
 | S36.21 (#703) Account baseline | Waits | S36.16; the AWS part is a proposed drop |
 | S36.22 (#704) Control-plane alerts | Waits | Cloudflare notifications change `pulumi/clusters`, after pull request 897 |
-| S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. Owner: an account at a monitor, and an uptime check on the website |
+| S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. The sealed address needs the same change of two checks as S36.17. Owner: an account at a monitor, and an uptime check on the website |
 | S36.24 (#706) MFA and no static keys | Waits | The owner checks the accounts |
 | S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
 | S36.26 (#708) Policy pack for the new stack | Waits | `scripts/contabo_preapply_guard.py` guards the plans today. The rest touches files of pull request 897 |
@@ -89,7 +89,7 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 | S36.33 Runner image on GHCR | It exists so that ECR can be removed. AWS is gone, and no workflow pulls an image of ECR |
 | S36.21, the AWS part (PM-199 to PM-201, "the empty AWS accounts") | There is no AWS account left to list |
 | S36.26, the IAM pins and the access analyzer | Already recorded as void in the story; the criterion on exceptions can go with it |
-| S36.37, the AWS evidence | The workflow `Well-Architected Evidence` collects it from accounts that are gone |
+| S36.37, the AWS evidence | Its accounts are gone. The workflow `Well-Architected Data Validation` only checks evidence files that are in the repository; it collects nothing |
 | S9.8, the removal of CloudWatch EMF, Synthetics, dashboards and alarms | The AWS side is gone. Only a search in the PHP code is left, which belongs to those repositories |
 | S36.13, a bucket of its own with 365 days for access and WAF logs | One bucket with 400 days keeps them longer |
 
@@ -97,12 +97,18 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 
 1. **Alert receiver:** which Slack channel (ADR-30), and which monitor outside for the heartbeat and
    a check of the website each minute. Until then nobody gets a message.
-2. **Rate limit in prod:** on after the check in test? It trusts `CF-Connecting-IP` for counting only
-   (ADR-52, open point 1).
+2. **Rate limit:** the recommendation is a rate limiting rule at Cloudflare in `pulumi/clusters`,
+   after pull request 897. It stops a flood before the server. The Free plan has one such rule with
+   a short window, so the numbers of S36.8 would change; check the terms of the plan first.
 3. **Country block (RU):** keep it? If yes, the recommendation is one custom rule at Cloudflare in
    `pulumi/clusters` instead of a country database in the cluster. It costs nothing, needs no
    monthly update and stops the request before the server.
 4. **Coraza WAF:** may it wait for the first backend, as proposed above?
 5. **Dashboards:** is `kubectl port-forward` enough, or should they get a host behind Cloudflare
    Access? The second needs a filter in front of Perses first.
-6. The proposed drops.
+6. **ADR-31:** accept the amendment that the add-on renders the dashboard of each service?
+7. **Alert values:** accept the drop against the days before, and 0.25 seconds for the latency? The
+   first would need a store of 8 days or more, the second a new bound in Traefik and a restart.
+8. **Path for the sealed address:** agree to the narrow change of PT015 and PT008 that the receiver
+   needs?
+9. The proposed drops.
