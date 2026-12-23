@@ -8,17 +8,34 @@ GitHub secrets come from the owner-run bootstrap project
 
 ## Buckets
 
-The default jurisdiction is used, location hint `weur`. Every bucket and lifecycle
-has `protect` and `retainOnDelete`. Each bucket also gets a lifecycle
+The default jurisdiction is used, location hint `weur`. Every bucket, lifecycle and
+lock has `protect` and `retainOnDelete`. Each bucket also gets a lifecycle
 rule that aborts incomplete multipart uploads after 7 days.
 
 | Stack | Bucket | Lock | Purpose |
 | --- | --- | --- | --- |
 | main (prod) | `backups-etcd` | none | k3s etcd snapshots (14 days, kept by k3s) |
+| main (prod) | `backups-pg` | none | pgBackRest repository of the prod databases |
+| main (prod) | `log-archive` | Age, 400 days | log archive |
+| main (prod) | `backups-copy-locked` | Age, 30 days | second copy of the backups |
+| main (prod) | `pulumi-state-backup` | none | encrypted Pulumi state exports |
+| main (prod) | `key-escrow` | Indefinite | keys encrypted to the custodians |
 | rehearsal (test) | `backups-etcd-rehearsal` | none | rehearsal etcd snapshots |
+| rehearsal (test) | `backups-pg-rehearsal` | none | rehearsal pgBackRest repository |
 
-Only these two buckets are created in this change. The other buckets and all
-locks are deferred; see "Follow-up".
+A lock covers the whole bucket. It stops mistakes and every token that may only read and
+write objects: such a token cannot delete or overwrite an object before the period ends.
+It does not stop a holder of the account-wide R2 write token (risk R1), who can change the
+bucket itself. The pre-apply guard allows a lock only as a create with exactly the
+period of this table (`R2_BUCKET_LOCKS`), and never an update or a delete. The lock
+of `key-escrow` has no end, so write there only what the escrow story asks for.
+
+All buckets but the etcd buckets are empty until their stories write to them. Their
+tokens do not exist yet (issue 803).
+
+Lock check after the first prod `up`, with a token that can write objects in the
+bucket: put one empty object in `backups-copy-locked`, then delete it. The delete must
+fail. The object expires from the lock after 30 days. Do not test in `key-escrow`.
 
 ## State bucket lifecycle
 
@@ -212,10 +229,5 @@ Limits:
 
 ## Follow-up
 
-These buckets and their locks move to a follow-up issue: `backups-pg`,
-`backups-pg-rehearsal`, `log-archive` (Age 400 days lock), `backups-copy-locked`
-(Age 30 days lock), `pulumi-state-backup` and `key-escrow` (Indefinite lock).
-The guard already refuses destructive operations on locks and lifecycles, and
-a lock update, so the follow-up can add them safely. Issue 796 tracks the
-buckets and locks. Issue 803 tracks the pg tokens and the live proof of AC2
-(missing base backup alert) once the pg buckets exist.
+Issue 803 tracks the pg tokens and the live proof of AC2 (missing base backup
+alert). The tokens for the other new buckets come with the stories that write to them.

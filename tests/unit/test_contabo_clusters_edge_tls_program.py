@@ -86,7 +86,7 @@ def test_missing_or_placeholder_zone_warns_and_declares_nothing(
     assert "REPLACE_WITH_" in warning
 
 
-def test_enabled_declares_three_settings_and_one_ruleset(
+def test_enabled_declares_four_settings_and_one_ruleset(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rec = _run(monkeypatch, {"enabled": True}, _zone())
@@ -95,6 +95,7 @@ def test_enabled_declares_three_settings_and_one_ruleset(
         "edge-always-use-https": ("always_use_https", "on"),
         "edge-min-tls-version": ("min_tls_version", "1.2"),
         "edge-tls-1-3": ("tls_1_3", "on"),
+        "edge-browser-cache-ttl": ("browser_cache_ttl", 0),
     }
     ((name, ruleset),) = rec.of("Ruleset").items()
     assert name == "edge-waf-managed"
@@ -113,6 +114,7 @@ def test_enabled_declares_three_settings_and_one_ruleset(
             "always_use_https": "on",
             "min_tls_version": "1.2",
             "tls_1_3": "on",
+            "browser_cache_ttl": 0,
         },
         "wafExpression": "true",
     }

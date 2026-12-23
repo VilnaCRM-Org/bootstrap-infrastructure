@@ -43,6 +43,9 @@ ZONE_SETTINGS = (
     ("edge-always-use-https", "always_use_https", "on"),
     ("edge-min-tls-version", "min_tls_version", "1.2"),
     ("edge-tls-1-3", "tls_1_3", "on"),
+    # 0 is "respect existing headers". The default of 4 hours overrides a shorter
+    # Cache-Control of the origin, so browsers kept an old /sw.js (issue 384).
+    ("edge-browser-cache-ttl", "browser_cache_ttl", 0),
 )
 
 

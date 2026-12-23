@@ -108,8 +108,9 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     team / identity-provider include, an application with the pinned settings
     and one `{id, precedence: 1}` policy entry (no inline rules), the reviewed
     ingress rules, a proxied CNAME on the committed zone, the committed
-    account id. Any other key (destination, origin request, session or
-    approval setting, comment, `tunnelSecret`) fails closed; snake/camel
+    account id. Any other key (destination, session or approval setting,
+    comment, `tunnelSecret`, or an origin request other than the login check
+    of the status page) fails closed; snake/camel
     twins are refused;
   - the config `tunnelId`, the DNS content and the application's policy id
     must be the real id of the paired expected resource, or the unknown
@@ -222,8 +223,91 @@ cloudflared access tcp --hostname kube-rehearsal-1.vilnacrmtest.com --url 127.0.
 
 The first connection opens the browser for the GitHub login. Then point a
 kubeconfig at `https://127.0.0.1:16443` (the k3s serving certificate covers
-`127.0.0.1`). Issuing admin kube credentials is a follow-up; this story gates
-the network path only. Use another node's hostname if one node is down.
+`127.0.0.1`). Use another node's hostname if one node is down.
+
+### Personal kube credentials
+
+Access opens the network path. The API server then asks for a client certificate. Each
+admin has a personal one: `CN` is the GitHub login, so the audit log names the person, and
+`O` is the group `vilna:infra-admins`. It runs for 30 days, because Kubernetes cannot
+revoke a certificate. To shut a person out, remove them from the GitHub team
+`infra-admins` and revoke their Access session. That closes the Access path for new
+connections. The certificate stays valid until it ends for anybody who reaches port 6443
+in another way, and the binding is for the whole group. The full cut-off for the
+whole group has two steps in this order: remove the file `vilna-infra-admins.yaml` from
+`/var/lib/rancher/k3s/server/manifests/` on the node that has it, because k3s applies it
+again at every start, then delete the ClusterRoleBinding `vilna-infra-admins`. A rebuild
+of the cluster with a new CA also ends every certificate. `scripts/contabo_kube_access.py` makes the files on the workstation of the admin.
+The key never leaves it.
+
+**Every admin, for each environment:**
+
+1. `uv run python scripts/contabo_kube_access.py request --environment test --login <login>`
+   writes the key and the request to `~/.config/vilna-kube`.
+2. `uv run python scripts/contabo_kube_access.py manifest --environment test --login <login>`
+   prints a Kubernetes signing request. It holds no secret. Send it to an admin who
+   already has access.
+3. That admin checks the login and the group (`openssl req -noout -subject` on the
+   decoded `spec.request`), applies it with
+   `kubectl --kubeconfig ~/.config/vilna-kube/test-<approver>.yaml apply -f <file>` and approves it:
+   `kubectl --kubeconfig ~/.config/vilna-kube/test-<approver>.yaml certificate approve admin-<login>`
+   (the login in lower case; `<approver>` is the login of the approving admin). The certificate is in
+   `status.certificate` (base64). Delete the signing request afterwards.
+4. Save the certificate as `~/.config/vilna-kube/test-<login>.crt` and the cluster CA as
+   `~/.config/vilna-kube/test-ca.crt`. The other admin sends their own `test-ca.crt`, or
+   reads it with
+   `kubectl --kubeconfig ~/.config/vilna-kube/test-<approver>.yaml -n default get configmap kube-root-ca.crt -o jsonpath='{.data.ca\.crt}'`.
+   Never send a kubeconfig or a `.key` file.
+5. `uv run python scripts/contabo_kube_access.py kubeconfig --environment test --login <login> --ca ~/.config/vilna-kube/test-ca.crt`
+   refuses a certificate of another key, person or group and writes the kubeconfig.
+6. Start `cloudflared access tcp` (above), then
+   `kubectl --kubeconfig ~/.config/vilna-kube/test-<login>.yaml auth whoami`.
+
+Renew in the same way before the 30 days end. Move the old key away first.
+
+**The first admin of a cluster** has nobody to approve the request. The owner signs it once
+through the rescue system. This is also the break-glass drill below, so record it there.
+Not tried yet: do `rehearsal-1` first. On `main` use one node and wait until it is back.
+
+1. Do step 1 above and steps 1 to 4 of the break-glass drill. The root filesystem is on
+   `/mnt`.
+2. Bring the request (`.csr`) into the rescue system. It is public data.
+3. Check it. The subject must be exactly `O=vilna:infra-admins` and the expected login,
+   because the CA signs any identity that the request names:
+   `openssl req -in admin.csr -noout -verify -subject` (OpenSSL 3.0 prints spaces around
+   `=`). Then sign it with the client CA
+   of k3s:
+
+   ```bash
+   openssl x509 -req -in admin.csr -days 30 -set_serial "0x$(openssl rand -hex 16)" -CA /mnt/var/lib/rancher/k3s/server/tls/client-ca.crt -CAkey /mnt/var/lib/rancher/k3s/server/tls/client-ca.key -extfile <(echo extendedKeyUsage=clientAuth) -out admin.crt
+   ```
+
+4. Give the group its rights. k3s applies this file at the next start:
+
+   ```bash
+   cat > /mnt/var/lib/rancher/k3s/server/manifests/vilna-infra-admins.yaml <<'YAML'
+   apiVersion: rbac.authorization.k8s.io/v1
+   kind: ClusterRoleBinding
+   metadata:
+     name: vilna-infra-admins
+   roleRef:
+     apiGroup: rbac.authorization.k8s.io
+     kind: ClusterRole
+     name: cluster-admin
+   subjects:
+     - apiGroup: rbac.authorization.k8s.io
+       kind: Group
+       name: vilna:infra-admins
+   YAML
+   ```
+
+5. Take `admin.crt` and `/mnt/var/lib/rancher/k3s/server/tls/server-ca.crt` out. Both are
+   public. Never copy a `.key` file out of the node.
+6. Unmount, leave the rescue system and continue with step 5 of the list for every admin.
+
+A reinstall that builds a new cluster has a new CA and no binding: then repeat this. A
+login with OpenID Connect instead of certificates needs new API server flags, thus a
+rebuild of every node; it can come with the next rebuild.
 
 ## Owner steps
 
@@ -518,15 +602,36 @@ kube API hosts (`zt-app-status-page`), a proxied CNAME that depends on it
 (`zt-dns-status-page`), and a tunnel rule to the Service of the add-on. The rule goes past
 Traefik, so the page also answers while the edge is broken.
 
+With `teamDomain` (`<team>.cloudflareaccess.com`, the public host of the login page) the rule also carries
+`originRequest.access`: the connector itself refuses a request without a valid login for
+this application. The program takes the audience tag from the provider output `aud`. The
+guard compares it with the `aud` in the outputs of `zt-app-status-page` in the same
+preview. If that application is new or changes in the same preview, its tag is unknown
+and the guard refuses an update of an existing tunnel config. Then set `teamDomain` in a
+second change, after the `up` that created the application.
+
 It is on for test. Only the boolean `true` counts, any other key is refused, and the program and
 the pre-apply guard refuse it for the stack `main`. While a `REPLACE_WITH_` value is left,
 neither the host nor the rule exists. The enable order and the way back are in
 [status page](status-page.md).
 
+## External probe
+
+`contabo-site-probe.yml` asks every published name from outside, twice an hour, without a
+secret (issue 392). The list comes from the stack files, so a new host is probed when its
+switch is merged. A served public host must answer 200. A `kube-<node>` or `status` host
+must send a visitor without a login to `*.cloudflareaccess.com`; in test the team must be
+the one of `statusPage.teamDomain`. After three failed tries
+the job opens the issue "A published hostname fails the external probe" and updates its
+text; the next good run closes it. GitHub can start a schedule late, so an outage of a few
+minutes can pass unseen.
+
+By hand: `uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.*.yaml`.
+
 ## Follow-ups
 
-- Admin kube credentials (kubeconfig issuance). Until then the
-  [status page](status-page.md) can show the state of the test cluster.
+- The first personal kube certificate of each cluster (owner, "Personal kube
+  credentials").
 - A console login on running nodes (reviewed `rootPassword` or user path).
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
