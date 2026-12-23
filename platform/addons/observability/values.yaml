@@ -10,7 +10,7 @@ apiServer:
 
 # Other namespaces with scrape targets, each with the pod ports that vmagent may
 # reach there: {namespace: edge, ports: [9100]}, {namespace: argo-rollouts, ports:
-# [8090]} and {namespace: cert-manager, ports: [9402]}. They also turn on the
+# [8090]}, the same for argo-rollouts-crm, and {namespace: cert-manager, ports: [9402]}. They also turn on the
 # ServiceMonitors of Traefik, of the Argo Rollouts controller and of cert-manager, the
 # last one with its alerts. vmagent gets a Role in each.
 targets: []

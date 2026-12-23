@@ -1,0 +1,33 @@
+# Service project of tenant crm (crm). Workloads only: the project cannot
+# write Argo CD objects, NetworkPolicy, ResourceQuota or LimitRange, or any
+# cluster-scoped kind.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: crm
+  namespace: argocd
+spec:
+  description: Workloads of service crm in namespace crm
+  sourceRepos:
+    - oci://ghcr.io/vilnacrm-org/charts/crm
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: crm
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: ConfigMap
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: ServiceAccount
+    - group: argoproj.io
+      kind: AnalysisTemplate
+    - group: argoproj.io
+      kind: Rollout
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+    - group: policy
+      kind: PodDisruptionBudget

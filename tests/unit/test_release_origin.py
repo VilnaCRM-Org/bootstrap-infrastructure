@@ -526,7 +526,7 @@ def test_a_range_that_is_not_ahead_or_too_long_is_refused(
 def test_a_service_needs_a_baseline_and_a_full_commit() -> None:
     history: Any = History()
     with pytest.raises(ro.OriginError, match="no reviewed first commit"):
-        ro.Origin(history, "VilnaCRM-Org/crm").check("1" * 40)
+        ro.Origin(history, "VilnaCRM-Org/unknown").check("1" * 40)
     with pytest.raises(ro.OriginError, match="not a full SHA"):
         ro.Origin(history, REPO).check("main")
 
@@ -534,4 +534,5 @@ def test_a_service_needs_a_baseline_and_a_full_commit() -> None:
 def test_the_lists_are_short_and_hold_no_app() -> None:
     assert ro.MERGERS == {9444106: "Kravalg"}
     assert all(rr.SHA_RE.fullmatch(sha) for sha in ro.BASELINES.values())
+    assert set(ro.BASELINES) == {"website", "crm"}
     assert web.GITHUB_API == "https://api.github.com"

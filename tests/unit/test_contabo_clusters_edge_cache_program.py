@@ -25,6 +25,11 @@ EXPRESSION = (
     'starts_with(http.request.uri.path, "/_next/static/") and '
     "http.response.code ge 400)"
 )
+APP_EXPRESSION = (
+    '(http.host eq "app.example.test" and '
+    'starts_with(http.request.uri.path, "/static/") and '
+    "http.response.code ge 400)"
+)
 
 
 def _run(
@@ -170,3 +175,64 @@ def test_stack_files_turn_it_on_for_the_committed_zone(
     on = _run(monkeypatch, cache, zero_trust, stack=stack)
     ((_, ruleset),) = on.of("Ruleset").items()
     assert ruleset["rules"][0]["expression"] == EXPRESSION.replace("example.test", zone)
+
+
+def test_app_true_adds_a_second_rule_and_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rec = _run(monkeypatch, {"enabled": True, "app": True}, _zone())
+    ((name, ruleset),) = rec.of("Ruleset").items()
+    assert name == "edge-cache-static-no-store"
+    first, second = ruleset["rules"]
+    assert first["expression"] == EXPRESSION
+    assert second["expression"] == APP_EXPRESSION
+    assert second["action"] == first["action"] == "set_cache_control"
+    assert second["action_parameters"] == first["action_parameters"]
+    assert second["enabled"] is True
+    assert second["description"] != first["description"]
+    assert rec.exports["edgeCache"] == {
+        "zoneId": "zone-1",
+        "hosts": ["example.test", "www.example.test", "app.example.test"],
+    }
+
+
+@pytest.mark.parametrize("app", [None, False, "true", 1, "yes", [True]])
+def test_app_other_than_literal_true_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, app: Any
+) -> None:
+    base = _run(monkeypatch, {"enabled": True}, _zone())
+    cache = {"enabled": True, "app": app}
+    rec = _run(monkeypatch, cache, _zone())
+
+    def plain(r: zt.Recorder) -> dict[str, Any]:
+        return {
+            name: {k: v for k, v in kwargs.items() if k != "opts"}
+            for name, kwargs in r.of("Ruleset").items()
+        }
+
+    assert plain(rec) == plain(base)
+    assert len(rec.of("Ruleset")["edge-cache-static-no-store"]["rules"]) == 1
+    assert rec.exports["edgeCache"] == base.exports["edgeCache"]
+
+
+@pytest.mark.parametrize("enabled", [False, "true", None])
+def test_app_alone_without_enabled_declares_nothing(
+    monkeypatch: pytest.MonkeyPatch, enabled: Any
+) -> None:
+    rec = _run(monkeypatch, {"enabled": enabled, "app": True}, _zone())
+    assert rec.of("Ruleset") == {}
+    assert "edgeCache" not in rec.exports
+
+
+@pytest.mark.parametrize("file", ["main", "rehearsal"])
+def test_committed_stack_files_render_exactly_one_rule_today(
+    monkeypatch: pytest.MonkeyPatch, file: str
+) -> None:
+    path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
+    cache = config["contabo-clusters:edgeCache"]
+    stack = "prod" if file == "main" else "test"
+    rec = _run(monkeypatch, cache, config["contabo-clusters:zeroTrust"], stack=stack)
+    ((_, ruleset),) = rec.of("Ruleset").items()
+    assert len(ruleset["rules"]) == 1
+    assert len(rec.exports["edgeCache"]["hosts"]) == 2

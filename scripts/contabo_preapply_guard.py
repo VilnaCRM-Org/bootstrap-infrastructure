@@ -117,6 +117,7 @@ WAF_EXPRESSION = "true"
 # Issue 694: the cache response rule of ``pulumi/clusters/_edge_cache.py``.
 CACHE_PHASE = "http_response_cache_settings"
 CACHE_STATIC_PATH = "/_next/static/"
+CACHE_APP_STATIC_PATH = "/static/"
 CACHE_ERROR_CODE = 400
 CACHE_ACTION_PARAMETERS = {
     "noStore": {"operation": "set"},
@@ -921,6 +922,7 @@ class StackConfig:
     zero_trust_enabled: bool = False
     edge_tls_enabled: bool = False
     edge_cache_enabled: bool = False
+    edge_cache_app: bool = False
     cluster_rebuild: int | None = None
     # Declared public host keys (issue 416) in the program's fixed order; empty
     # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
@@ -1199,6 +1201,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         zero_trust_enabled=_zero_trust_enabled(config),
         edge_tls_enabled=_edge_tls_enabled(config),
         edge_cache_enabled=_edge_cache_enabled(config),
+        edge_cache_app=_edge_cache_app(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, label),
         **_parse_status_page(config, stack, label),
@@ -1330,6 +1333,12 @@ def _edge_cache_enabled(config: Mapping[str, Any]) -> bool:
     """Return True only for ``edgeCache.enabled: true`` (the program's gate)."""
     edge_cache = config.get(EDGE_CACHE_KEY)
     return isinstance(edge_cache, Mapping) and edge_cache.get("enabled") is True
+
+
+def _edge_cache_app(config: Mapping[str, Any]) -> bool:
+    """Return True only for ``edgeCache.app: true`` while ``enabled`` is true."""
+    edge_cache = config.get(EDGE_CACHE_KEY)
+    return _edge_cache_enabled(config) and edge_cache.get("app") is True
 
 
 def _optional_string(value: object) -> str | None:
@@ -1752,21 +1761,36 @@ def cache_expression(zone_name: str) -> str:
     )
 
 
+def cache_app_expression(zone_name: str) -> str:
+    """Return the exact cache response rule expression of the CRM app host."""
+    return (
+        f'(http.host eq "app.{zone_name}" and '
+        f'starts_with(http.request.uri.path, "{CACHE_APP_STATIC_PATH}") and '
+        f"http.response.code ge {CACHE_ERROR_CODE})"
+    )
+
+
 def _cache_rule_findings(rules: object, urn: str) -> list[str]:
-    """Require exactly one enabled ``set_cache_control`` rule of the exact shape."""
-    if not (isinstance(rules, list) and len(rules) == 1):
-        return [f"{urn} cache ruleset must carry exactly one rule"]
-    rule = _normalized(rules[0]) if isinstance(rules[0], Mapping) else {}
+    """Judge every rule: enabled ``set_cache_control`` with the exact parameters.
+
+    One or two rules are possible; which count is right and the expressions
+    depend on the committed switch and are checked in ``_edge_step_findings``.
+    """
+    if not (isinstance(rules, list) and len(rules) in (1, 2)):
+        return [f"{urn} cache ruleset must carry one or two rules"]
     findings = []
-    if rule.get("action") != "set_cache_control":
-        findings.append(f"{urn} cache rule action must be 'set_cache_control'")
-    if rule.get("actionParameters") != CACHE_ACTION_PARAMETERS:
-        findings.append(
-            f"{urn} cache rule actionParameters must be exactly "
-            f"{CACHE_ACTION_PARAMETERS!r}"
-        )
-    if rule.get("enabled") is not True:
-        findings.append(f"{urn} cache rule must be enabled")
+    for index, item in enumerate(rules):
+        label = "cache rule" if index == 0 else "second cache rule"
+        rule = _normalized(item) if isinstance(item, Mapping) else {}
+        if rule.get("action") != "set_cache_control":
+            findings.append(f"{urn} {label} action must be 'set_cache_control'")
+        if rule.get("actionParameters") != CACHE_ACTION_PARAMETERS:
+            findings.append(
+                f"{urn} {label} actionParameters must be exactly "
+                f"{CACHE_ACTION_PARAMETERS!r}"
+            )
+        if rule.get("enabled") is not True:
+            findings.append(f"{urn} {label} must be enabled")
     return findings
 
 
@@ -1855,11 +1879,15 @@ def check_preview(document: object) -> GuardResult:
     return GuardResult("preview", tuple(findings))
 
 
-def _wanted_expression(values: Mapping[str, Any], config: StackConfig) -> str:
-    """Return the exact rule expression of the ruleset's phase and the zone."""
-    if values.get("phase") == CACHE_PHASE:
-        return cache_expression(str(config.zone_name))
-    return WAF_EXPRESSION
+def _wanted_expressions(values: Mapping[str, Any], config: StackConfig) -> list[str]:
+    """Return the exact rule expressions, in order, of the phase and the zone."""
+    if values.get("phase") != CACHE_PHASE:
+        return [WAF_EXPRESSION]
+    zone = str(config.zone_name)
+    wanted = [cache_expression(zone)]
+    if config.edge_cache_app:
+        wanted.append(cache_app_expression(zone))
+    return wanted
 
 
 def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
@@ -1877,12 +1905,25 @@ def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[st
     if step_state(step).get("type") != RULESET_TYPE:
         return []
     rules = values.get("rules")
-    rule = rules[0] if isinstance(rules, list) and rules else None
-    expression = rule.get("expression") if isinstance(rule, Mapping) else None
-    wanted = _wanted_expression(values, config)
-    if expression != wanted:
-        return [f"{urn} ruleset expression is {expression!r}; it must be {wanted!r}"]
-    return []
+    wanted = _wanted_expressions(values, config)
+    findings = []
+    if values.get("phase") == CACHE_PHASE and (
+        not isinstance(rules, list) or len(rules) != len(wanted)
+    ):
+        findings.append(
+            f"{urn} cache ruleset must carry exactly {len(wanted)} rule(s) "
+            f"(edgeCache.app is {config.edge_cache_app})"
+        )
+    items = rules if isinstance(rules, list) else []
+    for index, want in enumerate(wanted):
+        rule = items[index] if index < len(items) else None
+        expression = rule.get("expression") if isinstance(rule, Mapping) else None
+        if expression != want:
+            findings.append(
+                f"{urn} ruleset rule {index + 1} expression is {expression!r}; "
+                f"it must be {want!r}"
+            )
+    return findings
 
 
 def _is_cache_step(step: Mapping[str, Any]) -> bool:

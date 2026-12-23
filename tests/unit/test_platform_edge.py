@@ -236,6 +236,58 @@ def test_the_entry_point_of_the_load_exists_only_while_it_is_on(env: str) -> Non
     assert rules_of(documents(env), env, load=True) == {"ED004", "ED008", "ED010"}
 
 
+def admit(docs: Any, name: str, *namespaces: str) -> None:
+    """Let the listeners ``name`` admit exactly these namespaces."""
+    for item in pe._listeners(docs).values():
+        if item["name"] in (name, f"{name}-tls"):
+            selector = item["allowedRoutes"]["namespaces"]["selector"]
+            selector["matchExpressions"][0]["values"] = list(namespaces)
+
+
+def with_crm(docs: Any, env: str) -> Any:
+    """The render after the handover of the host of the app (docs/crm-launch.md)."""
+    crm = pe.CRMS[env]
+    admit(docs, "app", "holding-page", crm)
+    spec(docs, "NetworkPolicy")["egress"][2]["to"] = [
+        namespace_peer(name) for name in sorted(["holding-page", crm, pe.WEBSITES[env]])
+    ]
+    return docs
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_crm_may_own_the_host_of_the_app(env: str) -> None:
+    assert rules_of(with_crm(documents(env), env), env) == set()
+    assert rules_of(with_crm(tls_documents(env), env), env, tls=True) == set()
+    assert rules_of(with_crm(load_documents(env), env), env, load=True) == set()
+    # Both namespaces are never mixed up.
+    docs = with_crm(documents(env), env)
+    admit(docs, "app", "holding-page", pe.CRMS["prod" if env == "test" else "test"])
+    assert "ED008" in rules_of(docs, env)
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_crm_may_use_the_load_only_after_the_handover(env: str) -> None:
+    website, crm = pe.WEBSITES[env], pe.CRMS[env]
+
+    def load_for_both(docs: Any) -> Any:
+        admit(docs, "load", website, crm)
+        rule = spec(docs, "NetworkPolicy")["ingress"][-1]
+        rule["from"].append({**rule["from"][0], **namespace_peer(crm)})
+        return docs
+
+    docs = load_for_both(with_crm(load_documents(env), env))
+    assert rules_of(docs, env, load=True) == set()
+    docs = load_for_both(load_documents(env))
+    assert {"ED004", "ED008"} <= rules_of(docs, env, load=True)
+
+
+@pytest.mark.parametrize("name", ["apex", "www"])
+def test_the_crm_may_not_own_a_host_of_the_website(name: str) -> None:
+    docs = with_crm(documents(), "prod")
+    admit(docs, name, "holding-page", "website", "crm")
+    assert rules_of(docs) == {"ED008"}
+
+
 @pytest.mark.parametrize("env", ["test", "prod"])
 def test_the_https_listeners_exist_only_while_they_are_on(env: str) -> None:
     assert rules_of(tls_documents(env), env, tls=True) == set()

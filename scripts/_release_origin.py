@@ -37,7 +37,10 @@ VERSION_LINE_RE = re.compile(
 CONTROL_RE = re.compile(r"[^\t\n\r\x20-\x7e\xa0-\U0010ffff]")
 # The history of a service up to this commit of its main is accepted as it is. The first
 # promotion to prod moves the start of the check forward by itself (``Origin._base``).
-BASELINES = {"website": "80f7d411dbc76690fb3a7e662a682472a8a968ba"}
+BASELINES = {
+    "website": "80f7d411dbc76690fb3a7e662a682472a8a968ba",
+    "crm": "056315097e94b937d872b5c6609c5d8c60159d19",
+}
 PROD_BRANCH = "deploy/prod"
 PROTECTED = {"creation", "update", "deletion", "non_fast_forward"}
 PAGE = 100

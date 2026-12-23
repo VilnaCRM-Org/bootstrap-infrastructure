@@ -1,4 +1,7 @@
-{{- if .Values.enabled }}
+{{- if and .Values.parked (or (not .Values.enabled) .Values.hostnames) }}
+{{- fail "parked needs enabled: true and an empty hostnames" }}
+{{- end }}
+{{- if and .Values.enabled (not .Values.parked) }}
 # Attaches to the edge Gateway named in `gateway`. For a host that another
 # HTTPRoute also lists with the same path, Gateway API resolves the tie in favour
 # of the oldest route, so this route keeps a host until it is removed from

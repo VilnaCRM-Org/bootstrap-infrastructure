@@ -109,7 +109,7 @@ tests:
           value:
             - key: kubernetes.io/metadata.name
               operator: In
-              values: [holding-page, website, website-test]
+              values: [crm, crm-test, holding-page, website, website-test]
       - equal: {path: 'spec.validations[0].expression', value: 'false'}
   - it: ties an exemption to one Secret and one account
     values: [../values-local.yaml]
@@ -270,7 +270,9 @@ tests:
           value:
             - name: argo-rollouts-or-load
               expression: >-
-                request.userInfo.username == 'system:serviceaccount:argo-rollouts:argo-rollouts' ||
+                request.userInfo.username in [
+                'system:serviceaccount:argo-rollouts:argo-rollouts',
+                'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm'] ||
                 (has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
                 'vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels &&
                 object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')

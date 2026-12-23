@@ -1,0 +1,323 @@
+# Recorded `helm template` render of the crm tenant, wrapped in a plain mapping
+# so manifest scanners do not treat the quotas and limits as live manifests.
+tenant: crm
+objects:
+- apiVersion: v1
+  kind: Namespace
+  metadata:
+    name: crm
+    labels:
+      vilna.io/service: crm
+      vilna.io/env: prod
+      vilna.io/team: web
+      vilna.io/tier: service
+      policy.sigstore.dev/include: 'true'
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/warn: restricted
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+- apiVersion: v1
+  kind: Namespace
+  metadata:
+    name: crm-test
+    labels:
+      vilna.io/service: crm
+      vilna.io/env: test
+      vilna.io/team: web
+      vilna.io/tier: service
+      policy.sigstore.dev/include: 'true'
+      pod-security.kubernetes.io/enforce: restricted
+      pod-security.kubernetes.io/audit: restricted
+      pod-security.kubernetes.io/warn: restricted
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: default-deny
+    namespace: crm
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-dns
+    namespace: crm
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+      ports:
+      - protocol: UDP
+        port: 53
+      - protocol: TCP
+        port: 53
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-same-namespace
+    namespace: crm
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    - Egress
+    ingress:
+    - from:
+      - podSelector: {}
+    egress:
+    - to:
+      - podSelector: {}
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-edge
+    namespace: crm
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: edge
+      ports:
+      - protocol: TCP
+        port: 8080
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: default-deny
+    namespace: crm-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    - Egress
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-dns
+    namespace: crm-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+      ports:
+      - protocol: UDP
+        port: 53
+      - protocol: TCP
+        port: 53
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: allow-same-namespace
+    namespace: crm-test
+  spec:
+    podSelector:
+      matchExpressions:
+      - key: vilna.io/egress-synthetic-load
+        operator: DoesNotExist
+    policyTypes:
+    - Ingress
+    - Egress
+    ingress:
+    - from:
+      - podSelector: {}
+    egress:
+    - to:
+      - podSelector: {}
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: ingress-edge
+    namespace: crm-test
+  spec:
+    podSelector: {}
+    policyTypes:
+    - Ingress
+    ingress:
+    - from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: edge
+      ports:
+      - protocol: TCP
+        port: 8080
+- apiVersion: networking.k8s.io/v1
+  kind: NetworkPolicy
+  metadata:
+    name: egress-synthetic-load
+    namespace: crm-test
+  spec:
+    podSelector:
+      matchLabels:
+        vilna.io/egress-synthetic-load: 'true'
+    policyTypes:
+    - Egress
+    egress:
+    - to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: edge
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+      ports:
+      - protocol: TCP
+        port: 8001
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: tenancy
+    namespace: crm
+  spec:
+    hard:
+      requests.cpu: '1'
+      requests.memory: 1Gi
+      limits.memory: 2Gi
+      requests.storage: 20Gi
+      persistentvolumeclaims: '4'
+      requests.ephemeral-storage: 2Gi
+      limits.ephemeral-storage: 4Gi
+      count/configmaps: '40'
+      count/secrets: '40'
+      count/services: '10'
+      count/jobs.batch: '20'
+      pods: '20'
+      services.loadbalancers: '0'
+      services.nodeports: '0'
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: deny-platform-priority
+    namespace: crm
+  spec:
+    hard:
+      pods: '0'
+    scopeSelector:
+      matchExpressions:
+      - scopeName: PriorityClass
+        operator: In
+        values:
+        - vilna-platform
+        - system-cluster-critical
+        - system-node-critical
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: tenancy
+    namespace: crm-test
+  spec:
+    hard:
+      requests.cpu: 500m
+      requests.memory: 512Mi
+      limits.memory: 1Gi
+      requests.storage: 5Gi
+      persistentvolumeclaims: '2'
+      requests.ephemeral-storage: 1Gi
+      limits.ephemeral-storage: 2Gi
+      count/configmaps: '20'
+      count/secrets: '20'
+      count/services: '10'
+      count/jobs.batch: '10'
+      pods: '10'
+      services.loadbalancers: '0'
+      services.nodeports: '0'
+- apiVersion: v1
+  kind: ResourceQuota
+  metadata:
+    name: deny-other-priority
+    namespace: crm-test
+  spec:
+    hard:
+      pods: '0'
+    scopeSelector:
+      matchExpressions:
+      - scopeName: PriorityClass
+        operator: NotIn
+        values:
+        - vilna-test
+- apiVersion: v1
+  kind: LimitRange
+  metadata:
+    name: tenancy
+    namespace: crm
+  spec:
+    limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+      default:
+        memory: 256Mi
+        ephemeral-storage: 256Mi
+      max:
+        memory: 2Gi
+        ephemeral-storage: 2Gi
+- apiVersion: v1
+  kind: LimitRange
+  metadata:
+    name: tenancy
+    namespace: crm-test
+  spec:
+    limits:
+    - type: Container
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi
+        ephemeral-storage: 64Mi
+      default:
+        memory: 256Mi
+        ephemeral-storage: 256Mi
+      max:
+        memory: 1Gi
+        ephemeral-storage: 1Gi
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: edge-traefik
+    namespace: crm
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: edge-traefik-prod
+  subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: edge
+- apiVersion: rbac.authorization.k8s.io/v1
+  kind: RoleBinding
+  metadata:
+    name: edge-traefik
+    namespace: crm-test
+  roleRef:
+    apiGroup: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: edge-traefik-test
+  subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: edge

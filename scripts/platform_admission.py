@@ -67,10 +67,12 @@ WRITE_VERBS = (
 )
 TRAEFIK = {"kind": "ServiceAccount", "name": "traefik", "namespace": "edge"}
 OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
-# The job policy judges every Job of this account, and the Jobs of others only when
+# The job policy judges every Job of these accounts, and the Jobs of others only when
 # their pods have the label of the load. NO_JOB_RIGHT is how the API server refuses the
 # account in a namespace where it has no Role.
 ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
+# The controller of the service crm. It has a Role only there (docs/crm-launch.md).
+CRM_ROLLOUTS_USER = "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm"
 # The only account that may create a pod with the label of the load.
 JOB_CONTROLLER = "system:serviceaccount:kube-system:job-controller"
 # The Job that the library chart renders; unit tests keep the two equal.
@@ -83,6 +85,11 @@ NO_JOB_RIGHT = 'cannot create resource "jobs"'
 # the same name (platformBindings in the values of the add-on).
 CONTROLLERS = (
     ("Argo Rollouts", "argo-rollouts-workloads", "argo-rollouts/argo-rollouts"),
+    (
+        "Argo Rollouts of the CRM",
+        "argo-rollouts-workloads",
+        "argo-rollouts-crm/argo-rollouts-crm",
+    ),
     (
         "kube-state-metrics",
         "kube-state-metrics",

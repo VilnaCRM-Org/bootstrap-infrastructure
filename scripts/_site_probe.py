@@ -26,7 +26,11 @@ SITES: Mapping[str, Mapping[str, tuple[str, ...]]] = {
     "website": {
         "test": ("vilnacrmtest.com", "www.vilnacrmtest.com"),
         "prod": ("vilnacrm.com", "www.vilnacrm.com"),
-    }
+    },
+    "crm": {
+        "test": ("app.vilnacrmtest.com",),
+        "prod": ("app.vilnacrm.com",),
+    },
 }
 # A canary that gets half of the traffic hides from 20 answers once in a million times.
 SAMPLES_PER_HOST = 10

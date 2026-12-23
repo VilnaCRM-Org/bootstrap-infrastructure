@@ -16,6 +16,10 @@ platformBindings:
   - name: argo-rollouts-workloads
     role: Role/argo-rollouts-workloads
     account: argo-rollouts/argo-rollouts
+  # The same for the service crm (platform/rbac/argo-rollouts-crm.yaml).
+  - name: argo-rollouts-workloads
+    role: Role/argo-rollouts-workloads
+    account: argo-rollouts-crm/argo-rollouts-crm
   # kube-state-metrics lists the pods of the service (S9.2).
   - name: kube-state-metrics
     role: Role/kube-state-metrics
@@ -26,7 +30,7 @@ environmentBindings: []
 # every tenant with `ingress.from: edge` (a unit test compares the list). A tenant that
 # needs a Secret needs another way to it first, not an entry less here.
 routeSecrets:
-  namespaces: [holding-page, website, website-test]
+  namespaces: [crm, crm-test, holding-page, website, website-test]
   # Reviewed exceptions, none so far: {namespace, name, username}. `username` is the
   # account that writes the Secret, such as
   # system:serviceaccount:sealed-secrets:sealed-secrets-controller.

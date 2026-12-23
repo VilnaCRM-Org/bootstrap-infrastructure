@@ -483,10 +483,18 @@ def test_the_probe_pod_passes_pod_security_and_the_quota() -> None:
 
 def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:
     text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
-    assert f"request.userInfo.username == '{pa.ROLLOUTS_USER}'" in text
+    users = [pa.ROLLOUTS_USER, pa.CRM_ROLLOUTS_USER]
+    listed = text.split("request.userInfo.username in [")[1].split("]")[0]
+    assert [item.strip(" '\n") for item in listed.split(",")] == users
     images = (ROOT / ADDON / "templates/images.yaml").read_text(encoding="utf-8")
     assert f"request.userInfo.username == '{pa.JOB_CONTROLLER}'" in images
-    for env, objects in load(ROOT, "platform/rbac/argo-rollouts.yaml").items():
+    pins = [
+        (addon, user, env, objects)
+        for addon, user in zip(("argo-rollouts", "argo-rollouts-crm"), users)
+        for env, objects in load(ROOT, f"platform/rbac/{addon}.yaml").items()
+    ]
+    assert len(pins) == 6
+    for addon, user, env, objects in pins:
         names = {
             item["metadata"]["name"]
             for item in objects
@@ -499,7 +507,7 @@ def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> Non
             if item["kind"] == "RoleBinding" and item["roleRef"]["name"] in names
             for subject in item["subjects"]
         }
-        assert accounts == {pa.ROLLOUTS_USER}, env
+        assert accounts == {user}, (addon, env)
 
 
 def test_the_load_label_is_the_one_of_the_network_policies() -> None:

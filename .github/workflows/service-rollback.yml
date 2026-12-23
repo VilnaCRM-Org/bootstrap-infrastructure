@@ -8,6 +8,14 @@ name: Service rollback
 on:
   workflow_dispatch:
     inputs:
+      service:
+        description: Service to put back.
+        required: false
+        default: website
+        type: choice
+        options:
+          - website
+          - crm
       tag:
         description: Tag to go back to, for example prod/20261222.1. Empty means the release before the current one.
         required: false
@@ -17,8 +25,8 @@ on:
 permissions: {}
 
 env:
-  # The only service so far. scripts/_site_probe.py knows its hosts.
-  SERVICE: website
+  # One of the services of scripts/_site_probe.py.
+  SERVICE: ${{ inputs.service }}
 
 defaults:
   run:
@@ -43,7 +51,7 @@ jobs:
     # Not the group of the promotion: a waiting promotion would cancel a waiting
     # rollback. GitHub refuses the slower of two writes.
     concurrency:
-      group: service-rollback
+      group: service-rollback${{ inputs.service == 'crm' && '-crm' || '' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -62,7 +70,7 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: VilnaCRM-Org
-          repositories: website
+          repositories: ${{ env.SERVICE }}
           permission-contents: write
       - name: Move deploy/prod and tag it
         env:

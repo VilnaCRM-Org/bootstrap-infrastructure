@@ -18,6 +18,10 @@ podDisruptionBudget:
 # "Hand over to the website").
 zone: ""
 hostnames: []
+# True when services own every host: the page keeps running without a route, so a new
+# commit can give it a host again. `hostnames` must be empty then. Switching the add-on
+# off instead would leave the old route in place (docs/holding-page.md, "Remove the add-on").
+parked: false
 # The edge Gateway the route attaches to. These MUST equal the Gateway that
 # S3.1 (#407) creates: `name` and `namespace` of the Gateway, and `sectionName`
 # of its plain-HTTP listener behind the tunnel (empty attaches to every listener
