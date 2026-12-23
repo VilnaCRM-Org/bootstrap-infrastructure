@@ -14,13 +14,22 @@ layout = importlib.import_module("_r2_layout")
 
 @pytest.mark.parametrize("stack", ["main", "prod"])
 def test_a1_main_layout(stack: str) -> None:
-    assert layout.buckets_for_stack(stack) == (layout.BucketSpec("backups-etcd"),)
+    names = [spec.name for spec in layout.buckets_for_stack(stack)]
+    assert names == [
+        "backups-etcd",
+        "backups-pg",
+        "log-archive",
+        "backups-copy-locked",
+        "pulumi-state-backup",
+        "key-escrow",
+    ]
 
 
 @pytest.mark.parametrize("stack", ["rehearsal", "test"])
 def test_a2_rehearsal_layout(stack: str) -> None:
     assert layout.buckets_for_stack(stack) == (
         layout.BucketSpec("backups-etcd-rehearsal"),
+        layout.BucketSpec("backups-pg-rehearsal"),
     )
 
 
@@ -51,6 +60,12 @@ def test_lifecycle_rules_only_abort_multipart() -> None:
     }
 
 
-def test_no_lock_support() -> None:
-    assert not hasattr(layout, "lock_rules")
-    assert not hasattr(layout.BucketSpec("x"), "lock")
+def test_lock_rules_cover_the_whole_bucket() -> None:
+    assert layout.lock_rules({"type": "Indefinite"}) == [
+        {
+            "id": "whole-bucket",
+            "enabled": True,
+            "prefix": "",
+            "condition": {"type": "Indefinite"},
+        }
+    ]

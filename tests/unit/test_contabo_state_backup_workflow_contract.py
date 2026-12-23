@@ -7,9 +7,13 @@ uploaded.
 
 from __future__ import annotations
 
+import json
+import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -123,6 +127,115 @@ def test_fails_closed_without_the_durable_backend() -> None:
     )
     assert index < secret_index
     assert '-z "${R2_ACCOUNT_ID}"' in _steps()[index]["run"]
+
+
+def test_every_export_is_restored_before_it_is_uploaded() -> None:
+    """S39.6: the encrypted file itself is decrypted and imported again."""
+    run = next(s for s in _steps() if "gpg" in s.get("run", ""))["run"]
+    proof = run.split("# Restore proof", 1)[1]
+    for command in (
+        "gpg --batch --yes --decrypt --passphrase-fd 3",
+        "PULUMI_BACKEND_URL=file://${drill}/backend",
+        'init "${STACK}" --secrets-provider passphrase',
+        'import --stack "${STACK}"',
+        '[ "${restored}" != "${exported}" ]',
+        'shred -u "${drill}/${STACK}.json" "${drill}/restored.json"',
+    ):
+        assert command in proof
+    assert "--show-secrets" not in run
+    names = [s.get("uses", s.get("name", "")) for s in _steps()]
+    assert "upload-artifact" in names[-1]
+
+
+def test_alert_job_reports_failures_and_missed_runs_without_a_secret() -> None:
+    """S39.6: a failed or stale backup opens an issue; a good run closes it."""
+    job = JOBS["alert"]
+    assert job["needs"] == ["dispatch-guard", "backup"]
+    assert job["if"].startswith("always()")
+    assert job["permissions"] == {
+        "actions": "read",
+        "issues": "write",
+    }
+    # One group for scheduled and manual runs: two alerts never race on the issue.
+    assert job["concurrency"] == {
+        "group": "contabo-state-backup-alert",
+        "cancel-in-progress": False,
+    }
+    assert "secrets." not in yaml.safe_dump(job)
+    ((run,),) = [[s["run"] for s in job["steps"]]]
+    assert "contabo-state-backup.yml/runs?event=schedule" in run
+    assert run.index("stale=true") < run.index("stale=false")
+    for command in ("gh issue create", "gh issue comment", "gh issue close"):
+        assert command in run
+    assert float(WORKFLOW["env"]["MAX_GAP_HOURS"]) == 30
+
+
+FAKE_GH = """#!/bin/bash
+echo "$1 $2" >> "${CALLS}"
+case "$1 $2" in
+  api*) cat "${RUNS}" ;;
+  "issue list") echo "${OPEN_ISSUES}" ;;
+esac
+"""
+
+
+def _alert(tmp_path: Path, result: str, runs: str, issues: str) -> set[str]:
+    """Run the alert script with a fake gh and return its issue commands."""
+    tool = tmp_path / "gh"
+    tool.write_text(FAKE_GH, "utf-8")
+    tool.chmod(0o755)
+    (tmp_path / "runs.json").write_text(runs, "utf-8")
+    calls = tmp_path / "calls"
+    calls.write_text("", "utf-8")
+    environment = {
+        "PATH": f"{tmp_path}:/usr/local/bin:/usr/bin:/bin",
+        "CALLS": str(calls),
+        "RUNS": str(tmp_path / "runs.json"),
+        "OPEN_ISSUES": issues,
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SERVER_URL": "https://example.test",
+        "GITHUB_RUN_ID": "9",
+        "MAX_GAP_HOURS": "30",
+        "BACKUP_RESULT": result,
+    }
+    script = JOBS["alert"]["steps"][-1]["run"]
+    subprocess.run(["bash", "-c", script], env=environment, check=True)
+    lines = calls.read_text("utf-8").splitlines()
+    return {x for x in lines if x.startswith("issue") and x != "issue list"}
+
+
+def _runs(hours: float, conclusion: str) -> str:
+    """Return a run list with this run and one earlier scheduled run."""
+    now = datetime.now(UTC)
+    form = "%Y-%m-%dT%H:%M:%SZ"
+    earlier = (now - timedelta(hours=hours)).strftime(form)
+    own = {"id": 9, "created_at": now.strftime(form), "conclusion": None}
+    run = {"id": 8, "created_at": earlier, "conclusion": conclusion}
+    return json.dumps({"workflow_runs": [own, run]})
+
+
+OPEN = '[{"number": 5, "title": "Contabo state backup failed or is stale"}]'
+
+
+@pytest.mark.parametrize(
+    ("result", "runs", "issues", "expected"),
+    [
+        ("success", _runs(24, "success"), "[]", set()),
+        ("success", _runs(24, "failure"), OPEN, {"issue close"}),
+        ("success", '{"workflow_runs": []}', "[]", set()),
+        ("failure", _runs(24, "success"), "[]", {"issue create"}),
+        ("failure", _runs(24, "success"), OPEN, {"issue comment"}),
+        ("success", _runs(49, "success"), "[]", {"issue create"}),
+        ("success", _runs(24, "cancelled"), "[]", {"issue create"}),
+        ("success", "not json", "[]", {"issue create"}),
+    ],
+)
+def test_alert_script(
+    tmp_path: Path, result: str, runs: str, issues: str, expected: set[str]
+) -> None:
+    """The script itself runs: failed, stale and unreadable cases raise the issue."""
+    assert _alert(tmp_path, result, runs, issues) == expected
 
 
 def test_runs_for_both_stacks_via_a_matrix() -> None:

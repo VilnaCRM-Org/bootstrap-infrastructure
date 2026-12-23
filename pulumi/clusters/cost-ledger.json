@@ -1,0 +1,33 @@
+{
+  "capUsd": 125,
+  "vatPercent": 20,
+  "servers": 4,
+  "monthlyEur": {
+    "r2": 1.13
+  },
+  "free": [
+    "Cloudflare Free: DNS, CDN, Tunnel, Access, Free managed WAF",
+    "Pulumi state on R2 (a few megabytes, inside the R2 line)",
+    "GitHub-hosted runners (public repositories)",
+    "Log archive on R2 (inside the R2 line, D3 b)",
+    "Previews in the shared cluster (D1 a), Coraza and Perses (memory only)"
+  ],
+  "notUsed": ["AWS", "AWS WAF", "AWS SES", "paid runner minutes"],
+  "scenarios": {
+    "displayed prices": {
+      "serverEur": 12.7,
+      "regionFeeEur": 5,
+      "usdPerEur": 1.19
+    },
+    "crossed-out monthly prices": {
+      "serverEur": 15.5,
+      "regionFeeEur": 5,
+      "usdPerEur": 1.19
+    },
+    "worst exchange rate": {
+      "serverEur": 15.5,
+      "regionFeeEur": 5,
+      "usdPerEur": 1.3
+    }
+  }
+}

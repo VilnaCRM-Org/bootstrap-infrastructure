@@ -1,6 +1,6 @@
 # Cloudflare edge TLS and managed WAF (issue 691, S36.9)
 
-Pulumi (`pulumi/clusters/_edge_tls.py`) manages three zone settings and one
+Pulumi (`pulumi/clusters/_edge_tls.py`) manages four zone settings and one
 managed WAF ruleset for the zone of each environment (`rehearsal` is
 `vilnacrmtest.com`, `main` is `vilnacrm.com`). Everything is off until the
 owner steps below are done.
@@ -12,11 +12,19 @@ owner steps below are done.
 | `edge-always-use-https` | `always_use_https` | `on` |
 | `edge-min-tls-version` | `min_tls_version` | `1.2` |
 | `edge-tls-1-3` | `tls_1_3` | `on` |
+| `edge-browser-cache-ttl` | `browser_cache_ttl` | `0` (respect the origin headers) |
 | `edge-waf-managed` | zone ruleset, phase `http_request_firewall_managed` | executes the Cloudflare Free Managed Ruleset (`77454fe2d30c4220b5701f6fdfb893ba`) for all requests of the zone |
 
 Plain `http://` requests get a permanent redirect to HTTPS, and a TLS 1.1
 client cannot connect to Cloudflare. The zone id and name come from the
 `zeroTrust` stack config object; `edgeTls.enabled` is a separate switch.
+
+The default of `browser_cache_ttl` is 4 hours, and it overrides a shorter
+`Cache-Control` of the origin. On 2026-12-23 `https://vilnacrmtest.com/sw.js` came back
+with `max-age=14400`, so a browser could keep an old service worker for 4 hours after a
+release. With `0` the header of the website reaches the browser unchanged. Check after
+the `up`: `curl -sI https://<zone>/sw.js` shows the value of the website server. The
+setting needs no new permission: the admin token already has `Zone Settings Write`.
 
 Not managed, on purpose:
 
@@ -47,7 +55,8 @@ contract is in `specs/issue-691-edge-tls/architecture.md`.
    owner step 3 is the same step).
 4. In a reviewed PR set `edgeTls.enabled: true` in the rehearsal file, then
    `/pulumi test preview` and `/pulumi test up`; run the probe; repeat for
-   prod.
+   prod. The names of prod do not exist before its public hosts are open, so run the
+   probe there after that step ([open prod](m-web-record.md#open-prod), step 5).
 
 If a zone entry-point ruleset for `http_request_firewall_managed` already
 exists, the create fails. Before importing it, read its expression
@@ -91,7 +100,7 @@ Cloudflare API, and contacts only the given host. It checks:
 
 Exit code 0 means every check passed.
 
-Before and after the first `up` with `edgeTls.enabled: true`, run the probe with
+In test, before and after the first `up` with `edgeTls.enabled: true`, run the probe with
 `WAF=1` for the apex and for `app.<zone>`. Before it, `http-redirect` and
 `tls11-refused` fail; `waf-blocks` may already pass (see above), so it is no
 negative control for this program. Afterwards every check passes on both hosts. If
@@ -151,16 +160,24 @@ edge pass already refreshes every `Ruleset`.
 Owner step: the clusters admin token needs the zone permission group
 `Cache Settings Write` and the edge read token `Cache Settings Read`
 (dashboard names `Cache Rules Edit` and `Cache Rules Read`) on the zone, next
-to the groups above. Neither token has them today; the change is in
+to the groups above. Nothing proves yet that the live tokens have them; the change is in
 `pulumi/state-backend/__main__.py` and is an owner decision (see the PR
 description). Only after `make state-backend-up` set `edgeCache.enabled: true`
 in a reviewed PR, then `/pulumi test preview` (one Ruleset create) and
 `/pulumi test up`; repeat for prod. Check while
 the website, not the holding page, serves the host, because the holding page
-never sends `immutable`. Run
+never sends `immutable`. First purge the cache of the zone once (dashboard, Caching,
+Configuration, "Purge Everything"): the rule does not remove a 404 that is already
+cached, and such a 404 can stay for a year. Run
 `curl -sI https://<zone>/_next/static/does-not-exist.js` twice: both answers
 must be a 404 with `no-store` and without `immutable`, and the second one must
 not have `cf-cache-status: HIT`.
+
+The purge does not reach the browsers of visitors, and `curl` cannot see them. A browser
+that stored such a 404 before the rule was active can keep it for a year. The file name
+contains a hash of its content, so a release that changes the content of the chunk gives it
+a new name and repairs the page. Until then the visitor must clear the browser cache of the
+site. Prod avoids this only if the rule is active before the website serves its first page.
 
 ## Residual risks
 

@@ -42,8 +42,11 @@ config:
       edgeService: http://traefik.edge.svc.cluster.local:80
     # Status page of the test cluster behind Access (issue 384), see
     # docs/status-page.md. The main stack refuses it.
+    # teamDomain (the public host of the Access login page) makes the connector
+    # check the login too.
     statusPage:
       enabled: true
+      teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
   # after the public records; run the probe first and after, see
   # docs/cloudflare-edge-tls.md.

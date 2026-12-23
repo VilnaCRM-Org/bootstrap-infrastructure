@@ -379,6 +379,57 @@ no longer derives the backend URL the saved plan was made for. It uploads only a
   exports both stacks, encrypts each with `gpg --symmetric --cipher-algo
   AES256` using the CI passphrase through a file descriptor, and uploads only
   the encrypted file with 90-day retention. It holds no Contabo credential.
+  Before the upload it restores the encrypted file into an empty file backend on
+  the runner and compares the number of resources. Pulumi decrypts every secret
+  during that import, so a wrong passphrase fails the job.
+- The job `alert` opens the issue "Contabo state backup failed or is stale" when
+  an export fails, or when the previous scheduled run was cancelled or is older
+  than 30 hours. The next good run closes it. If GitHub disables the schedule
+  itself, no run exists that could report it.
+
+### Restore a stack from the daily export
+
+Tested with a scratch stack on 2026-12-23. The daily job repeats it with the real
+files.
+
+1. Download the newest artifact `contabo-state-backup-<stack>-<run>` and decrypt it
+   on a trusted machine, into a private directory outside the repository. Use the same
+   shell for all steps. gpg asks for the CI passphrase:
+
+   ```bash
+   dir="$(mktemp -d)" &&
+     gpg --decrypt --output "$dir/<stack>.json" <path of the download>/<stack>.json.gpg
+   ```
+2. Create the stack on the new backend. Run this from the repository root, with the R2 keys
+   and `PULUMI_CONFIG_PASSPHRASE` already in the environment. `<stack>` is `test` or `prod`:
+
+   ```bash
+   export PULUMI_BACKEND_URL='<URL of the new backend>'
+   pulumi -C pulumi/clusters stack init <stack> --secrets-provider passphrase &&
+     pulumi -C pulumi/clusters stack import --stack <stack> --file "$dir/<stack>.json"
+   ```
+
+   **If `init` says that the stack already exists, stop and do not import.** The import
+   would replace the state that is there with the older export.
+   `incorrect passphrase` means that the export belongs to another passphrase. `init` can
+   write `pulumi/clusters/Pulumi.<stack>.yaml` with only a salt; do not commit it.
+3. Run a preview. It must show no difference before anybody runs an `up`. The configuration
+   is in `Pulumi.rehearsal.yaml` for `test` and in `Pulumi.main.yaml` for `prod`, not in the
+   file that `init` wrote. If the state is back in the usual bucket, use the comment
+   `/pulumi <stack> preview` on an open pull request: only CI holds the provider tokens. For
+   another backend, run it by hand. The environment then also needs the `CNTB_OAUTH2_*`
+   variables and `CLOUDFLARE_API_TOKEN` with the read token, as in `contabo-pulumi.yml`:
+
+   ```bash
+   pulumi -C pulumi/clusters install
+   pulumi -C pulumi/clusters preview --stack <stack> --diff \
+     --config-file "$PWD/pulumi/clusters/Pulumi.<rehearsal or main>.yaml"
+   ```
+4. Delete the decrypted file: `shred -u "$dir/<stack>.json"`.
+
+The export depends on one passphrase. The owner keeps it outside GitHub (section 4).
+A copy in the bucket `pulumi-state-backup`, encrypted to the custodian keys, needs an
+R2 token for that bucket and the keys of H7 first; it is an owner step.
 
 ## 7. What this stack is not
 
