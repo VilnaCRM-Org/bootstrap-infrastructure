@@ -73,4 +73,7 @@ preview shows anything else.
 | 6 | Set `publicHosts.serve: true`, apply. The holding page answers with 200 | 1 update: `zt-config-main-ingress` |
 | 7 | Read the next run of `Contabo Site Probe`. It takes the new names from the stack file | no Pulumi step |
 
+After step 0 ask for a second preview. It must show no change: a lock that Cloudflare reads
+back in another form would show as an update, which the guard refuses.
+
 To go back, set `serve: false` and apply. The names then answer 404 and DNS stays.

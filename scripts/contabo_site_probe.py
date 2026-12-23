@@ -100,17 +100,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args(argv)
-    opener, failed, count = default_opener(), False, 0
+    opener, failed = default_opener(), False
     for path in args.files:
         found = targets(path.read_text(encoding="utf-8"), guard.stack_name(path))
-        count += len(found)
+        if not found:
+            failed = True
+            print(f"- {path.name}: no published host found")
         for target in found:
             result = probe(opener, target, time.sleep)
             failed = failed or result is not None
             print(f"- {target.host}: {result or 'ok'}")
-    if not count:
-        print("- no published host found in the stack files")
-    return 1 if failed or not count else 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

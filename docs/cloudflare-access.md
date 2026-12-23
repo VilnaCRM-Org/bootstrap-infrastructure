@@ -233,8 +233,11 @@ admin has a personal one: `CN` is the GitHub login, so the audit log names the p
 revoke a certificate. To shut a person out, remove them from the GitHub team
 `infra-admins` and revoke their Access session. That closes the Access path for new
 connections. The certificate stays valid until it ends for anybody who reaches port 6443
-in another way, and the binding is for the whole group. The full cut-off is to delete the
-binding `vilna-infra-admins`, or to rebuild the cluster with a new CA. `scripts/contabo_kube_access.py` makes the files on the workstation of the admin.
+in another way, and the binding is for the whole group. The full cut-off for the
+whole group has two steps in this order: remove the file `vilna-infra-admins.yaml` from
+`/var/lib/rancher/k3s/server/manifests/` on the node that has it, because k3s applies it
+again at every start, then delete the ClusterRoleBinding `vilna-infra-admins`. A rebuild
+of the cluster with a new CA also ends every certificate. `scripts/contabo_kube_access.py` makes the files on the workstation of the admin.
 The key never leaves it.
 
 **Every admin, for each environment:**
@@ -246,7 +249,7 @@ The key never leaves it.
    already has access.
 3. That admin checks the login and the group (`openssl req -noout -subject` on the
    decoded `spec.request`), applies it and approves it:
-   `kubectl --context vilna-test certificate approve admin-<login>`. The certificate is in
+   `kubectl --context vilna-test certificate approve admin-<login>` (the login in lower case). The certificate is in
    `status.certificate` (base64). Delete the signing request afterwards.
 4. Save the certificate as `~/.config/vilna-kube/test-<login>.crt` and the cluster CA as
    `~/.config/vilna-kube/test-ca.crt`. The other admin sends their own `test-ca.crt`, or
@@ -614,7 +617,8 @@ neither the host nor the rule exists. The enable order and the way back are in
 `contabo-site-probe.yml` asks every published name from outside, twice an hour, without a
 secret (issue 392). The list comes from the stack files, so a new host is probed when its
 switch is merged. A served public host must answer 200. A `kube-<node>` or `status` host
-must send a visitor without a login to `*.cloudflareaccess.com`. After three failed tries
+must send a visitor without a login to `*.cloudflareaccess.com`; in test the team must be
+the one of `statusPage.accessTeam`. After three failed tries
 the job opens the issue "A published hostname fails the external probe" and updates its
 text; the next good run closes it. GitHub can start a schedule late, so an outage of a few
 minutes can pass unseen.
