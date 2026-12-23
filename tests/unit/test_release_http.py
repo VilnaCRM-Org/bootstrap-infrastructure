@@ -99,6 +99,21 @@ def test_file_returns_text_and_blob_or_none() -> None:
         web.GitHub(TOKEN, FakeOpener(http_error(403))).file("o/r", "a", SHA)
 
 
+@pytest.mark.parametrize(
+    "document",
+    [
+        [{"name": "a", "type": "file"}],
+        {"type": "submodule", "sha": "blob"},
+        {"content": None, "sha": "blob"},
+        {"content": base64.b64encode(b"\xff").decode(), "sha": "blob"},
+    ],
+)
+def test_a_path_without_a_text_file_is_a_failed_request(document: Any) -> None:
+    opener = FakeOpener(json.dumps(document).encode())
+    with pytest.raises(web.HttpError, match="is no text file"):
+        web.GitHub(TOKEN, opener).file("o/r", "a", SHA)
+
+
 @pytest.mark.parametrize("name", ["main", "refs/heads/main", "deploy/prod", SHA[:12]])
 def test_a_file_is_never_read_at_a_name(name: str) -> None:
     opener = FakeOpener(b"{}")

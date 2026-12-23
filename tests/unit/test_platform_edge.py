@@ -258,7 +258,6 @@ def with_crm(docs: Any, env: str) -> Any:
 def test_the_crm_may_own_the_host_of_the_app(env: str) -> None:
     assert rules_of(with_crm(documents(env), env), env) == set()
     assert rules_of(with_crm(tls_documents(env), env), env, tls=True) == set()
-    assert rules_of(with_crm(load_documents(env), env), env, load=True) == set()
     # Both namespaces are never mixed up.
     docs = with_crm(documents(env), env)
     admit(docs, "app", "holding-page", pe.CRMS["prod" if env == "test" else "test"])
@@ -269,14 +268,20 @@ def test_the_crm_may_own_the_host_of_the_app(env: str) -> None:
 def test_the_crm_may_use_the_load_only_after_the_handover(env: str) -> None:
     website, crm = pe.WEBSITES[env], pe.CRMS[env]
 
-    def load_for_both(docs: Any) -> Any:
-        admit(docs, "load", website, crm)
+    def load_for_both(docs: Any, first: str = website, second: str = crm) -> Any:
+        admit(docs, "load", first, second)
         rule = spec(docs, "NetworkPolicy")["ingress"][-1]
-        rule["from"].append({**rule["from"][0], **namespace_peer(crm)})
+        pods = rule["from"][0]
+        rule["from"] = [{**pods, **namespace_peer(name)} for name in (first, second)]
         return docs
 
     docs = load_for_both(with_crm(load_documents(env), env))
     assert rules_of(docs, env, load=True) == set()
+    docs = load_for_both(with_crm(load_documents(env), env), crm, website)
+    assert rules_of(docs, env, load=True) == set()
+    # Without the load a canary of the CRM could never be judged.
+    docs = with_crm(load_documents(env), env)
+    assert rules_of(docs, env, load=True) == {"ED004", "ED008"}
     docs = load_for_both(load_documents(env))
     assert {"ED004", "ED008"} <= rules_of(docs, env, load=True)
 

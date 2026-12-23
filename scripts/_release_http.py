@@ -133,7 +133,13 @@ class GitHub:
             if error.status == 404:
                 return None
             raise
-        return base64.b64decode(document["content"]).decode(), document["sha"]
+        # A service owns this path, so it may be a folder or hold any bytes. One refused
+        # service must not stop the run for the others.
+        try:
+            text = base64.b64decode(document["content"]).decode()
+            return text, str(document["sha"])
+        except (KeyError, TypeError, ValueError):
+            raise HttpError(0, f"{path} of {repo} is no text file") from None
 
 
 @dataclass(frozen=True)

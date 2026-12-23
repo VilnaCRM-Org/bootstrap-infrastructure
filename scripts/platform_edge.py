@@ -276,27 +276,30 @@ def _availability_problems(docs: Docs) -> Iterator[str]:
         yield "the PodDisruptionBudget must keep one pod and allow one eviction"
 
 
-def _with_crm(docs: Docs, env: str, listener: str, owners: list[str]) -> list[str]:
-    """Add the CRM to the owners of a listener that admits it.
+def _with_crm(docs: Docs, env: str, owner: str) -> list[str]:
+    """``owner``, and the CRM after the listener of the app admits it.
 
-    The CRM may own only the host of the app, and the load entry point only after that
-    (docs/crm-launch.md). Before its launch no listener admits it.
+    The CRM may own only the host of the app. From then on it needs the load entry point
+    too, or its canary has no requests (docs/crm-launch.md).
     """
-    got = _listeners(docs)
-    asked = [_admitted(got.get(name, {})) for name in ("edge/app", listener)]
-    crm = CRMS[env]
-    return [*owners, *([crm] if all(crm in names for names in asked) else [])]
+    admitted = _admitted(_listeners(docs).get("edge/app", {}))
+    return sorted([owner, *({CRMS[env]} & set(admitted))])
 
 
 def _load_owners(docs: Docs, env: str) -> list[str]:
-    return _with_crm(docs, env, f"{LOAD_GATEWAY}/{LOAD}", [WEBSITES[env]])
+    return _with_crm(docs, env, WEBSITES[env])
 
 
 def _load_ingress(docs: Docs, env: str, load: bool) -> list[dict[str, Any]]:
     """The ingress rule of the load: only its labelled pods of the services."""
     if not load:
         return []
-    peers = [_namespace_peer(name) for name in _load_owners(docs, env)]
+    owners = _load_owners(docs, env)
+    listener = _listeners(docs).get(f"{LOAD_GATEWAY}/{LOAD}", {})
+    # The chart writes the peers in the order of the listener.
+    listed = _admitted(listener)
+    names = listed if sorted(listed) == owners else owners
+    peers = [_namespace_peer(name) for name in names]
     for peer in peers:
         peer["podSelector"] = {"matchLabels": LOAD_PODS}
     return [{"from": peers, "ports": _tcp(LOAD_PORT)}]
@@ -423,7 +426,7 @@ def _want_listeners(
     zone, website = ZONES[env], WEBSITES[env]
     hosts: dict[str, tuple[str, list[str]]] = {
         "edge/apex": (zone, ["holding-page", website]),
-        "edge/app": (f"app.{zone}", _with_crm(docs, env, "edge/app", [HOLDING])),
+        "edge/app": (f"app.{zone}", _with_crm(docs, env, HOLDING)),
         "edge/www": (f"www.{zone}", ["holding-page", website]),
     }
     want: dict[str, tuple[str, int, str | None, list[str]]] = {

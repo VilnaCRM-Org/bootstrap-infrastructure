@@ -7,7 +7,8 @@ enabled: false
 mode: Audit
 # The only RoleBindings that may name another ClusterRole than `view` or a subject of
 # another namespace: `role` is `kind/name`, `account` is `namespace/name`. All of them are
-# written by the platform. A service never gets an entry.
+# written by the platform. A service never gets an entry. With `namespaces` the binding is
+# admitted only there: a controller that works for one service stays out of the others.
 platformBindings:
   # Traefik reads the routes of the namespace (the tenancy chart and the holding page).
   - {name: edge-traefik, role: ClusterRole/edge-traefik-test, account: edge/traefik}
@@ -16,10 +17,12 @@ platformBindings:
   - name: argo-rollouts-workloads
     role: Role/argo-rollouts-workloads
     account: argo-rollouts/argo-rollouts
+    namespaces: [website, website-test]
   # The same for the service crm (platform/rbac/argo-rollouts-crm.yaml).
   - name: argo-rollouts-workloads
     role: Role/argo-rollouts-workloads
     account: argo-rollouts-crm/argo-rollouts-crm
+    namespaces: [crm, crm-test]
   # kube-state-metrics lists the pods of the service (S9.2).
   - name: kube-state-metrics
     role: Role/kube-state-metrics

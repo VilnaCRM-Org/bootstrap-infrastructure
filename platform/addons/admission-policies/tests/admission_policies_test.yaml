@@ -74,6 +74,22 @@ tests:
         documentIndex: 0
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
         documentIndex: 2
+  - it: admits each rollouts controller only in the namespaces of its own service
+    values: [../values-prod.yaml]
+    template: templates/tenancy-rbac.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "argo-rollouts/argo-rollouts website'"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-crm crm'"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-crm (website|\\*)"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts (crm|\\*)"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "edge/traefik \\*'"}
+  - it: refuses a namespace that could change the expression
+    set:
+      enabled: true
+      environmentBindings: [{name: a, role: Role/a, account: x/y, namespaces: ["a'] || true"]}]
+    asserts:
+      - failedTemplate: {errorPattern: "at '/environmentBindings/0/namespaces/0'"}
   - it: refuses a platform binding that could change the expression
     set:
       enabled: true

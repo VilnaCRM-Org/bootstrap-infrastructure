@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import sys
+from collections import defaultdict
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import yaml
@@ -100,11 +102,19 @@ def test_one_run_serves_one_service_the_same_everywhere() -> None:
         assert job["concurrency"]["cancel-in-progress"] is False
 
 
-def evaluate(event: str, schedule: str, service: str) -> str:
-    """Evaluate SERVICE_EXPR like Actions: `a || b` takes the first truthy value."""
-    if service:
-        return service
-    return "crm" if event == "schedule" and schedule == CRONS["crm"] else "website"
+def evaluate(expression: str, schedule: str, service: str, **switches: str) -> Any:
+    """Evaluate a real expression of the workflow.
+
+    `&&` and `||` return one of their operands, as `and` and `or` do in Python. A
+    missing variable is empty.
+    """
+    text = expression.replace("&&", " and ").replace("||", " or ")
+    names = {
+        "inputs": SimpleNamespace(service=service),
+        "github": SimpleNamespace(event=SimpleNamespace(schedule=schedule)),
+        "vars": defaultdict(str, switches),
+    }
+    return eval(text, {"__builtins__": {}}, names)  # noqa: S307  # nosec B307
 
 
 def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
@@ -113,10 +123,20 @@ def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
     assert crons == [CRONS["website"], CRONS["crm"]]
     assert f"== '{crons[1]}'" in DOCUMENT["env"]["SERVICE"]
     assert crons[0] not in DOCUMENT["env"]["SERVICE"]
-    assert evaluate("schedule", crons[0], "") == "website"
-    assert evaluate("schedule", crons[1], "") == "crm"
-    assert evaluate("workflow_dispatch", "", "crm") == "crm"
-    assert evaluate("workflow_dispatch", "", "website") == "website"
+    real = DOCUMENT["env"]["SERVICE"].removeprefix("${{").removesuffix("}}").strip()
+    runs = {
+        (crons[0], ""): "website",
+        (crons[1], ""): "crm",
+        ("", "crm"): "crm",
+        ("", "website"): "website",
+    }
+    for (schedule, service), want in runs.items():
+        assert evaluate(real, schedule, service) == want
+        on = {CRM_SWITCH: "of crm", WEBSITE_SWITCH: "of website"}
+        assert evaluate(SWITCH, schedule, service, **on) == f"of {want}"
+        # A switch without a value never falls back to the one of the other service.
+        other = WEBSITE_SWITCH if want == "crm" else CRM_SWITCH
+        assert evaluate(SWITCH, schedule, service, **{other: "true"}) == ""
     # A dispatch always carries the input, whose default is the website.
     choice = DOCUMENT[True]["workflow_dispatch"]["inputs"]["service"]
     assert choice["default"] == "website"
@@ -289,6 +309,7 @@ def test_only_a_maintainer_starts_a_rollback() -> None:
     assert set(ROLLBACK[True]) == {"workflow_dispatch"}
     choice = ROLLBACK[True]["workflow_dispatch"]["inputs"]["service"]
     assert choice["type"] == "choice" and choice["default"] == "website"
+    assert choice["required"] is True
     assert choice["options"] == ["website", "crm"] == list(reversed(sorted(st.SITES)))
     assert ROLLBACK["env"]["SERVICE"] == "${{ inputs.service }}"
     assert set(ROLLBACK["jobs"]) == {"dispatch-guard", "rollback"}
@@ -316,9 +337,12 @@ def test_the_rollback_uses_the_same_steps_as_the_promotion() -> None:
     assert steps[:2] == promote[:2]
     mint = dict(promote[3]["with"])
     del mint["permission-issues"]
-    assert steps[2] == {**promote[3], "with": mint}
+    # An empty name would give the token every repository of the App.
+    allowed = " || ".join(f'"$SERVICE" == {name}' for name in st.SITES)
+    assert steps[2]["run"] == f"[[ {allowed} ]]" and "if" not in steps[2]
+    assert steps[3] == {**promote[3], "with": mint}
     assert ROLLBACK_TEXT.count("secrets.") == 1
-    last = steps[3]
+    last = steps[4]
     assert last["env"]["TAG"] == "${{ inputs.tag }}"
     assert '--tag "$TAG"' in last["run"] and "${{" not in last["run"]
-    assert len(steps) == 4
+    assert len(steps) == 5
