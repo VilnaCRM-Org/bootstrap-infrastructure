@@ -3,7 +3,7 @@
 The host list comes from the committed ``Pulumi.<stack>.yaml`` files through the
 pre-apply guard, so a new host is probed without a change here:
 
-* a served public host must answer 200;
+* a served public host with a page (apex, www, app) must answer 200;
 * a host behind Cloudflare Access must redirect a visitor without a login to the
   login page of our own Access team, so a lost or foreign login is found as well.
 
@@ -33,6 +33,8 @@ LOGIN_DOMAIN = ".cloudflareaccess.com"
 TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
+# The other public hosts (api, shadow-api, flags) have no page to ask for.
+PAGE_KEYS = frozenset({"apex", "www", "app"})
 
 
 @dataclass(frozen=True)
@@ -61,8 +63,7 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
             team = teams.get(str(config.account_id))
             found.append(Target(item.inputs["domain"], True, team))
         elif name.startswith("zt-dns-public-") and config.public_serve:
-            # The host of the flags serves two paths only and no page.
-            if name != "zt-dns-public-flags":
+            if name.removeprefix("zt-dns-public-") in PAGE_KEYS:
                 found.append(Target(item.inputs["name"], False))
     return sorted(found, key=lambda target: target.host)
 

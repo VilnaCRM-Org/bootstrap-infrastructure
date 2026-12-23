@@ -6164,6 +6164,7 @@ As a product owner, I want the cost ledger file, budget alerts to email and the 
   M-WEB), **When** the ledger is reviewed for the M-WEB gate, **Then** it uses
   the planning values for memory, marks them as such, and S0.9 requires the
   re-check with the measured figures
+- Amended by the owner, 2026-12-23 ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)): the budget alert email is dropped, because AWS is gone. The story and its verification need no budget alert and no test email. The ledger, its tests and the decisions D1 and D3 stay.
 
 **Verification:** Ledger script tests; budget alert test email received
 
@@ -7934,6 +7935,7 @@ As a product owner, I want six GitHub identities with split rights, workflow gua
 - **Given** a dispatch of a hook workflow on a ref of `qa-hooks` other than `main`, **When** the job starts, **Then** the environment `hook-relay` refuses it, the job gets no secret, and nothing is dispatched or opened
 - **Given** the extended App, **When** it tries to push to `main` or to `deploy/prod` outside the narrow paths, **Then** the rulesets still reject the push
 - **Given** the environments, **When** their settings are exported, **Then** `shadow-token-rotation` lives in bootstrap-infrastructure and requires one maintainer, `qa-agents` lives in `qa-hooks` and holds only the QA tokens and the synthetic account slots, `hook-relay` lives in `qa-hooks` with the deployment-branch policy `main` only, each caller repository has an environment `deployed-verify` that holds only the verify shadow token, and none holds a cloud credential
+- Amended by the owner, 2026-12-23 ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)): two parts leave M-WEB and move to the later work of E37. They are the extra GitHub Apps (`vilna-dispatch`, `vilna-hook-relay` and `vilna-qa`; `vilna-release-trigger` and `vilna-status` were already dropped on 2026-12-22, see S6.3 and S8.4) and the audit-log alert with T37.2.8, which needs a paid GitHub plan. The decision names no story of E37 for them, so they stay written here. All other criteria stay.
 
 **Tasks:**
 
@@ -8951,6 +8953,7 @@ As a platform maintainer, I want one workflow that takes empty accounts to the h
 - **Given** the pipeline outputs, **When** they are read, **Then** they hold the server addresses, the tunnel id and the cluster endpoint, and no secret
 - **Given** a crashed run that left a pending create, **When** the workflow starts again, **Then** it stops and names the orphan; a human imports the orphan server by name and the pipeline never clears it automatically
 - **Given** the delegation gate and the approval passed, **When** a stage flag in the stack config turns the Contabo resources on, **Then** a later plain `up` shows zero differences
+- Amended by the owner, 2026-12-23 ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)): the proof from empty accounts to the holding page (the first criterion, T39.7.4 and the run on the rehearsal accounts) is moved to S39.11. The other criteria stay.
 
 **Tasks:**
 
@@ -8977,6 +8980,7 @@ As a platform maintainer, I want the repository and environment secrets and vari
 - **Given** a secret that cannot be minted (a root credential), **When** the stage runs, **Then** it is left alone and listed as a human step
 - **Given** a secret value, **When** the logs are scanned, **Then** it appears nowhere
 - **Given** the existing GitHub-side resources of `github-ci-bootstrap` and `governance` whose S3 state is gone, **When** `pulumi import` runs into the new Pulumi Cloud stacks, **Then** the preview shows a zero diff, and the empty `pulumi/` project is retired
+- Amended by the owner, 2026-12-23 ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)): the proof that a workflow of another repository reads a secret that the pipeline wrote is dropped, with the cross-repository run of the verification. The website does not need it. The other criteria stay.
 
 **Verification:** Cross-repository workflow run; log scan
 
@@ -9032,6 +9036,7 @@ As an SRE, I want to reinstall the rehearsal server through the reinstall script
   **Then** the same healthy state returns (the one-node rehearsal cluster restarts as a new single-server cluster from the latest etcd snapshot or git) and a smoke test passes
 - **Given** the recorded duration, **When** it is compared with NFR-43, **Then** a run over the planning value is raised to the owner
 - **Given** the sealing key missing from the new node, **When** the recreate runs, **Then** it fails early and restores the key from the escrow
+- **Given** empty rehearsal accounts, the secrets of H1 to H3 and the name servers already moved by hand (H4; otherwise the run stops at the delegation gate of S39.3), **When** the workflow of S39.7 runs, **Then** it reaches the holding page without a console step and prints each stage and its duration (moved from S39.7 on 2026-12-23, [decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805))
 
 **Verification:** Drill record with timings; smoke test output
 
