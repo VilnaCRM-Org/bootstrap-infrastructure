@@ -21,7 +21,7 @@ the cost.
 | --- | --- |
 | `pulumi/clusters/` (Pulumi project `contabo-clusters`) | `Pulumi.yaml` with the exact pin, `__main__.py`, committed non-secret `Pulumi.main.yaml` and `Pulumi.rehearsal.yaml` |
 | `scripts/contabo_preapply_guard.py` | Pre-apply guards: `pin`, `sign`, `firewall`, `product`, `preview`, `nodes`, `unset` |
-| `scripts/contabo_stack.py` | Read-only Contabo API client and the `discover`, `verify-dispatch`, `backend-url`, `check`, `redact-preview`, `digest`, `summarize` and `authorize` subcommands |
+| `scripts/contabo_stack.py` | Read-only Contabo API client and the `discover`, `delegation`, `verify-dispatch`, `backend-url`, `check`, `redact-preview`, `digest`, `summarize` and `authorize` subcommands |
 | `scripts/contabo_reinstall.py` | The only code that reinstalls a node (issue 389): `fetch` and `plan` (read-only, in `preview-run` and `apply-plan`) and `apply` (in `reinstall-run` only). See [docs/k3s-node-bootstrap.md](k3s-node-bootstrap.md) |
 | `scripts/contabo_network_check.py` | Read-only external TCP probe of the node addresses (issue 792, `make contabo-network-check`); no credential |
 | `scripts/contabo_cloud_init.py`, `scripts/k3s_first_boot.py`, `pulumi/clusters/k3s-pin.json` | Cloud-init renderer and scanner, node-side first-boot script, and the k3s pin. The per-node bootstrap object (secrets) lives under `contabo-bootstrap-objects/` in the state bucket; done reports stay under `contabo-bootstrap/` |
@@ -59,20 +59,14 @@ can come from the person who posted `up`.
 The provider is pinned in the project `Pulumi.yaml` under `packages.contabo`,
 with `source: terraform-provider` and `parameters: [contabo/contabo, 0.1.44]`.
 Ranges and operators (`>=`, `^`, `~`) are rejected. The `pin` guard passes
-only when all of the following hold:
-
-- The pinned version equals `provider_version` in this file's front matter.
-- `reviewed_by` and `reviewed_on` are filled in.
-- `content_sha256` equals the SHA-256 of `provider_version`, a newline and
-  this file's body, which is everything after the front matter. Because the
-  hash covers the version, changing only `provider_version` in the front
-  matter, even together with the pin, fails until the record is signed again.
+only when the pinned version equals `provider_version` in this file's front matter.
+It does not read the signature fields (see "Signature status").
 
 It also reads `pulumi/clusters/requirements.txt` and refuses a line that is not an
 exact `name==x.y.z` pin.
 
-The `apply-guard` job of the workflow runs `pin` before every `up`, so an
-unsigned or stale record blocks every apply.
+The `apply-guard` job of the workflow runs `pin` before every `up`, so a record
+of another provider version blocks every apply. An unsigned record does not.
 
 To bump the provider:
 
@@ -86,7 +80,8 @@ To bump the provider:
    `userData`, `imageId`, `rootPassword` or `sshKeys`. The guard refuses
    those in any case.
 4. Update the P1 to P6 table below where the evidence changed.
-5. Sign the record (only @Kravalg or a reviewer @Kravalg names):
+5. Set `provider_version` in the front matter to the new version. Optional: `sign`
+   does it and records the review (only @Kravalg or a reviewer @Kravalg names):
 
    ```bash
    uv run python scripts/contabo_preapply_guard.py sign \
@@ -98,15 +93,16 @@ To bump the provider:
    `sign` needs a new `reviewed_by`/`reviewed_on` pair. It rewrites
    `provider_version`, `reviewed_by`, `reviewed_on` and `content_sha256`
    through a temporary file, so a failed write leaves the record unchanged.
-   Any later edit to the body or to `provider_version` invalidates the
-   signature. This record is CODEOWNERS-reviewed.
+   `content_sha256` is the SHA-256 of `provider_version`, a newline and the body
+   after the front matter, so it shows which text was reviewed. No guard compares it.
+   This record is CODEOWNERS-reviewed.
 
 The generated SDK is not committed. Each credentialed job runs
 `pulumi install` in `pulumi/clusters`, which generates the SDK from the
 `packages` entry of `Pulumi.yaml` (the exact pin), and then fails if that step
 rewrote `Pulumi.yaml` (`git diff --exit-code`). The guard's
 `read_pinned_version` is used by the `pin` guard in `apply-guard`, which
-compares the pin with the signed record. The `terraform-provider` bridge
+compares the pin with this record. The `terraform-provider` bridge
 plugin is the version that the pinned Pulumi CLI 3.223.0 (checksum-verified)
 resolves.
 
@@ -114,16 +110,16 @@ resolves.
 
 Nothing is verified by destroying, cancelling or reinstalling a server.
 `method` is either a preview or other non-destructive check, or documented
-behaviour plus the guard that enforces it. `PENDING-until-merge` marks
-evidence that needs a live preview. The workflow cannot run before merge (see
-"Workflow and availability"), and that evidence is not a merge precondition.
+behaviour plus the guard that enforces it. The live evidence is from
+[pull request 791](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/791),
+2026-12-20. "Open" marks what no run has shown.
 
 | Id | Problem | Method | Status | Guard |
 | --- | --- | --- | --- | --- |
 | P1 | An empty firewall `src_cidr` is reported to panic the provider | Documented behaviour plus guard enforcement. A panic is never provoked on purpose. | Guard enforced and unit-tested. Live reproduction: not attempted. | `firewall` fails closed (S1.3): it rejects non-list or unknown `rules`, `inbound` and `src_cidr` values, a missing or empty port list, any protocol except `udp`, any port except `51820`, any source that is not a single IPv4 `/32` host (so also `0.0.0.0/0` and `::/0`, no override exists), and an empty `src_cidr`, on the preview JSON. On the committed stack file it requires `firewallAttach`, when present, to be a boolean and refuses the retired `firewallSourceIpv4` key. |
-| P2 | A `product_id` change is reported as silently ignored | Preview and non-destructive check. Read-only `discover` reports each instance's `productId`. `check` compares it with the declared `productId`, and a preview with a different `productId` must show no update. | PENDING-until-merge (live preview and `discover`) | `contabo_stack.py check` (`product`) fails on a mismatch, matching each node by durable instance id: the committed `importId`, else the `oldState.id` of its `same`, `update` or `refresh` Instance step in the preview, else its display name (a node not yet in state). For `up`, a node Pulumi already manages must resolve to a live server: a state id the Contabo API does not list, or a `same`, `update` or `refresh` step with no `oldState.id`, is refused, and so is a node with no live server, no state id and no `create` step in the preview, so the product check is never silently skipped. `unset-product` refuses `up` while the product id is a placeholder. A product upgrade is a Contabo-side human step, followed by aligning the config. |
+| P2 | A `product_id` change is reported as silently ignored | Preview and non-destructive check. Read-only `discover` reports each instance's `productId`. `check` compares it with the declared `productId`, and a preview with a different `productId` must show no update. | Proven: `discover` reads the live product and `check` accepted all four servers, in the applies of [prod](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50669880306) and [test](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/50669867685). Open: no preview with a different `productId` was run, so the silent ignore itself is not reproduced. | `contabo_stack.py check` (`product`) fails on a mismatch, matching each node by durable instance id: the committed `importId`, else the `oldState.id` of its `same`, `update` or `refresh` Instance step in the preview, else its display name (a node not yet in state). For `up`, a node Pulumi already manages must resolve to a live server: a state id the Contabo API does not list, or a `same`, `update` or `refresh` step with no `oldState.id`, is refused, and so is a node with no live server, no state id and no `create` step in the preview, so the product check is never silently skipped. `unset-product` refuses `up` while the product id is a placeholder. A product upgrade is a Contabo-side human step, followed by aligning the config. |
 | P3 | Destroy is reported to return HTTP 422 | Documented behaviour plus guard enforcement. Never verified by a destroy. | Guard enforced and unit-tested | Every instance and the firewall have `protect=True` and `retain_on_delete=True`. `preview` refuses `delete`, `replace`, `create-replacement`, `delete-replaced`, `import-replacement`, `discard` and `discard-replaced` on instances and firewalls. There is no override flag. |
-| P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Import previews: PENDING-until-merge. | Every instance has `ignore_changes` on exactly these four properties plus `region` (the provider never reads region back, so an import would otherwise always plan a region update; a live server cannot move region). `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
+| P4 | Changing `userData`, `imageId`, `rootPassword` or `sshKeys` reinstalls (wipes) the server | Documented behaviour plus guard enforcement. Preview check: the import preview of each imported VPS must show an `import` step with no change to these fields. | Guard enforced and unit-tested. Proven: the import previews of [main-1](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/791#issuecomment-7889046841), [main-2 and main-3](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/791#issuecomment-7893127224) and [rehearsal-1](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/791#issuecomment-7893129932) show an `import` step and one `update` of `displayName` only. After the apply every server is `same` ([prod](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/791#issuecomment-7893288302), [test](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/791#issuecomment-7893294614)). Open: a change of these fields without `ignore_changes` was never previewed. | Every instance has `ignore_changes` on exactly these four properties plus `region` (the provider never reads region back, so an import would otherwise always plan a region update; a live server cannot move region). `preview` requires that exact set and refuses any step, including a plain `update`, whose changed properties include one of them. An instance `update` may change only `displayName`, and an `update` that reports no changed property is refused because it cannot prove that. |
 | P5 | A cancellation cannot be reversed (no uncancel call) | Documented API behaviour (Contabo API reference: no uncancel operation). Never observed by cancelling. | Documented. Guard enforced. | No code path cancels. The API client is `GET`-only (unit test). `protect` plus `retain_on_delete` keep the server even if state is removed. For `up`, `check` refuses an instance `create` whose name or displayName equals a live server's displayName from `discover`; refuses any Instance `create` while any live instance id is neither declared as an `importId` in a committed stack file nor already tracked in Pulumi state (the `oldState.id` of a `same`, `update` or `refresh` Instance step in the preview), naming the unaccounted id(s); and refuses any Instance `create` when the live account inventory plus the Instance creates would exceed the 4-server cap. Together these stop a lost, tampered or renamed live server from being treated as a fresh create. |
 | P6 | The provider swallows reinstall errors: `resourceInstanceUpdate` discards the diagnostics of its reinstall call, so a failed reinstall is reported as a successful update (provider v0.1.44, `resource_instance.go`; research R1 of issue 389) | Source reading of the pinned provider. Never provoked by a live reinstall. | Documented. Guard enforced and unit-tested. | Pulumi never reinstalls: `userData`, `imageId`, `rootPassword` and `sshKeys` stay in `ignore_changes` (P4). A reinstall is done only by `scripts/contabo_reinstall.py apply` in `reinstall-run`, which requires HTTP 200 and the matching `instanceId`, writes a two-phase ledger (`intent`, then `accepted` or `failed`) and treats a network error or HTTP 5xx as outcome unknown. A node counts as verified only after its first-boot done report says `ok`. |
 
@@ -418,9 +414,8 @@ on every `pulumi preview` and `pulumi up`.
   workflow is inert until the owner merges it; `workflow_dispatch` likewise
   runs no code until `contabo-pulumi.yml` exists on the ref it dispatches.
   Before merge, acceptance is static (YAML lint and the contract tests in
-  `tests/unit/test_contabo_workflow_contract.py`). All live evidence above
-  is PENDING-until-merge, or comes from a read-only operator preview (no
-  `up`).
+  `tests/unit/test_contabo_workflow_contract.py`). The live evidence above
+  comes from the runs after that merge.
 - Residual risk and threat model (accepted by the owner, 2026-12-17): the
   dispatched run still executes the PR's own workflow file
   (`contabo-pulumi.yml` at the PR head) and its own Pulumi program with the

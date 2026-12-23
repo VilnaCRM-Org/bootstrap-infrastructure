@@ -11,7 +11,8 @@ name: Contabo State Backup
 # Issue 766 (S39.6): each export is restored before it counts. The encrypted file
 # is decrypted again and imported into an empty file backend on the runner; Pulumi
 # decrypts every secret for that, so a wrong passphrase or a damaged file fails the
-# job. `alert` opens one issue when an export fails or a scheduled run was missed,
+# job. A restored resource that differs from the exported one fails it as well, after
+# the upload. `alert` opens one issue when an export fails or a scheduled run was missed,
 # and closes it after the next good run.
 
 on:
@@ -118,6 +119,8 @@ jobs:
           echo "plaintext=${plaintext}" >> "${GITHUB_OUTPUT}"
           resources() { jq -e '.deployment.resources | length | select(. > 0)' "$1"; }
           exported="$(resources "${out}/${STACK}.json")"
+          fingerprint() { .venv/bin/python scripts/contabo_state_scan.py --fingerprint "$1"; }
+          before="$(fingerprint "${out}/${STACK}.json")"
           shred -u "${out}/${STACK}.json"
 
           # Restore proof: only the encrypted file and the passphrase are used.
@@ -133,12 +136,16 @@ jobs:
           "${restore[@]}" import --stack "${STACK}" --file "${drill}/${STACK}.json"
           "${restore[@]}" export --stack "${STACK}" --file "${drill}/restored.json"
           restored="$(resources "${drill}/restored.json")"
+          after="$(fingerprint "${drill}/restored.json")"
           shred -u "${drill}/${STACK}.json" "${drill}/restored.json"
           if [ "${restored}" != "${exported}" ]; then
             echo "::error::the restored stack has ${restored} resources, not ${exported}"
             exit 1
           fi
           echo "Restored ${restored} resources of ${STACK} from the encrypted export"
+          content=same
+          [ "${after}" = "${before}" ] || content=differs
+          echo "content=${content}" >> "${GITHUB_OUTPUT}"
       - name: Upload the encrypted export only
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -146,10 +153,15 @@ jobs:
           path: ${{ runner.temp }}/contabo-backup/${{ matrix.stack }}.json.gpg
           if-no-files-found: error
           retention-days: 90
-      - name: Fail when the state holds an unencrypted secret
+      - name: Fail when the state holds an unencrypted secret or the restore differs
         env:
           PLAINTEXT: ${{ steps.export.outputs.plaintext }}
+          CONTENT: ${{ steps.export.outputs.content }}
         run: |
+          if [ "${CONTENT}" != same ]; then
+            echo "::error::a restored resource differs from the exported one; see docs/state-backend.md"
+            exit 1
+          fi
           if [ "${PLAINTEXT}" != clean ]; then
             echo "::error::the state export holds an unencrypted secret, or the scan failed; see the export step"
             exit 1

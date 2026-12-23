@@ -8,6 +8,8 @@ Subcommands:
   is written only to ``--output``, and no workflow uploads that file.
 * ``backend-url`` builds the fixed R2 state-backend login URL from one account
   id (G1), so the preview and apply jobs never format it separately.
+* ``delegation`` refuses a stack whose zone is not delegated to Cloudflare, before
+  Pulumi starts (S39.3). It asks public DNS, without a credential.
 * ``check`` runs every pre-apply guard against the committed stack files, a
   ``pulumi preview --json`` document and the ``discover`` summary. For ``up``
   it also refuses an Instance ``create`` whose name or displayName is already
@@ -45,6 +47,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -71,6 +74,12 @@ API_BASE = "https://api.contabo.com"
 INSTANCES_PATH = "/v1/compute/instances"
 FIREWALLS_PATH = "/v1/firewalls"
 READ_PATHS = frozenset({INSTANCES_PATH, FIREWALLS_PATH})
+# S39.3 (issue 763): the delegation gate asks public DNS, so it needs no token.
+DNS_URL = "https://cloudflare-dns.com/dns-query"
+DNS_TYPE_NS = 2
+CLOUDFLARE_NAME_SERVERS = ".ns.cloudflare.com"
+DNS_ATTEMPTS = 3
+DNS_PAUSE = 5.0
 CREDENTIAL_ENV = (
     "CNTB_OAUTH2_CLIENT_ID",
     "CNTB_OAUTH2_CLIENT_SECRET",
@@ -437,6 +446,56 @@ class ContaboReadClient:
     def list_firewalls(self) -> list[dict[str, Any]]:
         """Return every firewall of the account across all pages."""
         return self._get_pages(FIREWALLS_PATH)
+
+
+# ---------------------------------------------------------------- delegation gate
+
+
+def name_servers(zone: str, opener: Callable[..., Any]) -> list[str]:
+    """Return the name servers that public DNS gives for a zone, sorted."""
+    query = urllib.parse.urlencode({"name": zone, "type": "NS"})
+    request = urllib.request.Request(  # nosec B310 - fixed https URL
+        f"{DNS_URL}?{query}",
+        method="GET",
+        headers={
+            "Accept": "application/dns-json",
+            "User-Agent": "contabo-stack-preflight",
+        },
+    )
+    status, payload = _send(opener, request, 30.0)
+    if status != 200 or not isinstance(payload, dict):
+        raise StackError(f"the DNS lookup of {zone} failed: HTTP {status}")
+    return sorted(
+        str(record.get("data")).lower().rstrip(".")
+        for record in payload.get("Answer") or []
+        if record.get("type") == DNS_TYPE_NS
+    )
+
+
+def check_delegation(zone: str, opener: Callable[..., Any]) -> list[str]:
+    """Return the name servers of a delegated zone; refuse any other zone.
+
+    Cloudflare activates a zone only after the registrar names its servers, so a
+    zone without them is never active. The status that Cloudflare itself keeps
+    needs a zone token, which these jobs do not hold on purpose.
+    """
+    problem = ""
+    for attempt in range(DNS_ATTEMPTS):
+        if attempt:
+            time.sleep(DNS_PAUSE)
+        try:
+            found = name_servers(zone, opener)
+        except (StackError, OSError) as error:
+            problem = f"public DNS gave no answer ({error})"
+            continue
+        if found and all(name.endswith(CLOUDFLARE_NAME_SERVERS) for name in found):
+            return found
+        problem = f"its name servers are {', '.join(found) or 'none'}"
+    raise StackError(
+        f"zone {zone} is not active on Cloudflare: {problem}. Nothing was changed. "
+        "H4: move the name servers at the registrar to the two that Cloudflare shows "
+        "for the zone, wait up to 48 hours, then run the command again"
+    )
 
 
 # ----------------------------------------------------------------------- discover
@@ -1458,6 +1517,13 @@ def _build_parser() -> argparse.ArgumentParser:
     found = commands.add_parser("discover", help="list instances and firewalls")
     found.add_argument("--output", type=Path)
     commands.add_parser("preflight", help="name the human step of a missing input")
+    delegation = commands.add_parser(
+        "delegation", help="refuse a zone that is not delegated to Cloudflare"
+    )
+    delegation.add_argument("--root", type=Path, default=Path())
+    delegation.add_argument(
+        "--stack", choices=sorted(ENVIRONMENT_STACKS.values()), required=True
+    )
     backend = commands.add_parser(
         "backend-url", help="build the R2 state-backend login URL (G1)"
     )
@@ -1522,6 +1588,7 @@ class Context:
 
     environ: Mapping[str, str]
     client_factory: Callable[[Credentials], ContaboReadClient]
+    opener: Callable[..., Any]
 
     @property
     def hidden(self) -> tuple[str, ...]:
@@ -1544,6 +1611,16 @@ def _run_preflight(_args: argparse.Namespace, context: Context) -> int:
             + "; ".join(missing)
         )
     print("every input of the human steps H1 to H3 that this run needs is set")
+    return EXIT_OK
+
+
+def _run_delegation(args: argparse.Namespace, context: Context) -> int:
+    """Stop before Pulumi while the zone of the stack is not on Cloudflare (S39.3)."""
+    zone = load_stack_configs(args.root)[args.stack].zone_name
+    if not zone:
+        raise StackError(f"stack {args.stack} names no zone (zeroTrust.zoneName)")
+    found = check_delegation(zone, context.opener)
+    print(f"zone {zone} is delegated to Cloudflare: {', '.join(found)}")
     return EXIT_OK
 
 
@@ -1691,6 +1768,7 @@ def _run_verify_dispatch(args: argparse.Namespace, _context: Context) -> int:
 
 COMMANDS: dict[str, Callable[[argparse.Namespace, Context], int]] = {
     "preflight": _run_preflight,
+    "delegation": _run_delegation,
     "discover": _run_discover,
     "backend-url": _run_backend_url,
     "check": _run_check,
@@ -1708,10 +1786,15 @@ def main(
     *,
     environ: Mapping[str, str] | None = None,
     client_factory: Callable[[Credentials], ContaboReadClient] = ContaboReadClient,
+    opener: Callable[..., Any] | None = None,
 ) -> int:
     """Run one subcommand; the client is injectable so tests stay offline."""
     args = _build_parser().parse_args(argv)
-    context = Context(dict(os.environ if environ is None else environ), client_factory)
+    context = Context(
+        dict(os.environ if environ is None else environ),
+        client_factory,
+        opener or _default_opener(),
+    )
     try:
         return COMMANDS[args.command](args, context)
     except (StackError, OSError, ValueError) as error:

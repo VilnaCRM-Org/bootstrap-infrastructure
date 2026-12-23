@@ -24,6 +24,11 @@ refuse to run without `R2_ACCOUNT_ID`, and `contabo_stack.py preflight` stops a 
 an `up` with an empty input and names its step, H1, H2 or H3. A preview without
 `R2_ACCOUNT_ID` uses an empty temporary backend and needs only H1.
 
+H4 has its own gate (S39.3): `contabo_stack.py delegation` stops a preview or an `up`
+before Pulumi starts, unless public DNS gives only Cloudflare name servers for the zone of
+the stack. It needs no token. It proves the delegation, not the status that Cloudflare keeps
+for the zone: that needs a zone permission which the preview token must not have.
+
 ## Cost
 
 `uv run python scripts/contabo_cost_ledger.py` prints the ledger from
@@ -32,15 +37,19 @@ when the stack files declare another number of servers.
 
 | Scenario | EUR with VAT | USD with VAT |
 | --- | --- | --- |
-| Displayed prices (12.70 EUR a server) | 68.32 | 81.30 |
-| Crossed-out monthly prices (15.50 EUR a server) | 81.76 | 97.29 |
-| Crossed-out prices at 1.30 USD per EUR | 81.76 | 106.28 |
+| Monthly term, as ordered (17.00 EUR a server) | 86.86 | 93.22 |
+| 12-month term (14.90 EUR a server) | 76.78 | 82.40 |
+| Monthly term at 1.30 USD per EUR | 86.86 | 112.91 |
 
-- The sum has 4 servers, 1.13 EUR for about 100 GB on R2, a region fee of 5 EUR and
-  20 percent VAT. The working rate is 1.19 USD per EUR.
-- The prices are the planning values of the strategy, section 10.2. The owner compares
-  them with the first invoice: price per server, the UK region fee and any setup fee. The
-  fields `invoiceDate` and `setupFeeEur` under `prices` in the ledger are empty until then.
+- The owner read the prices on the Contabo order page on 2026-12-16
+  ([#649](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/649)), before
+  VAT: 15.50 EUR a month plus 1.50 EUR for 150 GB NVMe is 17.00 EUR a server. The 12-month
+  term is 13.40 EUR plus 1.50 EUR. The setup fee is 0 EUR.
+- The sum has 4 servers, 3.25 EUR for the UK region of the rehearsal server, 1.13 EUR for
+  about 100 GB on R2 (a planning value) and 20 percent VAT.
+- The rate is the ECB reference rate of 2026-12-15, 1.0733 USD per EUR, chosen by the owner.
+- No invoice is recorded yet. The owner compares these prices with the first one. The
+  field `invoiceDate` under `prices` in the ledger stays empty until then.
 - The memory figures behind the choice of server are planning values as well (S30.5).
 - All servers run on the monthly term. The owner confirms it on the order page.
 

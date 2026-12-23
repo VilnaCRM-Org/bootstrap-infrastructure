@@ -3,9 +3,9 @@
   "vatPercent": 20,
   "servers": 4,
   "prices": {
-    "source": "planning values of the strategy, section 10.2",
+    "source": "Contabo order page, read by the owner on 2026-12-16 (issue 649)",
     "invoiceDate": null,
-    "setupFeeEur": null
+    "setupFeeEur": 0
   },
   "monthlyEur": {
     "r2": 1.13
@@ -19,19 +19,19 @@
   ],
   "notUsed": ["AWS", "AWS WAF", "AWS SES", "paid runner minutes"],
   "scenarios": {
-    "displayed prices": {
-      "serverEur": 12.7,
-      "regionFeeEur": 5,
-      "usdPerEur": 1.19
+    "monthly term, as ordered": {
+      "serverEur": 17.0,
+      "regionFeeEur": 3.25,
+      "usdPerEur": 1.0733
     },
-    "crossed-out monthly prices": {
-      "serverEur": 15.5,
-      "regionFeeEur": 5,
-      "usdPerEur": 1.19
+    "12-month term": {
+      "serverEur": 14.9,
+      "regionFeeEur": 3.25,
+      "usdPerEur": 1.0733
     },
-    "worst exchange rate": {
-      "serverEur": 15.5,
-      "regionFeeEur": 5,
+    "monthly term at the worst exchange rate": {
+      "serverEur": 17.0,
+      "regionFeeEur": 3.25,
       "usdPerEur": 1.3
     }
   }

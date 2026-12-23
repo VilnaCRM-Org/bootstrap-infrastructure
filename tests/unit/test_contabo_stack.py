@@ -174,7 +174,8 @@ def test_api_module_has_no_mutating_verb_or_resource_action() -> None:
         method = next(kw.value for kw in call.keywords if kw.arg == "method")
         assert isinstance(method, ast.Constant)
         methods.append(method.value)
-    assert sorted(methods) == ["GET", "POST"]
+    # Contabo reads, the public DNS lookup (S39.3) and the token request.
+    assert sorted(methods) == ["GET", "GET", "POST"]
     client = next(
         node
         for node in tree.body
@@ -1377,6 +1378,112 @@ def test_main_preflight_names_the_human_step_of_each_missing_input(
     output = capsys.readouterr()
     assert f"{step}: {name}" in output.err
     assert "value-of-" not in output.err + output.out
+
+
+class _Dns:
+    """Answer DNS-over-HTTPS requests from a list; an exception is raised."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.requests: list[Any] = []
+
+    def __call__(self, request: Any, timeout: float) -> Any:
+        assert timeout > 0
+        self.requests.append(request)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        body = io.BytesIO(json.dumps(answer).encode())
+        body.status = 200  # type: ignore[attr-defined]
+        return body
+
+
+def _ns(*names: str) -> dict[str, Any]:
+    records = [{"type": 2, "data": name} for name in names]
+    return {"Status": 0, "Answer": [{"type": 46, "data": "signature"}, *records]}
+
+
+CLOUDFLARE_NS = _ns("Brad.ns.cloudflare.com.", "ada.ns.cloudflare.com.")
+ROOT_ARGS = ["--root", str(Path(__file__).resolve().parents[2])]
+
+
+@pytest.mark.parametrize(
+    ("name", "zone"), [("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")]
+)
+def test_main_delegation_accepts_a_cloudflare_zone_without_a_credential(
+    name: str, zone: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dns = _Dns(CLOUDFLARE_NS)
+    argv = ["delegation", *ROOT_ARGS, "--stack", name]
+    assert stack.main(argv, environ=ALL_INPUTS, opener=dns) == 0
+    out = capsys.readouterr().out
+    assert f"zone {zone} is delegated" in out
+    assert "ada.ns.cloudflare.com, brad.ns.cloudflare.com" in out
+    (request,) = dns.requests
+    assert request.get_method() == "GET"
+    assert request.full_url == f"{stack.DNS_URL}?name={zone}&type=NS"
+    sent = f"{request.full_url} {request.header_items()}"
+    assert "Authorization" not in sent
+    assert "value-of-" not in sent
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (_ns("ns-1.awsdns-01.org."), "its name servers are ns-1.awsdns-01.org"),
+        (
+            _ns("ada.ns.cloudflare.com.", "ns-1.awsdns-01.org."),
+            "its name servers are ada.ns.cloudflare.com, ns-1.awsdns-01.org",
+        ),
+        (_ns("ns.cloudflare.com.evil.test."), "its name servers are"),
+        ({"Status": 3}, "its name servers are none"),
+        (["no object"], "HTTP 200"),
+        (urllib.error.URLError("offline"), "public DNS gave no answer"),
+        (
+            urllib.error.HTTPError("u", 503, "m", {}, None),  # type: ignore[arg-type]
+            "HTTP 503",
+        ),
+    ],
+)
+def test_main_delegation_stops_a_run_whose_zone_is_not_active(
+    answer: Any,
+    reason: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """S39.3 and FR-123: the message names the zone, the reason and the human step."""
+    pauses: list[float] = []
+    monkeypatch.setattr(stack.time, "sleep", pauses.append)
+    dns = _Dns(*[answer] * stack.DNS_ATTEMPTS)
+    argv = ["delegation", *ROOT_ARGS, "--stack", "main"]
+    assert stack.main(argv, environ={}, opener=dns) == stack.EXIT_REFUSED
+    error = capsys.readouterr().err
+    assert "zone vilnacrm.com is not active on Cloudflare" in error
+    assert reason in error
+    assert "H4: move the name servers" in error
+    assert pauses == [stack.DNS_PAUSE] * (stack.DNS_ATTEMPTS - 1)
+
+
+def test_delegation_recovers_after_one_failed_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stack.time, "sleep", lambda _: None)
+    dns = _Dns(TimeoutError("slow"), CLOUDFLARE_NS)
+    assert len(stack.check_delegation("a.test", dns)) == 2
+
+
+def test_main_delegation_refuses_a_stack_without_a_zone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "pulumi" / "clusters"
+    target.mkdir(parents=True)
+    for name in ("main", "rehearsal"):
+        text = stack.stack_config_path(Path(ROOT_ARGS[1]), name).read_text("utf-8")
+        text = re.sub(r"\n +zoneName: .*", "", text)
+        (target / f"Pulumi.{name}.yaml").write_text(text, "utf-8")
+    argv = ["delegation", "--root", str(tmp_path), "--stack", "main"]
+    assert stack.main(argv, environ={}, opener=_Dns()) == stack.EXIT_REFUSED
+    assert "stack main names no zone" in capsys.readouterr().err
 
 
 def test_main_backend_url_prints_and_refuses_empty(
