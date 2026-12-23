@@ -78,6 +78,9 @@ READ_PATHS = frozenset({INSTANCES_PATH, FIREWALLS_PATH})
 # S39.3 (issue 763): the delegation gate asks public DNS, so it needs no token.
 DNS_URL = "https://cloudflare-dns.com/dns-query"
 DNS_TYPE_NS = 2
+DNS_NOERROR = 0
+DNS_NXDOMAIN = 3
+DNS_HOST = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 CLOUDFLARE_NAME_SERVERS = ".ns.cloudflare.com"
 DNS_ATTEMPTS = 3
 DNS_PAUSE = 5.0
@@ -464,14 +467,30 @@ def name_servers(zone: str, opener: Callable[..., Any]) -> list[str]:
         },
     )
     status, payload = _send(opener, request, 30.0)
-    answer = payload.get("Answer", []) if isinstance(payload, dict) else None
-    if status != 200 or not isinstance(answer, list):
+    if status != 200 or not isinstance(payload, dict):
         raise StackError(f"unexpected answer, HTTP {status}")
+    code = payload.get("Status")
+    if code not in (DNS_NOERROR, DNS_NXDOMAIN):
+        raise StackError(f"DNS status {code!r}")
+    answer = payload.get("Answer", [])
+    if not isinstance(answer, list):
+        raise StackError("malformed answer")
     return sorted(
-        str(record.get("data")).lower().rstrip(".")
+        _name_server(zone, record)
         for record in answer
-        if isinstance(record, dict) and record.get("type") == DNS_TYPE_NS
+        if not isinstance(record, dict) or record.get("type") == DNS_TYPE_NS
     )
+
+
+def _name_server(zone: str, record: Any) -> str:
+    """Return the host of one NS record of the zone; refuse a malformed record."""
+    fields = record if isinstance(record, dict) else {}
+    owner, host = (
+        str(fields.get(key)).lower().removesuffix(".") for key in ("name", "data")
+    )
+    if owner != zone or not DNS_HOST.fullmatch(host):
+        raise StackError("malformed name server record")
+    return host
 
 
 def check_delegation(zone: str, opener: Callable[..., Any]) -> list[str]:
@@ -487,7 +506,7 @@ def check_delegation(zone: str, opener: Callable[..., Any]) -> list[str]:
             time.sleep(DNS_PAUSE)
         try:
             found = name_servers(zone, opener)
-        except (StackError, OSError, HTTPException) as error:
+        except (StackError, OSError, HTTPException, RecursionError) as error:
             problem = (
                 f"cannot check the zone {zone}: public DNS gave no usable answer "
                 f"({type(error).__name__}: {error}). Nothing was changed. Run the "

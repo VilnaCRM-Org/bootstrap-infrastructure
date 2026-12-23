@@ -70,7 +70,8 @@ when the stack files declare another number of servers.
 
 The owner accepted on 2026-12-23 that the first serve in prod starts while these 28 stories
 are open ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)).
-They are finished after the launch. The decision covers no merge, no approval of an
+They are finished after the launch. The list is that of the decision: the issues of S36.9, S38.1
+and S38.3 were already closed on GitHub before it. The decision covers no merge, no approval of an
 environment and no apply.
 
 | What is open | Stories |

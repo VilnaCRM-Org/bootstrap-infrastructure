@@ -1399,12 +1399,13 @@ class _Dns:
         return body
 
 
-def _ns(*names: str) -> dict[str, Any]:
-    records = [{"type": 2, "data": name} for name in names]
+def _ns(*names: str, zone: str = "vilnacrm.com") -> dict[str, Any]:
+    records = [{"name": zone, "type": 2, "data": name} for name in names]
     return {"Status": 0, "Answer": [{"type": 46, "data": "signature"}, *records]}
 
 
-CLOUDFLARE_NS = _ns("Brad.ns.cloudflare.com.", "ada.ns.cloudflare.com.")
+CLOUDFLARE_HOSTS = ("Brad.ns.cloudflare.com.", "ada.ns.cloudflare.com.")
+CLOUDFLARE_NS = _ns(*CLOUDFLARE_HOSTS)
 ROOT_ARGS = ["--root", str(Path(__file__).resolve().parents[2])]
 
 
@@ -1414,7 +1415,7 @@ ROOT_ARGS = ["--root", str(Path(__file__).resolve().parents[2])]
 def test_main_delegation_accepts_a_cloudflare_zone_without_a_credential(
     name: str, zone: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    dns = _Dns(CLOUDFLARE_NS)
+    dns = _Dns(_ns(*CLOUDFLARE_HOSTS, zone=zone))
     argv = ["delegation", *ROOT_ARGS, "--stack", name]
     assert stack.main(argv, environ=ALL_INPUTS, opener=dns) == 0
     out = capsys.readouterr().out
@@ -1438,7 +1439,7 @@ def test_main_delegation_accepts_a_cloudflare_zone_without_a_credential(
         ),
         (_ns("ns.cloudflare.com.evil.test."), "its name servers are"),
         ({"Status": 3}, "its name servers are none"),
-        ({"Answer": [None, ["x"]]}, "its name servers are none"),
+        ({"Status": 0}, "its name servers are none"),
     ],
 )
 def test_main_delegation_stops_a_run_whose_zone_is_not_active(
@@ -1464,7 +1465,17 @@ def test_main_delegation_stops_a_run_whose_zone_is_not_active(
     ("answer", "reason"),
     [
         (["no object"], "HTTP 200"),
-        ({"Answer": 5}, "HTTP 200"),
+        ({}, "DNS status None"),
+        ({"Status": 2}, "DNS status 2"),
+        ({**CLOUDFLARE_NS, "Status": 2}, "DNS status 2"),
+        ({"Status": 5}, "DNS status 5"),
+        ({"Status": 0, "Answer": 5}, "malformed answer"),
+        ({"Status": 0, "Answer": [None]}, "malformed name server record"),
+        ({"Status": 0, "Answer": [{"type": 2}]}, "malformed name server record"),
+        (_ns(".ns.cloudflare.com"), "malformed name server record"),
+        (_ns("evil.test\n.ns.cloudflare.com"), "malformed name server record"),
+        (_ns(*CLOUDFLARE_HOSTS, zone="b.test"), "malformed name server record"),
+        (RecursionError("too deep"), "RecursionError"),
         (urllib.error.URLError("offline"), "offline"),
         (http.client.IncompleteRead(b""), "IncompleteRead"),
         (
@@ -1495,7 +1506,7 @@ def test_delegation_recovers_after_one_failed_lookup(
 ) -> None:
     monkeypatch.setattr(stack.time, "sleep", lambda _: None)
     dns = _Dns(TimeoutError("slow"), CLOUDFLARE_NS)
-    assert len(stack.check_delegation("a.test", dns)) == 2
+    assert len(stack.check_delegation("vilnacrm.com", dns)) == 2
 
 
 def test_main_delegation_refuses_a_stack_without_a_zone(
