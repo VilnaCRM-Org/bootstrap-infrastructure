@@ -1,0 +1,14 @@
+{{- if .Values.enabled }}
+# The controller calls the API server and nobody calls the controller. kubeseal works
+# with the certificate file of the cluster (docs/cluster-secrets.md), not with this
+# service. Kubelet probes come from the node, which kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sealed-secrets
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+{{- end }}

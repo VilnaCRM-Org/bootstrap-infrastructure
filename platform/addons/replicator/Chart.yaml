@@ -1,0 +1,12 @@
+apiVersion: v2
+name: replicator
+description: kubernetes-replicator, which copies ConfigMaps and, when allowed, Secrets into reviewed namespaces (S4.3, issue 421). Umbrella over the vendored upstream chart pinned in platform/versions.yaml.
+type: application
+version: 2.12.6
+annotations:
+  vilnacrm.io/upstream-sha256: 4e067db128c1752980f8970002ee9c1ebfce1929cf95d479b6d310450a5e935d
+dependencies:
+  - name: kubernetes-replicator
+    version: 2.12.6
+    repository: https://helm.mittwald.de
+    condition: enabled

@@ -146,13 +146,13 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
     code, err = cli(check_args(ROOT, TENANT_FILES), runner_for(PASS, calls), capsys)
     assert (code, err) == (0, "")
     names = [argv[2] for argv, _kwargs in calls]
-    # TN016 renders the policies of both environments, because the website is deployed there.
+    # TN016 renders the policies of both environments: the website is deployed in both.
     assert sorted(names) == [
         f"tenancy-{name}"
         for name in (*["admission-policies"] * 2, "api-gateway", "probe-svc", "website")
         for _ in "ab"
     ]
-    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 4
+    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 5
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable and argv[1] == "template"
     assert argv[3] == str(ROOT / "platform/tenancy")

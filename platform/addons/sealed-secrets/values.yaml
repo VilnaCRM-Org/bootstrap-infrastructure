@@ -1,0 +1,67 @@
+# Sealed Secrets, off by default. First boot puts the sealing key of the cluster into
+# `kube-system` before Argo CD runs (docs/cluster-secrets.md). The controller only reads
+# it there: it never makes, renews or replaces a key (docs/platform-tree.md).
+#
+# Do not turn `enabled` back off where a SealedSecret exists: with the CRD go all
+# SealedSecrets and the Secrets made from them. Set `createController: false` instead.
+enabled: false
+
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+
+sealed-secrets:
+  fullnameOverride: sealed-secrets-controller
+  image:
+    registry: docker.io
+    repository: bitnami/sealed-secrets-controller
+    tag: 0.41.2@sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b
+  # No renewal. templates/rbac.yaml also gives no right to create a key.
+  keyrenewperiod: "0"
+  # The controller then needs no list of the other Secrets in the namespaces below.
+  skipRecreate: true
+  # Every namespace that may hold a SealedSecret, besides RBAC the only ones that the
+  # controller looks at. Each must exist, or the controller does not start.
+  additionalNamespaces: [cert-manager, observability]
+  # The upstream ClusterRole reads and writes the Secrets of every namespace, and its
+  # service proxy admits every authenticated user; templates/rbac.yaml replaces both.
+  rbac:
+    create: false
+    serviceProxier:
+      create: false
+      bind: false
+  # The controller looks for the key in the namespace that the file `namespace` beside
+  # its token names, and has no flag for it. So this volume holds the usual token and
+  # certificate of the pod and, as that file, the annotation with the namespace of the
+  # key. The pod itself stays in its own, restricted namespace.
+  podAnnotations:
+    vilnacrm.io/sealing-key-namespace: kube-system
+  additionalVolumes:
+    - name: api-access
+      projected:
+        defaultMode: 0440
+        sources:
+          - serviceAccountToken:
+              path: token
+              expirationSeconds: 3607
+          - configMap:
+              name: kube-root-ca.crt
+              items:
+                - key: ca.crt
+                  path: ca.crt
+          - downwardAPI:
+              items:
+                - path: namespace
+                  fieldRef:
+                    fieldPath: metadata.annotations['vilnacrm.io/sealing-key-namespace']
+  additionalVolumeMounts:
+    - name: api-access
+      mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+      readOnly: true
+  resources:
+    requests:
+      cpu: 5m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
