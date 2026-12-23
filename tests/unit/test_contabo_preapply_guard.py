@@ -1263,7 +1263,14 @@ def test_main_preview_nodes_and_unset(
     argv = ["preview", "--input", str(good), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_OK
     checks = [item["check"] for item in json.loads(capsys.readouterr().out)]
-    assert checks == ["preview", "creates", "firewall-steps", "edge-tls", "zero-trust"]
+    assert checks == [
+        "preview",
+        "creates",
+        "firewall-steps",
+        "edge-tls",
+        "zero-trust",
+        "r2-account",
+    ]
     bad = _write(tmp_path, "bad.json", {"steps": [_instance_step(op="delete")]})
     argv = ["preview", "--input", str(bad), "--stack-config", str(main)]
     assert guard.main(argv) == guard.EXIT_FINDINGS
@@ -4005,3 +4012,66 @@ def test_cache_requires_protect_and_retain(missing: str) -> None:
     step = _cache_ruleset()
     step["newState"][missing] = False
     assert any(missing in f for f in _edge_findings(step, _cache_config()))
+
+
+# ------------------------------------------------ Cloudflare account of R2 steps
+
+
+def _r2_account(step: dict[str, Any], account: Any = ZT_ACCOUNT) -> list[str]:
+    config = _zt_config(account=account)
+    return list(guard.check_r2_account({"steps": [step]}, config).findings)
+
+
+@pytest.mark.parametrize("type_token", R2_TYPES)
+@pytest.mark.parametrize("op", ["create", "update", "import", "same"])
+def test_r2_step_in_the_committed_account_passes(type_token: str, op: str) -> None:
+    for key in ("accountId", "account_id"):
+        assert _r2_account(_cf_step(type_token, op, inputs={key: ZT_ACCOUNT})) == []
+
+
+@pytest.mark.parametrize("type_token", R2_TYPES)
+@pytest.mark.parametrize("op", ["create", "update", "import", "same"])
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {},
+        {"accountId": "0" * 32},
+        {"accountId": None},
+        {"accountId": ZT_ACCOUNT, "account_id": "0" * 32},
+    ],
+)
+def test_r2_step_in_another_account_is_refused(
+    type_token: str, op: str, inputs: dict[str, Any]
+) -> None:
+    findings = _r2_account(_cf_step(type_token, op, inputs=inputs))
+    assert len(findings) == 1
+    assert "accountId is not the committed" in findings[0]
+    assert "0" * 32 not in findings[0]
+
+
+def test_r2_step_without_inputs_is_refused() -> None:
+    assert _r2_account(_cf_step(guard.R2_BUCKET_TYPE, inputs=None))
+
+
+@pytest.mark.parametrize("account", [None, "", "REPLACE_WITH_ACCOUNT_ID"])
+def test_r2_step_without_a_committed_account_is_refused(account: Any) -> None:
+    step = _cf_step(guard.R2_BUCKET_TYPE, inputs={"accountId": account})
+    assert _r2_account(step, account)
+
+
+def test_r2_account_skips_other_steps() -> None:
+    for step in (
+        _cf_step(guard.R2_BUCKET_TYPE, "read"),
+        _cf_step(guard.R2_BUCKET_TYPE, "delete"),
+        _cf_step(guard.ZT_TUNNEL_TYPE),
+    ):
+        assert _r2_account(step) == []
+
+
+def test_preview_command_checks_the_r2_account(tmp_path: Path) -> None:
+    path = ROOT / "pulumi" / "clusters" / "Pulumi.main.yaml"
+    for account, code in ((ZT_ACCOUNT, guard.EXIT_OK), ("x", guard.EXIT_FINDINGS)):
+        step = _cf_step(guard.R2_BUCKET_TYPE, inputs={"accountId": account})
+        preview = _write(tmp_path, "p.json", {"steps": [step]})
+        argv = ["preview", "--input", str(preview), "--stack-config", str(path)]
+        assert guard.main(argv) == code

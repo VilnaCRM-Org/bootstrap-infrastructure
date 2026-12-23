@@ -57,12 +57,17 @@ def _config(stack: str, change: Any = None) -> str:
     return yaml.safe_dump(document)
 
 
+def _targets(text: str, stack: str, teams: Any = None) -> list[probe.Target]:
+    return probe.targets(probe.guard.parse_stack_config(text, stack), teams or {})
+
+
 def test_hosts_of_the_test_stack() -> None:
     zone = "vilnacrmtest.com"
     settings = yaml.safe_load(_config("rehearsal"))["config"]
     page = settings["contabo-clusters:zeroTrust"]["statusPage"]
     team = page["teamDomain"].removesuffix(".cloudflareaccess.com")
-    assert probe.targets(_config("rehearsal"), "rehearsal") == [
+    config = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
+    assert probe.targets(config, probe.access_teams([config])) == [
         probe.Target(f"app.{zone}", False),
         probe.Target(f"kube-rehearsal-1.{zone}", True, team),
         probe.Target(f"status.{zone}", True, team),
@@ -71,12 +76,29 @@ def test_hosts_of_the_test_stack() -> None:
     ]
 
 
+def test_prod_hosts_must_ask_for_a_login_of_the_same_team() -> None:
+    main = probe.guard.parse_stack_config(_config("main"), "main")
+    test = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
+    teams = probe.access_teams([main, test])
+    assert teams == {main.account_id: test.status_access_team}
+    logins = [target for target in probe.targets(main, teams) if target.login]
+    assert logins
+    assert {target.team for target in logins} == {test.status_access_team}
+    assert probe.access_teams([main]) == {}
+
+
+def test_a_login_without_a_known_team_is_a_problem() -> None:
+    target = probe.Target("a.test", True)
+    found = probe.problem(_opener(302, LOGIN), target)
+    assert found == "no stack file names the Access team of its account"
+
+
 def test_public_hosts_count_only_while_they_are_served() -> None:
     on = {"enabled": True, "serve": True, "hosts": ["apex", "flags"]}
-    public = [t.host for t in probe.targets(_config("main", on), "main") if not t.login]
+    public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
     assert public == ["vilnacrm.com"]
     off = on | {"serve": False}
-    assert all(t.login for t in probe.targets(_config("main", off), "main"))
+    assert all(t.login for t in _targets(_config("main", off), "main"))
 
 
 @pytest.mark.parametrize(
@@ -93,7 +115,9 @@ def test_public_hosts_count_only_while_they_are_served() -> None:
     ],
 )
 def test_one_answer(status: int, location: str | None, login: bool, good: bool) -> None:
-    found = probe.problem(_opener(status, location), probe.Target("a.test", login))
+    found = probe.problem(
+        _opener(status, location), probe.Target("a.test", login, "team")
+    )
     assert (found is None) is good
 
 

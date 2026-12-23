@@ -865,6 +865,21 @@ def test_template_sync_workflows_keep_guardrails() -> None:
 
     assert app_workflow["jobs"]["repo-sync"]["environment"] == "org-deploy-app"
     assert app_workflow["jobs"]["repo-sync"]["permissions"] == {"contents": "read"}
+    token = next(
+        step
+        for step in app_workflow["jobs"]["repo-sync"]["steps"]
+        if step.get("id") == "generate_token"
+    )
+    assert {
+        key: value
+        for key, value in token["with"].items()
+        if key.startswith("permission-")
+    } == {
+        "permission-contents": "write",
+        "permission-issues": "write",
+        "permission-pull-requests": "write",
+        "permission-workflows": "write",
+    }
     assert (
         _checkout_step(
             app_workflow["jobs"]["repo-sync"]["steps"],

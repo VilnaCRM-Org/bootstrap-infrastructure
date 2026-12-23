@@ -2511,6 +2511,30 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     return GuardResult("zero-trust", tuple(findings))
 
 
+def check_r2_account(document: object, config: StackConfig) -> GuardResult:
+    """Require the committed Cloudflare account on every R2 step.
+
+    Bucket names are unique only within an account, so a step that names another
+    account would manage a foreign bucket, or a second set of our own. ``same``
+    steps are compared too, which finds an earlier bad apply. Destructive steps
+    are refused by ``check_preview``. The actual value is not echoed.
+    """
+    findings: list[str] = []
+    for step in preview_steps(document):
+        if step_state(step).get("type") not in R2_TYPES:
+            continue
+        if step.get("op") in DESTRUCTIVE_OPS or step.get("op") == "read":
+            continue
+        inputs = _zt_inputs(step) or {}
+        accounts = [inputs[key] for key in inputs if _camel(str(key)) == "accountId"]
+        if not _is_committed(config.account_id) or accounts != [config.account_id]:
+            findings.append(
+                f"{step_urn(step)} accountId is not the committed "
+                f"{ACCOUNT_ID_KEY} of stack {config.stack}"
+            )
+    return GuardResult("r2-account", tuple(findings))
+
+
 def _create_step_findings(
     step: Mapping[str, Any], nodes: Mapping[str, StackNode], stack: str
 ) -> list[str]:
@@ -2712,6 +2736,7 @@ def _run_preview(args: argparse.Namespace) -> list[GuardResult]:
         check_firewall_steps(document, config),
         check_edge_tls(document, config),
         check_zero_trust(document, config),
+        check_r2_account(document, config),
     ]
 
 
