@@ -39,10 +39,12 @@ spec:
             severity: warning
           annotations:
             summary: {{ `The app {{ $labels.name }} differs from Git for 15 minutes and nothing brings it back.` }}
+        # The phase stays Failed after a bad commit is reverted, because an app that is Synced
+        # starts no new sync.
         - alert: AppSyncFailed
           expr: >-
             max by (name)
-            (argocd_app_info{namespace="observability",phase=~"Failed|Error"}) > 0
+            (argocd_app_info{namespace="observability",phase=~"Failed|Error",sync_status!="Synced"}) > 0
           for: 5m
           labels:
             severity: critical

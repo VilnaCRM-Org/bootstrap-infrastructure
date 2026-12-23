@@ -68,7 +68,8 @@ def test_a_container_without_a_request_is_refused_except_for_argo_cd() -> None:
     with pytest.raises(pt.UsageError, match="edge: a container sets no memory"):
         pb.addon_demand("edge", docs, nodes=1)
     # Argo CD requests nothing, so its share must not vanish from the sum.
-    assert pb.addon_demand("argocd", docs, nodes=1).memory == 450e6
+    counted = pb.addon_demand("argocd", docs, nodes=1)
+    assert (counted.memory, counted.limit) == (450e6, 450e6)
     assert pb.addon_demand("argocd", [], nodes=1) == pb.Demand()
 
 

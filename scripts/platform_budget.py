@@ -47,7 +47,7 @@ SHARES = {
     "holding-page": 70,
     "status-page": 140,
 }
-# Add-ons whose pods set no request. They count with their whole share.
+# Add-ons whose pods may set no request. Their share is the least that counts for them.
 WITHOUT_REQUESTS = frozenset({"argocd"})
 # Kinds of the VictoriaMetrics operator, and whether their pods have the reload sidecar.
 OPERATOR_KINDS = {
@@ -129,7 +129,8 @@ def addon_demand(name: str, docs: Sequence[Mapping[Any, Any]], nodes: int) -> De
                 raise pt.UsageError(f"{name}: a container sets no memory request")
             total += one.times(pods)
     if workloads and name in WITHOUT_REQUESTS:
-        return Demand(SHARES[name] * 1e6, total.cpu, total.limit)
+        share = SHARES[name] * 1e6
+        return Demand(max(total.memory, share), total.cpu, max(total.limit, share))
     return total
 
 

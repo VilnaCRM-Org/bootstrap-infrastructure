@@ -59,11 +59,13 @@ data:
               kind: HTTPProxy
               spec:
                 url: http://{{ $store }}:8428
+                # Perses looks for the pattern anywhere in the path. Without ^ and $ it also
+                # lets a write through whose path only contains a query.
                 allowedEndpoints:
                   - method: GET
-                    endpointPattern: /api/v1/(query|query_range|labels|series|metadata|label/[^/]+/values)
+                    endpointPattern: ^/api/v1/(query|query_range|labels|series|metadata|label/[^/]+/values)$
                   - method: POST
-                    endpointPattern: /api/v1/(query|query_range|labels|series)
+                    endpointPattern: ^/api/v1/(query|query_range|labels|series)$
   {{- range $name, $text := $documents }}
   {{ $name }}.yaml: |
     {{- include "observability.dashboard" (dict "name" $name "source" (fromYaml $text)) | nindent 4 }}

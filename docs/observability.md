@@ -136,7 +136,7 @@ take 0.11 seconds would show more than 0.2. For 0.2, add that bound in the edge 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `AppOutOfSync` | An Argo CD Application differs from Git for 15 minutes and no sync runs | warning |
-| `AppSyncFailed` | The last sync of an Application failed, for 5 minutes | critical |
+| `AppSyncFailed` | The last sync of an Application failed and it is not Synced, for 5 minutes. After a revert it is Synced and the alert ends. A hook that fails in an app that is Synced shows only in Argo CD | critical |
 | `AppUnhealthy` | An Application is Degraded, Missing or Unknown for 15 minutes | critical |
 | `AppStuck` | A sync runs, or an Application is Progressing, for 2 hours | warning |
 | `TunnelDown` | No connector has a connection to Cloudflare for 2 minutes | critical |
@@ -161,7 +161,7 @@ from inside the cluster is silent when the cluster is dead. For the website, the
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
 | `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
 | `MetricsLost` | vmagent or vmalert drops data, or the store is read-only, for 10 minutes | critical |
-| `MonitoringMemoryHigh` | A part of the monitoring uses 80 percent of its memory limit | warning |
+| `MonitoringMemoryHigh` | VictoriaMetrics, vmagent or vmalert uses 80 percent of its memory limit. The other parts do not report theirs | warning |
 | `RulesFail` | vmalert cannot evaluate a rule for 15 minutes | warning |
 | `NotificationsFail` | Alertmanager cannot send, or vmalert cannot reach it, for 10 minutes | critical |
 | `AlertsReachNobody` | No receiver is set | warning |
@@ -257,12 +257,13 @@ values file or into `configRawYaml`: Git is public.
 2. Turn on Sealed Secrets ([Switch-on order](platform-tree.md#switch-on-order), step 1).
 3. **Owner:** seal the address for the namespace `observability` under the name of the Secret,
    as the [token of the zone](platform-tree.md#switch-on-order) is sealed.
-4. In one pull request, commit the SealedSecret in a small add-on of its own, whose project
-   reaches only `observability`. **The checks refuse this today**, and the change that allows it
+4. In one pull request, commit the SealedSecret in a small add-on of its own. Its project has two
+   destinations, its own namespace and `observability`. **The checks refuse this today**, and the change that allows it
    needs a security review, because it widens a guardrail:
    - `scripts/platform_tree.py`: PT015 refuses a SealedSecret outside the namespace of its
      add-on. Allow exactly this add-on, this namespace and the two names above. PT008 needs the
-     namespace in `ADDON_EXTRA_NAMESPACES`.
+     namespace in `ADDON_EXTRA_NAMESPACES`, and PT009 the add-on in `ADDONS_WITHOUT_IMAGE`.
+   - `platform/rbac/<name>.yaml` with an empty list for each environment (PT015).
    - `platform/projects/addon-<name>.yaml` and its entry in the `kustomization.yaml` there.
    - `platform/versions.yaml`: the entry of the add-on (PT001).
 
@@ -351,8 +352,8 @@ percent of the CPUs of the nodes that are left with one node down. On 2026-12-23
 | Prod | 2 of 3 nodes, 48 GB | 4.9 GB (10 percent) | 8.9 GB | 1.6 (10 percent) |
 
 These are the values in Git, not a measurement. Argo CD sets no request and no limit, so it counts
-with the 0.45 GB of the plan, and nothing would stop it from using more. k3s and the system count
-with estimates: 2.35 GB for test and 1.03 GB for each node of prod. A few add-ons request more
+with the 0.45 GB of the plan and no CPU, and nothing would stop it from using more. k3s and the system count
+with estimates of their memory only: 2.35 GB for test and 1.03 GB for each node of prod. A few add-ons request more
 than the plan gave them, first of all Argo Rollouts with 268 MB instead of 70 MB. The check allows
 what is set now, and the comment at `SHARES` in the script names each of them.
 
@@ -401,8 +402,9 @@ five times and then waits for the next commit. So check after such a merge that 
 changed add-on are Synced at the merged commit. If one is not, any later commit on `main` starts
 it again.
 
-Go back in two steps. First revert the add-ons and their values, and wait until Argo CD has
-removed the objects. Then revert `platform/projects` and `platform/rbac`. In one step the project
+Go back in two pull requests. The first reverts the add-ons, their values, their entries in
+`platform/versions.yaml` and `platform/rbac`. Wait until Argo CD has removed the objects. The
+second reverts `platform/projects` together with `scripts/platform_tree.py`. In one step the project
 may lose a namespace while objects are left in it, and Argo CD can then not remove them.
 
 Turning the add-on off leaves the volume and the CRDs in place.

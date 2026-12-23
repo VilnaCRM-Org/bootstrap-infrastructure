@@ -95,6 +95,15 @@ tests:
       - matchRegex: {path: 'data["config.yaml"]', pattern: "readonly: true"}
       - matchRegex: {path: 'data["config.yaml"]', pattern: "allowed_hosts: \\[vmsingle-metrics.observability.svc\\]"}
       - matchRegex: {path: 'data["config.yaml"]', pattern: "disable_local: true"}
+  - it: the dashboards may ask the store for whole paths only
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/dashboards.yaml
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: 'data["00-base.yaml"]', pattern: 'endpointPattern: \^/api/v1/\(.+values\)\$'}
+      - matchRegex: {path: 'data["00-base.yaml"]', pattern: 'endpointPattern: \^/api/v1/\([a-z_|]+series\)\$'}
+      - notMatchRegex: {path: 'data["00-base.yaml"]', pattern: 'endpointPattern: [^^]'}
+      - notMatchRegex: {path: 'data["00-base.yaml"]', pattern: '(?m)endpointPattern: .*[^$]$'}
   - it: there is one dashboard per service, one of the edge and one of the platform
     values: [../values.yaml, ../values-test.yaml]
     template: templates/dashboards.yaml

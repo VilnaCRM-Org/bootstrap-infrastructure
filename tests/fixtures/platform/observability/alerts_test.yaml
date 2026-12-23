@@ -669,3 +669,40 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "No target is scraped, probably because vmagent is down. The other alerts see nothing."}
+
+  - name: a commit failed to sync and was reverted
+    interval: 1m
+    input_series:
+      - series: 'argocd_app_info{namespace="observability",name="edge",sync_status="OutOfSync",health_status="Healthy",phase="Failed",operation=""}'
+        values: 1x10 _x40
+      - series: 'argocd_app_info{namespace="observability",name="edge",sync_status="Synced",health_status="Healthy",phase="Failed",operation=""}'
+        values: _x10 1x40
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: delivery
+        alertname: AppSyncFailed
+        exp_alerts:
+          - exp_labels: {severity: critical, name: edge}
+            exp_annotations: {summary: "The last sync of the app edge failed and its retries are used up."}
+      - {eval_time: 45m, groupname: delivery, alertname: AppSyncFailed, exp_alerts: []}
+
+  - name: vmalert alone loses its results and cannot reach Alertmanager
+    interval: 1m
+    input_series:
+      - series: 'vmalert_remotewrite_dropped_rows_total{namespace="observability"}'
+        values: 0+5x60
+      - series: 'vmalert_alerts_send_errors_total{namespace="observability"}'
+        values: 0+1x60
+    alert_rule_test:
+      - eval_time: 40m
+        groupname: saturation
+        alertname: MetricsLost
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Metrics are dropped or the store is read-only, so alerts and canaries judge old data."}
+      - eval_time: 40m
+        groupname: saturation
+        alertname: NotificationsFail
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "Alerts do not reach Alertmanager or its receiver."}
