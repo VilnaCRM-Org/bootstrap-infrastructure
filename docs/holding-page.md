@@ -122,8 +122,9 @@ Steps:
    updates in place, the website route is the only match from that sync on,
    and there is no moment without a route. `app` stays on the holding page until
    crm (P4).
-4. Rollback is a Git revert of that change, which lists the hosts again (under
-   the conditions above).
+4. Rollback is a new commit that lists the two hosts again (under the conditions
+   above). Do not revert a change that also holds `deploy.<env>: true`: without it no
+   release and no rollback reaches the environment.
 
 Test and prod are separate clusters with their own Argo CD, tunnel and zone, so
 each is handed over by its own change to its own `values-<env>.yaml`.
