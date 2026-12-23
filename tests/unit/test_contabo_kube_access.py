@@ -104,6 +104,14 @@ def test_request_refuses_a_git_repository_and_a_bad_login(
     assert not (tmp_path / "a").exists()
 
 
+def test_a_directory_that_others_can_read_is_tightened(tmp_path: Path) -> None:
+    directory = tmp_path / "kube"
+    directory.mkdir()
+    directory.chmod(0o755)
+    assert _run(directory, "request") == 0
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+
+
 def test_manifest_asks_for_a_short_client_certificate(
     home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -173,14 +181,43 @@ def node(tmp_path: Path) -> Path:
     return disk
 
 
+def _git(directory: Path, *arguments: str) -> str:
+    command = ["git", "-C", str(directory), *arguments]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
+
+
+def _push_main(checkout: Path) -> None:
+    _git(checkout, "add", "--all")
+    _git(checkout, "commit", "-q", "-m", "reviewed")
+    _git(checkout, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Return a checkout with the reviewed files, whose origin is a local folder."""
+    remote, folder = tmp_path / "remote", tmp_path / "checkout"
+    for repository, options in ((remote, ["--bare"]), (folder, [])):
+        repository.mkdir()
+        _git(repository, "init", "-q", *options)
+    _git(folder, "remote", "add", "origin", str(remote))
+    for name, value in (("user.name", "test"), ("user.email", "test@example.org")):
+        _git(folder, "config", name, value)
+    (folder / "scripts").mkdir()
+    for name in access.REVIEWED:
+        (folder / name).write_bytes((ROOT / name).read_bytes())
+    _push_main(folder)
+    monkeypatch.setattr(access, "ROOT", folder)
+    return folder
+
+
 def _boot_rescue(script: Path, disk: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["sh", str(script), str(disk)], capture_output=True, text=True, check=False
     )
 
 
-def test_rescue_prints_three_short_lines_and_the_hash(
-    home: Path, capsys: pytest.CaptureFixture[str]
+def test_rescue_prints_two_lines_that_run_only_the_right_file(
+    home: Path, checkout: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     capsys.readouterr()
     assert _run(home, "rescue") == 0
@@ -189,13 +226,29 @@ def test_rescue_prints_three_short_lines_and_the_hash(
     assert "PRIVATE KEY" not in text
     assert not re.search(r"@[A-Z]+@", text)
     lines = capsys.readouterr().out.splitlines()
-    url = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/raw/rescue/test"
-    assert lines[1:4] == [f"  wget -O s {url}", "  sha256sum s", "  sh s"]
-    assert lines[-1].strip() == hashlib.sha256(script.read_bytes()).hexdigest()
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    branch = f"rescue-test-{digest[:8]}"
+    url = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/raw"
+    assert lines[1] == f"  wget -O s {url}/{branch}/s"
+    assert digest[:24] in lines[2]
+    assert lines[-1] == f"  git push origin --delete {branch}"
+
+    def typed(content: str) -> str:
+        (tmp_path / "s").write_text(content)
+        command = ["sh", "-c", lines[2]]
+        return subprocess.run(
+            command, cwd=tmp_path, capture_output=True, text=True, check=False
+        ).stdout
+
+    assert typed("echo it ran\n") == "WRONG FILE\n"
+    lines[2] = lines[2].replace(
+        digest[:24], hashlib.sha256(b"echo it ran\n").hexdigest()[:24]
+    )
+    assert typed("echo it ran\n") == "it ran\n"
 
 
 def test_rescue_refuses_a_foreign_node_or_request(
-    home: Path, capsys: pytest.CaptureFixture[str]
+    home: Path, tmp_path: Path, checkout: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert _run(home, "rescue", "--node", "main-1") == 1
     assert "main-1 is not a node of test" in capsys.readouterr().err
@@ -203,19 +256,43 @@ def test_rescue_refuses_a_foreign_node_or_request(
     foreign.replace(home / "test-octo-admin.csr")
     assert _run(home, "rescue") == 1
     assert "another person or group" in capsys.readouterr().err
+    other = tmp_path / "other"
+    assert _run(other, "request") == 0
+    (other / "test-octo-admin.csr").replace(home / "test-octo-admin.csr")
+    assert _run(home, "rescue") == 1
+    assert "the request does not belong to the key" in capsys.readouterr().err
+    assert not (home / "test-octo-admin.rescue.sh").exists()
+
+
+@pytest.mark.parametrize("name", access.REVIEWED)
+def test_rescue_refuses_files_that_are_not_those_of_main(
+    home: Path, checkout: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    file = checkout / name
+    reviewed = file.read_bytes()
+    file.write_bytes(reviewed + b"# changed\n")
+    assert _run(home, "rescue") == 1
+    assert f"{name} differs from origin/main" in capsys.readouterr().err
+    _push_main(checkout)
+    # The other way round: main has moved on, and this checkout is old.
+    file.write_bytes(reviewed)
+    assert _run(home, "rescue") == 1
+    assert f"{name} differs from origin/main" in capsys.readouterr().err
+    assert not (home / "test-octo-admin.rescue.sh").exists()
 
 
 def test_rescue_script_signs_only_this_admin_and_binds_the_group(
-    home: Path, node: Path
+    home: Path, node: Path, checkout: Path
 ) -> None:
     assert _run(home, "rescue") == 0
     result = _boot_rescue(home / "test-octo-admin.rescue.sh", node)
     assert result.returncode == 0, result.stderr
     assert "PRIVATE" not in result.stdout + result.stderr
     ca = (node / SERVER / "tls/server-ca.crt").read_bytes()
-    shown = hashlib.sha256(ca).hexdigest()[:16]
+    shown = hashlib.sha256(ca).hexdigest()[:24]
     assert " ".join(re.findall("....", shown)) in result.stdout
     assert "Break-glass drill" in result.stdout
+    assert f"First run: cd /; umount {node}" in result.stdout
     published = node / SERVER / "static/vilna-access"
     assert [item.name for item in published.iterdir()] == ["admin.crt"]
     certificate = published / "admin.crt"
@@ -242,7 +319,9 @@ def test_rescue_script_signs_only_this_admin_and_binds_the_group(
     ]
 
 
-def test_rescue_script_stops_before_it_signs(home: Path, node: Path) -> None:
+def test_rescue_script_stops_before_it_signs(
+    home: Path, node: Path, checkout: Path
+) -> None:
     assert _run(home, "rescue") == 0
     script = home / "test-octo-admin.rescue.sh"
     good = script.read_text("utf-8")
@@ -266,7 +345,11 @@ def test_rescue_script_stops_before_it_signs(home: Path, node: Path) -> None:
 
 
 def test_rescue_script_finds_and_mounts_the_disk_of_the_node(
-    home: Path, node: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    home: Path,
+    node: Path,
+    checkout: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``lsblk``, ``mount`` and ``umount`` are stand-ins that move a link."""
     assert _run(home, "rescue") == 0
@@ -294,6 +377,7 @@ rm "$1" && mkdir "$1" """,
     command = ["sh", str(script)]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
+    assert "The disk is unmounted. Now leave" in result.stdout
     assert (node / SERVER / "static/vilna-access/admin.crt").is_file()
     assert (programs / "log").read_text().splitlines() == [
         f"mount -o ro /dev/x2 {mount_point}",
@@ -308,28 +392,20 @@ rm "$1" && mkdir "$1" """,
     assert "no disk with k3s found" in result.stderr
 
 
-def _git(directory: Path, *arguments: str) -> str:
-    command = ["git", "-C", str(directory), *arguments]
-    return subprocess.run(command, capture_output=True, text=True, check=True).stdout
-
-
-def test_publish_pushes_the_script_alone(
-    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_publish_pushes_the_script_alone_and_replaces_no_branch(
+    home: Path, checkout: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    remote, checkout = tmp_path / "remote", tmp_path / "checkout"
-    for folder, options in ((remote, ["--bare"]), (checkout, [])):
-        folder.mkdir()
-        _git(folder, "init", "-q", *options)
-    _git(checkout, "remote", "add", "origin", str(remote))
-    for name, value in (("user.name", "test"), ("user.email", "test@example.org")):
-        _git(checkout, "config", name, value)
-    monkeypatch.setattr(access, "ROOT", checkout)
-    for _twice in range(2):
-        assert _run(home, "rescue", "--publish") == 0
-    assert _git(remote, "ls-tree", "-r", "--name-only", "rescue").split() == ["test"]
-    assert len(_git(remote, "rev-list", "rescue").split()) == 1
+    capsys.readouterr()
+    assert _run(home, "rescue", "--publish") == 0
+    branch = capsys.readouterr().out.split()[-1]
+    remote = checkout.with_name("remote")
+    first = _git(remote, "rev-parse", branch)
+    assert _git(remote, "ls-tree", "-r", "--name-only", branch).split() == ["s"]
+    assert len(_git(remote, "rev-list", branch).split()) == 1
     script = (home / "test-octo-admin.rescue.sh").read_text("utf-8")
-    assert _git(remote, "show", "rescue:test") == script
+    assert _git(remote, "show", f"{branch}:s") == script
+    assert _run(home, "rescue", "--publish") == 0
+    assert _git(remote, "rev-parse", branch) == first
 
 
 # ------------------------------------------------------- collect, from a k3s stand-in
@@ -372,14 +448,18 @@ def k3s(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_K3s]:
 
 
 def test_collect_turns_the_rescue_result_into_a_kubeconfig(
-    home: Path, node: Path, k3s: _K3s, capsys: pytest.CaptureFixture[str]
+    home: Path,
+    node: Path,
+    checkout: Path,
+    k3s: _K3s,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert _run(home, "rescue") == 0
     assert _boot_rescue(home / "test-octo-admin.rescue.sh", node).returncode == 0
     ca = (node / SERVER / "tls/server-ca.crt").read_bytes()
     k3s.files["/cacerts"] = ca
     digest = hashlib.sha256(ca).hexdigest()
-    shown = " ".join(re.findall("....", digest[:16])).upper()
+    shown = " ".join(re.findall("....", digest[:24])).upper()
     assert _run(home, "collect", "--fingerprint", shown) == 1
     assert "answered 404" in capsys.readouterr().err
     published = node / SERVER / "static/vilna-access/admin.crt"
@@ -396,8 +476,8 @@ def test_collect_refuses_another_cluster_and_keeps_a_good_certificate(
     ca = _sign(home, home / "test-octo-admin.csr").read_bytes()
     good = (home / "test-octo-admin.crt").read_bytes()
     k3s.files["/cacerts"] = ca
-    fingerprint = hashlib.sha256(ca).hexdigest()[:16]
-    for wrong, reason in (("0" * 16, "do not go on"), ("12ab", "16 characters")):
+    fingerprint = hashlib.sha256(ca).hexdigest()[:24]
+    for wrong, reason in (("0" * 24, "do not go on"), ("12ab", "24 characters")):
         assert _run(home, "collect", "--fingerprint", wrong) == 1
         assert reason in capsys.readouterr().err
     other = tmp_path / "other"

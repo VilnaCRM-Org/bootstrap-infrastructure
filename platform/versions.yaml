@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:78b001df09b00056090b00407409b281aac7e696fb800d2bacfc9852c0d5f061
+      digest: sha256:4ad85c166469b7ea919e60914a8b1204c0780552b8fd88e41e38f6bd41da12ec
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -180,7 +180,7 @@ addons:
       path: platform/addons/cluster-view
       upstream: false
       version: 0.1.0
-      digest: sha256:8ba7c0880bc778c3e49c2b828fc855666de0579c8083e2d7ac212308d99e10db
+      digest: sha256:e0b1920baddb735a47a0e804cdca65dcbebb61295698602968e27c0a9cbd3dfe
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28

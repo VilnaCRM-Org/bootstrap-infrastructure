@@ -21,6 +21,7 @@ import http.client
 import re
 import secrets
 import ssl
+import stat
 import subprocess  # nosec B404
 import sys
 import tempfile
@@ -39,14 +40,17 @@ PORTS = {"test": 16443, "prod": 16444}
 NODES = {"test": ("rehearsal-1",), "prod": ("main-1", "main-2", "main-3")}
 # Kubernetes cannot revoke a client certificate, so it must run out soon.
 LIFETIME_SECONDS = 30 * 86400
-FINGERPRINT = re.compile(r"[0-9a-f]{16}")
+# 24 hexadecimal digits are 96 bits: short enough to type, far too many to search.
+SHORT_HASH = 24
+FINGERPRINT = re.compile(rf"[0-9a-f]{{{SHORT_HASH}}}")
 MAX_RESPONSE_BYTES = 65536
 WAIT_ATTEMPTS = 15
 WAIT_SECONDS = 1.0
 
 ROOT = Path(__file__).resolve().parents[1]
-RESCUE_TEMPLATE = Path(__file__).with_name("contabo_first_admin.sh")
-RESCUE_BRANCH = "rescue"
+RESCUE_TEMPLATE = "scripts/contabo_first_admin.sh"
+# What makes the rescue script. Both must be the reviewed files of main.
+REVIEWED = (RESCUE_TEMPLATE, "scripts/contabo_kube_access.py")
 RESCUE_URL = "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/raw"
 
 
@@ -108,16 +112,18 @@ def openssl(*arguments: str) -> str:
 
 
 def prepare_directory(directory: Path) -> None:
-    """Create a private directory; refuse one in a git work tree, where keys leak."""
+    """Make the directory private; refuse one in a git work tree, where keys leak."""
     for parent in (directory, *directory.parents):
         if (parent / ".git").exists():
             raise AccessError(f"{directory} is inside a git repository")
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = stat.S_IMODE(directory.stat().st_mode)
+    if mode & 0o077:
+        directory.chmod(mode & 0o700)
 
 
 def request(identity: Identity) -> Path:
     """Create the key and the signing request; never replace an existing key."""
-    prepare_directory(identity.directory)
     key = identity.file("key")
     try:
         key.touch(mode=0o600, exist_ok=False)
@@ -157,12 +163,15 @@ def subject_names(*arguments: str) -> set[str]:
     return {line.strip() for line in subject.splitlines()[1:]}
 
 
+def public_key(identity: Identity) -> str:
+    """Return the public half of the local key."""
+    return openssl("pkey", "-in", str(identity.file("key")), "-pubout")
+
+
 def check_certificate(identity: Identity, certificate: Path) -> None:
     """Refuse a certificate of another key, person or group, or an expired one."""
-    source, key = str(certificate), str(identity.file("key"))
-    if openssl("x509", "-in", source, "-noout", "-pubkey") != openssl(
-        "pkey", "-in", key, "-pubout"
-    ):
+    source = str(certificate)
+    if openssl("x509", "-in", source, "-noout", "-pubkey") != public_key(identity):
         raise AccessError("the certificate does not belong to the key")
     if subject_names("x509", "-in", source) != identity.subject:
         raise AccessError("the certificate names another person or group")
@@ -200,6 +209,21 @@ def kubeconfig(identity: Identity, ca: Path) -> Path:
 # ---------------------------------------------------------------- the first admin
 
 
+def git(*arguments: str, text: str | None = None) -> str:
+    """Run git in this checkout."""
+    return run("git", *arguments, text=text, cwd=ROOT).strip()
+
+
+def check_reviewed() -> None:
+    """Refuse to build the script from anything but the reviewed files of main."""
+    main_ref = "refs/remotes/origin/main"
+    git("fetch", "--quiet", "origin", f"+refs/heads/main:{main_ref}")
+    for name in REVIEWED:
+        local = git("hash-object", "--no-filters", name)
+        if git("rev-parse", f"{main_ref}:{name}") != local:
+            raise AccessError(f"{name} differs from origin/main: update the checkout")
+
+
 def rescue(identity: Identity, node: str) -> str:
     """Write the script that signs this request on ``node`` and return its sha256."""
     if node not in NODES[identity.environment]:
@@ -207,9 +231,12 @@ def rescue(identity: Identity, node: str) -> str:
     csr = str(identity.file("csr"))
     if subject_names("req", "-in", csr) != identity.subject:
         raise AccessError("the request names another person or group")
+    if openssl("req", "-in", csr, "-noout", "-pubkey") != public_key(identity):
+        raise AccessError("the request does not belong to the key")
+    check_reviewed()
     text = openssl("req", "-in", csr).strip()
     values = {"NODE": node, "LOGIN": identity.login, "CSR": text}
-    script = RESCUE_TEMPLATE.read_text("utf-8")
+    script = (ROOT / RESCUE_TEMPLATE).read_text("utf-8")
     for marker, value in values.items():
         script = script.replace(f"@{marker}@", value)
     data = script.encode("utf-8")
@@ -217,32 +244,38 @@ def rescue(identity: Identity, node: str) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def publish(identity: Identity) -> None:
-    """Push the script, alone, to the branch ``rescue``. It holds no secret.
+def rescue_branch(identity: Identity, digest: str) -> str:
+    """Return the name of the branch: one per script, so none is ever replaced."""
+    return f"rescue-{identity.environment}-{digest[:8]}"
+
+
+def publish(identity: Identity, branch: str) -> None:
+    """Push the script, alone, to a new branch. It holds no secret.
 
     The branch gets one commit without history, so nothing of the checkout goes along
-    and no workflow runs.
+    and no workflow runs. A branch that exists already stays as it is: the hash decides
+    in the rescue system whether its file is the right one.
     """
-
-    def git(*arguments: str, text: str | None = None) -> str:
-        return run("git", *arguments, text=text, cwd=ROOT).strip()
-
+    reference = f"refs/heads/{branch}"
+    if git("ls-remote", "origin", reference):
+        return
     script = str(identity.file("rescue.sh"))
     blob = git("hash-object", "-w", "--no-filters", script)
-    tree = git("mktree", text=f"100644 blob {blob}\t{identity.environment}\n")
+    tree = git("mktree", text=f"100644 blob {blob}\ts\n")
     commit = git("commit-tree", tree, "-m", f"rescue script, {identity.environment}")
-    git("push", "--force", "origin", f"{commit}:refs/heads/{RESCUE_BRANCH}")
+    git("push", "origin", f"{commit}:{reference}")
 
 
-def rescue_steps(identity: Identity, digest: str) -> str:
-    """Return what the owner types in the rescue system."""
+def rescue_steps(branch: str, digest: str) -> str:
+    """Return what the owner types in the rescue system, and how to clean up."""
+    check = f"sha256sum s|grep -q ^{digest[:SHORT_HASH]}"
     return (
-        "Type these three lines in the console of the rescue system:\n"
-        f"  wget -O s {RESCUE_URL}/{RESCUE_BRANCH}/{identity.environment}\n"
-        "  sha256sum s\n"
-        "  sh s\n"
-        "Type the last one only if the second shows exactly\n"
-        f"  {digest}"
+        "Type these two lines in the console of the rescue system:\n"
+        f"  wget -O s {RESCUE_URL}/{branch}/s\n"
+        f"  if {check};then sh s;else echo WRONG FILE;fi\n"
+        "WRONG FILE means that nothing ran: check both lines for a typing error.\n"
+        "Afterwards delete the branch on this computer:\n"
+        f"  git push origin --delete {branch}"
     )
 
 
@@ -275,10 +308,10 @@ def collect(identity: Identity, fingerprint: str) -> Path:
     """Fetch the CA and the certificate of the first admin; write the kubeconfig."""
     wanted = "".join(fingerprint.split()).lower()
     if not FINGERPRINT.fullmatch(wanted):
-        raise AccessError("the fingerprint has 16 characters, 0-9 and a-f")
+        raise AccessError("the fingerprint has 24 characters, 0-9 and a-f")
     port = PORTS[identity.environment]
     ca = fetch(port, "/cacerts")
-    if hashlib.sha256(ca).hexdigest()[:16] != wanted:
+    if hashlib.sha256(ca).hexdigest()[:SHORT_HASH] != wanted:
         raise AccessError("the cluster has another fingerprint: do not go on")
     certificate = fetch(port, "/static/vilna-access/admin.crt")
     with tempfile.TemporaryDirectory(dir=identity.directory) as folder:
@@ -353,9 +386,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _rescue_command(identity: Identity, args: argparse.Namespace) -> str:
     digest = rescue(identity, args.node or NODES[identity.environment][0])
+    branch = rescue_branch(identity, digest)
     if args.publish:
-        publish(identity)
-    return rescue_steps(identity, digest)
+        publish(identity, branch)
+    return rescue_steps(branch, digest)
 
 
 COMMANDS = {
@@ -376,6 +410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     directory = args.directory.expanduser().resolve()
     try:
         identity = Identity(directory, args.environment, args.login)
+        prepare_directory(directory)
         print(COMMANDS[args.command](identity, args))
     except (AccessError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)

@@ -67,6 +67,7 @@ GOVERNANCE_PATH_GLOBS: tuple[str, ...] = (
     "/tests/unit/test_contabo_preapply_guard.py",
     "/tests/unit/test_contabo_clusters_zero_trust_program.py",
     "/tests/unit/test_contabo_stack.py",
+    "/tests/unit/test_cluster_view.py",
 )
 
 

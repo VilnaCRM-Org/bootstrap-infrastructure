@@ -42,10 +42,20 @@ in prod" stays.
 
 - Namespace `cluster-view`: everything is closed already (`default-deny`). The tool adds one policy: ingress only from pods
   `app.kubernetes.io/name: cloudflared` in namespace `cloudflared` on the port of the tool; egress only `platform.apiServerEgress`
-  (the API servers of the environment on 6443). No DNS, no internet: then a stolen token or a bad image can send nothing out. If a tool
+  (the API servers of the environment on 6443). No DNS and no internet, so the pod has no direct egress. What it reads can still leave in its answers. If a tool
   needs a name, it gets the address from `KUBERNETES_SERVICE_HOST`.
 - `cloudflared`: one more egress rule to that pod and port, with a switch of its own beside `statusPage`.
 - The pod mounts the token itself (projected, one hour), only in the container that asks the API server.
+
+## Closing it, the fastest first
+
+1. **The egress rule in `cloudflared`** is the fastest cut in git: one switch in a small add-on. The connector then reaches no pod of the view, and the
+   account, the rights and the pod stay for the investigation. About 3 minutes after the merge. A connection that is open already
+   may go on, because a NetworkPolicy judges new ones, so restart the connector pods if that matters.
+2. Without git, the owner removes the policy from the Access application or revokes the sessions in the Cloudflare dashboard. That stops new
+   requests at once. The next Pulumi preview shows the difference.
+3. `enabled: false` in `cluster-view` removes the account, the rights and the tool. The closed NetworkPolicy always stays, because Argo CD does not
+   empty an Application by itself. The tool must keep this: every object of it hangs on the switch, and `default-deny` never does.
 
 ## How an agent logs in without a long-lived secret
 
@@ -57,7 +67,8 @@ in prod" stays.
 | MCP server portal of Cloudflare | Not needed for one server |
 
 Settings of managed OAuth: `enabled`, dynamic registration only for `localhost` and loopback addresses, access token 15 minutes, grant 8 hours like
-the other sessions. The pinned `pulumi-cloudflare` 6.15.0 has the argument `oauth_configuration`. With it, clients other than browsers get 401 instead of
+the other sessions. The pinned `pulumi-cloudflare` 6.15.0 has the argument `oauth_configuration`, and marks it as **beta**. If it changes or fails, the fallback of the
+table needs no change in Cloudflare. With managed OAuth, clients other than browsers get 401 instead of
 the redirect, so a separate application for the agents is cleaner. If the tool serves both on one host, a second application for the
 path `/mcp` can carry it; check first that the audience tags of both are in the tunnel rule.
 
@@ -92,10 +103,14 @@ claude mcp add --transport http --scope user vilna-prod https://<host of prod>/m
    because the list is read only and exact, and because the check in the connector is mandatory.
 3. **Does it write?** Buttons for changes, a shell or Helm must be off or hidden. RBAC refuses them in any case.
 4. **Does it store or send anything?** Telemetry off. No volume. Reads of the cluster go to nobody but the browser and the agent.
-5. **Who read what?** The API server sees one account for all. Only the Access log names the person.
+5. **What else may the agent do?** Text from the cluster is data, and it can carry an order for the agent. An agent with this view must not hold write tools that
+   run without a question, nor an open admin tunnel.
+6. **Who read what?** Nobody can say. The API server sees one account for all, and there is no log of the objects that were read. The Access log names only who
+   logged in, and when.
 
 ## Order
 
 1. The tool in test: image pin, Deployment, Service, policies. The pod is Ready, and no host exists.
-2. Cloudflare for test (`/pulumi test up`). Check: without a login the redirect, with a login the view, a Secret is refused.
+2. Cloudflare for test (`/pulumi test up`). Check: without a login the redirect, with a login the view, a Secret is refused. Look
+   once at the annotation `k3s.io/node-args` of the node: the token and both S3 keys must be `********`. If one is not, take `nodes` off the rights first.
 3. Prod in the same way, with the rights (`values-prod.yaml`) in the same change as the tool.

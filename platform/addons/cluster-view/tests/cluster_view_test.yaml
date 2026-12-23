@@ -5,14 +5,28 @@ templates:
   - templates/rbac.yaml
   - templates/serviceaccount.yaml
 tests:
-  - it: renders nothing with the base values
+  - it: keeps the closed network but no account and no right with the base values
     values: [../values.yaml]
     asserts:
-      - hasDocuments: {count: 0}
-  - it: renders nothing in prod before the tool works in test
+      - {hasDocuments: {count: 1}, template: templates/networkpolicy.yaml}
+      - {isKind: {of: NetworkPolicy}, template: templates/networkpolicy.yaml}
+      - {hasDocuments: {count: 0}, template: templates/rbac.yaml}
+      - {hasDocuments: {count: 0}, template: templates/serviceaccount.yaml}
+  - it: keeps the closed network but no account and no right in prod before the tool works in test
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - {hasDocuments: {count: 1}, template: templates/networkpolicy.yaml}
+      - {isKind: {of: NetworkPolicy}, template: templates/networkpolicy.yaml}
+      - {hasDocuments: {count: 0}, template: templates/rbac.yaml}
+      - {hasDocuments: {count: 0}, template: templates/serviceaccount.yaml}
+  - it: takes the account and the rights away in test when it is switched off
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: false}
+    asserts:
+      - {hasDocuments: {count: 1}, template: templates/networkpolicy.yaml}
+      - {isKind: {of: NetworkPolicy}, template: templates/networkpolicy.yaml}
+      - {hasDocuments: {count: 0}, template: templates/rbac.yaml}
+      - {hasDocuments: {count: 0}, template: templates/serviceaccount.yaml}
   - it: mounts the token of the account into no pod by itself
     values: [../values.yaml, ../values-test.yaml]
     template: templates/serviceaccount.yaml

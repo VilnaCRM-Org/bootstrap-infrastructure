@@ -6,6 +6,7 @@ render. This file says what may never be added to them, whatever tool uses the a
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -93,7 +94,7 @@ def test_the_add_on_is_pinned_and_writes_no_secret_or_other_namespace() -> None:
 
 @pytest.mark.parametrize(
     ("env", "rights", "namespace"),
-    [("local", False, False), ("test", True, True), ("prod", False, True)],
+    [("local", False, True), ("test", True, True), ("prod", False, True)],
 )
 def test_test_goes_first(env: str, rights: bool, namespace: bool) -> None:
     def merged(addon: str) -> Any:
@@ -102,3 +103,37 @@ def test_test_goes_first(env: str, rights: bool, namespace: bool) -> None:
 
     assert merged(NAME)["enabled"] is rights
     assert merged("namespaces")["namespaces"][NAME]["enabled"] is namespace
+
+
+def test_the_closed_network_has_no_switch() -> None:
+    """Argo CD prunes no last object, so something must stay when the rights go."""
+    path = ROOT / f"platform/addons/{NAME}/templates/networkpolicy.yaml"
+    assert "{{" not in path.read_text(encoding="utf-8")
+    base = load("platform/addons/namespaces/values.yaml")
+    for env in pt.ENVIRONMENTS:
+        overlay = load(f"platform/addons/namespaces/values-{env}.yaml")
+        assert pt._merge(base, overlay)["namespaces"][NAME] == {"enabled": True}
+
+
+def test_k3s_masks_every_secret_of_its_configuration_on_the_node() -> None:
+    """The annotation ``k3s.io/node-args`` repeats the k3s configuration.
+
+    ``isSecret`` in ``pkg/nodeconfig/nodeconfig.go`` of k3s v1.34.13+k3s1 replaces the
+    values of exactly these keys, also when they come from a file. Another version or
+    another secret key must be checked there before the account may read nodes.
+    """
+    masked = {
+        "agent-token",
+        "datastore-endpoint",
+        "etcd-s3-access-key",
+        "etcd-s3-secret-key",
+        "token",
+        "vpn-auth",
+    }
+    # The file from which the nodes install k3s.
+    assert load("pulumi/clusters/k3s-pin.json")["version"] == "v1.34.13+k3s1"
+    source = (ROOT / "scripts/k3s_first_boot.py").read_text(encoding="utf-8")
+    step = source.partition("def step_secrets(")[2].partition("write_file(")[0]
+    written = set(re.findall(r'"([a-z0-9-]+): ', step))
+    assert written == {"etcd-s3-access-key", "etcd-s3-secret-key", "token"}
+    assert written <= masked

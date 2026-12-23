@@ -26,6 +26,7 @@ cleanup() {
   [ -z "$mounted" ] || umount "$mounted" || echo "Run: umount $mounted" >&2
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 find_disk() {
   mkdir -p /mnt/node
@@ -90,8 +91,16 @@ cp "$work/binding" "$disk/$server/manifests/vilna-infra-admins.yaml"
 # the cluster itself reach. A certificate is public; it is useless without its key.
 cp "$work/crt" "$disk/$server/static/vilna-access/admin.crt"
 
-print="$(sha256sum "$tls/server-ca.crt" | cut -c1-16)"
+print="$(sha256sum "$tls/server-ca.crt" | cut -c1-24)"
 echo "== Signed for 30 days: $subject"
 echo "== WRITE THIS DOWN, the fingerprint of the cluster:"
 echo "   $(echo "$print" | sed 's/..../& /g')"
-echo "== Now leave the rescue system in the Contabo panel."
+sync
+if [ -n "$mounted" ]; then
+  umount "$mounted" || stop "the disk is still in use. Run: cd /; umount $mounted"
+  mounted=''
+  echo "== The disk is unmounted. Now leave the rescue system in the Contabo panel."
+else
+  echo "== First run: cd /; umount $disk"
+  echo "== Then leave the rescue system in the Contabo panel."
+fi

@@ -1,5 +1,6 @@
-{{- if .Values.enabled }}
 # Closes the namespace. The tool adds a policy of its own for the paths that it needs.
+# It has no switch on purpose: Argo CD never prunes the last object of an add-on, so
+# without it `enabled: false` would leave the account and its rights in the cluster.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -9,4 +10,3 @@ metadata:
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
-{{- end }}

@@ -58,9 +58,19 @@ its model. Kubernetes also gives every account its defaults: the list of API kin
 `platform/rbac/cluster-view.yaml` pins the rights (PT015), and `tests/unit/test_cluster_view.py` refuses a wildcard, a
 subresource, a write verb and the closed kinds.
 
+The nodes are on the list although k3s copies its own configuration into their annotation `k3s.io/node-args`. The pinned
+k3s v1.34.13+k3s1 writes `********` there for every secret that our bootstrap sets: the cluster token and both S3 keys of the etcd
+snapshots. This is read from its source, not seen on a node yet. A unit test fails when the k3s version or the secrets change.
+
 **Take the rights away:** set `enabled: false` in `platform/addons/cluster-view/values-<env>.yaml` with the new digest. Argo CD
-removes the account and its rights about 3 minutes after the merge, and every token of the account dies with it. Deleting them by
-hand does not help, because Argo CD puts them back.
+removes the account, its rights and later the tool about 3 minutes after the merge, and every token of the account dies with it. The
+closed NetworkPolicy stays on purpose: Argo CD does not empty an Application by itself, so without a last object it
+would remove nothing at all ([why](platform-tree.md#turn-it-off)). Deleting the objects by hand does not help while the switch is on,
+because Argo CD puts them back.
+
+**Text from the cluster is data, never an instruction.** Whoever can get a line into an event, a condition or an annotation can address the
+agent that reads it. So an agent with this view must not also hold tools that write without a question (merge, deploy, send), and
+must not run beside an open admin tunnel. Close the tunnel of the emergency access first.
 
 ## Emergency access
 
@@ -85,7 +95,8 @@ uv run python scripts/platform_versions.py install-tools --pins platform/version
 uv run python scripts/contabo_kube_access.py request --environment test --login $ME
 ```
 
-**3. Publish the rescue script.** Pushes one public file to the branch `rescue`, and prints three short lines and a hash.
+**3. Publish the rescue script.** Pushes one public file to a new branch `rescue-test-<hash>`. It prints two lines for the console, and
+the command that deletes the branch. Keep them on the screen.
 
 ```bash
 uv run python scripts/contabo_kube_access.py rescue --environment test --login $ME --publish
@@ -95,9 +106,10 @@ uv run python scripts/contabo_kube_access.py rescue --environment test --login $
 
 1. Contabo panel, server `rehearsal-1`, Rescue System: set a one-time root password and start it. Note the time.
 2. Open the VNC console and log in as `root` with that password. Note the time again: the drill has its root shell.
-3. Type the three lines of step 3. **Compare the whole hash** before you type the last one.
-4. The script finds the disk, checks the node and your request, signs it and prints a **fingerprint of 16 characters**. Write it down.
-5. Leave the rescue system in the panel. The server starts normally.
+3. Type the two lines of step 3. The second one runs the file only when its hash is right. Otherwise it prints `WRONG FILE`.
+4. The script finds the disk, checks the node and your request, signs it and prints a **fingerprint of 24 characters**. Write it down.
+5. Wait for `The disk is unmounted`. If the script asks you to run `umount`, do that first. Leaving with a mounted disk can damage it.
+6. Leave the rescue system in the panel. The server starts normally.
 
 **5. Open the tunnel, in a second terminal.** The browser asks for the GitHub login at the first connection. Leave it running.
 
@@ -108,7 +120,7 @@ uv run python scripts/contabo_kube_access.py rescue --environment test --login $
 **6. Fetch the certificate.** Prints the path of your kubeconfig. While the server still starts it says `no answer`: repeat it after a minute.
 
 ```bash
-uv run python scripts/contabo_kube_access.py collect --environment test --login $ME --fingerprint '<16 characters>'
+uv run python scripts/contabo_kube_access.py collect --environment test --login $ME --fingerprint '<24 characters>'
 ```
 
 **7. Check it.** `rehearsal-1` must be `Ready`.
@@ -117,10 +129,10 @@ uv run python scripts/contabo_kube_access.py collect --environment test --login 
 ~/.local/bin/kubectl --kubeconfig ~/.config/vilna-kube/test-$ME.yaml get nodes
 ```
 
-**8. Clean up.** Then send Claude the date, the two times and the outcome for the drill record.
+**8. Clean up** with the exact command that step 3 printed. Then send Claude the date, the two times and the outcome for the drill record.
 
 ```bash
-git push origin --delete rescue
+git push origin --delete rescue-test-<hash>
 ```
 
 **In an emergency** you need only steps 5 and 7. The certificate runs 30 days. Renew it before, with the tunnel open:
@@ -139,11 +151,12 @@ emergency costs one restart of a node more. A second admin does not need the res
 | What you see | What to do |
 | --- | --- |
 | `wget: command not found` | `curl -Lo s <the same address>` |
-| Another hash | Do not run it. GitHub keeps an old copy for up to 5 minutes, so wait and fetch it again. Still another one: leave the rescue system and tell Claude |
+| `WRONG FILE` | Nothing ran. Check both lines for a typing error and type them again. The same again: leave the rescue system and tell Claude |
+| `differs from origin/main` in step 3 | Your checkout is old or changed: `git switch main`, `git pull`, and step 3 again |
 | No network in the rescue system | Leave it. Nothing was changed. The drill itself has passed if you had the root shell and could read the disk |
-| `STOP: ...` | The reason is in the line, and nothing was signed. Leave the rescue system and tell Claude |
-| `the cluster has another fingerprint` | Check the 16 characters. If they are right, stop and tell Claude: something sits between you and the cluster |
-| `answered 404` | The tunnel leads to another node than the one of step 4, or the script did not end with `Now leave the rescue system` |
+| `STOP: ...` | The reason is in the line, and nothing was signed, unless `Signed for 30 days` stands above it. Tell Claude before you leave the rescue system |
+| `the cluster has another fingerprint` | Check the 24 characters. If they are right, stop and tell Claude: something sits between you and the cluster |
+| `answered 404` | The tunnel leads to another node than the one of step 4, or the script did not print `Signed for 30 days` |
 | `kubectl create failed` in `renew` | The tunnel is closed, or the certificate has run out |
 
 ### Prod, later
@@ -164,8 +177,9 @@ Nobody can approve the first request, so the CA on the disk of the node has to s
 - **Why the VNC console.** The rescue system may offer SSH, but the Contabo firewall is outside the server: for `rehearsal-1` it
   accepts nothing, for the prod nodes only WireGuard. We do not open port 22 for this.
 - **Into the rescue system** goes one file. `rescue` builds it from the reviewed `scripts/contabo_first_admin.sh` and your request,
-  which is public. The hash is made on your computer and covers both, so nobody has to trust the branch or the network. That
-  is stronger than a commit id, and shorter to type.
+  which is public. It refuses when its files differ from the `main` that it has just fetched, or when the request is not of your
+  key. The hash is made on your computer and covers both parts, so nobody has to trust the branch or the network, and the shell compares
+  it, not your eyes. 24 of its 64 characters are enough: nobody can make a second file for them.
 - **Out of it** goes nothing by hand. The script puts the certificate into a folder that k3s serves without a login (`/static/`, next to
   `/cacerts`). Only Cloudflare Access and the cluster itself reach that port, and a certificate is useless without its key.
 - **The fingerprint** proves that the CA which `collect` gets is the one on the disk.
@@ -176,9 +190,16 @@ A new cluster has a new CA and no binding. Then move the old files in `~/.config
 
 ### Take the emergency access away
 
-Kubernetes cannot revoke a client certificate. Remove the person from the GitHub team `infra-admins` and revoke their Access session: that
-closes the way in at once for new connections, not the certificate. For all admins together, delete `vilna-infra-admins.yaml` from
-`/var/lib/rancher/k3s/server/manifests/` on its node, and then the ClusterRoleBinding of that name, in this order.
+Kubernetes cannot revoke a client certificate. What each step does, and what it does not:
+
+1. **Remove the person from the GitHub team `infra-admins` and revoke their Access session.** That closes the way in for new
+   connections. A connection that is open already may go on.
+2. **The certificate stays valid until its last day** for anybody who reaches port 6443 in another way, for example from a node.
+3. **For all admins together:** delete `vilna-infra-admins.yaml` from `/var/lib/rancher/k3s/server/manifests/` on its node, and then the
+   ClusterRoleBinding of that name, in this order. Every certificate of the group then has no rights.
+4. **An admin may have left more:** tokens of service accounts, other bindings, other certificates, a changed file on a node. If you do not
+   trust the person, the steps above are not enough. Then review all of these, or rebuild the cluster with a new CA, and
+   replace the secrets that the cluster holds.
 
 **Agents on the same computer run as you.** They could read your admin files or use your open tunnel. So close the tunnel after use, do
 not let agents run `kubectl` or read `~/.config` without asking, and add this to `~/.claude/settings.json`. It closes the Read tool of
