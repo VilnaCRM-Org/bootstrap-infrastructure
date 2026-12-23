@@ -19,7 +19,6 @@ import contabo_site_probe as probe  # noqa: E402
 
 STACKS = ROOT / "pulumi" / "clusters"
 WORKFLOW = ROOT / ".github" / "workflows" / "contabo-site-probe.yml"
-TEAM = "billowing-feather-7733"
 LOGIN = "https://team.cloudflareaccess.com/cdn-cgi/access/login/x"
 
 
@@ -60,10 +59,12 @@ def _config(stack: str, change: Any = None) -> str:
 
 def test_hosts_of_the_test_stack() -> None:
     zone = "vilnacrmtest.com"
+    settings = yaml.safe_load(_config("rehearsal"))["config"]
+    team = settings["contabo-clusters:zeroTrust"]["statusPage"]["accessTeam"]
     assert probe.targets(_config("rehearsal"), "rehearsal") == [
         probe.Target(f"app.{zone}", False),
-        probe.Target(f"kube-rehearsal-1.{zone}", True, TEAM),
-        probe.Target(f"status.{zone}", True, TEAM),
+        probe.Target(f"kube-rehearsal-1.{zone}", True, team),
+        probe.Target(f"status.{zone}", True, team),
         probe.Target(zone, False),
         probe.Target(f"www.{zone}", False),
     ]

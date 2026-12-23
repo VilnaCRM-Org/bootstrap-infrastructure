@@ -3671,8 +3671,14 @@ def test_committed_status_page_is_on_only_for_test() -> None:
         assert parsed.status_page is (name == "rehearsal")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
         committed[name] = zone.get("statusPage")
-    page = {"enabled": True, "accessTeam": "billowing-feather-7733"}
-    assert committed == {"main": None, "rehearsal": page}
+    assert committed["main"] is None
+    page = committed["rehearsal"]
+    assert set(page) == {"enabled", "accessTeam"}
+    assert page["enabled"] is True
+    # The runbook records the team domain that the owner chose.
+    runbook = root.parents[1] / "docs" / "cloudflare-access.md"
+    domain = f"`{page['accessTeam']}.cloudflareaccess.com`"
+    assert domain in runbook.read_text(encoding="utf-8")
 
 
 def _status_document(app_op: str, config_op: str, tag: str, **app: Any) -> Any:
