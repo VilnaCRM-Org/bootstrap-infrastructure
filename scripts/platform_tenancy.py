@@ -10,6 +10,7 @@ Helm is called through an injected runner; PyYAML is imported lazily.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -777,7 +778,10 @@ def _is_certificate(text: str) -> bool:
         context.load_verify_locations(cadata=text)
     except ssl.SSLError:
         return False
-    return len(context.get_ca_certs()) == text.count("BEGIN CERTIFICATE")
+    # Compare the bytes: OpenSSL ignores what follows a certificate inside its block.
+    blocks = re.findall(r"CERTIFICATE-----\n([^-]+)", text)
+    given = sorted(base64.b64decode(block) for block in blocks)
+    return given == sorted(context.get_ca_certs(binary_form=True))
 
 
 def _egress_policy(

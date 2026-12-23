@@ -1106,7 +1106,7 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     install_secrets(run)
     install_addons(run)
     chart = stage_consumer(run)
-    for service in (KAFKA, *SERVICES):
+    for service in (KAFKA, *VALKEY_USERS):
         pods = ("pod", "--all", "-n", service, "--for=condition=Ready")
         run.kube.run("wait", *pods, f"--timeout={run.kube.timeout}s")
     chosen = set(only)

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import re
 import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -1646,7 +1648,20 @@ NBFHO8J4mqnPlcIv3eFgrE1CikHtlgYxwOykAiEAyvam7qb1igfOLNojtGORe6tm
 kfuMOWMHODPimCbVhNc=
 -----END CERTIFICATE-----
 """
+# The same certificate with other bytes behind it in one block.
+_BODY = CERTIFICATE.split("-----\n")[1].removesuffix("-----END CERTIFICATE")
+_BYTES = base64.b64encode(base64.b64decode(_BODY) + b"a private key").decode()
+STUFFED_CERTIFICATE = CERTIFICATE.replace(
+    _BODY, "\n".join(textwrap.wrap(_BYTES, 64)) + "\n"
+)
 NO_CERTIFICATE = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"
+
+
+def test_openssl_alone_would_accept_a_stuffed_certificate() -> None:
+    assert tpt.CERTIFICATES.fullmatch(STUFFED_CERTIFICATE)
+    context = tpt.ssl.SSLContext(tpt.ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=STUFFED_CERTIFICATE)
+    assert not tpt._is_certificate(STUFFED_CERTIFICATE)
 
 
 def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
@@ -1677,6 +1692,7 @@ def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
         (lambda d: d["kafka"].update(prod=CERTIFICATE + "x"), "kafka.prod"),
         (lambda d: d["kafka"].update(prod=NO_CERTIFICATE), "kafka.prod"),
         (lambda d: d["kafka"].update(prod=SERVER_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=STUFFED_CERTIFICATE), "kafka.prod"),
         (lambda d: d["kafka"].update(prod=CERTIFICATE + NO_CERTIFICATE), "kafka.prod"),
         (
             lambda d: d["kafka"].update(prod=CERTIFICATE.replace("CERT", "PRIVATE ")),
