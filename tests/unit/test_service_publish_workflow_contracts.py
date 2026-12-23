@@ -1921,6 +1921,146 @@ def test_chart_push_without_exactly_one_digest_line_fails(
     assert result.returncode == 1 and out == {}
 
 
+# Push the chart when the registry cannot find the manifest to tag (stub helm)
+
+OTHER_DIGEST = "sha256:" + "d" * 64
+TAG_LAG = f'Error: failed to perform "Tag" on destination: {CHART_DIGEST}: not found'
+LAG_HELM_STUB = r"""
+echo "helm $*" >> "$STUB_LOG"
+state="$STUB_LOG.state"
+case "$1" in
+  push)
+    count=$(( $(cat "$state" 2>/dev/null || echo 0) + 1 ))
+    echo "$count" > "$state"
+    if (( count <= STUB_PUSH_FAILS )); then
+      printf 'Pushed: x\n%s\n' "$STUB_PUSH_ERROR" >&2
+      exit 1
+    fi
+    printf 'Pushed: x:0.1.0\nDigest: %s\n' "$STUB_PUSH_DIGEST" >&2
+    ;;
+  pull)
+    case "$STUB_TAG" in
+      absent) echo "Error: x:0.1.0: not found" >&2; exit 1 ;;
+      broken) echo "Error: denied" >&2; exit 1 ;;
+      *) printf 'Pulled: x\nDigest: %s\n' "$STUB_TAG_DIGEST" >&2 ;;
+    esac
+    ;;
+esac
+"""
+
+
+def lag_env(tmp_path: Path, fails: int, **extra: str) -> dict[str, str]:
+    values = {
+        "CHART_TGZ": str(tmp_path / "bootstrap-infrastructure-0.1.0.tgz"),
+        "STUB_PUSH_FAILS": str(fails),
+        "STUB_PUSH_ERROR": TAG_LAG,
+        "STUB_PUSH_DIGEST": CHART_DIGEST,
+        "STUB_TAG": "absent",
+        "STUB_TAG_DIGEST": CHART_DIGEST,
+        **extra,
+    }
+    env = push_env(tmp_path, "ghcr", "", **values)
+    write_stub(tmp_path / "bin", "helm", LAG_HELM_STUB)
+    write_stub(tmp_path / "bin", "sleep", 'echo "sleep $*" >> "$STUB_LOG"\n')
+    return env
+
+
+def lag_calls(tmp_path: Path) -> list[str]:
+    return (tmp_path / "calls.log").read_text(encoding="utf-8").splitlines()
+
+
+def test_a_lagging_tag_is_repeated_with_growing_pauses_and_one_digest(
+    tmp_path: Path,
+) -> None:
+    env = lag_env(tmp_path, 3)
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = lag_calls(tmp_path)
+    assert [c for c in calls if c.startswith("sleep")] == [
+        "sleep 5",
+        "sleep 15",
+        "sleep 45",
+    ]
+    assert len([c for c in calls if c.startswith("helm push")]) == 4
+    assert len([c for c in calls if c.startswith("helm pull")]) == 3
+    assert all("--version 0.1.0" in c for c in calls if c.startswith("helm pull"))
+    assert out == {
+        "chart": "ghcr.io/vilnacrm-org/charts/bootstrap-infrastructure",
+        "chart_digest": CHART_DIGEST,
+    }
+
+
+def test_a_tag_error_that_stays_fails_after_four_attempts(tmp_path: Path) -> None:
+    result, out = run_step(tmp_path, "Push the chart", lag_env(tmp_path, 9))
+    assert result.returncode == 1 and out == {}
+    assert "after 4 attempts" in result.stdout
+    calls = lag_calls(tmp_path)
+    assert len([c for c in calls if c.startswith("helm push")]) == 4
+    assert len([c for c in calls if c.startswith("sleep")]) == 3
+
+
+def test_a_tag_that_landed_with_the_same_manifest_ends_the_repetition(
+    tmp_path: Path,
+) -> None:
+    env = lag_env(tmp_path, 9, STUB_TAG="same")
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out["chart_digest"] == CHART_DIGEST
+    assert len([c for c in lag_calls(tmp_path) if c.startswith("helm push")]) == 1
+
+
+def test_a_service_tag_on_an_older_digest_is_normal_and_the_push_is_repeated(
+    tmp_path: Path,
+) -> None:
+    env = lag_env(tmp_path, 1, STUB_TAG="other", STUB_TAG_DIGEST=OTHER_DIGEST)
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert out["chart_digest"] == CHART_DIGEST
+    assert len([c for c in lag_calls(tmp_path) if c.startswith("helm push")]) == 2
+
+
+def test_a_service_tag_on_an_older_digest_does_not_hide_a_persistent_error(
+    tmp_path: Path,
+) -> None:
+    env = lag_env(tmp_path, 9, STUB_TAG="other", STUB_TAG_DIGEST=OTHER_DIGEST)
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 1 and out == {}
+    assert "after 4 attempts" in result.stdout
+
+
+def test_a_tag_check_that_cannot_answer_stops_the_repetition(tmp_path: Path) -> None:
+    result, out = run_step(
+        tmp_path, "Push the chart", lag_env(tmp_path, 9, STUB_TAG="broken")
+    )
+    assert result.returncode == 1 and out == {}
+    assert "could not tell whether chart version 0.1.0 exists" in result.stdout
+    assert len([c for c in lag_calls(tmp_path) if c.startswith("helm push")]) == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Error: unauthorized",
+        'Error: failed to perform "Tag" on destination: sha256:short: not found',
+        f'Error: failed to perform "Push" on destination: {CHART_DIGEST}: not found',
+        f'Error: failed to perform "Tag" on destination: {CHART_DIGEST}: denied',
+    ],
+)
+def test_every_other_push_error_stops_at_once(tmp_path: Path, error: str) -> None:
+    env = lag_env(tmp_path, 9, STUB_PUSH_ERROR=error)
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 1 and out == {}
+    calls = lag_calls(tmp_path)
+    assert len([c for c in calls if c.startswith("helm push")]) == 1
+    assert not [c for c in calls if c.startswith(("sleep", "helm pull"))]
+
+
+def test_a_repeat_that_reports_another_manifest_is_refused(tmp_path: Path) -> None:
+    env = lag_env(tmp_path, 1, STUB_PUSH_DIGEST=OTHER_DIGEST)
+    result, out = run_step(tmp_path, "Push the chart", env)
+    assert result.returncode == 1 and out == {}
+
+
 # Tag the image and the chart with the source commit
 
 
