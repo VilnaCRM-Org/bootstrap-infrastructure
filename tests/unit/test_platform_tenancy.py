@@ -1634,6 +1634,18 @@ hkjOPQQDAgNIADBFAiB8miMVFH16OEzC6MtpXDx4OeDrvBM+bovR/tzkDmFXZQIh
 ALOro+A/4gwQxEZ5sCfzazM+qBp4uZhKFN1VgbI9yvwK
 -----END CERTIFICATE-----
 """
+SERVER_CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIBijCCATCgAwIBAgIUZq2ZpbvUaX9OmFaxfmPj24mcCOMwCgYIKoZIzj0EAwIw
+GzEZMBcGA1UEAwwQdGhyb3dhd2F5IHNlcnZlcjAgFw0yNjEyMjMyMzMyNThaGA8y
+MTI2MTEyOTIzMzI1OFowGzEZMBcGA1UEAwwQdGhyb3dhd2F5IHNlcnZlcjBZMBMG
+ByqGSM49AgEGCCqGSM49AwEHA0IABL5BYj72ObjgAE+rgDR2Z1fW7yMiYSjMvZQf
+ynqlltDLGBSewKkpZ0O2aIrOqT56FrgrryMobnt2gmDk0IP9IhyjUDBOMB0GA1Ud
+DgQWBBQ/h2zpx/AWWp8liNZAp9EivKl1jzAfBgNVHSMEGDAWgBQ/h2zpx/AWWp8l
+iNZAp9EivKl1jzAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCICBp4biW
+NBFHO8J4mqnPlcIv3eFgrE1CikHtlgYxwOykAiEAyvam7qb1igfOLNojtGORe6tm
+kfuMOWMHODPimCbVhNc=
+-----END CERTIFICATE-----
+"""
 NO_CERTIFICATE = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"
 
 
@@ -1664,6 +1676,7 @@ def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
     [
         (lambda d: d["kafka"].update(prod=CERTIFICATE + "x"), "kafka.prod"),
         (lambda d: d["kafka"].update(prod=NO_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=SERVER_CERTIFICATE), "kafka.prod"),
         (lambda d: d["kafka"].update(prod=CERTIFICATE + NO_CERTIFICATE), "kafka.prod"),
         (
             lambda d: d["kafka"].update(prod=CERTIFICATE.replace("CERT", "PRIVATE ")),
@@ -1677,7 +1690,7 @@ def test_tn017_only_public_certificates(site: Path, change: Any, path: str) -> N
     file = "platform/tenancy/values.yaml"
     edit(site, file, lambda d: change(d["authorities"]))
     # The value never gets into the message.
-    message = f"{path} is not a public certificate of a known store"
+    message = f"{path} is not a public CA certificate of a known store"
     assert run_rules(site) == [f"TN017 {file} authorities: {message}"]
 
 

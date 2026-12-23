@@ -758,7 +758,7 @@ def _authority_problem(values: Mapping[str, Any]) -> str:
     problem = _differs(want, _pem_removed(values.get("authorities")))
     # Never print a value: it could be a private key that somebody put here.
     where = problem.split(":")[0]
-    return f"{where} is not a public certificate of a known store" if problem else ""
+    return f"{where} is not a public CA certificate of a known store" if problem else ""
 
 
 def _pem_removed(node: Any) -> Any:
@@ -769,14 +769,15 @@ def _pem_removed(node: Any) -> Any:
 
 
 def _is_certificate(text: str) -> bool:
-    """A private key under the label of a certificate does not load as one."""
+    """Every block is an authority: no key and no server certificate."""
     if not CERTIFICATES.fullmatch(text):
         return False
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     try:
-        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
+        context.load_verify_locations(cadata=text)
     except ssl.SSLError:
         return False
-    return True
+    return len(context.get_ca_certs()) == text.count("BEGIN CERTIFICATE")
 
 
 def _egress_policy(
