@@ -103,7 +103,7 @@ tests:
       - matchRegex: {path: 'data["00-base.yaml"]', pattern: 'endpointPattern: \^/api/v1/\(.+values\)\$'}
       - matchRegex: {path: 'data["00-base.yaml"]', pattern: 'endpointPattern: \^/api/v1/\([a-z_|]+series\)\$'}
       - notMatchRegex: {path: 'data["00-base.yaml"]', pattern: 'endpointPattern: [^^]'}
-      - notMatchRegex: {path: 'data["00-base.yaml"]', pattern: '(?m)endpointPattern: .*[^$]$'}
+      - notMatchRegex: {path: 'data["00-base.yaml"]', pattern: 'endpointPattern: [^\n]*[^$\n]\n'}
   - it: there is one dashboard per service, one of the edge and one of the platform
     values: [../values.yaml, ../values-test.yaml]
     template: templates/dashboards.yaml
