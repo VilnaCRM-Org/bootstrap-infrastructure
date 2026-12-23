@@ -853,7 +853,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 22)),
+        deps=deps(dt.date(2026, 12, 23)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []
@@ -1664,7 +1664,8 @@ def test_pv015_malformed_key_file_is_a_finding(tmp_path: Path, text: str) -> Non
 
 # --- PV016: the one-time age waiver -------------------------------------------
 
-WAIVER_DAY = dt.date(2026, 12, 22)
+# A day of the waiver on which no pin of the real file is from the future.
+WAIVER_DAY = dt.date(2026, 12, 23)
 WAIVER_END = dt.date(2026, 12, 31)
 
 
@@ -1704,7 +1705,7 @@ WAIVER_CHANGES: dict[str, Callable[[Any], Any]] = {
     "release date": lambda d: d["age_waiver"].update(released=dt.date(2026, 12, 16)),
     "end date": lambda d: d["age_waiver"].update(expires=dt.date(2027, 1, 31)),
     "approval in the future": lambda d: d["age_waiver"].update(
-        approved=dt.date(2026, 12, 23)
+        approved=dt.date(2026, 12, 24)
     ),
     "approval before the release": lambda d: d["age_waiver"].update(
         approved=dt.date(2026, 12, 16)
