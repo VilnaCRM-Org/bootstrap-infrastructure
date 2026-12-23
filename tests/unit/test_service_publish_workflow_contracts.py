@@ -85,7 +85,9 @@ def test_workflow_is_reusable_only_with_the_documented_interface() -> None:
         "build-contexts",
         "signing-key",
         "expect-signing-key-failure",
+        "expect-critical-finding",
     }
+    assert inputs["expect-critical-finding"]["default"] is False
     for name in ("build-args", "build-contexts"):
         assert inputs[name]["default"] == "" and inputs[name]["type"] == "string"
     assert inputs["chart"]["default"] == "" and inputs["chart"]["type"] == "string"
@@ -180,6 +182,7 @@ def test_untrusted_context_reaches_the_workflow_only_through_env_or_with() -> No
         "INPUT_BUILD_CONTEXTS": "${{ inputs.build-contexts }}",
         "INPUT_SIGNING_KEY": "${{ inputs.signing-key }}",
         "INPUT_EXPECT_KEY_FAILURE": "${{ inputs.expect-signing-key-failure }}",
+        "INPUT_EXPECT_CRITICAL": "${{ inputs.expect-critical-finding }}",
         "EVENT_NAME": "${{ github.event_name }}",
         "REF": "${{ github.ref }}",
         "REPOSITORY": "${{ github.repository }}",
@@ -234,7 +237,7 @@ def test_resolve_step_validates_paths_target_and_names() -> None:
 
 
 def test_tools_are_downloaded_from_release_urls_and_checksum_verified() -> None:
-    script = step("Install buildx, syft, cosign and helm")["run"]
+    script = step("Install buildx, syft, cosign, trivy and helm")["run"]
     assert (
         "https://github.com/docker/buildx/releases/download/"
         "v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-amd64"
@@ -248,12 +251,17 @@ def test_tools_are_downloaded_from_release_urls_and_checksum_verified() -> None:
         "v${COSIGN_VERSION}/cosign-linux-amd64"
     ) in script
     assert "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" in script
-    assert script.count("sha256sum --check --strict -") == 4
+    assert script.count("sha256sum --check --strict -") == 5
     assert script.index("${BUILDX_SHA256}") < script.index("install -m 0755")
     assert script.index("${SYFT_SHA256}") < script.index("tar -xzf")
     assert script.index("${COSIGN_SHA256}") < script.index(
         'install -m 0755 "$downloads/cosign"'
     )
+    assert (
+        "https://github.com/aquasecurity/trivy/releases/download/"
+        "v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+    ) in script
+    assert script.index("${TRIVY_SHA256}") < script.index('"$RUNNER_TEMP/bin" trivy')
     assert script.index("${HELM_SHA256}") < script.index("--strip-components=1")
     assert "linux-amd64/helm" in script
     assert '"$RUNNER_ARCH" != X64' in script
@@ -325,6 +333,7 @@ def test_steps_after_the_build_are_skipped_in_expect_failure_mode() -> None:
         "Verify platforms, SBOM and provenance",
         "Export per-platform SBOMs with syft",
         "Upload the SBOMs",
+        "Refuse critical vulnerabilities",
     )
     for name in guarded:
         assert step(name)["if"] == (
@@ -395,6 +404,8 @@ def test_image_refs_and_pins_come_only_from_env() -> None:
         "BUILDX_SHA256",
         "COSIGN_VERSION",
         "COSIGN_SHA256",
+        "TRIVY_VERSION",
+        "TRIVY_SHA256",
         "HELM_VERSION",
         "HELM_SHA256",
         "BUILDKIT_IMAGE",
@@ -422,9 +433,10 @@ def test_selftest_wiring() -> None:
     assert workflow["concurrency"]["cancel-in-progress"] is True
     assert "github.workflow" in workflow["concurrency"]["group"]
     jobs = workflow["jobs"]
-    assert set(jobs) == {"changes", "ok", "arm64-fails", "key-missing", "assert"}
+    tested = ["ok", "arm64-fails", "critical-finding", "key-missing"]
+    assert list(jobs) == ["changes", *tested, "assert"]
     assert jobs["changes"]["name"] == "Detect changes"
-    for name in ("ok", "arm64-fails", "key-missing"):
+    for name in tested:
         assert jobs[name]["uses"] == "./.github/workflows/service-publish.yml"
         assert jobs[name]["permissions"] == {
             "contents": "read",
@@ -454,13 +466,18 @@ def test_selftest_wiring() -> None:
         "target": "local",
         "expect-build-failure": True,
     }
+    assert jobs["critical-finding"]["with"] == {
+        "context": "tests/fixtures/service-publish/critical-finding",
+        "target": "local",
+        "expect-critical-finding": True,
+    }
     assert jobs["key-missing"]["with"] == {
         "context": "tests/fixtures/service-publish/ok",
         "target": "local",
         "signing-key": "secret",
         "expect-signing-key-failure": True,
     }
-    assert jobs["assert"]["needs"] == ["ok", "arm64-fails", "key-missing"]
+    assert jobs["assert"]["needs"] == tested
     assert jobs["assert"]["permissions"] == {"contents": "read"}
     assert jobs["assert"]["timeout-minutes"] == 5
     check = jobs["assert"]["steps"][0]
@@ -476,6 +493,7 @@ def test_selftest_wiring() -> None:
     assert "key+keyless" in script and "dependabot[bot]" in script
     assert "VilnaCRM-Org/bootstrap-infrastructure" in script
     assert "localhost:5000/vilnacrm-org/charts/bootstrap-infrastructure" in script
+    assert '-n "$CRITICAL_DIGEST" && -z "$CRITICAL_SIGNATURES"' in script
     assert '-z "$MISSING_DIGEST"' in script
 
 
@@ -516,6 +534,7 @@ def run_resolve(tmp_path: Path, **overrides: str) -> tuple[int, dict[str, str]]:
         "INPUT_BUILD_CONTEXTS": "",
         "INPUT_SIGNING_KEY": "auto",
         "INPUT_EXPECT_KEY_FAILURE": "false",
+        "INPUT_EXPECT_CRITICAL": "false",
         "EVENT_NAME": "push",
         "REF": "refs/heads/main",
         "REPOSITORY": "VilnaCRM-Org/Website",
@@ -899,14 +918,14 @@ def write_stub(directory: Path, name: str, body: str) -> None:
 @functools.cache
 def registry_retry() -> str:
     """Return the retry command that the install step writes."""
-    script = step("Install buildx, syft, cosign and helm")["run"]
+    script = step("Install buildx, syft, cosign, trivy and helm")["run"]
     return written(script, "registry-retry", "SH")
 
 
 @functools.cache
 def retry_pause() -> str:
     """Return the only command that waits; the install step writes it too."""
-    script = step("Install buildx, syft, cosign and helm")["run"]
+    script = step("Install buildx, syft, cosign, trivy and helm")["run"]
     return written(script, "retry-pause", "PAUSE")
 
 
@@ -1167,7 +1186,7 @@ def test_install_prepare_and_chart_steps_are_wired_in_order() -> None:
     names = [item["name"] for item in publish_steps()]
     order = [
         "Require the signing key",
-        "Install buildx, syft, cosign and helm",
+        "Install buildx, syft, cosign, trivy and helm",
         "Prepare the signing key",
         "Log in to GHCR",
         "Log helm in to the chart registry",
@@ -2333,7 +2352,7 @@ def test_tagging_is_the_last_registry_write_and_needs_a_chart() -> None:
     assert names.index("Sign and verify the chart") < names.index(tagging["name"])
     assert names.index(tagging["name"]) < names.index("Write the job summary")
     assert tagging["if"] == (
-        f"{GUARD} && steps.resolve.outputs.expect_failure != 'true' "
+        f"{GUARD} && steps.scan.outputs.clean == 'true' "
         "&& steps.resolve.outputs.chart != ''"
     )
     assert tagging["env"]["REGISTRY_TOKEN"] == (
@@ -3216,7 +3235,7 @@ def test_tagging_is_not_repeated_when_the_time_is_over(
 
 
 def test_every_wait_after_the_install_has_the_same_end() -> None:
-    install = step("Install buildx, syft, cosign and helm")["run"]
+    install = step("Install buildx, syft, cosign, trivy and helm")["run"]
     minutes = re.search(
         r"RETRY_UNTIL=\$\(\(\$\(date \+%s\) \+ (\d+) \* 60\)\)", install
     )
@@ -3233,7 +3252,7 @@ def test_every_wait_after_the_install_has_the_same_end() -> None:
 
 def test_every_registry_read_after_the_push_uses_the_retry_command() -> None:
     names = [item["name"] for item in publish_steps()]
-    install = names.index("Install buildx, syft, cosign and helm")
+    install = names.index("Install buildx, syft, cosign, trivy and helm")
     first = names.index(PLATFORM_STEP)
     assert install < first
     for item in publish_steps()[first:]:

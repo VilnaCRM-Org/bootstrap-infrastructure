@@ -104,6 +104,7 @@ the placeholder.
 | `build-contexts` | empty | One `name=docker-image://<registry>/<image>@sha256:<64 hex>` per line, passed as `--build-context`. |
 | `signing-key` | `auto` | `auto`, `secret` or `ephemeral`. See "Signing". |
 | `expect-signing-key-failure` | `false` | Self-test mode: needs `target: local`, `signing-key: secret` and `expect-build-failure: false`. |
+| `expect-critical-finding` | `false` | Self-test mode: needs `target: local` and `expect-build-failure: false`. |
 
 Secrets: `COSIGN_PRIVATE_KEY` (the encrypted cosign key, PEM) and `COSIGN_PASSWORD`.
 Both are declared `required: false` so that the workflow itself reports what is
@@ -234,6 +235,59 @@ or push to GHCR. The `local` target pushes to a pinned `registry` container on
 `127.0.0.1:5000`, addressed as `localhost:5000` everywhere in the job, and the image
 is discarded with the runner. `expect-build-failure: true` together with
 `target: ghcr` fails in the first step.
+
+## Vulnerability gate
+
+After the build and before the signature, Trivy scans the pushed digest on `linux/amd64` and
+`linux/arm64`. One finding of severity **critical** stops the publish, also one without a
+fixed version. The image then has no signature, no chart and no commit tag, so no release
+pull request can use it. The digest stays in the registry, but nothing refers to it. High and lower
+findings do not stop anything and are not listed.
+
+A scan that cannot run, for example because the vulnerability database is not reachable, is
+repeated three times and then fails the publish.
+
+To accept a finding for a while, add `.trivyignore.yaml` to the root of the service
+repository, in a reviewed pull request:
+
+```yaml
+vulnerabilities:
+  - id: CVE-2026-12345
+    statement: The vulnerable parser is part of the build stage and is never called.
+    expired_at: 2027-02-01
+```
+
+Each entry needs exactly these three keys. `expired_at` may lie at most 90 days ahead. After
+that day the publish fails until the entry is removed or reviewed again. No other file or
+setting of the repository reaches Trivy.
+
+**A service gets the gate only with the pin of a workflow commit that has it.** Before a
+service moves its pin, scan its current image with the pinned Trivy, so that the next
+release is not a surprise:
+
+```bash
+trivy image --scanners vuln --severity CRITICAL ghcr.io/vilnacrm-org/<service>@sha256:<digest>
+```
+
+## Dependency updates
+
+| What | Tool | Where |
+| --- | --- | --- |
+| Images and Helm charts of the platform | Renovate | `.github/renovate.json`, `platform/versions.yaml` |
+| GitHub Actions, Docker base images, Python packages | Dependabot | `.github/dependabot.yml`; a unit test compares it with the files in the repository |
+| cargo, composer and bun packages | Dependabot | `.github/dependabot.yml` of the service repository that has them |
+
+A service repository adds one block per package manager that it uses. The names of the
+ecosystems are `cargo`, `composer`, `bun`, `docker` and `github-actions`:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule: {interval: weekly}
+    cooldown: {default-days: 14}
+```
 
 ## Signing
 
@@ -651,7 +705,9 @@ workflow succeeds only if the plain build log shows the fixture step failing on
 repository for the image. The `key-missing` job asks for `signing-key: secret`
 without secrets and `expect-signing-key-failure: true`: it must stop green with
 `signing-key=missing` and no digest, signatures or chart, which proves AC2. The
-`assert` job checks the outputs of all three. `signatures` must be `key+keyless` on
+`critical-finding` job builds an image that only names a package with a critical
+vulnerability; the gate must stop it, and nothing may be signed. The `assert` job checks the
+outputs of all four. `signatures` must be `key+keyless` on
 this repository's pushes and same-repository pull requests; `key` is also accepted
 for fork pull requests, Dependabot and forks of this repository, which get no usable
 OIDC identity.
@@ -659,7 +715,7 @@ OIDC identity.
 ## Refreshing the pins
 
 All tool and image pins live in `platform/versions.yaml` (`tools.syft`,
-`tools.buildx`, `tools.cosign`, `tools.helm` and the `build_images` block) and are copied as literals into the
+`tools.buildx`, `tools.cosign`, `tools.trivy`, `tools.helm` and the `build_images` block) and are copied as literals into the
 top-level `env:` of the workflow. Rule PV014 fails `make test-platform-versions`
 when a value in the workflow differs from the pin file. To bump a pin:
 
