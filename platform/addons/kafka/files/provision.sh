@@ -54,6 +54,9 @@ subset() {
   done
 }
 
+# at_most <number> <limit>
+at_most() { [[ "$1" =~ ^[1-9][0-9]{0,14}$ ]] && (($1 <= $2)); }
+
 read_grants() {
   local kind owner name operations group
   local -a consumers=()
@@ -87,7 +90,7 @@ owns_topic() {
 }
 
 check_topic() {
-  local name="$1" partitions="$2" config="$3" pair key value bounded=""
+  local name="$1" partitions="$2" config="$3" pair key value bounded="" seen=" "
   local -a pairs
   if ! owns_topic "$name"; then
     problem "topic $name does not belong to $service"
@@ -100,13 +103,17 @@ check_topic() {
   IFS=, read -ra pairs <<< "${config#-}"
   for pair in "${pairs[@]}"; do
     key="${pair%%=*}" value="${pair#*=}"
+    [[ "$seen" != *" $key "* ]] || problem "topic $name: $key is set twice"
+    seen+="$key "
     case "$pair" in retention.* | cleanup.policy=compact) bounded=1 ;; esac
     case "$key" in
       cleanup.policy) [[ "$value" =~ ^(delete|compact)$ ]] ;;
       message.timestamp.type) [[ "$value" =~ ^(CreateTime|LogAppendTime)$ ]] ;;
       min.cleanable.dirty.ratio) [[ "$value" =~ ^(0(\.[0-9]{1,3})?|1)$ ]] ;;
-      max.message.bytes) [[ "$value" =~ ^[1-9][0-9]{0,6}$ ]] && ((value <= 1048576)) ;;
-      retention.ms | retention.bytes | segment.bytes | segment.ms | min.compaction.lag.ms | max.compaction.lag.ms | delete.retention.ms)
+      max.message.bytes) at_most "$value" 1048576 ;;
+      retention.ms) at_most "$value" 7776000000 ;;
+      retention.bytes) at_most "$value" 2147483648 ;;
+      segment.bytes | segment.ms | min.compaction.lag.ms | max.compaction.lag.ms | delete.retention.ms)
         [[ "$value" =~ ^[1-9][0-9]{0,14}$ ]]
         ;;
       *) false ;;
@@ -119,7 +126,7 @@ check_user() {
   local name="$1" rate password=""
   [[ -n "${owned_user[$name]:-}" ]] || problem "user $name does not belong to $service"
   for rate in "$2" "$3"; do
-    { [[ "$rate" =~ ^[1-9][0-9]{3,8}$ ]] && ((rate <= 104857600)); } ||
+    { ((${#rate} > 3)) && at_most "$rate" 104857600; } ||
       problem "user $name: bad byte rate"
   done
   [[ -z "${users[$name]:-}" ]] || problem "user $name is declared twice"

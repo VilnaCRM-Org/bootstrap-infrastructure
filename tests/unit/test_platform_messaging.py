@@ -281,6 +281,9 @@ def test_the_password_that_was_checked_is_the_one_that_is_used(
         ("topic user.a.v1 1 -", "needs retention.ms or retention.bytes"),
         ("topic user.a.v1 1 cleanup.policy=delete", "needs retention.ms"),
         ("topic user.a.v1 1 retention.ms=1,max.message.bytes=1048577", "not allowed"),
+        ("topic user.a.v1 1 retention.ms=7776000001", "is not allowed"),
+        ("topic user.a.v1 1 retention.bytes=2147483649", "is not allowed"),
+        ("topic user.a.v1 1 retention.ms=1,retention.ms=2", "is set twice"),
         ("user user-service 104857601 1024", "bad byte rate"),
     ],
 )

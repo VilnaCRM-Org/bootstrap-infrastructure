@@ -86,8 +86,8 @@ the add-on. The Job:
 To take a grant away, remove it here **and** the ACL in the chart of the consumer. While the
 consumer still declares it, its Job fails and the old right stays.
 
-Limits per declaration: `retention.ms`, `retention.bytes` or `cleanup.policy=compact` for
-every topic, messages of at most 1 MiB, and at most 100 MiB per second for a user. Nothing
+Limits per declaration: `retention.ms` (at most 90 days), `retention.bytes` (at most 2 GiB
+per partition) or `cleanup.policy=compact` for every topic, messages of at most 1 MiB, and at most 100 MiB per second for a user. Nothing
 limits the sum over all services, so a reviewer checks it against the 20 GiB.
 
 The Job holds the password of the administrator. So the admission policy
