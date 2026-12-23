@@ -708,6 +708,44 @@ def test_a_person_ends_the_wait(change: dict[str, Any], state: str) -> None:
     assert waiting.pauses == 2
 
 
+def test_a_short_outage_does_not_end_the_wait() -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    outages = iter([500, 500, 405, 500, 503])
+
+    waiting.during = lambda _pause: setattr(github, "refusal", next(outages, 0))
+    assert waiting.open() == "release pull request #1 is merged"
+    assert waiting.pauses == 6
+
+
+@pytest.mark.parametrize("path", ["/merge", "GET repos/VilnaCRM-Org/website/pulls/1"])
+def test_a_lasting_error_ends_the_wait(path: str) -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    waiting.during = lambda _pause: setattr(github, "error", (path, 403))
+    with pytest.raises(web.HttpError, match="HTTP 403"):
+        waiting.open()
+    assert waiting.pauses == rp.MAX_FAILURES
+
+
+def test_a_lost_answer_of_the_merge_counts_as_merged() -> None:
+    github = released()
+    real = github._put
+
+    def put(path: str, payload: Any) -> None:
+        real(path, payload)
+        if path.endswith("/merge"):
+            github.pulls[0]["merged"] = True
+            raise web.HttpError(0, path)
+
+    github._put = put  # type: ignore[method-assign]
+    waiting = Waiting(github)
+    assert waiting.open() == "release pull request #1 is merged"
+    assert waiting.pauses == 0
+
+
 def test_a_push_during_the_wait_ends_it() -> None:
     github = released()
     github.refusal = 405

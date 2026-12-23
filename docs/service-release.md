@@ -49,7 +49,7 @@ GitHub reports a conflict.
 ### When the workflows run
 
 `release-pr.yml` and `promote.yml` ask GitHub for a run every 15 minutes, but GitHub drops most of these runs. On
-2026-12-22 and 23 each of them got one scheduled run in 7 to 9 hours. Nothing is lost by it, only time:
+2026-12-22 and 23 they got one scheduled run in about 4 to 9 hours, and GitHub promises no upper limit. Nothing is lost by it, only time:
 
 - **A release pull request can come hours late.** When a publish is finished and no pull request opens, a maintainer
   starts **Release PR** by hand (Actions, or `gh workflow run release-pr.yml`). The publish workflow does not
@@ -358,7 +358,7 @@ bypass also means that its key can push other code there without a check; the [c
 history](#who-may-merge-released-code) keeps that out of a release. It can neither delete nor rewrite `main`, because
 `main: history` is a ruleset of its own without a bypass.
 
-**Open decision of the owner:** `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
+**Open decision of the owner:** ([Automatic releases](automatic-releases.md) do not need it.) `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
 Either `vilnacrm-app` gets the bypass there as well, or that workflow opens a pull request. It is decided together with
 the key of that App, after the first release. Until then `main: review` stays off.
 
@@ -402,7 +402,7 @@ note, "Before the key exists".
 | 9 | Claude, owner merges | `mode: Deny` and `images.mode: Deny` in `platform/addons/admission-policies/values-test.yaml` ([Changing an environment to Deny](admission-policies.md#changing-an-environment-to-deny)). The client address check of step 7 needs kube credentials, so it comes later. **Do it before step 11 or with it:** until the first service is deployed, a green e2e is proof enough. Later somebody has to look at the live pods, and nobody has credentials for that. CI refuses step 11 until both are `Deny` (TN016) |
 | 10 | Owner | **Release App.** (a) Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only. (b) Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app), and the rulesets `main: checks`, with `release / Release shape` as a required check, and `main: history` ([Proposed rules](#proposed-rules-for-main)). Create `main: checks` only when the caller of `service-ci.yml` is on `main` of `website`, or no pull request there can be merged. (c) Only then create its private key, store it as the secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure, and delete the downloaded file. Set the variable `RELEASE_APP_CLIENT_ID` there to its client ID |
 | 11 | Claude, owner merges | `deploy.test: true` for `website` in the tenant catalog, in one pull request with steps 9 and 13. It starts nothing: `release.yaml` of `website` has no digests before step 12 |
-| 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. A person merges the release pull requests until the owner has decided about [`main: review`](#proposed-rules-for-main); after that `RELEASE_AUTO_MERGE` can be `true` |
+| 12 | Owner | Set `RELEASE_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`, and merge the first release pull request. A person merges the release pull requests until the settings of [Automatic releases](automatic-releases.md) are done, after the launch |
 | 13 | Claude | The hosts of the holding page in test already belong to the website (done with step 11). Check from outside: 20 answers of `https://vilnacrmtest.com/version.json` in a row name the commit in `release.yaml` of `main` ([Hand over](holding-page.md#hand-over-to-the-website)) |
 | 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm two points first.** (a) For this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). (b) After a promotion has finished, a rollback takes about 11 to 22 minutes, because the old version runs all canary steps again and the fast rollback (`rollbackWindow`) stays off. This is an estimate from the steps. During a canary the cluster stops a bad version by itself, much faster ([How fast a bad version is gone](#how-fast-a-bad-version-is-gone)). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
 | 15 | Claude | Wait until a run of `promote.yml` says `test serves` the first release ([start it by hand](#when-the-workflows-run) if the schedule is late). The history starts empty, and only a release that follows an observed one can pass. If the second release came too early, release one more |
@@ -495,7 +495,7 @@ The owner decided on 2026-12-22 to do these two steps after the first release. W
    ([steps](github-actions-secrets.md#organisation-github-app-key-issue-370)).
 2. **Review on `main` of `website`.** The classic branch protection asks for 1 approval and the code owner, but it
    exempts `@Kravalg`, the App `vilnacrm-app` and all administrators, and it requires no check. Remove both names from the
-   exemption list and enforce the rules for administrators. Require the checks by name, each from GitHub Actions
+   exemption list, and keep `vilna-release` there if [Automatic releases](automatic-releases.md) are on, and enforce the rules for administrators. Require the checks by name, each from GitHub Actions
    (`integration_id: 15368`). If you move to the file `config/main-ruleset.json` of `website`, first set its
    `bypass_actors` to an empty list.
 

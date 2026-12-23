@@ -59,6 +59,8 @@ MAX_PULLS = 100
 # this run waits; the job has some minutes more (release-pr.yml).
 MERGE_WAIT = 15 * 60
 MERGE_PAUSE = 30
+# The third failed try in a row ends the wait; a short outage of GitHub does not.
+MAX_FAILURES = 3
 
 
 class RefusedError(Exception):
@@ -316,15 +318,23 @@ class Publisher:
         GitHub itself decides about the checks and the approvals in every try.
         """
         end = self.clock() + MERGE_WAIT
+        failures = 0
         while True:
-            state = self._try_merge(repo, number, head)
+            try:
+                state, failures = self._try_merge(repo, number, head), 0
+            except HttpError as error:
+                state, failures = "open", failures + 1
+                if failures == MAX_FAILURES:
+                    raise
+                print(f"::warning::{error}")
             if state != "open":
                 return state
             if self.clock() + MERGE_PAUSE > end:
                 raise RefusedError(
                     f"#{number} could not be merged for {MERGE_WAIT // 60} minutes. A"
-                    " check failed or is missing, a conversation is open, there is a"
-                    " conflict, or the rules still ask the App for an approval"
+                    " check failed or is missing, a conversation is open, main has"
+                    " moved, there is a conflict, or the rules still ask the App for an"
+                    " approval"
                 )
             print(f"#{number} cannot be merged yet; trying again", flush=True)
             self.sleep(MERGE_PAUSE)
@@ -338,15 +348,18 @@ class Publisher:
                 {"sha": head, "merge_method": "squash"},
             )
         except HttpError as error:
-            if error.status not in {405, 409}:
-                raise
+            refused = error
         else:
             return "merged"
         pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
         if pull["head"]["sha"] != head:
             raise RefusedError(f"#{number} changed after it was checked")
-        # A person may have merged it, or closed it to stop the release.
-        return "merged" if pull["merged"] else str(pull["state"])
+        # The answer was lost, or a person has merged it or closed it to stop it.
+        if pull["merged"] or pull["state"] != "open":
+            return "merged" if pull["merged"] else "closed"
+        if refused.status not in {405, 409}:
+            raise refused
+        return "open"
 
     def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
         """Return the App's own pull requests; those of anyone else do not count."""
