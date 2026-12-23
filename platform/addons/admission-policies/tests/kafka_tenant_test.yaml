@@ -24,7 +24,7 @@ tests:
               matchExpressions:
                 - {key: kubernetes.io/metadata.name, operator: In, values: [kafka, kafka-test]}
             resourceRules:
-              - {apiGroups: ['*'], apiVersions: ['*'], operations: [CREATE, UPDATE], resources: ['*']}
+              - {apiGroups: ['*'], apiVersions: ['*'], operations: [CREATE, UPDATE], resources: ['*'], scope: Namespaced}
       - lengthEqual: {path: spec.matchConditions, count: 1}
       - lengthEqual: {path: spec.validations, count: 7}
   - it: admits only the pinned image of the add-on kafka

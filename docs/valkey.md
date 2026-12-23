@@ -50,6 +50,9 @@ that Sentinel and the cluster return, not addresses. **Two services cannot do th
 user-service and notification-service have no setting for a private CA for Valkey. They need
 one before they can connect.
 
+Every service may run Lua, because all of them use it. An endless script blocks the store for
+everybody until its pod is restarted.
+
 A write that the primary confirmed can be lost when the primary dies before the replica has
 it: replication is asynchronous.
 

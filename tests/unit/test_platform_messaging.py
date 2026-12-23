@@ -76,8 +76,9 @@ class Provision:
             path = root / "bin" / f"kafka-{tool}.sh"
             path.write_text(FAKE_TOOL, encoding="utf-8")
             path.chmod(0o755)
+        (root / "bin/bootstrap").write_text("kafka.kafka.svc:9093", encoding="utf-8")
 
-    def run(self, service: str, *lines: str) -> tuple[int, str]:
+    def run(self, service: str, *lines: str, **more: str) -> tuple[int, str]:
         text = "\n".join(lines) + "\n"
         (self.root / "declaration/declaration").write_text(text, encoding="utf-8")
         for name in GRANTS["owners"][service]["users"]:
@@ -89,6 +90,7 @@ class Provision:
             "KAFKA_BIN": str(self.root / "bin"),
             "WORK_DIR": str(self.root / "tmp"),
             "FAKE": str(self.root / "bin"),
+            **more,
         }
         result = subprocess.run(
             ["bash", str(KAFKA / "files/provision.sh")],
@@ -147,6 +149,9 @@ def test_what_a_service_declares_today_is_allowed(
     assert "--delete" not in log and "--remove" not in log
     # No password reaches a command line.
     assert "b" * 32 not in log and "a" * 32 not in log
+    # A name that the certificate has.
+    calls = [line for line in provision.calls() if "--bootstrap-server" in line]
+    assert calls and all("kafka.kafka.svc:9093" in line for line in calls)
 
 
 @pytest.mark.parametrize("service", sorted(GRANTS["owners"]))
@@ -217,6 +222,73 @@ def test_an_unchanged_declaration_changes_nothing(provision: Provision) -> None:
     assert code == 1 and "has 3 partitions and cannot get fewer" in output
     code, output = provision.run("user-service", *lines[1:])
     assert code == 1 and "this Job deletes nothing" in output
+
+
+def test_a_right_that_is_not_declared_any_more_is_removed(
+    provision: Provision,
+) -> None:
+    resource = "ResourcePattern(resourceType={}, name={}, patternType=LITERAL)"
+    entry = "\t(principal=User:{}, host=*, operation={}, permissionType=ALLOW)"
+    provision.answer(
+        "acls",
+        f"Current ACLs for resource `{resource.format('TOPIC', 'iam.events.v1')}`: ",
+        entry.format("user-service", "DESCRIBE_CONFIGS"),
+        entry.format("iam-control", "READ"),
+        f"Current ACLs for resource `{resource.format('CLUSTER', 'kafka-cluster')}`: ",
+        entry.format("user-service", "DESCRIBE"),
+    )
+    user = "user user-service 1048576 1048576"
+    code, output = provision.run("user-service", user)
+    assert code == 0, output
+    removed = [line for line in provision.calls() if "--remove" in line]
+    assert len(removed) == 2 and not any("iam-control" in line for line in removed)
+    topic = next(line for line in removed if "--topic iam.events.v1" in line)
+    assert "--operation DescribeConfigs" in topic
+    assert "--allow-principal User:user-service" in topic
+    assert any("--cluster" in line for line in removed)
+
+
+def test_a_right_that_the_job_does_not_know_stops_it(provision: Provision) -> None:
+    provision.answer(
+        "acls",
+        "for resource `ResourcePattern(resourceType=TOPIC, name=x, patternType=ANY)`",
+        "(principal=User:user-service, host=*, operation=NEW, permissionType=ALLOW)",
+    )
+    code, output = provision.run("user-service", "user user-service 1024 1024")
+    assert code == 1 and "cannot remove the ACL" in output
+
+
+def test_the_password_that_was_checked_is_the_one_that_is_used(
+    provision: Provision,
+) -> None:
+    """The file follows the Secret, so it may change while the Job runs."""
+    tool = provision.root / "bin/kafka-topics.sh"
+    evil = provision.root / "users/user-service"
+    swap = f"printf 'x\"\\nsasl.jaas.config=evil' > {evil}\n"
+    keep = 'cp "$WORK_DIR/provision/user" "$FAKE/seen" 2>/dev/null || true\n'
+    text = FAKE_TOOL.replace("#!/bin/bash\n", f"#!/bin/bash\n{swap}{keep}")
+    tool.write_text(text, encoding="utf-8")
+    code, output = provision.run("user-service", "user user-service 1024 1024")
+    assert code == 0, output
+    assert "evil" in evil.read_text(encoding="utf-8")
+    seen = (provision.root / "bin/seen").read_text(encoding="utf-8")
+    assert "b" * 32 in seen and "evil" not in seen
+
+
+@pytest.mark.parametrize(
+    ("line", "reason"),
+    [
+        ("topic user.a.v1 1 -", "needs retention.ms or retention.bytes"),
+        ("topic user.a.v1 1 cleanup.policy=delete", "needs retention.ms"),
+        ("topic user.a.v1 1 retention.ms=1,max.message.bytes=1048577", "not allowed"),
+        ("user user-service 104857601 1024", "bad byte rate"),
+    ],
+)
+def test_one_service_cannot_take_everything(
+    provision: Provision, line: str, reason: str
+) -> None:
+    code, output = provision.run("user-service", line)
+    assert code == 1 and reason in output
 
 
 def test_every_owner_uses_prefixes_that_no_other_owner_has() -> None:

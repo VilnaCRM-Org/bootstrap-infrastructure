@@ -24,6 +24,9 @@ spec:
         apiVersions: ['*']
         operations: [CREATE, UPDATE]
         resources: ['*']
+        # Without it the rule also covers every cluster-scoped object of every release,
+        # because a namespaceSelector never skips those.
+        scope: Namespaced
   matchConditions:
     - name: not-the-add-on
       expression: >-
@@ -55,6 +58,10 @@ spec:
       expression: "variables.kind == 'batch/jobs' ? [object.spec.template] : []"
   validations:
     - expression: >-
+        (variables.application == 'observability' &&
+        variables.kind in ['rbac.authorization.k8s.io/roles',
+        'rbac.authorization.k8s.io/rolebindings'] &&
+        object.metadata.name == 'kube-state-metrics') ||
         variables.service != '' && (
         (variables.kind in ['/configmaps', 'batch/jobs'] &&
         object.metadata.name == variables.provision) ||
@@ -104,7 +111,9 @@ spec:
         variables.pods.all(p, size(p.spec.containers) == 1 && p.spec.containers.all(c,
         c.image in {{ .Values.images.kafka | toJson | replace "\"" "'" }} &&
         has(c.command) && c.command == ['/bin/bash', '/provision/bin/provision.sh'] &&
-        !has(c.args) && !has(c.workingDir) && !has(c.envFrom) && !has(c.lifecycle) &&
+        !has(c.args) && !has(c.workingDir) &&
+        (!has(c.terminationMessagePath) || c.terminationMessagePath == '/dev/termination-log') &&
+        !has(c.envFrom) && !has(c.lifecycle) &&
         !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe) &&
         has(c.env) && size(c.env) == 1 && c.env.all(e, e.name == 'SERVICE' &&
         !has(e.valueFrom) && has(e.value) && e.value == variables.service)))
@@ -126,7 +135,8 @@ spec:
         v.name == 'admin' ? has(v.secret) && v.secret.secretName == 'kafka-admin' :
         v.name == 'tls' ? has(v.secret) && v.secret.secretName == 'kafka-tls' &&
         has(v.secret.items) && v.secret.items.all(i, i.key == 'ca.crt') :
-        v.name == 'tmp' && has(v.emptyDir)))
+        v.name == 'tmp' && has(v.emptyDir) && has(v.emptyDir.medium) &&
+        v.emptyDir.medium == 'Memory'))
       message: >-
         the Job provision-<service> may mount only the script and the grants of the add-on
         kafka, its own declaration and passwords, the admin password, the certificate of the

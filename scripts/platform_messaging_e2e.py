@@ -73,7 +73,8 @@ class Run:
     deps: pt.Deps
     kube: pt.Kube
     helm: str
-    passwords: dict[str, str] = field(default_factory=dict)
+    # Random, so a fast hash is enough for the ACL of Valkey, which wants SHA-256.
+    tokens: dict[str, str] = field(default_factory=dict)
     evidence: list[dict[str, Any]] = field(default_factory=list)
 
     def record(self, drill: str, **facts: Any) -> None:
@@ -248,21 +249,21 @@ def install_secrets(run: Run) -> None:
     """Create the namespaces, the throwaway Secrets and the client pods."""
     names = {name for users in KAFKA_USERS.values() for name in users}
     for name in ("admin", "platform", *sorted(names), *VALKEY_USERS):
-        run.passwords.setdefault(name, secrets.token_hex(20))
+        run.tokens.setdefault(name, secrets.token_hex(20))
     tls = make_certificates(run)
     run.apply(namespace(KAFKA, {}), namespace(VALKEY, {}))
     acl = {
-        name: hashlib.sha256(run.passwords[name].encode()).hexdigest()
+        name: hashlib.sha256(run.tokens[name].encode()).hexdigest()
         for name in VALKEY_USERS
     }
     run.apply(
         secret(KAFKA, "kafka-tls", tls[KAFKA]),
-        secret(KAFKA, "kafka-admin", {"password": run.passwords["admin"]}),
+        secret(KAFKA, "kafka-admin", {"password": run.tokens["admin"]}),
         secret(VALKEY, "valkey-tls", tls[VALKEY]),
-        secret(VALKEY, "valkey-acl", {**acl, "platform": run.passwords["platform"]}),
+        secret(VALKEY, "valkey-acl", {**acl, "platform": run.tokens["platform"]}),
     )
     for service, users in KAFKA_USERS.items():
-        keys = {user: run.passwords[user] for user in users}
+        keys = {user: run.tokens[user] for user in users}
         run.apply(secret(KAFKA, f"kafka-user-{service}", keys))
         labels = {"vilna.io/tier": "service", "vilna.io/env": "prod"}
         run.apply(namespace(service, {**labels, "vilna.io/service": service}))
@@ -274,7 +275,7 @@ def install_clients(run: Run, space: str, users: Sequence[str], ca: str) -> None
     """Create the client pods of one namespace with the passwords of its users."""
     data = {f"{user}.properties": "" for user in users}
     for user in users:
-        data[f"{user}.properties"] = client_properties(user, run.passwords[user])
+        data[f"{user}.properties"] = client_properties(user, run.tokens[user])
     data["wrong.properties"] = client_properties(users[0], "0" * 40)
     data["anonymous.properties"] = (
         "security.protocol=SSL\nssl.truststore.type=PEM\n"
@@ -284,7 +285,7 @@ def install_clients(run: Run, space: str, users: Sequence[str], ca: str) -> None
     if space == KAFKA:
         labels = {"app.kubernetes.io/name": "kafka-provision"}
     else:
-        data["valkey"] = run.passwords[space]
+        data["valkey"] = run.tokens[space]
         labels = {"vilna.io/egress-kafka": "true"}
         both = {"vilna.io/egress-valkey": "true"}
         both["vilna.io/egress-valkey-history"] = "true"
@@ -469,17 +470,46 @@ def policy_drill(run: Run, chart: Path) -> None:
             lambda item: pod(item)["volumes"][5]["secret"].pop("items"),
         ),
         "account": (job, lambda item: pod(item).update(serviceAccountName="kafka")),
+        "volume on disk": (
+            job,
+            lambda item: pod(item)["volumes"][6].update(emptyDir={}),
+        ),
+        "another role": (platform_objects()[0], lambda item: named(item, "admin")),
     }
     argv = ("apply", "--dry-run=server", "-f", "-")
     run.kube.run("delete", "job", "-n", KAFKA, job["metadata"]["name"])
-    for item in (config, job):
+    admitted = (config, job, *platform_objects())
+    for item in admitted:
         run.kube.run(*argv, input_text=json.dumps(item))
     for name, (source, edit) in edits.items():
         item = json.loads(json.dumps(source))
         edit(item)
         done, text = run.attempt(*argv, input_text=json.dumps(item))
         expect(not done and POLICY in text, f"the policy admits: {name}: {text}")
-    run.record("admission", admitted=2, refused=sorted(edits))
+    run.record("admission", admitted=len(admitted), refused=sorted(edits))
+
+
+def platform_objects() -> tuple[dict[str, Any], ...]:
+    """Return what Argo CD writes for other add-ons and what the policy must let pass.
+
+    The Role is that of the metrics of Kafka. The others have no namespace: a rule for
+    all resources would refuse them for the whole cluster.
+    """
+    group = "rbac.authorization.k8s.io"
+
+    def item(app: str, kind: str, api: str, name: str, **more: Any) -> dict[str, Any]:
+        tracking = f"{app}:{api.rpartition('/')[0]}/{kind}:{KAFKA}/{name}"
+        meta = {"name": name, "annotations": {TRACKING: tracking}}
+        return {"apiVersion": api, "kind": kind, "metadata": meta, **more}
+
+    role = item("observability", "Role", f"{group}/v1", "kube-state-metrics", rules=[])
+    role["metadata"]["namespace"] = KAFKA
+    return (
+        role,
+        item("argocd", "ClusterRole", f"{group}/v1", "drill", rules=[]),
+        item("argocd", "PriorityClass", "scheduling.k8s.io/v1", "drill", value=1),
+        item("namespaces", "Namespace", "v1", "kafka-test"),
+    )
 
 
 # --------------------------------------------------------------------- kafka clients

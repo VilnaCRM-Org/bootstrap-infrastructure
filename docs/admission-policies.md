@@ -161,6 +161,10 @@ than `kafka`, the policy admits only:
   and exactly the seven volumes of the library chart at their paths;
 - only `ca.crt` of the Secret `kafka-tls`, never the key of the brokers.
 
+One exception: the add-on observability may write the Role and the RoleBinding
+`kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. Objects
+without a namespace are outside the policy (`scope: Namespaced`).
+
 It **always denies**; `mode` does not change it, because TN001 depends on it. The namespaces
 do not exist while Kafka is off, so today it refuses nothing. When the Job in
 `charts/vilna-service/templates/_kafka.tpl` changes, change the policy with it. When the

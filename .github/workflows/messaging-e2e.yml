@@ -12,7 +12,9 @@ on:
       - platform/addons/valkey/**
       - platform/addons/admission-policies/**
       - platform/versions.yaml
+      - charts/vilna-service/templates/_all.tpl
       - charts/vilna-service/templates/_kafka.tpl
+      - charts/vilna-service/templates/_validate.tpl
       - tests/fixtures/platform/messaging/**
       - scripts/platform_messaging_e2e.py
       - .github/workflows/messaging-e2e.yml

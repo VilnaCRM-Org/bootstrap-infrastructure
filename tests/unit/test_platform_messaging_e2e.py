@@ -33,6 +33,7 @@ JOB_SPEC = {
         {"name": "users", "secret": {"secretName": "kafka-user-user-service"}},
         {"name": "admin"},
         {"name": "tls", "secret": {"secretName": "kafka-tls", "items": []}},
+        {"name": "tmp"},
     ],
 }
 NODES = "a h:6379@16379,valkey-history-0 myself,master - 0-16383\nb slave a"
@@ -149,10 +150,10 @@ class Cluster:
         return f"checked\nchanges: {3 if count == 1 else 0}\n"
 
     def admission(self, command: str) -> str | int:
-        """Admit only the two objects that the library renders."""
+        """Admit the objects that the drill tries first."""
         count = self.jobs["dry"] = self.jobs.get("dry", 0) + 1
         assert "--- input" in command
-        return "" if count <= 2 else 1
+        return "" if count <= 2 + len(me.platform_objects()) else 1
 
     def pod(self, _command: str) -> str:
         """Return a pod that is ready."""
@@ -233,7 +234,7 @@ def run(cluster: Cluster, deps: Any, repo: Path, tmp_path: Path) -> Any:
     cfg = pt.E2EConfig(repo, "k3d", "msg-1", tmp_path / "work", False, 60)
     kube = pt.Kube("kubectl", None, cluster.run, 60, deps.sleep, deps.monotonic)
     found = me.Run(cfg, deps, kube, "helm")
-    found.passwords = dict.fromkeys([*me.VALKEY_USERS], "p" * 40)
+    found.tokens = dict.fromkeys([*me.VALKEY_USERS], "p" * 40)
     return found
 
 

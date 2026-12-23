@@ -81,8 +81,14 @@ the add-on. The Job:
    `changes: 0`;
 3. refuses to delete a topic or to reduce its partitions. A person does that by hand;
 4. sets the password and the quota of every user of the service;
-5. warns about an ACL that the service no longer declares, but does not remove it. **To take
-   a right away, a person removes the ACL by hand.**
+5. removes every ACL of the users of the service that is not in the declaration.
+
+To take a grant away, remove it here **and** the ACL in the chart of the consumer. While the
+consumer still declares it, its Job fails and the old right stays.
+
+Limits per declaration: `retention.ms`, `retention.bytes` or `cleanup.policy=compact` for
+every topic, messages of at most 1 MiB, and at most 100 MiB per second for a user. Nothing
+limits the sum over all services, so a reviewer checks it against the 20 GiB.
 
 The Job holds the password of the administrator. So the admission policy
 `vilna-kafka-tenant` ([admission policies](admission-policies.md#kafka-provision)) admits in
@@ -96,7 +102,7 @@ only letters and digits.
 
 | Secret | Keys | Notes |
 | --- | --- | --- |
-| `kafka-admin` | `password` | At least 32 characters. For the user `admin`, which only the Jobs use |
+| `kafka-admin` | `password` | 24 to 128 characters. For the user `admin`, which only the Jobs use. At the first start of a new cluster it is an argument of `kafka-storage.sh`, so root on the node could see it then |
 | `kafka-tls` | `tls.crt`, `tls.key`, `ca.crt` | Subject exactly `CN=kafka`; valid for server and client; the names below |
 | `kafka-user-<service>` | One key per user | The SealedSecret of the service chart, `kafka.sealedUsers.platform` |
 
@@ -134,6 +140,9 @@ of the owner. The order matters.
    [observability](observability.md#kafka-and-valkey), so that the alerts cover it.
 7. Generate the second Application `<service>-kafka` and lift TN001 for `kafka: true`
    ([Platform tenancy](platform-tenancy.md)). Until then no service can provision anything.
+   The Application needs the sync option `FailOnSharedResource=true`. Without it a hook with
+   the name of a foreign object could make Argo CD delete that object, because the policy
+   sees no deletions. Test this case with a real Argo CD first.
 8. Run the drills again, watch test for a week, and repeat the steps for prod.
 
 ## Alerts

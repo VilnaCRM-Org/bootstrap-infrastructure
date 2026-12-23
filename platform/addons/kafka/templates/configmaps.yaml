@@ -25,6 +25,8 @@ metadata:
   labels:
     {{- include "kafka.labels" . | nindent 4 }}
 data:
+  # One of the names in the certificate of the brokers.
+  bootstrap: {{ printf "kafka.%s.svc:9093" .Values.namespace }}
   provision.sh: |
     {{- .Files.Get "files/provision.sh" | nindent 4 }}
 ---

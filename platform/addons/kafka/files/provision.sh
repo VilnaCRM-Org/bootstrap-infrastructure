@@ -1,15 +1,17 @@
 #!/bin/bash
 # Creates the topics, users, quotas and ACLs that one service declares (docs/kafka.md,
 # "kafka-provision"). It reads the cluster first and changes only what differs, so a second
-# run changes nothing. It never deletes, never reduces partitions, and refuses the whole
-# declaration before its first change when one line breaks a rule.
+# run changes nothing. It removes only rights that a user of the service has without a line,
+# never data: no topic and no partition. It refuses the whole declaration before its first
+# change when one line breaks a rule.
 set -euo pipefail
 umask 077
 
 readonly service="${SERVICE:?}"
 readonly root="${PROVISION_ROOT:-/provision}"
 readonly bin="${KAFKA_BIN:-/opt/kafka/bin}"
-readonly bootstrap="${BOOTSTRAP:-kafka:9093}"
+bootstrap="${BOOTSTRAP:-$(< "$root/bin/bootstrap")}"
+readonly bootstrap
 readonly work="${WORK_DIR:-/tmp}/provision"
 export KAFKA_HEAP_OPTS="-Xmx160m" LOG_DIR=/tmp
 
@@ -18,7 +20,7 @@ readonly topic_re='^([a-z][a-z0-9-]*\.){1,6}v[1-9][0-9]*(\.(retry|dlq))?$'
 
 declare -A owned_topic=() owned_user=() granted=() granted_group=()
 declare -a topic_prefixes=() group_prefixes=() transactional_prefixes=()
-declare -A topics=() users=() acls=()
+declare -A topics=() users=() acls=() passwords=()
 declare -a problems=()
 changes=0
 
@@ -85,7 +87,7 @@ owns_topic() {
 }
 
 check_topic() {
-  local name="$1" partitions="$2" config="$3" pair key value
+  local name="$1" partitions="$2" config="$3" pair key value bounded=""
   local -a pairs
   if ! owns_topic "$name"; then
     problem "topic $name does not belong to $service"
@@ -95,36 +97,42 @@ check_topic() {
   [[ "$partitions" =~ ^[1-9][0-9]?$ ]] || problem "topic $name: bad partitions"
   [[ -z "${topics[$name]:-}" ]] || problem "topic $name is declared twice"
   topics["$name"]="$partitions $config"
-  [[ "$config" == - ]] && return
-  IFS=, read -ra pairs <<< "$config"
+  IFS=, read -ra pairs <<< "${config#-}"
   for pair in "${pairs[@]}"; do
     key="${pair%%=*}" value="${pair#*=}"
+    case "$pair" in retention.* | cleanup.policy=compact) bounded=1 ;; esac
     case "$key" in
       cleanup.policy) [[ "$value" =~ ^(delete|compact)$ ]] ;;
       message.timestamp.type) [[ "$value" =~ ^(CreateTime|LogAppendTime)$ ]] ;;
       min.cleanable.dirty.ratio) [[ "$value" =~ ^(0(\.[0-9]{1,3})?|1)$ ]] ;;
-      retention.ms | retention.bytes | max.message.bytes | segment.bytes | segment.ms | \
-        min.compaction.lag.ms | max.compaction.lag.ms | delete.retention.ms)
+      max.message.bytes) [[ "$value" =~ ^[1-9][0-9]{0,6}$ ]] && ((value <= 1048576)) ;;
+      retention.ms | retention.bytes | segment.bytes | segment.ms | min.compaction.lag.ms | max.compaction.lag.ms | delete.retention.ms)
         [[ "$value" =~ ^[1-9][0-9]{0,14}$ ]]
         ;;
       *) false ;;
     esac || problem "topic $name: the setting $pair is not allowed"
   done
+  [[ -n "$bounded" ]] || problem "topic $name needs retention.ms or retention.bytes"
 }
 
 check_user() {
-  local name="$1" rate
+  local name="$1" rate password=""
   [[ -n "${owned_user[$name]:-}" ]] || problem "user $name does not belong to $service"
   for rate in "$2" "$3"; do
-    [[ "$rate" =~ ^[1-9][0-9]{3,11}$ ]] || problem "user $name: bad byte rate"
+    { [[ "$rate" =~ ^[1-9][0-9]{3,8}$ ]] && ((rate <= 104857600)); } ||
+      problem "user $name: bad byte rate"
   done
   [[ -z "${users[$name]:-}" ]] || problem "user $name is declared twice"
   users["$name"]="$2 $3"
-  if [[ ! -f "$root/users/$name" ]]; then
+  # Read once: the file follows the Secret, so a second read could return a value that
+  # nobody checked.
+  if [[ -f "$root/users/$name" ]]; then password="$(< "$root/users/$name")"; fi
+  if [[ -z "$password" ]]; then
     problem "user $name has no password in the Secret kafka-user-$service"
-  elif [[ ! "$(< "$root/users/$name")" =~ ^[A-Za-z0-9]{24,128}$ ]]; then
+  elif [[ ! "$password" =~ ^[A-Za-z0-9]{24,128}$ ]]; then
     problem "the password of user $name must be 24 to 128 letters and digits"
   fi
+  passwords["$name"]="$password"
 }
 
 check_acl() {
@@ -213,6 +221,10 @@ tool() {
 }
 
 declare -A live_topics=() live_acls=()
+# kafka-acls.sh lists DESCRIBE_CONFIGS and wants DescribeConfigs.
+declare -rA operation_names=([all]=All [alter]=Alter [alterconfigs]=AlterConfigs
+  [create]=Create [delete]=Delete [describe]=Describe [describeconfigs]=DescribeConfigs
+  [idempotentwrite]=IdempotentWrite [read]=Read [write]=Write)
 
 read_cluster() {
   local line resource type name pattern user operation
@@ -316,7 +328,7 @@ rate() {
 apply_users() {
   local name password produce consume rates line
   for name in "${!users[@]}"; do
-    password="$(< "$root/users/$name")"
+    password="${passwords[$name]}"
     if ! password_works "$name" "$password"; then
       # The file keeps the password off the command line.
       echo "SCRAM-SHA-512=iterations=8192,password=$password" > "$work/scram"
@@ -361,10 +373,23 @@ apply_acls() {
     changed "ACL of $user on $type $name"
   done
   for id in "${!live_acls[@]}"; do
-    [[ -n "${owned_user["${id%% *}"]:-}" && -z "${wanted[$id]:-}" ]] &&
-      echo "warning: the ACL \"$id\" is not declared; remove it by hand (docs/kafka.md)"
+    read -r user type pattern name operation <<< "$id"
+    [[ -n "${owned_user[$user]:-}" && -z "${wanted[$id]:-}" ]] || continue
+    case "$type" in
+      cluster) arguments=(--cluster) ;;
+      topic | group | transactional-id)
+        arguments=("--$type" "$name" --resource-pattern-type "$pattern")
+        ;;
+      *) arguments=() ;;
+    esac
+    if ((${#arguments[@]} == 0)) || [[ -z "${operation_names[$operation]:-}" ]]; then
+      echo "cannot remove the ACL \"$id\", which is not declared" >&2
+      exit 1
+    fi
+    tool kafka-acls.sh --remove --force --allow-principal "User:$user" \
+      --operation "${operation_names[$operation]}" "${arguments[@]}" > /dev/null
+    changed "removed the ACL of $user on $type $name: $operation"
   done
-  return 0
 }
 
 rm -rf "$work"
