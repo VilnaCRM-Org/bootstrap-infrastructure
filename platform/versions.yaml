@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:9736e8c82415aa4ebf41ad48b5444ac7046c0ea140ac3fce3c5a8d15288205db
+      digest: sha256:1fb1943ef40661bfc0422d42acf31ced16297b88040b80239e2398b903af5fed
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -167,7 +167,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:da0e0c354896e3007cc6b14023739498fa20f1067054039b00e18c8431430b82
+      digest: sha256:058de3e4c6fdd880b6e76e451e70668981d3287de509613ce5174c5c5281199d
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -331,7 +331,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:73d85e7eb6f99990d564e9c9fedcb518beb4fce0c002c32bcb1ed606822eb210
+      digest: sha256:ab1b146c137f5763c30b5c78a8431eb896696fb999d7d206677ab8953cf18d7b
     released: 2026-12-17
     adopted: 2026-12-22
     images:

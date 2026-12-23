@@ -169,7 +169,7 @@ misses in the name of Argo Rollouts.
 | `Audit` | Admits the object, warns the client and counts the violation in the API server metric `apiserver_validating_admission_policy_check_total` |
 | `Deny` | Refuses the object |
 
-Test is in `Deny`, prod still in `Audit`. The disposable k3d and kind clusters run in `Deny`, where
+Test and prod are in `Deny`. The disposable k3d and kind clusters run in `Deny` too, where
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 

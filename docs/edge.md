@@ -266,7 +266,7 @@ node network; only a workload created by hand could.
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
 | 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. In test only `app` does; the apex and `www` answer `404 page not found` until the website is released |
 | 5 | In test only, as soon as there are kube credentials: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
-| 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 404 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
+| 6 | In test, under load from outside: a canary of the website, which changes the weights, and at another time a [restart of Traefik](#restart-traefik) | The number of 404, 502 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
 Step 2 is one change because each side needs the other. The holding page needs the
 CRDs of the edge. Traefik loads no route, and the Gateway is not `Programmed`, until
@@ -303,7 +303,53 @@ leave `serve` on.
 
 After a 200 the kubectl checks of steps 1 and 2 stay **pending** in test: the state of the
 Applications, the Gateway and the HTTPRoute. Read them on the status page once it runs, and
-before the public hosts of prod are opened. Steps 5 and 6 need the credentials in any case.
+before the public hosts of prod are opened. Step 5 needs the credentials in any case. Step 6 does not.
+
+### Restart Traefik
+
+A higher number in `traefik.deployment.podAnnotations` of `values-test.yaml` changes the pod
+template, so Argo CD rolls the Deployment as it does for an upgrade. It needs a pull request with
+the new chart digest in `platform/versions.yaml`, and no kubectl.
+
+1. **Merge only when no canary of the website runs. Start none until 20 minutes after the start of
+   the new Traefik pod,** which the [status page](status-page.md) shows. Do not count from the
+   merge, because the sync can be late. The
+   analysis accepts no gap in the metrics of Traefik, and no more than one 5xx in 300 requests
+   while the stable version has none. A restart in the middle can abort a good release, or pause
+   it, and only a newer release ends a pause without kubectl.
+   Do not merge while a release waits for its promotion either, or accept the delay: one bad
+   answer that `promote.yml` sees starts its two hours again.
+2. Start the measurement from outside before the merge. Argo CD sees the commit within about 3
+   minutes. Ask a path that Cloudflare does not cache, and note status and commit of each answer.
+   One client waits for each answer, so run ten. Use a new empty directory:
+
+   ```bash
+   for client in $(seq 10); do
+     while [ ! -e stop ]; do
+       curl -s -m 5 -w ' %{http_code} %{time_total}\n' https://vilnacrmtest.com/version.json |
+         tr -d '\n' | sed "s/^/$(date -u +%FT%TZ) /"; echo
+       sleep 0.1
+     done > "measure-$client.log" &
+   done
+   ```
+
+3. Wait until the status page shows the new Traefik pod as ready and the old one is gone, and two
+   minutes more. Then stop the clients:
+
+   ```bash
+   touch stop; wait
+   ```
+
+4. The start time of the new pod must lie between the first and the last line of the logs.
+   Otherwise they missed the restart: raise the number once more and measure again.
+
+The canary part is the same measurement during the next release. Start it before the merge of the
+release. Stop it only when the status page shows that the canary has ended, not after a fixed
+time, because the weights change at the start and at the end. The ten clients count as visitors in
+the analysis, so more than one 5xx among them can abort the canary.
+
+This does not measure a restart in the middle of a canary, a Traefik that crashes (test has one
+pod, so every host fails until it is back) or the two pods of prod.
 
 ### Check the client address
 
