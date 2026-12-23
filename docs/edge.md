@@ -7,7 +7,7 @@ the holding page. Stories: S3.1 (#407) and S4.10 (#428). The product choice is
 ADR-52 in the
 [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
 
-The add-on is on in test and off in prod. With `enabled: false` it renders
+The add-on is on in test and in prod. With `enabled: false` it renders
 nothing, the Gateway API CRDs included.
 
 ## Contract for routes
@@ -43,8 +43,7 @@ The website namespace is `website-test` in test and `website` in prod.
 The canary of a quiet site is judged by a load Job
 ([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). Its requests use an entry
 point of their own, so that they are counted apart from visitors and no visitor can fake
-them. It is on in the values of both environments; prod runs it only once the edge itself is
-on there. The switches in `values-<env>.yaml` of the edge:
+them. It is on in both environments. The switches in `values-<env>.yaml` of the edge:
 
 ```yaml
 traefik:

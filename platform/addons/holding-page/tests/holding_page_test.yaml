@@ -17,8 +17,9 @@ tests:
     template: templates/deployment.yaml
     asserts:
       - hasDocuments: {count: 1}
-  - it: renders nothing with the committed prod values
+  - it: renders nothing when prod is switched off
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: false}
     asserts:
       - hasDocuments: {count: 0}
   - it: renders nothing with the committed local values
