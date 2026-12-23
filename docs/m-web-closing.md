@@ -93,10 +93,10 @@ To differ, name the number and your answer. Claude then changes the text of the 
 | 9d | The alert of the state backup has never fired (S39.6) | **Do not accept.** Do step 20, it takes some minutes | An alert that never fired may be broken when the state is lost |
 | 9e | The two name servers are read in the dashboard, and the zones were made by hand (S39.3) | **Accept** | The pipeline does not create or print anything here. The gate proves only that public DNS names Cloudflare servers, not that the zone is active or in our account. Both zones are, because they serve our hosts |
 | 9f | The refusal of a wrong sealing key at the first boot is shown by tests only (S1.9) | **Accept** | **PROOF GIVEN UP:** no server ever refused a key. A live test means a reinstall with a wrong key on purpose |
-| 9g | The rulesets are read, no App tries a push to `main` (S0.2, S37.2) | **Accept** for `vilna-release`, after step 13 | **PROOF GIVEN UP:** no refused push is recorded. The key of `vilna-release` works only in a job on `main`, so an attempt needs a workflow made for it |
-| 10a | `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, and no App writes statuses (S0.2, S37.2) | **Accept only with a date** for the [steps that move the key](github-actions-secrets.md#organisation-github-app-key-issue-370), and keep "narrow `vilnacrm-app`" as an open task of E37 | **LIMIT GIVEN UP** until then: `vilnacrm-app` can write contents, checks and workflows. A workflow on any branch of five repositories can read its key, and with it bring code to `main` of `website` without a review. Only the check of the history keeps such code out of a release ([the risk](service-release.md#the-risk-that-remains)) |
+| 9g | The rulesets are read, no App tries a push to `main` or, outside its allowed path, to `deploy/prod` (S0.2, S37.2) | **Accept** for `vilna-release`, after step 13 | **PROOF GIVEN UP:** no refused push is recorded. The key of `vilna-release` works only in a job on `main`, so an attempt needs a workflow made for it |
+| 10a | `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, no App writes statuses, and no App gets environment-secrets write, because nothing uses it yet (S0.2, S37.2) | **Accept only with a date** for the [steps that move the key](github-actions-secrets.md#organisation-github-app-key-issue-370), and keep "narrow `vilnacrm-app`" as an open task of E37 | **LIMIT GIVEN UP** until then: `vilnacrm-app` can write contents, checks and workflows. A workflow on any branch of five repositories can read its key, and with it bring code to `main` of `website` without a review. Only the check of the history keeps such code out of a release ([the risk](service-release.md#the-risk-that-remains)) |
 | 10b | The hook workflows and `flag-kill.yml` move with their Apps to E37 (S37.2) | **Accept** | Nothing is given up, they do not exist yet |
-| 10c | The GitHub stacks of the time with AWS are retired, not imported, and the old project in `pulumi/` is removed in a pull request of its own (S39.8) | **Accept** | **PROOF GIVEN UP:** the empty preview after an import, together with the stacks |
+| 10c | The GitHub stacks of the time with AWS are retired, not imported, and the old project (`pulumi/Pulumi.yaml`, its stack files and `pulumi/__main__.py`, not the folders `clusters` and `state-backend`) is removed in a pull request of its own (S39.8) | **Accept** | **PROOF GIVEN UP:** the empty preview after an import, together with the stacks |
 | 10d | `contabo-prod` and `contabo-test` take the place of `infra-main` and `infra-rehearsal` (S39.2) | **Accept** | Nothing is given up, only the names differ |
 
 ### Steps with an account
@@ -108,8 +108,8 @@ To differ, name the number and your answer. Claude then changes the text of the 
     - Comment `/pulumi test up` on a pull request that changes nothing, and press **Reject** at the approval (S39.7).
     - Let an account that is not `Kravalg` or `dmytrocraft` run `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`.
       It needs write access here. The guard job must fail (S37.2).
-    - Export the rulesets and the classic protection of `main` of `website`: `vilna-release` must not be exempt from the pull
-      request (S0.2). Do not test with a push: `vilnacrm-app` is exempt, and its push would succeed.
+    - Export the rulesets and the classic protection of `main` and `deploy/prod` of `website`: `vilna-release` must not be exempt
+      from the pull request on `main`, and nobody may delete or rewrite `deploy/prod` (S0.2, S37.2). Do not test with a push: `vilnacrm-app` is exempt, and its push would succeed.
 14. Custody and restore:
     - Name two custodians, run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
       [Cluster secrets](cluster-secrets.md) (S1.9).
@@ -130,11 +130,15 @@ Steps 16 to 18 need kube access, and nobody has it yet. Make it first, beginning
     - Stop one main node in the Contabo panel, and start it there again (S3.7, S1.7). Prod has visitors: choose a quiet hour,
       begin only when all three nodes are Ready and a fresh etcd snapshot exists, and stop one node only. Start it at once when
       the site gives bad answers for more than a minute. The drill ends when all three nodes are Ready again.
-17. Open a shell on `main-2` with `kubectl debug node`, and run the `tcpdump` of the row "WireGuard only (R63)" in
-    [k3s node bootstrap](k3s-node-bootstrap.md) during a request to a pod on `main-3`. It must capture nothing (S1.3).
+17. Open a shell on `main-2`: `kubectl debug node/main-2 --profile=sysadmin -it --image=<image with tcpdump, pinned by digest>`.
+    Run both captures during requests to a pod on `main-3` (S1.3), and remove the debug pod afterwards:
+    - `tcpdump -ni eth0 'host <main-3 public IPv4> and not udp port 51820'` must capture nothing.
+    - `tcpdump -ni eth0 'host <main-3 public IPv4> and udp port 51820'` must capture packets. Without them the first result
+      proves nothing.
 18. In test: a DNS token for that zone only, then steps 1 to 4 of the [order in Platform tree](platform-tree.md#switch-on-order) until
     the staging certificate is ready (S3.2). Then apply a sealed secret, reinstall the node, and apply it again: it must open. The
-    same secret in another namespace must not (S1.9).
+    same secret in another namespace must not. Use `cert-manager` and `observability` for the two, because the controller works
+    only there (S1.9).
 19. Make an R2 token with "Object Read & Write" for the bucket `backups-copy-locked` only. Put an empty object there and delete it:
     the lock must refuse. Revoke the token. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
 20. Start `contabo-state-backup.yml` by hand and cancel the run while the export works. The issue "Contabo state backup failed
