@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import _holds as hd  # noqa: E402
 import _release_http as web  # noqa: E402
+import _release_origin as ro  # noqa: E402
 
 REPO = "VilnaCRM-Org/website"
 OWNER = {"id": 9444106, "login": "Kravalg"}
@@ -113,4 +114,4 @@ def test_a_deleted_issue_is_no_hold_but_an_error_is_no_answer() -> None:
 
 
 def test_the_owner_is_the_person_who_may_merge() -> None:
-    assert hd.OWNER_LOGIN == "Kravalg"
+    assert all(ro.MERGERS[name] == {hd.OWNER: "Kravalg"} for name in ro.MERGERS)
