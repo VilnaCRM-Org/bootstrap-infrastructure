@@ -63,7 +63,9 @@ both name a host, and the quick way back of step 18 of [Website launch](website-
 needs that.
 
 The Application of the website is different: it follows a digest on `deploy/prod`, so a commit
-here does not start a failed sync again. Only a new release does.
+here does not start a failed sync again. Only a new release does, and `promote.py` refuses one
+until the head of `deploy/prod` has a verdict. So end the pause first, wait for the verdict
+`failed` (up to an hour), close the `hold-prod` issue, then release a newer version.
 
 ## Going back
 

@@ -262,8 +262,8 @@ Through Argo CD a service therefore cannot widen its own network or quota. A
 runtime RBAC path is separate: a service project without `ingress.from: edge` may
 write Roles and RoleBindings, so a Role granting write on `networkpolicies` would let its pods
 widen egress. The control is the ValidatingAdmissionPolicy `vilna-tenancy-rbac`
-([admission policies](admission-policies.md)). It denies in test and only audits in
-prod, which must be switched to `Deny` before the first service is deployed there (TN016).
+([admission policies](admission-policies.md)). It denies in test and in
+prod. TN016 refuses a deployed service in an environment that only audits.
 
 ## Service discovery
 
