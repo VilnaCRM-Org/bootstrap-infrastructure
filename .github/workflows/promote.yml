@@ -49,7 +49,7 @@ jobs:
   select:
     name: Check the release of main
     needs: dispatch-guard
-    if: vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED'] == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     # While a release only has to soak, one run keeps looking (WAIT in scripts/promote.py):
     # GitHub starts most of the scheduled runs hours late or never.
@@ -150,7 +150,7 @@ jobs:
     needs:
       - dispatch-guard
       - select
-    if: vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED'] == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.
@@ -199,7 +199,7 @@ jobs:
       - promote
     # Also when `promote` failed, was cancelled or did not run: the branch tells what is
     # deployed, not the jobs before. The switch stops promotions, never the watch.
-    if: always() && needs.dispatch-guard.result == 'success' && vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED'] != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: always() && needs.dispatch-guard.result == 'success' && (vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     # One watch at a time. A waiting one takes over when the first one ends.

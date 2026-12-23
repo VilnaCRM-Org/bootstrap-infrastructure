@@ -36,7 +36,7 @@ CRM_SWITCH, WEBSITE_SWITCH = (
     "CRM_PROMOTION_AUTOMATION_ENABLED",
     "PROMOTION_AUTOMATION_ENABLED",
 )
-SWITCH = f"vars[({SERVICE_EXPR}) == 'crm' && '{CRM_SWITCH}' || '{WEBSITE_SWITCH}']"
+SWITCH = f"(vars[({SERVICE_EXPR}) == 'crm' && '{CRM_SWITCH}' || '{WEBSITE_SWITCH}'])"
 SAME_ACTOR = (
     "(github.event_name != 'workflow_dispatch' "
     "|| github.triggering_actor == github.actor)"
@@ -165,7 +165,7 @@ def test_each_service_has_its_own_switch_and_never_reads_the_other() -> None:
     assert f"{SWITCH} != ''" in JOBS["watch"]["if"]
     # The name picked is a literal pair: crm gets its own, anything else the website's.
     assert SWITCH.count(CRM_SWITCH) == 1
-    assert SWITCH.endswith(f"|| '{WEBSITE_SWITCH}']")
+    assert SWITCH.endswith(f"|| '{WEBSITE_SWITCH}'])")
 
 
 def test_groups_are_separate_per_service_and_website_names_are_unchanged() -> None:
