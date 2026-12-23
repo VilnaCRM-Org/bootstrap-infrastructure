@@ -16,12 +16,29 @@ wins. Tick a step only when you saw what the column "Must be seen" says. Otherwi
 
 | Fact | How it was seen |
 | --- | --- |
-| Test serves version 1.7.0, commit `614bbbba`, its first release | `https://vilnacrmtest.com/version.json` |
+| Test serves version 1.8.0, commit `2a43b00e` ([website#602](https://github.com/VilnaCRM-Org/website/pull/602)). It cannot go to prod, see [below](#the-release-that-must-not-go-to-prod) | `https://vilnacrmtest.com/version.json` |
 | Cloudflare keeps a missing script of test for a year | Second request of a missing chunk: 404, `immutable`, `cf-cache-status: HIT` |
 | The live Cloudflare tokens cannot set the rule against that | [Why](cloudflare-edge-tls.md#static-404-cache-rule-issue-694) |
-| `PROMOTION_AUTOMATION_ENABLED` does not exist, nor the branch `deploy/prod` and the label `hold-prod` | GitHub |
+| The label `hold-prod` and the required check `release / Release shape` exist in `website` (step 6), and `PROMOTION_AUTOMATION_ENABLED` is `true` (step 7). The branch `deploy/prod` does not exist yet, and [website#603](https://github.com/VilnaCRM-Org/website/issues/603) holds every promotion | GitHub |
+| The backup buckets of prod are applied (step 11) | [Run 51353443808](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51353443808) |
+| Pull request A of step 13 (#893) is merged: the policies and the namespaces of prod | GitHub |
 | The apex, `www` and `app` of `vilnacrm.com` have no address in the DNS | `dig` |
 | In prod all add-ons of the website are off. The three servers run and are paid | `platform/addons/*/values-prod.yaml` |
+
+### The release that must not go to prod
+
+**Never promote a release that cannot render in prod.** The promotion does not check this. Until step 20 nobody watches
+prod, so `deploy/prod` gets no verdict and refuses everything newer
+([why](service-release.md#the-state-of-a-deployment)). Later the watch calls such a release failed after an hour.
+
+`2a43b00e` is such a release. It was built before step 5, so its chart does not have `missingChunksNotCached` for prod.
+The release that contains step 5 ([website#601](https://github.com/VilnaCRM-Org/website/pull/601)) must be promoted
+instead, before the prod deploy of step 16.
+
+Until then the issue [website#603](https://github.com/VilnaCRM-Org/website/issues/603) with the label `hold-prod` stops
+every promotion. Only the owner lifts it: as the first action of step 10, when test serves the release of step 8 and step 9 is good.
+Expect the full two hours in test after that: a run that finds a hold ends at once, and the schedule alone is often too
+late to count them.
 
 ## Decisions of the owner
 
@@ -42,26 +59,27 @@ that step.
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
 | 1 | Owner | The platform pull request #886 is merged since 2026-12-23. Look at test | `https://status.vilnacrmtest.com`: every Application is Synced and Healthy, and `== website-test` lists the Rollout | Revert the merge |
-| 2 | Owner | Give the Cloudflare tokens the cache permission: make a bootstrap token ([State backend](state-backend.md), section 1), run `make state-backend-preview`, then `make state-backend-up`, store the offline export (section 4), revoke the bootstrap token | The preview updates exactly four tokens in place (admin and edge read, test and prod). It creates, replaces and deletes nothing | Remove the two permission names in `pulumi/state-backend`, and run both commands again |
-| 3 | Claude, owner approves | `edgeCache.enabled: true` in `Pulumi.rehearsal.yaml`, test apply | 1 create: `edge-cache-static-no-store` | The rule stays when the switch is off. Delete it in the Cloudflare dashboard |
+| 2 | Owner | Before the test apply of step 3, give the Cloudflare tokens the cache permission: make a bootstrap token ([State backend](state-backend.md), section 1), run `make state-backend-preview`, then `make state-backend-up`, store the offline export (section 4), revoke the bootstrap token | The preview updates exactly four tokens in place (admin and edge read, test and prod). It creates, replaces and deletes nothing | Remove the two permission names in `pulumi/state-backend`, and run both commands again |
+| 3 | Claude, owner approves | One pull request turns the edge settings on for test and prod. **Do step 11 first**, then steps 3, 4 and 12 and the merge without a night between them. Begin when **Contabo Drift** of the day has finished (about 12:00) and merge before 05:43 (Asia/Tbilisi). That check compares with `main`, fails on a rule that is not merged, and its issue then blocks every prod apply. If that happens, merge, start Contabo Drift by hand, and do the prod apply from another open pull request that is up to date with `main`. Here: the test apply | 1 create: `edge-cache-static-no-store` | Delete the rule in the Cloudflare dashboard. It is protected in the state, so the switch alone cannot remove it: then the owner's [state step](cloudflare-access.md#public-hosts-s310) ("Removing a record"), and a pull request with the switch off |
 | 4 | Owner | Cloudflare dashboard, zone `vilnacrmtest.com`: Caching, Configuration, **Purge Everything**. Then run twice `curl -sI https://vilnacrmtest.com/_next/static/chunks/nope.js` | Both times 404 with `no-store`, without `immutable`, and never `cf-cache-status: HIT` | Not needed, the cache fills again |
 | 5 | Claude, owner merges himself, no auto-merge | In `website`: `missingChunksNotCached: true` in `deploy/chart/values-prod.yaml` | The run of `publish.yml` on `main` is green | Revert |
-| 6 | Owner | In `website`: `gh label create hold-prod -R VilnaCRM-Org/website`. Then make `release / Release shape` a required check of `main` ([Proposed rules](service-release.md#proposed-rules-for-main)) | The check is listed as required on an open pull request | Delete the ruleset |
-| 7 | Owner | `gh variable set PROMOTION_AUTOMATION_ENABLED --body true -R VilnaCRM-Org/bootstrap-infrastructure`, then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure` | The run says `test serves 614bbbba...`. **Wait for this line before step 8:** a release can go to prod only after another one was observed | Delete the variable |
-| 8 | Owner | `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure`, then merge the pull request `chore(#438): release ...` in `website` | The pull request names the commit of step 5 or a newer one. The status page shows the canary steps to their end, and `/version.json` of test names the new commit | A bad canary stops by itself. Then fix on `main`, wait 20 minutes, release again |
+| 6 | Owner | In `website`: `gh label create hold-prod -R VilnaCRM-Org/website`. Then make `release / Release shape` a required check of `main` ([Proposed rules](service-release.md#proposed-rules-for-main)). Done on 2026-12-23 | The check is listed as required on an open pull request | Delete the ruleset |
+| 7 | Owner | `gh variable set PROMOTION_AUTOMATION_ENABLED --body true -R VilnaCRM-Org/bootstrap-infrastructure`, then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure` | The run says `test serves <commit>`. **Wait for this line before step 8:** a release can go to prod only after another one was observed. Done on 2026-12-23 | Delete the variable |
+| 8 | Owner | `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure`, then merge the pull request `chore(#438): release ...` in `website` | The pull request names the commit of step 5 or a newer one, never `2a43b00e`. The status page shows the canary steps to their end, and `/version.json` of test names the new commit | A bad canary stops by itself. Then fix on `main`, wait 20 minutes, release again |
 | 9 | Claude | In `website`: `make check-served-assets SITE_URL=https://vilnacrmtest.com COMMIT=<full commit>` | No missing file | Release a newer commit |
-| 10 | Owner | `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`. Merge no other release for a little over two hours after the canary | The run ends with a promotion. `deploy/prod` exists, with a tag `prod/<date>.1`. **Permanent:** the branch and its tags can never be rewritten or deleted | Nothing in prod reads the branch before step 16. A newer release replaces the record |
+| 10 | Owner | When step 9 is good, close the [`hold-prod` issue](#the-release-that-must-not-go-to-prod). Then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure`. Merge no other release for a little over two hours after that | The run ends with a promotion of the commit of step 8. `deploy/prod` exists, with a tag `prod/<date>.1`. **Permanent:** the branch and its tags can never be rewritten or deleted | Nothing in prod reads the branch before step 16. But no newer release can replace the record before step 20, so check the commit first |
 
 After step 10 the measurements of [step 17 of the release order](service-release.md#owner-steps) are possible in
-test. They are not a condition of the launch. If you do them, finish with a good release that was promoted.
+test. They are not a condition of the launch. If you do them, finish with a good release that test serves alone. It is
+not promoted yet: until step 20 `deploy/prod` has no verdict.
 
 ## Part 2: prod, before any visitor
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
-| 11 | Owner | Prod apply of the backup buckets, on any open pull request that changes nothing in prod. They are in the program already, so every prod preview shows them until this is done | 13 creates: 5 buckets, 5 lifecycles, 3 locks. After the apply a second `/pulumi prod preview` shows no change | **Permanent**, see [the locks](#the-locks-of-step-11) |
-| 12 | Claude, owner approves | `edgeTls.enabled: true` and `edgeCache.enabled: true` in `Pulumi.main.yaml`, prod apply. Then purge the zone `vilnacrm.com` as in step 4 | 6 creates: 4 zone settings, `edge-waf-managed` and `edge-cache-static-no-store` | The settings stay when the switches are off. Change them in the dashboard |
-| 13 | Claude, owner merges | Pull requests A and B of [Switching on the platform in prod](prod-switch-on.md), one after the other | The check of each step there | [Going back](prod-switch-on.md#going-back) there |
+| 11 | Owner | Done on 2026-12-23, before step 3: prod apply of the backup buckets, on any open pull request that is up to date with `main` and changes nothing in `pulumi/clusters`. They were in the program already, so every prod preview showed them until then | 13 creates: 5 buckets, 5 lifecycles, 3 locks. After the apply a second `/pulumi prod preview` shows no change | **Permanent**, see [the locks](#the-locks-of-step-11) |
+| 12 | Claude, owner approves | Right after step 4, on the pull request of step 3: the prod apply. Purge the zone `vilnacrm.com` as in step 4. Then the owner merges the pull request and starts **Contabo Drift** by hand: it reads the new rule back for the first time and must be clean | 6 creates: 4 zone settings, `edge-waf-managed` and `edge-cache-static-no-store` | Change the settings in the dashboard. They are protected like the rule of step 3 |
+| 13 | Claude, owner merges | Pull requests A (merged on 2026-12-23) and B of [Switching on the platform in prod](prod-switch-on.md), one after the other | The check of each step there | [Going back](prod-switch-on.md#going-back) there |
 | 14 | Claude | `dig +short vilnacrm.com`, and the same for `www` and `app` | No answer. If there is one, the owner writes the record down and deletes it right before the approval of step 18 or 19 | Write the old value back in the dashboard |
 
 ## Part 3: open prod
@@ -95,15 +113,14 @@ Then go on with step 25 of the [release order](service-release.md#owner-steps) (
 
 ## The locks of step 11
 
-This step cannot be tried first, and it can wait: only step 12 and later need it, because they share the
-preview. Read this before you approve it.
+This step was applied on 2026-12-23. What it means from now on:
 
 - `key-escrow` gets a lock **without an end**. No object in it can be deleted or overwritten, also not by us.
   The pre-apply guard accepts a lock only as a create, so the pipeline can never change or remove it.
 - `log-archive` keeps every object for 400 days, `backups-copy-locked` for 30 days. The same guard rule applies.
 - All three buckets are empty at the start and cost nothing until something writes to them.
-- The apply is wrong if the preview shows another period, another bucket name or another account. The guard checks
-  all three ([R2 buckets](r2-buckets.md)). Compare the periods with your intention, because the guard cannot know it.
+- The apply would have been wrong with another period, another bucket name or another account. The guard checks
+  all three ([R2 buckets](r2-buckets.md)).
 
 ## Where older pages differ
 
