@@ -114,7 +114,10 @@ class Cluster:
             (r"--tls --cacert /client/ca.crt get x", "NOAUTH Authentication required."),
             (r"user-service get rl:|user-service set cs:", "NOPERM keys"),
             (r"gateway-service get us:|1 us:drill", "NOPERM keys"),
-            (r"(scan 0|keys '\*'|flushall|config get '\*'|acl list)$", "NOPERM"),
+            (
+                r"(scan 0|keys '\*'|flushall|config get '\*'|acl list|on bcast)$",
+                "NOPERM",
+            ),
             (r"valkey-client .*user notification-service get us:drill", "WRONGPASS"),
             (r"valkey-history-0.*user user-service", "WRONGPASS"),
             (r"incr |zadd |eval ", "1"),
@@ -270,8 +273,9 @@ def test_a_failed_drill_leaves_evidence_and_no_cluster(
 
 
 def test_keep_leaves_the_cluster(cluster: Cluster, deps: Any, repo: Path) -> None:
-    argv = ["--root", str(repo), "--keep", "--only", "memory"]
+    argv = ["--root", str(repo), "--keep", "--only", "memory", "--network", "own"]
     assert me.main(argv, deps) == 0
+    assert any("cluster create" in c and "--network own" in c for c in cluster.calls)
     assert not any("cluster delete" in call for call in cluster.calls)
     assert deps.workdir("").exists()
 

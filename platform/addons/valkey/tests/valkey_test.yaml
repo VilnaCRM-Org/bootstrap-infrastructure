@@ -55,6 +55,8 @@ tests:
       - matchRegex: {path: 'data["cache.users"]', pattern: "api-gateway-service .*~rl:\\*"}
       - matchRegex: {path: 'data["history.users"]', pattern: "notification-service .*~nh:\\*"}
       - notMatchRegex: {path: 'data["cache.users"]', pattern: "[ ]~\\*|allkeys|nopass"}
+      # CLIENT TRACKING with BCAST reports the keys of every service.
+      - notMatchRegex: {path: 'data["cache.users"]', pattern: "@connection|tracking|@all [^-]*[+]@all"}
   - it: refuses two services that share a prefix
     set:
       enabled: true

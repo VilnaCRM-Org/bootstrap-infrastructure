@@ -122,7 +122,9 @@ def wait_for(run: Run, what: str, check: Callable[[], bool], limit: float) -> fl
 # ------------------------------------------------------------------------- setup
 
 
-def create_cluster(cfg: pt.E2EConfig, deps: pt.Deps, state: pt.E2EState) -> None:
+def create_cluster(
+    cfg: pt.E2EConfig, deps: pt.Deps, state: pt.E2EState, network: str
+) -> None:
     """Create three nodes, so that no two brokers share one."""
     tool = state.tools["k3d"]
     state.cluster_started = True
@@ -133,6 +135,7 @@ def create_cluster(cfg: pt.E2EConfig, deps: pt.Deps, state: pt.E2EState) -> None
     argv += ["--kubeconfig-update-default=false", "--kubeconfig-switch-context=false"]
     argv += ["--api-port", f"{pt.LOOPBACK}:{deps.free_port(pt.LOOPBACK)}"]
     argv += ["--wait", "--timeout", f"{cfg.timeout}s"]
+    argv += ["--network", network] if network else []
     pt._call(deps.runner, argv, timeout=cfg.timeout + 120)
     argv = [tool, "kubeconfig", "write", cfg.name, "--output", str(cfg.kubeconfig)]
     pt._call(deps.runner, argv, timeout=60)
@@ -808,6 +811,7 @@ def valkey_isolation_drill(run: Run) -> None:
         ("user-service", cache, "flushall"),
         ("user-service", cache, "config get '*'"),
         ("user-service", cache, "acl list"),
+        ("user-service", cache, "client tracking on bcast"),
         ("notification-service", cache, "get us:drill"),
         ("user-service", history, "get nh:drill"),
     )
@@ -882,7 +886,8 @@ def history_drill(run: Run) -> None:
     ask(run, service, host, "del nh:{drill}:z")
     before = rebuild_history(run)
     ask(run, service, host, "set nh:{drill}:w 5")
-    kill(run, VALKEY, "valkey-history-0")
+    run.deps.sleep(2.0)
+    kill(run, VALKEY, "valkey-history-0", "valkey-history-1")
     run.deps.sleep(2.0)
     wait_history(run)
     kept = ask(run, service, "valkey-history-0", "zcard nh:{drill}:z")
@@ -914,7 +919,7 @@ def wait_history(run: Run) -> None:
 
     def paired() -> bool:
         text = ask(run, "notification-service", "valkey-history-0", "cluster nodes")
-        return "slave" in text and "fail" not in text
+        return "slave" in text and "fail" not in text and len(text.splitlines()) == 2
 
     wait_for(run, "the replica of the history", paired, 120)
 
@@ -1014,12 +1019,14 @@ def diagnose(run: Run) -> None:
         print(run.attempt(*argv, f"app.kubernetes.io/name={name}")[1])
 
 
-def execute(cfg: pt.E2EConfig, deps: pt.Deps, only: Sequence[str]) -> None:
+def execute(
+    cfg: pt.E2EConfig, deps: pt.Deps, only: Sequence[str], network: str = ""
+) -> None:
     """Create the cluster, run the drills and delete the cluster again."""
     state = pt.E2EState()
     try:
         state.tools = pt._install_tools(cfg, deps)
-        create_cluster(cfg, deps, state)
+        create_cluster(cfg, deps, state, network)
         kubeconfig = str(cfg.kubeconfig)
         kube = pt.Kube(state.tools["kubectl"], kubeconfig, deps.runner, cfg.timeout)
         kube = replace(kube, sleep=deps.sleep, monotonic=deps.monotonic)
@@ -1045,6 +1052,9 @@ def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:
     parser.add_argument("--root", default=str(pt.DEFAULT_ROOT))
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument(
+        "--network", default="", help="use this Docker network, not a new one"
+    )
     names = [name for name, _drill in DRILLS]
     parser.add_argument("--only", action="append", choices=names, default=[])
     args = parser.parse_args(argv)
@@ -1054,7 +1064,7 @@ def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:
     repo = Path(args.root).resolve()
     cfg = pt.E2EConfig(repo, "k3d", name, work, args.keep, args.timeout)
     try:
-        execute(cfg, deps, args.only)
+        execute(cfg, deps, args.only, args.network)
     except (pt.E2EError, pt.ToolError, pt.UsageError) as exc:
         print(f"messaging e2e failed: {exc}", file=sys.stderr)
         return 1

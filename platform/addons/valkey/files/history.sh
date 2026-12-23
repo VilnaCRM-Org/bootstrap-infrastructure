@@ -42,6 +42,18 @@ follow() {
   done
 }
 
+# A pod that came back without its volume has a new id. The old one stays in the lists of
+# both pods as a failed node with the name of this pod, until somebody removes it.
+forget() {
+  id="$(ask "$self" 6379 cluster myid)"
+  for pod in "$self" "$peer"; do
+    ask "$pod" 6379 cluster nodes | grep -F ",$(address "$self") " | cut -d ' ' -f 1 |
+      while read -r node; do
+        [ "$node" = "$id" ] || ask "$pod" 6379 cluster forget "$node"
+      done
+  done
+}
+
 write_users /etc/valkey/config/history.users > "$run/users.acl"
 {
   write_tls 6379
@@ -58,6 +70,6 @@ write_users /etc/valkey/config/history.users > "$run/users.acl"
   echo "primaryuser platform"
   echo "primaryauth $REDISCLI_AUTH"
 } > "$run/valkey.conf"
-(join && follow) &
+(join && follow && forget) &
 unset REDISCLI_AUTH
 exec valkey-server "$run/valkey.conf"

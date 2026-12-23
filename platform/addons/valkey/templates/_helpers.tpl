@@ -47,10 +47,12 @@
 
 {{/*
 The rights of a service: data commands on its own keys. No command that names keys of
-others (SCAN, KEYS, RANDOMKEY, DBSIZE), changes the server, or loads code for all.
+others (SCAN, KEYS, RANDOMKEY, DBSIZE), changes the server, or loads code for all. The
+commands of a connection are listed one by one: `CLIENT TRACKING` with BCAST would report
+every changed key of every service, whatever the key patterns of the user say.
 */}}
 {{- define "valkey.commands" -}}
--@all +@read +@write +@connection +@transaction +@scripting -@admin -@dangerous -scan -randomkey -dbsize -function -script|flush -script|kill +info
+-@all +@read +@write +hello +auth +ping +echo +quit +reset +select +command +client|id +client|getname +client|setname +client|setinfo +client|reply +client|no-touch +@transaction +@scripting -@admin -@dangerous -scan -randomkey -dbsize -function -script|flush -script|kill +info
 {{- end -}}
 
 {{- define "valkey.labels" -}}

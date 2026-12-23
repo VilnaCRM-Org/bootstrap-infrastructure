@@ -19,8 +19,8 @@ Test has one pod per store and no Sentinel.
 - A full store **refuses writes** (`noeviction`). An evicted lockout counter would let an
   attacker continue, and the rate limits of the gateway expect it. So every key of the cache
   needs an expiry.
-- No service may run administrative commands or list keys (`KEYS`, `SCAN`, `FLUSHALL`,
-  `CONFIG`, `ACL`).
+- No service may run administrative commands (`FLUSHALL`, `CONFIG`, `ACL`) or see the names of
+  foreign keys (`KEYS`, `SCAN`, `CLIENT TRACKING`).
 - Nothing here is the only copy of business data. PostgreSQL has it.
 
 ## Keys
