@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -126,7 +127,7 @@ class History:
             return RECORD.replace("a" * 40, self.prod), "blob"
         found = self.trees[ref].get(path)
         if found and found[1] == "binary":
-            b"\xff".decode()
+            raise web.NotTextError(path)
         return (found[1], "blob") if found else None
 
     def call(self, method: str, path: str, payload: Any = None) -> Any:
@@ -526,12 +527,32 @@ def test_a_range_that_is_not_ahead_or_too_long_is_refused(
 def test_a_service_needs_a_baseline_and_a_full_commit() -> None:
     history: Any = History()
     with pytest.raises(ro.OriginError, match="no reviewed first commit"):
-        ro.Origin(history, "VilnaCRM-Org/crm").check("1" * 40)
+        ro.Origin(history, "VilnaCRM-Org/unknown").check("1" * 40)
     with pytest.raises(ro.OriginError, match="not a full SHA"):
         ro.Origin(history, REPO).check("main")
 
 
+def test_a_merger_of_one_service_is_not_trusted_for_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(ro.MERGERS, "crm", {7: "somebody"})
+    pull = {
+        "base": {"repo": {"full_name": ""}, "ref": "main"},
+        "merged": True,
+        "auto_merge": None,
+        "merged_by": {"type": "User", "id": 7, "login": "somebody"},
+    }
+    for service, trusted in (("crm", True), ("website", False)):
+        repo = f"VilnaCRM-Org/{service}"
+        pull["base"]["repo"]["full_name"] = repo  # type: ignore[index]
+        github: Any = SimpleNamespace(call=lambda _method, _path: pull)
+        reason = ro.Origin(github, repo)._untrusted_merge(1, "a" * 40, "b" * 40)
+        assert (reason == "") is trusted
+
+
 def test_the_lists_are_short_and_hold_no_app() -> None:
-    assert ro.MERGERS == {9444106: "Kravalg"}
+    owner = {9444106: "Kravalg"}
+    assert ro.MERGERS == {"website": owner, "crm": owner}
     assert all(rr.SHA_RE.fullmatch(sha) for sha in ro.BASELINES.values())
+    assert set(ro.BASELINES) == {"website", "crm"}
     assert web.GITHUB_API == "https://api.github.com"

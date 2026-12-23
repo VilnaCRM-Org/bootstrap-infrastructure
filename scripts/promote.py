@@ -37,7 +37,7 @@ from _deploy_switch import is_deployed
 from _holds import HOLD_LABEL, active_holds
 from _release_change import ChangeError
 from _release_history import Releases
-from _release_http import GitHub, HttpError, Opener, default_opener
+from _release_http import GitHub, HttpError, NotTextError, Opener, default_opener
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from _run_plan import PlanError, seal
@@ -364,6 +364,11 @@ def _kept(
     return load(args.state_out.read_text(encoding="utf-8"), args.service, now)
 
 
+def _is_final(error: HttpError, failures: int) -> bool:
+    """Return whether another look cannot help; a file that is no text is no outage."""
+    return isinstance(error, NotTextError) or failures == MAX_FAILURES
+
+
 def _wait_for(
     args: argparse.Namespace, world: World, selector: Selector
 ) -> tuple[Seen, str]:
@@ -383,7 +388,7 @@ def _wait_for(
                 prove(selector.github, selector.verifier, seen.release)
         except HttpError as error:
             failures += 1
-            if failures == MAX_FAILURES or world.now() + PAUSE > end:
+            if _is_final(error, failures) or world.now() + PAUSE > end:
                 raise
             known = _kept(args, known, int(world.now()))
             print(f"::warning::{error}; looking again")

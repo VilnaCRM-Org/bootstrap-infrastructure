@@ -73,13 +73,16 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
     assert alert["permissions"] == {}
     assert job["permissions"] == {"issues": "write"}
     run = "github.event.workflow_run"
+    release = ".github/workflows/release-pr.yml"
+    promote = ".github/workflows/promote.yml"
+    # A run-name replaces the name of a run, so the condition uses the path.
     # A newer waiting run cancels an older one of the release workflows every day.
     assert " ".join(job["if"].split()) == (
         f"""(contains(fromJSON('["failure", "timed_out"]'), {run}.conclusion) """
         f"|| ({run}.conclusion == 'cancelled' "
-        f"""&& !contains(fromJSON('["Release PR", "Promote"]'), {run}.name))) """
+        f"""&& !contains(fromJSON('["{release}", "{promote}"]'), {run}.path))) """
         f"&& ({run}.event == 'schedule' "
-        f"|| ({run}.event == 'workflow_run' && {run}.name == 'Promote'))"
+        f"|| ({run}.event == 'workflow_run' && {run}.path == '{promote}'))"
     )
     for path in ("release-pr.yml", "promote.yml"):
         watched = yaml.safe_load((ALERT_PATH.parent / path).read_text(encoding="utf-8"))

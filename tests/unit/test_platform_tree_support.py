@@ -317,6 +317,10 @@ def add_tenancy(root: Path, *extra: str) -> Path:
     website = load(root, f"{TENANTS}/website.yaml")
     website["tenant"]["deploy"] = {"test": False, "prod": False}
     write(root, f"{TENANTS}/website.yaml", website)
+    # The synthetic tree is the website-only tree: other real tenants stay out.
+    for other in (ROOT / "platform/tenancy/tenants").glob("*.yaml"):
+        if other.stem != "website":
+            (root / TENANTS / other.name).unlink()
     for name in extra:
         shutil.copy(FIXTURES / f"tenants/{name}.yaml", root / TENANTS / f"{name}.yaml")
     argv = ["projects", "--write", "--root", str(root)]

@@ -7,7 +7,9 @@ name: Nightly Failure Alert
 # out nothing and runs no code from the failed run. A job that reaches its time
 # limit can end the run as cancelled, so that conclusion alerts too, but not for the
 # release workflows, where a newer waiting run replaces an older one every day. Only an
-# issue that this workflow's bot opened is reused.
+# issue that this workflow's bot opened is reused. The name of a run is its `run-name`,
+# for example `Promote crm`, so each service has its own issue and the conditions below
+# use the path.
 on:
   workflow_run:
     workflows:
@@ -34,10 +36,10 @@ jobs:
     if: >-
       (contains(fromJSON('["failure", "timed_out"]'), github.event.workflow_run.conclusion)
       || (github.event.workflow_run.conclusion == 'cancelled'
-      && !contains(fromJSON('["Release PR", "Promote"]'), github.event.workflow_run.name)))
+      && !contains(fromJSON('[".github/workflows/release-pr.yml", ".github/workflows/promote.yml"]'), github.event.workflow_run.path)))
       && (github.event.workflow_run.event == 'schedule'
       || (github.event.workflow_run.event == 'workflow_run'
-      && github.event.workflow_run.name == 'Promote'))
+      && github.event.workflow_run.path == '.github/workflows/promote.yml'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

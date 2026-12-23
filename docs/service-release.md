@@ -50,11 +50,11 @@ GitHub reports a conflict.
 
 ### When the workflows run
 
-`release-pr.yml` and `promote.yml` ask GitHub for a run every 15 minutes, but GitHub drops most of these runs. On
+`release-pr.yml` and `promote.yml` ask GitHub for a run every 15 minutes for each service, but GitHub drops most of these runs. On
 2026-12-22 and 23 they got one scheduled run in about 4 to 7.5 hours, and GitHub promises no upper limit. Nothing is lost by it, only time:
 
 - **A release pull request can come hours late.** When a publish is finished and no pull request opens, a maintainer
-  starts **Release PR** by hand (Actions, or `gh workflow run release-pr.yml`). The publish workflow does not
+  starts **Release PR** by hand with the service (Actions, or `gh workflow run release-pr.yml -f service=website`). The publish workflow does not
   start it, because a service holds no credential for this repository. A scheduled run looks every 10 minutes for 5 hours,
   until it finds a release, and the next one takes over. A release pull request that is open or was closed ends the look at
   once, so after closing one start the workflow by hand for a newer build.
@@ -86,7 +86,7 @@ A release is refused unless every commit of `main` up to it is one of these:
 
 | Commit | Accepted when |
 | --- | --- |
-| Merge of a pull request to `main` | A person in `MERGERS` of `scripts/_release_origin.py` merged it, and not through auto-merge. An approval is not required |
+| Merge of a pull request to `main` | A person whom `MERGERS` of `scripts/_release_origin.py` names for this service merged it, and not through auto-merge. An approval is not required |
 | Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the `version` line of `package.json`; every other byte stays the same |
 | Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
 
@@ -113,7 +113,9 @@ What the check cannot see:
 
 ## Promotion to prod
 
-`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. It decides
+`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
+works for one service. The CRM has its own schedule, its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
+environment, and it is still off ([CRM launch](crm-launch.md)). This page describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
 no key. The job `promote` starts only for a release that passes; see [How prod moves](#how-prod-moves).
 
@@ -195,7 +197,7 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
+| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
 lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads

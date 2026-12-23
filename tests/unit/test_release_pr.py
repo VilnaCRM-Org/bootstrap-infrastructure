@@ -48,6 +48,32 @@ def record(sha: str = C1, **overrides: str) -> rr.ReleaseRecord:
     return rr.ReleaseRecord(**values)
 
 
+def rules() -> dict[str, list[Any]]:
+    """Return the rules of docs/automatic-releases.md, by branch."""
+    check = {"context": "release / Release shape", "integration_id": 15368}
+    reviewer = {
+        "file_patterns": ["*", "**", "!deploy/chart/release.yaml"],
+        "minimum_approvals": 1,
+    }
+    return {
+        "main": [
+            {"type": "deletion"},
+            {"type": "non_fast_forward"},
+            {"type": "pull_request", "parameters": {}},
+            {"type": "pull_request", "parameters": {"required_reviewers": [reviewer]}},
+            {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": [check]},
+            },
+        ],
+        "release/*": [{"type": name} for name in ("creation", "update", "deletion")],
+        "deploy/prod": [
+            {"type": name}
+            for name in ("creation", "update", "deletion", "non_fast_forward")
+        ],
+    }
+
+
 class FakeGitHub:
     """The parts of the GitHub API that the helper uses, for one repository."""
 
@@ -70,6 +96,12 @@ class FakeGitHub:
         self.error: tuple[str, int] | None = None
         self.runs: list[dict[str, Any]] = [{}]
         self.more_runs = 0
+        self.rules = rules()
+        self.lists = {
+            "git/trees/": self._tree_at,
+            "rules/branches/": self._rules,
+            "actions/workflows/": self._publish_runs,
+        }
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
         assert repo == REPO and path == rr.RELEASE_PATH
@@ -107,12 +139,11 @@ class FakeGitHub:
         return getattr(self, f"_{method.lower()}")(tail, payload)
 
     def _get(self, path: str, _payload: Any) -> Any:
-        if path.startswith("git/trees/"):
-            return self._tree(path.split("/")[2].removesuffix("?recursive=1"))
         if path.startswith("compare/"):
             return self._compare(*path.removeprefix("compare/").split("..."))
-        if path.startswith("actions/workflows/"):
-            return self._publish_runs(path)
+        for begin, answer in self.lists.items():
+            if path.startswith(begin):
+                return answer(path)
         if path.startswith("commits?"):
             assert path.startswith(f"commits?sha={self.history[-1]}&per_page=")
             return [{"sha": item} for item in reversed(self.history)]
@@ -137,6 +168,11 @@ class FakeGitHub:
             self.heads["f" * 40] = pull["head"]["ref"]
         return found
 
+    def _rules(self, path: str) -> list[Any]:
+        branch, _, query = path.removeprefix("rules/branches/").partition("?")
+        assert query == "per_page=100"
+        return self.rules["release/*" if branch.startswith("release/") else branch]
+
     def _publish_runs(self, path: str) -> dict[str, Any]:
         """Return ``runs``; what a run does not name is that of a good one."""
         begin = "actions/workflows/publish.yml/runs?head_sha="
@@ -152,6 +188,9 @@ class FakeGitHub:
         }
         runs = [{**good, **run} for run in self.runs]
         return {"total_count": len(runs) + self.more_runs, "workflow_runs": runs}
+
+    def _tree_at(self, path: str) -> dict[str, Any]:
+        return self._tree(path.split("/")[2].removesuffix("?recursive=1"))
 
     def _tree(self, commit: str) -> dict[str, Any]:
         branch = self.heads.get(commit, "main")
@@ -782,6 +821,67 @@ def test_a_push_during_the_wait_ends_it() -> None:
     assert waiting.pauses == 1
 
 
+def _without(branch: str, kind: str) -> Callable[[dict[str, list[Any]]], None]:
+    def change(found: dict[str, list[Any]]) -> None:
+        found[branch] = [item for item in found[branch] if item["type"] != kind]
+
+    return change
+
+
+def _reviewer(**values: Any) -> Callable[[dict[str, list[Any]]], None]:
+    return lambda found: found["main"][3]["parameters"]["required_reviewers"][0].update(
+        values
+    )
+
+
+def _check(**values: Any) -> Callable[[dict[str, list[Any]]], None]:
+    return lambda found: found["main"][4]["parameters"]["required_status_checks"][
+        0
+    ].update(values)
+
+
+@pytest.mark.parametrize(
+    ("change", "missing"),
+    [
+        (_without("main", "deletion"), "the rules of main"),
+        (_without("main", "non_fast_forward"), "the rules of main"),
+        (_without("main", "required_status_checks"), "the required check"),
+        (_check(integration_id=None), "the required check"),
+        (_check(context="another check"), "the required check"),
+        (_reviewer(minimum_approvals=0), "the review of code"),
+        (_reviewer(file_patterns=["*.md", "!deploy/chart/release.yaml"]), "the review"),
+        (_reviewer(file_patterns=["**"]), "the review of code"),
+        (
+            _reviewer(file_patterns=["**", "!src/**", "!deploy/chart/release.yaml"]),
+            "the review of code",
+        ),
+        (_without("release/*", "creation"), r"the rules of release/\*"),
+        (_without("release/*", "update"), r"the rules of release/\*"),
+        (_without("deploy/prod", "update"), "the rules of deploy/prod"),
+        (lambda found: [item.clear() for item in found.values()], "main, the required"),
+    ],
+)
+def test_the_app_never_merges_where_a_rule_is_missing(
+    change: Callable[[dict[str, list[Any]]], object], missing: str
+) -> None:
+    github = released()
+    change(github.rules)
+    waiting = Waiting(github)
+    with pytest.raises(rp.RefusedError, match=f"waits for a person: .*{missing}"):
+        waiting.open()
+    # The pull request stays open for a person.
+    assert github.pulls[0]["state"] == "open"
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
+def test_the_app_does_not_merge_when_the_rules_cannot_be_read() -> None:
+    github = released()
+    github.error = ("rules/branches/", 403)
+    with pytest.raises(web.HttpError, match="HTTP 403"):
+        Waiting(github).open()
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
 def test_a_person_merges_while_the_switch_is_off() -> None:
     github = released()
     waiting = Waiting(github, auto_merge=False)
@@ -815,7 +915,7 @@ def catalog(root: Path, *names: str) -> Path:
 
 
 def test_the_catalog_of_this_repository_is_the_allow_list(tmp_path: Path) -> None:
-    assert rp.catalog_services(ROOT) == ["website"]
+    assert rp.catalog_services(ROOT) == ["crm", "website"]
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
         rp.catalog_services(tmp_path)
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):

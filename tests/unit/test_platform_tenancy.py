@@ -149,10 +149,16 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
     # TN016 renders the policies of both environments: the website is deployed in both.
     assert sorted(names) == [
         f"tenancy-{name}"
-        for name in (*["admission-policies"] * 2, "api-gateway", "probe-svc", "website")
+        for name in (
+            *["admission-policies"] * 2,
+            "api-gateway",
+            "crm",
+            "probe-svc",
+            "website",
+        )
         for _ in "ab"
     ]
-    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 5
+    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 6
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable and argv[1] == "template"
     assert argv[3] == str(ROOT / "platform/tenancy")
@@ -168,6 +174,7 @@ def test_recorded_pass_renders_match_real_helm(tmp_path: Path) -> None:
     render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
     chart = ROOT / "platform/tenancy"
     files = {
+        "crm": chart / "tenants/crm.yaml",
         "website": chart / "tenants/website.yaml",
         "api-gateway": TENANT_FILES / "api-gateway.yaml",
         "probe-svc": TENANT_FILES / "probe-svc.yaml",
@@ -261,6 +268,7 @@ def test_render_fail_fixture_yields_exactly_its_rule(
 def test_pass_fixtures_are_valid_for_every_tenant() -> None:
     for name, text in PASS.items():
         tenant = {
+            "crm": ROOT / "platform/tenancy/tenants/crm.yaml",
             "website": ROOT / "platform/tenancy/tenants/website.yaml",
             "api-gateway": TENANT_FILES / "api-gateway.yaml",
             "probe-svc": TENANT_FILES / "probe-svc.yaml",
@@ -719,6 +727,8 @@ def test_helm_failure_is_tn014_and_tool_error_is_exit_3(
     code, err = cli(check_args(), failing, capsys)
     assert code == 1
     assert err.strip() == (
+        "TN014 platform/tenancy/tenants/crm.yaml : helm template failed: "
+        "template: boom\n"
         "TN014 platform/tenancy/tenants/website.yaml : helm template failed: "
         "template: boom\n"
         "TN016 platform/addons : cannot render an admission policy add-on: "
@@ -885,7 +895,7 @@ def test_repository_projects_are_what_the_generator_writes(
 ) -> None:
     assert tpt.main(["projects", "--root", str(ROOT)]) == 0
     out = capsys.readouterr().out
-    assert out.count("# --- platform/projects/") == 4
+    assert out.count("# --- platform/projects/") == 6
     assert (ROOT / "platform/projects/website.yaml").read_text(encoding="utf-8") in out
     kustomization = load(ROOT, "platform/projects/kustomization.yaml")
     assert kustomization["resources"][:2] == ["platform-root.yaml", "addon-argocd.yaml"]
@@ -893,14 +903,17 @@ def test_repository_projects_are_what_the_generator_writes(
         ROOT,
         [
             tpt.Tenant(
-                "website",
+                name,
                 "x",
-                load(ROOT, "platform/tenancy/tenants/website.yaml")["tenant"],
+                load(ROOT, f"platform/tenancy/tenants/{name}.yaml")["tenant"],
             )
+            for name in ("crm", "website")
         ],
     ) == {
         rel: (ROOT / rel).read_text(encoding="utf-8")
         for rel in (
+            "platform/projects/crm.yaml",
+            "platform/projects/crm-test.yaml",
             "platform/projects/website.yaml",
             "platform/projects/website-test.yaml",
             "platform/projects/platform-tenancy.yaml",

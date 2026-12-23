@@ -64,7 +64,7 @@ CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
 API_PORT = 6443
 HOLDING = "holding-page"
-ROUTE_NAMESPACES = {HOLDING, "website", "website-test"}
+ROUTE_NAMESPACES = {HOLDING, "crm", "crm-test", "website", "website-test"}
 SECRETS = {
     ("", "Secret"),
     ("bitnami.com", "SealedSecret"),
@@ -72,6 +72,7 @@ SECRETS = {
 }
 ZONES = {"test": "vilnacrmtest.com", "prod": "vilnacrm.com"}
 WEBSITES = {"test": "website-test", "prod": "website"}
+CRMS = {"test": "crm-test", "prod": "crm"}
 CLUSTER_KINDS = pt.ADDON_CLUSTER_KINDS[ADDON]
 
 Docs = Sequence[dict[str, Any]]
@@ -275,13 +276,33 @@ def _availability_problems(docs: Docs) -> Iterator[str]:
         yield "the PodDisruptionBudget must keep one pod and allow one eviction"
 
 
-def _load_ingress(env: str, load: bool) -> list[dict[str, Any]]:
-    """The ingress rule of the load: only its labelled pods of the website."""
+def _with_crm(docs: Docs, env: str, owner: str) -> list[str]:
+    """``owner``, and the CRM after the listener of the app admits it.
+
+    The CRM may own only the host of the app. From then on it needs the load entry point
+    too, or its canary has no requests (docs/crm-launch.md).
+    """
+    admitted = _admitted(_listeners(docs).get("edge/app", {}))
+    return sorted([owner, *({CRMS[env]} & set(admitted))])
+
+
+def _load_owners(docs: Docs, env: str) -> list[str]:
+    return _with_crm(docs, env, WEBSITES[env])
+
+
+def _load_ingress(docs: Docs, env: str, load: bool) -> list[dict[str, Any]]:
+    """The ingress rule of the load: only its labelled pods of the services."""
     if not load:
         return []
-    peer = _namespace_peer(WEBSITES[env])
-    peer["podSelector"] = {"matchLabels": LOAD_PODS}
-    return [{"from": [peer], "ports": _tcp(LOAD_PORT)}]
+    owners = _load_owners(docs, env)
+    listener = _listeners(docs).get(f"{LOAD_GATEWAY}/{LOAD}", {})
+    # The chart writes the peers in the order of the listener.
+    listed = _admitted(listener)
+    names = listed if sorted(listed) == owners else owners
+    peers = [_namespace_peer(name) for name in names]
+    for peer in peers:
+        peer["podSelector"] = {"matchLabels": LOAD_PODS}
+    return [{"from": peers, "ports": _tcp(LOAD_PORT)}]
 
 
 def _network_problems(docs: Docs, env: str, load: bool, tls: bool) -> Iterator[str]:
@@ -299,13 +320,13 @@ def _network_problems(docs: Docs, env: str, load: bool, tls: bool) -> Iterator[s
     if _dig(spec, "ingress") != [
         {"from": [peer], "ports": web},
         {"from": [scraper], "ports": _tcp(METRICS_PORT)},
-        *_load_ingress(env, load),
+        *_load_ingress(docs, env, load),
     ]:
         yield (
             f"ingress must be only TCP {WEB_PORT} (with HTTPS also {TLS_PORT}) from "
             "the cloudflared pods, "
             f"TCP {METRICS_PORT} from vmagent and, with the load, TCP {LOAD_PORT} "
-            f"from the load pods of {WEBSITES[env]}"
+            f"from the load pods of {_load_owners(docs, env)}"
         )
 
 
@@ -399,13 +420,13 @@ def _access_problems(docs: Docs) -> Iterator[str]:
 
 
 def _want_listeners(
-    env: str, load: bool, tls: bool
+    docs: Docs, env: str, load: bool, tls: bool
 ) -> dict[str, tuple[str, int, str | None, list[str]]]:
     """Protocol, port, host and owners of every listener that may exist."""
     zone, website = ZONES[env], WEBSITES[env]
     hosts: dict[str, tuple[str, list[str]]] = {
         "edge/apex": (zone, ["holding-page", website]),
-        "edge/app": (f"app.{zone}", ["holding-page"]),
+        "edge/app": (f"app.{zone}", _with_crm(docs, env, HOLDING)),
         "edge/www": (f"www.{zone}", ["holding-page", website]),
     }
     want: dict[str, tuple[str, int, str | None, list[str]]] = {
@@ -417,13 +438,18 @@ def _want_listeners(
         }
     if load:
         # Never on the public Gateway: a visitor route without sectionName would attach.
-        want[f"{LOAD_GATEWAY}/{LOAD}"] = ("HTTP", LOAD_PORT, None, [website])
+        want[f"{LOAD_GATEWAY}/{LOAD}"] = (
+            "HTTP",
+            LOAD_PORT,
+            None,
+            _load_owners(docs, env),
+        )
     return want
 
 
 def _owner_problems(docs: Docs, env: str, load: bool, tls: bool) -> Iterator[str]:
     """ED008: each listener has its host, its port and its owners only."""
-    want = _want_listeners(env, load, tls)
+    want = _want_listeners(docs, env, load, tls)
     termination = {
         "mode": "Terminate",
         "certificateRefs": [{"group": "", "kind": "Secret", "name": TLS_SECRET}],
@@ -438,7 +464,7 @@ def _owner_problems(docs: Docs, env: str, load: bool, tls: bool) -> Iterator[str
             yield f"listener {name} must be {protocol} {port} for {host}, got {entry}"
         if item.get("tls") != (termination if protocol == "HTTPS" else None):
             yield f"listener {name} must use only the certificate {TLS_SECRET} of HTTPS"
-        if sorted(_admitted(item)) != owners:
+        if sorted(_admitted(item)) != sorted(owners):
             yield f"listener {name} must admit only {owners}, got {_admitted(item)}"
 
 

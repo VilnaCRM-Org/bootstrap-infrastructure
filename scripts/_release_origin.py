@@ -3,6 +3,7 @@
 Until the owner has tightened the rules of ``main``, the key of the App ``vilnacrm-app``
 can put unreviewed code there. So a release is refused unless every commit since the
 reviewed ``BASELINES`` commit is the merge of a pull request by a person in ``MERGERS``.
+Both lists are kept for each service, so an entry for one never counts for another.
 Two Apps may add commits that hold no code: ``vilnacrm-app`` pushes the changelog and
 the version number, and ``vilna-release`` merges ``release.yaml``.
 
@@ -20,12 +21,13 @@ from typing import Any
 
 from _release_change import ChangeError, files
 from _release_history import Releases
-from _release_http import GitHub
+from _release_http import GitHub, NotTextError
 from release_record import RELEASE_PATH, SHA_RE, parse
 
 # Who may merge code that is released: account id and login. The id decides, because a
 # login can be given up and registered again by somebody else.
-MERGERS = {9444106: "Kravalg"}
+OWNER, OWNER_LOGIN = 9444106, "Kravalg"
+MERGERS = {"website": {OWNER: OWNER_LOGIN}, "crm": {OWNER: OWNER_LOGIN}}
 VERSION_BOT = "vilnacrm-app[bot]"
 RELEASE_BOT = "vilna-release[bot]"
 CHANGELOG = "CHANGELOG.md"
@@ -37,7 +39,10 @@ VERSION_LINE_RE = re.compile(
 CONTROL_RE = re.compile(r"[^\t\n\r\x20-\x7e\xa0-\U0010ffff]")
 # The history of a service up to this commit of its main is accepted as it is. The first
 # promotion to prod moves the start of the check forward by itself (``Origin._base``).
-BASELINES = {"website": "80f7d411dbc76690fb3a7e662a682472a8a968ba"}
+BASELINES = {
+    "website": "80f7d411dbc76690fb3a7e662a682472a8a968ba",
+    "crm": "056315097e94b937d872b5c6609c5d8c60159d19",
+}
 PROD_BRANCH = "deploy/prod"
 PROTECTED = {"creation", "update", "deletion", "non_fast_forward"}
 PAGE = 100
@@ -162,7 +167,8 @@ class Origin:
         if pull["auto_merge"]:
             return f"{what} by auto-merge"
         merger = pull["merged_by"] or {}
-        if merger.get("type") == "User" and merger.get("id") in MERGERS:
+        trusted = MERGERS[self.repo.rpartition("/")[2]]
+        if merger.get("type") == "User" and merger.get("id") in trusted:
             return ""
         if merger.get("type") == "Bot" and merger.get("login") == RELEASE_BOT:
             return self._untrusted_change(sha, parent, {RELEASE_PATH})
@@ -203,7 +209,7 @@ class Origin:
         """Return a file as text; raise when it is absent or no plain text."""
         try:
             found = self.github.file(self.repo, name, ref)
-        except UnicodeDecodeError:
+        except NotTextError:
             found = None
         if found is None or CONTROL_RE.search(found[0]):
             raise OriginError(f"{name} of {ref} is missing or not plain text")

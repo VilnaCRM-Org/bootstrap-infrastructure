@@ -33,7 +33,7 @@ from typing import Any
 
 from _release_change import Change, ChangeError
 from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
-from _release_origin import Origin
+from _release_origin import PROD_BRANCH, PROTECTED, Origin
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from _run_plan import PlanError, seal, unseal
@@ -65,6 +65,10 @@ MERGE_WAIT = 15 * 60
 MERGE_PAUSE = 30
 # The caller of service-publish.yml in every service.
 PUBLISH_PATH = ".github/workflows/publish.yml"
+# The required check of service-ci.yml and the App "GitHub Actions" that reports it.
+RELEASE_CHECK = ("release / Release shape", 15368)
+MAIN_RULES = {"pull_request", "deletion", "non_fast_forward"}
+BRANCH_RULES = {"creation", "update", "deletion"}
 # The third failed try in a row ends the wait; a short outage of GitHub does not.
 MAX_FAILURES = 3
 # A scheduled run looks for new builds this long, because GitHub starts most of the
@@ -365,9 +369,10 @@ class Publisher:
         head = self._verify(repo, number, base, record)
         self._supersede(repo, number, record.source_sha)
         # A person reads the warning about the missing files before the merge.
-        wanted = self.auto_merge and not plan.stale
-        state = self._merge(repo, number, head) if wanted else "open"
-        return f"release pull request #{number} is {state}"
+        if not self.auto_merge or plan.stale:
+            return f"release pull request #{number} is open"
+        self._require_rules(repo, number, branch)
+        return f"release pull request #{number} is {self._merge(repo, number, head)}"
 
     def _unchanged(self, found: tuple[str, str] | None, plan: Plan) -> str:
         """Return the blob of ``release.yaml``; refuse when a release came between."""
@@ -375,6 +380,40 @@ class Publisher:
         if found is None or (current.source_sha if current else None) != plan.current:
             raise RefusedError("the released commit changed after the plan was made")
         return found[1]
+
+    def _require_rules(self, repo: str, number: int, branch: str) -> None:
+        """Leave the merge to a person when the service lacks a rule that protects it.
+
+        The answer of GitHub does not name who may bypass a rule.
+        """
+        main = self._rules(repo, "main")
+        missing = [
+            text
+            for text, there in (
+                ("the rules of main", MAIN_RULES <= {item["type"] for item in main}),
+                (f"the required check {RELEASE_CHECK[0]}", _requires_check(main)),
+                ("the review of code by a person", _requires_person(main)),
+                ("the rules of release/*", self._has(repo, branch, BRANCH_RULES)),
+                (
+                    f"the rules of {PROD_BRANCH}",
+                    self._has(repo, PROD_BRANCH, PROTECTED),
+                ),
+            )
+            if not there
+        ]
+        if missing:
+            raise RefusedError(
+                f"#{number} is open and waits for a person: {repo} lacks"
+                f" {', '.join(missing)} (docs/automatic-releases.md)"
+            )
+
+    def _has(self, repo: str, branch: str, wanted: set[str]) -> bool:
+        return wanted <= {item["type"] for item in self._rules(repo, branch)}
+
+    def _rules(self, repo: str, branch: str) -> list[Any]:
+        """Return the active rules of a branch, which need not exist yet."""
+        path = f"repos/{repo}/rules/branches/{branch}?per_page=100"
+        return list(self.github.call("GET", path))
 
     def _merge(self, repo: str, number: int, head: str) -> str:
         """Merge the verified commit as soon as the rules allow it; return the state.
@@ -523,6 +562,29 @@ class Publisher:
             if descends(self.github, repo, match.group(1), source_sha):
                 reason = f"Superseded by #{number}."
                 self._close(repo, item["number"], item["head"]["ref"], reason)
+
+
+def _requires_check(rules: Sequence[Any]) -> bool:
+    """Return whether a merge needs the release check, as GitHub Actions reports it."""
+    return RELEASE_CHECK in {
+        (check["context"], check.get("integration_id"))
+        for item in rules
+        if item["type"] == "required_status_checks"
+        for check in item["parameters"]["required_status_checks"]
+    }
+
+
+def _requires_person(rules: Sequence[Any]) -> bool:
+    """Return whether a person must approve every file but ``release.yaml``."""
+    return any(
+        reviewer["minimum_approvals"] > 0
+        and "**" in reviewer["file_patterns"]
+        and [item for item in reviewer["file_patterns"] if item.startswith("!")]
+        == [f"!{RELEASE_PATH}"]
+        for rule in rules
+        if rule["type"] == "pull_request"
+        for reviewer in rule["parameters"].get("required_reviewers") or []
+    )
 
 
 def _b64(text: str) -> str:

@@ -27,6 +27,27 @@ def steps(job: str) -> list[dict[str, Any]]:
     return JOBS[job]["steps"]
 
 
+SERVICE = (
+    "inputs.service || (github.event.schedule == '14,29,44,59 * * * *' "
+    "&& 'crm') || 'website'"
+)
+
+
+def test_one_run_serves_one_service_of_the_catalog() -> None:
+    # A build of one service would otherwise end the look for the other one.
+    crons = [item["cron"] for item in DOCUMENT[True]["schedule"]]
+    assert crons == ["7,22,37,52 * * * *", "14,29,44,59 * * * *"]
+    choice = DOCUMENT[True]["workflow_dispatch"]["inputs"]["service"]
+    assert (choice["type"], choice["default"]) == ("choice", "website")
+    assert sorted(choice["options"]) == rp.catalog_services(ROOT)
+    # promote.yml compares this title.
+    assert DOCUMENT["run-name"] == "Release PR ${{ " + SERVICE + " }}"
+    promote = (ROOT / ".github/workflows/promote.yml").read_text()
+    assert f"display_title == '{DOCUMENT['name']} crm'" in promote
+    step = next(item for item in steps("plan") if item.get("id") == "plan")
+    assert step["env"]["SERVICE"] == "${{ " + SERVICE + " }}"
+
+
 def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
     assert set(DOCUMENT[True]) == {"schedule", "workflow_dispatch"}
     guard = JOBS["dispatch-guard"]
@@ -101,7 +122,8 @@ def test_only_a_scheduled_run_looks_for_hours_and_blocks_no_maintainer() -> None
     # The rest is for the set-up and the last look. GitHub ends a job after 6 hours.
     assert rp.LOOK_WAIT + 20 * 60 <= plan["timeout-minutes"] * 60 < 6 * 60 * 60
     assert plan["concurrency"] == {
-        "group": "release-pr-look-${{ github.event_name == 'schedule' "
+        "group": "release-pr-look-${{ " + SERVICE + " }}-"
+        "${{ github.event_name == 'schedule' "
         "&& 'schedule' || github.run_id }}",
         "cancel-in-progress": False,
     }

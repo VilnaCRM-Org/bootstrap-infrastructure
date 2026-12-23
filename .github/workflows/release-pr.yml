@@ -1,7 +1,11 @@
 name: Release PR
 
-# S6.3 (issue 438). Looks for newly published commits of the services in the
-# tenant catalog, verifies their signatures and attestations and opens a pull
+# promote.yml reads the service from this title.
+run-name: Release PR ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || 'website' }}
+
+# S6.3 (issue 438). Looks for newly published commits of one service of the tenant
+# catalog: the first cron is the website, the second one the crm, a manual start names
+# it. So a build of one service never ends the look for the other. Verifies their signatures and attestations and opens a pull
 # request in the service repository that changes only deploy/chart/release.yaml.
 # Pull based: a service repository holds no key that can start this workflow.
 # See docs/service-release.md. Off until RELEASE_AUTOMATION_ENABLED is `true`.
@@ -9,20 +13,24 @@ name: Release PR
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
+    - cron: '14,29,44,59 * * * *'
   workflow_dispatch:
     inputs:
       service:
-        description: One service of the tenant catalog; empty checks all of them.
-        type: string
+        description: Service to release. A scheduled run serves the website or the crm by its cron.
         required: false
-        default: ''
+        default: website
+        type: choice
+        options:
+          - website
+          - crm
       source-sha:
-        description: A published commit of main to release instead of the newest one; needs a service.
+        description: A published commit of main to release instead of the newest one.
         type: string
         required: false
         default: ''
       allow-stale-predecessor:
-        description: Urgent fix only. Release an image that lacks the files of the last release; needs a service.
+        description: Urgent fix only. Release an image that lacks the files of the last release.
         type: boolean
         required: false
         default: false
@@ -49,10 +57,10 @@ jobs:
     # A scheduled run looks for hours (LOOK_WAIT in scripts/release_pr.py): GitHub starts
     # most of the scheduled runs hours late or never.
     timeout-minutes: 330
-    # One scheduled run looks at a time and the next one takes over. A run that a
+    # One scheduled run per service looks at a time and the next one takes over. A run that a
     # maintainer starts never waits for it.
     concurrency:
-      group: release-pr-look-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
+      group: release-pr-look-${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || 'website' }}-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -88,7 +96,7 @@ jobs:
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          SERVICE: ${{ inputs.service }}
+          SERVICE: ${{ inputs.service || (github.event.schedule == '14,29,44,59 * * * *' && 'crm') || 'website' }}
           SOURCE_SHA: ${{ inputs.source-sha }}
           # Empty on the schedule; anything but `true` refuses such an image.
           ALLOW_STALE: ${{ inputs.allow-stale-predecessor }}
