@@ -1,6 +1,6 @@
 apiVersion: v2
 name: edge
-description: Traefik edge behind the Cloudflare Tunnel (S3.1, issue 407), its Gateway, the Gateway API CRDs and the hostPort policy (S4.10, issue 428). Disabled in every environment.
+description: Traefik edge behind the Cloudflare Tunnel (S3.1, issue 407), its Gateway, the Gateway API CRDs and the hostPort policy (S4.10, issue 428).
 type: application
 version: 43.3.1
 appVersion: v3.8.3

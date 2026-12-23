@@ -1,5 +1,5 @@
-# Disabled; enable only after test is proven (docs/holding-page.md).
-enabled: false
+# On together with the edge (docs/prod-switch-on.md).
+enabled: true
 replicas: 2
 antiAffinity:
   required: true
@@ -7,7 +7,6 @@ podDisruptionBudget:
   enabled: true
 edgeRole: edge-traefik-prod
 zone: vilnacrm.com
+# The website serves the apex and www (docs/holding-page.md, "Hand over to the website").
 hostnames:
-  - vilnacrm.com
-  - www.vilnacrm.com
   - app.vilnacrm.com

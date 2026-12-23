@@ -452,6 +452,24 @@ def test_issue_body_escapes_every_value(tmp_path: Path) -> None:
     assert "Property names only" in body
 
 
+def test_a_protected_delete_fails_and_names_the_unmerged_pull_request(
+    tmp_path: Path,
+) -> None:
+    """Applied but not merged: Pulumi refuses the delete, so the status is failed."""
+    step = {"op": "delete", "urn": "urn:rule", "oldState": {"type": "t", "inputs": {}}}
+    document = {
+        "steps": [step],
+        "diagnostics": [{"severity": "error", "message": "it is protected"}],
+    }
+    report = drift.build_report("test", [(document, 255)])
+    assert report["status"] == "failed"
+    _code, body, _err = _body(tmp_path, report, "--run-url", RUN_URL)
+    assert "applied but not merged, merge it and start Contabo Drift by hand" in body
+    assert "removed on purpose, the owner's state step" in body
+    _code, other, _err = _body(tmp_path, _report("failed"), "--run-url", RUN_URL)
+    assert "applied but not merged" not in other
+
+
 def test_issue_body_failed_and_clean_texts(tmp_path: Path) -> None:
     """A failed report explains itself; a clean one says no drift."""
     _code, failed, _err = _body(tmp_path, _report("failed"), "--run-url", RUN_URL)

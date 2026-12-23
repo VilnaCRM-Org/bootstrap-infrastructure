@@ -131,14 +131,14 @@ The release passes when all of these are true:
 | --- | --- |
 | No issue with the label `hold-prod` that the owner has not lifted | Issues of the service |
 | Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
-| Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the 2 hours again | The observations |
+| Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the time again. [The first promotion](#the-first-promotion) needs only 30 minutes | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
 | The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible) and of at most 40 minutes, in test **and** in prod | The chart at the released commit in Git |
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
 
 A release that fails a check of the last row stops the run with an error. The other gates only wait. When nothing but the
-2 hours is missing, the same run looks again every 15 minutes. It ends at once when time alone cannot help: a hold, a
+soak is missing, the same run looks again every 15 minutes. It ends at once when time alone cannot help: a hold, a
 deployment of prod without a verdict, a withdrawn release, a chart without the canary analysis. Two failed reads in a row
 are tolerated, the third fails the run.
 
@@ -157,6 +157,16 @@ release pull requests until it is in prod:
 
 **The first release needs two.** The first release that test ever serves has no canary, so it cannot pass. The second one
 can. **The first deployment to prod has no canary for the same reason:** its analysis ran only in test.
+
+### The first promotion
+
+**The very first promotion needs 30 minutes instead of 2 hours,** because nobody visits prod yet (decision of the owner,
+2026-12-23). Every other gate is the same. In one run that is three looks, 15 minutes apart.
+
+It is the first one only while `deploy/prod` does not exist **and** no tag `prod/*` does. Both are read in every look, and no
+input, variable or label changes the time. A read that fails is no answer: the look does not count, and the third one in a
+row fails the run. Right before the write the job `promote` asks again and refuses when the branch exists. From then on
+every promotion needs the 2 hours.
 
 ## How prod moves
 
@@ -239,9 +249,35 @@ here; they are the work of the alerts.
 | The canary is paused, because metrics or load are missing | The watch | About 65 minutes: the hour, two jobs, and the sync. Until then the canary has at most 80 % of the requests |
 | A person starts **Service rollback** | The workflow | Under 3 minutes after its commit during a canary: 90 seconds until Argo CD sees it, and the sync. After a finished canary the old version runs all canary steps, unless the chart has a `rollbackWindow` |
 
-These are targets from the settings. **No number was measured yet.** Owner step 17 measures in test how fast the cluster
+These are targets from the settings. **None of them was measured yet,** only a normal canary in test
+([record](website-prod-record.md#drills)). Owner step 17 measures in test how fast the cluster
 aborts, and how fast a commit arrives. Step 25 measures a rollback in prod. The 5 minutes and the hour are fixed settings
 of the watch.
+
+### Measure from outside
+
+One command shows what visitors get while a canary, an abort, a rollback or a restart runs. It needs no credentials and
+reads only `/version.json`:
+
+```bash
+make measure-site HOST=vilnacrmtest.com UNTIL_SETTLED=1
+```
+
+Start it **before** the merge or the workflow, on a machine that stays awake. Ten clients send about 35 requests a second.
+Every 10 seconds a line shows the share of each version. It ends:
+
+- with `UNTIL_SETTLED=1`, when two versions answered and then one alone for 5 minutes, whichever it is;
+- with Ctrl-C at any time (`make` then adds `Interrupt`, which is no failure), and always after 120 minutes (`MINUTES=<number>` changes that).
+
+The report has the requests per second, the codes, each bad answer, the first and last answer of every version, the longest
+time without a good answer, and start and end of each share of the requests. The shares are found in the answers and not
+read from the cluster, so 49 % or 51 % is a weight of 50. All answers are in `.artifacts/measure-<host>-<time>.jsonl`. To
+print the report again: `python3 scripts/measure_site.py --report <file>`.
+
+- **The clients count as visitors in the analysis of the canary.** More than one 5xx among them can abort it.
+- **An error name instead of a code** (`TimeoutError`, `gaierror`) means that no answer came. It can be your own network, so
+  open another site before you blame the cluster.
+- **`from the cache of Cloudflare`** means that the answer says nothing about the cluster.
 
 **Test has no rollback.** Nobody can put an older `release.yaml` back on `main`, because the [shape
 check](#only-the-release-app-changes-releaseyaml) admits only newer releases from `vilna-release`. The cluster aborts a bad
@@ -377,8 +413,8 @@ note, "Before the key exists".
 | 13 | Claude | The hosts of the holding page in test already belong to the website (done with step 11). Check from outside: 20 answers of `https://vilnacrmtest.com/version.json` in a row name the commit in `release.yaml` of `main` ([Hand over](holding-page.md#hand-over-to-the-website)) |
 | 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm two points first.** (a) For this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). (b) After a promotion has finished, a rollback takes about 11 to 22 minutes, because the old version runs all canary steps again and the fast rollback (`rollbackWindow`) stays off. This is an estimate from the steps. During a canary the cluster stops a bad version by itself, much faster ([How fast a bad version is gone](#how-fast-a-bad-version-is-gone)). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
 | 15 | Claude | Wait until a run of `promote.yml` says `test serves` the first release ([start it by hand](#when-the-workflows-run) if the schedule is late). The history starts empty, and only a release that follows an observed one can pass. If the second release came too early, release one more |
-| 16 | Owner | This release also becomes the first one in prod, and no gate checks that the chart accepts the prod values. The website chart refuses them until `missingChunksNotCached` is set in `values-prod.yaml`, after the [cache rule](cloudflare-edge-tls.md) was checked in test. Then merge the second release pull request, and no other for a little over two hours after its canary has ended. Then the first promotion creates the branch `deploy/prod` |
-| 17 | Claude, owner merges | Measure in test, when `deploy/prod` exists: a bad version that the cluster aborts, and a newer release during a canary ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)). `promote.yml` fails while test names the bad version. Finish with a good one |
+| 16 | Owner | This release also becomes the first one in prod, and no gate checks that the chart accepts the prod values. The website chart refuses them until `missingChunksNotCached` is set in `values-prod.yaml`, after the [cache rule](cloudflare-edge-tls.md) was checked in test. Then merge the second release pull request, and no other for about an hour after its canary has ended ([why not two](#the-first-promotion)). Then the first promotion creates the branch `deploy/prod` |
+| 17 | Claude, owner merges | Measure in test, when `deploy/prod` exists: a bad version that the cluster aborts, and a newer release during a canary ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)). **The steps and the bad version are in [Release drills](release-drills.md)**, drills 1 and 2 |
 
 **Prod**
 
@@ -393,7 +429,7 @@ Visitors reach the new cluster only from step 22 on, after the website was deplo
 | 22 | Claude, owner approves | **Prove the website on `www`.** `publicHosts` of the prod stack with `enabled: true`, `serve: true` and `hosts: [www]`, in one apply. If `www` still has an old record, delete it after the plan and right before you approve the apply; otherwise the apply fails, without harm. Claude then checks from outside: 20 answers of `https://www.vilnacrm.com/version.json` in a row name the commit in `release.yaml` of `deploy/prod`, and the pages and their scripts load. **Do not go on before that** | The way back of step 21 for the holding page, or `serve: false`. For an old record, see below |
 | 23 | Owner | **DNS cutover.** `hosts: [apex, www, app]` in one apply; `serve` stays `true`. If a name still has an old record, delete it after the plan and right before you approve the apply ([Public hosts](cloudflare-access.md#public-hosts-s310)). Claude repeats the check of step 22 on the apex. `app` shows the holding page | The same as in step 22 |
 | 24 | Owner | **End the pause:** set `PROMOTION_AUTOMATION_ENABLED` to `true`. The next run of `promote.yml` watches both hosts and records `healthy` after about five minutes | If it says `failed`, nothing older can be put back: do the way back of step 22, close the `hold-prod` issue when prod is healthy, and release the next version |
-| 25 | Owner | During the canary of the next release start **Service rollback** once, and note the time from its commit until only the old version answers | The release that was replaced does not come back; the next one does |
+| 25 | Owner | During the canary of the next release start **Service rollback** once, and note the time from its commit until only the old version answers ([drill 3](release-drills.md#drill-3-rollback-during-a-canary)) | The release that was replaced does not come back; the next one does |
 
 - **Today no visitor can see a gap.** On 2026-12-22 the public DNS had no address for the apex, `www` and `app` of
   `vilnacrm.com`. So there is no old site under these names to go back to either. Look again in step 18. If `www` has a
@@ -458,7 +494,8 @@ workload cannot write is proposed in #870. If the owner refuses, leave the promo
 
 ### After the first release
 
-The owner decided on 2026-12-22 to do these two steps after the first release.
+The owner decided on 2026-12-22 to do these two steps after the first release. Write the dates, the measurements and the
+7-day window into the [website prod record](website-prod-record.md).
 
 1. **Old App key.** Done for `website`: `autorelease.yml` reads the key from the environment `org-deploy-app`, which admits
    only `main`, and the organisation secret is no longer visible there. Five repositories are left
