@@ -40,6 +40,7 @@ assert_help_target() {
     edge-spike-render
     edge-spike-report
     edge-tls-probe
+    measure-site
     help
     nightly-quality
     publish-pulumi-preview-summary
@@ -363,6 +364,16 @@ EOF
   run make -n edge-tls-probe HOST=example.test WAF=1
   [ "$status" -eq 0 ]
   [[ "$output" == *'--host "example.test" --waf'* ]]
+}
+
+@test "make measure-site measures HOST and passes its options" {
+  run make -n measure-site HOST=example.test
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'uv run python scripts/measure_site.py --host "example.test"'* ]]
+  [[ "$output" != *'--minutes'* ]]
+  run make -n measure-site HOST=example.test MINUTES=30 UNTIL_SETTLED=1
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'--host "example.test" --minutes "30" --until-settled'* ]]
 }
 
 @test "make edge-spike helpers render manifests and recompute the report" {
