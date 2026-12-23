@@ -532,7 +532,17 @@ def test_tree_digest_algorithm_is_stable_and_ignores_noise(tmp_path: Path) -> No
     )
     assert digest == "sha256:" + hashlib.sha256(lines.encode()).hexdigest()
     (chart / ".DS_Store").write_bytes(b"noise")
+    cache = chart / "files" / "__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "report.cpython-314.pyc").write_bytes(b"noise")
     assert pv._tree_digest(chart) == digest
+    # Only what Python writes there is noise.
+    (cache / "report.py").write_bytes(b"code")
+    assert pv._tree_digest(chart) != digest
+    (cache / "report.py").unlink()
+    (chart / "files" / "loose.pyc").write_bytes(b"code")
+    assert pv._tree_digest(chart) != digest
+    (chart / "files" / "loose.pyc").unlink()
     (chart / "templates" / "extra.yaml").write_text("a: 1\n", encoding="utf-8")
     assert pv._tree_digest(chart) != digest
 

@@ -1151,7 +1151,12 @@ def test_walk_merge_and_dig() -> None:
 
 def test_tree_digest_matches_platform_versions(tree: Path) -> None:
     pv = importlib.import_module("platform_versions")
+    before = pt.tree_digest(tree / ADDON)
     write(tree, f"{ADDON}/.DS_Store", b"finder")
+    write(tree, f"{ADDON}/files/__pycache__/report.cpython-314.pyc", b"cache")
+    assert pt.tree_digest(tree / ADDON) == before
+    write(tree, f"{ADDON}/files/__pycache__/report.py", b"code")
+    assert pt.tree_digest(tree / ADDON) != before
     assert pt.tree_digest(tree / ADDON) == pv._tree_digest(tree / ADDON)
 
 
