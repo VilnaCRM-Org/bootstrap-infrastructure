@@ -108,8 +108,9 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     team / identity-provider include, an application with the pinned settings
     and one `{id, precedence: 1}` policy entry (no inline rules), the reviewed
     ingress rules, a proxied CNAME on the committed zone, the committed
-    account id. Any other key (destination, origin request, session or
-    approval setting, comment, `tunnelSecret`) fails closed; snake/camel
+    account id. Any other key (destination, session or approval setting,
+    comment, `tunnelSecret`, or an origin request other than the login check
+    of the status page) fails closed; snake/camel
     twins are refused;
   - the config `tunnelId`, the DNS content and the application's policy id
     must be the real id of the paired expected resource, or the unknown
@@ -517,6 +518,14 @@ ingress tunnel: an Access application with the same policy, login method and ses
 kube API hosts (`zt-app-status-page`), a proxied CNAME that depends on it
 (`zt-dns-status-page`), and a tunnel rule to the Service of the add-on. The rule goes past
 Traefik, so the page also answers while the edge is broken.
+
+With `accessTeam` (the team name before `.cloudflareaccess.com`) the rule also carries
+`originRequest.access`: the connector itself refuses a request without a valid login for
+this application. The program takes the audience tag from the provider output `aud`. The
+guard compares it with the `aud` in the outputs of `zt-app-status-page` in the same
+preview. If that application is new or changes in the same preview, its tag is unknown
+and the guard refuses an update of an existing tunnel config. Then set `accessTeam` in a
+second change, after the `up` that created the application.
 
 It is on for test. Only the boolean `true` counts, any other key is refused, and the program and
 the pre-apply guard refuse it for the stack `main`. While a `REPLACE_WITH_` value is left,

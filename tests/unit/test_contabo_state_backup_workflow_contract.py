@@ -125,6 +125,45 @@ def test_fails_closed_without_the_durable_backend() -> None:
     assert '-z "${R2_ACCOUNT_ID}"' in _steps()[index]["run"]
 
 
+def test_every_export_is_restored_before_it_is_uploaded() -> None:
+    """S39.6: the encrypted file itself is decrypted and imported again."""
+    run = next(s for s in _steps() if "gpg" in s.get("run", ""))["run"]
+    proof = run.split("# Restore proof", 1)[1]
+    for command in (
+        "gpg --batch --yes --decrypt --passphrase-fd 3",
+        "PULUMI_BACKEND_URL=file://${drill}/backend",
+        'init "${STACK}" --secrets-provider passphrase',
+        'import --stack "${STACK}"',
+        '[ "${restored}" != "${exported}" ]',
+        'shred -u "${drill}/${STACK}.json" "${drill}/restored.json"',
+    ):
+        assert command in proof
+    assert "--show-secrets" not in run
+    names = [s.get("uses", s.get("name", "")) for s in _steps()]
+    assert "upload-artifact" in names[-1]
+
+
+def test_alert_job_reports_failures_and_missed_runs_without_a_secret() -> None:
+    """S39.6: a failed or stale backup opens an issue; a good run closes it."""
+    job = JOBS["alert"]
+    assert job["needs"] == ["dispatch-guard", "backup"]
+    assert job["if"].startswith("always()")
+    assert job["permissions"] == {
+        "actions": "read",
+        "contents": "read",
+        "issues": "write",
+    }
+    assert "secrets." not in yaml.safe_dump(job)
+    assert {s["uses"] for s in job["steps"] if "uses" in s} <= PINNED_ACTIONS
+    run = job["steps"][-1]["run"]
+    assert "contabo_drift.py gap" in run
+    assert "contabo-state-backup.yml/runs?event=schedule" in run
+    assert run.index("stale=true") < run.index("stale=false")
+    for command in ("gh issue create", "gh issue comment", "gh issue close"):
+        assert command in run
+    assert float(WORKFLOW["env"]["MAX_GAP_HOURS"]) == 30
+
+
 def test_runs_for_both_stacks_via_a_matrix() -> None:
     """Both the test and prod stacks are backed up."""
     assert JOBS["backup"]["strategy"]["matrix"]["stack"] == ["test", "prod"]

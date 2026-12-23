@@ -1,6 +1,6 @@
 # Cloudflare edge TLS and managed WAF (issue 691, S36.9)
 
-Pulumi (`pulumi/clusters/_edge_tls.py`) manages three zone settings and one
+Pulumi (`pulumi/clusters/_edge_tls.py`) manages four zone settings and one
 managed WAF ruleset for the zone of each environment (`rehearsal` is
 `vilnacrmtest.com`, `main` is `vilnacrm.com`). Everything is off until the
 owner steps below are done.
@@ -12,11 +12,19 @@ owner steps below are done.
 | `edge-always-use-https` | `always_use_https` | `on` |
 | `edge-min-tls-version` | `min_tls_version` | `1.2` |
 | `edge-tls-1-3` | `tls_1_3` | `on` |
+| `edge-browser-cache-ttl` | `browser_cache_ttl` | `0` (respect the origin headers) |
 | `edge-waf-managed` | zone ruleset, phase `http_request_firewall_managed` | executes the Cloudflare Free Managed Ruleset (`77454fe2d30c4220b5701f6fdfb893ba`) for all requests of the zone |
 
 Plain `http://` requests get a permanent redirect to HTTPS, and a TLS 1.1
 client cannot connect to Cloudflare. The zone id and name come from the
 `zeroTrust` stack config object; `edgeTls.enabled` is a separate switch.
+
+The default of `browser_cache_ttl` is 4 hours, and it overrides a shorter
+`Cache-Control` of the origin. On 2026-12-23 `https://vilnacrmtest.com/sw.js` came back
+with `max-age=14400`, so a browser could keep an old service worker for 4 hours after a
+release. With `0` the header of the website reaches the browser unchanged. Check after
+the `up`: `curl -sI https://<zone>/sw.js` shows the value of the website server. The
+setting needs no new permission: the admin token already has `Zone Settings Write`.
 
 Not managed, on purpose:
 
