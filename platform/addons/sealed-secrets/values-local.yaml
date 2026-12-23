@@ -1,0 +1,5 @@
+# The e2e turns this on in its own copy of the repository, with a key that it makes.
+enabled: false
+# The k3d and kind servers get an address from a Docker network.
+apiServer:
+  cidrs: [172.16.0.0/12, 192.168.0.0/16]

@@ -30,6 +30,30 @@ spec:
                 operator: In
                 values:
                   {{- toYaml $listener.namespaces | nindent 18 }}
+    {{- if $.Values.gateway.tls.enabled }}
+    - name: {{ $name }}-tls
+      protocol: HTTPS
+      port: {{ $.Values.traefik.ports.websecure.port }}
+      hostname: {{ $listener.hostname | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - group: ""
+            kind: Secret
+            name: {{ $.Values.gateway.tls.secretName }}
+      allowedRoutes:
+        kinds:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values:
+                  {{- toYaml $listener.namespaces | nindent 18 }}
+    {{- end }}
     {{- end }}
 {{- if include "edge.load" . }}
 ---

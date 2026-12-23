@@ -31,6 +31,34 @@ tests:
                     - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page, website]}
       - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrm.com}
       - equal: {path: "spec.listeners[?(@.name == 'app')].hostname", value: app.vilnacrm.com}
+  - it: with TLS each host has an HTTPS listener with the same owners
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
+    template: templates/gateway.yaml
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 6}
+      - equal:
+          path: "spec.listeners[?(@.name == 'app-tls')]"
+          value:
+            name: app-tls
+            protocol: HTTPS
+            port: 8443
+            hostname: app.vilnacrm.com
+            tls:
+              mode: Terminate
+              certificateRefs: [{group: "", kind: Secret, name: origin-tls}]
+            allowedRoutes:
+              kinds: [{group: gateway.networking.k8s.io, kind: HTTPRoute}]
+              namespaces:
+                from: Selector
+                selector:
+                  matchExpressions:
+                    - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page]}
+  - it: with TLS the connector reaches one port more, and nobody else does
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 8000}, {protocol: TCP, port: 8443}]}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels', value: {app.kubernetes.io/name: cloudflared}}
   - it: only the holding page may own the app host
     template: templates/gateway.yaml
     asserts:

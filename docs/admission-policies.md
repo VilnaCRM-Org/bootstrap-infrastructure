@@ -49,7 +49,7 @@ the website and the holding page hold none. Nothing creates Secrets there by its
 | Argo Rollouts, Traefik | They write none, and their roles do not allow it |
 | Image pulls | The packages are public, so no pull Secret is needed |
 
-Later add-ons can: Sealed Secrets unpacks into the namespace of a SealedSecret,
+Three add-ons that are off could: Sealed Secrets unpacks into the namespace of a SealedSecret,
 cert-manager writes a certificate next to its Certificate, and the replicator copies. For
 these namespaces they would need a reviewed entry in `routeSecrets.exemptions`. It names the
 namespace, the Secret and the one ServiceAccount that may write it, so a service cannot use
@@ -82,8 +82,8 @@ What runs there, from the charts on 2026-12-22:
 
 - **All containers of a pod count,** also init containers, debug containers and image volumes.
   A pod that already runs keeps its images when somebody changes something else in it. The
-  e2e does not try debug containers; a run by hand on kind on 2026-12-22 refused a foreign
-  one. Image volumes are off in Kubernetes 1.34: the API server drops the field before any
+  e2e adds a debug container with a foreign image to a pod, which must be refused, and one with
+  the image of the service, which must pass. Image volumes are off in Kubernetes 1.34: the API server drops the field before any
   policy sees it. Try one again when a new version turns them on.
 - **The lists follow the charts.** A unit test compares them with
   `charts/vilna-service/values.yaml` and `platform/addons/holding-page/values.yaml`. A
@@ -157,7 +157,7 @@ of the open pull requests #842, #843 and #848:
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
 | Role and RoleBinding `status-page-reader` in `holding-page` and `website-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
-| vmagent, cert-manager | In none of these namespaces |
+| vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces |
 
 The e2e tries these bindings and near misses of each, and the Job of the load with near
 misses in the name of Argo Rollouts.
@@ -169,7 +169,7 @@ misses in the name of Argo Rollouts.
 | `Audit` | Admits the object, warns the client and counts the violation in the API server metric `apiserver_validating_admission_policy_check_total` |
 | `Deny` | Refuses the object |
 
-Test is in `Deny`, prod still in `Audit`. The disposable k3d and kind clusters run in `Deny`, where
+Test and prod are in `Deny`. The disposable k3d and kind clusters run in `Deny` too, where
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 

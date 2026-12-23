@@ -19,6 +19,13 @@ gateway:
   # the synthetic load (traefik.ports.load). Only pods of them with the label
   # vilna.io/egress-synthetic-load may send requests there.
   loadNamespaces: []
+  # An HTTPS listener beside each HTTP listener, off by default (S3.2, docs/edge.md, "HTTPS
+  # to the origin"). It needs the values of tests/values/origin-tls.yaml as well; the
+  # render fails without them.
+  tls:
+    enabled: false
+    # The Secret in `edge` with the certificate of all hosts. Only the replicator writes it.
+    secretName: origin-tls
   # Pod ports that Traefik may reach in those namespaces.
   backendPorts: [8080]
 

@@ -1,0 +1,20 @@
+# Turns on the HTTPS listeners (docs/edge.md, "HTTPS to the origin"), on top of an
+# environment's values. scripts/platform_edge.py checks and tests the edge with this file.
+gateway:
+  tls:
+    enabled: true
+traefik:
+  providers:
+    file:
+      content:
+        tls:
+          options:
+            default:
+              minVersion: VersionTLS12
+              alpnProtocols: [h2, http/1.1]
+  ports:
+    websecure:
+      enabled: true
+      http:
+        aliasHeadersStrategy: delete
+        middlewares: [drop-forwarded@file]

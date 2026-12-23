@@ -785,7 +785,14 @@ def test_the_report_lists_the_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
     ("change", "reason"),
     [
         ({"health": "err", "lastError": "no answer from the store"}, "no answer from"),
+        ({"health": "unknown"}, "not run yet"),
         ({"lastEvaluation": "0001-01-01T00:00:00Z"}, "not run yet"),
+        (
+            {"lastEvaluation": "2026-12-23T00:20:00.123456789Z"},
+            "stopped, last run 2026-12-23T00:20:00",
+        ),
+        ({"lastEvaluation": "soon"}, "the time of its last run is unknown"),
+        ({"lastEvaluation": "2026-12-23T00:29:00"}, "the time of its last run is unk"),
     ],
 )
 def test_alerts_without_a_working_query_are_a_warning(
