@@ -382,6 +382,14 @@ no longer derives the backend URL the saved plan was made for. It uploads only a
   Before the upload it restores the encrypted file into an empty file backend on
   the runner and compares the number of resources. Pulumi decrypts every secret
   during that import, so a wrong passphrase fails the job.
+  It also compares every resource with the exported one, without the secret values: an
+  encrypted value counts only by its place. A difference fails the job after the upload.
+- The daily job runs no preview of the restored copy. The Contabo provider asks for a
+  login token as soon as it starts, also for a preview that changes nothing (checked on
+  2026-12-23), and this job holds no Contabo credential on purpose. Two other checks cover
+  it together: the restored resources equal the exported ones, and the nightly
+  `contabo-drift.yml` previews the live state. The drill of S39.6 with the R2 copy and a
+  custodian key stays open.
 - The job `alert` opens the issue "Contabo state backup failed or is stale" when
   an export fails, or when the previous scheduled run was cancelled or is older
   than 30 hours. The next good run closes it. A disabled schedule starts no run, so

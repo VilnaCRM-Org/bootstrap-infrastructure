@@ -173,7 +173,7 @@ Cluster bootstrap secrets (k3s token, WireGuard and sealing keys, Argo CD GitHub
 The Cloudflare Tunnel, the Access policies for admin `kubectl`, the in-cluster
 ingress connector and the Contabo VNC break-glass runbook are in
 [Cloudflare Tunnel and Access](cloudflare-access.md).
-The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it.
+The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it.
 
 The signature check of images in the cluster (prepared, off) is in [Image signatures](image-signatures.md), the check without internet access in [Offline signatures](offline-signatures.md).
 The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).

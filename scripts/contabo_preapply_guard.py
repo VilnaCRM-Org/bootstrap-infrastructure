@@ -143,7 +143,14 @@ TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
 # Public hosts (issue 416): key -> label of the zone. Mirrors
 # pulumi/clusters/_zero_trust.py (PUBLIC_LABELS, EDGE_SERVICES, OFREP_PATH); a
 # unit test keeps them equal.
-PUBLIC_KEYS = {"apex": "", "www": "www.", "app": "app.", "flags": "flags."}
+PUBLIC_KEYS = {
+    "apex": "",
+    "www": "www.",
+    "app": "app.",
+    "api": "api.",
+    "shadow-api": "shadow-api.",
+    "flags": "flags.",
+}
 PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
 # The status page of the test cluster (issue 384), an independent copy as well.
 ZT_STATUS_KEY = "status-page"

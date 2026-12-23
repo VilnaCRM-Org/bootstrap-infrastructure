@@ -1703,7 +1703,7 @@ def test_placeholder_idp_still_declares_public_records_and_says_admin_only(
     assert "admin (kube-<node>) DNS" in warning
 
 
-@pytest.mark.parametrize("hosts", [None, ["apex", "www", "app"]])
+@pytest.mark.parametrize("hosts", [None, ["apex", "www", "app"], ["api", "shadow-api"]])
 @pytest.mark.parametrize("mode", ["create", "existing"])
 def test_public_hosts_pass_the_zero_trust_content_check(
     monkeypatch: pytest.MonkeyPatch, mode: str, hosts: list[str] | None
@@ -1735,7 +1735,7 @@ def test_public_hosts_pass_the_zero_trust_content_check(
                 state.update(_depend(rec, guard, kind, kwargs, urn_of))
             steps.append({"op": op, "urn": urn_of(token, name), "newState": state})
     records = [s for s in steps if s["urn"].split("::")[-1].startswith("zt-dns-public")]
-    assert len(records) == (4 if hosts is None else 3)
+    assert len(records) == (4 if hosts is None else len(hosts))
     result = guard.check_zero_trust({"steps": steps}, config)
     assert result.ok, result.findings
     # A flags record the committed config does not declare is refused.
@@ -1770,6 +1770,23 @@ def test_hosts_subset_serves_apex_www_app_and_declares_no_flags(
         "zt-dns-public-www",
     ]
     assert rec.exports["publicHosts"] == PUBLIC_NAMES[:3]
+
+
+def test_hosts_api_and_shadow_api_go_to_the_edge_before_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S3.7: whole hosts to the edge service, in the order that the guard expects."""
+    hosts = ["flags", "shadow-api", "api"]
+    rec = _run(monkeypatch, _settings(publicHosts=_public(hosts=hosts)))
+    assert _ingress_config(rec)["ingresses"] == [
+        {"hostname": "api.example.test", "service": EDGE},
+        {"hostname": "shadow-api.example.test", "service": EDGE},
+        {"hostname": "flags.example.test", "path": OFREP, "service": EDGE},
+        {"hostname": "flags.example.test", "service": "http_status:404"},
+        {"service": "http_status:404"},
+    ]
+    names = ["api.example.test", "shadow-api.example.test", "flags.example.test"]
+    assert rec.exports["publicHosts"] == names
 
 
 def test_hosts_flags_only_declares_the_flags_record_and_rules(
