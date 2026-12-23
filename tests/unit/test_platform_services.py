@@ -443,7 +443,8 @@ def test_tn016_the_real_addon_passes_only_with_deny() -> None:
         found = tps.enforced_policies(ROOT, env, render("Deny", "Deny"))
         assert found == set(tps.REQUIRED_POLICIES)
         # Each switch alone leaves the other policies open, so it is not enough.
-        images = {"vilna-tenancy-images", "vilna-tenancy-load-jobs"}
+        load = {"vilna-tenancy-load-jobs", "vilna-tenancy-load-cronjobs"}
+        images = {"vilna-tenancy-images", *load}
         assert tps.enforced_policies(ROOT, env, render("Audit", "Deny")) == images
         found = tps.enforced_policies(ROOT, env, render("Deny", "Audit"))
         assert found == set(tps.REQUIRED_POLICIES) - images

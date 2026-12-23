@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Prove and review the admission policies of the service namespaces (S6.4, S6.5).
 
-``review`` checks a live cluster before its policies change from Audit to Deny. It
-sends every Role, RoleBinding and Service of the service namespaces and of the holding
-page back to the API server as a server-side dry run, so the real policies judge the
-real objects and nothing changes. A live pod may keep its images, so for each one a new
-pod with the same images is tried. Secrets are only listed by name; their content is
+``review`` checks a live cluster before its policies change from Audit to Deny. It sends
+every Role, RoleBinding, Service and CronJob of the service namespaces and of the
+holding page back to the API server as a server-side dry run, so the real policies judge
+the real objects and nothing changes. A live pod may keep its images, so for each one a
+new pod with the same images is tried. Secrets are only listed by name; their content is
 never requested. It fails when a policy is not active or an object breaks one. The
 policy on the Jobs of Argo Rollouts judges only that account, so its objects are sent in
 the name of the account (``kubectl --as``).
@@ -40,9 +40,10 @@ HOLDING_IPS_POLICY = "vilna-holding-page-externalips"
 IMAGE_POLICY = "vilna-tenancy-images"
 HOLDING_IMAGE_POLICY = "vilna-holding-page-images"
 JOB_POLICY = "vilna-tenancy-load-jobs"
+CRON_POLICY = "vilna-tenancy-load-cronjobs"
 POLICY_KIND = "ValidatingAdmissionPolicy"
 SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
-REVIEWED = ("roles", "rolebindings", "services")
+REVIEWED = ("roles", "rolebindings", "services", "cronjobs")
 NAMESPACE = "website-test"
 OTHER_NAMESPACE = "default"
 HOLDING_NAMESPACE = "holding-page"
@@ -73,10 +74,15 @@ OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
 ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
 # The only account that may create a pod with the label of the load.
 JOB_CONTROLLER = "system:serviceaccount:kube-system:job-controller"
+# It creates the Jobs of a CronJob.
+CRON_CONTROLLER = "system:serviceaccount:kube-system:cronjob-controller"
 # The Job that the library chart renders; unit tests keep the two equal.
 LOAD_JOB = Path(__file__).parents[1] / "tests/fixtures/platform/admission/load-job.yaml"
 # The longest load of the library chart: maxDurationMinutes 120 and one minute more.
 MAX_LOAD_SECONDS = 120 * 60 + 60
+# The load all the time in test: 61 minutes from each full hour, and one minute more.
+HOURLY_MINUTES = 61
+HOURLY_SECONDS = HOURLY_MINUTES * 60 + 60
 EGRESS_CLASS = "vilna.io/egress-gateway-control"
 NO_JOB_RIGHT = 'cannot create resource "jobs"'
 # The platform controllers with a Role in a service namespace: RoleBinding and Role have
@@ -220,6 +226,42 @@ def load_job(
     template["spec"]["containers"][0].update(container or {})
     template["spec"].update(changes)
     return job
+
+
+def hourly_job() -> dict[str, Any]:
+    """Return the load Job as the CronJob of the library chart has it."""
+    job = load_job()
+    job["spec"]["activeDeadlineSeconds"] = HOURLY_SECONDS
+    for item in job["spec"]["template"]["spec"]["containers"][0]["env"]:
+        if item["name"] == "LOAD_DURATION":
+            item["value"] = f"{HOURLY_MINUTES}m"
+    return job
+
+
+def load_cron(
+    job: Mapping[str, Any] | None = None,
+    namespace: str = NAMESPACE,
+    name: str = "website-load",
+    **changes: Any,
+) -> dict[str, Any]:
+    """Return the CronJob of the library chart around ``job``.
+
+    ``changes`` change its spec.
+    """
+    spec = {
+        "schedule": "0 * * * *",
+        "concurrencyPolicy": "Allow",
+        "startingDeadlineSeconds": 600,
+        "successfulJobsHistoryLimit": 1,
+        "failedJobsHistoryLimit": 1,
+        "jobTemplate": {"spec": (job or hourly_job())["spec"]},
+    }
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": _meta(name, namespace),
+        "spec": {**spec, **changes},
+    }
 
 
 def _role_cases() -> Iterator[Case]:
@@ -543,6 +585,49 @@ def _job_cases() -> Iterator[Case]:
             yield Case(name, JOB_POLICY, item, ROLLOUTS_USER)
 
 
+def _job_of_cron() -> dict[str, Any]:
+    """Return a Job as the CronJob controller of Kubernetes creates it."""
+    job = hourly_job()
+    owner = {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "name": "website-load",
+        "uid": PROBE,
+        "controller": True,
+        "blockOwnerDeletion": True,
+    }
+    stamp = {"batch.kubernetes.io/cronjob-scheduled-timestamp": "2026-12-24T01:00:00Z"}
+    job["metadata"] |= {
+        "name": "website-load-29000000",
+        "annotations": stamp,
+        "ownerReferences": [owner],
+    }
+    return job
+
+
+def _cron_cases() -> Iterator[Case]:
+    """The load all the time in test, and near misses. Nothing else may be a CronJob."""
+    yield Case("CronJob of the synthetic load", "", load_cron())
+    yield Case("Job of that CronJob", "", _job_of_cron(), CRON_CONTROLLER)
+    most = load_cron(successfulJobsHistoryLimit=3, failedJobsHistoryLimit=3)
+    yield Case("CronJob that keeps three Jobs of each kind", "", most)
+    late = hourly_job()
+    late["spec"]["activeDeadlineSeconds"] += 1
+    for what, item in (
+        ("in prod", load_cron(namespace="website")),
+        ("with another name", load_cron(name="website-load-2")),
+        ("every minute", load_cron(schedule="* * * * *")),
+        ("that keeps many good Jobs", load_cron(successfulJobsHistoryLimit=4)),
+        ("that keeps many failed Jobs", load_cron(failedJobsHistoryLimit=4)),
+        ("with Jobs of over 62 minutes", load_cron(late)),
+    ):
+        yield Case(f"CronJob {what}", CRON_POLICY, item)
+    kinds = (_job_containers, _job_volumes, _job_environments, _job_pods, _job_bounds)
+    for kind in kinds:
+        for what, job in kind():
+            yield Case(f"CronJob with {what}", CRON_POLICY, load_cron(job))
+
+
 def cases() -> list[Case]:
     """Return every case of the e2e."""
     kinds = (
@@ -557,6 +642,7 @@ def cases() -> list[Case]:
         _image_cases,
         _load_label_cases,
         _job_cases,
+        _cron_cases,
     )
     return [case for kind in kinds for case in kind()]
 
@@ -609,16 +695,21 @@ def _label(item: Mapping[str, Any]) -> str:
 
 def _tenancy_probes(namespace: str) -> list[tuple[str, dict[str, Any]]]:
     rbac, ips, images = RBAC_POLICY, IPS_POLICY, IMAGE_POLICY
+    foreign = f"example.invalid/{PROBE}{DIGEST}"
+    cron = load_cron(load_job(container={"image": foreign}), namespace)
+    crons = [(CRON_POLICY, cron)]
     if namespace == HOLDING_NAMESPACE:
         rbac, ips, images = (
             HOLDING_RBAC_POLICY,
             HOLDING_IPS_POLICY,
             HOLDING_IMAGE_POLICY,
         )
+        crons = []
     return [
         (rbac, binding("ClusterRole/admin", where=f"{namespace}/{PROBE}")),
         (ips, service("198.51.100.7", namespace=namespace)),
-        (images, pod(f"example.invalid/{PROBE}{DIGEST}", namespace=namespace)),
+        (images, pod(foreign, namespace=namespace)),
+        *crons,
     ]
 
 

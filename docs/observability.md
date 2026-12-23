@@ -197,7 +197,8 @@ inconclusive. The fixtures prove it for counters that do not move, for missing s
 and for a canary without a ready pod. A quiet site can stay below the minimum traffic for as long as a
 canary runs, so something has to send requests:
 the synthetic load of S9.9 does, in test and prod, while a canary is in progress
-([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). It is off by default. Where
+([Synthetic load](vilna-service-chart.md#synthetic-load-s99)), and in test all the time where the
+service asks for it. It is off by default. Where
 it is off, a canary of a quiet site pauses.
 
 ## Access

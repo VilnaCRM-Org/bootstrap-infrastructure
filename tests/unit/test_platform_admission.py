@@ -139,7 +139,8 @@ class Cluster:
         policy = self.verdicts.get(key(item), "")
         if user == pa.JOB_CONTROLLER and key(item) in self.of_jobs:
             policy = ""
-        assert user in ("", pa.ROLLOUTS_USER, pa.JOB_CONTROLLER)
+        controllers = (pa.JOB_CONTROLLER, pa.CRON_CONTROLLER)
+        assert user in ("", pa.ROLLOUTS_USER, *controllers)
         if (
             user == pa.ROLLOUTS_USER
             and item["metadata"]["namespace"] in self.without_role
@@ -200,6 +201,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
     policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY, pa.JOB_POLICY}
+    policies |= {pa.CRON_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 
@@ -527,20 +529,58 @@ def test_the_admitted_job_is_the_one_of_the_library_chart() -> None:
     assert rendered == [case.object["spec"]]
 
 
+def helm_docs(*args: str) -> list[Any]:
+    argv = [str(HELM), "template", "x", *args]
+    done = subprocess.run(argv, capture_output=True, text=True, check=True)  # nosec B603
+    return [doc for doc in yaml.safe_load_all(done.stdout) if doc]
+
+
+def chart_docs(tmp_path: Path, *args: str) -> list[Any]:
+    """The library chart with the values of its synthetic load."""
+    values = ROOT / "tests/charts/vilna-service-consumer/values/valid"
+    chart = str(ce.cs._stage(ROOT, tmp_path))
+    return helm_docs(chart, "-f", str(values / "synthetic-load.yaml"), *args)
+
+
 @pytest.mark.skipif(HELM is None, reason="helm is not installed")
 def test_the_suite_pins_the_real_render(tmp_path: Path) -> None:
-    consumer = ROOT / "tests/charts/vilna-service-consumer"
-    argv = [str(HELM), "template", "x", str(ce.cs._stage(ROOT, tmp_path))]
-    argv += ["-f", str(consumer / "values/valid/synthetic-load.yaml")]
-    done = subprocess.run(argv, capture_output=True, text=True, check=True)  # nosec B603
     jobs = [
         metric["provider"]["job"]["spec"]
-        for doc in yaml.safe_load_all(done.stdout)
-        if doc and doc["kind"] == "AnalysisTemplate"
+        for doc in chart_docs(tmp_path)
+        if doc["kind"] == "AnalysisTemplate"
         for metric in doc["spec"]["metrics"]
         if "job" in metric["provider"]
     ]
     assert jobs == [pa.load_job()["spec"]]
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_admitted_cronjob_is_the_one_of_the_library_chart(tmp_path: Path) -> None:
+    switch = "vilna-service.syntheticLoad.continuous=true"
+    args = ("--namespace", pa.NAMESPACE, "--set", switch)
+    docs = chart_docs(tmp_path, *args)
+    (cron,) = (doc for doc in docs if doc["kind"] == "CronJob")
+    del cron["metadata"]["labels"]
+    assert cron == pa.load_cron()
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_both_policies_of_the_load_check_the_same_pod() -> None:
+    chart = ROOT / ADDON
+    docs = helm_docs(str(chart), "-f", str(chart / "values-test.yaml"))
+    specs = {
+        doc["metadata"]["name"]: doc["spec"]
+        for doc in docs
+        if doc["kind"] == "ValidatingAdmissionPolicy"
+    }
+    jobs, crons = specs[pa.JOB_POLICY], specs[pa.CRON_POLICY]
+    text = json.dumps([jobs["variables"], jobs["validations"]])
+    text = text.replace("object.spec.", "object.spec.jobTemplate.spec.")
+    text = text.replace(str(pa.MAX_LOAD_SECONDS), str(pa.HOURLY_SECONDS))
+    # The CronJob policy has two more, about the namespace and the CronJob itself.
+    assert [crons["variables"], crons["validations"][2:]] == json.loads(text)
+    # It judges every CronJob, not only those of one account or with the label.
+    assert "matchConditions" in jobs and "matchConditions" not in crons
 
 
 def test_the_policy_names_the_arguments_and_variables_of_the_job() -> None:
@@ -560,7 +600,8 @@ def test_the_longest_load_is_that_of_the_library_chart() -> None:
         r'"maxDurationMinutes": \{[^}]*"maximum": (\d+)', json.dumps(schema)
     )
     assert [int(minutes) * 60 + 60 for minutes in found] == [pa.MAX_LOAD_SECONDS]
-    assert f"activeDeadlineSeconds <= {pa.MAX_LOAD_SECONDS}\n" in text
+    limits = f"{pa.HOURLY_SECONDS} {pa.MAX_LOAD_SECONDS} $cron"
+    assert f"activeDeadlineSeconds <= {{{{ ternary {limits} }}}}\n" in text
 
 
 def test_no_service_of_the_chart_selects_the_load_pods() -> None:
@@ -577,6 +618,19 @@ def test_no_service_of_the_chart_selects_the_load_pods() -> None:
     labels = pa.load_job()["spec"]["template"]["metadata"]["labels"]
     assert labels["app.kubernetes.io/name"] == "website-load"
     assert all(f"'{name}'" in policy for name in labels if "egress" not in name)
+
+
+def test_the_review_reports_a_live_cronjob_that_is_not_the_load(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    bad = pa.load_cron(schedule="* * * * *")
+    cluster.live["website-test"] = [pa.load_cron(), bad]
+    assert cluster.main("review") == 1
+    err = capsys.readouterr().err
+    assert err.count("violation: ") == 1
+    assert "violation: website-test/CronJob/website-load: " in err
+    assert pa.CRON_POLICY in err
+    listed = [call for call in cluster.calls if "get roles" in call]
+    assert all("roles,rolebindings,services,cronjobs" in call for call in listed)
 
 
 def test_the_review_fails_where_the_job_policy_does_not_react(capsys: Any) -> None:
