@@ -833,7 +833,8 @@ reviewed commits.
 
 ### Before it is enabled
 
-Nothing of this is on. In this order, first in test:
+The values of steps 1 to 4 are committed for test, and only those of step 4 for prod. Nobody
+has seen them work in the live cluster yet. In this order, first in test:
 
 1. The edge, the holding page and `observability` run, and `targets` of `observability`
    names `edge` (9100) and `argo-rollouts` (8090)

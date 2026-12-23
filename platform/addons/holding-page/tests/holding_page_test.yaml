@@ -8,14 +8,15 @@ templates:
   - templates/networkpolicy.yaml
   - templates/poddisruptionbudget.yaml
 tests:
-  - it: renders nothing with the committed values of every environment
+  - it: renders nothing with the base values
     values: [../values.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: renders nothing with the committed test values
+  - it: renders the page with the committed test values
     values: [../values.yaml, ../values-test.yaml]
+    template: templates/deployment.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 1}
   - it: renders nothing with the committed prod values
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
