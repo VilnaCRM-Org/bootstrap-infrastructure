@@ -156,18 +156,17 @@ def test_ruleset_name_follows_the_stack_file(
     ("file", "zone", "stack"),
     [("main", "vilnacrm.com", "prod"), ("rehearsal", "vilnacrmtest.com", "test")],
 )
-def test_stack_files_keep_it_off_and_it_builds_for_the_committed_zone(
+def test_stack_files_turn_it_on_for_the_committed_zone(
     monkeypatch: pytest.MonkeyPatch, file: str, zone: str, stack: str
 ) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
     cache = config["contabo-clusters:edgeCache"]
-    assert cache == {"enabled": False}
+    assert cache == {"enabled": True}
     zero_trust = config["contabo-clusters:zeroTrust"]
     assert zero_trust["zoneName"] == zone
-    # Off: the committed config declares no Ruleset at all (no preview change).
-    off = _run(monkeypatch, cache, zero_trust, stack=stack)
+    off = _run(monkeypatch, {"enabled": False}, zero_trust, stack=stack)
     assert off.of("Ruleset") == {}
-    on = _run(monkeypatch, {"enabled": True}, zero_trust, stack=stack)
+    on = _run(monkeypatch, cache, zero_trust, stack=stack)
     ((_, ruleset),) = on.of("Ruleset").items()
     assert ruleset["rules"][0]["expression"] == EXPRESSION.replace("example.test", zone)

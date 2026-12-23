@@ -875,6 +875,18 @@ def _status_notes(report: Mapping[str, Any], status: str) -> list[str]:
         ]
         if report.get("reason"):
             lines += [f"Reason: {stack.escape_markdown(report['reason'])}", ""]
+        if any(
+            _require_mapping(change, "a report change").get("op") == "delete"
+            for change in report["changes"]
+        ):
+            lines += [
+                "A resource of the state is not in the code of the default branch. "
+                "When a pull request is applied but not merged, merge it and start "
+                "Contabo Drift by hand: a clean run closes this issue. Pulumi "
+                "refuses to delete a protected resource, so this check fails until "
+                "then, and an open issue of test blocks a prod up.",
+                "",
+            ]
         return lines
     if status == STATUS_PENDING:
         return [
