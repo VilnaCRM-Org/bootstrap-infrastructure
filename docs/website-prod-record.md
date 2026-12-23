@@ -1,7 +1,7 @@
 # Website prod record
 
 What must be written down after the first release of the website in prod: the first serve, the drills, the open owner
-steps and the 7-day window of S0.12 (#380). **Everything is empty until it was measured.** Fill a field only with a number
+steps and the 7-day window of S0.12 (#380). **A field says "not measured yet" until it was measured.** Fill a field only with a number
 from a report or a link to a run. Times are in UTC and Asia/Tbilisi.
 
 **Who.** Claude fills the fields by a pull request, on the day itself and then on days 1, 3 and 7. The owner (`@Kravalg`)
@@ -35,7 +35,7 @@ From the reports of [Release drills](release-drills.md). Attach the report to th
 | --- | --- | --- | --- | --- |
 | Test: first until last answer of a bad version | 5 to 7 minutes, no target set | not measured yet | not measured yet | not measured yet |
 | Test: merge of a newer release until the last answer of the canary | Under 180 s | not measured yet | not measured yet | not measured yet |
-| Test: normal canary, bad answers and longest gap | None accepted yet, the owner decides | not measured yet | not measured yet | not measured yet |
+| Test: normal canary, bad answers and longest gap | Accepted: to be recorded by the owner | 2026-12-23, 16:11:06 to 16:21:04 UTC (20:11:06 to 20:21:04 Tbilisi) | 0 bad of 21,564 answers in 10 minutes at 50 %, longest gap 0.7 s. The first answer of the new version came 68 s after the merge | Release `2a43b00e`, [website#602](https://github.com/VilnaCRM-Org/website/pull/602) |
 | Prod: rollback commit until the last answer of the new version | Under 180 s | not measured yet | not measured yet | not measured yet |
 
 ## Owner steps after the first release

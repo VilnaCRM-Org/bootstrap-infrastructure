@@ -239,7 +239,8 @@ here; they are the work of the alerts.
 | The canary is paused, because metrics or load are missing | The watch | About 65 minutes: the hour, two jobs, and the sync. Until then the canary has at most 80 % of the requests |
 | A person starts **Service rollback** | The workflow | Under 3 minutes after its commit during a canary: 90 seconds until Argo CD sees it, and the sync. After a finished canary the old version runs all canary steps, unless the chart has a `rollbackWindow` |
 
-These are targets from the settings. **No number was measured yet.** Owner step 17 measures in test how fast the cluster
+These are targets from the settings. **None of them was measured yet,** only a normal canary in test
+([record](website-prod-record.md#drills)). Owner step 17 measures in test how fast the cluster
 aborts, and how fast a commit arrives. Step 25 measures a rollback in prod. The 5 minutes and the hour are fixed settings
 of the watch.
 

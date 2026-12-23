@@ -16,8 +16,9 @@ canary, and a rollback ends a canary in prod. They are steps 17 and 25 of the
 **Before or after the launch?** Drills 1 and 2 do not touch prod. As soon as `deploy/prod` names the launch release,
 nothing replaces it until prod is open and the watch has called it healthy. So they fit between steps 10 and 15 of the
 [website launch](website-launch.md), but only with three free hours. They are no condition of the launch: without that
-time do them after step 21. Do not start them earlier, because a bad version in test would restart the two hours of the
-launch release. Drill 3 always comes after the launch.
+time do them after step 21. Do not start them before step 10 is done: a bad version in test would restart the two hours of
+the launch release. The hold [website#603](https://github.com/VilnaCRM-Org/website/issues/603) of that release is closed
+then; leave it alone in the drills, because only the launch decides about it. Drill 3 always comes after the launch.
 
 All `gh` commands need a maintainer. `BI` and `WEB` stand for the two repositories:
 
@@ -127,7 +128,7 @@ Choose a release that can wait.
 **Do not miss it.** As soon as the launch release is healthy, any scheduled run of `promote.yml` can promote the next one,
 with nobody measuring. So hold it with an issue that has the label `hold-prod` in `website`:
 
-- **Open it after step 10 of the [launch](website-launch.md), when `deploy/prod` exists, and before step 20.** Earlier it
+- **Open a new one, not website#603, after step 10 of the [launch](website-launch.md), when `deploy/prod` exists, and before step 20.** Earlier it
   would stop the launch release too.
 - The owner closes it for step 1, **but only if it has no comment about a failed deployment.** The watch writes there
   instead of opening a second issue.
