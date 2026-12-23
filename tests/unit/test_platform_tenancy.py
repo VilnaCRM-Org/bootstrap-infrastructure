@@ -158,7 +158,7 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
         )
         for _ in "ab"
     ]
-    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 5
+    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 6
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable and argv[1] == "template"
     assert argv[3] == str(ROOT / "platform/tenancy")

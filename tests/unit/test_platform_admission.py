@@ -481,6 +481,25 @@ def test_the_probe_pod_passes_pod_security_and_the_quota() -> None:
     assert len(set(names)) == 3
 
 
+def test_each_rollouts_controller_is_bound_where_its_rbac_puts_it() -> None:
+    bindings = {
+        item["account"].split("/")[0]: item["namespaces"]
+        for item in load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
+        if "namespaces" in item
+    }
+    assert set(bindings) == {"argo-rollouts", "argo-rollouts-crm"}
+    for addon, namespaces in bindings.items():
+        pins = load(ROOT, f"platform/rbac/{addon}.yaml")
+        found = {
+            item["metadata"]["namespace"]
+            for env in pt.ENVIRONMENTS
+            for item in pins[env]
+            if item["kind"] == "RoleBinding"
+            and item["metadata"]["name"] == "argo-rollouts-workloads"
+        }
+        assert set(namespaces) == found, addon
+
+
 def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:
     text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
     users = [pa.ROLLOUTS_USER, pa.CRM_ROLLOUTS_USER]
