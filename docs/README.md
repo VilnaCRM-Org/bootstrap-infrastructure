@@ -1,6 +1,6 @@
-# Infrastructure Documentation
+# Infrastructure Template Documentation
 
-We follow a docs-as-code workflow: every guide lives alongside the source and evolves through pull requests. Update or add files in this folder whenever you change the infrastructure so future readers stay aligned with the repository.
+We follow a docs-as-code workflow: every guide lives alongside the source and evolves through pull requests. Update or add files in this folder whenever you change the infrastructure template so future readers stay aligned with the repository.
 
 ## Contents
 
@@ -26,24 +26,25 @@ We follow a docs-as-code workflow: every guide lives alongside the source and ev
 
 ## Quick Start
 
-1. Clone the repository.
+1. **Use this template** or clone the repository locally.
 2. Install [Docker](https://docs.docker.com/engine/install/) and [Docker Compose](https://docs.docker.com/compose/install/)
    (Docker Compose CLI 2.24.0+ is required because `docker-compose.yml` uses
    `env_file.required`).
-3. Launch the local environment:
+3. (Optional) Install the [Pulumi CLI](https://www.pulumi.com/docs/install/) if you plan to run commands outside the container.
+4. Launch the local environment:
 
    ```bash
    make start
    ```
 
-4. Run the tests:
+5. Authenticate through an approved short-lived AWS profile, verify the account with `aws sts get-caller-identity`.
+6. Run a preview from inside the container to validate infrastructure changes:
 
    ```bash
-   make test
+   make pulumi-preview
    ```
 
-No cloud credential is needed. A change of a server goes through a pull request comment, see
-[Contabo provider](contabo-provider.md).
+That is all you need to begin iterating on the sample AWS instance or adapting the stack to your own infrastructure.
 
 ## Local Tooling
 
@@ -51,32 +52,45 @@ No cloud credential is needed. A change of a server goes through a pull request 
 
 ```text
 all               Display help (default goal).
-build             Build the development image used by local and CI checks.
+build             Build the Pulumi development image used by local and CI checks.
 ci                Run the full local battery, including mutation, which never runs on GitHub.
 ci-pr             Run the full PR battery locally (GitHub splits it into jobs); mutation excluded.
-clean             Remove Docker Compose artifacts and Python caches.
 doctor            Check local prerequisites and effective paths without printing secrets.
-down              Stop the Docker Compose environment.
+help              Print the available make targets.
+nightly-quality   Run the scheduled quality-report battery locally.
 report-quality    Generate the scheduled maintainability, dead-code, docstring, and SBOM reports.
-sh                Open a shell inside the container.
-start             Prepare the workspace and start the development environment.
-test              Run the structural, policy, quality, repo-hygiene, unit, coverage, and CLI tests.
-test-cli          Bats checks of the Make targets.
-test-coverage     Combined 100% branch coverage after the unit and policy suites.
-test-guardrails   Run the pre-apply guard offline on good and bad previews.
-test-mutation     Mutation tests of the promotion gates.
-test-policy       Tests of the pre-apply guard at 100% line coverage.
-test-pulumi       Structural checks of workflows, Makefile, project files and links.
-test-quality      Python quality, maintainability, architecture, and dependency checks.
+report-sbom       Generate a CycloneDX SBOM for the synced Python environment.
+start             Initialize and start the Pulumi development environment.
+pulumi-preview    Preview infrastructure changes with the policy pack enforced.
+pulumi-plan       Save infrastructure changes for review with the policy pack enforced.
+pulumi-up-plan    Apply the exact reviewed saved plan.
+pulumi-refresh    Sync the Pulumi stack with live cloud resources.
+pulumi-destroy    Tear down the stack (irreversible; use with caution).
+sh                Open a shell inside the Pulumi container.
+down              Stop the Docker Compose environment.
+test              Run the aggregate structural, policy, quality, repo-hygiene, unit, integration, coverage, and CLI battery.
+test-coverage     Combined 100% branch-coverage gate after unit, integration, and policy suites.
+test-crossguard   Alias for the Pulumi CrossGuard policy-pack suite.
+test-pulumi       Structural validation for manifests, workflows, and supply-chain guards.
+test-repository-catalogs  Validate repository catalog JSON against schema and loader rules.
+test-repository-fanout  Estimate repository catalog resource fanout against thresholds.
+test-policy       Pulumi policy-pack tests and guardrail coverage.
+test-quality      Blocking Python quality, maintainability, architecture, and dependency checks.
 test-repo-hygiene Workflow, YAML, and Dockerfile linting.
-test-unit         Unit tests of the scripts and the Pulumi programs.
+test-ruff         Ruff lint and format drift checks.
+test-ty           Ty static typing diagnostics for the Pulumi and policy layers.
+test-unit         Pulumi component tests with mocks.
+test-integration  Pulumi Automation smoke tests with a local backend.
+test-mutation     Mutation analysis of the component layer.
+test-cli          Bats-based checks for the Makefile interface.
+clean             Remove Docker Compose artifacts and Python build caches.
 ```
 
 ## Development
 
 We recommend editing the project through the Docker workspace so IDEs can reuse
-the interpreter that already ships with the repository (Pulumi CLI, uv, Ruff,
-Ty).
+the interpreter that already ships with the repository (Pulumi CLI, Python SDKs,
+uv, Ruff, Ty).
 
 - [PyCharm autocomplete guide](pycharm-autocomplete.md) — shows how to attach
   PyCharm to the Docker Compose interpreter or create a local virtualenv
@@ -90,7 +104,7 @@ The repository now uses `uv` for locking, syncing, and command execution, with
 Ruff and Ty as fast Rust-based quality gates.
 
 - The Docker workspace keeps its `uv` environment outside the bind-mounted
-  workspace so host mounts cannot replace the interpreter
+  workspace so host mounts cannot replace the interpreter seen by Pulumi
   (see `docker-compose.yml` for the canonical workspace layout).
 - If you want a local virtual environment outside Docker, seed it once before
   syncing:
@@ -108,21 +122,38 @@ Ruff and Ty as fast Rust-based quality gates.
 
 CI checks run inside the Docker workspace and are grouped by trigger profile. Required check names are job names, so they do not change when a job moves between files:
 
-- `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
-- `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the offline run of the pre-apply guard) and the Argo CD e2e matrix, which runs only when a path it tests changes. Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
+- `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: Pulumi structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Integration suite, the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
+- `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the preview guardrails) and the Argo CD e2e matrix, which runs only when a path it tests changes. Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
 - `canary-e2e.yml` runs the measured canary of the website on k3d nightly and by `workflow_dispatch`, about an hour, never on pull requests (see [Canary run](platform-tree.md#canary-run)).
 - `k8s-edge-spike.yml` runs the informational k3d edge harness on the host nightly and by `workflow_dispatch`, never on pull requests; a failed nightly run opens an issue through `nightly-failure-alert.yml`; it is not a required check (see [k3d edge harness](edge-spike.md)).
 
-These checks need no cloud credential. They use
+These checks do not require AWS or Pulumi credentials by default. They use
 concurrency groups, bounded job timeouts, pinned actions, and a shared
 `make start` bootstrap path so local and GitHub-hosted
 validation stay aligned.
 
-The secrets of the workflows are in
-[GitHub Actions secrets and variables](github-actions-secrets.md). A maintainer changes the
-Contabo servers with `/pulumi test|prod preview` or `up` in a pull request. The commands touch
-only `pulumi/clusters`. See [Contabo provider](contabo-provider.md). The R2 buckets, their locks
+AWS Secrets Manager stores account-local CI configuration in the fixed suffixes
+`test-pr`, `test`, `prod-preview`, and `prod`. Independently pinned repository
+variables `AWS_TEST_ACCOUNT_ID` and `AWS_PROD_ACCOUNT_ID` are validated before
+configuration-role assumption; all returned role/backend/KMS values must agree.
+The protected `test`, `test-preview`, `prod-preview`, `prod`, `governance`,
+`governance-preview`, and `operations-alert-reconcile` environments still exist and
+stay protected, but no workflow on `main` uses them any more.
+Configuration suffixes do not replace approval or main-only branch restrictions.
+Historically, the trusted main controller validated original comments, current
+permissions, scope, fresh PR head and verified same-head deployment evidence;
+that controller was removed with the AWS workflows. No apply/drift role
+fallback is permitted.
+
+The AWS PR-comment deployment path (`/pulumi test plan`, `/pulumi test up`,
+`/pulumi prod plan`, and `/pulumi prod up`) is retired: its workflows were
+deleted with AWS and no comment starts an AWS deployment. `plan` no longer
+exists as a command. A separate, narrower path remains for the Contabo hosting
+stack (issue 749, `.github/workflows/contabo-pr-commands.yml`): an eligible
+maintainer can still request `/pulumi test|prod preview` or `up` on a pull
+request, and it touches only `pulumi/clusters` and the R2 state backend, never
+an AWS account. See `docs/contabo-provider.md`. The R2 buckets, their locks
 and the scoped Cloudflare tokens are described in the
 [R2 buckets runbook](r2-buckets.md).
 
@@ -145,8 +176,10 @@ maintainability monitoring.
 
 ## CI Guardrails
 
-Use the [CI guardrails guide](ci-guardrails.md) for the pre-apply guard, the approvals
-before an apply and the gates before a release reaches prod.
+Use the [CI guardrails guide](ci-guardrails.md) for the PR-blocking preview,
+destructive diff, IAM validation, secret scanning, dependency audit, CodeQL,
+nightly drift/Scorecard contracts, production approval boundaries, sanitized
+evidence, and OIDC role expectations.
 
 ## CI Architecture
 
@@ -156,31 +189,36 @@ job safely.
 
 ## Security Baseline
 
-Use the [security baseline](security-baseline.md) for the controls that exist and the
-rules for new code.
+Use the [security baseline](security-baseline.md) for the template's enforced
+controls, extension checklist, and guidance on secrets, token scope, and
+supply-chain hygiene.
 
 ## Project Structure
 
-- `pulumi/clusters` – The Contabo servers and the Cloudflare edge of the test and the prod cluster.
-- `pulumi/state-backend` – The R2 buckets for the Pulumi state.
-- `platform/` – What Argo CD installs in the clusters.
-- `charts/vilna-service` – The library chart of the services.
-- `scripts/` – Guards, platform checks and release automation.
-- `docker-compose.yml` – Local development environment.
-- `Makefile` – Commands for tests and container management.
-- `.github/workflows` – CI checks, deploy workflows, releases, and template synchronization.
+- `pulumi/__main__.py` – Minimal Pulumi program that exports environment metadata and tags.
+- `docker-compose.yml` – Local development environment with Pulumi tooling baked in.
+- `Makefile` – Convenience commands for preview, testing, and container management.
+- `.github/workflows` – Automation for CI checks, releases, and template synchronization.
 
 ## Testing and Validation
 
 Continuous integration runs automatically on every pull request. You can also validate locally:
 
 - Start with `make doctor` if you need a quick sanity check of Docker, Compose, and the effective env file.
-- Use one suite when you need one slice; the [testing guide](testing.md) lists them.
-- Run `make test` to execute the faster structural, policy, quality, repo-hygiene, unit, coverage, and CLI checks together after a prerequisite sanity check.
-- Use `make ci-pr` to run the whole non-mutation pull-request battery locally (GitHub splits it into jobs), including the prerequisite check, image build, security scans, and policy suite.
+- Use the focused suites when you only need one slice: `make build`, `make test-pulumi`, `make test-repository-fanout`, `make test-policy`, `make test-crossguard`, `make test-quality`, `make test-repo-hygiene`, `make test-unit`, `make test-integration`, `make test-coverage`, `make test-mutation`, `make test-cli`, `make test-security`, `make test-guardrails`.
+- Use `make test-policy` when you are changing guardrails or adding new AWS resource types that should be covered by the policy pack.
+- `make test-mutation` intentionally uses the focused `pulumi/app` unit-test surface by default so the local mutation run stays fast; override `MUTATION_TEST_TARGETS` or `MUTATION_TESTS_DIR` only when you explicitly need a broader, slower mutation run.
+- `make pulumi-preview` and `make pulumi-up-plan` sync the shared `uv` environment if needed, refresh `policy/.venv`, and then run Pulumi with the repository policy pack enabled.
+- Run `make test` to execute the faster structural, policy, quality, repo-hygiene, unit, integration, coverage, and CLI checks together after a prerequisite sanity check.
+- Use `make ci-pr` to run the whole non-mutation pull-request battery locally (GitHub splits it into jobs), including the prerequisite check, image build, security scans, preview generation, and policy suite.
 - Execute `make ci` to run the full local battery, which adds mutation (never run on GitHub), including the prerequisite check, image build, and mutation suite.
 - Run `make report-quality` or `make nightly-quality` when you want the scheduled maintainability, dead-code, docstring, and SBOM reports locally.
-- GitHub Actions runs the targets of `make ci-pr` as separate jobs; the `Local Battery` job of `pr-heavy.yml` runs only the guard (`make ci-guardrails`). Mutation runs only locally through `make ci`.
+- If Pulumi plugin downloads hit GitHub rate limits locally, pass
+  `GITHUB_TOKEN="$(gh auth token)"` explicitly to the preview-oriented target
+  you are running instead of exporting it globally.
+- `make pulumi-preview` to review planned resources before applying.
+- `make pulumi-up-plan` followed by `pulumi stack output` to inspect applied results.
+- GitHub Actions runs the targets of `make ci-pr` as separate jobs; the `Local Battery` job of `pr-heavy.yml` runs only the preview guardrails (`make ci-guardrails`). Mutation runs only locally through `make ci`.
 - The security jobs of `PR Checks` expose their focused Make entrypoints as dedicated CI checks.
 
 ## Kubernetes Platform
@@ -210,8 +248,10 @@ Continuous integration runs automatically on every pull request. You can also va
 
 ## SRE Operations
 
-Use the [SRE operations guide](sre-operations.md) for daily work, the entry to each
-runbook when something is wrong, and the local command of each CI check.
+Use the [SRE operations guide](sre-operations.md) for preview/apply/refresh
+flows, stack strategy, replica-region migration, safe AWS metadata validation,
+production approval checks, failure triage, release hygiene, and cleanup
+guidance.
 
 ## Detailed Test Matrix
 
@@ -219,7 +259,7 @@ Use the dedicated [testing guide](testing.md) when you need to know exactly what
 
 ## Repository Synchronization
 
-This template feeds other VilnaCRM infrastructure projects through [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). For authentication guidance, see [GitHub Actions secrets](github-actions-secrets.md#organisation-github-app-key-issue-370).
+This template feeds other VilnaCRM infrastructure projects through [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). For authentication guidance, see the [Template Sync secrets](github-actions-secrets.md#template-sync-secrets).
 
 Remember to grant least privilege, rotate secrets regularly, and monitor workflow logs.
 
