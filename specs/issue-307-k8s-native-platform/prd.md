@@ -898,3 +898,5 @@ Every epic of §9.3 has at least one requirement.
 | E39 | FR-6, FR-113, FR-114, FR-115, FR-116, FR-117, FR-118, FR-119, FR-120, FR-121, FR-122, FR-123, FR-124 | NFR-10, NFR-16, NFR-43, NFR-44, NFR-45, NFR-46 |
 
 Amendment 2026-12-21 (S1.3, #384): FR-3's "Flannel `wireguard-native`" and peer TCP ports on the Contabo firewall are superseded by a WireGuard mesh `wg0` (k3s and Flannel VXLAN inside it, only UDP 51820 public from the peers). See `specs/issue-384-contabo-network/architecture.md`, Revision 2.
+
+Amendment 2026-12-23 (S39.8, #768): the owner dropped the proof of FR-117 that a workflow of another repository reads a secret that the pipeline wrote ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)). The rest of FR-117 stays.

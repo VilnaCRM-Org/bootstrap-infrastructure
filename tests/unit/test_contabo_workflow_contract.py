@@ -1349,6 +1349,9 @@ def test_preflight_runs_first_and_every_python_pin_is_checked() -> None:
         preflight = run.index("contabo_stack.py preflight")
         assert preflight < run.index("pulumi login")
         assert preflight < run.index("contabo_stack.py discover")
+        # S39.3: a zone that is not on Cloudflare stops the run before Pulumi.
+        delegation = run.index('contabo_stack.py delegation --stack "${STACK}"')
+        assert preflight < delegation < run.index("pulumi login")
     guards = "".join(s.get("run", "") for s in _steps(PULUMI_JOBS, "apply-guard"))
     assert '--requirements "${PROJECT_DIR}/requirements.txt"' in guards
 

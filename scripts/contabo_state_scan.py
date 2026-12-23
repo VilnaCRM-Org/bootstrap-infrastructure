@@ -4,10 +4,14 @@ Reads one ``pulumi stack export`` file and prints only the place of each finding
 never a value. A finding is a private key block, the value of a secret that the
 backup job itself holds, or a plain string under an input or output whose name
 says that it is a secret. Pulumi replaces a real secret with a ciphertext object.
+
+With ``--fingerprint`` it prints a hash of all resources instead (S39.6). Each secret
+counts only by its place, because a restore encrypts it again with another salt.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -93,15 +97,33 @@ def findings(document: object, environ: Mapping[str, str]) -> list[str]:
     return found
 
 
+def _masked(node: Any) -> Any:
+    """Return the value with each encrypted secret replaced by a fixed mark."""
+    if isinstance(node, dict):
+        if _encrypted(node):
+            return {"<encrypted>": True}
+        return {key: _masked(value) for key, value in node.items()}
+    return [_masked(value) for value in node] if isinstance(node, list) else node
+
+
+def fingerprint(resources: object) -> str:
+    """Return a hash that is equal for an export and its restored copy."""
+    text = json.dumps(_masked(resources), sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Scan one export; exit 0 when clean and 1 on a finding or unreadable file."""
-    (path,) = sys.argv[1:] if argv is None else argv
+    *options, path = sys.argv[1:] if argv is None else argv
     try:
         document = json.loads(Path(path).read_text(encoding="utf-8"))
         resources = document["deployment"]["resources"]
     except (OSError, ValueError, KeyError, TypeError):
         print("the state export is not readable as a Pulumi deployment")
         return 1
+    if options == ["--fingerprint"]:
+        print(fingerprint(resources))
+        return 0
     found = findings(document, os.environ)
     for line in found:
         print(line)
