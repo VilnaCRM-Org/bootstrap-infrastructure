@@ -3,3 +3,4 @@
 FROM docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 COPY package.json /usr/lib/node_modules/minimist/package.json
 USER 65534
+HEALTHCHECK NONE

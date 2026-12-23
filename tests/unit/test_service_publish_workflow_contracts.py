@@ -515,7 +515,7 @@ def test_fixtures_pin_the_base_image_and_only_arm64_can_fail() -> None:
     assert failing.splitlines()[0] == BASE_IMAGE
     run = 'RUN if [ "$(uname -m)" = aarch64 ]; then sleep 20; exit 1; fi'
     assert run in failing.splitlines()
-    for name in ("ok", "arm64-fails"):
+    for name in ("ok", "arm64-fails", "critical-finding"):
         lines = (FIXTURES / name / "Dockerfile").read_text().splitlines()
         assert lines[-2:] == ["USER 65534", "HEALTHCHECK NONE"]
 
