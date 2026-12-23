@@ -124,7 +124,8 @@ Steps 16 to 18 need kube access, and nobody has it yet. Make it first, beginning
 [Personal kube credentials](cloudflare-access.md#personal-kube-credentials).
 
 15. Follow the [break-glass drill](cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) on `rehearsal-1` until the
-    root shell in the VNC console (S38.3). It restarts the server, so test is away for some minutes.
+    root shell in the VNC console (S38.3). It restarts the server, so test is away for some minutes. Then leave the
+    rescue system in the panel, and wait until the node is Ready again.
 16. Run `make measure-site HOST=<apex>` during both parts, and record its report:
     - Delete one `cloudflared` pod in the namespace `cloudflared`, first in test, then in prod. No answer may fail (S1.11, S38.3).
     - Stop one main node in the Contabo panel, and start it there again (S3.7, S1.7). Prod has visitors: choose a quiet hour,
@@ -136,7 +137,8 @@ Steps 16 to 18 need kube access, and nobody has it yet. Make it first, beginning
     - `tcpdump -ni eth0 'host <main-3 public IPv4> and udp port 51820'` must capture packets. Without them the first result
       proves nothing.
 18. In test: a DNS token for that zone only, then steps 1 to 4 of the [order in Platform tree](platform-tree.md#switch-on-order) until
-    the staging certificate is ready (S3.2). Then apply a sealed secret, reinstall the node, and apply it again: it must open. The
+    the staging certificate is ready (S3.2). Revoke the token if you do not keep the certificates. Then apply a sealed secret, reinstall the node
+    ([how](k3s-node-bootstrap.md), **this wipes the test server**), and apply the secret again: it must open. The
     same secret in another namespace must not. Use `cert-manager` and `observability` for the two, because the controller works
     only there (S1.9).
 19. Make an R2 token with "Object Read & Write" for the bucket `backups-copy-locked` only. Put an empty object there and delete it:
