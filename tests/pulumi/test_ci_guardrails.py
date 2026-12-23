@@ -97,64 +97,6 @@ def test_codeql_workflow_covers_python_and_github_actions() -> None:
     assert any("github/codeql-action/analyze@" in uses for uses in uses_steps)
 
 
-def test_well_architected_data_workflow_is_unprivileged_and_advisory() -> None:
-    """PR data checks cannot impersonate the protected App evidence result."""
-    workflow = _workflow("well-architected-evidence.yml")
-    triggers = _triggers(workflow)
-    assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
-    assert triggers["push"]["branches"] == ["main"]
-    assert set(workflow["jobs"]) == {"changes", "dispatch-guard", "evidence_data"}
-    assert workflow["permissions"] == {"contents": "read"}
-    changes = workflow["jobs"]["changes"]
-    assert changes["name"] == "Detect changes"
-    assert changes["permissions"] == {"contents": "read"}
-    assert workflow["jobs"]["evidence_data"]["if"] == (
-        "!cancelled()"
-        " && needs.dispatch-guard.result == 'success'"
-        " && (github.event_name != 'workflow_dispatch'"
-        " || github.triggering_actor == github.actor)"
-        " && (needs.changes.result != 'success'"
-        " || needs.changes.outputs.evidence == 'true')"
-    )
-    job = workflow["jobs"]["evidence_data"]
-    assert job["name"] == "Well-Architected Data Validation (Advisory)"
-    assert job["permissions"] == {"contents": "read"}
-    assert "environment" not in job
-    steps = job["steps"]
-    checkout = next(
-        step for step in steps if step.get("uses", "").startswith("actions/checkout@")
-    )
-    assert checkout["with"]["persist-credentials"] is False
-    commands = "\n".join(step.get("run", "") for step in steps)
-    assert 'env -i HOME="$HOME" PATH="$PATH"' in commands
-    assert "tests/unit/test_well_architected_evidence_data.py" in commands
-    assert "--no-cov" in commands
-    assert "does not grant Well-Architected acceptance" in commands
-    assert "env" not in workflow and "env" not in job
-    for step in steps:
-        assert "env" not in step
-        assert not step.get("uses", "").startswith(
-            ("aws-actions/", "./", "VilnaCRM-Org/")
-        )
-    text = str(workflow)
-    for credential in (
-        "secrets.",
-        "github.token",
-        "id-token",
-        "GH_TOKEN",
-        "GITHUB_TOKEN",
-        "AWS_",
-    ):
-        assert credential not in text
-    assert "Test Account Evidence" not in {
-        item["name"] for item in workflow["jobs"].values()
-    }
-    config = yaml.safe_load(ACTIONLINT_CONFIG.read_text())
-    assert ".github/workflows/well-architected-evidence.yml" not in config.get(
-        "paths", {}
-    )
-
-
 def test_new_guardrail_scripts_and_configs_are_present() -> None:
     """Keep the repo-local building blocks for CI guardrails discoverable."""
     preview_text = PREVIEW_SCRIPT.read_text(encoding="utf-8")
@@ -209,7 +151,6 @@ def test_new_workflows_keep_actions_pinned_to_full_shas() -> None:
         "pr-heavy.yml",
         "codeql.yml",
         "scorecard.yml",
-        "well-architected-evidence.yml",
     ):
         workflow = _workflow(workflow_name)
         for job in workflow["jobs"].values():

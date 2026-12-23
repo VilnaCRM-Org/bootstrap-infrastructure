@@ -282,98 +282,6 @@ def test_docs_cover_current_testing_and_guardrail_guidance() -> None:
         assert phrase in testing_doc  # nosec B101
 
 
-def test_alert_route_docs_keep_queue_depth_observation_only() -> None:
-    """Avoid baking volatile SQS queue depth into retained review evidence."""
-    alert_doc = (ROOT / "docs" / "alert-routing-evidence.md").read_text()
-    operating_doc = (ROOT / "docs" / "operating-review-2026-05-09.md").read_text()
-    ci_guardrails = (ROOT / "docs" / "ci-guardrails.md").read_text()
-    setup_doc = (ROOT / "docs" / "github-actions-secrets.md").read_text()
-    reconcile_workflow = yaml.safe_load(
-        (ROOT / ".github" / "workflows" / "operations-alert-reconcile.yml").read_text()
-    )
-    backfill_workflow = yaml.safe_load(
-        (ROOT / ".github" / "workflows" / "operations-alert-backfill.yml").read_text()
-    )
-    reconcile_triggers = reconcile_workflow.get("on", reconcile_workflow.get(True, {}))
-    backfill_triggers = backfill_workflow.get("on", backfill_workflow.get(True, {}))
-    reconcile_run = reconcile_workflow["jobs"]["reconcile"]["steps"][0]["run"]
-    backfill_run = backfill_workflow["jobs"]["backfill"]["steps"][1]["run"]
-    docs = f"{alert_doc}\n{operating_doc}"
-
-    assert "observation-only metadata" in alert_doc  # nosec B101
-    assert "Legacy operations-alert issues" in alert_doc  # nosec B101
-    assert "Operations Alert Canonical Backfill" in alert_doc  # nosec B101
-    assert "workflow searches issue bodies for the marker" in alert_doc  # nosec B101
-    assert "Operations Alert Legacy Reconcile" in alert_doc  # nosec B101
-    assert "operations-alert-reconcile" in alert_doc  # nosec B101
-    assert (
-        "I confirm these stable fields represent the canonical operations alert stream"
-        in alert_doc
-    )  # nosec B101
-    assert (
-        "I confirm these legacy issues match the canonical operations alert stream"
-        in alert_doc
-    )  # nosec B101
-    assert "sre_confirmation_reference" in alert_doc  # nosec B101
-    assert "sanitized SRE confirmation" in alert_doc  # nosec B101
-    assert "sre_confirmation_reference" in ci_guardrails  # nosec B101
-    assert "sre_confirmation_reference" in setup_doc  # nosec B101
-    assert "stable SNS/SQS route metadata" in operating_doc  # nosec B101
-    assert "ApproximateNumberOfMessages=" not in docs  # nosec B101
-    assert "two visible messages" not in docs  # nosec B101
-    assert "workflow_dispatch" in reconcile_triggers  # nosec B101
-    assert reconcile_workflow["jobs"]["reconcile"]["environment"] == (  # nosec B101
-        "operations-alert-reconcile"
-    )
-    assert reconcile_workflow["permissions"] == {  # nosec B101
-        "contents": "read",
-        "issues": "write",
-    }
-    assert "id-token" not in reconcile_workflow["permissions"]  # nosec B101
-    assert "operations-alert:fingerprint=" in reconcile_run  # nosec B101
-    assert reconcile_triggers["workflow_dispatch"]["inputs"][  # nosec B101
-        "sre_confirmation_reference"
-    ]["required"]
-    assert reconcile_workflow["jobs"]["reconcile"]["steps"][0]["shell"] == "bash"  # nosec B101
-    assert "workflow_dispatch" in backfill_triggers  # nosec B101
-    assert backfill_workflow["jobs"]["backfill"]["environment"] == (  # nosec B101
-        "operations-alert-reconcile"
-    )
-    assert backfill_workflow["permissions"] == {  # nosec B101
-        "contents": "read",
-        "issues": "write",
-    }
-    assert "id-token" not in backfill_workflow["permissions"]  # nosec B101
-    backfill_inputs = backfill_triggers["workflow_dispatch"]["inputs"]
-    assert len(backfill_inputs) <= 10  # nosec B101
-    assert "stable_event_json" in backfill_inputs  # nosec B101
-    assert "sre_confirmation_reference" in backfill_run  # nosec B101
-    assert "stable_event_json must be an object" in backfill_run  # nosec B101
-    assert r'--search "\"${fingerprint}\" in:body"' in backfill_run  # nosec B101
-    assert "python3 scripts/operations_alert_triage.py" in backfill_run  # nosec B101
-    assert "GH_REPO: ${{ github.repository }}" in yaml.safe_dump(  # nosec B101
-        reconcile_workflow["jobs"]["reconcile"]["env"]
-    )
-    assert '--repo "${GH_REPO}"' in reconcile_run  # nosec B101
-    assert "declare -A seen_issues" in reconcile_run  # nosec B101
-    assert "legacy_issue_ids" in reconcile_run  # nosec B101
-    assert "provide at least one legacy issue number" in reconcile_run  # nosec B101
-    assert "SRE_CONFIRMATION_REFERENCE" in reconcile_run  # nosec B101
-    assert "sre_confirmation_reference must be an HTTPS URL" in reconcile_run  # nosec B101
-    assert "canonical_state" in reconcile_run  # nosec B101
-    assert "canonical_title" in reconcile_run  # nosec B101
-    assert "canonical issue ${canonical} is not open" in reconcile_run  # nosec B101
-    assert (
-        "canonical issue ${canonical} is not an operations alert issue" in reconcile_run
-    )  # nosec B101
-    assert "gh issue close" in reconcile_run  # nosec B101
-    assert "--duplicate-of" in reconcile_run  # nosec B101
-    assert "SRE confirmation reference: ${sre_reference}" in reconcile_run  # nosec B101
-    assert reconcile_run.index("sre_confirmation_reference must") < (  # nosec B101
-        reconcile_run.index("gh issue close")
-    )
-
-
 def test_completion_audit_avoids_self_stale_exact_head_metadata() -> None:
     """Keep the tracked audit from invalidating itself on every commit."""
     audit_doc = (
@@ -514,9 +422,6 @@ def test_issue20_cutover_manual_is_secret_safe_and_actionable() -> None:
         "GitHubCiDrift",
         "AdministratorAccess",
         "githubCiConfigReadRoleArns",
-        "Operations Alert Legacy Reconcile",
-        "sre_confirmation_reference",
-        "I confirm these legacy issues match the canonical operations alert stream",
     ):
         assert phrase in manual  # nosec B101
 

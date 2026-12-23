@@ -93,14 +93,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         ".hadolint*",
     ),
     "service_publish": ("tests/fixtures/service-publish/**",),
-    # Inputs of tests/unit/test_well_architected_evidence_data.py.
-    "evidence": (
-        "specs/**",
-        "outputs/**",
-        "scripts/_*.py",
-        "tests/unit/test_well_architected_evidence_data.py",
-        "tests/conftest.py",
-    ),
 }
 
 # Any of these changing means every group runs.

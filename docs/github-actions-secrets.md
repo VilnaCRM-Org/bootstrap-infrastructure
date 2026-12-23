@@ -1,6 +1,6 @@
 # GitHub Actions Secrets and Variables
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 Privileged Pulumi workflows use GitHub OIDC and AWS Secrets Manager. Pulumi
 Cloud and Pulumi ESC are not used for CI configuration.
@@ -223,12 +223,9 @@ AWS-backed CI to be green, which can never happen again. An administrator remove
 variables of an environment by hand: `gh variable list --env <environment>`, then
 `gh variable delete <name> --env <environment>`. `GH_ENVIRONMENT_ADMIN_TOKEN` is not needed any more.
 
-If legacy operations-alert issues need reconciliation and no new queued alert
-exists to create a canonical issue, use **Operations Alert Canonical Backfill**
-with an SRE-confirmed `stable_event_json` object first. Then use
-**Operations Alert Legacy Reconcile** and provide the required
-`sre_confirmation_reference`.
-
+The workflows **Operations Alert Canonical Backfill** and **Operations Alert
+Legacy Reconcile** were deleted on 2026-12-23, because the AWS alert queue is
+gone. Close a left-over operations-alert issue by hand.
 
 ## Organisation GitHub App key (issue #370)
 

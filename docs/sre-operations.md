@@ -1,6 +1,6 @@
 # SRE Operations Guide
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 This guide covers the day-2 operating model for the template: validating local
 prerequisites, previewing changes safely, and handling common infrastructure
@@ -215,36 +215,6 @@ Do not treat human escalation as complete until the target account also has a
 confirmed owner and incident route for processing that queue or forwarding the
 SNS topic into ChatOps, ticketing, or paging.
 
-For monthly OPS8 evidence, run the Well-Architected collector first, then
-render a reviewed alert-route observation from the collector output:
-
-```bash
-make report-well-architected-evidence
-
-ALERT_ROUTE_OBSERVATION_OUTPUT=docs/alert-route-observation-YYYY-MM-DD.md \
-ALERT_ROUTE_OBSERVATION_JSON_OUTPUT=docs/alert-route-observation-YYYY-MM-DD.json \
-ALERT_ROUTE_REVIEWER='<reviewer or team>' \
-ALERT_ROUTE_OWNER='SRE' \
-ALERT_ROUTE_DOWNSTREAM='<ChatOps, ticketing, paging, or approved queue-owner process>' \
-ALERT_ROUTE_SEVERITY='<severity and response expectation>' \
-ALERT_ROUTE_FALLBACK='<fallback when the downstream route is unavailable>' \
-ALERT_ROUTE_DECISION='accepted' \
-ALERT_ROUTE_EXPIRY_DATE='YYYY-MM-DDTHH:MM:SSZ' \
-ALERT_ROUTE_ACTION='<non-secret evidence and remediation note>' \
-make report-alert-route-observation
-
-ALERT_ROUTE_OBSERVATION_EVIDENCE=docs/alert-route-observation-YYYY-MM-DD.json \
-make report-well-architected-evidence
-```
-
-Set `ALERT_ROUTE_OBSERVATION_FORCE=1` only when intentionally replacing an
-existing Markdown or JSON observation artifact.
-
-The generated observation is only acceptable evidence after the reviewer
-records a real downstream route or explicitly approved queue-owner process. The
-target file should be committed or otherwise retained as the monthly
-observation history for the workload.
-
 ## Operations Evidence Contract
 
 Well-Architected evidence should use metadata and durable review artifacts, not
@@ -280,35 +250,6 @@ review, last restore drill, last drift run, budget threshold, anomaly threshold,
 and any missed KPI actions. Do not include stack exports, decrypted Pulumi
 config, secret values, access keys, tokens, private keys, or contents of state
 objects.
-
-Run `make report-well-architected-evidence` after privileged guardrails or a
-test-account smoke deploy to create the standard metadata-only evidence bundle.
-The target writes `.artifacts/well-architected/evidence.json` and
-`.artifacts/well-architected/evidence.md`; the collector reads
-`PR_NUMBER`, `AWS_ACCOUNT_ID`, `OPERATIONS_TOPIC_ARN`,
-`OPERATIONS_CLOUDTRAIL_NAME`, `RESTORE_DRILL_EVIDENCE`,
-`QUESTION_MATRIX_EVIDENCE`, `EXTERNAL_CONTROL_EVIDENCE`, and optional
-owner-evidence paths such as `DEPENDABOT_EXCEPTION_EVIDENCE`,
-`ALERT_ROUTE_OBSERVATION_EVIDENCE`, `SECURITY_ACCOUNT_ATTESTATION_EVIDENCE`,
-and `PRODUCTION_DR_OWNER_EVIDENCE` directly when the matching CLI flags are
-omitted. Set those variables only when the non-secret identifiers or
-evidence records are available; the collector records missing values as
-blockers so operators can close them without fabricating 5/5 evidence.
-After the collector and AWS question verifier run, use
-`make report-well-architected-closeout` to render
-`.artifacts/well-architected/owner-closeout-bundle.md`. The bundle keeps the
-owner/admin handoff non-secret and includes an Objective Audit plus
-Prompt-To-Artifact Checklist that maps the 5/5 goal to current evidence,
-scores, failed gates, unresolved questions, and unresolved external controls.
-External-control evidence must name the required control IDs for
-branch protection, alert route, backup/restore, FinOps, quota headroom,
-security account controls, sustainability governance, and production approval.
-The collector also validates the per-control proof shape: passed controls need
-a non-empty `evidence` list, unresolved controls need an `unresolvedReason`, and
-the top-level control counts must match the `controls` array. Owner comments,
-private screenshots, or admin-only views can be referenced by non-secret issue
-URLs or metadata summaries, but do not include private user lists, access key
-IDs, secret values, or stack exports.
 
 ## Ownership And RACI
 
@@ -479,7 +420,5 @@ No apply/drift role fallback is permitted.
 Follow the [AWS Secrets Manager CI cutover manual](aws-secrets-manager-ci-cutover.md)
 before privileged CI. Run `make pulumi-plan` and review its exact saved-plan
 manifest before `make pulumi-up-plan`; never bypass a failed plan or stale lock.
-The alert transition uses fingerprint version 2 and requires sanitized SRE
-confirmation before backfill or reconciliation. Main-only environment approval
-remains required for `Operations Alert Canonical Backfill` and
-`Operations Alert Legacy Reconcile`.
+The operations-alert workflows were deleted with the AWS alert queue. Close a
+left-over operations-alert issue by hand.

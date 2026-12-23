@@ -1,6 +1,6 @@
 # Alert Routing Evidence
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 This record captures the repository-owned observability and alert-routing
 evidence for the bootstrap workload as of 2026-05-09. It contains only
@@ -95,54 +95,10 @@ and close older duplicate issues only after an SRE confirms the sanitized
 events share the same underlying AWS Backup state, vault, plan or rule, and
 protected resource. A comment on a legacy issue is not enough for future
 workflow dedupe because the workflow searches issue bodies for the marker.
-If the original SQS messages were already drained and no new matching alert
-arrives, use the manual **Operations Alert Canonical Backfill** workflow to
-create or update the canonical fingerprinted issue from SRE-confirmed stable
-fields before running legacy reconciliation. The backfill workflow runs behind
-the same `operations-alert-reconcile` GitHub Environment, requires an HTTPS
-`sre_confirmation_reference`, accepts one `stable_event_json` object containing
-the exact SRE-confirmed stable EventBridge projection: nonempty `source` and
-`detail-type` strings, the original `detail` object, and optional `resources`.
-Preserve every stable detail field and value, including state versus status,
-Backup IDs, nested/empty values and nulls. Preserve whether `resources` is absent,
-null or an array; these shapes must not be reconstructed from flattened fields.
-Only those four top-level keys are accepted. This is a stable projection, not a
-full raw event envelope: omit top-level occurrence metadata such as `id` and
-`time`. Flattened aliases (`detailType`, `state`, `resourceArn`, Backup IDs) are
-rejected even if they match detail, because silently adding or replacing fields
-can change the live v2 fingerprint. Backfill wraps this projection unchanged and
-uses the same v2 fingerprint function as direct intake. Confirm its shape against
-the actual SRE mapping before dispatch; no receipt is inferred by this contract.
-The workflow requires this exact confirmation sentence:
 
-```text
-I confirm these stable fields represent the canonical operations alert stream
-```
-
-After SRE confirmation, use the manual **Operations Alert Legacy Reconcile**
-workflow to close legacy duplicates. The workflow requires a canonical issue
-whose body already contains `operations-alert:fingerprint=`, accepts unmarked
-open `Operations alerts queued:` issues as legacy duplicates, requires an HTTPS
-SRE confirmation reference, and uses GitHub duplicate closure semantics. On a
-retry, an already closed legacy issue is skipped only after GitHub GraphQL
-confirms `state=CLOSED`, `stateReason=DUPLICATE`, and `duplicateOf` identifies the
-exact canonical issue in the same repository. Other closed issues are rejected.
-The complete batch is validated before any duplicate closure. It runs behind the
-`operations-alert-reconcile` GitHub Environment so repository administrators can
-require SRE or reviewer approval before any duplicate closure. It does not
-request AWS or GitHub OIDC credentials; it only writes issue comments and
-duplicate closures.
-
-The workflow confirmation input must exactly match this sentence, and the
-`sre_confirmation_reference` input must point to the sanitized SRE confirmation
-issue, document or ticket. Use a direct HTTPS path without credentials, query,
-fragment, whitespace, controls or Markdown delimiters; a GitHub comment anchor
-is not an accepted reference. Do not put raw alert payloads, credentials, stack exports,
-tokens, or private incident notes in that referenced record.
-
-```text
-I confirm these legacy issues match the canonical operations alert stream
-```
+The workflows **Operations Alert Canonical Backfill** and **Operations Alert
+Legacy Reconcile** were deleted on 2026-12-23, because the AWS alert queue is
+gone. Close a left-over operations-alert issue by hand.
 
 The shared Pulumi automation role carries an explicit deny for alert-queue
 `sqs:ReceiveMessage` and `sqs:DeleteMessage`; only the dedicated triage role
@@ -170,55 +126,6 @@ The visible queue depth is useful operating evidence when it shows why a
 maintainer issue route is required, but it is volatile. It is not sufficient
 OPS8 evidence by itself: SRE still needs to retain the scheduled workflow
 history, generated GitHub issues, or a current fallback observation record.
-
-## Monthly Observation Record
-
-The `Well-Architected Evidence` workflow now runs on pull requests, pushes to
-`main`, manual dispatch, and a monthly schedule on the ninth day of the month.
-Scheduled runs remain advisory even if evidence enforcement is enabled, upload
-the metadata-only evidence bundle, and retain the artifact for 90 days. The
-separate operations alert triage workflow creates GitHub issues from queued
-alert metadata every 30 minutes. Mixed SQS batches are split by stable alert
-stream before GitHub issue search/create/comment operations, so unrelated
-streams do not collapse into one duplicate marker. Legacy issues without the
-`operations-alert:fingerprint=` marker still require SRE confirmation and an
-HTTPS `sre_confirmation_reference` before backfill or closure.
-
-After a scheduled or manual collector run, SRE can render a dated observation
-record from `.artifacts/well-architected/evidence.json`:
-
-```bash
-ALERT_ROUTE_OBSERVATION_OUTPUT=docs/alert-route-observation-YYYY-MM-DD.md \
-ALERT_ROUTE_OBSERVATION_JSON_OUTPUT=docs/alert-route-observation-YYYY-MM-DD.json \
-ALERT_ROUTE_REVIEWER='<reviewer or team>' \
-ALERT_ROUTE_OWNER='SRE' \
-ALERT_ROUTE_DOWNSTREAM='<ChatOps, ticketing, paging, or approved queue-owner process>' \
-ALERT_ROUTE_SEVERITY='<severity and response expectation>' \
-ALERT_ROUTE_FALLBACK='<fallback when the downstream route is unavailable>' \
-ALERT_ROUTE_DECISION='accepted' \
-ALERT_ROUTE_EXPIRY_DATE='YYYY-MM-DDTHH:MM:SSZ' \
-ALERT_ROUTE_ACTION='<non-secret evidence and remediation note>' \
-make report-alert-route-observation
-
-ALERT_ROUTE_OBSERVATION_EVIDENCE=docs/alert-route-observation-YYYY-MM-DD.json \
-make report-well-architected-evidence
-```
-
-The generated record includes SNS/SQS route metadata, queue depth, retention,
-visibility timeout, downstream route, severity expectations, fallback behavior,
-review decision, and follow-up actions. JSON output can be supplied back to the
-collector through `ALERT_ROUTE_OBSERVATION_EVIDENCE`; the collector validates
-approval, freshness, expiry, evidence/remediation notes, and exact stable
-SNS/SQS route metadata while treating queue depth as observation-only data. It
-intentionally omits message
-payloads, private incident notes, stack exports, credentials, tokens, and
-access-key material. OPS8 should stay below 5/5 until a real observation file
-exists with an approved downstream route or accepted queue-owner process and
-the monthly history is current.
-When JSON output is requested, the generator also fails before writing if
-`ALERT_ROUTE_EXPIRY_DATE` is missing, invalid, or expired, if the review date is
-stale or future-dated, or if the decision value is outside the collector's
-accepted values.
 
 ## Fallbacks
 

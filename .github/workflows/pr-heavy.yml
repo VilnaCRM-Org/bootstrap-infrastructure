@@ -40,7 +40,6 @@ jobs:
       bats: ${{ steps.detect.outputs.bats }}
       docker: ${{ steps.detect.outputs.docker }}
       yaml: ${{ steps.detect.outputs.yaml }}
-      evidence: ${{ steps.detect.outputs.evidence }}
       service_publish: ${{ steps.detect.outputs.service_publish }}
       cluster: ${{ steps.detect.outputs.cluster }}
     steps:
@@ -58,7 +57,7 @@ jobs:
 
   local_battery:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.bats == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.yaml == 'true' || needs.changes.outputs.evidence == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.bats == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.yaml == 'true') }}
     name: Local Battery
     runs-on: ubuntu-latest
     timeout-minutes: 20

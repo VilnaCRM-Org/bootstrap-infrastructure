@@ -5,10 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-try:
-    import tomllib
-except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10 only.
-    import tomli as tomllib
+import tomllib
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -53,8 +50,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
     }
 
     assert expected_tools.issubset(dev_dependencies)
-    assert "tomli>=2.0,<3" in data["project"]["dependencies"]
-    assert "tomli>=2.0,<3" not in dev_dependencies
+    assert "tomli>=2.0,<3" not in data["project"]["dependencies"]
     assert "C90" in ruff["select"]
     assert data["tool"]["ruff"]["lint"]["mccabe"]["max-complexity"] == 10
     expected_first_party = [
@@ -78,8 +74,6 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_cluster_secrets_keys",
         "_cluster_secrets_store",
         "cluster_secrets",
-        "deployment_account_barrier",
-        "deployment_contract_io",
         "contabo_cloud_init",
         "contabo_drift",
         "contabo_network_check",
@@ -88,30 +82,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "contabo_reinstall",
         "contabo_stack",
         "contabo_state_backend",
-        "deployment_controller",
-        "deployment_controller_runtime",
-        "deployment_input_validation",
-        "deployment_promotion_proof",
-        "deployment_promotion_emitter",
-        "deployment_promotion_publication",
-        "deployment_promotion_scope",
-        "deployment_receipt_runtime",
-        "deployment_schedule",
-        "deployment_scopes",
-        "deployment_worker_receipt",
-        "deployment_worker_recheck",
-        "deployment_worker_runtime",
         "governance_paths",
         "k3s_first_boot",
         "library_chart_publish",
-        "operator_aws_read",
-        "operator_enrollment_runtime",
-        "operator_execution_runtime",
-        "operator_execution_transport",
-        "operator_plan_envelope",
-        "operator_plan_validation",
-        "operator_seed_installation",
-        "operator_seed_observation",
         "platform_admission",
         "platform_canary_e2e",
         "platform_chart_admission",
@@ -148,34 +121,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "release_pr",
         "release_record",
         "release_shape",
-        "reviewed_source_admission",
         "_script_support",
-        "_well_architected_alert_route_observation",
-        "_well_architected_aws_alert_route",
-        "_well_architected_aws_cloudtrail",
-        "_well_architected_aws_cost_evidence",
-        "_well_architected_aws_iam_access",
-        "_well_architected_aws_metadata",
-        "_well_architected_dependabot_evidence",
-        "_well_architected_env",
-        "_well_architected_evidence_common",
-        "_well_architected_github_environment",
-        "_well_architected_github_local_state",
-        "_well_architected_github_pr_checks",
-        "_well_architected_github_repository_evidence",
-        "_well_architected_github_review_threads",
-        "_well_architected_github_rollup",
-        "_well_architected_markdown",
-        "_well_architected_publisher",
-        "_well_architected_publisher_app",
-        "_well_architected_publisher_artifacts",
-        "_well_architected_recording",
-        "_well_architected_repository_fanout_evidence",
-        "_well_architected_restore_evidence",
-        "_well_architected_scoring",
-        "_well_architected_security_account_evidence",
-        "_well_architected_structured_evidence",
-        "_well_architected_trusted_evidence",
         "app",
         "infra",
         "policy",

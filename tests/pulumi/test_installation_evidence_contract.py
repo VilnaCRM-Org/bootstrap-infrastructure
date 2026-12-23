@@ -1,4 +1,4 @@
-"""Keep the required evidence authority separate from advisory PR data checks."""
+"""Keep the required evidence authority separate from the workflows of this repo."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_advisory_retirement_preserves_required_app_evidence_contract() -> None:
-    """The schema-only replacement cannot remove or emit the required context."""
+    """No workflow here can remove or emit the required context."""
     tree = ast.parse(
         (PROJECT_ROOT / "scripts/_github_repository_controls.py").read_text()
     )
@@ -29,9 +29,6 @@ def test_advisory_retirement_preserves_required_app_evidence_contract() -> None:
     contexts = [ast.literal_eval(value) for value in defaults.elts[1:]]
     assert len(contexts) == len(set(contexts)) == 24
     assert "Test Account Evidence" in contexts
-    legacy = yaml.safe_load(
-        (PROJECT_ROOT / ".github/workflows/well-architected-evidence.yml").read_text()
-    )
-    assert "Test Account Evidence" not in {
-        job["name"] for job in legacy["jobs"].values()
-    }
+    for path in (PROJECT_ROOT / ".github/workflows").glob("*.yml"):
+        jobs = yaml.safe_load(path.read_text())["jobs"]
+        assert "Test Account Evidence" not in {job.get("name") for job in jobs.values()}

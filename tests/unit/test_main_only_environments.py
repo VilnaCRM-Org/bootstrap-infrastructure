@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -14,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 controls = importlib.import_module("_github_repository_controls")
 preflight = importlib.import_module("pulumi_command_preflight")
 configure = importlib.import_module("configure_github_repository_controls")
-evidence = importlib.import_module("_well_architected_github_repository_evidence")
 
 
 def environment():
@@ -125,60 +122,3 @@ def test_branch_rule_convergence_rejects_malformed_response(monkeypatch):
     monkeypatch.setattr(configure, "_run_gh_api", lambda *args: [])
     with pytest.raises(ValueError, match="must be an object"):
         configure._configure_main_branch_policy("repos/org/repo/environments/test")
-
-
-@pytest.mark.parametrize(
-    "returncode,payload",
-    [
-        (1, {}),
-        (0, []),
-        (0, {}),
-        (0, {"branch_policies": [{"name": "main", "type": "branch"}]}),
-        (
-            0,
-            {
-                "total_count": True,
-                "branch_policies": [{"name": "main", "type": "branch"}],
-            },
-        ),
-        (
-            0,
-            {"total_count": 2, "branch_policies": [{"name": "main", "type": "branch"}]},
-        ),
-    ],
-)
-def test_evidence_rejects_unreadable_branch_rules_even_with_environment_metadata(
-    returncode, payload
-):
-    """Only a successful independent branch-rule response proves restriction."""
-
-    def runner(command, **_kwargs):
-        if command[-1].endswith("/deployment-branch-policies"):
-            return subprocess.CompletedProcess(
-                command, returncode, json.dumps(payload), ""
-            )
-        return subprocess.CompletedProcess(command, 0, json.dumps(environment()), "")
-
-    result = evidence.github_production_environment(
-        "org/repo", "prod", reviewer_login=None, runner=runner
-    )
-    assert result["status"] == "failed"
-    assert result["evidence"]["mainBranchOnly"] is False
-    assert any("limited to the main branch" in item for item in result["blockers"])
-
-
-def test_evidence_accepts_complete_main_only_branch_response():
-    def runner(command, **_kwargs):
-        payload = environment()
-        if command[-1].endswith("/deployment-branch-policies"):
-            payload = {
-                "total_count": 1,
-                "branch_policies": payload["deployment_branch_policies"],
-            }
-        return subprocess.CompletedProcess(command, 0, json.dumps(payload), "")
-
-    result = evidence.github_production_environment(
-        "org/repo", "prod", reviewer_login=None, runner=runner
-    )
-    assert result["status"] == "passed"
-    assert result["evidence"]["mainBranchOnly"] is True

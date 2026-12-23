@@ -39,7 +39,6 @@ REQUIRED_CONTEXTS = (
     "Bandit",
     "Dependency Audit",
     "Local Battery",
-    "Well-Architected Data Validation (Advisory)",
 )
 
 

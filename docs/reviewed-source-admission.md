@@ -1,6 +1,6 @@
 # Independently reviewed source admission (#185)
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 After activation, the central bootstrap repository runs ordinary PR guardrails
 without AWS credentials. Source installation preserves the existing same-repository
@@ -14,7 +14,7 @@ admission job starts; both credentialed jobs require that job to succeed. This
 early filter supplements the trusted verifier's numeric repository identity and
 exact-head review checks; repository membership alone never authorizes execution.
 
-The trusted policy in `scripts/reviewed_source_admission.py` requires:
+The trusted policy in the deleted `scripts/reviewed_source_admission.py` required:
 
 - An open same-repository PR targeting main, matching the immutable admitted SHA.
 - A current-head approving review by someone other than the PR author. The latest

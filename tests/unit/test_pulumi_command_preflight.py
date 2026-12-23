@@ -881,3 +881,13 @@ def test_valid_rename_source_remains_visible_to_legacy_and_service_routing(
     )
     with pytest.raises(ValueError, match="wrong governance scope"):
         preflight.validate_request(request, collected, governance=False)
+
+
+def test_paginated_arrays_keep_pages_and_ignore_surrounding_space():
+    assert preflight.decode_array_pages(" [1]\n[2, 3] \n") == [[1], [2, 3]]
+    assert preflight.decode_array_pages("") == []
+
+
+def test_paginated_response_rejects_a_page_that_is_not_an_array():
+    with pytest.raises(ValueError, match="must contain arrays"):
+        preflight.decode_array_pages('[1]\n{"message": "denied"}')

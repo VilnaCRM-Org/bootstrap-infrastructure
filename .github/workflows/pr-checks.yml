@@ -36,7 +36,6 @@ jobs:
       bats: ${{ steps.detect.outputs.bats }}
       docker: ${{ steps.detect.outputs.docker }}
       yaml: ${{ steps.detect.outputs.yaml }}
-      evidence: ${{ steps.detect.outputs.evidence }}
       service_publish: ${{ steps.detect.outputs.service_publish }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5

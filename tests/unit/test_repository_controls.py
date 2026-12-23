@@ -1041,3 +1041,52 @@ def test_mutation_is_retired_only_for_the_central_repository(monkeypatch):
     assert "Mutation" in module.CENTRAL_RETIRED_CLASSIC_CONTEXTS
     service = module.required_status_checks_for_repository("VilnaCRM-Org/x")
     assert "Mutation" in service
+
+
+@pytest.mark.parametrize(
+    "change,app_id,expected",
+    [
+        ("none", 4840884, True),
+        ("none", 12345, False),
+        ("none", "4840884", False),
+        ("foreign_issuer", 4840884, False),
+        ("text_issuer", 4840884, False),
+        ("duplicate", 4840884, False),
+        ("legacy", 4840884, False),
+        ("missing", 4840884, False),
+    ],
+)
+def test_central_promotion_needs_one_check_of_the_pinned_app(
+    monkeypatch, change, app_id, expected
+):
+    """A second, legacy or foreign promotion check never proves the central issuer."""
+    controls = load_script_module(monkeypatch, "_github_repository_controls")
+    check = {
+        "context": controls.INFRASTRUCTURE_PROMOTION_CONTEXT,
+        "integration_id": controls.CENTRAL_PROMOTION_APP_ID,
+    }
+    checks = [dict(check)]
+    if change == "foreign_issuer":
+        checks[0]["integration_id"] = 15368
+    elif change == "text_issuer":
+        checks[0]["integration_id"] = "4840884"
+    elif change == "duplicate":
+        checks.append(dict(check))
+    elif change == "legacy":
+        checks.append({**check, "context": controls.GOVERNANCE_PROMOTION_CONTEXT})
+    elif change == "missing":
+        checks = []
+    ruleset = {
+        "rules": [
+            {
+                "type": "required_status_checks",
+                "parameters": {"required_status_checks": checks},
+            }
+        ]
+    }
+    assert (
+        controls.ruleset_has_promotion_issuer(
+            ruleset, app_id, repository=controls.CENTRAL_REPOSITORY
+        )
+        is expected
+    )

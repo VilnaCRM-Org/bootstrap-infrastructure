@@ -152,9 +152,8 @@ For every catalog expansion, reviewers should check:
 - whether the operations alert queue has a confirmed owner and downstream route
 - whether live AWS quota or payer-account evidence is needed before apply
 
-`make report-well-architected-evidence` records the current static fanout
-report together with metadata-only AWS Budget and Cost Anomaly Detection checks.
-It does not query invoices or detailed billing exports. A future cost or
+The collector that recorded AWS Budget and Cost Anomaly Detection checks was
+deleted with AWS on 2026-12-23. A future cost or
 sustainability claim must keep owner-approved thresholds, recurring review
 evidence, and live account headroom current where catalog growth can affect
 quotas.

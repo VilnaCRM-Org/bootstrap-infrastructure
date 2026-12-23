@@ -67,7 +67,6 @@ dependencies = [
     { name = "pulumi-aws" },
     { name = "pulumi-policy" },
     { name = "pyyaml" },
-    { name = "tomli" },
 ]
 
 [package.dev-dependencies]
@@ -99,7 +98,6 @@ requires-dist = [
     { name = "pulumi-aws", specifier = ">=7.0,<8" },
     { name = "pulumi-policy", specifier = ">=1.20.0,<2" },
     { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "tomli", specifier = ">=2.0,<3" },
 ]
 
 [package.metadata.requires-dev]

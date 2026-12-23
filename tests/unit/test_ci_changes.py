@@ -161,12 +161,12 @@ def test_nested_stack_yaml_runs_yamllint():
     assert _only(groups, "python", "yaml")
 
 
-def test_bound_receipts_run_evidence_and_python():
+def test_bound_receipts_run_python():
     groups = ci_changes.classify(["outputs/test-platform-logging-plan-review.json"])
-    assert _only(groups, "python", "evidence")
+    assert _only(groups, "python")
 
 
-def test_bats_docker_yaml_and_evidence_groups():
+def test_bats_docker_yaml_and_specs_groups():
     assert _only(ci_changes.classify(["tests/bats/a.sh"]), "python", "bats")
     assert _only(
         ci_changes.classify(["tests/unit/make_targets.bats"]), "python", "bats"
@@ -177,7 +177,6 @@ def test_bats_docker_yaml_and_evidence_groups():
     assert _only(
         ci_changes.classify(["specs/issue-17-well-architected-5-of-5/q.json"]),
         "python",
-        "evidence",
     )
 
 
@@ -270,7 +269,6 @@ def test_main_writes_github_output_and_summary(tmp_path, capsys):
         "docker=false",
         "yaml=false",
         "service_publish=false",
-        "evidence=false",
     ]
     assert "ci-changes event=pull_request:" in capsys.readouterr().out
 
@@ -312,7 +310,7 @@ def _with_changes_job():
 
 def test_changes_job_is_unprivileged_and_pinned_everywhere():
     workflows = _with_changes_job()
-    assert len(workflows) >= 4
+    assert len(workflows) >= 3
     assert {"pr-checks.yml", "pr-heavy.yml"} <= set(workflows)
     for name, workflow in workflows.items():
         job = workflow["jobs"]["changes"]
@@ -427,7 +425,7 @@ def test_fast_checks_still_run_on_every_draft_push():
         on = loaded.get("on", loaded.get(True))
         if isinstance(on, dict) and "pull_request" in on and path.name not in deferred:
             per_push.append(path.name)
-    assert {CHECKS, "well-architected-evidence.yml", "codeql.yml"} <= set(per_push)
+    assert {CHECKS, "codeql.yml"} <= set(per_push)
     for name in per_push:
         text = (WORKFLOWS[0].parent / name).read_text()
         assert "pull_request.draft" not in text, name

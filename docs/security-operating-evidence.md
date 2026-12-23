@@ -1,6 +1,6 @@
 # Security Operating Evidence
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 This register records repository-owned security evidence for the bootstrap
 infrastructure Well-Architected review on 2026-05-09. It is intentionally
@@ -131,27 +131,6 @@ the current S3 Object Lock, AWS Backup Vault Lock, and S3 SSE-KMS exemptions
 with owners, expiry, rationale, and fallback behavior.
 
 ## Exception Register
-
-Use `make report-security-account-attestation` to render a non-secret
-security-owner review record from `.artifacts/well-architected/evidence.json`.
-The command requires explicit human MFA/SSO, active IAM user access-key,
-permissions-boundary or exemption, and approval decisions. The generated record
-includes aggregate active-key age and last-used counts from the collector, but
-must not include IAM user names, access key IDs, screenshots with private
-identities, credentials, tokens, or raw account exports. This record path helps
-close issue #28, but SEC1, SEC2, and SEC3 stay below 5/5 until a real security
-owner approves current evidence or records remediation.
-Set `SECURITY_ACCOUNT_ATTESTATION_JSON_OUTPUT` when rendering the owner record
-to also produce the machine-readable JSON form. A later collector run can take
-that file through `SECURITY_ACCOUNT_ATTESTATION_EVIDENCE`; the collector only
-accepts it when the attested aggregate counts match the live IAM evidence and
-the owner decisions are current, unexpired, and approved. JSON output requires
-`SECURITY_ACCOUNT_ACTION` so the structured evidence carries a non-secret
-owner evidence or remediation note instead of an empty approval shell. JSON
-output also requires a future `SECURITY_ACCOUNT_EXPIRY_DATE` and rejects stale
-or future review dates plus owner decision values the collector would reject.
-Set `SECURITY_ACCOUNT_ATTESTATION_FORCE=1` only when intentionally replacing an
-existing Markdown or JSON attestation artifact.
 
 | Exception | Status | Owner | Expiry | Required follow-up |
 | --- | --- | --- | --- | --- |

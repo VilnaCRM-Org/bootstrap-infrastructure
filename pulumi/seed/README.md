@@ -156,10 +156,10 @@ Account and purpose use distinct subjects so a TEST or drift token cannot assume
 a PROD or apply role.
 The result still grants no activation or deployment authority.
 
-`scripts/operator_enrollment_runtime.py` collects metadata through an injected
-authenticated read-only transport. It verifies the exact assumed operator role,
-complete paginated inventories, policy default-version pointers and full policy
-documents. Collection is not an atomic AWS snapshot; callers must recheck before
+The collector script was deleted with AWS on 2026-12-23. It read metadata through
+an injected authenticated read-only transport and verified the exact assumed
+operator role, complete paginated inventories, policy default-version pointers
+and full policy documents. Collection was not an atomic AWS snapshot; callers must recheck before
 apply and rely on independently enforced immutable controls.
 
 ## Remaining integration

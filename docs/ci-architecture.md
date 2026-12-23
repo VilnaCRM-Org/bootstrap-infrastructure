@@ -11,7 +11,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 - slow suites kept out of pull requests: mutation testing runs only locally (`make ci`), the k3d Edge Spike and the measured canary run nightly
 - safe defaults: least privilege, cancellable duplicates, bounded run time
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 ## Workflow Matrix
 
@@ -120,8 +120,7 @@ grouped by trigger profile:
   `Detect changes` job, skipped on drafts. The fast jobs stay out of it so
   `ready_for_review` does not re-run them.
 - `service-publish-selftest.yml` stays separate because its jobs hold
-  `packages: write` and `id-token: write`. `well-architected-evidence.yml`
-  keeps its schedule, dispatch guard and concurrency. `codeql.yml` has no
+  `packages: write` and `id-token: write`. `codeql.yml` has no
   `Detect changes` job. `k8s-edge-spike.yml` uses workflow-level `paths` and
   is informational. `library-chart-publish.yml` runs only on a `main` push of
   `charts/vilna-service/**`, holds `packages: write` and `id-token: write` in a
@@ -132,7 +131,7 @@ grouped by trigger profile:
 - The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
   the dev-image action or its cache.
 
-Each of the four workflows that gate jobs has one `Detect changes` job. A new
+Each of the three workflows that gate jobs has one `Detect changes` job. A new
 job that needs gating joins the matching workflow and adds `needs: changes`.
 
 ### Dev image cache

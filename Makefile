@@ -90,10 +90,7 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         pulumi-destroy sh down ci ci-pr ci-pr-unprivileged nightly-quality report-quality \
         configure-github-repository-controls \
         report-maintainability-trends report-dead-code report-docstrings \
-        report-sbom report-well-architected-evidence verify-well-architected-questions \
-        report-well-architected-closeout \
-        report-dependabot-exception report-alert-route-observation \
-        report-security-account-attestation report-production-dr-owner-evidence \
+        report-sbom \
         state-backend-init state-backend-preview state-backend-up \
         state-backend-migrate state-backend-init-stacks contabo-network-check \
         cluster-secrets-generate cluster-secrets-argocd cluster-secrets-check \
@@ -184,10 +181,7 @@ test-integration-unprivileged: ## Execute credential-free integration contracts.
 	rm -f .coverage.integration .coverage.integration.*
 	$(COMPOSE) run --rm $(INTEGRATION_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage run --parallel-mode -m pytest -q \
-		tests/integration/test_guardrail_contracts.py \
-		tests/integration/test_backup_alert_acknowledgment.py \
-		tests/integration/test_alert_backfill_fingerprint.py \
-		tests/integration/test_alert_maintenance_workflows.py
+		tests/integration/test_guardrail_contracts.py
 	$(COMPOSE) run --rm -e COVERAGE_FILE=/workspace/.coverage.integration \
 		-e COVERAGE_RCFILE=/workspace/.coveragerc \
 		$(COMPOSE_SERVICE) uv run coverage combine
@@ -515,33 +509,6 @@ report-sbom: ## Generate a CycloneDX SBOM for the synced Python environment.
 		python_env="$${UV_PROJECT_ENVIRONMENT:-.venv}" \
 		&& uv run cyclonedx-py environment "$${python_env}" --pyproject pyproject.toml --output-reproducible --of JSON -o $(SBOM_ARTIFACT_DIR)/python-environment.cdx.json'
 
-report-well-architected-evidence: ## Collect metadata-only Well-Architected evidence.
-	mkdir -p .artifacts/well-architected
-	$(REPO_PYTHON) ./scripts/collect_well_architected_evidence.py \
-		--output .artifacts/well-architected/evidence.json \
-		--markdown-output .artifacts/well-architected/evidence.md
-
-verify-well-architected-questions: ## Compare question evidence with AWS public docs.
-	@bash -lc '\
-		set -euo pipefail; \
-		mkdir -p .artifacts/well-architected; \
-		toc_arg=""; \
-		toc_url_arg=""; \
-		output_arg="--output $${AWS_WA_QUESTION_VERIFY_OUTPUT:-.artifacts/well-architected/question-verification.json}"; \
-		if [ -n "$${AWS_WA_TOC_JSON:-}" ]; then toc_arg="--toc-json $${AWS_WA_TOC_JSON}"; fi; \
-		if [ -n "$${AWS_WA_TOC_URL:-}" ]; then toc_url_arg="--toc-url $${AWS_WA_TOC_URL}"; fi; \
-		$(REPO_PYTHON) ./scripts/verify_well_architected_questions.py \
-			--question-matrix-evidence "$${QUESTION_MATRIX_EVIDENCE:-specs/issue-17-well-architected-5-of-5/question-matrix-evidence-2026-05-17.json}" \
-			--question-matrix "$${QUESTION_MATRIX:-specs/issue-17-well-architected-5-of-5/question-matrix.md}" \
-			$$toc_arg $$toc_url_arg $$output_arg'
-
-report-well-architected-closeout: ## Render owner/admin Well-Architected closeout handoff and audit.
-	mkdir -p .artifacts/well-architected
-	$(REPO_PYTHON) ./scripts/render_well_architected_closeout.py \
-		--evidence "$${WELL_ARCHITECTED_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-		--question-verification "$${WELL_ARCHITECTED_QUESTION_VERIFICATION:-.artifacts/well-architected/question-verification.json}" \
-		--output "$${WELL_ARCHITECTED_CLOSEOUT_OUTPUT:-.artifacts/well-architected/owner-closeout-bundle.md}"
-
 configure-github-repository-controls: ## Print, apply, or verify GitHub ruleset and protected environment controls.
 	@test -n "$(GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID)" || { echo "Set GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID to the dedicated promotion App ID." >&2; exit 1; }
 	$(REPO_PYTHON) ./scripts/configure_github_repository_controls.py \
@@ -549,154 +516,6 @@ configure-github-repository-controls: ## Print, apply, or verify GitHub ruleset 
 		--prod-reviewer "$(GITHUB_REPOSITORY_CONTROLS_PROD_REVIEWER)" \
 		--promotion-app-id "$(GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID)" \
 		$(GITHUB_REPOSITORY_CONTROLS_MODE)
-
-report-dependabot-exception: ## Render Dependabot exception evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${DEPENDABOT_EXCEPTION_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: DEPENDABOT_EXCEPTION_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			DEPENDABOT_EXCEPTION_REVIEWER \
-			DEPENDABOT_EXCEPTION_OWNER \
-			DEPENDABOT_EXCEPTION_APPROVAL \
-			DEPENDABOT_EXCEPTION_REASON \
-			DEPENDABOT_EXCEPTION_REMEDIATION; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_dependabot_exception.py \
-			--evidence "$${DEPENDABOT_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${DEPENDABOT_EXCEPTION_JSON_OUTPUT:+--json-output "$${DEPENDABOT_EXCEPTION_JSON_OUTPUT}"} \
-			$${DEPENDABOT_EXCEPTION_REVIEW_DATE:+--review-date "$${DEPENDABOT_EXCEPTION_REVIEW_DATE}"} \
-			$${DEPENDABOT_EXCEPTION_EXPIRY_DATE:+--expiry-date "$${DEPENDABOT_EXCEPTION_EXPIRY_DATE}"} \
-			--reviewer "$${DEPENDABOT_EXCEPTION_REVIEWER}" \
-			--owner "$${DEPENDABOT_EXCEPTION_OWNER}" \
-			--approval "$${DEPENDABOT_EXCEPTION_APPROVAL}" \
-			--reason "$${DEPENDABOT_EXCEPTION_REASON}" \
-			--remediation-plan "$${DEPENDABOT_EXCEPTION_REMEDIATION}" \
-			$${DEPENDABOT_EXCEPTION_EVIDENCE_NOTE:+--evidence-note "$${DEPENDABOT_EXCEPTION_EVIDENCE_NOTE}"} \
-			$${DEPENDABOT_EXCEPTION_FORCE:+--force}'
-
-report-alert-route-observation: ## Render monthly alert-route observation evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${ALERT_ROUTE_OBSERVATION_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: ALERT_ROUTE_OBSERVATION_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			ALERT_ROUTE_REVIEWER \
-			ALERT_ROUTE_OWNER \
-			ALERT_ROUTE_DOWNSTREAM \
-			ALERT_ROUTE_SEVERITY \
-			ALERT_ROUTE_FALLBACK \
-			ALERT_ROUTE_DECISION; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_alert_route_observation.py \
-			--evidence "$${ALERT_ROUTE_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${ALERT_ROUTE_OBSERVATION_JSON_OUTPUT:+--json-output "$${ALERT_ROUTE_OBSERVATION_JSON_OUTPUT}"} \
-			$${ALERT_ROUTE_REVIEW_DATE:+--review-date "$${ALERT_ROUTE_REVIEW_DATE}"} \
-			$${ALERT_ROUTE_EXPIRY_DATE:+--expiry-date "$${ALERT_ROUTE_EXPIRY_DATE}"} \
-			--reviewer "$${ALERT_ROUTE_REVIEWER}" \
-			--route-owner "$${ALERT_ROUTE_OWNER}" \
-			--downstream-route "$${ALERT_ROUTE_DOWNSTREAM}" \
-			--severity-expectations "$${ALERT_ROUTE_SEVERITY}" \
-			--fallback "$${ALERT_ROUTE_FALLBACK}" \
-			--decision "$${ALERT_ROUTE_DECISION}" \
-			$${ALERT_ROUTE_ACTION:+--action "$${ALERT_ROUTE_ACTION}"} \
-			$${ALERT_ROUTE_OBSERVATION_FORCE:+--force}'
-
-report-security-account-attestation: ## Render security account attestation evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${SECURITY_ACCOUNT_ATTESTATION_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: SECURITY_ACCOUNT_ATTESTATION_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			SECURITY_ACCOUNT_REVIEWER \
-			SECURITY_ACCOUNT_OWNER \
-			SECURITY_ACCOUNT_HUMAN_ACCESS \
-			SECURITY_ACCOUNT_ACTIVE_KEY_DECISION \
-			SECURITY_ACCOUNT_PERMISSIONS_BOUNDARY \
-			SECURITY_ACCOUNT_APPROVAL; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_security_account_attestation.py \
-			--evidence "$${SECURITY_ACCOUNT_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${SECURITY_ACCOUNT_ATTESTATION_JSON_OUTPUT:+--json-output "$${SECURITY_ACCOUNT_ATTESTATION_JSON_OUTPUT}"} \
-			$${SECURITY_ACCOUNT_REVIEW_DATE:+--review-date "$${SECURITY_ACCOUNT_REVIEW_DATE}"} \
-			$${SECURITY_ACCOUNT_EXPIRY_DATE:+--expiry-date "$${SECURITY_ACCOUNT_EXPIRY_DATE}"} \
-			--reviewer "$${SECURITY_ACCOUNT_REVIEWER}" \
-			--security-owner "$${SECURITY_ACCOUNT_OWNER}" \
-			--human-access-posture "$${SECURITY_ACCOUNT_HUMAN_ACCESS}" \
-			--active-key-decision "$${SECURITY_ACCOUNT_ACTIVE_KEY_DECISION}" \
-			--permissions-boundary-decision "$${SECURITY_ACCOUNT_PERMISSIONS_BOUNDARY}" \
-			--approval-decision "$${SECURITY_ACCOUNT_APPROVAL}" \
-			$${SECURITY_ACCOUNT_ACTION:+--action "$${SECURITY_ACCOUNT_ACTION}"} \
-			$${SECURITY_ACCOUNT_ATTESTATION_FORCE:+--force}'
-
-report-production-dr-owner-evidence: ## Render production DR owner evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${PRODUCTION_DR_OWNER_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: PRODUCTION_DR_OWNER_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			PRODUCTION_DR_REVIEWER \
-			PRODUCTION_DR_OWNER \
-			PRODUCTION_DR_ESCALATION_PATH \
-			PRODUCTION_DR_RTO_TARGET \
-			PRODUCTION_DR_RPO_TARGET \
-			PRODUCTION_DR_RECOVERY_ORDER \
-			PRODUCTION_DR_COMMUNICATIONS_PLAN \
-			PRODUCTION_DR_LATEST_ACCEPTED_DRILL \
-			PRODUCTION_DR_NEXT_REVIEW_DATE \
-			PRODUCTION_DR_EVIDENCE_RETENTION_LOCATION \
-			PRODUCTION_DR_APPROVAL; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_production_dr_owner_evidence.py \
-			--evidence "$${PRODUCTION_DR_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${PRODUCTION_DR_OWNER_JSON_OUTPUT:+--json-output "$${PRODUCTION_DR_OWNER_JSON_OUTPUT}"} \
-			$${PRODUCTION_DR_REVIEW_DATE:+--review-date "$${PRODUCTION_DR_REVIEW_DATE}"} \
-			$${PRODUCTION_DR_EXPIRY_DATE:+--expiry-date "$${PRODUCTION_DR_EXPIRY_DATE}"} \
-			--reviewer "$${PRODUCTION_DR_REVIEWER}" \
-			--production-owner "$${PRODUCTION_DR_OWNER}" \
-			--escalation-path "$${PRODUCTION_DR_ESCALATION_PATH}" \
-			--rto-target "$${PRODUCTION_DR_RTO_TARGET}" \
-			--rpo-target "$${PRODUCTION_DR_RPO_TARGET}" \
-			--recovery-order "$${PRODUCTION_DR_RECOVERY_ORDER}" \
-			--communications-plan "$${PRODUCTION_DR_COMMUNICATIONS_PLAN}" \
-			--latest-accepted-drill "$${PRODUCTION_DR_LATEST_ACCEPTED_DRILL}" \
-			--next-review-date "$${PRODUCTION_DR_NEXT_REVIEW_DATE}" \
-			--evidence-retention-location "$${PRODUCTION_DR_EVIDENCE_RETENTION_LOCATION}" \
-			--approval "$${PRODUCTION_DR_APPROVAL}" \
-			$${PRODUCTION_DR_ACTION:+--action "$${PRODUCTION_DR_ACTION}"} \
-			$${PRODUCTION_DR_OWNER_FORCE:+--force}'
 
 report-quality: ## Run scheduled quality reports and generate fresh artifacts.
 	$(MAKE) report-maintainability-trends

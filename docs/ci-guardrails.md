@@ -1,6 +1,6 @@
 # CI Guardrails
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 This repository treats infrastructure pull requests as high-risk changes. The
 guardrail layer below is designed to catch the common failure modes of
@@ -271,162 +271,6 @@ Privileged jobs should emit sanitized evidence in the job summary or logs:
 Do not print raw secrets, stack exports, decrypted values, or secret-bearing
 Pulumi output.
 
-Use `make report-well-architected-evidence` to collect a metadata-only evidence
-bundle for PR readiness, branch protection, protected production-environment
-approval, AWS identity, aggregate IAM account-access posture, account cost
-controls, optional operations topic routing, restore-job freshness, and
-repository fanout. The report is written to
-`.artifacts/well-architected/evidence.json` with a sanitized Markdown summary at
-`.artifacts/well-architected/evidence.md`; missing external evidence is reported
-as a blocker rather than treated as success. IAM account-access evidence is
-aggregate only: do not emit user names or access key IDs.
-The `Well-Architected Evidence` workflow runs the same collector against the
-real test-account OIDC role for trusted PRs and pushes, uploads the JSON and
-Markdown artifacts, and appends the Markdown summary to the GitHub job summary.
-The trusted PR and push path is enforced: non-scheduled runs fail when the
-collector exits non-zero. Fork PRs do not receive AWS credentials and record an
-unprivileged skip summary instead.
-The Make target only creates the output artifact paths; the Python collector
-reads the standard environment variables directly when the matching CLI flags
-are omitted. When set, `PR_NUMBER`, `AWS_ACCOUNT_ID`, `OPERATIONS_TOPIC_ARN`,
-`OPERATIONS_CLOUDTRAIL_NAME`, `RESTORE_DRILL_EVIDENCE`,
-`QUESTION_MATRIX_EVIDENCE`, `EXTERNAL_CONTROL_EVIDENCE`, and
-`PRODUCTION_DR_OWNER_EVIDENCE` are standard evidence inputs, not secrets.
-Restore evidence must be scoped to this bootstrap workload and include cleanup
-confirmation for any isolated restore location.
-The collector also reads non-secret Dependabot alert metadata for the configured
-manifest path, or for an explicit dependency when `--dependabot-dependency` is
-set. Unresolved high or critical default-branch alerts remain SEC11 blockers
-until closed or covered by an owner-approved exception.
-If `DEPENDABOT_EXCEPTION_EVIDENCE` is set, the collector reads a non-secret
-JSON exception record and only treats it as coverage when it is current,
-matches the dependency scope and manifest, covers the exact open alert numbers,
-and records owner approval plus a remediation plan. Invalid or expired exception
-records do not suppress live alert blockers.
-When `report-dependabot-exception` writes JSON, it reads the latest collector
-`github_dependabot_alerts` evidence, copies the exact open alert numbers, and
-rejects missing evidence notes, invalid approvals, missing or expired
-`DEPENDABOT_EXCEPTION_EXPIRY_DATE`, stale or future
-`DEPENDABOT_EXCEPTION_REVIEW_DATE`, and missing dependency or manifest metadata
-before producing a record for `DEPENDABOT_EXCEPTION_EVIDENCE`.
-Set `DEPENDABOT_EXCEPTION_FORCE=1` only when intentionally replacing an
-existing Markdown or JSON exception artifact.
-If `ALERT_ROUTE_OBSERVATION_EVIDENCE` is set, the collector reads a non-secret
-SRE-approved alert-route observation record. The record must be current,
-unexpired, include an approved downstream route or queue-owner process,
-evidence/remediation notes, and match the live stable SNS/SQS route metadata
-exactly. Volatile queue-depth counts are retained as observation-only metadata
-and are not used for exact matching.
-When `report-alert-route-observation` writes JSON, it rejects missing or
-expired `ALERT_ROUTE_EXPIRY_DATE`, stale or future `ALERT_ROUTE_REVIEW_DATE`,
-and decision values the collector would reject.
-Set `ALERT_ROUTE_OBSERVATION_FORCE=1` only when intentionally replacing an
-existing Markdown or JSON observation artifact.
-If `SECURITY_ACCOUNT_ATTESTATION_EVIDENCE` is set, the collector reads a
-non-secret JSON security-owner attestation for aggregate IAM account-access
-posture. The attestation must be current, unexpired, owner-approved, include
-human MFA/SSO, active-key, permissions-boundary or exemption decisions, and
-match the live aggregate IAM counts exactly. It can only cover the human-access
-and active-key exception blockers; root MFA, root access keys, or unreadable IAM
-metadata remain hard failures.
-When `report-security-account-attestation` writes JSON, it rejects missing or
-expired `SECURITY_ACCOUNT_EXPIRY_DATE`, stale or future
-`SECURITY_ACCOUNT_REVIEW_DATE`, and owner decision values the collector would
-reject.
-Set `SECURITY_ACCOUNT_ATTESTATION_FORCE=1` only when intentionally replacing an
-existing Markdown or JSON attestation artifact.
-If `PRODUCTION_DR_OWNER_EVIDENCE` is set, the collector reads a non-secret JSON
-production DR owner record. The record must be current, unexpired,
-owner-approved, include production recovery ownership, escalation,
-communications, RTO/RPO, latest accepted drill, next review, evidence retention,
-and match the latest restore-drill metadata exactly.
-When `report-production-dr-owner-evidence` writes JSON, it rejects missing or
-expired `PRODUCTION_DR_EXPIRY_DATE`, stale or future
-`PRODUCTION_DR_REVIEW_DATE`, missing owner actions, invalid approvals, and
-restore-drill mismatches the collector would reject.
-Set `PRODUCTION_DR_OWNER_FORCE=1` only when intentionally replacing an existing
-Markdown or JSON production DR owner artifact.
-Question-matrix and external-control records must include owner, freshness,
-coverage, unresolved-count, evidence-location, and fallback fields; boolean
-confirmation flags do not unlock final 5/5 scores.
-Question-matrix records must also include `frameworkSourceVerification` with a
-fresh `checkedAt`, source label, the official AWS Well-Architected TOC URL
-(`https://docs.aws.amazon.com/wellarchitected/latest/framework/toc-contents.json`),
-and pillar question counts matching the current AWS Well-Architected Framework
-question set: Operational Excellence `11`, Security `11`, Reliability `13`,
-Performance Efficiency `5`, Cost Optimization `11`, and Sustainability `6`.
-Run `make verify-well-architected-questions` when refreshing the matrix to
-compare the local Markdown matrix rows, `questionScores` IDs, `questionCount`,
-pillar counts, `unresolvedQuestionCount`, `unresolvedQuestionIds`,
-per-pillar unresolved counts, score averages, 1-5 score values, status values,
-score/status consistency, and `frameworkSourceVerification` source metadata
-against the AWS public Framework TOC; the verification artifact records its own
-`checkedAt` timestamp for audit freshness and includes a sanitized copy of the
-validated framework-source metadata. By default the Make target writes this
-artifact to `.artifacts/well-architected/question-verification.json`; set
-`AWS_WA_QUESTION_VERIFY_OUTPUT` only when a different path is needed.
-The hosted Well-Architected Evidence workflow runs the verifier after the
-collector, renders `.artifacts/well-architected/owner-closeout-bundle.md` with
-`make report-well-architected-closeout`, appends the closeout audit to the job
-summary, and uploads the full `.artifacts/well-architected` directory.
-Non-passed `questionScores` entries must also retain non-empty `evidenceRefs`
-so each remaining blocker maps to a concrete issue, collector check, script, workflow,
-or evidence artifact.
-External-control records are checked per control as well as at the file level:
-
-- `controlCount` must match the number of objects in `controls`
-- `unresolvedControlCount` must match controls whose `status` is not `passed`
-- every required control ID must be present
-- every control, passed or unresolved, must include a non-empty `evidence` string list
-- every non-passed control must also include a non-empty `unresolvedReason`
-
-The accepted shape is intentionally non-secret:
-
-```json
-{
-  "id": "branch_protection",
-  "status": "passed",
-  "evidence": [
-    "GitHub ruleset 13906584 requires Ruff, Ty, Maintainability, Architecture, Structural, Dependency Hygiene, Coverage, Local Battery, Mutation, Run Bats Tests, Secrets Scan, Dependency Audit, Bandit, Dependency Review, Actionlint, Yamllint, Hadolint, Preview, Destructive Diff Gate, IAM Validation, Policy, CodeQL (python), CodeQL (actions), and Test Account Evidence."
-  ]
-}
-```
-
-For unresolved controls, keep the evidence non-secret and explain the blocker:
-
-```json
-{
-  "id": "security_account_controls",
-  "status": "unresolved",
-  "evidence": [
-    "Aggregate IAM collector reports root/account MFA enabled and no root access keys."
-  ],
-  "unresolvedReason": "Security-owner attestation for human MFA/SSO and the active IAM user access-key exception is still pending."
-}
-```
-
-The accepted Dependabot exception shape is also non-secret:
-
-```json
-{
-  "workload": "bootstrap-infrastructure",
-  "owner": "security-reviewer",
-  "approvedBy": "Kravalg",
-  "reviewedAt": "2026-06-10T09:00:00Z",
-  "expiresAt": "2026-06-17T09:00:00Z",
-  "dependencyName": "all",
-  "dependencyNames": ["GitPython", "urllib3"],
-  "manifestPath": "uv.lock",
-  "alertNumbers": [4, 5, 6, 7, 8, 9, 10],
-  "approval": "approved",
-  "reason": "Patched lockfile is staged and default-branch alert closure is pending merge.",
-  "remediationPlan": "Merge the patched lockfile or revisit the exception before expiry.",
-  "evidence": [
-    "Security owner approved this short exception window."
-  ]
-}
-```
-
 ## Production protection
 
 Production release automation has two boundaries:
@@ -472,11 +316,9 @@ The workflows are committed, but source installation is distinct from live cutov
    environment. Verify required reviewers, main-only branch rules and no stale AWS trust subjects.
 4. Remove old GitHub Environment variables by hand
    ([steps](github-actions-secrets.md#legacy-github-environment-cleanup)).
-5. Before fingerprint-v2 consumption, reconcile streams through protected
-   `operations-alert-reconcile`. Backfill and closure each require an HTTPS
-   `sre_confirmation_reference` to sanitized SRE confirmation. Follow the
-   [alert cutover procedure](alert-routing-evidence.md); preserve uncertainty if
-   the full stable identity of an old stream cannot be recovered.
+5. Close left-over operations-alert issues by hand. The backfill and reconcile
+   workflows are deleted; an administrator can delete the unused
+   `operations-alert-reconcile` environment.
 6. Retain every required check, independent review and genuine deployment gate.
    Record unavailable external evidence as blocked/deferred, never success.
 
@@ -556,8 +398,6 @@ Generate the complete dependency closure with
 [`scripts/scaffold_infrastructure_repository.py`](../scripts/scaffold_infrastructure_repository.py).
 See [the governance runbook](governance-stack.md); real workload capability and
 current-head deployment/manual acceptance remain separate prerequisites.
-
-The Well-Architected Data Validation (Advisory) job checks selected committed evidence schemas and receipt hashes without cloud or GitHub API credentials. Its success does not satisfy `Test Account Evidence`, renew owner acceptance, or assert all questions are resolved. The protected main publisher retains the complete live collector and the existing required context with its pinned App issuer.
 
 Central PR credential admission is documented in
 [Independently reviewed source admission](reviewed-source-admission.md). Ordinary

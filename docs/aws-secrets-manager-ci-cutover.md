@@ -1,6 +1,6 @@
 # AWS Secrets Manager CI Cutover Manual
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
+> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical. On 2026-12-23 the Well-Architected collector and its report commands, the deployment controller, the operator tools and the two operations-alert workflows were deleted as well.
 
 This project does not require Pulumi Cloud or Pulumi ESC for privileged CI.
 GitHub Actions uses GitHub OIDC to assume AWS roles, reads account-local CI
@@ -212,21 +212,9 @@ Expected loader summary (historical):
 The cleanup workflow was deleted with the other AWS workflows. See
 [the manual steps](github-actions-secrets.md#legacy-github-environment-cleanup).
 
-Run `Operations Alert Legacy Reconcile` separately if legacy alert issues need
-manual reconciliation, and provide the required `sre_confirmation_reference`.
-If no new queued alert exists to create a canonical fingerprinted issue, run
-`Operations Alert Canonical Backfill` first with one SRE-confirmed
-`stable_event_json` object and this confirmation:
-
-```text
-I confirm these stable fields represent the canonical operations alert stream
-```
-
-Use this reconciliation confirmation when closing duplicates:
-
-```text
-I confirm these legacy issues match the canonical operations alert stream
-```
+The workflows **Operations Alert Canonical Backfill** and **Operations Alert
+Legacy Reconcile** were deleted on 2026-12-23, because the AWS alert queue is
+gone. Close a left-over operations-alert issue by hand.
 
 ## Preserved Execution And Saved-Plan Controls
 
