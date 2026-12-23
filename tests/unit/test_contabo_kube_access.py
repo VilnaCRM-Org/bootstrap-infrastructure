@@ -35,15 +35,22 @@ def _authority(directory: Path) -> tuple[Path, Path]:
     return key, certificate
 
 
-def _sign(home: Path, csr: Path, subject: str | None = None) -> Path:
+def _sign(home: Path, csr: Path) -> Path:
     """Sign the request with the throwaway authority and return its certificate."""
     key, certificate = _authority(home)
-    named = () if subject is None else ("-set_subject", subject)
     authority = ("-CA", str(certificate), "-CAkey", str(key), "-set_serial", "7")
     target = home / "test-octo-admin.crt"
-    arguments = ("-req", "-in", str(csr), *authority, "-days", "1", *named)
+    arguments = ("-req", "-in", str(csr), *authority, "-days", "1")
     access.openssl("x509", *arguments, "-out", str(target))
     return certificate
+
+
+def _request_as(home: Path, subject: str) -> Path:
+    """Return a request of the same key that carries another subject."""
+    key, csr = home / "test-octo-admin.key", home / "foreign.csr"
+    named = ("-key", str(key), "-subj", subject)
+    access.openssl("req", "-new", *named, "-out", str(csr))
+    return csr
 
 
 @pytest.fixture
@@ -113,12 +120,12 @@ def test_kubeconfig_points_at_the_files_and_holds_no_key(home: Path) -> None:
 def test_kubeconfig_refuses_a_foreign_certificate(
     home: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    csr = home / "test-octo-admin.csr"
-    ca = _sign(home, csr, f"/O={access.ADMIN_GROUP}/CN=somebody")
+    ca = _sign(home, _request_as(home, f"/O={access.ADMIN_GROUP}/CN=somebody"))
     assert _run(home, "kubeconfig", "--ca", str(ca)) == 1
     assert "another person or group" in capsys.readouterr().err
-    ca = _sign(home, csr, f"/O=system:masters/CN={LOGIN}")
+    ca = _sign(home, _request_as(home, f"/O=system:masters/CN={LOGIN}"))
     assert _run(home, "kubeconfig", "--ca", str(ca)) == 1
+    assert "another person or group" in capsys.readouterr().err
     other = tmp_path / "other"
     assert _run(other, "request") == 0
     ca = _sign(home, other / "test-octo-admin.csr")

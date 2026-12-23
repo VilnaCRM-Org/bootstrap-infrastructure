@@ -272,7 +272,8 @@ Not tried yet: do `rehearsal-1` first. On `main` use one node and wait until it 
 2. Bring the request (`.csr`) into the rescue system. It is public data.
 3. Check it. The subject must be exactly `O=vilna:infra-admins` and the expected login,
    because the CA signs any identity that the request names:
-   `openssl req -in admin.csr -noout -verify -subject`. Then sign it with the client CA
+   `openssl req -in admin.csr -noout -verify -subject` (OpenSSL 3.0 prints spaces around
+   `=`). Then sign it with the client CA
    of k3s:
 
    ```bash
