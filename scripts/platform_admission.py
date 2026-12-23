@@ -813,6 +813,33 @@ def _check_label(kube: pt.Kube) -> None:
         kube.run(*space, "delete", "pod", PROBE, "--wait=true")
 
 
+def _check_debug(kube: pt.Kube) -> None:
+    """A debug container brings a new image into a running pod (kubectl debug)."""
+    item = pod(OWN_IMAGE)
+    item["spec"]["containers"][0]["imagePullPolicy"] = "Never"
+    kube.run(*pt.APPLY, "-f", "-", input_text=json.dumps(item))
+    space = ("--namespace", NAMESPACE)
+    path = f"/api/v1/namespaces/{NAMESPACE}/pods/{PROBE}/ephemeralcontainers"
+    try:
+        live = kube.json(*space, "get", "pod", PROBE)
+        # Without it the update cannot clash with the kubelet, which writes the status.
+        live["metadata"].pop("resourceVersion", None)
+        for name, image, policy in (
+            ("a debug container with the image of the service", OWN_IMAGE, ""),
+            ("a debug container with a foreign image", FOREIGN_IMAGE, IMAGE_POLICY),
+        ):
+            debug = {**item["spec"]["containers"][0], "name": "debug", "image": image}
+            debug.pop("resources", None)
+            live["spec"]["ephemeralContainers"] = [debug]
+            # kubectl has no other command that sends this as a dry run.
+            argv = ["replace", "--raw", f"{path}?dryRun=All", "-f", "-"]
+            _check_answer(
+                Case(name, policy, item), *_send(kube, argv, json.dumps(live))
+            )
+    finally:
+        kube.run(*space, "delete", "pod", PROBE, "--wait=true")
+
+
 @contextmanager
 def _holding_namespace(kube: pt.Kube) -> Iterator[None]:
     """Lend the holding page a namespace while its add-on is off in the cluster."""
@@ -838,6 +865,7 @@ def _try_cases(kube: pt.Kube) -> list[str]:
         _check_case(kube, case)
     _check_update(kube)
     _check_label(kube)
+    _check_debug(kube)
     return review(kube)
 
 

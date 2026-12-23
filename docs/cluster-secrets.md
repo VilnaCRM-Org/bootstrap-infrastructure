@@ -172,14 +172,16 @@ every peer node of the same stack: rotating one node's WireGuard key needs the
 new public key committed AND a reinstall of every peer, because each peer's
 `wg0.conf` embeds it. After rotating the sealing pair, commit the
 new `sealingCertSha256`, store a new custody row and re-seal every
-SealedSecret. Rotation of the k3s token takes effect on the next reinstall of
+SealedSecret ([how](platform-tree.md#switch-on-order)). Rotation of the k3s token takes effect on the next reinstall of
 every node.
 
 ## Deferred
 
 Not claimed here:
 
-- the live grant review of the Cloudflare token, the unseal after a rebuild and the strict-scope check (S1.13);
+- the live grant review of the Cloudflare token, the unseal after a rebuild and the strict-scope check (S1.13). The e2e proves
+  the scope and that a new controller unseals again
+  [with a throwaway key](platform-tree.md#what-the-e2e-proves), but no rebuild;
 - the custody dates and fingerprints;
 - that test and prod values actually differ: `check` sees names only and the
   generator creates fresh values per run;

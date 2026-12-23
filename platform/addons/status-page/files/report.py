@@ -33,6 +33,9 @@ ROUND_SECONDS = 20
 # Argo CD compares every Application at least each 3 minutes (timeout.reconciliation
 # 120s plus 60s jitter). After three missed turns its controller has stopped or hangs.
 MAX_AGE = timedelta(minutes=10)
+# vmalert runs each rule every 30 seconds (alert.evaluationInterval of the add-on
+# `observability`). After ten missed runs the group has stopped, also without an error.
+MAX_RULE_AGE = timedelta(minutes=5)
 MAX_ANSWER_BYTES = 8 * 1024 * 1024
 MAX_REPORT_CHARS = 3 * 1024 * 1024
 MAX_LINE_CHARS = 400
@@ -417,13 +420,25 @@ def alert_rules(address):
     return rules
 
 
-def judged(rule):
-    """Whether the last evaluation worked; the year 1 stands for no evaluation yet."""
-    first = str(rule.get("lastEvaluation")).startswith("0001-")
-    return rule.get("health") == "ok" and not first
+def blind_reason(rule, now):
+    """Return why a rule has no result, or nothing when its last run is new and good.
+
+    The year 1 stands for no run yet. A group that stopped keeps its last result, so
+    only the time of the run shows it.
+    """
+    run = str(rule.get("lastEvaluation"))
+    if rule.get("health") != "ok":
+        return rule.get("lastError") or "not run yet"
+    if run.startswith("0001-"):
+        return "not run yet"
+    try:
+        stopped = now - datetime.fromisoformat(run) > MAX_RULE_AGE
+    except (TypeError, ValueError):
+        return "the time of its last run is unknown"
+    return f"stopped, last run {run}" if stopped else ""
 
 
-def alert_lines(address):
+def alert_lines(address, now):
     """Yield the pending and firing alerts, and the rules that vmalert cannot judge.
 
     A silent vmalert is a warning of its own: the rest of the report stays valid. With a
@@ -434,14 +449,14 @@ def alert_lines(address):
     except (ApiError, NoAnswer) as error:
         yield f"Alerts: WARNING: vmalert does not answer ({error}), so they are unknown"
         return
-    blind = [rule for rule in rules if not judged(rule)]
+    reasons = [(rule.get("name"), blind_reason(rule, now)) for rule in rules]
+    blind = [(name, reason) for name, reason in reasons if reason]
     if blind:
         yield (
             f"Alerts: WARNING: {len(blind)} of {len(rules)} rules have no result, so "
             "their alerts are old or missing"
         )
-        reason = blind[0].get("lastError") or "not run yet"
-        yield f"    {blind[0].get('name')}: {reason}"
+        yield f"    {blind[0][0]}: {blind[0][1]}"
     alerts = [item for rule in rules for item in rule.get("alerts") or []]
     if not alerts and not blind:
         yield "Alerts: none"
@@ -479,7 +494,7 @@ def report_lines(api, places, now):
     # Last, so that a slow vmalert takes no time from the requests above.
     if places.alerts:
         yield from ("", "== Alerts")
-        yield from alert_lines(places.alerts)
+        yield from alert_lines(places.alerts, now)
 
 
 # What to read: the namespaces, those of them with Rollouts, and the address of vmalert.

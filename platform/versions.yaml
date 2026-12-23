@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:d02435602f23bb5951a39160f67dd71e21d55508abfaccad68b89a6e8062a3fe
+      digest: sha256:9736e8c82415aa4ebf41ad48b5444ac7046c0ea140ac3fce3c5a8d15288205db
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -173,6 +173,63 @@ addons:
     released: 2026-10-28
     adopted: 2026-12-22
     images: []
+  cert-manager:
+    chart:
+      name: cert-manager
+      source: local
+      path: platform/addons/cert-manager
+      # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
+      version: v1.21.3
+      digest: sha256:33cc8e17b9e9a87aaaa38a3559dfc7ad9c263a48c904113f039fbe5282ea8384
+    released: 2026-10-23
+    adopted: 2026-12-23
+    images:
+      - name: quay.io/jetstack/cert-manager-controller
+        # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-controller addon=cert-manager
+        tag: v1.21.3
+        digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+      - name: quay.io/jetstack/cert-manager-webhook
+        # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-webhook addon=cert-manager
+        tag: v1.21.3
+        digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+      - name: quay.io/jetstack/cert-manager-cainjector
+        # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-cainjector addon=cert-manager
+        tag: v1.21.3
+        digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+      - name: quay.io/jetstack/cert-manager-acmesolver
+        # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-acmesolver addon=cert-manager
+        tag: v1.21.3
+        digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+  sealed-secrets:
+    chart:
+      name: sealed-secrets
+      source: local
+      path: platform/addons/sealed-secrets
+      # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
+      version: 2.22.0
+      digest: sha256:347345a381a8864019c7a418c2268edecdd2aedea6013615b02b1949d2d5a137
+    released: 2026-10-26
+    adopted: 2026-12-23
+    images:
+      - name: docker.io/bitnami/sealed-secrets-controller
+        # renovate: datasource=docker depName=docker.io/bitnami/sealed-secrets-controller addon=sealed-secrets
+        tag: 0.41.2
+        digest: sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b
+  replicator:
+    chart:
+      name: kubernetes-replicator
+      source: local
+      path: platform/addons/replicator
+      # renovate: datasource=helm registryUrl=https://helm.mittwald.de depName=kubernetes-replicator addon=replicator
+      version: 2.12.6
+      digest: sha256:054a3a3c6bdaa70c42f75c829f35eb3433b584baaab0b3f9ce451774039feef2
+    released: 2026-11-08
+    adopted: 2026-12-23
+    images:
+      - name: quay.io/mittwald/kubernetes-replicator
+        # renovate: datasource=docker depName=quay.io/mittwald/kubernetes-replicator addon=replicator
+        tag: v2.12.6
+        digest: sha256:454b19e4db4e036e50e18753904cc768d31de40b7613ecf926890810409a98b1
   argo-rollouts:
     chart:
       name: argo-rollouts
@@ -211,7 +268,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:b328365cf4c6331409b11f08ef33bb854cbbfec8fc9b7176a6a07a9796ec53ce
+      digest: sha256:a6ee5eef6cc3242c765a7516ca851732600371ec664bc648f876a94713f521fb
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -274,7 +331,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:da00bc77a3bbd39083ba031a9af4dc39d369bc8777ed1aca5e3977f1f7f3ac8a
+      digest: sha256:73d85e7eb6f99990d564e9c9fedcb518beb4fce0c002c32bcb1ed606822eb210
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -304,7 +361,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:6d973c3d5fa6bb0f2dbb26a5f3dda2119f200677b5d93e5f5b5392bf24fc59d3
+      digest: sha256:b4a027f6d601cdbd62fad2a613c50fc8583723f114a8ff9703369993d7c54223
     released: 2026-11-15
     adopted: 2026-12-22
     images:

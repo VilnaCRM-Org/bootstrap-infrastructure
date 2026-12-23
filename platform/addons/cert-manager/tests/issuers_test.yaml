@@ -1,0 +1,117 @@
+suite: cert-manager issuers
+templates:
+  - templates/issuers.yaml
+values: [../values.yaml, ../values-test.yaml]
+tests:
+  - it: no issuer is on in test
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: no issuer is on in prod
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a disabled add-on renders no issuer
+    set: {enabled: false, issuers.privateCa.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the prod Cloudflare issuer has one credential, the solver token
+    set: {enabled: true, issuers.cloudflareDns01: {enabled: true, zones: [example.com], tokenSecret: {encryptedValue: AgBmaXh0dXJl}}}
+    documentIndex: 1
+    asserts:
+      - hasDocuments: {count: 3}
+      - isKind: {of: Issuer}
+      - equal: {path: metadata.name, value: letsencrypt-prod}
+      - equal: {path: metadata.annotations, value: {argocd.argoproj.io/sync-wave: "1"}}
+      - equal:
+          path: spec
+          value:
+            acme:
+              server: https://acme-v02.api.letsencrypt.org/directory
+              privateKeySecretRef: {name: letsencrypt-prod-account}
+              solvers:
+                - selector: {dnsZones: [example.com]}
+                  dns01:
+                    cloudflare:
+                      apiTokenSecretRef: {name: cloudflare-dns01-token, key: api-token}
+  - it: the staging Cloudflare issuer uses the same solver token
+    set: {enabled: true, issuers.cloudflareDns01: {enabled: true, zones: [example.com], tokenSecret: {encryptedValue: AgBmaXh0dXJl}}}
+    documentIndex: 2
+    asserts:
+      - equal: {path: metadata.name, value: letsencrypt-staging}
+      - equal:
+          path: spec
+          value:
+            acme:
+              server: https://acme-staging-v02.api.letsencrypt.org/directory
+              privateKeySecretRef: {name: letsencrypt-staging-account}
+              solvers:
+                - selector: {dnsZones: [example.com]}
+                  dns01:
+                    cloudflare:
+                      apiTokenSecretRef: {name: cloudflare-dns01-token, key: api-token}
+  - it: the solver token comes as a SealedSecret with strict scope in cert-manager
+    release: {namespace: cert-manager}
+    set: {enabled: true, issuers.cloudflareDns01: {enabled: true, zones: [example.com], tokenSecret: {encryptedValue: AgBmaXh0dXJl}}}
+    documentIndex: 0
+    asserts:
+      - isKind: {of: SealedSecret}
+      - equal:
+          path: metadata
+          value: {name: cloudflare-dns01-token, namespace: cert-manager}
+      - equal:
+          path: spec
+          value:
+            encryptedData: {api-token: AgBmaXh0dXJl}
+            template: {metadata: {name: cloudflare-dns01-token, namespace: cert-manager}}
+  - it: the Cloudflare issuers need the sealed token
+    set: {enabled: true, issuers.cloudflareDns01: {enabled: true, zones: [example.com]}}
+    asserts:
+      - failedTemplate: {errorMessage: issuers.cloudflareDns01.tokenSecret.encryptedValue is required}
+  - it: the origin certificate names its issuer and is copied to the edge only
+    set:
+      enabled: true
+      originCertificate: {enabled: true, issuer: letsencrypt-staging, dnsNames: [www.example.com]}
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: spec.issuerRef, value: {name: letsencrypt-staging, kind: Issuer}}
+      - equal: {path: spec.dnsNames, value: [www.example.com]}
+      - equal:
+          path: spec.secretTemplate.annotations
+          value: {replicator.v1.mittwald.de/replicate-to: edge}
+  - it: the origin certificate needs its hosts
+    set: {enabled: true, originCertificate: {enabled: true, issuer: letsencrypt-staging}}
+    asserts:
+      - failedTemplate: {errorMessage: originCertificate.dnsNames must name the hosts}
+  - it: the Cloudflare issuers need a zone
+    set: {enabled: true, issuers.cloudflareDns01.enabled: true}
+    asserts:
+      - failedTemplate: {errorMessage: issuers.cloudflareDns01.zones must name the zones of the solver token}
+  - it: the HTTP-01 issuers need no credential
+    set: {enabled: true, issuers.http01: {enabled: true, ingressClassName: edge}}
+    documentIndex: 0
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal:
+          path: spec
+          value:
+            acme:
+              server: https://acme-v02.api.letsencrypt.org/directory
+              privateKeySecretRef: {name: letsencrypt-http01-prod-account}
+              solvers:
+                - http01: {ingress: {ingressClassName: edge}}
+  - it: the HTTP-01 issuers need an ingress class
+    set: {enabled: true, issuers.http01.enabled: true}
+    asserts:
+      - failedTemplate: {errorMessage: issuers.http01.ingressClassName is required}
+  - it: the private CA is created by cert-manager and needs no credential
+    set: {enabled: true, issuers.privateCa.enabled: true}
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: spec, value: {selfSigned: {}}}
+        documentIndex: 0
+      - equal: {path: spec.isCA, value: true}
+        documentIndex: 1
+      - equal: {path: spec, value: {ca: {secretName: private-ca}}}
+        documentIndex: 2

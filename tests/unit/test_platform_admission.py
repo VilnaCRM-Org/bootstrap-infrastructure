@@ -66,6 +66,7 @@ class Cluster:
         # Namespaces where Argo Rollouts has no Role.
         self.without_role = {"website"}
         self.relabel = pa.IMAGE_POLICY
+        self.debug = pa.IMAGE_POLICY
         self.namespaces = ["website", "website-test"]
         self.live: dict[str, list[Any]] = {
             name: [] for name in (*self.namespaces, "holding-page")
@@ -89,29 +90,43 @@ class Cluster:
             self.namespaces.append(argv[-1])
         elif "delete namespace" in joined:
             self.namespaces.remove(argv[-1])
-        elif "get namespaces" in joined:
+        elif " get " in joined:
+            out = self.get(argv, joined)
+        elif "--raw" in argv:
+            code, err = self.debug_container(argv, json.loads(kwargs["input_text"]))
+        elif "--dry-run=server" in joined:
+            code, err = self.dry_run(argv, kwargs["input_text"])
+        return subprocess.CompletedProcess(argv, code, out, err)
+
+    def get(self, argv: list[str], joined: str) -> str:
+        if "get namespaces" in joined:
             # The holding page has no tier label.
             names = [
                 n for n in self.namespaces if "-l" not in argv or n != "holding-page"
             ]
-            items = [{"metadata": {"name": name}} for name in names]
-            out = json.dumps({"items": items})
-        elif "get validatingadmissionpolicies" in joined:
+            return json.dumps({"items": [{"metadata": {"name": n}} for n in names]})
+        if "get validatingadmissionpolicies" in joined:
             names = self.route_namespaces["namespaces"]
             selector = {"matchExpressions": [{"values": names}]}
             constraints = {"namespaceSelector": selector}
-            out = json.dumps({"spec": {"matchConstraints": constraints}})
-        elif "get secrets" in joined:
+            return json.dumps({"spec": {"matchConstraints": constraints}})
+        space = argv[argv.index("--namespace") + 1]
+        if "get secrets" in joined:
             assert "-o" not in argv
-            out = self.secrets.get(argv[argv.index("--namespace") + 1], "")
-        elif "get pods" in joined:
-            space = argv[argv.index("--namespace") + 1]
-            out = json.dumps({"items": self.pods.get(space, [])})
-        elif " get " in joined:
-            out = json.dumps({"items": self.live[argv[argv.index("--namespace") + 1]]})
-        elif "--dry-run=server" in joined:
-            code, err = self.dry_run(argv, kwargs["input_text"])
-        return subprocess.CompletedProcess(argv, code, out, err)
+            return self.secrets.get(space, "")
+        if "get pod " in joined:
+            live = {**pa.pod(pa.OWN_IMAGE), "status": {"phase": "Pending"}}
+            return json.dumps(live)
+        items = self.pods.get(space, []) if "get pods" in joined else self.live[space]
+        return json.dumps({"items": items})
+
+    def debug_container(self, argv: list[str], item: Any) -> tuple[int, str]:
+        path = "/api/v1/namespaces/website-test/pods/admission-probe"
+        assert f"{path}/ephemeralcontainers?dryRun=All" in argv
+        (container,) = item["spec"]["ephemeralContainers"]
+        assert "resources" not in container  # The API server refuses them there.
+        foreign = container["image"] != pa.OWN_IMAGE
+        return self.answer(self.debug if foreign else "", "Pod")
 
     def dry_run(self, argv: list[str], text: str | None) -> tuple[int, str]:
         if text is None:
@@ -589,3 +604,22 @@ def test_a_running_pod_that_gets_the_label_fails_the_e2e(capsys: Any) -> None:
     want = "error: the label of the load on a running Pod: expected a refusal"
     assert want in capsys.readouterr().err
     assert any("delete pod admission-probe" in call for call in cluster.calls)
+
+
+def test_a_foreign_debug_container_that_gets_in_fails_the_e2e(capsys: Any) -> None:
+    cluster = Cluster()
+    cluster.debug = ""
+    assert cluster.main("e2e") == 1
+    want = "error: a debug container with a foreign image: expected a refusal"
+    assert want in capsys.readouterr().err
+    assert "delete pod admission-probe" in cluster.calls[-2]
+
+
+def test_the_debug_containers_are_only_tried_as_a_dry_run(capsys: Any) -> None:
+    cluster = Cluster()
+    assert cluster.main("e2e") == 0
+    out = capsys.readouterr().out
+    assert "a debug container with the image of the service admitted" in out
+    assert "a debug container with a foreign image refused" in out
+    raw = [call for call in cluster.calls if "--raw" in call]
+    assert len(raw) == 2 and all("dryRun=All" in call for call in raw)

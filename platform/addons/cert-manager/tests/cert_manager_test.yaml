@@ -1,0 +1,141 @@
+suite: cert-manager
+templates:
+  - templates/networkpolicies.yaml
+  - templates/rbac.yaml
+  - charts/cert-manager/templates/cainjector-deployment.yaml
+  - charts/cert-manager/templates/cainjector-rbac.yaml
+  - charts/cert-manager/templates/deployment.yaml
+  - charts/cert-manager/templates/rbac.yaml
+  - charts/cert-manager/templates/webhook-rbac.yaml
+  - charts/cert-manager/templates/webhook-deployment.yaml
+tests:
+  - it: is off with the base values (the dependency condition drops the subchart)
+    values: [../values.yaml]
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in test (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: every pod reaches only DNS and the test API server
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicies.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal:
+          path: spec
+          value:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: kube-system}
+                    podSelector:
+                      matchLabels: {k8s-app: kube-dns}
+                ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+              - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+                ports: [{protocol: TCP, port: 6443}]
+        documentIndex: 0
+      - equal:
+          path: spec.ingress
+          value: [{ports: [{protocol: TCP, port: 10250}]}]
+        documentIndex: 1
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: observability}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: vmagent}
+              ports: [{protocol: TCP, port: 9402}]
+        documentIndex: 2
+  - it: only the controller reaches the public HTTPS services of an ACME issuer
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, issuers.cloudflareDns01: {enabled: true, zones: [example.com]}}
+    template: templates/networkpolicies.yaml
+    documentIndex: 3
+    asserts:
+      - equal: {path: 'spec.podSelector.matchLabels["app.kubernetes.io/component"]', value: controller}
+      - equal: {path: 'spec.egress[0].ports', value: [{protocol: TCP, port: 443}]}
+      - lengthEqual: {path: 'spec.egress[0].to[0].ipBlock.except', count: 5}
+  - it: an enabled add-on without API server endpoints does not render
+    values: [../values.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicies.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: prod runs two controllers on different nodes
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/cert-manager/templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --leader-election-namespace=cert-manager}
+  - it: prod runs two webhooks
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/cert-manager/templates/webhook-deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+  - it: the upstream chart renders no RBAC, which would reach every Secret of the cluster
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    templates:
+      - charts/cert-manager/templates/cainjector-rbac.yaml
+      - charts/cert-manager/templates/rbac.yaml
+      - charts/cert-manager/templates/webhook-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: no ClusterRole has a right on a Secret, a pod or a cert-manager object
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole, matchMany: true}
+    asserts:
+      - matchRegex:
+          path: rules[0].resources[0]
+          pattern: ^(mutatingwebhookconfigurations|signers|subjectaccessreviews)$
+  - it: the controller looks at its own namespace only
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/cert-manager/templates/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespace=cert-manager}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: '--controllers=*,-ingress-shim'}
+  - it: the cainjector serves only the webhook configurations of its own namespace
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/cert-manager/templates/cainjector-deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespace=cert-manager}
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --enable-apiservices-injectable=false
+  - it: only the HTTP-01 solver may create pods
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, issuers.http01: {enabled: true, ingressClassName: edge}}
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [""], resources: [pods, services], verbs: [create, delete]}
+  - it: no pod is created without the HTTP-01 solver
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [""], resources: [pods, services], verbs: [create, delete]}

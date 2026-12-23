@@ -1,0 +1,13 @@
+{{- if .Values.enabled }}
+# It calls the API server and nobody calls it. Kubelet probes come from the node, which
+# kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: replicator
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+{{- end }}
