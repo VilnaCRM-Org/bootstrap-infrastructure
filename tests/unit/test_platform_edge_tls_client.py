@@ -70,9 +70,23 @@ def test_the_client_speaks_exactly_one_version_and_protocol(
     assert got["version"] == "TLSv1.3"
 
 
-def test_the_client_names_the_refusal_of_tls_11(server: list[bytes]) -> None:
-    got = client.probe("127.0.0.1", "www.example.com", "1.1", "http/1.1")
-    assert got == {"error": "TLSV1_ALERT_PROTOCOL_VERSION"}
+def test_the_client_sees_the_floor_of_the_server(server: list[bytes]) -> None:
+    got = client.probe("127.0.0.1", "www.example.com", "floor")
+    assert got == {"1.2": "handshake", "1.1": "alert 70"}
+
+
+def test_a_server_that_hangs_up_is_no_refusal(monkeypatch: Any) -> None:
+    def connect(address: Any, timeout: int) -> socket.socket:
+        ours, theirs = socket.socketpair()
+        theirs.shutdown(socket.SHUT_WR)
+        peers.append(theirs)
+        return ours
+
+    peers: list[socket.socket] = []
+    monkeypatch.setattr(client.socket, "create_connection", connect)
+    assert client.floor("x", "www.example.com") == {"1.2": "nothing", "1.1": "nothing"}
+    for peer in peers:
+        peer.close()
 
 
 def test_the_client_sends_forged_or_odd_headers(server: list[bytes]) -> None:

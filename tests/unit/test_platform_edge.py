@@ -605,7 +605,7 @@ class Cluster:
         self.load_docs = {env: load_documents(env) for env in ("test", "prod")}
         self.tls_docs = {env: tls_documents(env) for env in ("test", "prod")}
         self.issued = 1
-        self.floor = "TLSV1_ALERT_PROTOCOL_VERSION"
+        self.floor = {"1.2": "handshake", "1.1": "alert 70"}
         self.alpn: dict[str, str] = {}
         self.tls_echo = ECHOED
         self.bad_header = OK
@@ -718,10 +718,10 @@ class Cluster:
         return self.echo if path == pe.ECHO_PATH else self.page
 
     def handshake(
-        self, host: str, version: str, alpn: str, path: str = "", *extra: str
+        self, host: str, version: str, alpn: str = "", path: str = "", *extra: str
     ) -> dict[str, Any]:
-        if version == "1.1":
-            return {"error": self.floor}
+        if version == "floor":
+            return self.floor
         found: dict[str, Any] = {"version": f"TLSv{version}", "names": HOSTS}
         found["alpn"] = self.alpn.get(alpn, alpn)
         if path:
@@ -923,7 +923,14 @@ def test_e2e_skips_the_network_probe_on_kind(cluster: Cluster, capsys: Any) -> N
         ({"client": "Killed"}, "the TLS client did not answer: 'Killed'"),
         ({"tls_echo": OK}, "HTTPS treats the headers in another way"),
         ({"alpn": {"h2": "http/1.1"}}, "TLS 1.2 with ALPN h2 got"),
-        ({"floor": "NO_PROTOCOLS_AVAILABLE"}, "TLS 1.1 was not refused by the edge"),
+        (
+            {"floor": {"1.2": "handshake", "1.1": "handshake"}},
+            "TLS 1.1 was not refused by the edge",
+        ),
+        (
+            {"floor": {"1.2": "alert 70", "1.1": "alert 70"}},
+            "TLS 1.1 was not refused by the edge",
+        ),
         ({"bad_header": f"{OK}{pe.BAD_VALUE}"}, "'X_Probe' was not dropped or"),
         ({"bad_header": "HTTP/1.1 502 x"}, "'X_Probe' was not dropped or refused"),
         ({"policy_delay": 1000}, "the hostPort policy did not become active"),

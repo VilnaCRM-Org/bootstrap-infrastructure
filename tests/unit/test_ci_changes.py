@@ -99,7 +99,10 @@ def test_cluster_group_covers_every_test_path_that_the_platform_scripts_read():
         path
         for script in scripts
         for path in re.findall(
-            r"tests/(?!unit/|pulumi/)[\w./-]+", script.read_text(encoding="utf-8")
+            # Only paths from the root: `platform/addons/x/tests/` is in the group by
+            # its first directory.
+            r"(?<!/)tests/(?!unit/|pulumi/)[\w./-]+",
+            script.read_text(encoding="utf-8"),
         )
     }
     assert any(path.startswith("tests/charts/") for path in named)

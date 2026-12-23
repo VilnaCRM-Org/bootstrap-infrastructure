@@ -1078,9 +1078,9 @@ def _check_tls(session: Session, host: str) -> None:
         if (got.get("version"), got.get("alpn")) != (f"TLSv{version}", protocol):
             raise pt.E2EError(f"TLS {version} with ALPN {protocol} got {got}")
         _note(f"TLS {version} negotiates {protocol}")
-    got = _tls_probe(session, host, "1.1", "http/1.1")
-    # The alert comes from Traefik; another error could be a client without TLS 1.1.
-    if got.get("error") != "TLSV1_ALERT_PROTOCOL_VERSION":
+    got = _tls_probe(session, host, "floor")
+    # Alert 70 is protocol_version. The same message for TLS 1.2 must be accepted.
+    if got != {"1.2": "handshake", "1.1": "alert 70"}:
         raise pt.E2EError(f"TLS 1.1 was not refused by the edge: {got}")
     _note("TLS 1.1 is refused")
     for name in BAD_HEADERS:
