@@ -3674,7 +3674,8 @@ def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> Non
         # docs/website-launch.md: step 18 opens www, step 19 the other two.
         allowed = {everything} if name == "rehearsal" else {("www",), everything}
         assert committed.public_hosts in allowed
-        assert committed.public_serve is True
+        # Prod may go back with serve: false; the records stay (step 18, way back).
+        assert committed.public_serve or name == "main"
         assert {
             n for n in _expected_names(committed) if n.startswith("zt-dns-public")
         } == {f"zt-dns-public-{key}" for key in committed.public_hosts}
@@ -3683,7 +3684,7 @@ def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> Non
         # stay booleans, so the flipped file parses to the same M-WEB set.
         document = yaml.safe_load(text)
         public = document["config"]["contabo-clusters:zeroTrust"]["publicHosts"]
-        public["hosts"] = list(everything)
+        public.update(hosts=list(everything), serve=True)
         if "contabo-clusters:clusterRebuild" in document["config"]:
             document["config"]["contabo-clusters:clusterRebuild"] = "1"
         flipped = guard.parse_stack_config(yaml.safe_dump(document), name)
