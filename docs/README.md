@@ -293,7 +293,7 @@ Continuous integration runs automatically on every pull request. You can also va
   [time to first serve](time-to-first-serve.md) is the measurement record.
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
-  enable order. It is off, and prod refuses it.
+  enable order. It is on in test, and prod refuses it.
 - [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).

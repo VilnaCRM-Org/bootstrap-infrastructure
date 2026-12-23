@@ -1,10 +1,10 @@
 # Status page of the test cluster
 
-`platform/addons/status-page` (issue 384) shows the state of the edge in the **test**
-cluster as one text page, `https://status.vilnacrmtest.com`. Nobody has kube credentials
+`platform/addons/status-page` (issue 384) shows the state of the edge and the website in the
+**test** cluster as one text page, `https://status.vilnacrmtest.com`. Nobody has kube credentials
 for the live clusters yet ([Cloudflare Access](cloudflare-access.md), "Follow-ups"), so
 without the page a failed sync, a Gateway that is not `Programmed` or a crashing pod cannot
-be seen at all. It is off in every environment, and prod refuses it.
+be seen at all. It is on only in test, and prod refuses it.
 
 ## What it shows
 
@@ -17,7 +17,8 @@ It answers the pending checks of the [edge](edge.md) steps 1 and 2:
 | The HTTPRoute is `Accepted=True` and `ResolvedRefs=True` | `== holding-page`, line `HTTPRoute holding-page` |
 | The cause, when one of them is not true | The lines below it, the Deployments, the pods (state, restarts, last exit) and the newest 30 events |
 
-It lists all Applications, and the namespaces `argocd`, `edge` and `holding-page`. The part
+It lists all Applications, and the namespaces `argocd`, `edge`, `holding-page` and
+`website-test`. The part
 of `argocd` has no Gateways and HTTPRoutes, because the page does not ask for them there.
 It shows no logs. It cannot replace the hostPort check of the edge.
 
@@ -65,14 +66,14 @@ Only `list`, and only by a Role in each namespace. There is no ClusterRole.
 | Namespace | Resources |
 | --- | --- |
 | `argocd` | applications, deployments, pods, events |
-| `edge`, `holding-page` | deployments, pods, events, gateways, httproutes |
+| `edge`, `holding-page`, `website-test` | deployments, pods, events, gateways, httproutes |
 
 There is no right on Secrets, ConfigMaps or logs, no exec, no port-forward and no write.
 
 `platform/rbac/status-page.yaml` pins the Roles (PT015). The Role in `argocd` is an extra
 object of the add-on `argocd` (`argo-cd.statusPageReader`), because no other add-on may
 write to that namespace; its helm unit test pins it. A unit test compares the requests of
-the script with these rights. The RoleBinding in `holding-page` needs an entry in the
+the script with these rights. The RoleBindings in `holding-page` and `website-test` need an entry in the
 [admission policies](admission-policies.md), which only test has.
 
 ## What protects the page
@@ -108,7 +109,7 @@ API server. The pod runs with the Pod Security profile `restricted`.
 ## Cost
 
 One replica: 48 MiB and 20m CPU requested, at most 192 MiB, the report included. That is
-less than one percent of the 24 GB of a node. A report sends 14 requests.
+less than one percent of the 24 GB of a node. A report sends 19 requests.
 
 ## Prod
 
@@ -117,40 +118,40 @@ Pulumi program and the pre-apply guard refuse `zeroTrust.statusPage` for the sta
 and the prod values list no namespace, so even a forced render has no rights. The
 admission policies of prod do not know its RoleBinding either (`environmentBindings`).
 
-## What is live while the page is off
+## What stays live without the page
 
 `environmentBindings` in `values-test.yaml` of the add-on `admission-policies` does not
 depend on the switches below. The live policies `vilna-tenancy-rbac` and
-`vilna-holding-page-rbac` of **test** already admit the RoleBinding `status-page-reader` for
-the ServiceAccount `status-page/status-page`, although the page is off. The entry gives no
-right: the RoleBinding, its Role and the account do not exist until the page is on. Remove
-the entry when the page is given up.
+`vilna-holding-page-rbac` of **test** admit the RoleBinding `status-page-reader` for the
+ServiceAccount `status-page/status-page` also while the page is off. The entry gives no
+right by itself. Remove it when the page is given up.
 
 ## Enable
 
 Only in test, after steps 1 and 2 of the [edge](edge.md): the Roles need the namespaces
-`edge` and `holding-page`.
+`edge`, `holding-page` and `website-test`.
 
-1. In one pull request set these switches in the `values-test.yaml` files:
+1. One pull request sets these switches, the first four in the `values-test.yaml` files,
+   and updates the digests in `platform/versions.yaml`:
 
-   | Add-on | Switch |
+   | Where | Switch |
    | --- | --- |
    | `namespaces` | `namespaces.status-page.enabled: true` |
    | `argocd` | `argo-cd.statusPageReader.enabled: true` |
    | `cloudflared` | `statusPage.enabled: true` |
    | `status-page` | `enabled: true` |
+   | `pulumi/clusters/Pulumi.rehearsal.yaml` | `zeroTrust.statusPage.enabled: true` |
 
-   Update the digests in `platform/versions.yaml` and merge. Nothing is public yet.
-2. In a second pull request set `zeroTrust.statusPage.enabled: true` in
-   `pulumi/clusters/Pulumi.rehearsal.yaml`. `/pulumi test preview` must show exactly two
-   creates (`zt-app-status-page`, `zt-dns-status-page`) and one update
-   (`zt-config-rehearsal-ingress`). Then run the approved `/pulumi test up`.
+2. While it is open, `/pulumi test preview` must show exactly two creates
+   (`zt-app-status-page`, `zt-dns-status-page`) and one update
+   (`zt-config-rehearsal-ingress`). Then run the approved `/pulumi test up`. The login
+   exists before the DNS record, and nothing runs behind it yet.
 3. In a private browser window open the page and check that it asks for the GitHub login.
-   Check that an account outside the team is refused. Only then sign in as a member.
-4. Let the tunnel check the login too, as soon as Cloudflare has created the application and
-   before anybody relies on the page. Read the audience tag of the application
+   Only then merge. Check that an account outside the team is refused, then sign in as a
+   member. Until the pod runs, the answer after the login is 502.
+4. Let the tunnel check the login too. Read the audience tag of the application
    `status.vilnacrmtest.com` in the Zero Trust dashboard; it is an identifier and no
-   secret. In a third pull request add `originRequest.access` with `required: true`, the
+   secret. In a second pull request add `originRequest.access` with `required: true`, the
    team name and this tag to the rule of the status host. The program and the pre-apply
    guard do not know the key yet, so that pull request extends both, with the exact values.
    The preview must show one update (`zt-config-rehearsal-ingress`). After the approved

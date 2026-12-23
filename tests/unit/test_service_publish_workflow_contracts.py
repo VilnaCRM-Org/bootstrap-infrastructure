@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import hashlib
 import http.server
 import io
@@ -13,8 +14,11 @@ import shutil
 import socket
 import subprocess  # nosec B404
 import threading
+import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterator
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -892,6 +896,15 @@ def write_stub(directory: Path, name: str, body: str) -> None:
     target.chmod(0o755)
 
 
+@functools.cache
+def registry_retry() -> str:
+    """Return the retry command that the install step writes."""
+    script = step("Install buildx, syft, cosign and helm")["run"]
+    head, body = script.split("<<'SH'\n#!/usr/bin/env bash\n")
+    assert head.endswith('cat > "$RUNNER_TEMP/bin/registry-retry" ')
+    return body.split("\nSH\n")[0] + "\n"
+
+
 def run_step(
     tmp_path: Path, name: str, env: dict[str, str], *, cwd: Path | None = None
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
@@ -899,8 +912,9 @@ def run_step(
     runner.mkdir(exist_ok=True)
     output = tmp_path / "gh-output"
     output.write_text("", encoding="utf-8")
+    write_stub(tmp_path / "tools", "registry-retry", registry_retry())
     base = {
-        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "PATH": f"{tmp_path / 'bin'}:{tmp_path / 'tools'}:{os.environ['PATH']}",
         "RUNNER_TEMP": str(runner),
         "GITHUB_OUTPUT": str(output),
     }
@@ -959,9 +973,9 @@ def test_build_step_adds_nothing_without_entries(tmp_path: Path) -> None:
     assert "" not in calls
 
 
-def run_platform_check(
-    tmp_path: Path, args: dict[str, str], *, arm_args: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
+def seed_platform_check(
+    tmp_path: Path, args: dict[str, str], arm_args: dict[str, str] | None = None
+) -> dict[str, str]:
     def slsa(values: dict[str, str]) -> dict[str, Any]:
         request = {"externalParameters": {"request": {"args": values}}}
         return {"SLSA": {"buildDefinition": request}}
@@ -990,16 +1004,19 @@ def run_platform_check(
 esac
 """,
     )
-    result, _ = run_step(
-        tmp_path,
-        "Verify platforms, SBOM and provenance",
-        {
-            "IMAGE": "localhost:5000/vilnacrm-org/website",
-            "DIGEST": "sha256:" + "d" * 64,
-            "BUILD_ARGS": f"COMMIT_SHA={SHA} QUERY=a:b",
-            "BUILD_CONTEXTS": f"predecessor=docker-image://{IMAGE_PIN}",
-        },
-    )
+    return {
+        "IMAGE": "localhost:5000/vilnacrm-org/website",
+        "DIGEST": "sha256:" + "d" * 64,
+        "BUILD_ARGS": f"COMMIT_SHA={SHA} QUERY=a:b",
+        "BUILD_CONTEXTS": f"predecessor=docker-image://{IMAGE_PIN}",
+    }
+
+
+def run_platform_check(
+    tmp_path: Path, args: dict[str, str], *, arm_args: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    env = seed_platform_check(tmp_path, args, arm_args)
+    result, _ = run_step(tmp_path, "Verify platforms, SBOM and provenance", env)
     return result
 
 
@@ -2143,6 +2160,60 @@ def test_tags_point_at_the_exact_published_bytes(
     }
 
 
+@pytest.mark.parametrize("code", [404, 429, 500, 502, 503, 504])
+@pytest.mark.parametrize("late", ["read back", "write"])
+def test_tagging_repeats_a_call_that_the_registry_cannot_answer_yet(
+    tmp_path: Path, tag_registry: tuple[str, type[TagRegistry]], code: int, late: str
+) -> None:
+    host, handler = tag_registry
+    env = tag_env(host)
+    seed_tags(handler, env)
+    method = "do_GET" if late == "read back" else "do_PUT"
+    normal, refused = getattr(handler, method), []
+
+    def lagging(self: TagRegistry) -> None:
+        if "/charts/" in self.path and "source-" in self.path and len(refused) < 3:
+            self.rfile.read(int(self.headers["Content-Length"] or 0))
+            refused.append(self.path)
+            self.send_response(code)
+            self.end_headers()
+            return
+        normal(self)
+
+    setattr(handler, method, lagging)
+    result, _ = run_step(tmp_path, TAG_STEP, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(refused) == 3
+    assert result.stdout.count(f"answered HTTP {code}; again in") == 3
+    chart = f"/v2/vilnacrm-org/charts/website/manifests/source-{SHA}"
+    assert handler.manifests[chart] == CHART_BYTES
+
+
+def test_tagging_waits_longer_for_ghcr_and_gives_up_after_four_attempts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    calls: list[str] = []
+    pauses: list[int] = []
+
+    class Missing(Registry):
+        def open(self, request: Any, timeout: float) -> io.BytesIO:
+            if "/token?" in request.full_url:
+                return super().open(request, timeout)
+            calls.append(request.full_url)
+            raise urllib.error.HTTPError(request.full_url, 404, "", Message(), None)
+
+    for name, value in tag_env("ghcr.io", TARGET="ghcr", REGISTRY_TOKEN="x").items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_args: Missing())
+    monkeypatch.setattr(time, "sleep", pauses.append)
+    script = step(TAG_STEP)["run"].split("<<'PY'\n")[1].split("\nPY")[0]
+    with pytest.raises(SystemExit) as stopped:
+        exec(compile(script, TAG_STEP, "exec"), {"__name__": "tag"})  # nosec B102
+    assert stopped.value.code == 1
+    assert len(calls) == 4 and pauses == [5, 15, 45]
+    assert "::error::GET https://ghcr.io/v2/" in capsys.readouterr().out
+
+
 def tag_failure(tmp_path: Path, env: dict[str, str]) -> str:
     """Run the tag step, which must fail by itself, and return its error line."""
     result, _ = run_step(tmp_path, TAG_STEP, env)
@@ -2881,6 +2952,215 @@ def test_chart_decoy_key_must_be_rejected_for_the_expected_reason(
         tmp_path, "Sign and verify the chart", chart_env(tmp_path, STUB_DECOY=mode)
     )
     assert result.returncode == 1
+
+
+# Reads that GHCR cannot answer yet
+
+PLATFORM_STEP = "Verify platforms, SBOM and provenance"
+SYFT_STEP = "Export per-platform SBOMs with syft"
+SIGN_STEP = "Sign and attest the image"
+VERIFY_STEP = "Verify the image signatures and attestations"
+CHART_STEP = "Sign and verify the chart"
+MANIFEST_URL = f"https://ghcr.io/v2/vilnacrm-org/website/manifests/{INDEX_DIGEST}"
+# The buildx lines were printed by the pinned v0.39.1 against a stub registry; the first
+# one is also in run 51218888689. The other lines follow the pinned cosign source and
+# the registry library that cosign and syft use.
+BUILDX_LAG = f"ERROR: ghcr.io/vilnacrm-org/website@{INDEX_DIGEST}: not found"
+LIBRARY_LAG = f"GET {MANIFEST_URL}: MANIFEST_UNKNOWN: manifest unknown"
+SYFT_LAG = f" - oci-registry: failed to get image descriptor: {LIBRARY_LAG}"
+COSIGN_LAG = f"Error: image tag not found: {LIBRARY_LAG}"
+BUILDX_STATUS = f"unexpected status from HEAD request to {MANIFEST_URL}"
+LAGS = {
+    "buildx": BUILDX_LAG,
+    "buildx-child": "ERROR: failed to copy: httpReadSeeker: failed open: content at "
+    f"{MANIFEST_URL} not found: not found",
+    "buildx-blob": 'ERROR: template: :1:7: executing "" at <.SBOM>: error calling '
+    f"SBOM: failed to copy: could not fetch content descriptor {INDEX_DIGEST} "
+    "(application/vnd.in-toto+json) from remote: not found",
+    "buildx-429": f"ERROR: {BUILDX_STATUS}: 429 Too Many Requests",
+    "buildx-503": f"ERROR: {BUILDX_STATUS}: 503 Service Unavailable\nunknown: x",
+    "library": COSIGN_LAG,
+    "library-syft": SYFT_LAG,
+    "library-head": f"Error: HEAD {MANIFEST_URL}: unexpected status code 404 Not Found "
+    "(HEAD responses have no body, use GET for details)",
+    "library-429": f"Error: GET {MANIFEST_URL}: TOOMANYREQUESTS: slow down",
+    "library-502": f"Error: GET {MANIFEST_URL}: unexpected status code 502 Bad Gateway",
+    "no-signature": "Error: no signatures found",
+    "no-bundle": "Error: no valid bundles exist in registry",
+    "no-attestation": "Error: no matching attestations: ",
+}
+REFUSALS = {
+    "buildx-401": f"ERROR: {BUILDX_STATUS}: 401 Unauthorized",
+    "buildx-builder": 'ERROR: no builder "publish" found',
+    "library-401": f"Error: GET {MANIFEST_URL}: UNAUTHORIZED: authentication required",
+    "library-403": f"Error: GET {MANIFEST_URL}: DENIED: denied",
+    "library-400": f"Error: GET {MANIFEST_URL}: unexpected status code 400 Bad Request",
+    # A repeated write could store a second attestation.
+    "library-write": f"Error: PUT {MANIFEST_URL}: unexpected status code 502 "
+    "Bad Gateway",
+    "bad-signature": "Error: no matching signatures: invalid signature when validating "
+    "ASN.1 encoded signature",
+    "bad-attestation": "Error: no matching attestations: failed to verify signature",
+    "wrong-type": "Error: none of the attestations matched the predicate type: x",
+    "other-host": "Error: GET https://example.com/x: unexpected status code 404 "
+    "Not Found",
+    "network": f'Error: Get "{MANIFEST_URL}": dial tcp: connection refused',
+    "silent": "",
+}
+KEYED = "--key env://COSIGN_PRIVATE_KEY"
+READS = [
+    (PLATFORM_STEP, "docker", "{{json .}}", BUILDX_LAG),
+    (PLATFORM_STEP, "docker", "{{json .SBOM}}", BUILDX_LAG),
+    (PLATFORM_STEP, "docker", "{{json .Provenance}}", BUILDX_LAG),
+    (SYFT_STEP, "syft", "linux/arm64", SYFT_LAG),
+    (SIGN_STEP, "docker", "{{json .Provenance}}", BUILDX_LAG),
+    (SIGN_STEP, "cosign", f"sign --yes --recursive {KEYED}", COSIGN_LAG),
+    (SIGN_STEP, "cosign", "sign --yes --recursive local", COSIGN_LAG),
+    (SIGN_STEP, "cosign", f"attest --yes {KEYED} --type spdxjson", COSIGN_LAG),
+    (SIGN_STEP, "cosign", "attest --yes --type slsaprovenance1", COSIGN_LAG),
+    (VERIFY_STEP, "docker", "{{json .}}", BUILDX_LAG),
+    (VERIFY_STEP, "docker", "{{json .Provenance}}", BUILDX_LAG),
+    (VERIFY_STEP, "cosign", "cosign.pub localhost", LAGS["no-signature"]),
+    (VERIFY_STEP, "cosign", "--certificate-github-workflow-sha", COSIGN_LAG),
+    (VERIFY_STEP, "cosign", "--offline=true", COSIGN_LAG),
+    (VERIFY_STEP, "cosign", "--type spdxjson", LAGS["no-attestation"]),
+    (VERIFY_STEP, "cosign", "--type slsaprovenance1", COSIGN_LAG),
+    (VERIFY_STEP, "cosign", "decoy.pub", COSIGN_LAG),
+    (VERIFY_STEP, "cosign", "not-a-repository", COSIGN_LAG),
+    (CHART_STEP, "cosign", f"sign --yes {KEYED}", COSIGN_LAG),
+    (CHART_STEP, "cosign", "sign --yes local", COSIGN_LAG),
+    (CHART_STEP, "cosign", "cosign.pub localhost", LAGS["no-signature"]),
+    (CHART_STEP, "cosign", "--offline=true", COSIGN_LAG),
+    (CHART_STEP, "cosign", "--certificate-github-workflow-sha", COSIGN_LAG),
+    (CHART_STEP, "cosign", "decoy.pub", COSIGN_LAG),
+]
+covered_read = pytest.mark.parametrize(
+    ("name", "tool", "match", "message"), READS, ids=[f"{r[0]}-{r[2]}" for r in READS]
+)
+
+
+def seed_read(tmp_path: Path, name: str) -> dict[str, str]:
+    """Prepare a step that succeeds as long as the registry answers."""
+    if name == PLATFORM_STEP:
+        return seed_platform_check(tmp_path, RECORDED)
+    if name == CHART_STEP:
+        return chart_env(tmp_path)
+    seed_verify(tmp_path)
+    write_stub(
+        tmp_path / "bin", "syft", 'out="${@: -1}"\necho "{}" > "${out#spdx-json=}"\n'
+    )
+    return verify_env(tmp_path)
+
+
+def refuse(tmp_path: Path, tool: str, match: str, message: str, times: int) -> None:
+    """Let the first ``times`` calls of ``tool`` with ``match`` in them fail."""
+    tools = tmp_path / "bin"
+    (tools / tool).rename(tools / f"{tool}-real")
+    (tmp_path / "message").write_text(message + "\n", encoding="utf-8")
+    write_stub(
+        tools,
+        tool,
+        f"""if [[ "$*" == *'{match}'* ]]; then
+  echo x >> '{tmp_path}/matched'
+  if [[ "$(wc -l < '{tmp_path}/matched')" -le {times} ]]; then
+    echo "partial output"
+    cat '{tmp_path}/message' >&2
+    exit 7
+  fi
+fi
+exec '{tools}/{tool}-real' "$@"
+""",
+    )
+    write_stub(tools, "sleep", f"echo \"$1\" >> '{tmp_path}/sleeps'\n")
+
+
+def matched(tmp_path: Path) -> int:
+    return len((tmp_path / "matched").read_text(encoding="utf-8").splitlines())
+
+
+@covered_read
+def test_a_read_that_the_registry_cannot_answer_yet_is_repeated(
+    tmp_path: Path, name: str, tool: str, match: str, message: str
+) -> None:
+    env = seed_read(tmp_path, name)
+    refuse(tmp_path, tool, match, message, 3)
+    result, _ = run_step(tmp_path, name, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert sleeps(tmp_path) == ["5", "15", "45"]
+    assert not list((tmp_path / "runner").glob("registry-*"))
+
+
+@covered_read
+def test_a_read_that_stays_unanswered_fails_after_four_attempts(
+    tmp_path: Path, name: str, tool: str, match: str, message: str
+) -> None:
+    env = seed_read(tmp_path, name)
+    refuse(tmp_path, tool, match, message, 99)
+    result, out = run_step(tmp_path, name, env)
+    assert result.returncode != 0 and out == {}
+    assert matched(tmp_path) == 4 and sleeps(tmp_path) == ["5", "15", "45"]
+    assert message.strip() in result.stderr
+
+
+@covered_read
+def test_a_read_that_the_registry_refuses_is_not_repeated(
+    tmp_path: Path, name: str, tool: str, match: str, message: str
+) -> None:
+    env = seed_read(tmp_path, name)
+    refuse(tmp_path, tool, match, REFUSALS["library-401"], 99)
+    result, out = run_step(tmp_path, name, env)
+    assert result.returncode != 0 and out == {}
+    assert matched(tmp_path) == 1 and sleeps(tmp_path) == []
+
+
+def retry(tmp_path: Path, message: str, times: int) -> tuple[int, str, str]:
+    """Run the retry command alone, with a tool that fails ``times`` times."""
+    write_stub(tmp_path / "bin", "tool", 'echo "result $*"\n')
+    refuse(tmp_path, "tool", "read", message, times)
+    write_stub(tmp_path / "bin", "registry-retry", registry_retry())
+    path = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    result = subprocess.run(  # nosec B603
+        [str(tmp_path / "bin/registry-retry"), "tool", "read", "a b"],
+        env={"PATH": path, "RUNNER_TEMP": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    return result.returncode, result.stdout, result.stderr
+
+
+@pytest.mark.parametrize("lag", sorted(LAGS))
+def test_every_lag_answer_is_repeated_and_only_the_last_output_counts(
+    tmp_path: Path, lag: str
+) -> None:
+    code, stdout, stderr = retry(tmp_path, LAGS[lag], 1)
+    assert (code, stdout) == (0, "result read a b\n")
+    assert sleeps(tmp_path) == ["5"] and stderr.startswith("::warning::tool: ")
+    # The decoy check reads this output: no reason of an earlier attempt may show.
+    assert "no matching" not in stderr
+
+
+@pytest.mark.parametrize("refusal", sorted(REFUSALS))
+def test_every_other_answer_fails_at_once_with_its_own_status(
+    tmp_path: Path, refusal: str
+) -> None:
+    code, _, stderr = retry(tmp_path, REFUSALS[refusal], 1)
+    assert code == 7 and stderr == REFUSALS[refusal] + "\n"
+    assert matched(tmp_path) == 1 and sleeps(tmp_path) == []
+
+
+def test_every_registry_read_after_the_push_uses_the_retry_command() -> None:
+    names = [item["name"] for item in publish_steps()]
+    install = names.index("Install buildx, syft, cosign and helm")
+    first = names.index(PLATFORM_STEP)
+    assert install < first
+    for item in publish_steps()[first:]:
+        for line in item.get("run", "").splitlines():
+            if re.search(
+                r"imagetools inspect|syft scan|\bcosign (verify|\"\$@\")", line
+            ):
+                assert "registry-retry " in line, line
 
 
 @pytest.mark.parametrize(

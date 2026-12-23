@@ -518,7 +518,7 @@ kube API hosts (`zt-app-status-page`), a proxied CNAME that depends on it
 (`zt-dns-status-page`), and a tunnel rule to the Service of the add-on. The rule goes past
 Traefik, so the page also answers while the edge is broken.
 
-It is off. Only the boolean `true` counts, any other key is refused, and the program and
+It is on for test. Only the boolean `true` counts, any other key is refused, and the program and
 the pre-apply guard refuse it for the stack `main`. While a `REPLACE_WITH_` value is left,
 neither the host nor the rule exists. The enable order and the way back are in
 [status page](status-page.md).

@@ -7,10 +7,11 @@ templates:
   - templates/service.yaml
   - templates/serviceaccount.yaml
 tests:
-  - it: renders nothing with the committed values of test
+  - it: is on with the committed values of test
     values: [../values.yaml, ../values-test.yaml]
+    template: templates/rbac.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 6}
   - it: renders nothing with the committed values of prod
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
@@ -62,7 +63,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: STATUS_NAMESPACES
-            value: argocd edge holding-page
+            value: argocd edge holding-page website-test
   - it: admits only the connector and reaches only the DNS and the API server
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}

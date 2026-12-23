@@ -661,8 +661,7 @@ Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 
 `platform/addons/status-page` is the third (issue 384): a read-only text report about the
-test cluster behind Cloudflare Access, disabled in every environment and refused in prod
-(PT017). Its project may write only a Role and RoleBinding outside its own namespace, and
+test cluster behind Cloudflare Access, on only in test and refused in prod (PT017). Its project may write only a Role and RoleBinding outside its own namespace, and
 PT015 pins them; see [status page](status-page.md).
 
 ## Edge add-on

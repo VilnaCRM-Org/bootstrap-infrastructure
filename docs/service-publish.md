@@ -297,8 +297,9 @@ service did not answer: HTTP 429 or 5xx (for Fulcio the line `Fulcio returned
 binary with a stub Fulcio that answered 503, 429 and 400), a timeout, a broken
 connection, or a conflicting log entry that could not be read back. Fulcio's 400, 401
 and 404 are permanent. The workflow uses no timestamp authority, so none is matched. Every other failure stops at once,
-among them a rejected request, a TLS or signature verification error, a wrong key and
-any registry error. After the fourth attempt the job fails.
+among them a rejected request, a TLS or signature verification error and a wrong key.
+After the fourth attempt the job fails. Registry reads that GHCR cannot answer yet have
+their own rule, see the next section.
 
 A repetition cannot hide a missing or wrong signature. cosign uploads to the registry
 only after the log has answered, and a new attempt signs the same digest again with a
@@ -337,6 +338,40 @@ the step still reports exactly one digest, and it must be the digest from the er
 The first real website publish (run 51199033206) failed this way two seconds into the
 step. The next run (51199347978) pushed `charts/website` 0.1.0 without any change, so
 the lag was transient.
+
+Other reads after a push meet the same delay, even when an earlier read of the same
+digest worked. In run 51218888689 the read of a new `source-` tag answered 404, and in its
+second attempt `imagetools inspect` did not find the image that it had just shown.
+
+So every later command that reads the registry runs through `registry-retry`, a small
+script that the install step writes: `imagetools inspect`, `syft scan`, `cosign sign`,
+`cosign attest` and all cosign verifications of the image and the chart. It uses the same
+4 attempts and pauses. It repeats a command only when it failed and its error shows one of
+these answers:
+
+- the registry did not find a manifest or blob (404), or answered a read with 429 or 5xx;
+- cosign found no signature or attestation at all. cosign hides a 404 here, so this can be
+  the delay or a missing signature. A missing signature fails after the fourth attempt.
+
+Everything else fails at once: a refused login, a wrong key, a bad signature, a wrong
+digest, a missing platform or SBOM, a wrong number of attestations and a failed write.
+The result is always the one of the last attempt, so a repetition cannot skip a check. A
+repeated `cosign sign --recursive` can leave a second valid signature, as after a Sigstore
+outage.
+
+The step "Tag the image and the chart with the source commit" uses no such command. It
+repeats its own HTTP calls with the same attempts and pauses, for the answers 404, 429,
+500, 502, 503 and 504. A call only reads, or it writes the same bytes to the same tag. The
+bytes that come back must still have the published digest.
+
+One command waits at most 65 seconds for the registry. A Sigstore outage adds at most 140
+seconds to one signing call, and each of its attempts can wait for the registry. The job still stops after 60 minutes, and then it fails.
+
+Two effects of the delay are not repeated, because they look like a real error. cosign
+skips an attestation that it cannot read, so a verification can report `no matching
+signatures` or too few attestations. And cosign keeps its list of signatures in one tag: if
+it cannot read that tag while signing, it can start a new list and lose earlier entries.
+In both cases the job fails, and nothing gets the `source-` tag. Run it again.
 
 ### Verifying as a client
 

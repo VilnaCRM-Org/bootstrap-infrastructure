@@ -419,6 +419,38 @@ jobs:
           fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" "$downloads/helm.tar.gz"
           echo "${HELM_SHA256}  $downloads/helm.tar.gz" | sha256sum --check --strict -
           tar -xzf "$downloads/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+          # GHCR can answer "not found" for content that it has just stored, also after an earlier read
+          # of the same digest worked. "registry-retry <command>" runs a command that reads the registry
+          # up to 4 times, but only while it fails with such an answer, HTTP 429 or 5xx. The output and
+          # the exit status are always those of the last run, so it cannot turn a failure into a success.
+          cat > "$RUNNER_TEMP/bin/registry-retry" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # buildx, then the registry library of syft and cosign (reads only, never a failed write).
+          lag='^ERROR: .*: not found$'
+          lag+='|unexpected status from (GET|HEAD) request to https?://[^ ]+/v2/[^ ]+: (429|5[0-9][0-9]) '
+          lag+='|(GET|HEAD) https?://[^ ]+/v2/[^ ]+: ((MANIFEST|BLOB|NAME)_UNKNOWN|TOOMANYREQUESTS|unexpected status code (404|429|5[0-9][0-9]) )'
+          # cosign hides a 404 behind these texts. "no matching ...: <reason>" is a real rejection.
+          nothing='^Error: (no signatures found|no valid bundles exist in registry|no matching attestations: ?)$'
+          out="$(mktemp "$RUNNER_TEMP/registry-out.XXXXXX")"
+          err="$(mktemp "$RUNNER_TEMP/registry-err.XXXXXX")"
+          trap 'rm -f "$out" "$err"' EXIT
+          for pause in 5 15 45 ""; do
+            status=0
+            "$@" > "$out" 2> "$err" || status=$?
+            [[ "$status" -ne 0 && -n "$pause" ]] || break
+            if ! answer="$(grep -Eom1 "$lag" "$err")"; then
+              grep -Eq "$nothing" "$err" || break
+              answer="cosign found nothing"
+            fi
+            echo "::warning::$1: ${answer%%$'\n'*}; again in $pause s" >&2
+            sleep "$pause"
+          done
+          cat "$out"
+          cat "$err" >&2
+          exit "$status"
+          SH
+          chmod 0755 "$RUNNER_TEMP/bin/registry-retry"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           docker buildx version
           "$RUNNER_TEMP/bin/syft" version
@@ -735,7 +767,7 @@ jobs:
           set -euo pipefail
           reference="$IMAGE@$DIGEST"
           inspect() {
-            docker buildx imagetools inspect --builder publish "$reference" --format "$1"
+            registry-retry docker buildx imagetools inspect --builder publish "$reference" --format "$1"
           }
           # Attestation manifests are annotated vnd.docker.reference.type and have platform unknown/unknown.
           platforms="$(inspect '{{json .}}' | jq -r '[.manifest.manifests[] | select((.annotations // {}) | has("vnd.docker.reference.type") | not) | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")')"
@@ -777,7 +809,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/sbom"
           for platform in linux/amd64 linux/arm64; do
-            syft scan "registry:$IMAGE@$DIGEST" --platform "$platform" \
+            registry-retry syft scan "registry:$IMAGE@$DIGEST" --platform "$platform" \
               --output "spdx-json=$RUNNER_TEMP/sbom/sbom-${platform//\//-}-$SHORT.spdx.json"
           done
 
@@ -833,7 +865,7 @@ jobs:
             local fulcio='Fulcio returned (429|5[0-9][0-9]): '
             for attempt in 1 2 3 4; do
               status=0
-              cosign "$@" 2> "$log" || status=$?
+              registry-retry cosign "$@" 2> "$log" || status=$?
               cat "$log" >&2
               [[ "$status" -ne 0 ]] || return 0
               grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
@@ -847,7 +879,7 @@ jobs:
             return "$status"
           }
           # BuildKit v0.35.1 writes SLSA v1 provenance; read each platform predicate back from the index.
-          inspected="$(docker buildx imagetools inspect --builder publish "$reference" --format '{{json .Provenance}}')"
+          inspected="$(registry-retry docker buildx imagetools inspect --builder publish "$reference" --format '{{json .Provenance}}')"
           for platform in linux/amd64 linux/arm64; do
             file="$provenance_dir/${platform//\//-}.json"
             jq --arg platform "$platform" '.[$platform].SLSA' <<< "$inspected" > "$file"
@@ -903,7 +935,7 @@ jobs:
           sbom_dir="$RUNNER_TEMP/sbom"
           provenance_dir="$RUNNER_TEMP/provenance"
           inspect() {
-            docker buildx imagetools inspect --builder publish "$reference" --format "$1"
+            registry-retry docker buildx imagetools inspect --builder publish "$reference" --format "$1"
           }
           mapfile -t platform_digests < <(inspect '{{json .}}' | jq -r '.manifest.manifests[] | select((.annotations // {}) | has("vnd.docker.reference.type") | not) | .digest')
           [[ "${#platform_digests[@]}" -eq 2 ]] || fail "expected two platform manifests, found ${#platform_digests[@]}"
@@ -924,18 +956,18 @@ jobs:
             --certificate-github-workflow-sha "$GITHUB_SHA"
           )
           for ref in "${refs[@]}"; do
-            cosign verify "${key_flags[@]}" "$ref" > /dev/null
+            registry-retry cosign verify "${key_flags[@]}" "$ref" > /dev/null
             if [[ "$KEYLESS" == yes ]]; then
-              cosign verify "${keyless_flags[@]}" "$ref" > /dev/null
+              registry-retry cosign verify "${keyless_flags[@]}" "$ref" > /dev/null
             fi
           done
-          cosign verify "${key_flags[@]}" --offline=true "$reference" > /dev/null
+          registry-retry cosign verify "${key_flags[@]}" --offline=true "$reference" > /dev/null
           # Each attestation type must carry exactly one statement per platform, for the index digest.
           check_attestations() {
             local method="$1" type="$2" predicate_type="$3" filter="$4"
             shift 4
             local out="$work/$method-$type.json"
-            cosign verify-attestation "$@" --type "$type" "$reference" > "$out"
+            registry-retry cosign verify-attestation "$@" --type "$type" "$reference" > "$out"
             jq -e -s --arg type "$predicate_type" --arg hex "$index_hex" '
               length == 2 and all(.[]; (.payload | @base64d | fromjson) as $statement
                 | ($statement.predicateType == $type)
@@ -970,7 +1002,7 @@ jobs:
           expect_rejection() {
             local pattern="$1"
             shift
-            if cosign verify "$@" "$reference" > /dev/null 2> "$work/negative.log"; then
+            if registry-retry cosign verify "$@" "$reference" > /dev/null 2> "$work/negative.log"; then
               fail "a verification that must fail succeeded"
             fi
             if ! grep -Eq "$pattern" "$work/negative.log"; then
@@ -1100,7 +1132,7 @@ jobs:
             local fulcio='Fulcio returned (429|5[0-9][0-9]): '
             for attempt in 1 2 3 4; do
               status=0
-              cosign "$@" 2> "$log" || status=$?
+              registry-retry cosign "$@" 2> "$log" || status=$?
               cat "$log" >&2
               [[ "$status" -ne 0 ]] || return 0
               grep -Eq "^Error: .*($request(giving up after [0-9]+ attempt\(s\): status (429|5[0-9][0-9])|.*($broken))|$answer|$fulcio)" "$log" \
@@ -1124,16 +1156,16 @@ jobs:
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
             --certificate-identity-regexp '^https://github\.com/VilnaCRM-Org/bootstrap-infrastructure/\.github/workflows/service-publish\.yml@'
           )
-          cosign verify "${key_flags[@]}" "$reference" > /dev/null
-          cosign verify "${key_flags[@]}" --offline=true "$reference" > /dev/null
+          registry-retry cosign verify "${key_flags[@]}" "$reference" > /dev/null
+          registry-retry cosign verify "${key_flags[@]}" --offline=true "$reference" > /dev/null
           if [[ "$KEYLESS" == yes ]]; then
-            cosign verify "${identity_flags[@]}" \
+            registry-retry cosign verify "${identity_flags[@]}" \
               --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
               --certificate-github-workflow-ref "$GITHUB_REF" \
               --certificate-github-workflow-trigger "$GITHUB_EVENT_NAME" \
               --certificate-github-workflow-sha "$GITHUB_SHA" "$reference" > /dev/null
           fi
-          if cosign verify --key "$key_dir/decoy.pub" "$reference" > /dev/null 2> "$work/chart-negative.log"; then
+          if registry-retry cosign verify --key "$key_dir/decoy.pub" "$reference" > /dev/null 2> "$work/chart-negative.log"; then
             fail "the decoy key verified the chart"
           fi
           if ! grep -Eq 'no matching (signatures|attestations)' "$work/chart-negative.log"; then
@@ -1162,12 +1194,17 @@ jobs:
           import json
           import os
           import sys
+          import time
           import urllib.error
           import urllib.request
 
           INDEX = "application/vnd.oci.image.index.v1+json"
           MANIFEST = "application/vnd.oci.image.manifest.v1+json"
           env = os.environ
+          # GHCR can answer 404 for a manifest or tag that it has just stored, and 5xx for a
+          # moment. Every call here gives the same result when it is repeated.
+          PASSING = {404, 429, 500, 502, 503, 504}
+          PAUSES = (0, 0, 0) if env["TARGET"] == "local" else (5, 15, 45)
 
 
           def fail(message):
@@ -1186,14 +1223,18 @@ jobs:
 
 
           def call(url, headers, method="GET", data=None):
-              request = urllib.request.Request(url, data=data, method=method, headers=headers)
-              try:
-                  with opener.open(request, timeout=60) as response:
-                      return response.read()
-              except urllib.error.HTTPError as error:
-                  fail(f"{method} {url} answered HTTP {error.code}")
-              except OSError as error:
-                  fail(f"{method} {url} failed: {type(error).__name__}")
+              for pause in (*PAUSES, None):
+                  request = urllib.request.Request(url, data=data, method=method, headers=headers)
+                  try:
+                      with opener.open(request, timeout=60) as response:
+                          return response.read()
+                  except urllib.error.HTTPError as error:
+                      if error.code not in PASSING or pause is None:
+                          fail(f"{method} {url} answered HTTP {error.code}")
+                      print(f"::warning::{method} {url} answered HTTP {error.code}; again in {pause} s")
+                      time.sleep(pause)
+                  except OSError as error:
+                      fail(f"{method} {url} failed: {type(error).__name__}")
 
 
           def authorization(host, name):

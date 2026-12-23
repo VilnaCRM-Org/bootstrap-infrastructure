@@ -150,7 +150,7 @@ of the open pull requests #842, #843 and #848:
 | RoleBinding `edge-traefik` of the tenancy chart and of the holding page (#842) | Admitted by `platformBindings` |
 | Role and RoleBinding `argo-rollouts-workloads` | Admitted by `platformBindings`; the Role writes no protected kind |
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
-| Role and RoleBinding `status-page-reader` in `holding-page` (#384, off) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
+| Role and RoleBinding `status-page-reader` in `holding-page` and `website-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
 | vmagent, cert-manager | In none of these namespaces |
 
