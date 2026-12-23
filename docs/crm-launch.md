@@ -9,13 +9,14 @@ saw what the column "Must be seen" says. Otherwise stop.
 - Begin only after the website serves in prod and its first release is `healthy`
   ([Website launch](website-launch.md)).
 - **Permanent** marks what nobody can take back.
+- Every `gh` command names its repository. Keep the `-R`: the same command in a folder of `crm` works on the wrong one.
 
 ## What is prepared, and what the merge does
 
 | Part | State after the merge |
 | --- | --- |
 | Tenant `crm` (`platform/tenancy/tenants/crm.yaml`) | Argo CD creates the namespaces `crm` and `crm-test` on **both** clusters, as for every tenant: quota, limits, network policies and the read right of Traefik. No pod runs there. `deploy.test` and `deploy.prod` are `false` |
-| Admission policies | Three lists get entries for the CRM: no Secret in its two namespaces, one binding and one account for its rollouts controller. Nothing changes for the website |
+| Admission policies | Three lists get entries for the CRM: no Secret in its two namespaces, one binding and one account for its rollouts controller. The binding of each rollouts controller now counts only in the namespaces of its own service |
 | Add-on `argo-rollouts-crm` | An Application without objects. A second controller, because v1.10.2 watches one namespace or all of them |
 | Edge, holding page, observability, status page | They render the same objects as before. `app` stays on the holding page |
 | `promote.yml`, `service-rollback.yml` | Runs for the website work as before. The CRM has its own schedule, and its jobs are skipped until its own switch is on |
@@ -30,18 +31,26 @@ saw what the column "Must be seen" says. Otherwise stop.
 | Runs | One run of `promote.yml` or `service-rollback.yml` works for one service. The concurrency groups of the CRM end in `-crm` |
 | Switch | `CRM_PROMOTION_AUTOMATION_ENABLED` for the CRM, `PROMOTION_AUTOMATION_ENABLED` for the website. An empty one never falls back to the other |
 | Token | The App token of a run is limited to the repository of its service |
-| Checks | Signature, merge origin (`BASELINES`), soak, probes and watch are the same code with the values of the service. The CRM has no exception |
+| Checks | Signature, merge origin (`BASELINES`), soak, probes and watch are the same code with the values of the service. One is missing for now: `release-pr.yml` demands only from the website that its image keeps the files of the release before ([below](#not-proven-yet)) |
 | Cluster | Own namespaces, quota, project and rollouts controller. The controller has no right in the namespace of the website |
 
-Four things are still shared:
+A broken `release.yaml` in one repository, also one that is no text, refuses only the release of that service.
+
+Six things are still shared:
 
 1. **The branch `deploy/prod` of `crm` must exist before `deploy.prod: true`.** Argo CD reads all services in one
-   ApplicationSet. A missing branch stops the updates of the website too.
+   ApplicationSet. A missing branch stops the updates of the website too. A `release.yaml` that is not valid YAML probably
+   does the same, in test from step 7 on. It was not tried. The required check `release / Release shape` refuses such a file.
 2. `RELEASE_AUTOMATION_ENABLED` and `RELEASE_AUTO_MERGE` count for both services. A refused CRM release makes the run of
    `release-pr.yml` red, but the website release still opens.
 3. Traefik, the metrics store and the nodes. Step 6 restarts Traefik once.
-4. The schedule of GitHub, which drops most runs ([why](service-release.md#when-the-workflows-run)). Start a run by hand:
-   `gh workflow run promote.yml -f service=crm`. Without the input it is a run for the website.
+4. The entry point for the synthetic load. Its listener has no host, so after step 6 a route of the CRM could name a host
+   of the website there. Visitors never use it. The website canary would lose its requests and pause. The reviewer of the CRM
+   chart checks that its route names only `app.<zone>`.
+5. The soak of the [first promotion](service-release.md#the-first-promotion) is 30 minutes for every service. The owner
+   decided it for the website. It fits the CRM only because nobody visits it in prod before step 13.
+6. The schedule of GitHub, which drops most runs ([why](service-release.md#when-the-workflows-run)). Start a run by hand:
+   `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure -f service=crm`. Without the input it is a run for the website.
 
 ## Decisions of the owner
 
@@ -56,19 +65,19 @@ Four things are still shared:
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
 | 1 | Owner | Merge the platform pull request | Status page of test: `tenancy-crm`, `argo-rollouts-crm` and every other Application are Synced and Healthy | Revert. The two empty namespaces stay |
-| 2 | Owner | Merge the image pull request, then the chart pull request in `crm`. Without auto-merge, or the check of the merge origin refuses the release | The checks on `main` are green | Revert |
-| 3 | Owner | In `crm`: the environment `publish` for `main` only, with `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` ([Service publish](service-publish.md)), and the publish switch that its runbook names. After the first publish make the packages `crm` and `charts/crm` public | A signed image and a chart of the same commit | Delete the switch |
-| 4 | Owner | In `crm`: the five [rulesets for the App](service-release.md#rulesets-for-the-app) (the same files, with `crm` in place of `website` in the command), `main: checks` with `release / Release shape`, `main: history`, and the label `hold-prod`. **Only then** install the App `vilna-release` on `crm` too | As a person, `git push origin main:refs/heads/release/test` is refused | Remove `crm` from the installation |
-| 5 | Claude, owner approves | `app: true` under `edgeCache` in the stack of test, test apply, merge on the same day ([Static 404 cache rule](cloudflare-edge-tls.md#static-404-cache-rule-issue-694)) | 1 update of `edge-cache-static-no-store`, nothing else. The path of the rule is `/static/`; compare it with the built image first | `app` off and an apply |
+| 2 | Owner | Merge the image pull request, then the chart pull request in `crm`. They must bring [these things](#what-crm-must-bring). **From now on the owner merges every pull request to `main` of `crm`, without auto-merge.** Another merge stops every CRM release until a reviewed pull request here moves `BASELINES` in `scripts/_release_origin.py` | The checks on `main` are green, and `service-ci.yml` ran | Revert |
+| 3 | Owner | In `crm`: the environment `publish` for `main` only, with `COSIGN_PRIVATE_KEY` and `COSIGN_PASSWORD` ([Service publish](service-publish.md)), and the publish switch that its runbook names. Leave the packages private until step 4 is done | A signed image and a chart of the same commit | Delete the switch |
+| 4 | Owner | In `crm`: the five [rulesets for the App](service-release.md#rulesets-for-the-app) (the same files, with `crm` in place of `website` in the command), `main: checks` with `release / Release shape`, `main: history`, and `gh label create hold-prod -R VilnaCRM-Org/crm`. The check may be required only when its workflow is on `main`, or no pull request can be merged. **Only then** install the App `vilna-release` on `crm` too, and after that make the packages `crm` and `charts/crm` public. In the other order each scheduled `release-pr.yml` run is red | As a person, `git push origin main:refs/heads/release/test` is refused | Remove `crm` from the installation |
+| 5 | Claude, owner approves | `app: true` under `edgeCache` in the stack of test, test apply, merge on the same day ([Static 404 cache rule](cloudflare-edge-tls.md#static-404-cache-rule-issue-694)). The same pull request sets `argo-rollouts-crm: {enabled: true}` in the values of the add-on `namespaces`, so that the namespace exists before its users | 1 update of `edge-cache-static-no-store`, nothing else in the preview. After the merge the Application `namespaces` is Synced. The path of the rule is `/static/`; compare it with the built image first | `app` off and an apply |
 
 ## Part 2: test
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
-| 6 | Claude, owner merges | Pull request A, [platform on](#pull-request-a-platform-on), for test | Status page: `argo-rollouts-crm`, `edge` and `observability` are Healthy, and the website still answers during the restart of Traefik | A new commit with the old values. `argo-rollouts-crm` then also needs a [prune by hand](platform-tree.md#turn-it-off) |
-| 7 | Claude, owner merges | Pull request B, [serve](#pull-request-b-serve), for test | `app.vilnacrmtest.com` answers 404 until the first release runs. That is expected | [Holding page back](#holding-page-back) |
+| 6 | Claude, owner merges | Pull request A, [platform on](#pull-request-a-platform-on), for test | Status page: `argo-rollouts-crm`, `edge` and `observability` are Healthy, and the website still answers during the restart of Traefik. If one stays failed for 10 minutes, the next commit on `main` starts it again | A new commit with the old values. `argo-rollouts-crm` then also needs a [prune by hand](platform-tree.md#turn-it-off) |
+| 7 | Claude, owner merges | Pull request B, [serve](#pull-request-b-serve), for test | `app.vilnacrmtest.com` answers 404 until the first release runs. That is expected, and **Contabo Site Probe** opens an issue about it. Go on with step 8 at once | [Holding page back](#holding-page-back) |
 | 8 | Owner | Start **Release PR** with `service` `crm` and merge its pull request in `crm` | 20 answers of `https://app.vilnacrmtest.com/version.json` in a row name the commit of `release.yaml`. A missing file under `/static/` gives 404 with `no-store` twice, never `cf-cache-status: HIT` | Release a newer commit, or the holding page |
-| 9 | Owner | `gh variable set CRM_PROMOTION_AUTOMATION_ENABLED --body true`, then `gh workflow run promote.yml -f service=crm` | The run says `test serves` the commit. Then merge a second release and no other for a little over two hours. The first promotion creates `deploy/prod` in `crm`. **Permanent:** the branch and its tags | Delete the variable |
+| 9 | Owner | `gh variable set CRM_PROMOTION_AUTOMATION_ENABLED -R VilnaCRM-Org/bootstrap-infrastructure --body true`, then `gh workflow run promote.yml -R VilnaCRM-Org/bootstrap-infrastructure -f service=crm` | The run says `test serves` the commit. Then merge a second release and no other for about an hour after its canary. The first promotion creates `deploy/prod` in `crm`. **Permanent:** the branch and its tags | Delete the variable |
 
 The first release has no canary. The second one is the first proof of the canary, its load and its analysis. The first
 promoted release must render in prod: check `helm template` with the prod values of the chart before the merge.
@@ -79,12 +88,18 @@ Do not stop between 11 and 14: nobody watches the CRM in prod in that time.
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
-| 10 | Claude, owner approves | Step 5 and step 6 for prod | As there. The website answers during the restart of Traefik | As there |
-| 11 | Owner | **Delete** the variable `CRM_PROMOTION_AUTOMATION_ENABLED` while no CRM run is in progress. The text `false` is not enough. The website keeps its own switch | `gh variable list` | Set it again, but not before 14 |
+| 10 | Claude, owner approves | Step 5 and step 6 for prod | The preview as there, and the website answers during the restart of Traefik. **Prod has no status page,** so nobody can see from outside whether the controller runs. Wait 10 minutes after the merge. The commit of step 13 starts a failed sync again | As there |
+| 11 | Owner | `gh variable delete CRM_PROMOTION_AUTOMATION_ENABLED -R VilnaCRM-Org/bootstrap-infrastructure` while no CRM run is in progress. The text `false` is not enough. The website keeps its own switch | `gh variable list -R VilnaCRM-Org/bootstrap-infrastructure` does not show it | Set it again, but not before 14 |
 | 12 | Claude | `git ls-remote https://github.com/VilnaCRM-Org/crm deploy/prod` | One line. **Without it do not go on** | |
-| 13 | Claude, owner merges | Pull request B for prod. DNS and the tunnel already lead `app` to the cluster since the launch of the website | The checks of step 8 on `app.vilnacrm.com`. Between the two syncs `app` answers 404 for some minutes; to avoid it, use [two pull requests](#pull-request-b-serve) | [Holding page back](#holding-page-back) |
-| 14 | Owner | Set the variable again and start **Promote** with `service=crm` | The tag `prod/healthy-<commit>` in `crm` after about five minutes | On `failed`: the holding page, then a newer release |
-| 15 | Claude | Start **Contabo Site Probe**. Add `app` to an uptime check, as `uptime-check.yml` in `website` does for the website | Green | |
+| 13 | Claude, owner merges | Pull request B for prod. DNS and the tunnel already lead `app` to the cluster since the launch of the website | The checks of step 8 on `app.vilnacrm.com`. **Use [two pull requests](#pull-request-b-serve)**: only so the holding page stays until the pods run | [Holding page back](#holding-page-back) |
+| 14 | Owner | Set the variable again and start **Promote** with `service=crm` | The tag `prod/healthy-<commit>` in `crm` after about five minutes | On `failed`: the holding page, close the `hold-prod` issue when prod is healthy (only the owner can), then a newer release |
+| 15 | Claude | Start **Contabo Site Probe**. Add an `uptime-check.yml` to `crm` for `https://app.vilnacrm.com`, like the one of `website` | Green | |
+
+### What `crm` must bring
+
+The same as `website` ([Service release](service-release.md), owner step 5): the chart in `deploy/chart` with a placeholder
+`release.yaml`, the callers of `service-publish.yml` (with `paths-ignore: [deploy/chart/release.yaml]`) and of
+`service-ci.yml`, the build argument `COMMIT_SHA`, and `/version.json` with that commit and `Cache-Control: no-store`.
 
 ### Pull request A: platform on
 
@@ -93,7 +108,6 @@ platform tree, tenancy and edge passed. In `values-<env>.yaml` of each add-on:
 
 | File | Change |
 | --- | --- |
-| `namespaces` | `argo-rollouts-crm: {enabled: true}` |
 | `argo-rollouts-crm` | `enabled: true` |
 | `observability` | `targets` and `metrics.clients`: add `argo-rollouts-crm`, and repeat the entry `argo-rollouts` in `clients`, because a list replaces the default. `services`: add `crm` with its namespace |
 | `edge` | The namespace of the CRM in the listener `app`, in `gateway.loadNamespaces` and in `kubernetesGateway.namespaces` |
@@ -122,8 +136,8 @@ One new commit, never a revert of pull request B:
    `kubernetesGateway.namespaces`. Traefik restarts once.
 
 The CRM keeps running, and visitors see the holding page. For a bad version use **Service rollback** with `service=crm`
-instead; it needs an older healthy version. The quickest stop in prod is an apply without `app` in `publicHosts`: the host
-then answers 404.
+instead; it needs an older healthy version. An apply without `app` in `publicHosts` is no quick stop: the guard refuses to
+delete the DNS record ([Removing a record](cloudflare-access.md)), and `serve: false` stops the website too.
 
 ## Does it fit?
 
@@ -133,7 +147,7 @@ and k3s are not in the sums.
 | | Test, 1 server | Prod, 3 servers |
 | --- | --- | --- |
 | Servers | 8 vCPU, 24 GB | 24 vCPU, 72 GB; 16 vCPU, 48 GB with one server down |
-| Add-ons today | 340m, 788 MiB | 530m, 1112 MiB |
+| Add-ons today | 355m, 836 MiB | 545m, 1160 MiB |
 | Second controller | 50m, 128 MiB | 100m, 256 MiB |
 | CRM pods | 1 × 25m, 64 MiB | 2 × 25m, 64 MiB |
 | More during a canary | up to 75m, 128 MiB (one pod and the load) | up to 100m, 192 MiB (two pods and the load) |
@@ -146,6 +160,9 @@ chart must stay within the quota, also with the pods of a canary.
 ## Not proven yet
 
 - No cluster has run the second controller, and no canary of the CRM has run.
+- `PREDECESSOR_SERVICES` in `scripts/release_pr.py` names only the website. Until `crm` is added, a CRM image without the
+  files of the release before is accepted, and an open page can miss a script during a rollout. Add it when the image of the
+  CRM records `PREDECESSOR_DIGEST`, before the second release in prod.
 - The expressions of `promote.yml` were checked by unit tests, not on GitHub. Look at the first run of each schedule: the
   name of the run names the service.
 - Whether the oldest route wins in Traefik.

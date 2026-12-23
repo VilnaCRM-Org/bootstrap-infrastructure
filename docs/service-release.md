@@ -108,7 +108,9 @@ What the check cannot see:
 
 ## Promotion to prod
 
-`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run), on its own switch `PROMOTION_AUTOMATION_ENABLED`. It decides
+`.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run), on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
+works for one service. The CRM has its own schedule, its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
+environment, and it is still off ([CRM launch](crm-launch.md)). This page describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
 no key. The job `promote` starts only for a release that passes; see [How prod moves](#how-prod-moves).
 
@@ -188,7 +190,7 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
+| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For every job that has not started yet. GitHub fixes the value when a job starts, so a running job continues. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
 lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads

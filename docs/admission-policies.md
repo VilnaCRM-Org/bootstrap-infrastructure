@@ -25,13 +25,13 @@ nobody can change.
 **The bindings of the platform.** Platform controllers need rights in these namespaces, so
 the policy admits exactly the RoleBindings listed in `platformBindings`, and those of one
 environment in `environmentBindings` of its values file. The name, the role and the only
-subject must all match:
+subject must all match, and the namespace too when the entry names some:
 
 | RoleBinding | Role | Only subject |
 | --- | --- | --- |
 | `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
-| `argo-rollouts-workloads` | Role of the same name | `argo-rollouts/argo-rollouts` |
-| `argo-rollouts-workloads`, for the CRM | Role of the same name | `argo-rollouts-crm/argo-rollouts-crm` |
+| `argo-rollouts-workloads`, only in `website` and `website-test` | Role of the same name | `argo-rollouts/argo-rollouts` |
+| `argo-rollouts-workloads`, only in `crm` and `crm-test` | Role of the same name | `argo-rollouts-crm/argo-rollouts-crm` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 

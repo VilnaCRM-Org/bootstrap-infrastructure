@@ -9,9 +9,10 @@ https://github.com/VilnaCRM-Org/crm/issues/417. Design: `architecture.md`. Launc
 | R1 | `crm` is a tenant like `website`: namespaces, quota, network policies, projects. Both deploy switches are off | TN and PT checks, `test_platform_tenancy.py` |
 | R2 | No workload, route, DNS record, Cloudflare rule or promotion starts by the merge | Renders of edge, holding page, observability, status page, namespaces, cloudflared and argo-rollouts equal those of `main`; the stacks have no `edgeCache.app`; workflow contract tests |
 | R3 | The CRM has a rollouts controller with rights only in its own namespaces | PT015 pins, `test_platform_tree.py`, helm-unittest |
-| R4 | Admission: no Secret in the CRM namespaces; its controller may create only the load Job | helm-unittest, `test_platform_admission.py` |
+| R4 | Admission: no Secret in the CRM namespaces; its controller may create only the load Job. Each rollouts controller can be bound only in the namespaces of its own service | helm-unittest, `test_platform_admission.py` |
 | R5 | Each promotion, watch and rollback run serves one service, with its own switch, token, artifact and concurrency group. Website names stay the same | `test_promote_workflow_contract.py` |
 | R6 | Site probe and merge-origin check know the CRM | `test_site_probe.py`, `test_release_origin.py` |
+| R6a | A broken file in one service repository does not end the release run of the other | `test_release_http.py`, `test_release_pr.py` |
 | R7 | The edge checker accepts the CRM on `app` only, and on the load entry point only after that | `test_platform_edge.py` |
 | R8 | The holding page can lose its last host without a manual prune | helm-unittest of `parked` |
 | R9 | The cache rule for `app.<zone>/static/` is ready behind a switch, in the program and in the guard | the two edge-cache suites |
