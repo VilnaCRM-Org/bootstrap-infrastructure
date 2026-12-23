@@ -29,12 +29,13 @@ config:
     zoneId: d8065539a4e1bf7bbeae51f9af365e3f
     accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f
     accessGithubTeam: infra-admins
-    # Public hosts (issue 416, S3.10). Enabled in two reviewed steps: `enabled`
-    # (records; every host still answers 404), check, then `serve` (routes;
-    # the holding page answers); see docs/cloudflare-access.md. `hosts` is required
-    # once enabled and picks from apex, www, app, flags; M-WEB leaves flags out
-    # until S9.6. Unknown keys are refused. Existing records are never
-    # imported: delete a conflicting record by hand first.
+    # Public hosts (issue 416, S3.10). Enabled in two reviewed steps:
+    # `enabled` (records; every host still answers 404), check, then `serve`
+    # (routes; the holding page answers); see docs/cloudflare-access.md.
+    # `hosts` is required once enabled and picks from apex, www, app, flags,
+    # api, shadow-api; the last three wait for their services (flags: S9.6).
+    # Unknown keys are refused. Existing records are never imported: delete a
+    # conflicting record by hand first.
     publicHosts:
       enabled: true
       serve: true
