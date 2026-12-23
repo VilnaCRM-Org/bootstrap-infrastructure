@@ -4,6 +4,9 @@
 namespaces:
   argo-rollouts:
     enabled: false
+  # Off until the launch of the CRM (docs/crm-launch.md).
+  argo-rollouts-crm:
+    enabled: false
   cert-manager:
     enabled: false
   cluster-view:

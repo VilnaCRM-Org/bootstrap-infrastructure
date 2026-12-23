@@ -1385,7 +1385,12 @@ def test_stage_steps_one_to_three(stager: Stager, capsys: Any) -> None:
     assert "stage: tenant api-gateway: using the fixture" in out
     assert "stage: tenant probe-svc: using the fixture" in out
     tenants = sorted(p.name for p in (stager.root / tpt.TENANTS_DIR).glob("*.yaml"))
-    assert tenants == ["api-gateway.yaml", "probe-svc.yaml", "website.yaml"]
+    assert tenants == [
+        "api-gateway.yaml",
+        "crm.yaml",
+        "probe-svc.yaml",
+        "website.yaml",
+    ]
     assert stager.kafka_ok == frozenset({"api-gateway", "probe-svc"})
     projects = {p.name for p in (stager.root / tpt.PROJECTS_DIR).glob("*.yaml")}
     assert {

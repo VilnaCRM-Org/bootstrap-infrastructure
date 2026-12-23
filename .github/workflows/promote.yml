@@ -1,23 +1,38 @@
 name: Promote
 
+run-name: Promote ${{ inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website' }}
+
 # S8.4, S8.5, S8.7, S8.8 (issues 460, 461, 463, 464). Observes the test site from outside,
 # keeps how long it served each release, and decides whether the release that `main`
 # names may go to prod. The job `promote` then adds one commit to `deploy/prod` of the
-# service, which Argo CD of the prod cluster follows. The job `watch` gives every
+# service, which Argo CD of the prod cluster follows. One run serves exactly one service:
+# the first cron is the website, the second one the crm, a manual start names it. The job `watch` gives every
 # deployment a verdict, and `settle` acts on it. Without a verdict nothing is promoted.
-# See docs/service-release.md. Off until PROMOTION_AUTOMATION_ENABLED is `true`. With any
-# other text it stops promotions only: prod is still watched.
+# See docs/service-release.md. Off until PROMOTION_AUTOMATION_ENABLED (CRM_PROMOTION_AUTOMATION_ENABLED for the crm,
+# never the other one) is `true`. With any other text it stops promotions only: prod is
+# still watched.
 
 on:
   schedule:
     - cron: '3,18,33,48 * * * *'
+    - cron: '10,25,40,55 * * * *'
   workflow_dispatch:
+    inputs:
+      service:
+        description: Service to promote. A scheduled run serves the website or the crm by its cron.
+        required: false
+        default: website
+        type: choice
+        options:
+          - website
+          - crm
 
 permissions: {}
 
 env:
-  # The only service so far. scripts/_site_probe.py knows its hosts.
-  SERVICE: website
+  # One of the services of scripts/_site_probe.py: the choice input, else the cron that
+  # started the run (the second one is the crm), else the website.
+  SERVICE: ${{ inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website' }}
 
 defaults:
   run:
@@ -34,14 +49,14 @@ jobs:
   select:
     name: Check the release of main
     needs: dispatch-guard
-    if: vars.PROMOTION_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     # While a release only has to soak, one run keeps looking (WAIT in scripts/promote.py):
     # GitHub starts most of the scheduled runs hours late or never.
     timeout-minutes: 240
     # A second run would read the state before the first one has stored it.
     concurrency:
-      group: promote-select
+      group: promote-select${{ (inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && '-crm' || '' }}
       cancel-in-progress: false
     permissions:
       # Reads the stored observations of earlier runs.
@@ -94,7 +109,7 @@ jobs:
         # same observations again. An empty start would hide a release for ever.
         uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
         with:
-          name: promotion-state-website
+          name: promotion-state-${{ env.SERVICE }}
           path: ${{ runner.temp }}/before
           run-id: ${{ steps.locate.outputs.run-id }}
           github-token: ${{ github.token }}
@@ -116,7 +131,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: promotion-state-website
+          name: promotion-state-${{ env.SERVICE }}
           path: ${{ runner.temp }}/after/state.json
           if-no-files-found: ignore
           # Longer than the automation is ever switched off.
@@ -135,13 +150,13 @@ jobs:
     needs:
       - dispatch-guard
       - select
-    if: vars.PROMOTION_AUTOMATION_ENABLED == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.
     environment: release
     concurrency:
-      group: deploy-prod
+      group: deploy-prod${{ (inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && '-crm' || '' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -165,7 +180,7 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: VilnaCRM-Org
-          repositories: website
+          repositories: ${{ env.SERVICE }}
           permission-contents: write
           # An open `hold-prod` issue stops the write.
           permission-issues: read
@@ -184,12 +199,12 @@ jobs:
       - promote
     # Also when `promote` failed, was cancelled or did not run: the branch tells what is
     # deployed, not the jobs before. The switch stops promotions, never the watch.
-    if: always() && needs.dispatch-guard.result == 'success' && vars.PROMOTION_AUTOMATION_ENABLED != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: always() && needs.dispatch-guard.result == 'success' && (vars[(inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     # One watch at a time. A waiting one takes over when the first one ends.
     concurrency:
-      group: watch-prod
+      group: watch-prod${{ (inputs.service || (github.event.schedule == '10,25,40,55 * * * *' && 'crm') || 'website') == 'crm' && '-crm' || '' }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -239,7 +254,7 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           owner: VilnaCRM-Org
-          repositories: website
+          repositories: ${{ env.SERVICE }}
           permission-contents: write
           permission-issues: write
       - name: Record a healthy commit, or hold and go back

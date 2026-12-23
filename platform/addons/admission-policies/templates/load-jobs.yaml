@@ -1,7 +1,7 @@
 {{- if .Values.enabled }}
 # Argo Rollouts may create Jobs in the namespaces of its Rollouts, but only for the
 # synthetic load of a canary (S9.9). RBAC cannot look into a Job, so this policy does.
-# It judges every Job of that account, and every Job of anybody whose pods get the label of
+# It judges every Job of its accounts, and every Job of anybody whose pods get the label of
 # the load; the pods are judged by the image policy too.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -21,7 +21,9 @@ spec:
   matchConditions:
     - name: argo-rollouts-or-load
       expression: >-
-        request.userInfo.username == 'system:serviceaccount:argo-rollouts:argo-rollouts' ||
+        request.userInfo.username in [
+        'system:serviceaccount:argo-rollouts:argo-rollouts',
+        'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm'] ||
         {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }}
   variables:
     - name: pod
