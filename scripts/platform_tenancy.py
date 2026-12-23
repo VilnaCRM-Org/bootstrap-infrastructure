@@ -2358,6 +2358,7 @@ def _container(image: str, script: str) -> dict[str, Any]:
         "command": ["sh", "-c", script],
         "securityContext": {
             "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
             "capabilities": {"drop": ["ALL"]},
         },
         "resources": {
@@ -2799,7 +2800,11 @@ def _admission_pod(
         "labels": {RUN_LABEL: session.args.run},
     }
     container = {"name": "c", "image": session.image, "command": ["sleep", "600"]}
-    secure = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+    secure = {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
     spec: dict[str, Any] = {
         "securityContext": {
             "runAsNonRoot": True,
