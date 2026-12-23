@@ -384,7 +384,7 @@ class Publisher:
             except TagLag as lag:
                 published = self.lookup(package)
                 if published == lag.digest:
-                    return published
+                    return lag.digest
                 if published is not None:
                     raise PublishError(
                         f"version {package.version} appeared with a different manifest "
