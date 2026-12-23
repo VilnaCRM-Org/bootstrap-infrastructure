@@ -238,4 +238,14 @@ def test_scorecard_workflow_is_scheduled_and_guarded() -> None:
     assert workflow["concurrency"]["cancel-in-progress"] is False  # nosec B101
     assert "dispatch-guard" in jobs["scorecard"]["needs"]  # nosec B101
     assert any("ossf/scorecard-action@" in uses for uses in scorecard_uses)  # nosec B101
+    # v2.4.0 pulls its image from a registry that no longer serves it.
+    assert (  # nosec B101
+        "ossf/scorecard-action@62b2cac7ed8198b15735ed49ab1e5cf35480ba46"
+        not in scorecard_uses
+    )
+    # The OpenSSF API refuses published results of a workflow that breaks these rules.
+    for scope in (workflow, jobs["scorecard"]):
+        assert not {"env", "defaults"} & set(scope)  # nosec B101
+    assert all("run" not in step for step in jobs["scorecard"]["steps"])  # nosec B101
+    assert workflow["permissions"] == {"contents": "read"}  # nosec B101
     assert any("upload-sarif@" in uses for uses in scorecard_uses)  # nosec B101

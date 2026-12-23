@@ -2,6 +2,11 @@
   "capUsd": 125,
   "vatPercent": 20,
   "servers": 4,
+  "prices": {
+    "source": "planning values of the strategy, section 10.2",
+    "invoiceDate": null,
+    "setupFeeEur": null
+  },
   "monthlyEur": {
     "r2": 1.13
   },

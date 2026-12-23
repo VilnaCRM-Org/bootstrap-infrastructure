@@ -144,7 +144,25 @@ def test_every_export_is_restored_before_it_is_uploaded() -> None:
         assert command in proof
     assert "--show-secrets" not in run
     names = [s.get("uses", s.get("name", "")) for s in _steps()]
-    assert "upload-artifact" in names[-1]
+    assert "upload-artifact" in names[-2]
+
+
+def test_an_unencrypted_secret_fails_the_job_after_the_upload() -> None:
+    """S1.4: the scan sees the plain export; a finding never stops the backup."""
+    export = next(s for s in _steps() if "gpg" in s.get("run", ""))
+    run = export["run"]
+    scan = run.index("contabo_state_scan.py")
+    assert run.index("stack export") < scan < run.index("shred -u")
+    assert "|| plaintext=found" in run
+    last = _steps()[-1]
+    assert last["env"] == {"PLAINTEXT": "${{ steps.export.outputs.plaintext }}"}
+    assert export["id"] == "export"
+    for value, status in (("clean", 0), ("found", 1), ("", 1)):
+        environment = {"PLAINTEXT": value, "PATH": "/usr/bin:/bin"}
+        result = subprocess.run(
+            ["bash", "-c", last["run"]], env=environment, check=False
+        )
+        assert result.returncode == status
 
 
 def test_alert_job_reports_failures_and_missed_runs_without_a_secret() -> None:

@@ -303,6 +303,13 @@ def _observed(world: World, service: str, known: Sequence[str]) -> str | None:
     return commit
 
 
+def _store(path: Path, text: str) -> None:
+    """Replace the state file in one step, so that a killed run leaves no half file."""
+    draft = path.with_name(f"{path.name}.new")
+    draft.write_text(text, encoding="utf-8")
+    os.replace(draft, path)
+
+
 def _output(path: Path, key: str, value: str) -> None:
     with path.open("a", encoding="utf-8") as handle:
         handle.write(f"{key}={value}\n")
@@ -326,9 +333,9 @@ def _look(
     before, holds = known
     stretches = advance(before, commit, now)
     # Stored before any gate, so that a refusal does not cost the soak.
-    args.state_out.write_text(dump(args.service, stretches, holds), encoding="utf-8")
+    _store(args.state_out, dump(args.service, stretches, holds))
     holds = active_holds(github, releases.repo, holds)
-    args.state_out.write_text(dump(args.service, stretches, holds), encoding="utf-8")
+    _store(args.state_out, dump(args.service, stretches, holds))
     return Seen(main, prod, release, commits, stretches, holds, now)
 
 

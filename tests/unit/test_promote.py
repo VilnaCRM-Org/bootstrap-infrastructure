@@ -838,3 +838,22 @@ def test_a_token_is_required(world: World) -> None:
     world.token = ""
     assert world.run() == 1
     assert "GH_TOKEN is not set" in world.text
+
+
+def test_a_run_killed_during_a_store_leaves_the_state_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state.json"
+    pm._store(state, "first")
+    pm._store(state, "second")
+    assert [item.name for item in tmp_path.iterdir()] == ["state.json"]
+    real = Path.write_text
+
+    def killed(path: Path, text: str, **options: Any) -> int:
+        real(path, text[:2], **options)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "write_text", killed)
+    with pytest.raises(KeyboardInterrupt):
+        pm._store(state, "third")
+    assert state.read_text(encoding="utf-8") == "second"
