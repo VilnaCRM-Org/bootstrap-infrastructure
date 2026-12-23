@@ -55,7 +55,8 @@ contract is in `specs/issue-691-edge-tls/architecture.md`.
    owner step 3 is the same step).
 4. In a reviewed PR set `edgeTls.enabled: true` in the rehearsal file, then
    `/pulumi test preview` and `/pulumi test up`; run the probe; repeat for
-   prod.
+   prod. The names of prod do not exist before its public hosts are open, so run the
+   probe there after that step ([open prod](m-web-record.md#open-prod), step 5).
 
 If a zone entry-point ruleset for `http_request_firewall_managed` already
 exists, the create fails. Before importing it, read its expression
@@ -99,7 +100,7 @@ Cloudflare API, and contacts only the given host. It checks:
 
 Exit code 0 means every check passed.
 
-Before and after the first `up` with `edgeTls.enabled: true`, run the probe with
+In test, before and after the first `up` with `edgeTls.enabled: true`, run the probe with
 `WAF=1` for the apex and for `app.<zone>`. Before it, `http-redirect` and
 `tls11-refused` fail; `waf-blocks` may already pass (see above), so it is no
 negative control for this program. Afterwards every check passes on both hosts. If

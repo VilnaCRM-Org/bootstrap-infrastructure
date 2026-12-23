@@ -69,7 +69,7 @@ preview shows anything else.
 | 2 | Set `edgeTls.enabled: true` in `Pulumi.main.yaml`, apply. The probe comes in step 5, because the names do not exist yet | 5 creates: 4 zone settings and 1 ruleset |
 | 3 | Run `make state-backend-preview`; if it adds `Cache Settings`, run `make state-backend-up`. Set `edgeCache.enabled: true`, in test first, then in prod, and apply. Purge the cache of both zones and check test ([static 404s](cloudflare-edge-tls.md#static-404-cache-rule-issue-694)). Check prod right after the website serves there, because the holding page never sends `immutable`. The website chart refuses prod until the check of test is recorded | 1 create: `edge-cache-static-no-store` |
 | 4 | Look for old `A`, `AAAA` or `CNAME` records of the apex, `www` and `app`. On 2026-12-23 none existed | no Pulumi step |
-| 5 | Set `publicHosts.enabled: true`, apply. The three names then answer 404. Run the probe of [edge TLS](cloudflare-edge-tls.md) for the apex and `app` | 3 creates: `zt-dns-public-apex`, `-www`, `-app` |
+| 5 | Set `publicHosts.enabled: true`, apply. The three names then answer 404. Run the probe of [edge TLS](cloudflare-edge-tls.md) with `WAF=1` for the apex and `app` | 3 creates: `zt-dns-public-apex`, `-www`, `-app` |
 | 6 | Set `publicHosts.serve: true`, apply. The holding page answers with 200 | 1 update: `zt-config-main-ingress` |
 | 7 | Read the next run of `Contabo Site Probe`. It takes the new names from the stack file | no Pulumi step |
 

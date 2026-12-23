@@ -150,6 +150,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # A scheduled and a manual run must not both find no open issue and create two.
+    # GitHub keeps only the newest waiting job; it judges the last scheduled run again.
     concurrency:
       group: contabo-state-backup-alert
       cancel-in-progress: false

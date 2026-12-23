@@ -248,7 +248,8 @@ The key never leaves it.
    prints a Kubernetes signing request. It holds no secret. Send it to an admin who
    already has access.
 3. That admin checks the login and the group (`openssl req -noout -subject` on the
-   decoded `spec.request`), applies it and approves it:
+   decoded `spec.request`), applies it with
+   `kubectl --kubeconfig ~/.config/vilna-kube/test-<approver>.yaml apply -f <file>` and approves it:
    `kubectl --kubeconfig ~/.config/vilna-kube/test-<approver>.yaml certificate approve admin-<login>`
    (the login in lower case; `<approver>` is the login of the approving admin). The certificate is in
    `status.certificate` (base64). Delete the signing request afterwards.
