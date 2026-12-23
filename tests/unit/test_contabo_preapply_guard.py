@@ -2212,7 +2212,7 @@ def test_firewall_guards_have_distinct_result_names() -> None:
 # ----------------------------------------------- Cloudflare edge TLS (issue 691)
 
 EDGE_ZONE = "zone-abc"
-EDGE_EXPRESSION = '(http.host in {"example.test" "www.example.test"})'
+EDGE_EXPRESSION = "true"
 GOOD_PAIRS = [
     ("always_use_https", "on"),
     ("min_tls_version", "1.2"),
@@ -2401,7 +2401,6 @@ def test_edge_checks_skip_other_types_and_read_steps() -> None:
 def test_edge_waf_expression_matches_the_program(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert guard.waf_expression("example.test") == EDGE_EXPRESSION
     monkeypatch.syspath_prepend(
         str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters")
     )
@@ -2411,6 +2410,7 @@ def test_edge_waf_expression_matches_the_program(
     monkeypatch.delitem(sys.modules, "_edge_tls", raising=False)
     assert program.FREE_MANAGED_RULESET_ID == guard.FREE_MANAGED_RULESET_ID
     assert program.WAF_PHASE == guard.WAF_PHASE
+    assert program.WAF_EXPRESSION == guard.WAF_EXPRESSION == EDGE_EXPRESSION
     assert {(s, v) for _, s, v in program.ZONE_SETTINGS} == guard.EDGE_ZONE_SETTINGS
 
 

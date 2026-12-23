@@ -12,7 +12,7 @@ owner steps below are done.
 | `edge-always-use-https` | `always_use_https` | `on` |
 | `edge-min-tls-version` | `min_tls_version` | `1.2` |
 | `edge-tls-1-3` | `tls_1_3` | `on` |
-| `edge-waf-managed` | zone ruleset, phase `http_request_firewall_managed` | executes the Cloudflare Free Managed Ruleset (`77454fe2d30c4220b5701f6fdfb893ba`) for `<zone>` and `www.<zone>` |
+| `edge-waf-managed` | zone ruleset, phase `http_request_firewall_managed` | executes the Cloudflare Free Managed Ruleset (`77454fe2d30c4220b5701f6fdfb893ba`) for all requests of the zone |
 
 Plain `http://` requests get a permanent redirect to HTTPS, and a TLS 1.1
 client cannot connect to Cloudflare. The zone id and name come from the
@@ -52,9 +52,12 @@ contract is in `specs/issue-691-edge-tls/architecture.md`.
 If a zone entry-point ruleset for `http_request_firewall_managed` already
 exists, the create fails. Before importing it, read its expression
 (`GET /zones/<zone id>/rulesets/phases/http_request_firewall_managed/entrypoint`,
-read-only). If it already runs the Free Managed Ruleset on all traffic, keep
-that wider coverage: change the program expression and the guard together in
-the reviewed import PR instead of narrowing the WAF to apex and `www`.
+read-only) and keep any wider coverage.
+
+The rule covers all requests on purpose. On 2026-12-23 the probe got a 403 from
+the WAF on the apex and on `app` of `vilnacrmtest.com` before the first `up`:
+Cloudflare already runs this ruleset on every host of a free zone. A rule for the
+apex and `www` only could have taken it away from the other hosts.
 
 Steps 2 and 4 change committed config that unit tests read. The tests accept a
 real 32-hex zone id in place of the placeholder, and `edgeTls.enabled: true`
@@ -81,23 +84,19 @@ Cloudflare API, and contacts only the given host. It checks:
   an error.
 - TLS 1.2 succeeds with certificate verification and ALPN `h2`.
 - `Strict-Transport-Security` presence, as information only.
-- With `WAF=1` (apex and `www` only): one harmless Log4Shell-shaped query
+- With `WAF=1`: one harmless Log4Shell-shaped query
   string whose lookup target is `probe.invalid` (never resolves) must get a 403
   that carries `server: cloudflare` and `cf-ray`.
 
 Exit code 0 means every check passed.
 
-Negative control for the WAF (AC4): before the first `up` with
-`edgeTls.enabled: true`, run `make edge-tls-probe HOST=<apex> WAF=1` and keep
-the output; the `waf-blocks` check must fail. After `up` the same command must
-pass. Also run it once against a public host of the zone outside the apex and
-`www` expression (for example `app.<zone>`): `waf-blocks` must fail there.
-A valid negative control is a `waf-blocks` entry with `ok: false`,
-`byCloudflare: true` and a status other than 403. A network error (output with
-only `"error"`) or a missing `waf-blocks` entry is not a control; the hosts
-need their public records (S3.10) first. `byCloudflare` cannot tell a WAF block
-from an origin 403 passed through Cloudflare; the origin (Traefik) has no WAF
-until S36.7.
+Before and after the first `up` with `edgeTls.enabled: true`, run the probe with
+`WAF=1` for the apex and for `app.<zone>`. Before it, `http-redirect` and
+`tls11-refused` fail; `waf-blocks` may already pass (see above), so it is no
+negative control for this program. Afterwards every check passes on both hosts. If
+`waf-blocks` changes from 403 to another status, the `up` took protection away.
+`byCloudflare` cannot tell a WAF block from an origin 403 passed through
+Cloudflare; the origin (Traefik) has no WAF until S36.7.
 
 A `handshake failure` alert also comes back for an unknown SNI, so
 `tls11-refused` alone is not proof for a host without a Cloudflare
@@ -167,7 +166,7 @@ not have `cf-cache-status: HIT`.
 - The guard constrains only declared resources. Apply-job PR-head code holds
   the environment token, so `Zone Settings Write` and `Zone WAF Write` on that
   zone could be used directly. The control is review plus environment approval.
-- The WAF covers the apex and `www` only; other hosts follow S36.7.
+- The Free Managed Ruleset is small; deeper rules follow with S36.7.
 - No HSTS is sent between the first serve and S19.4/S19.12 (PM-84, PM-91);
   those stories should name HSTS (max-age, includeSubDomains, preload)
   explicitly.

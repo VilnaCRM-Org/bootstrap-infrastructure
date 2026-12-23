@@ -15,6 +15,3 @@ tenant:
   syntheticLoad:
     test: true
     prod: false
-  syntheticLoad:
-    test: true
-    prod: false
