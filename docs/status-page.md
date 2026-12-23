@@ -96,12 +96,10 @@ data. These are the controls, the strongest first:
 5. **Plain text.** The type is `text/plain` with `nosniff` and a `sandbox` policy, so no
    line can run as a script.
 
-The origin does not check the Access token itself. If somebody removed the Access
-application by hand, the page would be open. The application is protected in Pulumi, the
-DNS record depends on it, and the nightly drift check covers it. The tunnel could check the
-token (`originRequest.access`), but the audience tag that it needs exists only after the
-application does: in one apply the pre-apply guard would have to accept an unknown value in
-a tunnel rule, which it refuses on purpose. So it is step 4 of [Enable](#enable).
+The connector checks the login as well (`originRequest.access`). It refuses a request
+without a valid Access token for this application, so the page stays closed if somebody
+removes the application by hand. `statusPage.teamDomain` in the stack file switches the
+check on. The audience tag is an output of the application in Pulumi; nobody copies it.
 
 The NetworkPolicy denies everything but the ingress connector on port 8080, DNS and the
 API server. The pod runs with the Pod Security profile `restricted`.
@@ -149,13 +147,11 @@ Only in test, after steps 1 and 2 of the [edge](edge.md): the Roles need the nam
 3. In a private browser window open the page and check that it asks for the GitHub login.
    Only then merge. Check that an account outside the team is refused, then sign in as a
    member. Until the pod runs, the answer after the login is 502.
-4. Let the tunnel check the login too. Read the audience tag of the application
-   `status.vilnacrmtest.com` in the Zero Trust dashboard; it is an identifier and no
-   secret. In a second pull request add `originRequest.access` with `required: true`, the
-   team name and this tag to the rule of the status host. The program and the pre-apply
-   guard do not know the key yet, so that pull request extends both, with the exact values.
-   The preview must show one update (`zt-config-rehearsal-ingress`). After the approved
-   `/pulumi test up` repeat step 3.
+4. Let the tunnel check the login too: in a second pull request set
+   `statusPage.teamDomain` in the stack file to the host of the login address,
+   `<team>.cloudflareaccess.com`. The preview must show one update
+   (`zt-config-rehearsal-ingress`). After the approved `/pulumi test up` repeat step 3. It
+   is a second change because the audience tag exists only after the application does.
 
 | Answer after the login | Meaning |
 | --- | --- |

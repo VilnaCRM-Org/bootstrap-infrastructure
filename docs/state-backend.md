@@ -379,6 +379,31 @@ no longer derives the backend URL the saved plan was made for. It uploads only a
   exports both stacks, encrypts each with `gpg --symmetric --cipher-algo
   AES256` using the CI passphrase through a file descriptor, and uploads only
   the encrypted file with 90-day retention. It holds no Contabo credential.
+  Before the upload it restores the encrypted file into an empty file backend on
+  the runner and compares the number of resources. Pulumi decrypts every secret
+  during that import, so a wrong passphrase fails the job.
+- The job `alert` opens the issue "Contabo state backup failed or is stale" when
+  an export fails, or when the previous scheduled run was cancelled or is older
+  than 30 hours. The next good run closes it. If GitHub disables the schedule
+  itself, no run exists that could report it.
+
+### Restore a stack from the daily export
+
+Tested with a scratch stack on 2026-12-23. The daily job repeats it with the real
+files.
+
+1. Download the newest artifact `contabo-state-backup-<stack>-<run>` and decrypt it
+   on a trusted machine: `gpg --decrypt --output <stack>.json <stack>.json.gpg`.
+   gpg asks for the CI passphrase.
+2. Create the stack on the new backend: `pulumi stack init <stack>
+   --secrets-provider passphrase`, then `pulumi stack import --file <stack>.json`.
+   `incorrect passphrase` means that the export belongs to another passphrase.
+3. Run a preview. It must show no difference before anybody runs an `up`.
+4. Delete the decrypted file: `shred -u <stack>.json`.
+
+The export depends on one passphrase. The owner keeps it outside GitHub (section 4).
+A copy in the bucket `pulumi-state-backup`, encrypted to the custodian keys, needs an
+R2 token for that bucket and the keys of H7 first; it is an owner step.
 
 ## 7. What this stack is not
 

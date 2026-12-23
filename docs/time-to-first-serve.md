@@ -21,12 +21,20 @@ NFR-43.
 Flag: not applicable until a pipeline time exists. If it exceeds 2 hours, write
 "gap against NFR-43" here with the cause.
 
+Test has no pipeline time and will not get one from the first build. It was built in many
+approved applies from 2026-12-21 to 2026-12-23, with reviews between them, so the time
+between the first approval and the first page does not measure the pipeline. The rebuild
+drill S39.11 gives the first valid measurement. One approved `/pulumi test up` without a
+reinstall took 6 min 36 s
+([run 51215239961](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51215239961),
+2026-12-23 01:07:55 to 01:14:31 UTC).
+
 ## Dates of the first serves
 
 | Milestone | Planned date | Actual date | Evidence |
 | --- | --- | --- | --- |
-| Holding page (apex, `www`, `app`) | not set | not measured yet | not measured yet |
-| Website first serve (S19.6, P2) | not set | not measured yet | not measured yet |
+| Holding page (apex, `www`, `app`) | not set | test: 2026-12-23; prod: not measured yet | test: `https://app.vilnacrmtest.com/` serves the holding page with 200 |
+| Website first serve (S19.6, P2) | not set | test: 2026-12-23; prod: not measured yet | test: `https://vilnacrmtest.com/version.json` names version 1.7.0, commit `614bbbba` |
 | First API (end of P2) | not set | not measured yet | not measured yet |
 | crm first serve (P4) | not set | not measured yet | not measured yet |
 
