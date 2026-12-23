@@ -57,23 +57,5 @@ when the stack files declare another number of servers.
 
 ## Open prod
 
-The three prod servers are ordered, imported and installed. Nothing is left to buy. Do
-these steps in this order. "Preview" is the comment `/pulumi prod preview` on the open pull
-request; "apply" is `/pulumi prod up` and the approval of `contabo-prod`. Stop when a
-preview shows anything else.
-
-| # | Step | The preview must show |
-| --- | --- | --- |
-| 0 | Create the backup buckets and locks of prod ([R2 buckets](r2-buckets.md)), apply. The program always declares them, so every later prod preview shows them until this is done. The lock of `key-escrow` has no end | 13 creates: 5 buckets, 5 lifecycles, 3 locks |
-| 1 | Merge the prod values of the edge and the holding page (`platform/`), and check that both are Healthy | no Pulumi step |
-| 2 | Set `edgeTls.enabled: true` in `Pulumi.main.yaml`, apply. The probe comes in step 5, because the names do not exist yet | 5 creates: 4 zone settings and 1 ruleset |
-| 3 | Run `make state-backend-preview`; if it adds `Cache Settings`, run `make state-backend-up`. Set `edgeCache.enabled: true`, in test first, then in prod, and apply. Purge the cache of both zones and check test ([static 404s](cloudflare-edge-tls.md#static-404-cache-rule-issue-694)). Check prod right after the website serves there, because the holding page never sends `immutable`. The website chart refuses prod until the check of test is recorded | 1 create: `edge-cache-static-no-store` |
-| 4 | Look for old `A`, `AAAA` or `CNAME` records of the apex, `www` and `app`. On 2026-12-23 none existed | no Pulumi step |
-| 5 | Set `publicHosts.enabled: true`, apply. The three names then answer 404. Run the probe of [edge TLS](cloudflare-edge-tls.md) with `WAF=1` for the apex and `app` | 3 creates: `zt-dns-public-apex`, `-www`, `-app` |
-| 6 | Set `publicHosts.serve: true`, apply. The holding page answers with 200 | 1 update: `zt-config-main-ingress` |
-| 7 | Read the next run of `Contabo Site Probe`. It takes the new names from the stack file | no Pulumi step |
-
-After step 0 ask for a second preview. It must show no change: a lock that Cloudflare reads
-back in another form would show as an update, which the guard refuses.
-
-To go back, set `serve: false` and apply. The names then answer 404 and DNS stays.
+The three prod servers are ordered, imported and installed. Nothing is left to buy. The
+steps, their order and the way back are in [Website launch](website-launch.md).

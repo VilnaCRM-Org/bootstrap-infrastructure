@@ -346,6 +346,9 @@ There is no input for a digest.
 
 ## Owner steps
 
+**What is left until the website serves in prod is in [Website launch](website-launch.md)**, with the Cloudflare and
+bucket steps that this table does not have. This table gives the reasons and the details of the release steps.
+
 Everything is off until these steps are done. **Do them in this order.** "Claude" means a pull request or a command that
 Claude prepares; the owner merges it or approves the environment. The exact settings and the reasons are in the design
 note, "Before the key exists".
