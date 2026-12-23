@@ -78,7 +78,7 @@ tests:
               operator: DoesNotExist
   - it: binds the image of a service to a push to main of its own repository
     template: policies.yaml
-    documentIndex: 0
+    documentIndex: 1
     asserts:
       - equal:
           path: spec.images
@@ -104,7 +104,7 @@ tests:
           pattern: 'github_repository == "VilnaCRM-Org/website"\n +build.github_ref == "refs/heads/main"\n +build.github_event_name == "push"'
   - it: writes the exempted image as the controller compares it
     template: policies.yaml
-    documentIndex: 1
+    documentIndex: 2
     set:
       exemptions:
         - docker.io/grafana/k6@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa

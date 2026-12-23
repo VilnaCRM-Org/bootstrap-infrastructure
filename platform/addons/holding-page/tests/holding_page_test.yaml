@@ -307,3 +307,24 @@ tests:
     template: templates/edge-access.yaml
     asserts:
       - failedTemplate: {errorMessage: edgeRole is required when enabled}
+  - it: a parked page keeps its pods and has no route
+    values: [../values.yaml, ../values-test.yaml]
+    set: {parked: true, hostnames: []}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/httproute.yaml
+      - hasDocuments: {count: 1}
+        template: templates/deployment.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service.yaml
+  - it: a parked page with a host does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {parked: true}
+    template: templates/httproute.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "parked needs an empty hostnames"}
+  - it: a parked page can still be switched off
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: false, parked: true, hostnames: []}
+    asserts:
+      - hasDocuments: {count: 0}

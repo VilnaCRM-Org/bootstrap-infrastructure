@@ -141,6 +141,17 @@ Traefik and the Gateway API CRDs, which the k3d edge harness
 the holding route, check the other backend answers, restore it, check the
 holding page answers again. This is not built here; it needs the S3.1 edge.
 
+### When no host is left for the page
+
+After the website has the apex and `www`, the page has only `app`. After the hand-over of `app` to
+the CRM ([CRM launch](crm-launch.md)) it has none. Then set `hostnames: []` and `parked: true` in
+`values-<env>.yaml`. The pods stay, and Argo CD removes the route, because the Application keeps its
+other objects.
+
+To give a host back, one new commit sets `parked: false`, lists the host, **and** takes the namespace of
+the service out of the listener of that host in the edge values. The new route of the page is younger than
+the route of the service, so without the second change it would lose the tie.
+
 ## Remove the add-on
 
 Emptying the host list fails the render, `enabled: false` renders nothing but

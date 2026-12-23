@@ -16,6 +16,7 @@ image:
 # signature must come from service-publish.yml, run by a push to `main` of that repository.
 # A unit test compares the list with platform/tenancy/tenants.
 services:
+  - {image: ghcr.io/vilnacrm-org/crm, repository: VilnaCRM-Org/crm}
   - {image: ghcr.io/vilnacrm-org/website, repository: VilnaCRM-Org/website}
 # The commits of service-publish.yml that may sign, equal to
 # platform/signing/workflow-commits.txt (a unit test). Services pin one of them.

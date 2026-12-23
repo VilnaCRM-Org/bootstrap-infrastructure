@@ -162,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:1a5a3c6027eef01ef5c50d2c5123f09edee15ea942e24feab5920880dddd5771
+      digest: sha256:3c02f5238c567648ac31f701f49baa755512ea499ea4bafc66e49517a9a82170
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -175,7 +175,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:4b542f03efcecef7d4d6cf3178533c84ef5df88f6db54ce0b04a8fde5cf560b4
+      digest: sha256:da93457b762d894e07d8561bea06f761ca4b34ef9d59b83256a3aeb8325a032d
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -230,7 +230,7 @@ addons:
       path: platform/addons/policy-controller
       upstream: false
       version: 0.1.0
-      digest: sha256:9102b31e1e47d3bec18c25aa799e95086217a7f384c2af731ac6a7c56e009899
+      digest: sha256:11bdd7eef3d4b8efe1ca6bb0213a84fa4848a948e69032abd6b179de5274c30b
     released: 2026-03-26
     adopted: 2026-12-23
     images:
@@ -272,6 +272,26 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts
         tag: v0.18.0
         digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+  # The controller of the service crm: the same chart and images as argo-rollouts.
+  argo-rollouts-crm:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts-crm
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
+      version: 2.43.12
+      digest: sha256:0a96c6fe423965d65f5dd79bc86c36d71235a81432c8f6f3074c84e85ebf2703
+    released: 2026-11-18
+    adopted: 2026-12-22
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts-crm
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts-crm
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
   monitoring-crds:
     chart:
       name: prometheus-operator-crds
@@ -291,7 +311,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:49e01a143a109c276208385d2b6202fa5c30da9995312f078e8684857925cd99
+      digest: sha256:2619ce171efca47884cf5d27ee4bb8e10ee00d746e6d2bb319dde0b08b8c7ae7
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -369,7 +389,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:acb11c68f8649d7fe926464843b3ad7f806557357ca645f47cc69244dd981977
+      digest: sha256:5713b341f6b81c0d78e125a9fb22a22fb287f16f143013491719c38fa98ee3e2
     released: 2026-11-15
     adopted: 2026-12-22
     images:

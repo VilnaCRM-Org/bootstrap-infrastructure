@@ -181,6 +181,26 @@ contains a hash of its content, so a release that changes the content of the chu
 a new name and repairs the page. Until then the visitor must clear the browser cache of the
 site. Prod avoids this only if the rule is active before the website serves its first page.
 
+### Second rule for the CRM app (`app`)
+
+The switch `contabo-clusters:edgeCache: {enabled: true, app: true}` adds a second
+rule to the same ruleset (a phase has one ruleset per zone). The rule matches
+`http.host eq "app.<zone>"`, a path under `/static/` (rsbuild puts the hashed
+files of the CRM there) and a response code of 400 or more, with the same
+`no-store` action. Only the literal `true` counts, and only while `enabled` is
+true. The export `edgeCache.hosts` then lists `app.<zone>` too. The switch is
+off in both stacks: the committed files render one rule and nothing changes
+until a pull request sets `app: true`. The pre-apply guard then requires
+exactly the two rules in this order, and with `app` off exactly the one rule.
+
+The ruleset is updated in place on `up` (one new rule, no replace). Turn the
+switch on before the CRM serves the host, because a 404 that was cached before
+cannot be removed by the rule. Merge it on the day of the apply, like the
+first rule: the nightly drift check compares the live ruleset with `main`.
+Check with `curl -sI https://app.<zone>/static/js/does-not-exist.js` twice:
+both answers must be a 404 with `no-store` and without `immutable`, and no
+answer may have `cf-cache-status: HIT`.
+
 ## Residual risks
 
 - The guard constrains only declared resources. Apply-job PR-head code holds
