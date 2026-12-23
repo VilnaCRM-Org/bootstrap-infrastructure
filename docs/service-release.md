@@ -243,6 +243,31 @@ These are targets from the settings. **No number was measured yet.** Owner step 
 aborts, and how fast a commit arrives. Step 25 measures a rollback in prod. The 5 minutes and the hour are fixed settings
 of the watch.
 
+### Measure from outside
+
+One command shows what visitors get while a canary, an abort, a rollback or a restart runs. It needs no credentials and
+reads only `/version.json`:
+
+```bash
+make measure-site HOST=vilnacrmtest.com UNTIL_SETTLED=1
+```
+
+Start it **before** the merge or the workflow, on a machine that stays awake. Ten clients send about 35 requests a second.
+Every 10 seconds a line shows the share of each version. It ends:
+
+- with `UNTIL_SETTLED=1`, when two versions answered and then one alone for 5 minutes, whichever it is;
+- with Ctrl-C at any time, and always after 120 minutes (`MINUTES=<number>` changes that).
+
+The report has the requests per second, the codes, each bad answer, the first and last answer of every version, the longest
+time without a good answer, and start and end of each share of the requests. The shares are found in the answers and not
+read from the cluster, so 49 % or 51 % is a weight of 50. All answers are in `.artifacts/measure-<host>-<time>.jsonl`. To
+print the report again: `python3 scripts/measure_site.py --report <file>`.
+
+- **The clients count as visitors in the analysis of the canary.** More than one 5xx among them can abort it.
+- **An error name instead of a code** (`TimeoutError`, `gaierror`) means that no answer came. It can be your own network, so
+  open another site before you blame the cluster.
+- **`from the cache of Cloudflare`** means that the answer says nothing about the cluster.
+
 **Test has no rollback.** Nobody can put an older `release.yaml` back on `main`, because the [shape
 check](#only-the-release-app-changes-releaseyaml) admits only newer releases from `vilna-release`. The cluster aborts a bad
 canary, and the way out is a newer release: revert the code on `main` and merge its release pull request.
