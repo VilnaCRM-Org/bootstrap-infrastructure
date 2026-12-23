@@ -1003,10 +1003,55 @@ jobs:
             flags+=(--plain-http)
           fi
           log="$RUNNER_TEMP/helm-push.log"
-          # helm prints the digest on stderr, so both streams go through the log.
-          helm push "$CHART_TGZ" "oci://$REGISTRY/charts" "${flags[@]}" 2>&1 | tee "$log"
+          recheck="$RUNNER_TEMP/chart-recheck"
+          base="$(basename "$CHART_TGZ" .tgz)"
+          version="${base#"$CHART_NAME"-}"
+          # GHCR can answer 404 to the tag request right after it created a new package, although
+          # helm just stored the manifest by digest. Helm then prints exactly this line and no
+          # "Digest:" line. Only this error is repeated: 4 attempts, pauses of 5, 15 and 45 seconds.
+          tag_lag='^Error: failed to perform "Tag" on destination: (sha256:[0-9a-f]{64}): not found$'
+          pauses=(5 15 45)
+          lagged=""
+          for attempt in 1 2 3 4; do
+            status=0
+            # helm prints the digest on stderr, so both streams go through the log.
+            helm push "$CHART_TGZ" "oci://$REGISTRY/charts" "${flags[@]}" 2>&1 | tee "$log" || status=$?
+            [[ "$status" -ne 0 ]] || break
+            lagged="$(sed -nE "s/$tag_lag/\1/p" "$log")"
+            [[ -n "$lagged" && "$(wc -l <<< "$lagged")" -eq 1 ]] || exit "$status"
+            # A service chart has a static version, so each publish moves that tag; its identity is
+            # the digest plus the tag source-<commit>, not the version tag. Before the next attempt,
+            # look at the tag: this manifest means the push landed, an older digest or no tag means
+            # the push is repeated, and the final digest must still be the one in the error.
+            rm -rf "$recheck"
+            mkdir -p "$recheck"
+            status=0
+            helm pull "oci://$REGISTRY/charts/$CHART_NAME" --version "$version" \
+              --destination "$recheck" "${flags[@]}" > "$recheck.log" 2>&1 || status=$?
+            if [[ "$status" -eq 0 ]]; then
+              mapfile -t found < <(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$recheck.log")
+              if [[ "${#found[@]}" -ne 1 ]]; then
+                echo "::error::the tag check did not report exactly one digest"
+                exit 1
+              fi
+              if [[ "${found[0]}" == "$lagged" ]]; then
+                printf 'Digest: %s\n' "$lagged" > "$log"
+                break
+              fi
+            elif ! grep -Eq ': not found$' "$recheck.log"; then
+              cat "$recheck.log" >&2
+              echo "::error::could not tell whether chart version $version exists"
+              exit 1
+            fi
+            if [[ "$attempt" -eq 4 ]]; then
+              echo "::error::helm push could not tag the chart after 4 attempts"
+              exit 1
+            fi
+            echo "::warning::the registry did not find the pushed manifest to tag it; repeating in ${pauses[attempt-1]} seconds"
+            sleep "${pauses[attempt-1]}"
+          done
           mapfile -t digests < <(sed -nE 's/^Digest: (sha256:[0-9a-f]{64})$/\1/p' "$log")
-          if [[ "${#digests[@]}" -ne 1 ]]; then
+          if [[ "${#digests[@]}" -ne 1 || ( -n "$lagged" && "${digests[0]}" != "$lagged" ) ]]; then
             echo "::error::helm push did not report exactly one chart digest"
             exit 1
           fi

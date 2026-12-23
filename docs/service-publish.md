@@ -308,6 +308,36 @@ attempt had already signed. The verify step does not use the result of the signi
 calls: it checks both methods on the index and on both platform manifests, and exactly
 two attestations of each type.
 
+### GHCR does not find the manifest to tag
+
+Right after GHCR creates a new package, `helm push` can fail with
+`Error: failed to perform "Tag" on destination: sha256:<digest>: not found`. Helm
+stores the manifest by digest and then fetches it by digest to tag it. For a short
+time GHCR answers 404 to that fetch. Helm prints no `Digest:` line in this case. Both
+the "Push the chart" step and the library publish helper repeat the push for exactly
+this line, with 4 attempts in all and pauses of 5, 15 and 45 seconds. Every other
+error stops at once.
+
+Before each repetition the step looks up the version tag. The rule differs by chart:
+
+- A service chart has a static version (`0.1.0`), so each publish moves that tag. Its
+  identity is the digest plus the tag `source-<commit>`, not the version tag. A tag on
+  an older digest is the normal state from the second publish on, so the push is
+  repeated. A tag on the digest named in the error means the earlier push landed, and
+  the run continues with it. A lookup that cannot answer stops the run.
+- The library chart keeps the strict rule: its version never moves. The helper stops
+  with "bump version" when the tag appears with another manifest.
+
+An absent tag means the manifest is stored but untagged. An untagged manifest does not
+publish a version, and a repeated push is content-addressed, so it stores the same
+bytes and the same digest. If all four attempts fail, the untagged manifest stays in
+the package and the next run pushes the same content and tags it. After a repetition
+the step still reports exactly one digest, and it must be the digest from the error.
+
+The first real website publish (run 51199033206) failed this way two seconds into the
+step. The next run (51199347978) pushed `charts/website` 0.1.0 without any change, so
+the lag was transient.
+
 ### Verifying as a client
 
 Key (works against the committed public key, also offline with `--offline=true`):
