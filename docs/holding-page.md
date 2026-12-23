@@ -79,9 +79,10 @@ of [cloudflare-access.md](cloudflare-access.md), whose step 2 needs this route.
 
 Check after sync, before opening the hosts: the `holding-page` Application is
 Healthy and the HTTPRoute is `Accepted` and `ResolvedRefs`. After the hosts are
-open: `https://vilnacrmtest.com/` and `https://www.vilnacrmtest.com/` answer
-200 through the tunnel. Record the result in [time to first serve](time-to-first-serve.md). Prod is enabled by a
-later change after test is proven, in the same order.
+open: `https://app.vilnacrmtest.com/` answers 200 with this page through the tunnel.
+The apex and `www` of test belong to the website already, see the next section. Record
+the result in [time to first serve](time-to-first-serve.md). Prod is enabled by a later
+change after test is proven, in the same order.
 
 ## Hand over to the website
 
@@ -101,6 +102,12 @@ order below leaves no gap, under these conditions:
 - Traefik's tie-break for two equal routes (oldest wins, as the Gateway API
   specification says) is not proven by this change. Prove it on a cluster before
   relying on step 1.
+
+**Test skipped these steps.** Nobody could reach its hosts yet, so the apex and `www` left the
+holding page before the first release of the website. Until that release runs, both answer
+`404 page not found`. To go back, list the two hosts in `hostnames` of `values-test.yaml` again.
+Do not revert the change: that would also undo `Deny` and `deploy.test`. Test does not show how
+Traefik breaks the tie.
 
 Steps:
 

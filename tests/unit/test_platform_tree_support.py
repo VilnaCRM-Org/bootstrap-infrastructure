@@ -285,9 +285,38 @@ def make_tree(root: Path) -> Path:
     return root
 
 
+def policy(name: str, **spec: Any) -> dict[str, Any]:
+    return {
+        "kind": "ValidatingAdmissionPolicy",
+        "metadata": {"name": name},
+        "spec": {"failurePolicy": "Fail", **spec},
+    }
+
+
+def binding(name: str, *actions: str) -> dict[str, Any]:
+    return {
+        "kind": "ValidatingAdmissionPolicyBinding",
+        "metadata": {"name": f"{name}-binding"},
+        "spec": {"policyName": name, "validationActions": list(actions)},
+    }
+
+
+ENFORCED = [
+    item
+    for name in tps.REQUIRED_POLICIES
+    for item in (policy(name), binding(name, "Deny"))
+]
+
+
 def add_tenancy(root: Path, *extra: str) -> Path:
-    """Add the real chart and catalog plus fixture tenants and generated projects."""
+    """Add the real chart and catalog plus fixture tenants and generated projects.
+
+    The tree has no admission policies, so its website is not deployed (TN016).
+    """
     shutil.copytree(ROOT / "platform/tenancy", root / "platform/tenancy")
+    website = load(root, f"{TENANTS}/website.yaml")
+    website["tenant"]["deploy"] = {"test": False, "prod": False}
+    write(root, f"{TENANTS}/website.yaml", website)
     for name in extra:
         shutil.copy(FIXTURES / f"tenants/{name}.yaml", root / TENANTS / f"{name}.yaml")
     argv = ["projects", "--write", "--root", str(root)]
