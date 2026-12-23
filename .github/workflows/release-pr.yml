@@ -123,7 +123,9 @@ jobs:
       - plan
     if: vars.RELEASE_AUTOMATION_ENABLED == 'true' && needs.plan.outputs.open != '[]' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # With RELEASE_AUTO_MERGE it waits for the required check (MERGE_WAIT in
+    # scripts/release_pr.py), because the next scheduled run can be hours away.
+    timeout-minutes: 25
     # Admits only main; holds the key of the release App.
     environment: release
     permissions:

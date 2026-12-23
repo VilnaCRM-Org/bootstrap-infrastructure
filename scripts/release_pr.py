@@ -5,7 +5,8 @@
   writes one plan per service. It needs no write token. A refused service does not
   stop the others. A build that lacks the files of the last release is only reported.
 * ``open`` opens the release pull request of a plan with the App token and closes
-  the older ones. The pull request changes only ``deploy/chart/release.yaml``.
+  the older ones. The pull request changes only ``deploy/chart/release.yaml``. With
+  ``--auto-merge true`` it also waits for the required check and merges.
 
 The workflow is pull based: no service repository can start it, and nothing that a
 service repository says is trusted. The registry tags ``source-<sha>`` are only
@@ -54,6 +55,10 @@ ISSUE = 438
 # find their scripts. Each image must be built on the released one (S19.7, issue 556).
 PREDECESSOR_SERVICES = frozenset({"website"})
 MAX_PULLS = 100
+# The required check takes about 90 seconds. The next scheduled run is hours away, so
+# this run waits; the job has some minutes more (release-pr.yml).
+MERGE_WAIT = 15 * 60
+MERGE_PAUSE = 30
 
 
 class RefusedError(Exception):
@@ -273,6 +278,8 @@ class Publisher:
     github: GitHub
     bot: str
     auto_merge: bool = False
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
 
     def open(self, plan: Plan) -> str:
         """Open the release pull request; return what was done."""
@@ -291,8 +298,9 @@ class Publisher:
         head = self._verify(repo, number, base, record)
         self._supersede(repo, number, record.source_sha)
         # A person reads the warning about the missing files before the merge.
-        merged = not plan.stale and self._merge(repo, number, head)
-        return f"release pull request #{number} is {'merged' if merged else 'open'}"
+        wanted = self.auto_merge and not plan.stale
+        state = self._merge(repo, number, head) if wanted else "open"
+        return f"release pull request #{number} is {state}"
 
     def _unchanged(self, repo: str, base: str, plan: Plan) -> str:
         """Return the blob of ``release.yaml``; refuse when a release came between."""
@@ -302,14 +310,27 @@ class Publisher:
             raise RefusedError("the released commit changed after the plan was made")
         return found[1]
 
-    def _merge(self, repo: str, number: int, head: str) -> bool:
-        """Merge the verified commit, if switched on; return whether it is merged.
+    def _merge(self, repo: str, number: int, head: str) -> str:
+        """Merge the verified commit as soon as the rules allow it; return the state.
 
-        GitHub refuses while a required check or approval is missing, and when somebody
-        pushed to the branch meanwhile. The next run tries again.
+        GitHub itself decides about the checks and the approvals in every try.
         """
-        if not self.auto_merge:
-            return False
+        end = self.clock() + MERGE_WAIT
+        while True:
+            state = self._try_merge(repo, number, head)
+            if state != "open":
+                return state
+            if self.clock() + MERGE_PAUSE > end:
+                raise RefusedError(
+                    f"#{number} could not be merged for {MERGE_WAIT // 60} minutes. A"
+                    " check failed or is missing, a conversation is open, there is a"
+                    " conflict, or the rules still ask the App for an approval"
+                )
+            print(f"#{number} cannot be merged yet; trying again", flush=True)
+            self.sleep(MERGE_PAUSE)
+
+    def _try_merge(self, repo: str, number: int, head: str) -> str:
+        """Ask for the merge once; return the state of the pull request after it."""
         try:
             self.github.call(
                 "PUT",
@@ -317,10 +338,15 @@ class Publisher:
                 {"sha": head, "merge_method": "squash"},
             )
         except HttpError as error:
-            if error.status in {405, 409}:
-                return False
-            raise
-        return True
+            if error.status not in {405, 409}:
+                raise
+        else:
+            return "merged"
+        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
+        if pull["head"]["sha"] != head:
+            raise RefusedError(f"#{number} changed after it was checked")
+        # A person may have merged it, or closed it to stop the release.
+        return "merged" if pull["merged"] else str(pull["state"])
 
     def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
         """Return the App's own pull requests; those of anyone else do not count."""

@@ -54,6 +54,7 @@ GitHub reports a conflict.
 - **A release pull request can come hours late.** When a publish is finished and no pull request opens, a maintainer
   starts **Release PR** by hand (Actions, or `gh workflow run release-pr.yml`). The publish workflow does not
   start it, because a service holds no credential for this repository.
+- **An open release pull request is merged in the same run** when the [automatic merge](automatic-releases.md) is on.
 - **One run of `promote.yml` waits through the whole soak.** While only time is missing, it looks again every 15 minutes
   for up to 3 hours and 30 minutes, and then promotes. Only its start can be late. To save that time, start **Promote** by
   hand after the merge of the release pull request.
@@ -334,8 +335,10 @@ the same name, because all workflows report as the same App. So whoever merges m
 `.github/workflows`. Such a pull request could bring a false record to test, not to prod.
 
 **Automatic merge.** With the repository variable `RELEASE_AUTO_MERGE` set to `true`, `release-pr.yml` also merges the
-release pull request, and only the commit that it has verified. GitHub refuses the merge until the required checks have
-passed and the rules let the App skip the approvals; the next run tries again. Without the variable a person merges.
+release pull request, and only the commit that it has verified. GitHub refuses the merge until the required check has
+passed and the rules let the App skip the approvals. So the same run tries every 30 seconds for 15 minutes, and then
+fails; the pull request stays open. Without the variable a person merges. The settings, their way back and their price are
+in [Automatic releases](automatic-releases.md).
 
 ### Proposed rules for `main`
 
@@ -490,7 +493,7 @@ The owner decided on 2026-12-22 to do these two steps after the first release. W
 1. **Old App key.** Done for `website`: `autorelease.yml` reads the key from the environment `org-deploy-app`, which admits
    only `main`, and the organisation secret is no longer visible there. Five repositories are left
    ([steps](github-actions-secrets.md#organisation-github-app-key-issue-370)).
-2. **Review on `main` of `website`.** The classic branch protection asks for 3 approvals and the code owner, but it
+2. **Review on `main` of `website`.** The classic branch protection asks for 1 approval and the code owner, but it
    exempts `@Kravalg`, the App `vilnacrm-app` and all administrators, and it requires no check. Remove both names from the
    exemption list and enforce the rules for administrators. Require the checks by name, each from GitHub Actions
    (`integration_id: 15368`). If you move to the file `config/main-ruleset.json` of `website`, first set its

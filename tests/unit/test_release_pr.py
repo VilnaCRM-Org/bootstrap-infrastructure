@@ -9,7 +9,7 @@ import base64
 import json
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -89,6 +89,7 @@ class FakeGitHub:
             "state": "open",
             "user": {"login": BOT},
             "head": {"ref": branch, "repo": {"full_name": REPO}, "sha": head},
+            "merged": False,
             **overrides,
         }
         self.pulls.append(pull)
@@ -177,7 +178,9 @@ class FakeGitHub:
     def _put(self, path: str, payload: Any) -> None:
         if path.endswith("/merge"):
             pull = self.pulls[int(path.split("/")[1]) - 1]
-            assert payload == {"sha": pull["head"]["sha"], "merge_method": "squash"}
+            assert payload["merge_method"] == "squash"
+            if payload["sha"] != pull["head"]["sha"]:
+                raise web.HttpError(409, path)
             if self.refusal:
                 raise web.HttpError(self.refusal, path)
             pull["state"] = "closed"
@@ -484,6 +487,30 @@ def publish(github: FakeGitHub, plan: rp.Plan) -> str:
     return rp.Publisher(github, BOT).open(plan)  # type: ignore[arg-type]
 
 
+class Waiting:
+    """A publisher whose time passes only in its pauses."""
+
+    def __init__(self, github: FakeGitHub, auto_merge: bool = True) -> None:
+        self.now = 0.0
+        self.pauses = 0
+        self.during: Callable[[int], object] = lambda _pause: None
+        self.publisher = rp.Publisher(
+            github,  # type: ignore[arg-type]
+            BOT,
+            auto_merge,
+            lambda: self.now,
+            self._sleep,
+        )
+
+    def _sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.pauses += 1
+        self.during(self.pauses)
+
+    def open(self) -> str:
+        return self.publisher.open(open_plan())
+
+
 def test_a_release_without_the_last_files_is_never_merged_by_the_app() -> None:
     github = released()
     publisher = rp.Publisher(github, BOT, True)  # type: ignore[arg-type]
@@ -592,13 +619,14 @@ def test_a_release_that_happened_meanwhile_stops_the_run(current: str | None) ->
 
 def test_the_app_merges_only_what_it_verified_and_the_rules_allow() -> None:
     def merge(github: FakeGitHub) -> str:
-        publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
-        return publisher.open(open_plan())
+        return Waiting(github).open()
 
     github = released()
     for status in (405, 409):
         github.refusal = status
-        assert merge(github) == "release pull request #1 is open"
+        with pytest.raises(rp.RefusedError, match="#1 could not be merged for 15 min"):
+            merge(github)
+        assert github.pulls[0]["state"] == "open"
     github.refusal = 500
     with pytest.raises(web.HttpError):
         merge(github)
@@ -637,8 +665,65 @@ def test_a_push_during_the_check_stops_the_merge() -> None:
     github.push_after = 2
     github.call = call  # type: ignore[method-assign]
     publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
-    assert publisher.open(open_plan()) == "release pull request #1 is open"
+    with pytest.raises(rp.RefusedError, match="changed after it was checked"):
+        publisher.open(open_plan())
     assert seen == [f"{1:040x}"]
+
+
+@pytest.mark.parametrize("pauses", [0, 1, 3, 29, 30])
+def test_one_run_waits_for_the_check_and_merges(pauses: int) -> None:
+    github = released()
+    github.refusal = 405 if pauses else 0
+    waiting = Waiting(github)
+
+    def during(pause: int) -> None:
+        github.refusal = 0 if pause == pauses else 405
+
+    waiting.during = during
+    assert waiting.open() == "release pull request #1 is merged"
+    assert waiting.pauses == pauses
+
+
+def test_the_wait_for_the_check_is_bounded() -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    with pytest.raises(rp.RefusedError, match="A check failed or is missing"):
+        waiting.open()
+    assert waiting.pauses * rp.MERGE_PAUSE == rp.MERGE_WAIT == 900
+    # The pull request stays, so the next run or a person can merge it.
+    assert github.pulls[0]["state"] == "open"
+
+
+@pytest.mark.parametrize(
+    ("change", "state"),
+    [({"state": "closed"}, "closed"), ({"state": "closed", "merged": True}, "merged")],
+)
+def test_a_person_ends_the_wait(change: dict[str, Any], state: str) -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    waiting.during = lambda pause: github.pulls[0].update(change if pause == 2 else {})
+    assert waiting.open() == f"release pull request #1 is {state}"
+    assert waiting.pauses == 2
+
+
+def test_a_push_during_the_wait_ends_it() -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    waiting.during = lambda _pause: github.pulls[0]["head"].update(sha="f" * 40)
+    with pytest.raises(rp.RefusedError, match="changed after it was checked"):
+        waiting.open()
+    assert waiting.pauses == 1
+
+
+def test_a_person_merges_while_the_switch_is_off() -> None:
+    github = released()
+    waiting = Waiting(github, auto_merge=False)
+    assert waiting.open() == "release pull request #1 is open"
+    assert waiting.pauses == 0
+    assert not any(item.endswith("/merge") for item in github.writes)
 
 
 def test_a_plan_without_a_release_opens_nothing() -> None:

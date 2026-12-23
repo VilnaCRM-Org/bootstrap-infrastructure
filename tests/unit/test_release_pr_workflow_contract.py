@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import release_pr as rp  # noqa: E402
+
 WORKFLOW = ROOT / ".github/workflows/release-pr.yml"
 TEXT = WORKFLOW.read_text(encoding="utf-8")
 DOCUMENT: dict[Any, Any] = yaml.safe_load(TEXT)
@@ -76,6 +81,12 @@ def test_a_person_merges_until_the_owner_switches_it_on() -> None:
     last = steps("open")[-1]
     assert last["env"]["AUTO_MERGE"] == "${{ vars.RELEASE_AUTO_MERGE }}"
     assert '--auto-merge "$AUTO_MERGE"' in last["run"]
+
+
+def test_the_job_outlives_the_wait_for_the_check() -> None:
+    # The rest is for the set-up and the pull request. The App token lives an hour.
+    assert rp.MERGE_WAIT + 8 * 60 <= JOBS["open"]["timeout-minutes"] * 60 < 60 * 60
+    assert JOBS["open"]["concurrency"]["cancel-in-progress"] is False
 
 
 def test_the_job_with_the_key_builds_and_installs_nothing() -> None:

@@ -6,6 +6,7 @@ import itertools
 import json
 import sys
 from dataclasses import asdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -316,6 +317,28 @@ def test_a_newer_release_replaces_one_that_has_soaked(world: World) -> None:
     world.release(C4)
     assert world.serve(C3) is None
     assert world.serve(C4, runs=9) == C4
+
+
+def test_a_release_merged_during_the_soak_starts_it_again(
+    deployed_to_test: World,
+) -> None:
+    world = deployed_to_test
+
+    def during(pause: int) -> None:
+        # C3 soaks for an hour. Then the App merges C4, and its canary ends later.
+        if pause == 5:
+            world.release(C4)
+            merged = datetime.fromtimestamp(world.now, tz=timezone.utc)
+            world.github.merged = merged.isoformat()
+        world.serves = C3 if pause < 6 else C4 if pause > 6 else None
+
+    world.during, world.serves = during, C2
+    assert world.run() == 0
+    # One run has no time for a second whole soak, so prod gets neither of the two.
+    assert world.pauses == pm.WAIT // pm.PAUSE
+    assert "healthy for 105 of 120 minutes" in world.text
+    assert world.chosen() is None
+    assert world.serve(C4) == C4
 
 
 @pytest.mark.parametrize("bad", [None, C4, C2])
