@@ -403,7 +403,7 @@ note, "Before the key exists".
 | 14 | Owner | **Switch the promotion on, before a second release.** Create the label `hold-prod` in `website`, and set `PROMOTION_AUTOMATION_ENABLED` of bootstrap-infrastructure to `true`. **Confirm two points first.** (a) For this release the site reports its own health, see [The risk that remains](#the-risk-that-remains). (b) After a promotion has finished, a rollback takes about 11 to 22 minutes, because the old version runs all canary steps again and the fast rollback (`rollbackWindow`) stays off. This is an estimate from the steps. During a canary the cluster stops a bad version by itself, much faster ([How fast a bad version is gone](#how-fast-a-bad-version-is-gone)). Nothing reaches prod yet, because no cluster follows `deploy/prod` |
 | 15 | Claude | Wait until a run of `promote.yml` says `test serves` the first release ([start it by hand](#when-the-workflows-run) if the schedule is late). The history starts empty, and only a release that follows an observed one can pass. If the second release came too early, release one more |
 | 16 | Owner | This release also becomes the first one in prod, and no gate checks that the chart accepts the prod values. The website chart refuses them until `missingChunksNotCached` is set in `values-prod.yaml`, after the [cache rule](cloudflare-edge-tls.md) was checked in test. Then merge the second release pull request, and no other for a little over two hours after its canary has ended. Then the first promotion creates the branch `deploy/prod` |
-| 17 | Claude, owner merges | Measure in test, when `deploy/prod` exists: a bad version that the cluster aborts, and a newer release during a canary ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)). `promote.yml` fails while test names the bad version. Finish with a good one |
+| 17 | Claude, owner merges | Measure in test, when `deploy/prod` exists: a bad version that the cluster aborts, and a newer release during a canary ([How fast a release arrives](platform-tenancy.md#how-fast-a-release-arrives)). **The steps and the bad version are in [Release drills](release-drills.md)**, drills 1 and 2 |
 
 **Prod**
 
@@ -418,7 +418,7 @@ Visitors reach the new cluster only from step 22 on, after the website was deplo
 | 22 | Claude, owner approves | **Prove the website on `www`.** `publicHosts` of the prod stack with `enabled: true`, `serve: true` and `hosts: [www]`, in one apply. If `www` still has an old record, delete it after the plan and right before you approve the apply; otherwise the apply fails, without harm. Claude then checks from outside: 20 answers of `https://www.vilnacrm.com/version.json` in a row name the commit in `release.yaml` of `deploy/prod`, and the pages and their scripts load. **Do not go on before that** | The way back of step 21 for the holding page, or `serve: false`. For an old record, see below |
 | 23 | Owner | **DNS cutover.** `hosts: [apex, www, app]` in one apply; `serve` stays `true`. If a name still has an old record, delete it after the plan and right before you approve the apply ([Public hosts](cloudflare-access.md#public-hosts-s310)). Claude repeats the check of step 22 on the apex. `app` shows the holding page | The same as in step 22 |
 | 24 | Owner | **End the pause:** set `PROMOTION_AUTOMATION_ENABLED` to `true`. The next run of `promote.yml` watches both hosts and records `healthy` after about five minutes | If it says `failed`, nothing older can be put back: do the way back of step 22, close the `hold-prod` issue when prod is healthy, and release the next version |
-| 25 | Owner | During the canary of the next release start **Service rollback** once, and note the time from its commit until only the old version answers | The release that was replaced does not come back; the next one does |
+| 25 | Owner | During the canary of the next release start **Service rollback** once, and note the time from its commit until only the old version answers ([drill 3](release-drills.md#drill-3-rollback-during-a-canary)) | The release that was replaced does not come back; the next one does |
 
 - **Today no visitor can see a gap.** On 2026-12-22 the public DNS had no address for the apex, `www` and `app` of
   `vilnacrm.com`. So there is no old site under these names to go back to either. Look again in step 18. If `www` has a
@@ -483,7 +483,8 @@ workload cannot write is proposed in #870. If the owner refuses, leave the promo
 
 ### After the first release
 
-The owner decided on 2026-12-22 to do these two steps after the first release.
+The owner decided on 2026-12-22 to do these two steps after the first release. Write the dates, the measurements and the
+7-day window into the [website prod record](website-prod-record.md).
 
 1. **Old App key.** Done for `website`: `autorelease.yml` reads the key from the environment `org-deploy-app`, which admits
    only `main`, and the organisation secret is no longer visible there. Five repositories are left

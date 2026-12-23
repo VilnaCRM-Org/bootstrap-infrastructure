@@ -340,11 +340,12 @@ give the clusters a read-only credential before prod.
 
 **Measure it in test** before `deploy.prod: true`, five times, each under 180 seconds:
 
-1. Let release A start its canary in test and note that `/version.json` names its commit
-   and the old one.
+1. Let release A start its canary in test, with `make measure-site` running
+   ([Measure from outside](service-release.md#measure-from-outside)). The live line names A
+   and the old version. [Drill 2](release-drills.md#drill-2-a-newer-release-during-a-canary)
+   has the commands.
 2. Merge the release pull request of a newer version. The start is the time of the merge.
-3. Ask `/version.json` on a new connection every second. The end is the first of 20
-   answers in a row that do not name A.
+3. The end is the last answer of A in the report.
 4. For the parts, compare `status.operationState.startedAt` and `finishedAt` of the
    Application `<service>-test` with the two times.
 
