@@ -32,15 +32,15 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.1 (#683) Quality target before publish | Waits | Release workflows, near pull request 900. Not a monitoring change |
 | S36.2 (#684) Verification before promotion | Waits | S37.3 and S37.4 |
 | S36.3 (#685) Cross-service e2e | Waits | The backends |
-| S36.4 (#686) Prod smoke and content probe | Waits | Pull request 900 checks the commit that prod serves after a release. A marker text needs a change in `scripts/contabo_site_probe.py`, which pull request 897 edits now |
+| S36.4 (#686) Prod smoke and content probe | Waits | Pull request 900 checks the commit that prod serves after a release. A marker text needs a change in `scripts/contabo_site_probe.py`, which changed on 2026-12-23 |
 | S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
 | S36.6 (#688) Canary signal at low traffic | Done | The canary reads the edge and the synthetic load (S9.9); no data pauses it. The criterion says "aborts": the owner accepted or changes that with S9.9 |
 | S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
 | S36.8 (#690) Rate limit and country block | Needed now, needs a decision | Tried in Traefik, measured and withdrawn: its limit forgets a visitor after about 3 seconds of rest and lets the full burst through again, so it cannot hold 1000 requests in 5 minutes. Both belong to Cloudflare, see below. Until then `TrafficFlood` reports a flood and stops nothing |
 | S36.9 (#691) HTTPS and TLS floor | Closed | |
 | S36.10 (#692) Edge logs and metrics | Metrics done | Requests, 4xx and 5xx per route, on the dashboard Edge. Limited requests wait for S36.8. The logs wait for S9.3, the blocked counters for S36.7 |
-| S36.11 (#693) Alert parity | Partly done | This pull request: 5xx, latency, flood, drop, availability. Two differ from the story: the drop compares with the days before and not with a week ago, and the latency is judged at 0.25 and not 0.2 seconds (decisions below). Open: the mapping of each old alarm in the parity matrix (T36.11.3). The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
-| S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest changes `pulumi/clusters` after pull request 897 |
+| S36.11 (#693) Alert parity | Partly done | This pull request: 5xx, latency, flood, drop, availability. Two differ from the story: the drop compares with the days before and not with a week ago, and the latency is judged at 0.25 and not 0.2 seconds (decisions below). Each old alarm is mapped in the [parity matrix](parity-matrix.md). The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
+| S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest is a change of `pulumi/clusters` of its own, which needs a gated run on the live zone |
 | S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. See the proposed drops |
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
 | S36.15 (#697) Log archive | Waits | S9.3 |
@@ -50,11 +50,11 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, rendered by the add-on for each entry of `services` and not by the library chart (proposed amendment of ADR-31). Open: the deploy durations, and a check that fails for a service without a dashboard |
 | S36.20 (#702) Previews | Waits | The frontends |
 | S36.21 (#703) Account baseline | Waits | S36.16; the AWS part is a proposed drop |
-| S36.22 (#704) Control-plane alerts | Waits | Cloudflare notifications change `pulumi/clusters`, after pull request 897 |
+| S36.22 (#704) Control-plane alerts | Waits | A receiver (S36.17). The Cloudflare notifications are a change of `pulumi/clusters` of its own |
 | S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. The sealed address needs the same change of two checks as S36.17. Owner: an account at a monitor, and an uptime check on the website |
 | S36.24 (#706) MFA and no static keys | Waits | The owner checks the accounts |
 | S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
-| S36.26 (#708) Policy pack for the new stack | Waits | `scripts/contabo_preapply_guard.py` guards the plans today. The rest touches files of pull request 897 |
+| S36.26 (#708) Policy pack for the new stack | Waits | `scripts/contabo_preapply_guard.py` guards the plans today. The rest is a policy pack of its own |
 | S36.27 (#709) Stateful prune safety | Waits | The databases. Namespaces, CRDs and the metrics volume already have `Prune=false` |
 | S36.28 (#710) Rendered diff on pull requests | Waits | Service pull requests, after pull request 900 |
 | S36.29 (#711) RBAC gate | Mostly done | PT015 pins every rule of the pinned add-ons and fails on any change. Open: a check for wildcards in the service charts |
@@ -68,7 +68,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.37 (#719) Evidence collector | Waits | S36.35. Its AWS part is a proposed drop |
 | S36.38 (#720) Argo CD alerts | Done | This pull request |
 | S36.39 (#721) Cost labels | Waits | A second service. With one, all cost has one owner |
-| S36.40 (#722) Cost delta | Waits | Pull request 897 changes the cost ledger |
+| S36.40 (#722) Cost delta | Waits | Nothing blocks it since the ledger has the real prices (pull request 897). It protects no visitor, so it comes later |
 | S36.41 (#723) Reviewer for prod | Waits | `user-service` and the gateway |
 | S36.42 (#724) Valkey TLS and AUTH | Waits | The session on Valkey |
 | S36.43 (#725) PostgreSQL audit log | Waits | The session on databases, and S9.3 |
@@ -98,7 +98,7 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 1. **Alert receiver:** which Slack channel (ADR-30), and which monitor outside for the heartbeat and
    a check of the website each minute. Until then nobody gets a message.
 2. **Rate limit:** the recommendation is a rate limiting rule at Cloudflare in `pulumi/clusters`,
-   after pull request 897. It stops a flood before the server. The Free plan has one such rule with
+   in a pull request of its own. It stops a flood before the server. The Free plan has one such rule with
    a short window, so the numbers of S36.8 would change; check the terms of the plan first.
 3. **Country block (RU):** keep it? If yes, the recommendation is one custom rule at Cloudflare in
    `pulumi/clusters` instead of a country database in the cluster. It costs nothing, needs no
