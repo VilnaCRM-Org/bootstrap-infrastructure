@@ -35,7 +35,7 @@ pattern that is not a fixed beginning with one `*` at its end, and two users tha
 | `api-gateway-service` | Cache | `rl:*` |
 | `notification-service` | History | `nh:*` |
 
-Remove the keys without a prefix when user-service writes only `us:`.
+The cache has only database 0. A URL that ends in `/1` fails.
 
 ## How a client connects
 
@@ -109,6 +109,17 @@ its pod starts with its data and nothing needs a person. It needs access to the 
    A new one starts empty on another node and follows the new primary.
 
 There is no automatic failover, because one shard has no majority that could decide it.
+
+## Bring the cache back by hand
+
+When the primary and all Sentinels were gone together for about a minute, Sentinel may refuse to
+promote the replica for good. The replica then keeps its data but refuses writes, and the other
+pod restarts with `nobody says who is primary`. It needs access to the cluster. Make the pod that
+runs the primary (here `valkey-1`); the other pod and Sentinel follow it:
+
+```bash
+kubectl exec -n valkey valkey-1 -- sh -c 'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning replicaof no one'
+```
 
 ## Drills
 

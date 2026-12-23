@@ -1621,7 +1621,20 @@ def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
 
 # ------------------------------------------------------- authorities, TN017
 
-CERTIFICATE = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"
+# Made for this test; its key is thrown away.
+CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIBnTCCAUOgAwIBAgIUcRbEnAdwJqoJWxOencfp1Fe41tAwCgYIKoZIzj0EAwIw
+IzEhMB8GA1UEAwwYdGhyb3dhd2F5IHRlc3QgYXV0aG9yaXR5MCAXDTI2MTIyMzIz
+MjcxMloYDzIxMjYxMTI5MjMyNzEyWjAjMSEwHwYDVQQDDBh0aHJvd2F3YXkgdGVz
+dCBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS37Pb3glu15m3t
+ey2ZocxcSzMQihHNsZml7B4uYvbDDBBWeWJGSc1pWFB+4WKDksMBOF6igI8rM3de
+ECv9q+7go1MwUTAdBgNVHQ4EFgQUv05VZ4KNldr92DqFiRAIB50sEK0wHwYDVR0j
+BBgwFoAUv05VZ4KNldr92DqFiRAIB50sEK0wDwYDVR0TAQH/BAUwAwEB/zAKBggq
+hkjOPQQDAgNIADBFAiB8miMVFH16OEzC6MtpXDx4OeDrvBM+bovR/tzkDmFXZQIh
+ALOro+A/4gwQxEZ5sCfzazM+qBp4uZhKFN1VgbI9yvwK
+-----END CERTIFICATE-----
+"""
+NO_CERTIFICATE = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"
 
 
 def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
@@ -1650,6 +1663,8 @@ def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
     "change, path",
     [
         (lambda d: d["kafka"].update(prod=CERTIFICATE + "x"), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=NO_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=CERTIFICATE + NO_CERTIFICATE), "kafka.prod"),
         (
             lambda d: d["kafka"].update(prod=CERTIFICATE.replace("CERT", "PRIVATE ")),
             "kafka.prod",

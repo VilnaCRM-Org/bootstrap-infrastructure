@@ -415,7 +415,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:2ec20fb9f189af32b67c7b0a9258735ab98ec28c79706b6ffb911a475327025a
+      digest: sha256:96a79963f4d15fdcf9d37143c457d756ad37037dc377784dda3f4318687fb76e
     released: 2026-12-09
     adopted: 2026-12-23
     images:

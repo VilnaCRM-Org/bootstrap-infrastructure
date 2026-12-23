@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import signal
+import ssl
 import subprocess  # nosec B404
 import sys
 import tempfile
@@ -764,8 +765,18 @@ def _pem_removed(node: Any) -> Any:
     """Return ``node`` with an empty text in place of public certificates."""
     if isinstance(node, dict):
         return {key: _pem_removed(value) for key, value in node.items()}
-    valid = isinstance(node, str) and CERTIFICATES.fullmatch(node)
-    return "" if valid else node
+    return "" if isinstance(node, str) and _is_certificate(node) else node
+
+
+def _is_certificate(text: str) -> bool:
+    """A private key under the label of a certificate does not load as one."""
+    if not CERTIFICATES.fullmatch(text):
+        return False
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cadata=text)
+    except ssl.SSLError:
+        return False
+    return True
 
 
 def _egress_policy(
