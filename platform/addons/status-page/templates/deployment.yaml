@@ -40,7 +40,7 @@ spec:
             - name: STATUS_SERVICE_NAMESPACES
               value: {{ join " " .Values.serviceNamespaces | quote }}
             - name: STATUS_ALERTS_ADDRESS
-              value: {{ ternary "vmalert-metrics.observability.svc.cluster.local:8080" "" .Values.alerts.enabled | quote }}
+              value: {{ ternary "vmalert-metrics.observability.svc.cluster.local.:8080" "" .Values.alerts.enabled | quote }}
             - name: STATUS_INTERVAL_SECONDS
               value: {{ .Values.intervalSeconds | quote }}
           securityContext:

@@ -213,7 +213,8 @@ the same order, through Argo CD.
 
 Before the start, the owner has accepted ADR-52, and no pod breaks the hostPort
 policy. **For prod this check is required:** run the command above, and give each pod it
-lists an exemption. Test skips it, because nobody has kube credentials for that cluster.
+lists an exemption. Without kube credentials only the owner can accept the risk below in writing
+instead. Test skips it, because nobody has kube credentials for that cluster.
 The risk there is a pod that breaks the policy: it keeps running, but cannot start again
 after a restart. Nothing that the platform tree deploys to test sets a hostPort or uses the
 node network; only a workload created by hand could.

@@ -796,8 +796,10 @@ def _check_update(kube: pt.Kube) -> None:
 
 
 def _check_label(kube: pt.Kube) -> None:
-    """A pod that exists may not get the label of the load. Its image does not exist."""
-    item = pod(OWN_IMAGE)
+    """A pod that exists may not get the label of the load, also not with its image."""
+    item = pod(LOAD_IMAGE)
+    # It needs to exist and not to run.
+    item["spec"]["containers"][0]["imagePullPolicy"] = "Never"
     kube.run(*pt.APPLY, "-f", "-", input_text=json.dumps(item))
     space = ("--namespace", NAMESPACE)
     try:

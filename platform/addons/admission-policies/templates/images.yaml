@@ -50,17 +50,19 @@ spec:
       reason: Forbidden
     {{- if $service }}
     # A pod that gets the label later counts as a new one, so its old images do not help.
+    # A debug container would start k6 with other arguments in the network of the load.
     - expression: >-
         !{{ include "admission-policies.hasLoadLabel" "object" | nindent 8 | trim }} ||
+        !has(object.spec.ephemeralContainers) &&
         variables.images.all(i, i in {{ $images.load | toJson | replace "\"" "'" }} ||
         (i in variables.before &&
         {{- include "admission-policies.hasLoadLabel" "oldObject" | nindent 8 }}))
       message: >-
         only the image of the synthetic load may run in a pod with the label
-        vilna.io/egress-synthetic-load
+        vilna.io/egress-synthetic-load, and no debug container
       reason: Forbidden
     # Only the Job controller brings a new pod with the label, and vilna-tenancy-load-jobs
-    # judges every Job whose pods have it. So nobody can start k6 with other arguments.
+    # judges every Job whose pods have it. So no new pod starts k6 with other arguments.
     - expression: >-
         !{{ include "admission-policies.hasLoadLabel" "object" | nindent 8 | trim }} ||
         request.userInfo.username == 'system:serviceaccount:kube-system:job-controller' ||

@@ -66,11 +66,15 @@ PERSON_PATTERNS = (
     (re.compile(r"\?[^\s\"']+"), f"?{HIDDEN}"),
     (re.compile(r"[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+"), HIDDEN),
 )
-# `...secret-init` is a container and a pod of Argo CD, and not the name of a value. The
-# characters are those that Kubernetes takes for the end of a pod name.
+# Argo CD has a container `secret-init` and a Job `argocd-redis-secret-init`, which are
+# not the names of a value. The characters are those of the end of a pod name.
+INIT = (
+    r"(?-i:(?<=(?<![\w.-])secret)-init: "
+    r"|(?<=(?<![\w.-])argocd-redis-secret)-init(?:-[bcdf-hj-np-tv-xz24-9]{5})?: )"
+)
 PAIR = re.compile(
-    r"(?i)(?:password|passwd|secret(?!-init(?:-[bcdf-hj-np-tv-xz24-9]{5})?: )|token"
-    r"|api[_-]?key|credential)[\w.-]{0,40}" + SEPARATOR
+    rf"(?i)(?:password|passwd|secret(?!{INIT})|token|api[_-]?key|credential)"
+    r"[\w.-]{0,40}" + SEPARATOR
 )
 OPEN_QUOTE = re.compile(r"(\\{0,16})([\"'])")
 BARE_VALUE = re.compile(r"[\[{].*|[^\s\"']*")
@@ -402,22 +406,46 @@ def event_lines(api, namespace):
         yield f"  {event_time(item)} {text}: {item.get('message')}"
 
 
-def alert_lines(address):
-    """Yield the pending and firing alerts of vmalert, which gets no token.
+def alert_rules(address):
+    """Return the alerting rules of vmalert, each with its alerts. It gets no token."""
+    connection = http.client.HTTPConnection(address, timeout=TIMEOUT_SECONDS)
+    found = parse(ask(connection, "/api/v1/rules?type=alert", {}))
+    groups = dig(found, "data", "groups") or []
+    rules = [rule for group in groups for rule in group.get("rules") or []]
+    if not rules:
+        raise ApiError("the answer has no rule")
+    return rules
 
-    A silent vmalert is a warning of its own: the rest of the report stays valid.
+
+def judged(rule):
+    """Whether the last evaluation worked; the year 1 stands for no evaluation yet."""
+    first = str(rule.get("lastEvaluation")).startswith("0001-")
+    return rule.get("health") == "ok" and not first
+
+
+def alert_lines(address):
+    """Yield the pending and firing alerts, and the rules that vmalert cannot judge.
+
+    A silent vmalert is a warning of its own: the rest of the report stays valid. With a
+    failing query, for example without the metrics store, it keeps the alerts of before.
     """
     try:
-        connection = http.client.HTTPConnection(address, timeout=TIMEOUT_SECONDS)
-        found = dig(parse(ask(connection, "/api/v1/alerts", {})), "data", "alerts")
-        if found is None:
-            raise ApiError("the answer has no list")
+        rules = alert_rules(address)
     except (ApiError, NoAnswer) as error:
         yield f"Alerts: WARNING: vmalert does not answer ({error}), so they are unknown"
         return
-    if not found:
+    blind = [rule for rule in rules if not judged(rule)]
+    if blind:
+        yield (
+            f"Alerts: WARNING: {len(blind)} of {len(rules)} rules have no result, so "
+            "their alerts are old or missing"
+        )
+        reason = blind[0].get("lastError") or "not run yet"
+        yield f"    {blind[0].get('name')}: {reason}"
+    alerts = [item for rule in rules for item in rule.get("alerts") or []]
+    if not alerts and not blind:
         yield "Alerts: none"
-    for item in found:
+    for item in alerts:
         labels = item.get("labels") or {}
         shown = fields(
             state=item.get("state"),

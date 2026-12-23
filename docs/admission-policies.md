@@ -10,7 +10,7 @@ policy, whoever sends it.
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
 | `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
-| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load, or that no Job created |
+| `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
@@ -123,7 +123,7 @@ pods have the label of the load. It admits the Job only when:
 | Mount paths | `/load` and `/tmp`, so nothing replaces a file of the image |
 | Environment | Only the variables of the library chart, as plain values, with `K6_AUTO_EXTENSION_RESOLUTION: "false"`. So no other `K6_*`, no `valueFrom`, no `envFrom`. No pull Secret |
 | Label | `vilna.io/egress-synthetic-load: "true"`, so the NetworkPolicy of the load applies, and no other label `vilna.io/egress*`: NetworkPolicies add up |
-| Other labels | `app.kubernetes.io/name` is `<service>-load`. Else only `app.kubernetes.io/part-of` and the labels that Argo Rollouts and Kubernetes add. So no Service selects the pod, and no visitor reaches it |
+| Other labels | `app.kubernetes.io/name` is `<service>-load`. Else only `app.kubernetes.io/part-of` and the labels that Argo Rollouts and Kubernetes add. So no Service of the library chart selects the pod, and no visitor reaches it |
 | Priority and node | The class `vilna-test`. No `tolerations`, `nodeSelector`, `nodeName`, `affinity` or `runtimeClassName` |
 
 It narrows what the account can do and gives no right to anybody. Other Jobs of other accounts
@@ -138,9 +138,10 @@ A Job that is refused does not abort a canary: it stays without data and waits.
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
 the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
 in `images.load` run in such a pod, and admits a new one only from the Job controller of
-Kubernetes. No running pod can get the label later. A Job with the label must have the form
+Kubernetes. No running pod can get the label later, and none with it gets a debug container. A Job with the label must have the form
 above, whoever sends it. **What stays open:** no policy compares the script in the ConfigMap
-`<service>-load`, so whoever can write it decides what k6 sends. Such requests count as synthetic and never as
+`<service>-load`, so whoever can write it decides what k6 sends. And no policy judges `kubectl exec`, so nobody
+may get the right `pods/exec` there. Such requests count as synthetic and never as
 visitors, so they can make up the traffic that `minRequestRate` asks for, but cannot hide
 errors of visitors. Only Argo CD writes ConfigMaps there, from reviewed commits.
 

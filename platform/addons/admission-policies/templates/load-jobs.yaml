@@ -111,7 +111,7 @@ spec:
       message: >-
         the pods of a Job of the synthetic load need the label app.kubernetes.io/name with
         the name of the service and -load, and may have no label that the library chart does
-        not set, so that no Service selects them
+        not set, so that no Service of the library chart selects them
       reason: Forbidden
     # 7260 seconds are the longest load that the library chart allows (120 minutes) and the
     # minute that it adds.

@@ -147,7 +147,9 @@ Look at the Rollout and its newest AnalysisRun:
 **In test: the [status page](status-page.md).** It lists the pending and firing alerts of
 vmalert, one request each minute, behind the GitHub login. It needs no secret. `alert.readers`
 in `values-test.yaml` admits the page to vmalert on port 8080. The page cannot send anything
-but GET requests, and vmalert has no route that changes a rule. Somebody has to open the page.
+but fixed GET requests. The port also has `/flags`, `/metrics` and `/-/reload`, which only reads
+the same rule files again; vmalert has no route that changes a rule and no secret in its flags.
+Somebody has to open the page.
 
 **Nobody gets a message.** Alertmanager has the receiver `none`, which has no target. This does not affect the
 analysis of a canary, which reads the store. While it is so, the alert

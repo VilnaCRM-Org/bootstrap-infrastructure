@@ -194,6 +194,7 @@ tests:
             !(has(object.metadata) && has(object.metadata.labels) &&
             'vilna.io/egress-synthetic-load' in object.metadata.labels &&
             object.metadata.labels['vilna.io/egress-synthetic-load'] == 'true') ||
+            !has(object.spec.ephemeralContainers) &&
             variables.images.all(i, i in ['docker.io/a/k6@sha256:1111111111111111111111111111111111111111111111111111111111111111'] ||
             (i in variables.before &&
             (has(oldObject.metadata) && has(oldObject.metadata.labels) &&

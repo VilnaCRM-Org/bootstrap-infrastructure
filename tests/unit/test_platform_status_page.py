@@ -159,6 +159,9 @@ GITHUB = "gh" + "p_" + "a1" * 18
         ("GET /reset?mail=a&code=77 200", "code=77"),
         ("mail to jane.doe+x@example.org failed", "jane.doe"),
         ("secret-init=hunter2", "hunter2"),
+        ("client-secret-init: hunter2", "hunter2"),
+        ("SECRET-INIT: hunter2", "hunter2"),
+        ("my-argocd-redis-secret-init: hunter2", "hunter2"),
         ("secret-init:hunter2", "hunter2"),
         ('"secret-init": "hunter2"', "hunter2"),
         ("secret-init-value: hunter2", "hunter2"),
@@ -184,7 +187,7 @@ def test_clean_hides_credentials_and_people(line: str, hidden: str) -> None:
         "GET /apis/apps/v1/namespaces/edge/deployments/traefik failed",
         "secret-init: ready=True restarts=0 terminated Completed exit=0",
         "Pod argocd-redis-secret-init-x7k2p: phase=Succeeded",
-        "Job/argocd/argocd-redis-secret-init: hook",
+        "2026-12-23 Normal Done Job/argocd-redis-secret-init: finished",
     ],
 )
 def test_clean_keeps_what_a_diagnosis_needs(line: str) -> None:
@@ -730,22 +733,23 @@ def test_api_errors_are_short_and_close_the_connection(
 
 # ------------------------------------------------------------------------- alerts
 
-ALERTS = {
-    "status": "success",
-    "data": {
-        "alerts": [
-            {
-                "state": "firing",
-                "name": "ErrorBudgetBurnFast",
-                "activeAt": "2026-12-23T00:20:00Z",
-                "labels": {"service": "website", "severity": "critical"},
-                "annotations": {"summary": "too many; token=hunter2"},
-                "expression": "never-shown",
-            },
-            {"state": "pending", "name": "Bare"},
-        ]
+RULE = {"name": "Quiet", "health": "ok", "lastEvaluation": "2026-12-23T00:29:00Z"}
+ALERTS = [
+    {
+        "state": "firing",
+        "name": "ErrorBudgetBurnFast",
+        "activeAt": "2026-12-23T00:20:00Z",
+        "labels": {"service": "website", "severity": "critical"},
+        "annotations": {"summary": "too many; token=hunter2"},
+        "expression": "never-shown",
     },
-}
+    {"state": "pending", "name": "Bare"},
+]
+
+
+def rules_answer(*rules: dict[str, Any]) -> Answer:
+    groups = [{"rules": list(rules)}, {"rules": None}]
+    return Answer(200, json.dumps({"data": {"groups": groups}}).encode())
 
 
 def alerts(monkeypatch: pytest.MonkeyPatch, value: Any) -> list[str]:
@@ -761,12 +765,12 @@ def alerts(monkeypatch: pytest.MonkeyPatch, value: Any) -> list[str]:
     places = rp.Places([], [], "vmalert:8080")
     lines: list[str] = rp.report(FakeApi(), places, NOW, LIFETIME).splitlines()
     # The token of the ServiceAccount must never go to another server.
-    assert Connection.seen == [("GET", "/api/v1/alerts", {})]
+    assert Connection.seen == [("GET", "/api/v1/rules?type=alert", {})]
     return lines[lines.index("== Alerts") + 1 :]
 
 
 def test_the_report_lists_the_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
-    lines = alerts(monkeypatch, Answer(200, json.dumps(ALERTS).encode()))
+    lines = alerts(monkeypatch, rules_answer(RULE, {**RULE, "alerts": ALERTS}))
     assert lines[0] == (
         "Alert ErrorBudgetBurnFast: state=firing severity=critical service=website "
         "since=2026-12-23T00:20:00Z"
@@ -774,9 +778,28 @@ def test_the_report_lists_the_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "too many" in lines[1] and "hunter2" not in lines[1]
     assert lines[2] == "Alert Bare: state=pending"
     assert "never-shown" not in "".join(lines)
-    nothing = {"data": {"alerts": []}}
-    found = alerts(monkeypatch, Answer(200, json.dumps(nothing).encode()))
-    assert found[0] == "Alerts: none"
+    assert alerts(monkeypatch, rules_answer(RULE)) == ["Alerts: none"]
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"health": "err", "lastError": "no answer from the store"}, "no answer from"),
+        ({"lastEvaluation": "0001-01-01T00:00:00Z"}, "not run yet"),
+    ],
+)
+def test_alerts_without_a_working_query_are_a_warning(
+    monkeypatch: pytest.MonkeyPatch, change: dict[str, str], reason: str
+) -> None:
+    """vmalert keeps the old alerts then, and answers 200."""
+    blind = {**RULE, "name": "Blind", **change}
+    lines = alerts(monkeypatch, rules_answer(RULE, blind))
+    want = "Alerts: WARNING: 1 of 2 rules have no result, so their alerts are old or"
+    assert lines[0].startswith(want)
+    assert lines[1].startswith(f"    Blind: {reason}")
+    assert "Alerts: none" not in lines
+    old = alerts(monkeypatch, rules_answer({**blind, "alerts": ALERTS}))
+    assert "Alert Bare: state=pending" in old
 
 
 @pytest.mark.parametrize(
@@ -784,7 +807,7 @@ def test_the_report_lists_the_alerts(monkeypatch: pytest.MonkeyPatch) -> None:
     [
         (Answer(503, b""), "HTTP 503"),
         (Answer(200, b"no json"), "the answer is no JSON"),
-        (Answer(200, b"{}"), "the answer has no list"),
+        (Answer(200, b"{}"), "the answer has no rule"),
         (TimeoutError("x"), "TimeoutError"),
     ],
 )
