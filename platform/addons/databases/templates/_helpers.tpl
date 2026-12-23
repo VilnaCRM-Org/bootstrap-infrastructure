@@ -30,12 +30,14 @@ app.kubernetes.io/name: plugin-barman-cloud
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{/* A SealedSecret with strict scope: (dict "name" "type" "annotations" "data" "encrypted"). */}}
+{{/* A SealedSecret with strict scope: (dict "name" "type" "kept" "annotations" "data" "encrypted"). */}}
 {{- define "databases.sealedSecret" -}}
 apiVersion: bitnami.com/v1alpha1
 kind: SealedSecret
 metadata:
   name: {{ .name }}
+  annotations:
+    {{- toYaml .kept | nindent 4 }}
 spec:
   encryptedData:
     {{- range $key, $value := .encrypted }}

@@ -18,9 +18,10 @@ Two switches: `enabled` is the operator with the plugin, `cluster.enabled` every
 needs a sealed value: the cluster, the databases, the logins, the Pooler and the backups.
 
 > **Never turn a switch back off where the cluster holds data.** Argo CD prunes what no
-> longer renders. The objects of the cluster carry `Prune=false`, but the CRDs of
-> CloudNativePG come from its chart with `helm.sh/resource-policy: keep`, and Argo CD reads
-> that as `Delete=false` only. Pruning a CRD deletes every Cluster and its volumes.
+> longer renders. The cluster and everything it needs carry `Prune=false`. The CRDs of CloudNativePG come from its chart with
+> `helm.sh/resource-policy: keep`, and Argo CD reads that as `Delete=false` only. A manual
+> sync with prune after `enabled: false` therefore deletes the CRDs, every Cluster and its
+> volumes.
 
 ## Databases and logins
 
@@ -34,17 +35,23 @@ A new service needs one entry, its password and its namespace. Its pods need the
 namespaces that the map names.
 
 The password is the Secret `<name>-login` (`username`, `password`) in `databases`. The
-service needs the same Secret in its own namespace. There are two ways, and the owner picks
-one:
+service needs the same Secret in its own namespace. **No way to bring it there is open
+today.** The owner has to choose one before a service connects:
 
-- **Replicator.** The Secret already carries the annotation for the add-on `replicator`,
-  which copies it. The replicator must then be allowed to read every Secret
+- **Replicator.** The Secret already carries the annotation for the add-on `replicator`. The
+  add-on now copies only from `cert-manager`, only to `edge`, and no Secrets. It would need
+  `replicationEnabled.secrets`, `databases` in `pushAllowedSourceNamespaces`, the namespaces
+  of the services in `targets`, and its AppProject and pinned Roles to match. It would then
+  read every Secret of the cluster, the sealing key included
   ([Platform tree](platform-tree.md), step 6).
 - **Seal twice.** The owner seals the same password a second time for the namespace of the
-  service. Sealed Secrets must then work in that namespace, which the rules forbid where a
-  namespace has routes ([Platform tree](platform-tree.md)), and a rotation touches two files.
+  service. Sealed Secrets must then work in that namespace, and a rotation touches two files.
 
-The replicator is the way of the plan and needs no change of a rule.
+Both ways are closed for a namespace with routes, because Traefik reads the Secrets of those
+(ADR-52). `api-gateway` has routes, so the login of the gateway needs another decision first,
+for example Traefik without the right to read its Secrets. Do not add `api-gateway` to
+`targets` or `additionalNamespaces` as a shortcut: the password would then be readable by the
+proxy that faces the internet.
 
 ## Pooler
 
@@ -54,7 +61,7 @@ The replicator is the way of the plan and needs no change of a rule.
 | gateway | `pg-rw.databases.svc:5432` | Advisory locks and `LISTEN` need a session |
 | migrations of every service | `pg-rw.databases.svc:5432` | They take an advisory lock |
 
-All use `sslmode=require`. In transaction mode a session lock stays on the server
+All use `sslmode=require`; the cluster and the Pooler refuse a connection without TLS. In transaction mode a session lock stays on the server
 connection after the client has left: the spike measured that a lock taken through the
 Pooler blocked the next direct session. Never point the gateway or a migration at it.
 
@@ -115,6 +122,16 @@ The Barman Cloud plugin archives every WAL segment, at least one per minute whil
 is written, and takes a base backup every day at 01:15 UTC and right after the start. It
 needs no elevated right: it works in the namespace `databases` only.
 
+Every object is encrypted with a key of ours (`sse-key` in the Secret `backup-s3`, SSE-C). R2
+uses the key for the request and does not keep it, so another token that can read the bucket
+gets nothing ([R2 buckets](r2-buckets.md), R2). It does not protect against Cloudflare itself.
+**Without the key no backup can be restored**, so it is in the escrow (owner step 2). Never
+change it in place: old objects would become unreadable. A new key needs a new
+`destinationPath`.
+
+The database can delete its own backups, because its token may write to the bucket and the
+bucket has no lock. Before prod data moves, the copy to `backups-copy-locked` must work.
+
 A restore never touches `pg`. It makes a second cluster from the archive:
 
 ```yaml
@@ -135,6 +152,8 @@ spec:
         name: barman-cloud.cloudnative-pg.io
         parameters: {barmanObjectName: pg, serverName: pg}
 ```
+
+`barmanObjectName: pg` also brings the key.
 
 The network policies select the cluster `pg` by name, so a restore through Argo CD needs its
 own policy; story S2.8 adds it with the drill. A target before the first base backup fails
@@ -181,31 +200,45 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
 [Platform tree](platform-tree.md), and run everything once per environment.
 
 1. Create the R2 token `cnpg-backup-<env>` with Object Read & Write for the one bucket
-   `backups-pg-rehearsal` (test) or `backups-pg` (prod); issue 803. Seal its two halves. End
-   each input with Ctrl-D twice, without Enter:
+   `backups-pg-rehearsal` (test) or `backups-pg` (prod); issue 803. Seal its two halves. The
+   input stays invisible:
 
    ```bash
-   kubeseal --raw --scope strict --namespace databases --name backup-s3 --cert sealing-test.crt --from-file=/dev/stdin
+   (set -o pipefail; read -rsp 'Value, then Enter: ' v; echo; printf %s "$v" | kubeseal --raw --scope strict --namespace databases --name backup-s3 --cert sealing-test.crt --from-file=/dev/stdin)
    ```
 
    Run it once for the access key ID (`backup.encryptedCredentials.id`) and once for the
    secret access key (`backup.encryptedCredentials.secret`).
-2. Make the two certificate pairs by which the operator and the plugin know each other. They
+2. Make the key that encrypts the backups. The first command writes it only in encrypted form,
+   into the escrow folder, and asks twice for a passphrase; use the one of the escrow. The
+   second one seals it for `backup.encryptedCredentials.sse-key`:
+
+   ```bash
+   (set -o pipefail; umask 077; openssl rand -base64 32 | tr -d '\n' | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out "$ESCROW_DIR/backup-sse-key-test.enc")
+   ```
+
+   ```bash
+   (set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ESCROW_DIR/backup-sse-key-test.enc" | kubeseal --raw --scope strict --namespace databases --name backup-s3 --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+   Both custodians get a copy of the file. Use an own key for prod (`-prod`).
+3. Make the two certificate pairs by which the operator and the plugin know each other. They
    are valid for 10 years and protect nothing outside the namespace:
 
    ```bash
-   umask 077; d=$(mktemp -d); for s in server:barman-cloud:serverAuth client:barman-cloud-client:clientAuth; do IFS=: read -r side name use <<< "$s"; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -addext "extendedKeyUsage=$use" -keyout "$d/$side.key" -out "$d/$side.crt" 2>/dev/null; for f in crt key; do echo "plugin.encryptedTls.$side.$f:"; kubeseal --raw --scope strict --namespace databases --name "barman-cloud-$side-tls" --cert sealing-test.crt --from-file="$d/$side.$f"; echo; done; done; rm -rf "$d"
+   (set -eo pipefail; umask 077; d=$(mktemp -d -p /dev/shm); trap 'rm -rf "$d"' EXIT; for s in server:barman-cloud:serverAuth client:barman-cloud-client:clientAuth; do IFS=: read -r side name use <<< "$s"; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -addext "extendedKeyUsage=$use" -keyout "$d/$side.key" -out "$d/$side.crt"; for f in crt key; do echo "plugin.encryptedTls.$side.$f:"; kubeseal --raw --scope strict --namespace databases --name "barman-cloud-$side-tls" --cert sealing-test.crt --from-file="$d/$side.$f"; echo; done; done)
    ```
 
-3. Make and seal one password per service. Nothing prints the password itself:
+4. Make and seal one password per service. Nothing prints the password itself:
 
    ```bash
-   for name in core gateway users; do echo "databases.$name.encryptedPassword:"; openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --scope strict --namespace databases --name "$name-login" --cert sealing-test.crt --from-file=/dev/stdin; echo; done
+   (set -eo pipefail; for name in core gateway users; do echo "databases.$name.encryptedPassword:"; openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --scope strict --namespace databases --name "$name-login" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
    ```
 
-4. Decide how a password reaches the service: replicator or sealing twice (above). For
-   sealing twice, step 3 must seal each password for both namespaces in the same run.
-5. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
+5. Decide how a password reaches the service ([Databases and logins](#databases-and-logins)).
+   For sealing twice, step 4 must seal each password for both namespaces in the same run,
+   because nobody can read it afterwards.
+6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
    record.
 
 ## Switch-on order
@@ -217,10 +250,17 @@ One pull request per step, test completely before prod. Refresh the digests in
 | --- | --- | --- |
 | 1. Namespace | `databases: true` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with the Roles that `local` has in `platform/rbac/sealed-secrets.yaml` | Both Applications are Healthy |
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
-| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod and an image that is not `19.0` | The Cluster is Ready and the first base backup is completed |
+| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0` and the copy to `backups-copy-locked` | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing` |
 | 5. Restore drill | Story S2.8 | The rows of the chosen time |
-| 6. Services | The connection of each service in its own chart | Its readiness probe |
+| 6. Services | The way for the passwords (owner step 5), then the connection of each service in its own chart | Its readiness probe |
+
+## Accepted risk
+
+The operator may patch its own two webhook configurations. Kubernetes limits that right to the
+objects, not to their content, so somebody who takes over the operator pod could point a
+webhook at other kinds of objects in the whole cluster. The operator needs the right to renew
+its certificate.
 
 ## Upgrades
 

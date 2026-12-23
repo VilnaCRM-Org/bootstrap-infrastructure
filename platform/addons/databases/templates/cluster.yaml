@@ -42,6 +42,9 @@ spec:
       number: {{ $cluster.synchronousStandbys }}
       dataDurability: required
     {{- end }}
+    # No password and no data without TLS. The rules of the operator come first.
+    pg_hba:
+      - hostnossl all all all reject
     parameters:
       io_method: worker
       # An idle server still archives its WAL every minute, so little can be lost.
@@ -160,6 +163,9 @@ spec:
       secretAccessKey:
         name: backup-s3
         key: secret
+      sseCustomerKey:
+        name: backup-s3
+        key: sse-key
     wal:
       compression: gzip
       maxParallel: 2

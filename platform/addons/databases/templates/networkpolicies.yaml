@@ -73,6 +73,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: pg
+  annotations:
+    {{- toYaml .Values.annotations.kept | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -86,6 +88,9 @@ spec:
         - podSelector:
             matchLabels:
               cnpg.io/cluster: pg
+            matchExpressions:
+              - key: cnpg.io/poolerName
+                operator: DoesNotExist
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: cloudnative-pg
@@ -133,6 +138,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: pg-pooler
+  annotations:
+    {{- toYaml .Values.annotations.kept | nindent 4 }}
 spec:
   podSelector:
     matchLabels:

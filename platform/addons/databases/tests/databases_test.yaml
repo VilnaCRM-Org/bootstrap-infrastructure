@@ -42,6 +42,7 @@ tests:
       - equal: {path: spec.bootstrap.initdb.dataChecksums, value: true}
       - equal: {path: spec.postgresql.parameters.io_method, value: worker}
       - equal: {path: spec.enableSuperuserAccess, value: false}
+      - equal: {path: spec.postgresql.pg_hba, value: [hostnossl all all all reject]}
   - it: three instances in prod, one per node, and a commit waits for one standby
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
     set: {cluster.allowFirstRelease: true}
@@ -135,6 +136,17 @@ tests:
     template: templates/secrets.yaml
     asserts:
       - failedTemplate: {errorPattern: "sealed value password of Secret core-login is required"}
+  - it: backups do not start without the key that encrypts them
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {backup.encryptedCredentials.sse-key: ""}
+    template: templates/secrets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "sealed value sse-key of Secret backup-s3 is required"}
+  - it: what the cluster needs stays when a switch is turned off
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/secrets.yaml
+    asserts:
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: "Prune=false,Delete=false"}
 
   # Backups
   - it: the window is 14 days in prod
@@ -154,6 +166,7 @@ tests:
     documentSelector: {path: kind, value: ObjectStore}
     asserts:
       - equal: {path: spec.retentionPolicy, value: 3d}
+      - equal: {path: spec.configuration.s3Credentials.sseCustomerKey, value: {name: backup-s3, key: sse-key}}
       - equal: {path: spec.configuration.destinationPath, value: "s3://backups-pg-rehearsal/"}
   - it: the plugin works in one namespace and gives its instances a pinned image
     values: [../values.yaml, ../values-test.yaml, on.yaml]

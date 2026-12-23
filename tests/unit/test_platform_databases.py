@@ -78,6 +78,22 @@ def test_the_copied_crd_belongs_to_the_pinned_plugin() -> None:
     assert plugin["sidecarImage"]["tag"] == plugin["image"]["tag"]
 
 
+def test_the_images_of_the_values_are_the_pinned_ones() -> None:
+    values = load(ROOT, f"{pd.ADDON}/values.yaml")
+    images = [
+        values["cluster"]["image"],
+        values["pooler"]["image"],
+        values["plugin"]["image"],
+        # Only a variable of the plugin names it, so PV020 does not see it.
+        values["plugin"]["sidecarImage"],
+    ]
+    refs = {f"{i['repository']}:{i['tag']}@{i['digest']}" for i in images}
+    operator = values["cloudnative-pg"]["image"]
+    refs.add(f"{operator['repository']}:{operator['tag']}")
+    pins = load(ROOT, "platform/versions.yaml")["addons"]["databases"]["images"]
+    assert refs == {f"{i['name']}:{i['tag']}@{i['digest']}" for i in pins}
+
+
 def test_it_is_off_where_it_is_not_released() -> None:
     values = [load(ROOT, f"{pd.ADDON}/values.yaml")]
     values += [load(ROOT, f"{pd.ADDON}/values-{env}.yaml") for env in pt.ENVIRONMENTS]
