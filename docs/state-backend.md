@@ -395,10 +395,27 @@ files.
 1. Download the newest artifact `contabo-state-backup-<stack>-<run>` and decrypt it
    on a trusted machine: `gpg --decrypt --output <stack>.json <stack>.json.gpg`.
    gpg asks for the CI passphrase.
-2. Create the stack on the new backend: `pulumi stack init <stack>
-   --secrets-provider passphrase`, then `pulumi stack import --file <stack>.json`.
-   `incorrect passphrase` means that the export belongs to another passphrase.
-3. Run a preview. It must show no difference before anybody runs an `up`.
+2. Create the stack on the new backend. Run this from the repository root, with the R2 keys
+   and `PULUMI_CONFIG_PASSPHRASE` already in the environment. `<stack>` is `test` or `prod`:
+
+   ```bash
+   export PULUMI_BACKEND_URL='<URL of the new backend>'
+   pulumi -C pulumi/clusters stack init <stack> --secrets-provider passphrase
+   pulumi -C pulumi/clusters stack import --stack <stack> --file "$PWD/<stack>.json"
+   ```
+
+   `incorrect passphrase` means that the export belongs to another passphrase. `init` can
+   write `pulumi/clusters/Pulumi.<stack>.yaml` with only a salt; do not commit it.
+3. Run a preview. It must show no difference before anybody runs an `up`. The configuration
+   is in `Pulumi.rehearsal.yaml` for `test` and in `Pulumi.main.yaml` for `prod`, not in the
+   file that `init` wrote. If the state is back in the usual bucket, use the comment
+   `/pulumi <stack> preview` on an open pull request: only CI holds the provider tokens. For
+   another backend, with the read-only provider tokens in the environment:
+
+   ```bash
+   pulumi -C pulumi/clusters preview --stack <stack> --diff \
+     --config-file "$PWD/pulumi/clusters/Pulumi.<rehearsal or main>.yaml"
+   ```
 4. Delete the decrypted file: `shred -u <stack>.json`.
 
 The export depends on one passphrase. The owner keeps it outside GitHub (section 4).

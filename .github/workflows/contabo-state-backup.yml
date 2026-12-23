@@ -149,6 +149,10 @@ jobs:
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # A scheduled and a manual run must not both find no open issue and create two.
+    concurrency:
+      group: contabo-state-backup-alert
+      cancel-in-progress: false
     permissions:
       actions: read
       issues: write

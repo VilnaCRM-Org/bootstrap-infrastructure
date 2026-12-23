@@ -156,6 +156,11 @@ def test_alert_job_reports_failures_and_missed_runs_without_a_secret() -> None:
         "actions": "read",
         "issues": "write",
     }
+    # One group for scheduled and manual runs: two alerts never race on the issue.
+    assert job["concurrency"] == {
+        "group": "contabo-state-backup-alert",
+        "cancel-in-progress": False,
+    }
     assert "secrets." not in yaml.safe_dump(job)
     ((run,),) = [[s["run"] for s in job["steps"]]]
     assert "contabo-state-backup.yml/runs?event=schedule" in run

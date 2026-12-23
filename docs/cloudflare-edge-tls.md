@@ -172,6 +172,12 @@ cached, and such a 404 can stay for a year. Run
 must be a 404 with `no-store` and without `immutable`, and the second one must
 not have `cf-cache-status: HIT`.
 
+The purge does not reach the browsers of visitors, and `curl` cannot see them. A browser
+that stored such a 404 before the rule was active can keep it for a year. The file name
+contains a hash of its content, so a release that changes the content of the chunk gives it
+a new name and repairs the page. Until then the visitor must clear the browser cache of the
+site. Prod avoids this only if the rule is active before the website serves its first page.
+
 ## Residual risks
 
 - The guard constrains only declared resources. Apply-job PR-head code holds

@@ -249,12 +249,13 @@ The key never leaves it.
    already has access.
 3. That admin checks the login and the group (`openssl req -noout -subject` on the
    decoded `spec.request`), applies it and approves it:
-   `kubectl --context vilna-test certificate approve admin-<login>` (the login in lower case). The certificate is in
+   `kubectl --kubeconfig ~/.config/vilna-kube/test-<approver>.yaml certificate approve admin-<login>`
+   (the login in lower case; `<approver>` is the login of the approving admin). The certificate is in
    `status.certificate` (base64). Delete the signing request afterwards.
 4. Save the certificate as `~/.config/vilna-kube/test-<login>.crt` and the cluster CA as
    `~/.config/vilna-kube/test-ca.crt`. The other admin sends their own `test-ca.crt`, or
    reads it with
-   `kubectl --context vilna-test -n default get configmap kube-root-ca.crt -o jsonpath='{.data.ca\.crt}'`.
+   `kubectl --kubeconfig ~/.config/vilna-kube/test-<approver>.yaml -n default get configmap kube-root-ca.crt -o jsonpath='{.data.ca\.crt}'`.
    Never send a kubeconfig or a `.key` file.
 5. `uv run python scripts/contabo_kube_access.py kubeconfig --environment test --login <login> --ca ~/.config/vilna-kube/test-ca.crt`
    refuses a certificate of another key, person or group and writes the kubeconfig.

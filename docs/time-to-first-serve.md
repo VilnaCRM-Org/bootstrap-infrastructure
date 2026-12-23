@@ -33,7 +33,7 @@ reinstall took 6 min 36 s
 
 | Milestone | Planned date | Actual date | Evidence |
 | --- | --- | --- | --- |
-| Holding page (apex, `www`, `app`) | not set | test: 2026-12-23; prod: not measured yet | test: `https://app.vilnacrmtest.com/` serves the holding page with 200 |
+| Holding page (apex, `www`, `app`) | not set | test: only `app`, 2026-12-23; prod: not measured yet | test: `https://app.vilnacrmtest.com/` serves the holding page with 200. The apex and `www` never served it, because the website took them first |
 | Website first serve (S19.6, P2) | not set | test: 2026-12-23; prod: not measured yet | test: `https://vilnacrmtest.com/version.json` names version 1.7.0, commit `614bbbba` |
 | First API (end of P2) | not set | not measured yet | not measured yet |
 | crm first serve (P4) | not set | not measured yet | not measured yet |
