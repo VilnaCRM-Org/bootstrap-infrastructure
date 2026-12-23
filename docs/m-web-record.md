@@ -64,6 +64,7 @@ preview shows anything else.
 
 | # | Step | The preview must show |
 | --- | --- | --- |
+| 0 | Create the backup buckets and locks of prod ([R2 buckets](r2-buckets.md)), apply. Not needed for the website | 13 creates: 5 buckets, 5 lifecycles, 3 locks |
 | 1 | Merge the prod values of the edge and the holding page (`platform/`), and check that both are Healthy | no Pulumi step |
 | 2 | Set `edgeTls.enabled: true` in `Pulumi.main.yaml`, apply, run the probe of [edge TLS](cloudflare-edge-tls.md) | 5 creates: 4 zone settings and 1 ruleset |
 | 3 | Look for old `A`, `AAAA` or `CNAME` records of the apex, `www` and `app`. On 2026-12-23 none existed | no Pulumi step |
