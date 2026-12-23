@@ -270,8 +270,10 @@ trivy image --scanners vuln --severity CRITICAL ghcr.io/vilnacrm-org/<service>@s
 ```
 
 The automatic releases do not ask for this scan: they accept an image of every workflow version
-since `SIGNER_FLOOR` in `scripts/_release_signatures.py`. Once every service has moved its pin,
-raise `SIGNER_FLOOR` to the first commit of `main` with the scan.
+since `SIGNER_FLOOR` in `scripts/_release_signatures.py`. Raise `SIGNER_FLOOR` to the
+first commit of `main` with the scan, but only when test and prod of every service run an image
+of the new workflow and nobody needs an older release for a rollback. A release that still waits
+in test would otherwise be refused for prod.
 
 ## Dependency updates
 
