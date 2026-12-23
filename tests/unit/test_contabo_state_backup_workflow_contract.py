@@ -168,6 +168,7 @@ def test_an_unencrypted_secret_fails_the_job_after_the_upload() -> None:
         ("", "same", 1),
         ("clean", "differs", 1),
         ("clean", "", 1),
+        ("found", "differs", 1),
     ):
         environment = {
             "PLAINTEXT": plaintext,
@@ -175,9 +176,15 @@ def test_an_unencrypted_secret_fails_the_job_after_the_upload() -> None:
             "PATH": "/usr/bin:/bin",
         }
         result = subprocess.run(
-            ["bash", "-c", last["run"]], env=environment, check=False
+            ["bash", "-c", last["run"]],
+            env=environment,
+            check=False,
+            capture_output=True,
+            text=True,
         )
         assert result.returncode == status
+        problems = (plaintext != "clean") + (content != "same")
+        assert result.stdout.count("::error::") == problems
 
 
 def test_alert_job_reports_failures_and_missed_runs_without_a_secret() -> None:

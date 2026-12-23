@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import email.message
+import http.client
 import io
 import json
 import re
@@ -1437,12 +1438,7 @@ def test_main_delegation_accepts_a_cloudflare_zone_without_a_credential(
         ),
         (_ns("ns.cloudflare.com.evil.test."), "its name servers are"),
         ({"Status": 3}, "its name servers are none"),
-        (["no object"], "HTTP 200"),
-        (urllib.error.URLError("offline"), "public DNS gave no answer"),
-        (
-            urllib.error.HTTPError("u", 503, "m", {}, None),  # type: ignore[arg-type]
-            "HTTP 503",
-        ),
+        ({"Answer": [None, ["x"]]}, "its name servers are none"),
     ],
 )
 def test_main_delegation_stops_a_run_whose_zone_is_not_active(
@@ -1462,6 +1458,36 @@ def test_main_delegation_stops_a_run_whose_zone_is_not_active(
     assert reason in error
     assert "H4: move the name servers" in error
     assert pauses == [stack.DNS_PAUSE] * (stack.DNS_ATTEMPTS - 1)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (["no object"], "HTTP 200"),
+        ({"Answer": 5}, "HTTP 200"),
+        (urllib.error.URLError("offline"), "offline"),
+        (http.client.IncompleteRead(b""), "IncompleteRead"),
+        (
+            urllib.error.HTTPError("u", 503, "m", {}, None),  # type: ignore[arg-type]
+            "HTTP 503",
+        ),
+    ],
+)
+def test_main_delegation_stops_without_an_answer_and_blames_no_registrar(
+    answer: Any,
+    reason: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(stack.time, "sleep", lambda _: None)
+    dns = _Dns(*[answer] * stack.DNS_ATTEMPTS)
+    argv = ["delegation", *ROOT_ARGS, "--stack", "main"]
+    assert stack.main(argv, environ={}, opener=dns) == stack.EXIT_REFUSED
+    error = capsys.readouterr().err
+    assert "cannot check the zone vilnacrm.com" in error
+    assert reason in error
+    assert "H4" not in error
+    assert dns.answers == []
 
 
 def test_delegation_recovers_after_one_failed_lookup(

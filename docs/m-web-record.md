@@ -66,6 +66,27 @@ when the stack files declare another number of servers.
 | Host placement (R53) | Open: ask Contabo support whether the three servers are on different hosts |
 | Size of E19 (website) | 32 engineer-days in 14 stories, from the plan. The owner keeps the scope and launches without the sign-up form |
 
+### Stories that are open at the launch
+
+The owner accepted on 2026-12-23 that the first serve in prod starts while these 28 stories
+are open ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)).
+They are finished after the launch. The decision covers no merge, no approval of an
+environment and no apply.
+
+| What is open | Stories |
+| --- | --- |
+| The launch itself closes it | [S1.4](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/385), [S3.10](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/416), [S8.7](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/463), [S8.8](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/464), [S9.9](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/476), [S19.5](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/584), [S36.9](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/691) |
+| A record, a decision or a drill is missing | [S0.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/370), [S0.7](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375), [S1.3](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/384), [S1.7](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/388), [S1.9](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/390), [S1.11](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/392), [S3.1](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/407), [S3.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/408), [S37.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/728), [S38.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/750), [S38.3](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/751), [S39.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/762), [S39.7](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/767), [S39.12](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/772) |
+| Code or evidence is missing | [S3.7](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/413), [S30.4](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/649), [S30.6](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/651), [S38.1](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/749), [S39.3](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/763), [S39.6](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/766), [S39.8](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/768) |
+
+The same decision changes four stories; the text is in
+[the epics](../specs/issue-307-k8s-native-platform/epics.md):
+
+- **Dropped:** in S39.8 the workflow of another repository that reads a secret, and in S30.6
+  the budget alert email.
+- **Moved:** from S37.2 the extra GitHub Apps and the audit-log alert to the later work of E37,
+  and from S39.7 the proof from empty accounts to S39.11.
+
 ### P0 items outside M-WEB
 
 The website does not need them. Each needs an owner and a date before the P1 exit. All

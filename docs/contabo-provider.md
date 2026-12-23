@@ -670,17 +670,11 @@ unless that change is first refreshed into the state.
   `rehearsal`. The `nodes` guard enforces this on the committed config. The
   `creates` guard limits `main` to its 2 declared, non-imported nodes and
   `rehearsal` to none.
-- Price of the EU Cloud VPS 8 NVMe: 12.70 EUR net a month per server plus 20
-  percent VAT (15.24 EUR). The 3 `main` servers cost 45.72 EUR a month
-  including VAT; the 2 `main` servers still to order cost 30.48 EUR a month
-  of that.
-- The `rehearsal` node is a UK VPS and is not priced at the EU rate above.
-  The owner's note puts the UK region at 3.25 EUR, and it is unverified
-  whether that is the region fee or the base price. Confirm the UK price
-  against the Contabo order page or the API `discover` output before the
-  cost ledger (S30.4) records it; until then the steady-state total is 45.72
-  EUR a month plus the unconfirmed UK price. The ledger with all lines and three
-  price scenarios is in [the M-WEB record](m-web-record.md#cost).
+- The prices are those of the order page, read by the owner on 2026-12-16 (issue 649): 17.00
+  EUR net a month for a Cloud VPS 8 NVMe on the monthly term, and 3.25 EUR more for the UK
+  region of the `rehearsal` node. With 20 percent VAT the 3 `main` servers cost 61.20 EUR a
+  month and the `rehearsal` server costs 24.30 EUR. No invoice is recorded yet. The ledger
+  with all lines and three price scenarios is in [the M-WEB record](m-web-record.md#cost).
 - Nothing is ordered by CI on its own. Through the reviewed workflow, a server can be ordered only by an
   approved `/pulumi prod up` whose reviewed preview shows a `create` for a
   declared, non-imported `main` node that no live server already has. The PR

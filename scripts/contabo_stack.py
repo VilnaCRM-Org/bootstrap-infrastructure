@@ -54,6 +54,7 @@ import urllib.request
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any, cast
 
@@ -463,12 +464,13 @@ def name_servers(zone: str, opener: Callable[..., Any]) -> list[str]:
         },
     )
     status, payload = _send(opener, request, 30.0)
-    if status != 200 or not isinstance(payload, dict):
-        raise StackError(f"the DNS lookup of {zone} failed: HTTP {status}")
+    answer = payload.get("Answer", []) if isinstance(payload, dict) else None
+    if status != 200 or not isinstance(answer, list):
+        raise StackError(f"unexpected answer, HTTP {status}")
     return sorted(
         str(record.get("data")).lower().rstrip(".")
-        for record in payload.get("Answer") or []
-        if record.get("type") == DNS_TYPE_NS
+        for record in answer
+        if isinstance(record, dict) and record.get("type") == DNS_TYPE_NS
     )
 
 
@@ -485,17 +487,22 @@ def check_delegation(zone: str, opener: Callable[..., Any]) -> list[str]:
             time.sleep(DNS_PAUSE)
         try:
             found = name_servers(zone, opener)
-        except (StackError, OSError) as error:
-            problem = f"public DNS gave no answer ({error})"
+        except (StackError, OSError, HTTPException) as error:
+            problem = (
+                f"cannot check the zone {zone}: public DNS gave no usable answer "
+                f"({type(error).__name__}: {error}). Nothing was changed. Run the "
+                "command again later; do not change the name servers for this"
+            )
             continue
         if found and all(name.endswith(CLOUDFLARE_NAME_SERVERS) for name in found):
             return found
-        problem = f"its name servers are {', '.join(found) or 'none'}"
-    raise StackError(
-        f"zone {zone} is not active on Cloudflare: {problem}. Nothing was changed. "
-        "H4: move the name servers at the registrar to the two that Cloudflare shows "
-        "for the zone, wait up to 48 hours, then run the command again"
-    )
+        problem = (
+            f"zone {zone} is not active on Cloudflare: its name servers are "
+            f"{', '.join(found) or 'none'}. Nothing was changed. H4: move the name "
+            "servers at the registrar to the two that Cloudflare shows for the zone, "
+            "wait up to 48 hours, then run the command again"
+        )
+    raise StackError(problem)
 
 
 # ----------------------------------------------------------------------- discover
