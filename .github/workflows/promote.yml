@@ -11,6 +11,12 @@ name: Promote
 on:
   schedule:
     - cron: '3,18,33,48 * * * *'
+  # Every end of `release-pr.yml` starts a run, because the schedule is hours late. Only
+  # the start is taken from it: this run uses the code of main and checks every gate.
+  workflow_run:
+    workflows: [Release PR]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}
@@ -26,6 +32,12 @@ defaults:
 jobs:
   dispatch-guard:
     name: Dispatch Guard
+    # A pull request may bring a workflow of the same name; it starts nothing here.
+    if: >-
+      github.event_name != 'workflow_run'
+      || (github.event.workflow_run.path == '.github/workflows/release-pr.yml'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && contains(fromJSON('["schedule","workflow_dispatch"]'), github.event.workflow_run.event))
     permissions: {}
     uses: ./.github/workflows/dispatch-guard.yml
     with:

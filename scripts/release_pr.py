@@ -4,6 +4,7 @@
   catalog, checks who merged its history, verifies its signatures and attestations and
   writes one plan per service. It needs no write token. A refused service does not
   stop the others. A build that lacks the files of the last release is only reported.
+  With ``--wait true`` it looks again for some hours until there is a release.
 * ``open`` opens the release pull request of a plan with the App token and closes
   the older ones. The pull request changes only ``deploy/chart/release.yaml``. With
   ``--auto-merge true`` it also waits for the required check and merges.
@@ -61,6 +62,10 @@ MERGE_WAIT = 15 * 60
 MERGE_PAUSE = 30
 # The third failed try in a row ends the wait; a short outage of GitHub does not.
 MAX_FAILURES = 3
+# A scheduled run looks for new builds this long, because GitHub starts most of the
+# scheduled runs hours late or never. GitHub ends every job after 6 hours.
+LOOK_WAIT = 5 * 60 * 60
+LOOK_PAUSE = 5 * 60
 
 
 class RefusedError(Exception):
@@ -290,7 +295,11 @@ class Publisher:
         record = ReleaseRecord(**plan.record)
         repo = f"{ORG}/{record.service}"
         base = main_commit(self.github, repo)
-        blob = self._unchanged(repo, base, plan)
+        found = self.github.file(repo, RELEASE_PATH, base)
+        if found is not None and found[0] == record.render():
+            # Another run has found the same build and was faster.
+            return f"{record.source_sha} is released already; nothing to do"
+        blob = self._unchanged(found, plan)
         branch = f"{BRANCH_PREFIX}{record.source_sha}"
         number, state = self._existing(repo, branch)
         if state == "closed" and not plan.forced:
@@ -304,9 +313,8 @@ class Publisher:
         state = self._merge(repo, number, head) if wanted else "open"
         return f"release pull request #{number} is {state}"
 
-    def _unchanged(self, repo: str, base: str, plan: Plan) -> str:
+    def _unchanged(self, found: tuple[str, str] | None, plan: Plan) -> str:
         """Return the blob of ``release.yaml``; refuse when a release came between."""
-        found = self.github.file(repo, RELEASE_PATH, base)
         current = parse(found[0], plan.service) if found else None
         if found is None or (current.source_sha if current else None) != plan.current:
             raise RefusedError("the released commit changed after the plan was made")
@@ -494,6 +502,7 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--service", default="")
     plan.add_argument("--source-sha", default="")
     plan.add_argument("--allow-stale-predecessor", default="")
+    plan.add_argument("--wait", default="")
     plan.add_argument("--output-dir", type=Path, required=True)
     plan.add_argument("--github-output", type=Path, required=True)
     opening = commands.add_parser("open")
@@ -516,31 +525,77 @@ def _select(root: Path, only: str, source_sha: str, allow_stale: bool) -> list[s
     return [only] if only else names
 
 
-def _plan_all(
-    args: argparse.Namespace, planner: Planner, env: Mapping[str, str]
-) -> None:
-    """Plan every selected service; list the open and the refused ones as outputs."""
-    outcome: dict[str, list[str]] = {"open": [], "refused": []}
-    args.output_dir.mkdir(parents=True, exist_ok=True)
-    allow_stale = args.allow_stale_predecessor == "true"
-    for service in _select(args.root, args.service, args.source_sha, allow_stale):
+@dataclass(frozen=True)
+class Outcome:
+    """What one look has found; ``outage`` when only GitHub or the registry failed."""
+
+    plans: tuple[Plan, ...]
+    refused: tuple[str, ...]
+    outage: bool
+
+
+def _look(
+    planner: Planner, services: Sequence[str], source_sha: str, allow_stale: bool
+) -> Outcome:
+    """Plan every service once and print what was found."""
+    plans, failed = [], {}
+    for service in services:
         try:
-            plan = planner.plan(service, args.source_sha or None, allow_stale)
+            plan = planner.plan(service, source_sha or None, allow_stale)
         except EXPECTED_ERRORS as error:
             print(f"::error::{service}: {error}")
-            outcome["refused"].append(service)
+            failed[service] = isinstance(error, HttpError)
             continue
         # A stale build waits for the next push, which is no error and needs no alert.
         prefix = "::notice::" if plan.action == "stale" else ""
         print(f"{prefix}{service}: {plan.action} ({plan.reason})")
         if plan.action == "open":
-            path = args.output_dir / f"{service}.json"
-            path.write_text(seal(asdict(plan), env, time.time()), encoding="utf-8")
-            outcome["open"].append(service)
+            plans.append(plan)
+    return Outcome(tuple(plans), tuple(failed), bool(failed) and all(failed.values()))
+
+
+def _look_until(
+    look: Callable[[], Outcome],
+    wait: bool,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> Outcome:
+    """Look until there is something to do; without ``wait`` look once.
+
+    A refused build ends the wait at once, so that the run reports it.
+    """
+    end = clock() + LOOK_WAIT
+    failures = 0
+    while True:
+        outcome = look()
+        failures = failures + 1 if outcome.outage else 0
+        done = outcome.plans or (outcome.refused and not outcome.outage)
+        if not wait or done or failures == MAX_FAILURES or clock() + LOOK_PAUSE > end:
+            return outcome
+        print(f"the next look is in {LOOK_PAUSE // 60} minutes", flush=True)
+        sleep(LOOK_PAUSE)
+
+
+def _plan_all(
+    args: argparse.Namespace, planner: Planner, env: Mapping[str, str]
+) -> None:
+    """Plan every selected service; list the open and the refused ones as outputs."""
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    allow_stale = args.allow_stale_predecessor == "true"
+    services = _select(args.root, args.service, args.source_sha, allow_stale)
+    outcome = _look_until(
+        lambda: _look(planner, services, args.source_sha, allow_stale),
+        args.wait == "true",
+        time.monotonic,
+        time.sleep,
+    )
+    for plan in outcome.plans:
+        path = args.output_dir / f"{plan.service}.json"
+        path.write_text(seal(asdict(plan), env, time.time()), encoding="utf-8")
+    names = {"open": [plan.service for plan in outcome.plans]}
+    names["refused"] = list(outcome.refused)
     with args.github_output.open("a", encoding="utf-8") as handle:
-        handle.writelines(
-            f"{key}={json.dumps(names)}\n" for key, names in outcome.items()
-        )
+        handle.writelines(f"{key}={json.dumps(names[key])}\n" for key in names)
 
 
 def _dispatch(

@@ -840,6 +840,10 @@ def test_a_state_from_anywhere_else_is_ignored(
     world.github.add_run(2, head_sha=OLDER)
     assert world.run("locate") == 0
     assert (world.root / "output").read_text() == "run-id=2\n"
+    # The end of a run of `release-pr.yml` starts one too.
+    world.github.add_run(4, event="workflow_run")
+    assert world.run("locate") == 0
+    assert (world.root / "output").read_text() == "run-id=4\n"
 
 
 def test_many_foreign_artifacts_never_hide_the_trusted_one(world: World) -> None:

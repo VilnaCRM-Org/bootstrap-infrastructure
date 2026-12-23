@@ -46,7 +46,14 @@ jobs:
     needs: dispatch-guard
     if: vars.RELEASE_AUTOMATION_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A scheduled run looks for hours (LOOK_WAIT in scripts/release_pr.py): GitHub starts
+    # most of the scheduled runs hours late or never.
+    timeout-minutes: 330
+    # One scheduled run looks at a time and the next one takes over. A run that a
+    # maintainer starts never waits for it.
+    concurrency:
+      group: release-pr-look-${{ github.event_name == 'schedule' && 'schedule' || github.run_id }}
+      cancel-in-progress: false
     permissions:
       contents: read
     outputs:
@@ -83,10 +90,12 @@ jobs:
           SOURCE_SHA: ${{ inputs.source-sha }}
           # Empty on the schedule; anything but `true` refuses such an image.
           ALLOW_STALE: ${{ inputs.allow-stale-predecessor }}
+          WAIT: ${{ github.event_name == 'schedule' }}
         run: |
           set -euo pipefail
           python3 scripts/release_pr.py plan --service "$SERVICE" \
             --source-sha "$SOURCE_SHA" --allow-stale-predecessor "$ALLOW_STALE" \
+            --wait "$WAIT" \
             --output-dir "$RUNNER_TEMP/plans" \
             --github-output "$GITHUB_OUTPUT" \
             | tee -a "$GITHUB_STEP_SUMMARY"

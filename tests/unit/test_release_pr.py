@@ -617,6 +617,12 @@ def test_a_release_that_happened_meanwhile_stops_the_run(current: str | None) ->
     assert github.writes == []
 
 
+def test_a_release_that_another_run_made_already_is_no_error() -> None:
+    github = FakeGitHub(record(C3).render())
+    assert publish(github, open_plan()).endswith("is released already; nothing to do")
+    assert github.writes == []
+
+
 def test_the_app_merges_only_what_it_verified_and_the_rules_allow() -> None:
     def merge(github: FakeGitHub) -> str:
         return Waiting(github).open()
@@ -810,7 +816,7 @@ def run_plan(
         self: rp.Planner, service: str, source_sha: str | None, allow_stale: bool
     ) -> rp.Plan:
         assert self.github.token == "read-token"
-        assert allow_stale is ("true" in argv)
+        assert allow_stale is ("true" in argv and "--wait" not in argv)
         assert source_sha == (C3 if "--source-sha" in argv else None)
         outcome = outcomes[service]
         if isinstance(outcome, Exception):
@@ -851,6 +857,96 @@ def test_plan_reports_open_and_refused_services(
     assert [item.name for item in (tmp_path / "plans").iterdir()] == ["website.json"]
     text = (tmp_path / "plans/website.json").read_text(encoding="utf-8")
     assert rp.Plan(**unseal(text, RUN, time.time())) == open_plan()
+
+
+class Looks:
+    """Answers of the planner, one per look, with a clock that only sleeping moves."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.now = 0.0
+        self.seen = 0
+
+    def plan(self, service: str, _source_sha: str | None, _stale: bool) -> rp.Plan:
+        answer = self.answers[min(self.seen, len(self.answers) - 1)]
+        self.seen += 1
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def run(self, wait: bool = True) -> rp.Outcome:
+        planner: Any = self
+        return rp._look_until(
+            lambda: rp._look(planner, ["website"], "", False),
+            wait,
+            lambda: self.now,
+            self.sleep,
+        )
+
+
+NOTHING = rp.Plan("website", "none", "no newer published commit")
+OUTAGE = web.HttpError(503, "x")
+
+
+@pytest.mark.parametrize(
+    ("answers", "looks"),
+    [
+        ((open_plan(),), 1),
+        ((NOTHING, NOTHING, open_plan()), 3),
+        ((rp.Plan("website", "stale", "waits"), open_plan()), 2),
+        ((OUTAGE, OUTAGE, NOTHING, OUTAGE, OUTAGE, open_plan()), 6),
+    ],
+)
+def test_a_scheduled_run_looks_until_there_is_a_release(
+    answers: tuple[Any, ...], looks: int
+) -> None:
+    world = Looks(*answers)
+    outcome = world.run()
+    assert outcome == rp.Outcome((open_plan(),), (), False)
+    assert (world.seen, world.now) == (looks, (looks - 1) * rp.LOOK_PAUSE)
+
+
+def test_the_look_for_a_release_is_bounded() -> None:
+    world = Looks(NOTHING)
+    assert world.run() == rp.Outcome((), (), False)
+    assert world.now == rp.LOOK_WAIT
+
+
+@pytest.mark.parametrize(
+    ("answer", "looks"), [(rp.RefusedError("no"), 1), (OUTAGE, rp.MAX_FAILURES)]
+)
+def test_a_refused_build_and_a_lasting_outage_end_the_look(
+    answer: Exception, looks: int
+) -> None:
+    world = Looks(answer)
+    assert world.run().refused == ("website",)
+    assert world.seen == looks
+
+
+@pytest.mark.parametrize("answer", [NOTHING, OUTAGE, open_plan()])
+def test_a_run_by_hand_looks_once(answer: Any) -> None:
+    world = Looks(answer)
+    world.run(wait=False)
+    assert (world.seen, world.now) == (1, 0)
+
+
+@pytest.mark.parametrize(("value", "waits"), [("true", True), ("false", False)])
+def test_only_true_makes_the_plan_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, waits: bool
+) -> None:
+    seen: list[bool] = []
+
+    def look_until(look: Any, wait: bool, *_clock: Any) -> rp.Outcome:
+        seen.append(wait)
+        return look()
+
+    monkeypatch.setattr(rp, "_look_until", look_until)
+    code, outputs = run_plan(tmp_path, monkeypatch, "--wait", value)
+    assert code == 0 and outputs == {"open": ["website"], "refused": ["crm"]}
+    assert seen == [waits]
 
 
 def test_plan_can_be_limited_to_one_service_and_commit(

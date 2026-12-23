@@ -53,11 +53,12 @@ GitHub reports a conflict.
 
 - **A release pull request can come hours late.** When a publish is finished and no pull request opens, a maintainer
   starts **Release PR** by hand (Actions, or `gh workflow run release-pr.yml`). The publish workflow does not
-  start it, because a service holds no credential for this repository.
+  start it, because a service holds no credential for this repository. A scheduled run looks every 5 minutes for 5 hours,
+  until it finds a release, and the next one takes over. So the pull request is late only while no run looks.
 - **An open release pull request is merged in the same run** when the [automatic merge](automatic-releases.md) is on.
 - **One run of `promote.yml` waits through the whole soak.** While only time is missing, it looks again every 15 minutes
-  for up to 3 hours and 30 minutes, and then promotes. Only its start can be late. To save that time, start **Promote** by
-  hand after the merge of the release pull request.
+  for up to 3 hours and 30 minutes, and then promotes. Every end of `release-pr.yml` starts it. That is early enough only
+  when the same run has merged the release. After a merge by a person, start **Promote** by hand to save the time.
 - **The watch of prod starts in the same run as the promotion.** After **Service rollback** start **Promote** by hand, or
   the watch begins with the next scheduled run.
 

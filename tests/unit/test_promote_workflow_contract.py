@@ -42,9 +42,14 @@ def step(prefix: str, name: str | None = None) -> dict[str, Any]:
     return found[0]
 
 
-def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
+def test_only_the_schedule_a_release_run_and_the_maintainers_can_start_it() -> None:
     assert DOCUMENT[True] == {
         "schedule": [{"cron": "3,18,33,48 * * * *"}],
+        "workflow_run": {
+            "workflows": ["Release PR"],
+            "types": ["completed"],
+            "branches": ["main"],
+        },
         "workflow_dispatch": None,
     }
     guard = JOBS["dispatch-guard"]
@@ -56,6 +61,33 @@ def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
         "&& github.ref == 'refs/heads/main' "
         f"&& {SAME_ACTOR}"
     )
+
+
+def test_a_workflow_with_the_name_of_the_release_run_starts_nothing() -> None:
+    release = yaml.safe_load((ROOT / ".github/workflows/release-pr.yml").read_text())
+    assert release["name"] == "Release PR"
+    assert JOBS["dispatch-guard"]["if"].split() == [
+        "github.event_name",
+        "!=",
+        "'workflow_run'",
+        "||",
+        "(github.event.workflow_run.path",
+        "==",
+        "'.github/workflows/release-pr.yml'",
+        "&&",
+        "github.event.workflow_run.head_repository.full_name",
+        "==",
+        "github.repository",
+        "&&",
+        """contains(fromJSON('["schedule","workflow_dispatch"]'),""",
+        "github.event.workflow_run.event))",
+    ]
+    # Every other job needs a guard that has passed.
+    for name in ("watch", "settle"):
+        assert "needs.dispatch-guard.result == 'success'" in JOBS[name]["if"]
+    assert "always()" not in SELECT["if"] + JOBS["promote"]["if"]
+    # Nothing of the run that started this one is used.
+    assert TEXT.count("github.event.workflow_run.") == 3
 
 
 def test_the_selection_reads_only_and_holds_no_secret() -> None:

@@ -89,6 +89,20 @@ def test_the_job_outlives_the_wait_for_the_check() -> None:
     assert JOBS["open"]["concurrency"]["cancel-in-progress"] is False
 
 
+def test_only_a_scheduled_run_looks_for_hours_and_blocks_no_maintainer() -> None:
+    plan = JOBS["plan"]
+    step = next(item for item in steps("plan") if item.get("id") == "plan")
+    assert step["env"]["WAIT"] == "${{ github.event_name == 'schedule' }}"
+    assert '--wait "$WAIT"' in step["run"]
+    # The rest is for the set-up and the last look. GitHub ends a job after 6 hours.
+    assert rp.LOOK_WAIT + 20 * 60 <= plan["timeout-minutes"] * 60 < 6 * 60 * 60
+    assert plan["concurrency"] == {
+        "group": "release-pr-look-${{ github.event_name == 'schedule' "
+        "&& 'schedule' || github.run_id }}",
+        "cancel-in-progress": False,
+    }
+
+
 def test_the_job_with_the_key_builds_and_installs_nothing() -> None:
     for item in steps("open"):
         run = item.get("run", "")

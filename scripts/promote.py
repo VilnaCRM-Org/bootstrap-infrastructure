@@ -53,6 +53,7 @@ from release_record import ORG, RecordError, ReleaseRecord
 
 REPOSITORY = f"{ORG}/bootstrap-infrastructure"
 WORKFLOW = ".github/workflows/promote.yml"
+STARTS = frozenset({"schedule", "workflow_dispatch", "workflow_run"})
 SOAK = 2 * 60 * 60
 # A rollout has an hour, like in prod, and Argo CD some minutes before it.
 LATE = 75 * 60
@@ -92,7 +93,7 @@ def _trusted(github: GitHub, run: Mapping[str, Any], main: str) -> bool:
     workflow file.
     """
     path = run["path"].partition("@")[0]
-    if path != WORKFLOW or run["event"] not in {"schedule", "workflow_dispatch"}:
+    if path != WORKFLOW or run["event"] not in STARTS:
         return False
     ran = run["head_sha"]
     return ran == main or descends(github, REPOSITORY, ran, main)
