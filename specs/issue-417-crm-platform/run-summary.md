@@ -23,11 +23,14 @@ Fresh agents, read-only.
 | `86f35107` | PASS, two low findings | CONFIRMED, four small findings | |
 | `7ee24ebe` | PASS | | |
 | `f8501913`, `main` merged | PASS | | PASS, with the unit run and the e2e of the pull request as conditions |
+| `6aa9234d`, after the first CI run | PASS | | |
 
 All findings of the change are fixed, except one low: the entry point of the synthetic load has no host per service.
 The runbook has a check for it in step 2.
 
-After `f8501913` came only two edits of unit tests and this file.
+After `f8501913` came two edits of unit tests, `main` with #892, and the fixes for the first CI run: a type and a complexity
+error in `contabo_preapply_guard.py`, parentheses in the conditions of `promote.yml` that the checker of the dispatch guard
+needs, and the indentation of one fixture. None changes what the code does. The affected suites passed again (1282 tests).
 
 ## Checks on `f8501913`
 
