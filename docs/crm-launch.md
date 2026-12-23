@@ -153,13 +153,17 @@ delete the DNS record ([Removing a record](cloudflare-access.md)), and `serve: f
 Nothing older exists, so the workflow cannot go back by itself.
 
 1. [Holding page back](#holding-page-back).
-2. Publish a repaired version and release it in test. When `app` shows the holding page, the owner closes the `hold-prod`
-   issue. No promotion starts before that.
-3. Prepare one commit that hands `app` to the CRM again: the namespace of the CRM back in the listener `app`, in
-   `loadNamespaces` and in `kubernetesGateway.namespaces`, and in the holding page `hostnames: []` with `parked: true`.
-4. Start **Promote** with `service=crm`. When `deploy/prod` has the new commit, merge the prepared commit at once. The watch
-   waits an hour for the first answer of the new version, and the holding page does not count as one. Without this commit
-   the new version fails too.
+2. Publish a repaired version and release it in test. The open `hold-prod` issue stops its promotion.
+3. Prepare one pull request that hands `app` to the CRM again: the namespace of the CRM back in the listener `app`, in
+   `loadNamespaces` and in `kubernetesGateway.namespaces`, and in the holding page `hostnames: []` with `parked: true`. It
+   must be green and ready to merge.
+4. The owner decides about the time of the canary: after step 6 the failed version can answer visitors again until the
+   repaired one has replaced it. If it is not safe to show, do not go on; find another way first.
+5. Only now the owner closes the `hold-prod` issue. From here a scheduled run can promote at any time. Start **Promote**
+   with `service=crm` and do not wait for the schedule.
+6. When `deploy/prod` has the new commit, merge the prepared pull request at once. The watch waits an hour for the first
+   answer of the new version, and the holding page does not count as one. Without this merge the new version fails too, and
+   a failed version is never promoted again.
 
 ## Does it fit?
 
