@@ -33,7 +33,7 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 | Story | Proven | Still missing |
 | --- | --- | --- |
 | S30.4 | Displayed and crossed-out prices, region fee, setup fee and rate, read by the owner ([ledger notes](m-web-record.md#cost)); a total over 125 USD is flagged by the script | **Ready** |
-| S30.6 | Three scenarios under the cap; lines and decisions in the ledger; memory marked as planning values | **Ready** |
+| S30.6 | Three scenarios under the cap; lines and decisions in the ledger; memory marked as planning values | Ready after the merge of [#898](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/898), which adds the re-check with the measured memory figures to S0.9 |
 | S1.3 | No port answers on the four addresses | Packet capture (17). From outside nobody can see which of the two filters dropped a packet (9b) |
 | S1.4 | No plaintext secret in the state: [run 51386013026](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51386013026); H1 to H3 have an owner and a date | List of the token grants (12) |
 | S1.7 | Number and product of the servers are checked before every `up`. The node drill belongs to S29.4 | Term of the orders (3), answer about the hosts (11) |
