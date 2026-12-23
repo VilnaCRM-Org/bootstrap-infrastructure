@@ -146,11 +146,14 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Rollouts they run.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
+# `databases` puts one sealed password into those of user-service
+# (ADDON_FOREIGN_OBJECTS).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the three others, and
 # `replicator` writes its copies in `edge`.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
     "argo-rollouts-crm": ("crm", "crm-test"),
+    "databases": ("user-service", "user-service-test"),
     "observability": (
         "argo-rollouts",
         "cert-manager",
@@ -162,6 +165,16 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "replicator": ("edge",),
     "sealed-secrets": ("kube-system", "cert-manager", "databases", "observability"),
     "status-page": ("edge", "holding-page", "website-test"),
+}
+# The only objects besides RBAC that an add-on may write outside its own namespace
+# (PT015).
+ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
+    "databases": frozenset(
+        {
+            "SealedSecret/user-service/pg-role-users",
+            "SealedSecret/user-service-test/pg-role-users",
+        }
+    ),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
@@ -2996,7 +3009,8 @@ def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]
         f"{'/'.join(filter(None, key))} differs from the render"
         for key in sorted(changed)
     ]
-    for item in _foreign_objects(docs, name):
+    allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
+    for item in (i for i in _foreign_objects(docs, name) if i not in allowed):
         problems.append(f"{item} is not allowed outside the namespace {name}")
     return problems
 

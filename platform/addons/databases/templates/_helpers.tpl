@@ -30,12 +30,15 @@ app.kubernetes.io/name: plugin-barman-cloud
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{/* A SealedSecret with strict scope: (dict "name" "type" "kept" "annotations" "data" "encrypted"). */}}
+{{/* A SealedSecret with strict scope: (dict "name" "type" "kept" "data" "encrypted"), and "namespace" when it is not the one of the add-on. */}}
 {{- define "databases.sealedSecret" -}}
 apiVersion: bitnami.com/v1alpha1
 kind: SealedSecret
 metadata:
   name: {{ .name }}
+  {{- with .namespace }}
+  namespace: {{ . }}
+  {{- end }}
   annotations:
     {{- toYaml .kept | nindent 4 }}
 spec:
@@ -46,13 +49,12 @@ spec:
   template:
     metadata:
       name: {{ .name }}
+      {{- with .namespace }}
+      namespace: {{ . }}
+      {{- end }}
       labels:
         # The operator reads a changed Secret at once.
         cnpg.io/reload: "true"
-      {{- with .annotations }}
-      annotations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
     type: {{ .type }}
     {{- with .data }}
     data:

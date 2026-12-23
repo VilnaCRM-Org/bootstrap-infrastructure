@@ -56,12 +56,17 @@ databases:
     pooled: false
     direct: 30
     encryptedPassword: ""
-  # Direct: the migration Job.
+  # Direct: the migration Job. It runs before the objects of its own chart exist, so this
+  # add-on puts the Secret `copy.secret` into `namespace`: the same password, sealed for that
+  # namespace. Empty, there is no copy; the namespace must exist first.
   users:
     namespace: user-service
     pooled: true
     direct: 5
     encryptedPassword: ""
+    copy:
+      secret: pg-role-users
+      encryptedPassword: ""
 
 pooler:
   image:
@@ -165,7 +170,7 @@ cloudnative-pg:
     tag: 1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
   # Only this namespace. The operator may write Secrets and Roles, so it gets them where
   # the databases are. It also writes its own two webhook configurations, and a taken-over
-  # operator could widen those (docs/databases.md, "Accepted risk").
+  # operator could widen those (docs/databases.md, "Open risk").
   config:
     clusterWide: false
   # templates/rbac.yaml has the rights, without those of the parts that are not used.

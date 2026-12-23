@@ -120,7 +120,7 @@ tests:
           value: statement_timeout,lock_timeout,idle_in_transaction_session_timeout,plan_cache_mode
 
   # Secrets
-  - it: a password names only the namespace of its service
+  - it: a password goes into a login Secret that nothing copies
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     template: templates/secrets.yaml
     documentSelector: {path: metadata.name, value: users-login}
@@ -129,9 +129,7 @@ tests:
       - equal: {path: spec.encryptedData, value: {password: AgUsers=}}
       - equal: {path: spec.template.type, value: kubernetes.io/basic-auth}
       - equal: {path: spec.template.data, value: {username: users}}
-      - equal:
-          path: spec.template.metadata.annotations
-          value: {replicator.v1.mittwald.de/replicate-to: user-service-test}
+      - notExists: {path: spec.template.metadata.annotations}
   - it: a missing sealed value stops the render and is named
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     set: {databases.core.encryptedPassword: ""}
@@ -144,6 +142,27 @@ tests:
     template: templates/secrets.yaml
     asserts:
       - failedTemplate: {errorPattern: "sealed value sse-key of Secret backup-s3 is required"}
+  - it: prod does not start without backups
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.allowFirstRelease: true, backup.enabled: false}
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "backup.enabled must stay true"}
+  - it: the migration of user-service gets the password in its own namespace
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/secrets.yaml
+    documentSelector: {path: metadata.name, value: pg-role-users}
+    asserts:
+      - equal: {path: metadata.namespace, value: user-service-test}
+      - equal: {path: spec.template.metadata.namespace, value: user-service-test}
+      - equal: {path: spec.template.data.username, value: users}
+      - equal: {path: spec.encryptedData.password, value: AgUsersCopy=}
+  - it: without a sealed value there is no copy
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {databases.users.copy.encryptedPassword: ""}
+    template: templates/secrets.yaml
+    asserts:
+      - hasDocuments: {count: 6}
   - it: what the cluster needs stays when a switch is turned off
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     template: templates/secrets.yaml

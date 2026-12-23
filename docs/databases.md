@@ -34,24 +34,18 @@ A new service needs one entry, its password and its namespace. Its pods need the
 `vilna.io/egress-databases: "true"`: the network policies admit only labelled pods of the
 namespaces that the map names.
 
-The password is the Secret `<name>-login` (`username`, `password`) in `databases`. The
-service needs the same Secret in its own namespace. **No way to bring it there is open
-today.** The owner has to choose one before a service connects:
+The password is the Secret `<name>-login` (`username`, `password`) in `databases`. How it
+reaches the service:
 
-- **Replicator.** The Secret already carries the annotation for the add-on `replicator`. The
-  add-on now copies only from `cert-manager`, only to `edge`, and no Secrets. It would need
-  `replicationEnabled.secrets`, `databases` in `pushAllowedSourceNamespaces`, the namespaces
-  of the services in `targets`, and its AppProject and pinned Roles to match. It would then
-  read every Secret of the cluster, the sealing key included
-  ([Platform tree](platform-tree.md), step 6).
-- **Seal twice.** The owner seals the same password a second time for the namespace of the
-  service. Sealed Secrets must then work in that namespace, and a rotation touches two files.
+| Service | Way | State |
+| --- | --- | --- |
+| user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs the namespace and Sealed Secrets in it |
+| core-service | The same way, with `databases.core.copy`, its namespaces in the AppProject and in `ADDON_FOREIGN_OBJECTS` (PT015) | Follows with its move to PostgreSQL |
+| api-gateway | **Open.** Its namespace has routes, so Traefik reads its Secrets (ADR-52), and Sealed Secrets may not work there | Needs a decision, for example Traefik without that right |
 
-Both ways are closed for a namespace with routes, because Traefik reads the Secrets of those
-(ADR-52). `api-gateway` has routes, so the login of the gateway needs another decision first,
-for example Traefik without the right to read its Secrets. Do not add `api-gateway` to
-`targets` or `additionalNamespaces` as a shortcut: the password would then be readable by the
-proxy that faces the internet.
+Do not add `api-gateway` to `additionalNamespaces` as a shortcut: the password would then be
+readable by the proxy that faces the internet. The replicator is no way either: it would have
+to read every Secret of the cluster, the sealing key included.
 
 ## Pooler
 
@@ -141,10 +135,14 @@ uses the key for the request and does not keep it, so another token that can rea
 gets nothing ([R2 buckets](r2-buckets.md), R2). It does not protect against Cloudflare itself.
 **Without the key no backup can be restored**, so it is in the escrow (owner step 2). Never
 change it in place: old objects would become unreadable. A new key needs a new
-`destinationPath`.
+`destinationPath`, and the old key stays in the escrow until the old archive has expired. To
+restore from that archive, make a second ObjectStore with the old key and path.
 
 The database can delete its own backups, because its token may write to the bucket and the
-bucket has no lock. Before prod data moves, the copy to `backups-copy-locked` must work.
+bucket has no lock. Before prod data moves, the copy to `backups-copy-locked` must work. That
+copy does not exist yet. Reading an encrypted object needs the key, so the job that copies has
+to hold it: run it in the cluster or in a protected environment, never in a workflow that
+every branch can start, and restore from the copy once.
 
 A restore never touches `pg`. It makes a second cluster from the archive:
 
@@ -239,7 +237,7 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    second one seals it for `backup.encryptedCredentials.sse-key`:
 
    ```bash
-   (set -o pipefail; umask 077; openssl rand -base64 32 | tr -d '\n' | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out "$ESCROW_DIR/backup-sse-key-test.enc")
+   (set -eo pipefail; umask 077; [ ! -e "$ESCROW_DIR/backup-sse-key-test.enc" ] || { echo "The key exists; do not replace it"; exit 1; }; openssl rand -base64 32 | tr -d '\n' | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out "$ESCROW_DIR/backup-sse-key-test.enc")
    ```
 
    ```bash
@@ -254,15 +252,15 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    (set -eo pipefail; umask 077; d=$(mktemp -d -p /dev/shm); trap 'rm -rf "$d"' EXIT; for s in server:barman-cloud:serverAuth client:barman-cloud-client:clientAuth; do IFS=: read -r side name use <<< "$s"; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -addext "extendedKeyUsage=$use" -keyout "$d/$side.key" -out "$d/$side.crt"; for f in crt key; do echo "plugin.encryptedTls.$side.$f:"; kubeseal --raw --scope strict --namespace databases --name "barman-cloud-$side-tls" --cert sealing-test.crt --from-file="$d/$side.$f"; echo; done; done)
    ```
 
-4. Decide how a password reaches the service ([Databases and logins](#databases-and-logins)).
-   This comes before step 5: for sealing twice, each password must be sealed for both
-   namespaces in the same run, because nobody can read it afterwards.
-5. Make and seal one password per service. Nothing prints the password itself:
+4. Make and seal the passwords. Nothing prints a password itself, and nobody can read it
+   later, so every sealed form of one password comes from the same run:
 
    ```bash
-   (set -eo pipefail; for name in core gateway users; do echo "databases.$name.encryptedPassword:"; openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --scope strict --namespace databases --name "$name-login" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
+   (set -eo pipefail; seal() { kubeseal --raw --scope strict --namespace "$1" --name "$2" --cert sealing-test.crt --from-file=/dev/stdin; echo; }; for name in core gateway users; do p=$(openssl rand -hex 24); echo "databases.$name.encryptedPassword:"; printf %s "$p" | seal databases "$name-login"; [ "$name" = users ] || continue; echo "databases.users.copy.encryptedPassword:"; printf %s "$p" | seal user-service-test pg-role-users; echo "user-service, sealedSecrets.secret.encryptedData.DATABASE_URL:"; printf 'postgres://users:%s@pg-pooler.databases.svc:5432/users?sslmode=require' "$p" | seal user-service-test user-service; done)
    ```
 
+   For prod take `sealing-prod.crt` and the namespace `user-service`.
+5. Decide how the gateway gets its password ([Databases and logins](#databases-and-logins)).
 6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
    record.
 
@@ -275,17 +273,17 @@ One pull request per step, test completely before prod. Refresh the digests in
 | --- | --- | --- |
 | 1. Namespace | `databases: true` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with the Roles that `local` has in `platform/rbac/sealed-secrets.yaml` | Both Applications are Healthy |
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
-| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0` and the copy to `backups-copy-locked` | The Cluster is Ready and the first base backup is completed |
+| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing` |
-| 5. Restore drill | Story S2.8 | The rows of the chosen time |
-| 6. Services | The way for the passwords (owner step 4), then the connection of each service in its own chart | Its readiness probe |
+| 5. Restore drill | Story S2.8, with the key from the escrow file, not from the cluster | The rows of the chosen time |
+| 6. Services | For user-service: the namespace, then `databases.users.copy.encryptedPassword`, then the connection of each service in its own chart | Its readiness probe |
 
-## Accepted risk
+## Open risk
 
 The operator may patch its own two webhook configurations. Kubernetes limits that right to the
 objects, not to their content, so somebody who takes over the operator pod could point a
 webhook at other kinds of objects in the whole cluster. The operator needs the right to renew
-its certificate.
+its certificate. The owner has not accepted this risk yet; `enabled: true` in prod does.
 
 ## Upgrades
 

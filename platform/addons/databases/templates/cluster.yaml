@@ -4,6 +4,9 @@
 {{- if and (regexMatch "^[0-9]+[.]0-" $cluster.image.tag) (not $cluster.allowFirstRelease) }}
 {{- fail "cluster.image is the first release of a major version; wait for the next one (docs/databases.md)" }}
 {{- end }}
+{{- if and (not $backup.enabled) (gt (int $cluster.instances) 1) }}
+{{- fail "backup.enabled must stay true for a cluster with standbys" }}
+{{- end }}
 {{- if ge (int $cluster.synchronousStandbys) (int $cluster.instances) }}
 {{- fail "cluster.synchronousStandbys must be less than cluster.instances" }}
 {{- end }}
@@ -52,7 +55,8 @@ spec:
       wal_compression: "on"
       pg_stat_statements.track: top
       log_min_duration_statement: 1s
-      # Slow statements without their values: those can be customer data.
+      # Slow statements without their bind values: those can be customer data. A value that
+      # a service writes into the text of a statement is still logged.
       log_parameter_max_length: "0"
       log_parameter_max_length_on_error: "0"
       {{- toYaml $cluster.parameters | nindent 6 }}
