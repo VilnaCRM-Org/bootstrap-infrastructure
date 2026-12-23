@@ -681,7 +681,8 @@ unless that change is first refreshed into the state.
   whether that is the region fee or the base price. Confirm the UK price
   against the Contabo order page or the API `discover` output before the
   cost ledger (S30.4) records it; until then the steady-state total is 45.72
-  EUR a month plus the unconfirmed UK price.
+  EUR a month plus the unconfirmed UK price. The ledger with all lines and three
+  price scenarios is in [the M-WEB record](m-web-record.md#cost).
 - Nothing is ordered by CI on its own. Through the reviewed workflow, a server can be ordered only by an
   approved `/pulumi prod up` whose reviewed preview shows a `create` for a
   declared, non-imported `main` node that no live server already has. The PR

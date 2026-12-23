@@ -1253,6 +1253,13 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
     }
 
 
+def _is_access_team(value: object) -> bool:
+    """Return True for an unset team or a valid team name."""
+    return value is None or (
+        isinstance(value, str) and ZT_ACCESS_TEAM.fullmatch(value) is not None
+    )
+
+
 def _parse_status_page(
     config: Mapping[str, Any], stack: str, label: str
 ) -> dict[str, Any]:
@@ -1275,9 +1282,7 @@ def _parse_status_page(
             "and accessTeam"
         )
     team = raw.get("accessTeam")
-    if team is not None and not (
-        isinstance(team, str) and ZT_ACCESS_TEAM.fullmatch(team)
-    ):
+    if not _is_access_team(team):
         raise GuardInputError(
             f"{label} zeroTrust.statusPage.accessTeam must be a team name"
         )
@@ -2247,6 +2252,19 @@ def _zt_diff_mapping(
     return found
 
 
+def _zt_diff_list(
+    path: str, actual: object, expected: list[Any], slots: dict[str, Any]
+) -> list[str]:
+    """Compare two lists item by item; another length differs as a whole."""
+    if not (isinstance(actual, list) and len(actual) == len(expected)):
+        return [_zt_mismatch(path, actual, expected)]
+    return [
+        item
+        for index, (a, e) in enumerate(zip(actual, expected, strict=True))
+        for item in _zt_diff(f"{path}[{index}]", a, e, slots)
+    ]
+
+
 def _zt_diff(
     path: str, actual: object, expected: object, slots: dict[str, Any]
 ) -> list[str]:
@@ -2261,13 +2279,7 @@ def _zt_diff(
     if isinstance(expected, dict):
         return _zt_diff_mapping(path, actual, expected, slots)
     if isinstance(expected, list):
-        if not (isinstance(actual, list) and len(actual) == len(expected)):
-            return [_zt_mismatch(path, actual, expected)]
-        return [
-            item
-            for index, (a, e) in enumerate(zip(actual, expected, strict=True))
-            for item in _zt_diff(f"{path}[{index}]", a, e, slots)
-        ]
+        return _zt_diff_list(path, actual, expected, slots)
     if actual == expected and type(actual) is type(expected):
         return []
     return [_zt_mismatch(path, actual, expected)]

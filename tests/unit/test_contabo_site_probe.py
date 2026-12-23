@@ -1,0 +1,149 @@
+"""Unit tests of the external host probe (issue 392) and of its workflow."""
+
+from __future__ import annotations
+
+import email.message
+import sys
+import types
+import urllib.error
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import contabo_site_probe as probe  # noqa: E402
+
+STACKS = ROOT / "pulumi" / "clusters"
+WORKFLOW = ROOT / ".github" / "workflows" / "contabo-site-probe.yml"
+LOGIN = "https://team.cloudflareaccess.com/cdn-cgi/access/login/x"
+
+
+class _Answer:
+    """A context manager with a status, like the answer of urllib."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+
+    def __enter__(self) -> _Answer:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+
+def _opener(status: int, location: str | None = None) -> Any:
+    """Return an opener that answers like ``default_opener`` does."""
+
+    def open_(call: Any, timeout: int) -> _Answer:
+        assert timeout == probe.TIMEOUT
+        if status == 200:
+            return _Answer(status)
+        headers = email.message.Message()
+        if location:
+            headers["Location"] = location
+        raise urllib.error.HTTPError(call.full_url, status, "x", headers, None)
+
+    return open_
+
+
+def _config(stack: str, change: Any = None) -> str:
+    document = yaml.safe_load((STACKS / f"Pulumi.{stack}.yaml").read_text("utf-8"))
+    if change:
+        document["config"]["contabo-clusters:zeroTrust"]["publicHosts"].update(change)
+    return yaml.safe_dump(document)
+
+
+def test_hosts_of_the_test_stack() -> None:
+    zone = "vilnacrmtest.com"
+    assert probe.targets(_config("rehearsal"), "rehearsal") == [
+        probe.Target(f"app.{zone}", False),
+        probe.Target(f"kube-rehearsal-1.{zone}", True),
+        probe.Target(f"status.{zone}", True),
+        probe.Target(zone, False),
+        probe.Target(f"www.{zone}", False),
+    ]
+
+
+def test_public_hosts_count_only_while_they_are_served() -> None:
+    on = {"enabled": True, "serve": True, "hosts": ["apex", "flags"]}
+    public = [t.host for t in probe.targets(_config("main", on), "main") if not t.login]
+    assert public == ["vilnacrm.com"]
+    off = on | {"serve": False}
+    assert all(t.login for t in probe.targets(_config("main", off), "main"))
+
+
+@pytest.mark.parametrize(
+    ("status", "location", "login", "good"),
+    [
+        (200, None, False, True),
+        (404, None, False, False),
+        (302, LOGIN, False, False),
+        (302, LOGIN, True, True),
+        (200, None, True, False),
+        (302, "https://cloudflareaccess.com.example/x", True, False),
+        (302, None, True, False),
+        (403, LOGIN, True, False),
+    ],
+)
+def test_one_answer(status: int, location: str | None, login: bool, good: bool) -> None:
+    found = probe.problem(_opener(status, location), probe.Target("a.test", login))
+    assert (found is None) is good
+
+
+def test_a_network_error_is_a_problem() -> None:
+    def broken(*_: object, **__: object) -> None:
+        raise TimeoutError
+
+    assert probe.problem(broken, probe.Target("a.test", False)) == "TimeoutError"
+
+
+def test_a_short_failure_is_tried_again() -> None:
+    openers = iter([_opener(502), _opener(200)])
+    pauses: list[float] = []
+
+    def flaky(call: Any, timeout: int) -> Any:
+        return next(openers)(call, timeout=timeout)
+
+    target = probe.Target("a.test", False)
+    assert probe.probe(flaky, target, pauses.append) is None
+    assert pauses == [probe.PAUSE]
+    assert probe.probe(_opener(502), target, pauses.append)
+    assert len(pauses) == 1 + probe.ATTEMPTS - 1
+
+
+def test_main_reports_every_host(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(probe, "time", types.SimpleNamespace(sleep=lambda _: None))
+    monkeypatch.setattr(probe, "default_opener", lambda: _opener(200))
+    path = str(STACKS / "Pulumi.rehearsal.yaml")
+    assert probe.main([path]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert "- vilnacrmtest.com: ok" in lines
+    assert any("status.vilnacrmtest.com: status 200, expected" in x for x in lines)
+    only_public = [probe.Target("a.test", False)]
+    monkeypatch.setattr(probe, "targets", lambda *_: only_public)
+    assert probe.main([path]) == 0
+
+
+def test_workflow_probes_both_stacks_without_a_secret() -> None:
+    text = WORKFLOW.read_text("utf-8")
+    document: dict[Any, Any] = yaml.safe_load(text)
+    assert set(document[True]) == {"schedule", "workflow_dispatch"}
+    assert document["permissions"] == {}
+    job = document["jobs"]["probe"]
+    assert job["needs"] == "dispatch-guard"
+    assert job["permissions"] == {"contents": "read", "issues": "write"}
+    assert "secrets." not in text
+    assert job["steps"][0]["with"]["ref"] == (
+        "${{ github.event.repository.default_branch }}"
+    )
+    run = job["steps"][-1]["run"]
+    for stack in ("main", "rehearsal"):
+        assert f"pulumi/clusters/Pulumi.{stack}.yaml" in run
+    for command in ("gh issue create", "gh issue close"):
+        assert command in run

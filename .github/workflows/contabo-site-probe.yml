@@ -1,0 +1,99 @@
+name: Contabo Site Probe
+
+# Issue 392 (S1.11). One external probe per hostname that the stack files publish:
+# a public host must answer 200, a host behind Cloudflare Access must ask for the
+# login. Read-only and without a secret. One issue is open while a host fails; the
+# next good run closes it. Runbook: docs/cloudflare-access.md, "External probe".
+
+on:
+  schedule:
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: 0.9.21
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  probe:
+    name: Probe the hosts and keep one alert issue
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies
+        run: uv sync --frozen
+      - name: Probe, then open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          run_url="${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}"
+          title="A published hostname fails the external probe"
+          label="contabo-site-probe"
+          body="${RUNNER_TEMP}/probe.md"
+
+          good=false
+          if .venv/bin/python scripts/contabo_site_probe.py \
+              pulumi/clusters/Pulumi.rehearsal.yaml \
+              pulumi/clusters/Pulumi.main.yaml > "${body}"; then
+            good=true
+          fi
+          cat "${body}"
+          printf '\nRun: %s\nRunbook: docs/cloudflare-access.md, "External probe".\n' \
+            "${run_url}" >> "${body}"
+
+          gh label create "${label}" --repo "${repo}" --force --color B60205 \
+            --description "A published hostname fails the external probe" > /dev/null
+          number="$(gh issue list --repo "${repo}" --state open --label "${label}" \
+            --json number,title --limit 100 | jq -r --arg title "${title}" \
+            '[.[] | select(.title == $title)] | sort_by(.number) | (.[0].number // empty)')"
+
+          if [ "${good}" = true ]; then
+            if [ -n "${number}" ]; then
+              gh issue close "${number}" --repo "${repo}" \
+                --comment "Every host is good again: ${run_url}"
+            fi
+            exit 0
+          fi
+          # The body holds the newest result; a comment every half hour would be noise.
+          if [ -n "${number}" ]; then
+            gh issue edit "${number}" --repo "${repo}" --body-file "${body}"
+          else
+            gh issue create --repo "${repo}" --title "${title}" \
+              --body-file "${body}" --label "${label}"
+          fi
+          exit 1

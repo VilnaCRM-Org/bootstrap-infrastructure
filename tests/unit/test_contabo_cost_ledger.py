@@ -1,0 +1,53 @@
+"""Unit tests of the monthly cost ledger (issues 649 and 651)."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import contabo_cost_ledger as cost  # noqa: E402
+
+
+@pytest.fixture
+def directory(tmp_path: Path) -> Path:
+    """Return a copy of the stack files and of the committed ledger."""
+    for name in ("cost-ledger.json", "Pulumi.main.yaml", "Pulumi.rehearsal.yaml"):
+        shutil.copy(cost.CLUSTERS / name, tmp_path / name)
+    return tmp_path
+
+
+def test_committed_ledger_is_under_the_cap(capsys: pytest.CaptureFixture[str]) -> None:
+    assert cost.main([]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "displayed prices: 68.32 EUR, 81.30 USD of 125 USD, ok",
+        "crossed-out monthly prices: 81.76 EUR, 97.29 USD of 125 USD, ok",
+        "worst exchange rate: 81.76 EUR, 106.28 USD of 125 USD, ok",
+    ]
+
+
+def test_a_scenario_over_the_cap_names_the_plan_change(
+    directory: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = directory / "cost-ledger.json"
+    ledger = json.loads(path.read_text("utf-8")) | {"capUsd": 100}
+    path.write_text(json.dumps(ledger), "utf-8")
+    assert cost.main(["--directory", str(directory)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.endswith("another provider") for line in lines] == [False, False, True]
+
+
+def test_another_number_of_servers_is_refused(
+    directory: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = directory / "cost-ledger.json"
+    ledger = json.loads(path.read_text("utf-8")) | {"servers": 3}
+    path.write_text(json.dumps(ledger), "utf-8")
+    assert cost.main(["--directory", str(directory)]) == 1
+    assert "declare 4 servers, not 3" in capsys.readouterr().out
