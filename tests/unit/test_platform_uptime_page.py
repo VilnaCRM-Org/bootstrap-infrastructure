@@ -111,7 +111,7 @@ def test_the_proxy_reaches_gatus_and_keeps_the_page_out_of_search_engines() -> N
     assert not re.search(r"location[^}]*add_header", proxy)
     assert "if ($request_method !~ ^(GET|HEAD)$) {\n      return 405;" in proxy
     assert "access_log off;" in proxy
-    # The limits have one key for everybody: every request comes from the connector.
+    # The limits have one key for everybody, so that many addresses cannot pass them.
     assert re.findall(r"limit_(?:req|conn)_zone (\S+)", proxy) == ["$server_port"] * 2
     assert "limit_req zone=requests burst=" in proxy
     assert "limit_conn connections " in proxy

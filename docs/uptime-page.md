@@ -74,6 +74,9 @@ service blocked it. What to do then is a decision of the owner.
 - **The monitor checks its own internet first**, with one connection a minute to the public
   resolver 9.9.9.9. If that fails, it measures nothing, instead of calling everything down.
   The resolver is not from Cloudflare, so that an outage of Cloudflare still counts.
+- **Look at the time of the last result.** If only TCP port 53 to 9.9.9.9 fails, Gatus skips every
+  check although the hosts can be reached. The page then keeps showing the last results, which
+  can be green and old.
 - One place, once a minute: an outage below a minute can pass unseen, and a network problem of
   the test server alone can look like an outage.
 - It reads one page of each host. A working start page does not prove that a form works.
@@ -160,8 +163,10 @@ of test is broken.
   inside the cluster or any node of test and prod, not even by a wrong entry.
 - A flood cannot stop the checks. The proxy lets 20 requests a second and 40 at a time through,
   for all visitors together, and answers the rest with 429. A first visit needs about ten. During
-  a flood a real visitor can get the 429 too; the measuring goes on. There is no limit per
-  address, because every request comes from the connector.
+  a flood a real visitor can get the 429 too; the measuring goes on. One shared limit is a choice:
+  Cloudflare sends the address of the visitor (`CF-Connecting-IP`), so a limit per visitor would be
+  possible, but many addresses together could pass it. The price is that one visitor can use up
+  the limit for a while.
 - The pod has no ServiceAccount token, no right in the cluster, no root user and a read-only
   root file system. It runs with the Pod Security profile `restricted`.
 - Access logs are off, so no address of a visitor is stored.
@@ -191,10 +196,16 @@ Requested are 40 MiB and 15m CPU, with limits of 128 and 32 MiB.
 Needs: the ingress connector of test, which runs.
 
 1. **Merge the pull request of this add-on** (owner). Argo CD creates the namespace, the volume
-   and the pod. Nothing is public. No `/pulumi` command belongs to this step.
+   and the pod. Nothing is public. No `/pulumi` command belongs to this step. Two Applications
+   sync at the same time, so the first sync of `uptime-page` can fail because the namespace is
+   not there yet. Argo CD then tries again five times, for about 155 seconds in all.
 2. Look at [status.vilnacrmtest.com](https://status.vilnacrmtest.com): the Applications
    `uptime-page`, `namespaces` and `cloudflared` are Synced and Healthy. `Healthy` includes that
-   the page answers through the proxy. **Do not go on before that.**
+   the page answers through the proxy. **Do not go on before that.** If `uptime-page` still fails
+   after about three minutes, Argo CD does not try this commit again. The next commit on `main`
+   starts it, or a manual sync: see
+   [If the first sync fails](platform-tree.md#if-the-first-sync-fails), with
+   `application uptime-page`.
 3. Add `uptime` to the **next pull request that runs `/pulumi test up` anyway**. It needs no pull
    request of its own, but it cannot be in the one of step 1 (see below). The change is `uptime`
    in `publicHosts.hosts` of `pulumi/clusters/Pulumi.rehearsal.yaml`, and three tests that pin
