@@ -319,33 +319,20 @@ the new chart digest in `platform/versions.yaml`, and no kubectl.
    Do not merge while a release waits for its promotion either, or accept the delay: one bad
    answer that `promote.yml` sees starts its two hours again.
 2. Start the measurement from outside before the merge. Argo CD sees the commit within about 3
-   minutes. Ask a path that Cloudflare does not cache, and note status and commit of each answer.
-   One client waits for each answer, so run ten. Use a new empty directory:
+   minutes:
 
    ```bash
-   for client in $(seq 10); do
-     while [ ! -e stop ]; do
-       curl -s -m 5 -w ' %{http_code} %{time_total}\n' https://vilnacrmtest.com/version.json |
-         tr -d '\n' | sed "s/^/$(date -u +%FT%TZ) /"; echo
-       sleep 0.1
-     done > "measure-$client.log" &
-   done
+   make measure-site HOST=vilnacrmtest.com
    ```
 
 3. Wait until the status page shows the new Traefik pod as ready and the old one is gone, and two
-   minutes more. Then stop the clients:
+   minutes more. Then press Ctrl-C and read the
+   [report](service-release.md#measure-from-outside).
+4. The start time of the new pod must lie between the first and the last answer of the report.
+   Otherwise the measurement missed the restart: raise the number once more and measure again.
 
-   ```bash
-   touch stop; wait
-   ```
-
-4. The start time of the new pod must lie between the first and the last line of the logs.
-   Otherwise they missed the restart: raise the number once more and measure again.
-
-The canary part is the same measurement during the next release. Start it before the merge of the
-release. Stop it only when the status page shows that the canary has ended, not after a fixed
-time, because the weights change at the start and at the end. The ten clients count as visitors in
-the analysis, so more than one 5xx among them can abort the canary.
+The canary part is the [same measurement](service-release.md#measure-from-outside) during the next
+release.
 
 This does not measure a restart in the middle of a canary, a Traefik that crashes (test has one
 pod, so every host fails until it is back) or the two pods of prod.
