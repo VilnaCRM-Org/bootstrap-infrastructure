@@ -35,6 +35,7 @@ API names checked against ``pulumi-cloudflare==6.15.0`` on 2026-12-21
 * ``ZeroTrustAccessApplication(account_id, name, domain, type="self_hosted",
   allowed_idps, auto_redirect_to_identity, app_launcher_visible,
   session_duration, policies=[{"id", "precedence"}])``.
+* ``origin_request={"http_host_header": ...}`` of an ingress rule (2026-12-23).
 * ``origin_request={"access": {"required", "team_name", "aud_tags"}}`` of an ingress
   rule, and the output ``aud`` of ``ZeroTrustAccessApplication`` (2026-12-23).
 * ``DnsRecord(zone_id, name, type, ttl, proxied, content)``. ``Record`` is
@@ -68,7 +69,16 @@ PUBLIC_LABELS = {
     "shadow-api": "shadow-api",
     "flags": "flags",
 }
-PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
+PUBLIC_SETTING_KEYS = frozenset(
+    {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
+)
+# Loss of the prod site (issue 645, docs/runbooks/site-loss.md). ``standInFor`` makes
+# the ingress tunnel of the test cluster answer the prod names too; ``standInTunnel``
+# points the public records of the prod zone to that tunnel, by its id. Both are unset
+# in normal times, and neither changes a record of another name.
+STAND_IN_ZONES = frozenset({"vilnacrm.com"})
+STAND_IN_TARGET_STACK = "main"
+TUNNEL_ID = r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 EDGE_SERVICES = frozenset(
     {
         "http://traefik.edge.svc.cluster.local:80",
@@ -248,9 +258,30 @@ def _public_object(settings: dict[str, Any]) -> dict[str, Any] | None:
     return raw
 
 
-def _public_settings(settings: dict[str, Any]) -> dict[str, Any] | None:
+def _check_stand_in(raw: dict[str, Any], stack: str) -> None:
+    """Refuse a stand-in value of the wrong stack or shape, also while it is off."""
+    prod = stack == STAND_IN_TARGET_STACK
+    zone, tunnel_id = raw.get("standInFor"), raw.get("standInTunnel")
+    if zone is not None and (
+        prod or not isinstance(zone, str) or zone not in STAND_IN_ZONES
+    ):
+        raise ValueError(
+            "zeroTrust.publicHosts.standInFor is only for the test cluster and "
+            f"must be one of {sorted(STAND_IN_ZONES)}"
+        )
+    if tunnel_id is not None and not (
+        prod and isinstance(tunnel_id, str) and re.fullmatch(TUNNEL_ID, tunnel_id)
+    ):
+        raise ValueError(
+            "zeroTrust.publicHosts.standInTunnel is only for the prod cluster and "
+            "must be a tunnel id"
+        )
+
+
+def _public_settings(settings: dict[str, Any], stack: str) -> dict[str, Any] | None:
     """Return the validated ``publicHosts`` object, or None when it is off."""
     raw = _public_object(settings) or {}
+    _check_stand_in(raw, stack)
     enabled = raw.get("enabled") is True
     if raw.get("serve") is True and not enabled:
         raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
@@ -296,7 +327,7 @@ def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]
     """Return the ingress rules of the public hosts, in match order."""
     edge = public["edgeService"]
     keys = _public_keys(public)
-    rules: list[dict[str, str]] = [
+    rules: list[dict[str, Any]] = [
         {"hostname": _public_fqdn(key, settings), "service": edge}
         for key in keys
         if key != "flags"
@@ -305,7 +336,27 @@ def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]
         flags = _public_fqdn("flags", settings)
         rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
         rules.append({"hostname": flags, **CATCH_ALL})
-    return rules
+    return [*rules, *_stand_in_rules(public, settings)]
+
+
+def _stand_in_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]:
+    """Return the rules that answer the names of the lost zone, if one is set.
+
+    The edge knows only its own names, so each rule sends the matching own name as
+    the ``Host`` header. ``flags`` has no rule here.
+    """
+    if public.get("standInFor") is None:
+        return []
+    lost = {**settings, "zoneName": public["standInFor"]}
+    return [
+        {
+            "hostname": _public_fqdn(key, lost),
+            "service": public["edgeService"],
+            "origin_request": {"http_host_header": _public_fqdn(key, settings)},
+        }
+        for key in _public_keys(public)
+        if key != "flags"
+    ]
 
 
 def _status_rule(settings: dict[str, Any], app: Any) -> dict[str, Any]:
@@ -352,21 +403,43 @@ def _public_records(
             "REPLACE_WITH_ placeholder; no public DNS record is declared"
         )
         return []
-    names = []
-    for key in _public_keys(public):
-        name = _public_fqdn(key, settings)
+    keys = _public_keys(public)
+    if public.get("standInTunnel") is not None:
+        for key in keys:
+            _stand_in_record(key, public["standInTunnel"], settings, provider)
+        return [_public_fqdn(key, settings) for key in keys]
+    for key in keys:
         cloudflare.DnsRecord(
             f"zt-dns-public-{key}",
             zone_id=settings["zoneId"],
-            name=name,
+            name=_public_fqdn(key, settings),
             type="CNAME",
             ttl=1,
             proxied=True,
             content=pulumi.Output.format("{0}." + TUNNEL_DOMAIN, tunnel.id),
             opts=_protected(provider),
         )
-        names.append(name)
-    return names
+    return [_public_fqdn(key, settings) for key in keys]
+
+
+def _stand_in_record(
+    key: str, stand_in: str, settings: dict[str, Any], provider: Any
+) -> None:
+    """Declare one public record with the tunnel of the stand-in as its target.
+
+    It keeps its resource name, so the switch and the way back are updates in place.
+    """
+    pulumi.log.warn(f"{_public_fqdn(key, settings)} points to the stand-in tunnel")
+    cloudflare.DnsRecord(
+        f"zt-dns-public-{key}",
+        zone_id=settings["zoneId"],
+        name=_public_fqdn(key, settings),
+        type="CNAME",
+        ttl=1,
+        proxied=True,
+        content=f"{stand_in}.{TUNNEL_DOMAIN}",
+        opts=_protected(provider),
+    )
 
 
 def _warn_ignored_public_hosts(settings: dict[str, Any] | None) -> None:
@@ -399,7 +472,7 @@ def declare(
     if not settings or settings.get("enabled") is not True:
         _warn_ignored_public_hosts(settings)
         return None
-    public = _public_settings(settings)
+    public = _public_settings(settings, stack)
     status = _status_enabled(settings, stack)
     ready = _access_ready(settings)
     policy = _access(stack, account_id, settings, provider) if ready else None

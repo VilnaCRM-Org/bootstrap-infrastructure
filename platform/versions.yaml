@@ -336,7 +336,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:84114002693959efe7058f9adda20d1d0c398faaa3f52bc6d36399477082a4e0
+      digest: sha256:f4a4c48fe0d12963949f6cceffd0747d09cc3303ae48cdf44d76a2d73c5ba1ca
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -351,7 +351,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:2d3979dcbe7d0d7bebef8120f4f8ba0c2d00e29014a7b9927f279b449823c68d
+      digest: sha256:8ba86b11273bd1820e38d9b383172ec45830ade8a8fd5e76a00a0c5e6b25353c
     released: 2026-12-17
     adopted: 2026-12-22
     images:

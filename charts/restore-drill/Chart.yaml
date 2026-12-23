@@ -1,0 +1,6 @@
+apiVersion: v2
+name: restore-drill
+description: Weekly restore drill of the PostgreSQL archive (issues 603 and 604). Off, and deployed by nothing until its files move into the add-on databases (docs/runbooks/postgresql-restore.md).
+type: application
+version: 0.1.0
+appVersion: 0.1.0

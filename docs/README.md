@@ -300,6 +300,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).
+- [Runbooks](runbooks/README.md) is the inventory of what to do after a loss, before an upgrade
+  or to grow the cluster, with owners and drill dates; `make test-runbooks` checks it.
 
 ## SRE Operations
 
