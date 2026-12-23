@@ -117,8 +117,9 @@ def _has_pods(doc: Mapping[Any, Any]) -> bool:
 def _containers(pod: Any) -> list[Any]:
     """Return the resources of what runs all the time, sidecars included.
 
-    An init container runs before the others, so it only counts when it needs more than
-    all of them. That is refused, because the sum would then be too small.
+    An init container runs before the others, next to the sidecars that started earlier.
+    When these need more than the pod later does, the sum would be too small, so it is
+    refused.
     """
     init = pt._dig(pod, "initContainers") or []
     always = [item for item in init if item.get("restartPolicy") == "Always"]
@@ -126,9 +127,12 @@ def _containers(pod: Any) -> list[Any]:
         item.get("resources") for item in (pt._dig(pod, "containers") or []) + always
     ]
     total = sum(map(_demand, running), Demand())
+    started = Demand()
     for item in init:
-        one = _demand(item.get("resources"))
-        if item not in always and (one.memory > total.memory or one.cpu > total.cpu):
+        now = started + _demand(item.get("resources"))
+        if item in always:
+            started = now
+        elif now.memory > total.memory or now.cpu > total.cpu:
             raise pt.UsageError("an init container requests more than its pod")
     return running
 

@@ -181,7 +181,7 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: No target is scraped, probably because vmagent is down. The other alerts see nothing.
+            summary: No measurement is stored. vmagent or the store is down, or the disk of the store is full. The other alerts see nothing.
         - alert: MonitoringMemoryHigh
           expr: max by (job) (process_resident_memory_anon_bytes{namespace="observability"} / vm_available_memory_bytes{namespace="observability"}) > 0.8
           for: 15m
@@ -195,13 +195,12 @@ spec:
           expr: >-
             (sum(increase(vm_persistentqueue_bytes_dropped_total{namespace="observability"}[5m])) or vector(0))
             + (sum(increase(vmagent_remotewrite_packets_dropped_total{namespace="observability"}[5m])) or vector(0))
-            + (sum(increase(vmalert_remotewrite_dropped_rows_total{namespace="observability"}[5m])) or vector(0))
-            + (max(vm_storage_is_read_only{namespace="observability"}) or vector(0)) > 0
+            + (sum(increase(vmalert_remotewrite_dropped_rows_total{namespace="observability"}[5m])) or vector(0)) > 0
           for: 10m
           labels:
             severity: critical
           annotations:
-            summary: Metrics are dropped or the store is read-only, so alerts and canaries judge old data.
+            summary: Metrics are dropped, so alerts and canaries judge old data.
         - alert: RulesFail
           expr: sum(increase(vmalert_execution_errors_total{namespace="observability"}[5m])) > 0
           for: 15m

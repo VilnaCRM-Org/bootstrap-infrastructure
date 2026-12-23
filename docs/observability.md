@@ -117,7 +117,7 @@ that CloudFront and AWS WAF had (S36.11).
 | Alert | Fires when | Severity |
 | --- | --- | --- |
 | `ServiceDown` | A Rollout wants pods and has none available for 2 minutes | critical |
-| `ServerErrors` | More than 1 percent of the answers of 5 minutes are 5xx, and at least 5, for 1 minute. Silent in the first 6 minutes after the store starts or Traefik was not measured | critical |
+| `ServerErrors` | More than 1 percent of the answers of 5 minutes are 5xx, and at least 5, for 1 minute. A pod of Traefik that was not measured for some minutes counts again about 5 minutes later | critical |
 | `SlowResponses` | The p95 is above 0.25 seconds for 5 minutes, with at least 50 requests in each 5 minutes | warning |
 | `TrafficFlood` | More than 1000 requests a minute for 5 minutes. A run of `measure_site.py` can cause it | warning |
 | `TrafficDrop` | The last hour has less than a quarter of the quietest same hour of the days before. Two of those days must have data, and each at least 400 requests | warning |
@@ -166,11 +166,11 @@ from inside the cluster is silent when the cluster is dead. For the website, the
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
-| `NothingMeasured` | No target is scraped for 5 minutes, so vmagent is probably down | critical |
+| `NothingMeasured` | Nothing is stored for 5 minutes: vmagent or the store is down, or the disk of the store is full | critical |
 | `MetricsSourceMissing` | Traefik, kube-state-metrics, Argo Rollouts or Argo CD is not scraped for 10 minutes | warning |
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
 | `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
-| `MetricsLost` | The queue of vmagent overflows, the store rejects its data, vmalert drops data, or the store is read-only, for 10 minutes | critical |
+| `MetricsLost` | The queue of vmagent overflows, the store rejects its data, or vmalert drops data, for 10 minutes | critical |
 | `MonitoringMemoryHigh` | VictoriaMetrics, vmagent or vmalert uses 80 percent of its memory limit. The other parts do not report theirs | warning |
 | `RulesFail` | vmalert cannot evaluate a rule for 15 minutes | warning |
 | `NotificationsFail` | Alertmanager cannot send, or vmalert cannot reach it, for 10 minutes | critical |

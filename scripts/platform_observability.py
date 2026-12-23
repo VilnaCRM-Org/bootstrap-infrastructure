@@ -35,7 +35,6 @@ OWN_METRICS = frozenset(
         "vm_data_size_bytes",
         "vm_free_disk_space_bytes",
         "vm_persistentqueue_bytes_dropped_total",
-        "vm_storage_is_read_only",
         "vm_total_disk_space_bytes",
         "vmagent_remotewrite_packets_dropped_total",
         "vmalert_alerts_send_errors_total",

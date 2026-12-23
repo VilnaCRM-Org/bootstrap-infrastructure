@@ -58,18 +58,24 @@ def test_the_template_of_a_sealed_secret_brings_no_pod() -> None:
     assert pb.addon_demand("cert-manager", docs, nodes=1) == pb.Demand()
 
 
+SIDECAR = {"resources": resources("30Mi"), "restartPolicy": "Always"}
+
+
 @pytest.mark.parametrize(
     ("init", "memory"),
     [
-        ({"resources": resources("100Mi")}, 100),
-        ({"resources": resources("30Mi"), "restartPolicy": "Always"}, 130),
-        ({"resources": resources("101Mi")}, None),
-        ({"resources": resources("1Mi", "51m")}, None),
+        ([{"resources": resources("100Mi")}], 100),
+        ([SIDECAR], 130),
+        ([SIDECAR, {"resources": resources("100Mi")}], 130),
+        ([SIDECAR, {"resources": resources("101Mi")}], None),
+        ([{"resources": resources("130Mi")}, SIDECAR], 130),
+        ([{"resources": resources("101Mi")}], None),
+        ([{"resources": resources("1Mi", "51m")}], None),
     ],
 )
 def test_init_containers(init: Any, memory: int | None) -> None:
     doc = workload("Deployment", resources())
-    doc["spec"]["template"]["spec"]["initContainers"] = [init]
+    doc["spec"]["template"]["spec"]["initContainers"] = init
     if memory is None:
         with pytest.raises(pt.UsageError, match="an init container requests more"):
             pb.addon_demand("edge", [doc], nodes=1)
