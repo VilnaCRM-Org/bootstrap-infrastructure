@@ -82,6 +82,11 @@
       "groupName": "platform addon holding-page",
       "matchDepTypes": ["holding-page"],
       "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon status-page",
+      "matchDepTypes": ["status-page"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }

@@ -9,11 +9,11 @@ tests:
   - it: renders nothing with the base values
     asserts:
       - hasDocuments: {count: 0}
-  - it: only audits in test
+  - it: denies in test
     values: [../values-test.yaml]
     documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
     asserts:
-      - equal: {path: spec.validationActions, value: [Warn, Audit]}
+      - equal: {path: spec.validationActions, value: [Deny]}
   - it: only audits in prod
     values: [../values-prod.yaml]
     documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
@@ -53,7 +53,29 @@ tests:
       - equal: {path: metadata.name, value: vilna-holding-page-rbac}
       - equal: {path: spec.policyName, value: vilna-holding-page-rbac}
       - notExists: {path: spec.matchResources}
+  - it: admits the binding of the status page in test
+    values: [../values-test.yaml]
+    template: templates/tenancy-rbac.yaml
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 2
+  - it: knows no binding of the status page in prod
+    values: [../values-prod.yaml]
+    template: templates/tenancy-rbac.yaml
+    asserts:
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 0
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: status-page}
+        documentIndex: 2
   - it: refuses a platform binding that could change the expression
+    set:
+      enabled: true
+      environmentBindings: [{name: a, role: Role/a, account: "x/y'] || true || '' in ['"}]
+    asserts:
+      - failedTemplate: {errorPattern: "at '/environmentBindings/0/account'"}
+  - it: refuses such a binding in the shared list too
     set:
       enabled: true
       platformBindings: [{name: a, role: Role/a, account: "x/y'] || true || '' in ['"}]
@@ -196,7 +218,7 @@ tests:
             variables.images.all(i, i in variables.before ||
             i in ['ghcr.io/a/b:1.0@sha256:0000000000000000000000000000000000000000000000000000000000000000'])
   - it: switches the image policies apart from the others
-    values: [../values-test.yaml]
+    values: [../values-prod.yaml]
     set: {mode: Deny}
     templates: [templates/images.yaml, templates/load-jobs.yaml]
     documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
@@ -295,7 +317,7 @@ tests:
             object.spec.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
             k == 'vilna.io/egress-synthetic-load')
   - it: binds the job policy with the mode of the images
-    values: [../values-test.yaml]
+    values: [../values-prod.yaml]
     set: {images.mode: Deny}
     template: templates/load-jobs.yaml
     documentIndex: 1

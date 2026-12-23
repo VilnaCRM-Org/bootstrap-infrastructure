@@ -11,6 +11,7 @@ resources:
   - addon-cloudflared.yaml
   - addon-edge.yaml
   - addon-holding-page.yaml
+  - addon-status-page.yaml
   - platform-tenancy.yaml
   - website.yaml
   - website-test.yaml

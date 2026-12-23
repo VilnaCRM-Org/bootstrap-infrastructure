@@ -29,22 +29,26 @@ config:
     zoneId: d8065539a4e1bf7bbeae51f9af365e3f
     accessIdentityProviderId: 89d9db50-1112-484b-8986-dc05106a906f
     accessGithubTeam: infra-admins
-    # Public hosts (issue 416, S3.10). Off until the owner enables them in two
-    # reviewed steps: `enabled` (records; every host still answers 404), check,
-    # then `serve` (routes); see docs/cloudflare-access.md. `hosts` is required
+    # Public hosts (issue 416, S3.10). Enabled in two reviewed steps: `enabled`
+    # (records; every host still answers 404), check, then `serve` (routes;
+    # the holding page answers); see docs/cloudflare-access.md. `hosts` is required
     # once enabled and picks from apex, www, app, flags; M-WEB leaves flags out
     # until S9.6. Unknown keys are refused. Existing records are never
     # imported: delete a conflicting record by hand first.
     publicHosts:
-      enabled: false
-      serve: false
+      enabled: true
+      serve: true
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
-  # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Off until
-  # zeroTrust.zoneId is committed and the admin token has Zone Settings Write
-  # and Zone WAF Write; see docs/cloudflare-edge-tls.md.
+    # Status page of the test cluster behind Access (issue 384). Off until the add-on
+    # runs; see docs/status-page.md. The main stack refuses it.
+    statusPage:
+      enabled: false
+  # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
+  # after the public records; run the probe first and after, see
+  # docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeTls:
-    enabled: false
+    enabled: true
   # No-store cache response rule for static 404s (issue 694). Off until the
   # admin token has Cache Settings Write; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeCache:

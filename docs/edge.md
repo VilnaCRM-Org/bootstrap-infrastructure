@@ -221,8 +221,8 @@ node network; only a workload created by hand could.
 | 1 | Set `enabled: true` for `edge` and `holding-page` in `platform/addons/namespaces/values-<env>.yaml` | Application `namespaces` is Synced and Healthy; both namespaces exist |
 | 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two Traefik pods on two nodes |
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
-| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page |
-| 5 | In test only: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
+| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. In test only `app` does; the apex and `www` answer `404 page not found` until the website is released |
+| 5 | In test only, as soon as there are kube credentials: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
 | 6 | Under load, change the weight of a Rollout and restart Traefik | The number of 404 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
 Step 2 is one change because each side needs the other. The holding page needs the
@@ -252,7 +252,9 @@ public host after `serve: true` in step 4:
 | 503 | Traefik has the route, but no pod of the holding page is ready |
 
 A 404 of Traefik, a 502 or a 503 needs kube credentials to find the cause. Set
-`serve: false` again until then.
+`serve: false` again until then. One exception: in test the apex and `www` answer
+`404 page not found` until the first release of the website runs. That is expected, so
+leave `serve` on.
 
 After a 200 the kubectl checks of steps 1 and 2 stay **pending** in test: the state of the
 Applications, the Gateway and the HTTPRoute. Do them as soon as there are credentials, and
@@ -263,6 +265,9 @@ before the public hosts of prod are opened. Steps 5 and 6 need the credentials i
 `tests/fixtures/platform/edge/header-echo.yaml` starts a small backend that answers
 with the request headers it received, on `https://www.vilnacrmtest.com/edge-echo`.
 Only this check and the end-to-end tests use the file; Argo CD does not deploy it.
+The image policy refuses its `alpine` pod in test ([Images](admission-policies.md#images)). So
+a reviewed change must first add the image to `images.services` in `values-test.yaml` of that
+add-on, and a second one removes it after the check.
 **Never run it in prod**: its answer shows a visitor all request headers. `<context>`
 is the kubectl context of the test cluster. Run all commands in one go, so that the
 last one deletes the backend right after the check.

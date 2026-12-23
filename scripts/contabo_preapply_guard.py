@@ -108,6 +108,8 @@ EDGE_ZONE_SETTINGS = frozenset(
 )
 FREE_MANAGED_RULESET_ID = "77454fe2d30c4220b5701f6fdfb893ba"
 WAF_PHASE = "http_request_firewall_managed"
+# Copy of WAF_EXPRESSION in pulumi/clusters/_edge_tls.py: all requests of the zone.
+WAF_EXPRESSION = "true"
 # Issue 694: the cache response rule of ``pulumi/clusters/_edge_cache.py``.
 CACHE_PHASE = "http_response_cache_settings"
 CACHE_STATIC_PATH = "/_next/static/"
@@ -139,6 +141,10 @@ TUNNEL_CNAME_SUFFIX = ".cfargotunnel.com"
 # unit test keeps them equal.
 PUBLIC_KEYS = {"apex": "", "www": "www.", "app": "app.", "flags": "flags."}
 PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
+# The status page of the test cluster (issue 384), an independent copy as well.
+ZT_STATUS_KEY = "status-page"
+ZT_STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
+ZT_STATUS_REFUSED_STACK = "main"
 EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
@@ -881,6 +887,8 @@ class StackConfig:
     public_hosts: tuple[str, ...] = ()
     public_serve: bool = False
     public_edge: str | None = None
+    # ``zeroTrust.statusPage.enabled`` (issue 384); refused for the prod stack.
+    status_page: bool = False
 
 
 def stack_name(path: Path) -> str:
@@ -1150,6 +1158,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_cache_enabled=_edge_cache_enabled(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, label),
+        status_page=_parse_status_page(config, stack, label),
     )
 
 
@@ -1216,6 +1225,28 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
         "public_serve": serve,
         "public_edge": edge if serve else None,
     }
+
+
+def _parse_status_page(config: Mapping[str, Any], stack: str, label: str) -> bool:
+    """Return whether the status page is on (issue 384); refuse it for prod.
+
+    Mirrors the program: only ``enabled: true`` counts, any other key is refused.
+    """
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("statusPage") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return False
+    if not isinstance(raw, Mapping) or set(raw) != {"enabled"}:
+        raise GuardInputError(
+            f"{label} zeroTrust.statusPage must be an object with only enabled"
+        )
+    if raw["enabled"] is not True:
+        return False
+    if stack == ZT_STATUS_REFUSED_STACK:
+        raise GuardInputError(
+            f"{label} zeroTrust.statusPage is only for the test cluster"
+        )
+    return True
 
 
 def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
@@ -1735,17 +1766,11 @@ def check_preview(document: object) -> GuardResult:
     return GuardResult("preview", tuple(findings))
 
 
-def waf_expression(zone_name: str) -> str:
-    """Return the exact managed-WAF rule expression of a zone."""
-    return f'(http.host in {{"{zone_name}" "www.{zone_name}"}})'
-
-
 def _wanted_expression(values: Mapping[str, Any], config: StackConfig) -> str:
     """Return the exact rule expression of the ruleset's phase and the zone."""
-    zone_name = str(config.zone_name)
     if values.get("phase") == CACHE_PHASE:
-        return cache_expression(zone_name)
-    return waf_expression(zone_name)
+        return cache_expression(str(config.zone_name))
+    return WAF_EXPRESSION
 
 
 def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[str]:
@@ -1889,11 +1914,20 @@ def _zt_tunnel_expected(
     }
 
 
-def _zt_access_expected(config: StackConfig, node: str) -> dict[Any, _Expected]:
-    """Return the expected Access application and DNS record of one node."""
-    host = f"kube-{node}.{config.zone_name}"
+def _zt_status_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the Access application and DNS record of the status page, if on."""
+    if not config.status_page:
+        return {}
+    host = f"status.{config.zone_name}"
+    return _zt_access_expected(config, ZT_STATUS_KEY, host, f"{config.stack}-ingress")
+
+
+def _zt_access_expected(
+    config: StackConfig, node: str, host: str, tunnel_key: str
+) -> dict[Any, _Expected]:
+    """Return the expected Access application and DNS record of one hostname."""
     policy = (ZT_ACCESS_POLICY_TYPE, "zt-policy-admins")
-    tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-host-{node}")
+    tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-{tunnel_key}")
     application = {
         "accountId": config.account_id,
         "name": host,
@@ -1976,11 +2010,21 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
     }
 
 
+def _zt_access_ready(config: StackConfig) -> bool:
+    """Return True when every value that Access and DNS need is committed."""
+    return all(
+        _is_committed(item)
+        for item in (config.zone_id, config.access_idp_id, config.access_github_team)
+    )
+
+
 def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
     """Return the ingress tunnel and its config; always ends in the bare 404."""
-    rules = [dict(ZT_CATCH_ALL)]
-    if config.public_serve:
-        rules = [*_zt_public_rules(config), *rules]
+    rules = _zt_public_rules(config) if config.public_serve else []
+    if config.status_page and _zt_access_ready(config):
+        host = f"status.{config.zone_name}"
+        rules.append({"hostname": host, "service": ZT_STATUS_SERVICE})
+    rules.append(dict(ZT_CATCH_ALL))
     name = f"{config.stack}-ingress"
     return _zt_tunnel_expected(config, name, name, rules)
 
@@ -2011,7 +2055,8 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     Access application and a DNS record. Nodes with a placeholder import are
     not declared. With ``publicHosts.enabled`` the declared public DNS records
     (they need only a committed ``zoneId``) are added, and with ``serve`` the
-    ingress tunnel carries the public rules instead of the bare 404.
+    ingress tunnel carries the public rules instead of the bare 404. With
+    ``statusPage.enabled`` and Access configured, the status host is added.
     """
     if not (
         config.zero_trust_enabled
@@ -2024,13 +2069,12 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     expected.update(_zt_public_expected(config))
     for node in nodes:
         expected.update(_zt_host_expected(config, node))
-    if all(
-        _is_committed(item)
-        for item in (config.zone_id, config.access_idp_id, config.access_github_team)
-    ):
+    if _zt_access_ready(config):
         expected.update(_zt_policy_expected(config))
         for node in nodes:
-            expected.update(_zt_access_expected(config, node))
+            host = f"kube-{node}.{config.zone_name}"
+            expected.update(_zt_access_expected(config, node, host, f"host-{node}"))
+        expected.update(_zt_status_expected(config))
     return expected
 
 

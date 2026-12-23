@@ -123,16 +123,26 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
 ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
 # writes one Role and RoleBinding in the namespace whose Rollouts it runs.
-# `observability` writes Roles in the namespaces that it scrapes.
+# `observability` writes Roles in the namespaces that it scrapes, `status-page` in
+# those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
     "observability": ("argo-rollouts", "edge", "website", "website-test"),
+    "status-page": ("edge", "holding-page"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
-RBAC_PINNED = ("argo-rollouts", "edge", "observability")
+RBAC_PINNED = ("argo-rollouts", "edge", "observability", "status-page")
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
+# PT017: only the test cluster may have the status page. Each entry is an add-on and the
+# switch in its values that must stay off in prod.
+TEST_ONLY_SWITCHES = (
+    ("argocd", ("argo-cd", "statusPageReader", "enabled")),
+    ("cloudflared", ("statusPage", "enabled")),
+    ("namespaces", ("namespaces", "status-page", "enabled")),
+    ("status-page", ("enabled",)),
+)
 # FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
 MONITORING_CRDS_ADDON = "monitoring-crds"
 MONITORING_GROUP = "monitoring.coreos.com"
@@ -928,6 +938,19 @@ def _values(ck: Checker, name: str, env: str = "") -> dict[Any, Any]:
     return (ck.doc(rel) or {}) if (ck.root / rel).is_file() else {}
 
 
+def _check_test_only(ck: Checker) -> None:
+    """PT017: prod keeps every part of the status page off, with a literal false."""
+    for name, path in TEST_ONLY_SWITCHES:
+        merged = _merge(_values(ck, name), _values(ck, name, "prod"))
+        parent = _dig(merged, *path[:-1])
+        switches = parent if isinstance(parent, dict) else {}
+        # A missing switch is off in the chart; a null or a 0 is no reviewed "off".
+        if switches.get(path[-1], False) is not False:
+            file = f"{ADDONS_DIR}/{name}/values-prod.yaml"
+            message = "must stay false: the status page is only for the test cluster"
+            ck.add("PT017", file, ".".join(path), message)
+
+
 def _namespace_names(ck: Checker) -> list[Any]:
     entries = _values(ck, NAMESPACES_ADDON).get("namespaces")
     return list(entries) if isinstance(entries, dict) else []
@@ -1466,7 +1489,7 @@ def _check_root(ck: Checker) -> None:
 
 
 def run_check(root: Path) -> list[Finding]:
-    """Run offline rules PT001-PT014 and return unique findings."""
+    """Run offline rules PT001-PT014 and PT017, and return unique findings."""
     ck = Checker(root)
     pins = _pins(ck)
     dirs = _addon_dirs(root)
@@ -1479,6 +1502,7 @@ def run_check(root: Path) -> list[Finding]:
             _check_chart(ck, name, pin)
             if _dig(pin, "chart", "upstream") is False:
                 _check_local_values(ck, name, pin)
+    _check_test_only(ck)
     if NAMESPACES_ADDON in dirs:
         _check_namespaces_values(ck)
     if SELF_ADDON in dirs and isinstance(pins.get(SELF_ADDON), dict):

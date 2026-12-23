@@ -1,0 +1,104 @@
+suite: status page
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+  - templates/service.yaml
+  - templates/serviceaccount.yaml
+tests:
+  - it: renders nothing with the committed values of test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed values of prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed local values
+    values: [../values.yaml, ../values-local.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: a forced render for prod has no right in any namespace
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: gives only the reporter the token, and only the server a port
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: "spec.template.spec.containers[0].name", value: reporter}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: token, mountPath: /var/run/secrets/status-page, readOnly: true}
+      - notExists: {path: "spec.template.spec.containers[0].ports"}
+      - equal: {path: "spec.template.spec.containers[1].name", value: server}
+      - equal:
+          path: spec.template.spec.containers[1].volumeMounts
+          value:
+            - {name: config, mountPath: /etc/static-web-server, readOnly: true}
+            - {name: report, mountPath: /public, readOnly: true}
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - notExists: {path: spec.template.spec.initContainers}
+  - it: keeps the report in memory and mounts no Secret
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: report, emptyDir: {medium: Memory, sizeLimit: 8Mi}}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 4}
+  - it: reports on argocd and the listed namespaces
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATUS_NAMESPACES
+            value: argocd edge holding-page
+  - it: admits only the connector and reaches only the DNS and the API server
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.podSelector, value: {}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: cloudflared}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: cloudflared}
+              ports: [{protocol: TCP, port: 8080}]
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal:
+          path: spec.egress[1]
+          value:
+            to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+            ports: [{protocol: TCP, port: 6443}]
+  - it: refuses to write a Role into argocd
+    set:
+      enabled: true
+      namespaces: [argocd]
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: the Role for argocd belongs to the add-on argocd (statusPageReader)
+  - it: refuses an image without a digest
+    values: [../values.yaml, ../values-test.yaml]
+    set:
+      enabled: true
+      image: {digest: latest}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: digest of an image must match ^sha256:[0-9a-f]{64}$

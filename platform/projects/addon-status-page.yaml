@@ -1,0 +1,43 @@
+# Project of the add-on Application `status-page` (issue 384, docs/status-page.md). In the
+# other namespaces it may write only the Role and RoleBinding by which the page reads
+# there: PT015 compares them with platform/rbac/status-page.yaml and refuses every other
+# object outside `status-page`. It has no cluster-scoped kinds and may not write a
+# Secret. `argocd` is not a destination: the Role there is part of the add-on argocd.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-status-page
+  namespace: argocd
+spec:
+  description: Add-on status-page (platform/addons/status-page)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: status-page
+    - server: https://kubernetes.default.svc
+      namespace: edge
+    - server: https://kubernetes.default.svc
+      namespace: holding-page
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

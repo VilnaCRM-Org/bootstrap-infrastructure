@@ -1,0 +1,698 @@
+"""Tests of the add-on ``status-page`` (issue 384): report, rights and prod refusal."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import socket
+import ssl
+import threading
+import time
+import types
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+import yaml
+from test_platform_tree_support import ROOT, pt
+
+ADDON = ROOT / "platform/addons/status-page"
+NOW = datetime(2026, 12, 23, 0, 30, tzinfo=timezone.utc)
+LIFETIME = timedelta(minutes=2)
+ALLOWED = {
+    ("argoproj.io", "applications"),
+    ("", "pods"),
+    ("", "events"),
+    ("gateway.networking.k8s.io", "gateways"),
+    ("gateway.networking.k8s.io", "httproutes"),
+    ("apps", "deployments"),
+}
+
+
+def load(path: str) -> Any:
+    return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+
+
+def load_report() -> Any:
+    """Load the script without a ``__pycache__``, which changes the chart digest."""
+    path = ADDON / "files/report.py"
+    module = types.ModuleType("status_page_report")
+    exec(compile(path.read_text(encoding="utf-8"), path, "exec"), module.__dict__)
+    return module
+
+
+rp = load_report()
+
+
+# ------------------------------------------------------------------------- rights
+
+
+def granted(rules: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """Every (group, resource) of the rules; each rule only lists."""
+    found = set()
+    for rule in rules:
+        assert set(rule) == {"apiGroups", "resources", "verbs"}
+        assert rule["verbs"] == ["list"]
+        found |= {(g, name) for g in rule["apiGroups"] for name in rule["resources"]}
+    return found
+
+
+def rights() -> dict[str, set[tuple[str, str]]]:
+    """The rights per namespace, from the pins and the values of the add-on argocd."""
+    (text,) = load("platform/addons/argocd/values.yaml")["argo-cd"]["extraObjects"]
+    lines = [line for line in text.splitlines() if not line.startswith("{{")]
+    role, binding = yaml.safe_load_all("\n".join(lines))
+    assert binding["roleRef"]["name"] == role["metadata"]["name"]
+    pins = load("platform/rbac/status-page.yaml")["test"]
+    roles = [role, *(item for item in pins if item["kind"] == "Role")]
+    return {item["metadata"]["namespace"]: granted(item["rules"]) for item in roles}
+
+
+def test_the_rights_are_only_the_agreed_kinds() -> None:
+    assert set().union(*rights().values()) == ALLOWED
+
+
+def test_the_page_has_no_cluster_wide_right_and_none_outside_test() -> None:
+    pins = load("platform/rbac/status-page.yaml")
+    assert set(pins) == set(pt.ENVIRONMENTS)
+    assert pins["prod"] == pins["local"] == []
+    assert {item["kind"] for item in pins["test"]} == {"Role", "RoleBinding"}
+    assert "status-page" not in pt.ADDON_CLUSTER_KINDS
+    where = {item["metadata"]["namespace"] for item in pins["test"]}
+    listed = load("platform/addons/status-page/values-test.yaml")["namespaces"]
+    assert sorted(where) == listed == list(pt.ADDON_EXTRA_NAMESPACES["status-page"])
+    account = {"kind": "ServiceAccount", "name": "status-page"}
+    for item in pins["test"]:
+        if item["kind"] == "RoleBinding":
+            assert item["subjects"] == [{**account, "namespace": "status-page"}]
+
+
+def test_the_report_asks_each_namespace_for_exactly_what_its_role_allows() -> None:
+    api = FakeApi()
+    rp.report(api, list(rights()), NOW, LIFETIME)
+    asked: dict[str, set[tuple[str, str]]] = {}
+    for version, namespace, plural in api.asked:
+        group = version.rpartition("/")[0]
+        asked.setdefault(namespace, set()).add((group, plural))
+    assert asked == rights()
+
+
+def test_both_images_equal_the_pins() -> None:
+    values = load("platform/addons/status-page/values.yaml")
+    pins = load("platform/versions.yaml")["addons"]["status-page"]["images"]
+    images = [values["reporterImage"], values["image"]]
+    got = [(i["repository"], i["tag"], i["digest"]) for i in images]
+    assert got == [(i["name"], i["tag"], i["digest"]) for i in pins]
+
+
+# ------------------------------------------------------------------ PT017, no prod
+
+
+def test_every_environment_keeps_the_page_off() -> None:
+    for name, path in pt.TEST_ONLY_SWITCHES:
+        base = load(f"platform/addons/{name}/values.yaml")
+        assert pt._dig(base, *path) is False, name
+        for env in pt.ENVIRONMENTS:
+            values = pt._merge(base, load(f"platform/addons/{name}/values-{env}.yaml"))
+            assert pt._dig(values, *path) is False, (name, env)
+
+
+# ---------------------------------------------------------------------- redaction
+
+# Built from parts, so that no secret scanner takes a test value for a leak.
+JWT = ".".join(("eyJ" + "hbGciOiJub25lIn0", "eyJ" + "zdWIiOiJ4In0", "c2ln"))
+GITHUB = "gh" + "p_" + "a1" * 18
+
+
+@pytest.mark.parametrize(
+    ("line", "hidden"),
+    [
+        (r"{\"password\":\"hunter2 x\",\"a\":1}", "hunter2 x"),
+        (r"{\\\"api_key\\\":\\\"hunter2\\\"}", "hunter2"),
+        (r'{"password":"hun\"ter2","a":1}', "ter2"),
+        (r"{\"password\":\"hun\\\"ter2\"}", "ter2"),
+        (r"{\"Cookie\":\"sid=hunter2; b=c\"}", "hunter2"),
+        (r"{\"authorization\": \"Custom hunter2\"}", "hunter2"),
+        ('"tokens": ["hunter2", "b"]', "hunter2"),
+        ('secret="never closed hunter2', "hunter2"),
+        (f"key {'Ab1+' * 12} in a line", "Ab1+Ab1+"),
+        (f"got {JWT} from it", JWT),
+        (rf"line\n{JWT}", JWT),
+        (f"clone with {GITHUB}", GITHUB),
+        ("Authorization: Bearer abcdefghijkl", "abcdefghijkl"),
+        ("sent bearer abcdefghijkl now", "abcdefghijkl"),
+        ("pass\x1b[0mword=hunter2", "hunter2"),
+        ('{"set-cookie":"sid=abc; Path=/"}', "sid=abc"),
+        ("DB_PASSWORD=hunter2 started", "hunter2"),
+        ('{"apiKey": "k-1 2"}', "k-1 2"),
+        ("tunnel-token: 'x y'", "x y"),
+        ("redis://user:pw@host/0", "user:pw"),
+        ("GET /reset?mail=a&code=77 200", "code=77"),
+        ("mail to jane.doe+x@example.org failed", "jane.doe"),
+        ("client 203.0.113.9 and 8.8.8.8", "8.8.8.8"),
+        ("client 2606:4700::1111 said", "2606:4700::1111"),
+    ],
+)
+def test_clean_hides_credentials_and_people(line: str, hidden: str) -> None:
+    assert hidden in line
+    shown = rp.clean(line)
+    assert hidden not in shown
+    assert "[hidden]" in shown or "[address]" in shown
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "10.42.0.7:6443 refused at 02:37:12",
+        "image sha256:5862d971d1f0ae26b258 pulled, version v3.6.3",
+        "forbidden: User cannot list resource httproutes in the namespace edge",
+        f"pulled sha256:{'0a' * 32}",
+        "GET /apis/apps/v1/namespaces/edge/deployments/traefik failed",
+    ],
+)
+def test_clean_keeps_what_a_diagnosis_needs(line: str) -> None:
+    assert rp.clean(line) == line
+
+
+def test_clean_ends_at_the_value_and_keeps_the_rest() -> None:
+    line = r'{\"token\":\"a b\",\"error\":\"no route\"} token: "c" done'
+    want = r'{\"token\":[hidden]\",\"error\":\"no route\"} token: [hidden]" done'
+    assert rp.clean(line) == want
+
+
+LONG = 200_000
+
+
+@pytest.mark.parametrize(
+    "part",
+    ["a", "token", "eyJ", "\\", '\\"', "a@", "a.", "password=", "://", "1:", "1.", "?"]
+    + [
+        "-----BEGIN ",
+        "-----END ",
+        "A",
+        "bearer ",
+        "cookie",
+        'token:"\\',
+        "gha_",
+        " = ",
+    ],
+)
+def test_a_very_long_line_takes_linear_time(
+    part: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cut is lifted here: a quadratic pattern would need minutes."""
+    monkeypatch.setattr(rp, "MAX_RAW_CHARS", LONG)
+    line = (part * LONG)[:LONG]
+    start = time.process_time()
+    rp.clean(line)
+    assert time.process_time() - start < 5
+
+
+def test_clean_returns_one_short_ascii_line() -> None:
+    assert rp.clean("a\tb\n\x1b[1;31mc\x00d \u0457") == "a b cd \\u0457"
+    assert rp.clean("x." * 5000) == ("x." * 5000)[: rp.MAX_LINE_CHARS] + "..."
+
+
+KEY = "RSA PRIVATE" + " KEY"
+BEGIN, END = f"-----BEGIN {KEY}-----", f"-----END {KEY}-----"
+BODY = "MIIEow" + "Ab1+" * 14
+
+
+@pytest.mark.parametrize("parts", [(BEGIN, BODY, END), (BODY, END), (BEGIN, BODY)])
+def test_clean_leaves_out_a_private_key_in_one_message(parts: tuple[str, ...]) -> None:
+    for joint in ("\n", "\\n"):
+        shown = rp.clean(joint.join(("failed: ", *parts, " after")))
+        assert "Ab1+" not in shown and "MIIE" not in shown and "[hidden]" in shown
+
+
+# ------------------------------------------------------------------------- report
+
+
+def meta(name: str, **extra: Any) -> dict[str, Any]:
+    return {"metadata": {"name": name}, **extra}
+
+
+def condition(kind: str, status: str, message: str = "") -> dict[str, str]:
+    return {"type": kind, "status": status, "reason": "R", "message": message}
+
+
+OBJECTS: dict[str, list[dict[str, Any]]] = {
+    "argocd/applications": [
+        meta(
+            "edge",
+            status={
+                "sync": {"status": "OutOfSync", "revision": "abc"},
+                "health": {"status": "Degraded"},
+                "operationState": {
+                    "phase": "Failed",
+                    "finishedAt": "T1",
+                    "message": "one or more objects failed",
+                },
+                "conditions": [{"type": "SyncError", "message": "retry"}],
+                "reconciledAt": "2026-12-23T00:27:00Z",
+                "resources": [
+                    {"kind": "Service", "name": "ok", "status": "Synced"},
+                    {
+                        "kind": "Gateway",
+                        "namespace": "edge",
+                        "name": "edge",
+                        "status": "OutOfSync",
+                        "health": {"status": "Degraded", "message": "no route"},
+                    },
+                ],
+            },
+        ),
+        meta(
+            "holding-page",
+            status={
+                "sync": {"status": "Synced"},
+                "health": {"status": "Healthy"},
+                "reconciledAt": "2026-12-22T23:19:59Z",
+            },
+        ),
+        meta("new"),
+    ],
+    "edge/pods": [
+        meta(
+            "traefik-1",
+            spec={"containers": [{"env": [{"name": "A", "value": "never-shown"}]}]},
+            status={
+                "phase": "Pending",
+                "conditions": [condition("Ready", "False", "not ready")],
+                "initContainerStatuses": [
+                    {"name": "init", "ready": True, "restartCount": 0, "state": {}}
+                ],
+                "containerStatuses": [
+                    {
+                        "name": "traefik",
+                        "ready": False,
+                        "restartCount": 2,
+                        "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+                        "lastState": {"terminated": {"reason": "Error", "exitCode": 1}},
+                    }
+                ],
+            },
+        ),
+        meta("running", status={"phase": "Running"}),
+    ],
+    "edge/deployments": [
+        meta(
+            "traefik",
+            spec={"replicas": 1},
+            status={"conditions": [condition("Available", "False")]},
+        )
+    ],
+    "edge/gateways": [
+        meta(
+            "edge",
+            spec={"gatewayClassName": "traefik"},
+            status={
+                "conditions": [condition("Programmed", "True")],
+                "listeners": [
+                    {
+                        "name": "web",
+                        "attachedRoutes": 1,
+                        "conditions": [condition("Accepted", "True")],
+                    }
+                ],
+            },
+        )
+    ],
+    "edge/httproutes": [
+        meta(
+            "holding-page",
+            spec={"hostnames": ["a.test", "b.test"]},
+            status={
+                "parents": [
+                    {
+                        "parentRef": {"name": "edge"},
+                        "conditions": [
+                            condition("Accepted", "True"),
+                            condition("ResolvedRefs", "True"),
+                        ],
+                    }
+                ]
+            },
+        ),
+        meta("lost", status={"parents": []}),
+    ],
+    "edge/events": [
+        {
+            "metadata": {"creationTimestamp": "2026-12-01"},
+            "type": "Normal",
+            "reason": "Old",
+            "involvedObject": {"kind": "Pod", "name": "p"},
+            "message": "first",
+        },
+        {
+            "lastTimestamp": "2026-12-02",
+            "type": "Warning",
+            "reason": "New",
+            "involvedObject": {"kind": "Pod", "name": "p"},
+            "message": "second",
+        },
+    ],
+}
+
+
+class FakeApi:
+    """Answers from ``OBJECTS``; ``refused`` names plurals that give an error."""
+
+    def __init__(self, *refused: str, cut: bool = False) -> None:
+        self.refused, self.cut = refused, cut
+        self.asked: list[tuple[str, str, str]] = []
+
+    def items(
+        self, version: str, namespace: str, plural: str
+    ) -> tuple[list[Any], bool]:
+        self.asked.append((version, namespace, plural))
+        if plural in self.refused:
+            raise rp.ApiError("not allowed")
+        return OBJECTS.get(f"{namespace}/{plural}", []), self.cut
+
+
+def test_report_answers_the_open_checks_of_the_edge() -> None:
+    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    lines = text.splitlines()
+    assert lines[1:3] == [
+        "State of 2026-12-23 04:30:00 Tbilisi (00:30:00 UTC).",
+        "OUT OF DATE after 04:32:00 Tbilisi: then the reporter has stopped.",
+    ]
+    for line in (
+        "Application edge: sync=OutOfSync health=Degraded "
+        "compared=2026-12-23T00:27:00Z revision=abc operation=Failed finished=T1",
+        "    operation: one or more objects failed",
+        "    SyncError: retry",
+        "    Gateway/edge/edge OutOfSync Degraded no route",
+        "Gateway edge: gatewayClass=traefik",
+        "    Programmed=True R",
+        "    listener web routes=1",
+        "HTTPRoute holding-page: hosts=a.test,b.test",
+        "    parent edge",
+        "    ResolvedRefs=True R",
+        "Deployment traefik: wanted=1 ready=0 updated=0",
+        "Pod traefik-1: phase=Pending",
+        "    Ready=False R not ready",
+        "    traefik: ready=False restarts=2 waiting CrashLoopBackOff; "
+        "last: terminated Error exit=1",
+        "Pod running: phase=Running",
+    ):
+        assert line in lines, line
+    newest = lines.index("  2026-12-02 Warning New Pod/p: second")
+    assert lines[newest + 1] == "  2026-12-01 Normal Old Pod/p: first"
+    assert "ok" not in text.split("== edge")[0].split()
+    assert "never-shown" not in text
+
+
+def test_a_stopped_controller_does_not_look_healthy() -> None:
+    """Without the check these lines would only say Synced and Healthy, or nothing."""
+    lines = rp.report(FakeApi(), [], NOW, LIFETIME).splitlines()
+    (old,) = [line for line in lines if line.startswith("Application holding-page:")]
+    assert old.startswith(
+        "Application holding-page: WARNING: OLD STATE, last compared by Argo CD "
+        "70 minutes ago. sync=Synced health=Healthy"
+    )
+    never = "WARNING: never compared by Argo CD, the state is unknown."
+    assert f"Application new: {never}" in lines
+
+
+def test_the_age_limit_is_above_the_refresh_interval_of_argo_cd() -> None:
+    assert rp.old_state((NOW - rp.MAX_AGE).isoformat(), NOW) == ""
+    assert rp.old_state((NOW - rp.MAX_AGE - timedelta(seconds=1)).isoformat(), NOW)
+    params = load("platform/addons/argocd/values.yaml")["argo-cd"]["configs"]
+    # Defaults of the chart: 120s and 60s of jitter. An own value needs a new limit.
+    assert not [key for key in params.get("cm", {}) if "reconciliation" in key]
+    assert rp.MAX_AGE >= 3 * timedelta(seconds=120 + 60)
+
+
+def test_a_route_without_an_answer_is_a_warning() -> None:
+    lines = rp.report(FakeApi(), ["edge"], NOW, LIFETIME).splitlines()
+    place = lines.index("HTTPRoute lost:")
+    assert lines[place + 1].startswith("    WARNING: no Gateway has answered")
+    assert sum("no Gateway has answered" in line for line in lines) == 1
+
+
+def test_a_cut_list_is_a_warning() -> None:
+    lines = rp.report(FakeApi(cut=True), ["edge"], NOW, LIFETIME).splitlines()
+    for kind in ("Application", "Pod", "Deployment", "Gateway", "HTTPRoute"):
+        assert f"{kind}: WARNING: only the first 500 are shown" in lines
+    assert "Events: WARNING: only 500 were read, newer ones can be missing" in lines
+
+
+def test_every_message_of_the_api_is_cleaned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Messages of conditions, events, exits, and syncs can hold values too."""
+    leak = r"{\"password\":\"hunter2\"} for jane.doe@example.org"
+
+    def poison(item: Any) -> Any:
+        if isinstance(item, list):
+            return [poison(part) for part in item]
+        if not isinstance(item, dict):
+            return item
+        poisoned = {key: poison(value) for key, value in item.items()}
+        if poisoned.keys() & {"reason", "message", "phase", "exitCode", "type"}:
+            poisoned["message"] = leak
+        return poisoned
+
+    monkeypatch.setitem(globals(), "OBJECTS", poison(OBJECTS))
+    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    # One count per place: sync, condition, health, events, exits, conditions.
+    assert text.count(r"{\"password\":[hidden]") >= 10
+    assert "hunter2" not in text and "jane.doe" not in text
+
+
+def test_report_says_what_it_cannot_read() -> None:
+    plurals = [plural for _group, plural in ALLOWED]
+    lines = rp.report(FakeApi(*plurals), ["edge"], NOW, LIFETIME).splitlines()
+    for kind in ("Application", "Deployment", "Pod", "Gateway", "HTTPRoute", "Events"):
+        assert f"{kind}: not allowed" in lines
+
+
+def test_report_says_when_a_kind_has_no_object() -> None:
+    lines = rp.report(FakeApi(), ["empty"], NOW, LIFETIME).splitlines()
+    assert {f"{kind.name}: none" for kind in (*rp.KINDS, *rp.ROUTING)} <= set(lines)
+
+
+def test_report_has_a_largest_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rp, "MAX_REPORT_CHARS", 50)
+    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    assert text.endswith("\n[the report is cut here]\n") and len(text) < 90
+
+
+def test_a_failure_of_the_script_is_on_the_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(OBJECTS, "edge/pods", ["no object"])  # type: ignore[list-item]
+    text = rp.report(FakeApi(), ["edge"], NOW, LIFETIME)
+    failed = "WARNING: THE REPORT FAILED (AttributeError)."
+    assert text.splitlines()[4].startswith(failed)
+    assert "Deployment traefik: " in text and "no object" not in text
+
+
+# ------------------------------------------------------------- a silent API server
+
+
+@pytest.fixture
+def server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A listening server without TLS: ``(api, start)``; ``start`` gets its handler."""
+    (tmp_path / "token").write_text("t", encoding="ascii")
+    monkeypatch.setattr(ssl, "create_default_context", lambda cafile: None)
+    monkeypatch.setattr(
+        http.client,
+        "HTTPSConnection",
+        lambda host, port, timeout, context: http.client.HTTPConnection(
+            host, port, timeout=timeout
+        ),
+    )
+    listener = socket.create_server(("127.0.0.1", 0))
+    accepted: list[socket.socket] = []
+
+    def start(handler: Any) -> list[socket.socket]:
+        def loop() -> None:
+            while True:
+                try:
+                    accepted.append(listener.accept()[0])
+                    handler(accepted[-1])
+                except OSError:  # The test is over, or the client has left.
+                    if listener.fileno() == -1:
+                        return
+
+        threading.Thread(target=loop, daemon=True).start()
+        return accepted
+
+    yield rp.Api("127.0.0.1", listener.getsockname()[1], tmp_path), start
+    listener.shutdown(socket.SHUT_RDWR)
+    listener.close()
+    for item in accepted:
+        item.close()
+
+
+def test_a_silent_api_server_ends_the_round_at_the_first_timeout(
+    server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, start = server
+    accepted = start(lambda connection: None)
+    monkeypatch.setattr(rp, "TIMEOUT_SECONDS", 0.3)
+    began = time.monotonic()
+    text = rp.report(api, ["argocd", "edge", "holding-page"], NOW, LIFETIME)
+    assert time.monotonic() - began < 2
+    assert len(accepted) == 1
+    lines = text.splitlines()
+    assert lines[1] == "State of 2026-12-23 04:30:00 Tbilisi (00:30:00 UTC)."
+    assert lines[4].startswith("WARNING: THE API SERVER DOES NOT ANSWER (TimeoutError)")
+
+
+def test_a_slow_api_server_cannot_hold_a_round_longer_than_its_limit(
+    server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each byte comes in time for the request; only the limit of the round ends it."""
+
+    def drip(connection: socket.socket) -> None:
+        connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+        for _ in range(100):
+            connection.sendall(b" ")
+            time.sleep(0.05)
+
+    api, start = server
+    start(drip)
+    monkeypatch.setattr(rp, "ROUND_SECONDS", 0.5)
+    began = time.monotonic()
+    text = rp.report(api, ["edge"], NOW, LIFETIME)
+    assert time.monotonic() - began < 2
+    assert "WARNING: THE API SERVER DOES NOT ANSWER (TimeoutError)" in text
+
+
+def test_the_limits_are_well_below_the_interval() -> None:
+    interval = load("platform/addons/status-page/values.yaml")["intervalSeconds"]
+    assert 2 * rp.TIMEOUT_SECONDS <= rp.ROUND_SECONDS <= interval / 3
+
+
+# ---------------------------------------------------------------------------- API
+
+
+class Answer:
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status, self.body = status, body
+
+    def read(self, size: int) -> bytes:
+        return self.body[:size]
+
+
+class Connection:
+    """Records one request; ``answer`` may be an exception."""
+
+    seen: list[tuple[str, str, dict[str, str]]] = []
+    answer: Any = Answer(200, b"{}")
+    closed = 0
+
+    def __init__(self, host: str, port: int, timeout: int, context: Any) -> None:
+        assert (host, port, timeout) == ("10.43.0.1", 443, rp.TIMEOUT_SECONDS)
+        assert context == "tls"
+
+    def request(self, method: str, url: str, headers: dict[str, str]) -> None:
+        Connection.seen.append((method, url, headers))
+        if isinstance(Connection.answer, Exception):
+            raise Connection.answer
+
+    def getresponse(self) -> Any:
+        return Connection.answer
+
+    def close(self) -> None:
+        Connection.closed += 1
+
+
+@pytest.fixture
+def api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    (tmp_path / "token").write_text("first\n", encoding="ascii")
+
+    def context(cafile: str) -> str:
+        assert cafile == str(tmp_path / "ca.crt")
+        return "tls"
+
+    monkeypatch.setattr(ssl, "create_default_context", context)
+    monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
+    monkeypatch.setattr(Connection, "seen", [])
+    monkeypatch.setattr(Connection, "closed", 0)
+    return rp.Api("10.43.0.1", 443, tmp_path)
+
+
+def answer(monkeypatch: pytest.MonkeyPatch, value: Any) -> None:
+    monkeypatch.setattr(Connection, "answer", value)
+
+
+def test_api_lists_with_get_and_a_fresh_token(
+    api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    answer(monkeypatch, Answer(200, json.dumps({"items": [{"a": 1}]}).encode()))
+    assert api.items("v1", "edge", "pods") == ([{"a": 1}], False)
+    (api.secrets / "token").write_text("second\n", encoding="ascii")
+    assert api.items(rp.GATEWAY, "edge", "gateways") == ([{"a": 1}], False)
+    more = {"metadata": {"continue": "x"}, "items": None}
+    core, group = Connection.seen
+    assert core[0] == group[0] == "GET"
+    assert urlsplit(core[1]).path == "/api/v1/namespaces/edge/pods"
+    assert parse_qs(urlsplit(core[1]).query) == {"limit": [str(rp.MAX_ITEMS)]}
+    path = "/apis/gateway.networking.k8s.io/v1/namespaces/edge/gateways"
+    assert urlsplit(group[1]).path == path
+    tokens = [item[2]["Authorization"] for item in (core, group)]
+    assert tokens == ["Bearer first", "Bearer second"]
+    assert Connection.closed == 2
+    answer(monkeypatch, Answer(200, json.dumps(more).encode()))
+    assert api.items("v1", "edge", "pods") == ([], True)
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        (Answer(403, b"secret text"), "not allowed"),
+        (Answer(404, b""), "kind not installed"),
+        (Answer(302, b""), "HTTP 302"),
+        (Answer(200, b"no json"), "the answer is no JSON"),
+        (Answer(200, b"x" * 9), "the answer is too large"),
+        (TimeoutError("10.0.0.1"), "TimeoutError"),
+        (http.client.BadStatusLine("x"), "BadStatusLine"),
+    ],
+)
+def test_api_errors_are_short_and_close_the_connection(
+    api: Any, monkeypatch: pytest.MonkeyPatch, value: Any, message: str
+) -> None:
+    monkeypatch.setattr(rp, "MAX_ANSWER_BYTES", 8)
+    answer(monkeypatch, value)
+    kind = rp.NoAnswer if isinstance(value, Exception) else rp.ApiError
+    with pytest.raises(kind) as error:
+        api.items("v1", "edge", "pods")
+    assert str(error.value) == message
+    assert Connection.closed == 1
+
+
+# --------------------------------------------------------------------------- loop
+
+
+def test_main_replaces_one_file_and_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    target = tmp_path / "index.txt"
+    target.write_text("the report before a crash", encoding="ascii")
+    waits: list[int] = []
+
+    def connect(host: str, port: int) -> FakeApi:
+        assert (host, port) == ("10.43.0.1", 443)
+        assert not target.exists(), "an old report must not outlive a restart"
+        return FakeApi()
+
+    monkeypatch.setattr(rp, "Api", connect)
+    monkeypatch.setattr(rp.time, "sleep", waits.append)
+    environ = {
+        "KUBERNETES_SERVICE_HOST": "10.43.0.1",
+        "KUBERNETES_SERVICE_PORT": "443",
+        "STATUS_NAMESPACES": "argocd edge",
+        "STATUS_INTERVAL_SECONDS": "60",
+    }
+    rp.main(environ, rounds=2, target=target)
+    assert waits == [60, 60]
+    assert [item.name for item in tmp_path.iterdir()] == ["index.txt"]
+    text = target.read_text(encoding="ascii")
+    assert "== argocd" in text and "== edge" in text
+    # The report itself must never reach the log of the container.
+    assert capsys.readouterr().err == "report written\n" * 2

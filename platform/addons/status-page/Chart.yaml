@@ -1,0 +1,6 @@
+apiVersion: v2
+name: status-page
+description: Read-only text report about the platform of the test cluster, behind Cloudflare Access (issue 384). Local chart without an upstream; disabled in every environment and refused in prod.
+type: application
+version: 0.1.0
+appVersion: 0.1.0

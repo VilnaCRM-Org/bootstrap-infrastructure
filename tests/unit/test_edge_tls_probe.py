@@ -53,6 +53,10 @@ def test_redirect_passes(status: int) -> None:
     assert probe.check_redirect(HOST, _getter(status))["ok"] is True
 
 
+def test_redirect_accepts_the_stub_with_the_analytics_script() -> None:
+    assert probe.check_redirect(HOST, _getter(body=b"x" * 534))["ok"] is True
+
+
 @pytest.mark.parametrize(
     "getter",
     [
@@ -61,7 +65,7 @@ def test_redirect_passes(status: int) -> None:
         _getter(location=None),
         _getter(location=f"http://{HOST}/x"),
         _getter(location=f"https://{HOST}/other"),
-        _getter(body=b"x" * 600),
+        _getter(body=b"x" * (probe.MAX_BODY_BYTES + 1)),
     ],
 )
 def test_redirect_failures(getter: Any) -> None:

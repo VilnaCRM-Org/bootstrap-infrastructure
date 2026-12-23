@@ -23,14 +23,16 @@ policies select it by `kubernetes.io/metadata.name`, a label that the API server
 nobody can change.
 
 **The bindings of the platform.** Platform controllers need rights in these namespaces, so
-the policy admits exactly the RoleBindings listed in `platformBindings`. The name, the role
-and the only subject must all match:
+the policy admits exactly the RoleBindings listed in `platformBindings`, and those of one
+environment in `environmentBindings` of its values file. The name, the role and the only
+subject must all match:
 
 | RoleBinding | Role | Only subject |
 | --- | --- | --- |
 | `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
 | `argo-rollouts-workloads` | Role of the same name | `argo-rollouts/argo-rollouts` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
+| `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
 A service that copies one of them gives rights to that controller only, and nothing to
 itself. A service never gets an entry.
@@ -148,6 +150,7 @@ of the open pull requests #842, #843 and #848:
 | RoleBinding `edge-traefik` of the tenancy chart and of the holding page (#842) | Admitted by `platformBindings` |
 | Role and RoleBinding `argo-rollouts-workloads` | Admitted by `platformBindings`; the Role writes no protected kind |
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
+| Role and RoleBinding `status-page-reader` in `holding-page` (#384, off) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
 | vmagent, cert-manager | In none of these namespaces |
 
@@ -161,7 +164,7 @@ misses in the name of Argo Rollouts.
 | `Audit` | Admits the object, warns the client and counts the violation in the API server metric `apiserver_validating_admission_policy_check_total` |
 | `Deny` | Refuses the object |
 
-Test and prod start in `Audit`. The disposable k3d and kind clusters run in `Deny`, where
+Test is in `Deny`, prod still in `Audit`. The disposable k3d and kind clusters run in `Deny`, where
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 
@@ -172,9 +175,9 @@ while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Changing an environment to Deny
 
-These steps are for `mode` and for `images.mode`. **Before `images.mode: Deny` in test,
-finish the [client address check](edge.md#check-the-client-address).** Its pod runs `alpine`,
-which the policy then refuses.
+These steps are for `mode` and for `images.mode`. In test, `images.mode: Deny` also refuses the
+`alpine` pod of the [client address check](edge.md#check-the-client-address), which is still
+open there.
 
 A policy judges requests, not objects that already exist. Check the live objects first,
 with the real policies.

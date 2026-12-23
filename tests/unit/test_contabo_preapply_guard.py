@@ -2212,7 +2212,7 @@ def test_firewall_guards_have_distinct_result_names() -> None:
 # ----------------------------------------------- Cloudflare edge TLS (issue 691)
 
 EDGE_ZONE = "zone-abc"
-EDGE_EXPRESSION = '(http.host in {"example.test" "www.example.test"})'
+EDGE_EXPRESSION = "true"
 GOOD_PAIRS = [
     ("always_use_https", "on"),
     ("min_tls_version", "1.2"),
@@ -2401,7 +2401,6 @@ def test_edge_checks_skip_other_types_and_read_steps() -> None:
 def test_edge_waf_expression_matches_the_program(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert guard.waf_expression("example.test") == EDGE_EXPRESSION
     monkeypatch.syspath_prepend(
         str(Path(__file__).resolve().parents[2] / "pulumi" / "clusters")
     )
@@ -2411,6 +2410,7 @@ def test_edge_waf_expression_matches_the_program(
     monkeypatch.delitem(sys.modules, "_edge_tls", raising=False)
     assert program.FREE_MANAGED_RULESET_ID == guard.FREE_MANAGED_RULESET_ID
     assert program.WAF_PHASE == guard.WAF_PHASE
+    assert program.WAF_EXPRESSION == guard.WAF_EXPRESSION == EDGE_EXPRESSION
     assert {(s, v) for _, s, v in program.ZONE_SETTINGS} == guard.EDGE_ZONE_SETTINGS
 
 
@@ -3554,17 +3554,22 @@ def test_public_record_is_refused_while_public_hosts_are_off() -> None:
     assert _has(findings, "is not a Zero Trust resource declared by")
 
 
-def test_committed_public_hosts_are_off_and_survive_a_preview_rewrite() -> None:
-    """Both stack files keep the switches off; flipping them yields the M-WEB set."""
+def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
+    """Prod keeps the switches off; test follows the enable order (S3.10)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     for name, zone in (("main", "vilnacrm.com"), ("rehearsal", "vilnacrmtest.com")):
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         committed = guard.parse_stack_config(text, name)
-        assert committed.public_hosts == ()
-        assert committed.public_serve is False
-        assert not any(
-            n.startswith("zt-dns-public") for n in _expected_names(committed)
-        )
+        if name == "rehearsal":
+            # Test is switched on first: records, then (when serve) routes.
+            assert committed.public_hosts == ("apex", "www", "app")
+            assert committed.public_serve is True
+        else:
+            assert committed.public_hosts == ()
+            assert committed.public_serve is False
+            assert not any(
+                n.startswith("zt-dns-public") for n in _expected_names(committed)
+            )
         # Pulumi rewrites the file during a preview (top-level values become
         # strings, comments are lost); the switches live below zeroTrust and
         # stay booleans, so the flipped file parses to the same M-WEB set.
@@ -3580,6 +3585,17 @@ def test_committed_public_hosts_are_off_and_survive_a_preview_rewrite() -> None:
         names = _expected_names(flipped)
         assert "zt-dns-public-flags" not in names
         assert {"zt-dns-public-apex", "zt-dns-public-www", "zt-dns-public-app"} <= names
+
+
+def test_committed_status_page_is_off_and_absent_from_prod() -> None:
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    committed = {}
+    for name in ("main", "rehearsal"):
+        text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
+        assert guard.parse_stack_config(text, name).status_page is False
+        zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
+        committed[name] = zone.get("statusPage")
+    assert committed == {"main": None, "rehearsal": {"enabled": False}}
 
 
 # ------------------------------------------- cache response rule (issue 694)

@@ -42,7 +42,7 @@ spec:
           port: 7844
         - protocol: TCP
           port: 443
-    # The only in-cluster origin (ADR-43): the Traefik pods of the edge add-on, on the
+    # The in-cluster origin of the public hosts (ADR-43): the Traefik pods of the edge add-on, on the
     # pod port of the `web` entry point, not the Service port 80. It matches nothing
     # while namespace `edge` does not exist.
     - to:
@@ -55,4 +55,17 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    {{- if .Values.statusPage.enabled }}
+    # The status page, not through Traefik: it must also answer while the edge is broken.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: status-page
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: status-page
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
 {{- end }}

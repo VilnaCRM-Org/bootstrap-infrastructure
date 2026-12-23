@@ -10,6 +10,8 @@ the stack, so no API token enters Pulumi state.
   their configs, plus a warning; no Access policy, application or DNS record.
 * everything set: tunnels, tunnel configs, one reusable Access policy, one
   Access application per admin hostname and one proxied CNAME per hostname.
+* ``statusPage.enabled`` true as well (issue 384, only the rehearsal stack): one more
+  Access application and CNAME for ``status.<zone>``, and its ingress tunnel rule.
 
 Tunnels are remotely managed (``config_src = "cloudflare"``). ``tunnel_secret``
 is never set; Cloudflare generates it and the reinstall helper fetches the
@@ -57,6 +59,13 @@ EDGE_SERVICES = frozenset(
         "http://traefik.edge.svc.cluster.local:80",
     }
 )
+# The status page of the test cluster (issue 384). Fixed host and origin; it goes past
+# Traefik, so it also answers while the edge is broken. The stack of the prod cluster
+# refuses it.
+STATUS_KEY = "status-page"
+STATUS_LABEL = "status"
+STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
+STATUS_REFUSED_STACK = "main"
 # OFREP bulk and single-flag evaluation; the first key character excludes
 # ``.`` and ``..`` segments.
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
@@ -157,8 +166,34 @@ def _admin_hostname(
 
 
 def _hostname(node: str, settings: dict[str, Any]) -> str:
-    """Return the first-level admin hostname of a node."""
-    return f"kube-{node}.{settings['zoneName']}"
+    """Return the first-level hostname of a node, or of the status page."""
+    label = STATUS_LABEL if node == STATUS_KEY else f"kube-{node}"
+    return f"{label}.{settings['zoneName']}"
+
+
+def _access_ready(settings: dict[str, Any]) -> bool:
+    """Return True when every value that Access and DNS need is committed."""
+    return all(
+        _is_set(settings.get(key))
+        for key in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
+    )
+
+
+def _status_enabled(settings: dict[str, Any], stack: str) -> bool:
+    """Return whether the status page is declared; refuse it for the prod stack.
+
+    Without Access it stays off as a whole, so its route never exists alone.
+    """
+    raw = settings.get("statusPage")
+    if raw is None:
+        return False
+    if not isinstance(raw, dict) or set(raw) != {"enabled"}:
+        raise ValueError("zeroTrust.statusPage must be an object with only enabled")
+    if raw["enabled"] is not True:
+        return False
+    if stack == STATUS_REFUSED_STACK:
+        raise ValueError("zeroTrust.statusPage is only for the test cluster")
+    return _access_ready(settings)
 
 
 def _public_object(settings: dict[str, Any]) -> dict[str, Any] | None:
@@ -238,12 +273,16 @@ def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]
 
 
 def _ingress_rules(
-    settings: dict[str, Any], public: dict[str, Any] | None
+    settings: dict[str, Any], public: dict[str, Any] | None, status: bool
 ) -> list[Any]:
-    """Return the ingress tunnel rules: public rules when serving, then 404."""
-    if public is None or public.get("serve") is not True:
-        return [CATCH_ALL]
-    return [*_public_rules(public, settings), CATCH_ALL]
+    """Return the ingress tunnel rules: public hosts, the status page, then 404."""
+    rules: list[dict[str, str]] = []
+    if public is not None and public.get("serve") is True:
+        rules += _public_rules(public, settings)
+    if status:
+        host = _hostname(STATUS_KEY, settings)
+        rules.append({"hostname": host, "service": STATUS_SERVICE})
+    return [*rules, CATCH_ALL]
 
 
 def _public_records(
@@ -301,11 +340,12 @@ def declare(
         _warn_ignored_public_hosts(settings)
         return None
     public = _public_settings(settings)
+    status = _status_enabled(settings, stack)
     ingress = _tunnel(
         f"{stack}-ingress",
         f"{stack}-ingress",
         account_id,
-        _ingress_rules(settings, public),
+        _ingress_rules(settings, public, status),
         provider,
     )
     tunnels = {"ingress": ingress.id}
@@ -327,10 +367,7 @@ def declare(
         if public is not None
         else []
     )
-    if not all(
-        _is_set(settings.get(key))
-        for key in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
-    ):
+    if not _access_ready(settings):
         pulumi.log.warn(
             "zeroTrust is enabled but zoneId, accessIdentityProviderId or "
             "accessGithubTeam is still a REPLACE_WITH_ placeholder; no Access "
@@ -341,4 +378,6 @@ def declare(
     policy = _access(stack, account_id, settings, provider)
     for node, tunnel in hosts.items():
         _admin_hostname(node, tunnel, policy, account_id, settings, provider)
+    if status:
+        _admin_hostname(STATUS_KEY, ingress, policy, account_id, settings, provider)
     return tunnels, names

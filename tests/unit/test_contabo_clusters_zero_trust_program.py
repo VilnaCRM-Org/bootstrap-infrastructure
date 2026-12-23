@@ -568,6 +568,108 @@ def _depend(
     return info
 
 
+STATUS_NAMES = {"zt-app-status-page", "zt-dns-status-page"}
+
+
+@pytest.mark.parametrize("public", [None, "on"])
+def test_status_page_is_one_access_host_on_the_ingress_tunnel(
+    monkeypatch: pytest.MonkeyPatch, public: str | None
+) -> None:
+    """The program and the guard agree, and the host has the admins policy only."""
+    extra = {} if public is None else {"publicHosts": _public()}
+    settings = _settings(statusPage={"enabled": True}, **extra, **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="test")
+    apps = rec.of("ZeroTrustAccessApplication")
+    app, node = apps["zt-app-status-page"], apps["zt-app-n-1"]
+    host = f"status.{settings['zoneName']}"
+    assert (app["name"], app["domain"]) == (host, host)
+    same = set(app) - {"name", "domain", "opts", "policies"}
+    assert {key: app[key] for key in same} == {key: node[key] for key in same}
+    assert [p["id"].value for p in app["policies"]] == ["zt-policy-admins-id"]
+    record = rec.of("DnsRecord")["zt-dns-status-page"]
+    assert record["name"] == host
+    assert record["content"].value == (
+        "zt-tunnel-rehearsal-ingress-id.cfargotunnel.com"
+    )
+    (dependency,) = record["opts"]["depends_on"]
+    assert dependency.name == "zt-app-status-page"
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
+    origin = "http://status-page.status-page.svc.cluster.local:80"
+    assert rules[-2:] == [
+        {"hostname": host, "service": origin},
+        {"service": "http_status:404"},
+    ]
+    assert len(rules) == (2 if public is None else 7)
+    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
+    declared = {}
+    for key, inputs in _declared(rec, guard).items():
+        kind = next(k for k, token in _tokens(guard).items() if token == key[0])
+        if _slot_value(kind, inputs) is not None:
+            _set_slot(kind, inputs, guard.ZT_SLOT)
+        declared[key] = inputs
+    assert declared == {key: value.inputs for key, value in expected.items()}
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        {"accessIdentityProviderId": "REPLACE_WITH_I"},
+        {"accessGithubTeam": "REPLACE_WITH_TEAM"},
+        {"zoneId": "REPLACE_WITH_ZONE_ID"},
+    ],
+)
+def test_status_page_has_no_route_without_access(
+    monkeypatch: pytest.MonkeyPatch, missing: dict[str, str]
+) -> None:
+    settings = _settings(statusPage={"enabled": True}, **{**REAL_SETTINGS, **missing})
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="test")
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
+    assert rules == [{"service": "http_status:404"}]
+    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
+    key = (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-rehearsal-ingress")
+    assert expected[key].inputs["config"]["ingresses"] == rules
+    assert not STATUS_NAMES & {name for _type, name in expected}
+
+
+@pytest.mark.parametrize(
+    "value", [None, {"enabled": False}, {"enabled": "true"}, {"enabled": 1}]
+)
+def test_status_page_is_off_unless_it_is_a_true_boolean(
+    monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    settings = _settings(statusPage=value, **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    # The committed `false` of a stack is no reason to refuse the prod stack.
+    rec = _run(monkeypatch, settings, stack="prod")
+    names = {name for _kind, name, _kwargs in rec.resources}
+    assert not STATUS_NAMES & names
+    assert _guard_config(guard, "main", settings).status_page is False
+
+
+@pytest.mark.parametrize(
+    ("value", "stack", "layout", "message"),
+    [
+        ({"enabled": True}, "prod", "main", "only for the test cluster"),
+        ("on", "test", "rehearsal", "object with only enabled"),
+        ({}, "test", "rehearsal", "object with only enabled"),
+        ({"enabled": True, "x": 1}, "test", "rehearsal", "object with only enabled"),
+    ],
+)
+def test_status_page_is_refused_by_the_program_and_the_guard(
+    monkeypatch: pytest.MonkeyPatch, value: Any, stack: str, layout: str, message: str
+) -> None:
+    settings = _settings(statusPage=value, **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    with pytest.raises(ValueError, match=message):
+        _run(monkeypatch, settings, stack=stack)
+    with pytest.raises(guard.GuardInputError, match=message):
+        _guard_config(guard, layout, settings)
+
+
 @pytest.mark.parametrize("mode", ["create", "existing", "all-same"])
 @pytest.mark.parametrize(
     ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
@@ -722,6 +824,8 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "hosts[node] = _tunnel(",
         "for node, tunnel in hosts.items():",
         "_admin_hostname(node, tunnel, policy, account_id, settings, provider)",
+        "ingress = _tunnel(",
+        "_admin_hostname(STATUS_KEY, ingress, policy, account_id, settings, provider)",
         "return tunnel",
     )
     problems = [f"missing {text!r}" for text in needed if text not in source]
@@ -733,7 +837,15 @@ def _declare_problems(tree: ast.Module) -> list[str]:
 
 
 TRACKED_NAMES = frozenset(
-    {"tunnel", "policy", "hosts", "cloudflare", "pulumi", "TUNNEL_DOMAIN"}
+    {
+        "tunnel",
+        "ingress",
+        "policy",
+        "hosts",
+        "cloudflare",
+        "pulumi",
+        "TUNNEL_DOMAIN",
+    }
 )
 # (scope, name, kind, fingerprint) of every binding of a tracked name that
 # ``_zero_trust.py`` may contain; anything else is a rebinding.
@@ -746,6 +858,7 @@ ALLOWED_BINDINGS = sorted(
         ("_admin_hostname", "tunnel", "arg", ""),
         ("_admin_hostname", "policy", "arg", ""),
         ("_public_records", "tunnel", "arg", ""),
+        ("declare", "ingress", "Assign", "_tunnel"),
         ("declare", "hosts", "Assign", "{}"),
         ("declare", "policy", "Assign", "_access"),
         ("declare", "tunnel", "For", "hosts.items()"),
@@ -846,12 +959,14 @@ EXPECTED_RETURNS = {
     "_access": 1,
     "_admin_hostname": 0,
     "_hostname": 1,
+    "_access_ready": 1,
+    "_status_enabled": 3,
     "_public_object": 2,
     "_public_settings": 2,
     "_public_keys": 1,
     "_public_fqdn": 1,
     "_public_rules": 1,
-    "_ingress_rules": 2,
+    "_ingress_rules": 1,
     "_public_records": 2,
     "_warn_ignored_public_hosts": 0,
     "declare": 3,
@@ -1044,6 +1159,7 @@ def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
             "_admin_hostname(node, tunnel, policy,",
             "_admin_hostname(node, tunnel, tunnel,",
         ),
+        ("STATUS_KEY, ingress, policy,", "STATUS_KEY, ingress, ingress,"),
     ],
 )
 def test_program_reference_site_mutations_are_refused(old: str, new: str) -> None:
