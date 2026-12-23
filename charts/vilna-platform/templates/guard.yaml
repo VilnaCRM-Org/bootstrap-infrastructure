@@ -1,0 +1,19 @@
+{{- /* Renders nothing. Refuses a release that cannot work. */}}
+{{- $on := list }}
+{{- range $name, $values := omit .Values "global" }}
+{{- if not (kindIs "map" $values) }}{{ fail (printf "%s is no component" $name) }}{{ end }}
+{{- if get $values "enabled" }}{{ $on = append $on $name }}{{ end }}
+{{- end }}
+{{- if ne (len $on) 1 }}
+{{- fail (printf "turn on exactly one component per release, not %d (%s)" (len $on) (join ", " $on)) }}
+{{- end }}
+{{- $component := first $on }}
+{{- if ne .Release.Namespace $component }}
+{{- fail (printf "the component %s must be installed in the namespace %s, not %s" $component $component .Release.Namespace) }}
+{{- end }}
+{{- with .Values.global.imageRegistry }}
+{{- $left := include "vilna-platform.unmirrored" (list (get $.Values $component) (printf "%s/" .)) | trim }}
+{{- if $left }}
+{{- fail (printf "global.imageRegistry is %s, but these images are not from there: %s. Use the file of `platform_bundle.py mirror-values`" . $left) }}
+{{- end }}
+{{- end }}

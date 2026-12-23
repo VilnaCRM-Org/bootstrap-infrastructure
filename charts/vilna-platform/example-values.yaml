@@ -1,0 +1,49 @@
+# Start of the values file of a client. The guide (docs/client-install.md) explains each
+# line. CI renders and installs the bundle with exactly this file, so it always works.
+# Replace client.example, the addresses and the names.
+
+namespaces:
+  namespaces:
+    argo-rollouts: {enabled: true}
+    cert-manager: {enabled: true}
+    edge: {enabled: true}
+    observability: {enabled: true}
+    replicator: {enabled: true}
+    sealed-secrets: {enabled: true}
+
+# The address of each control plane node, from `kubectl get endpoints kubernetes`. Pods may
+# reach the API server only there.
+cert-manager: &api
+  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+replicator: *api
+policy-controller: *api
+
+sealed-secrets:
+  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+
+edge:
+  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+  environment: prod
+  gateway:
+    listeners:
+      apex: {hostname: client.example, namespaces: [website]}
+  # `edge` and every namespace of the listeners above.
+  traefik:
+    providers:
+      kubernetesGateway:
+        namespaces: [edge, website]
+
+observability:
+  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+  targets:
+    - {namespace: cert-manager, ports: [9402]}
+  alertmanager:
+    receiver: none
+
+argo-rollouts:
+  apiServer: {cidrs: [172.16.0.0/12, 192.168.0.0/16]}
+  # The namespace whose Rollouts it runs.
+  serviceNamespace: website
+  argo-rollouts:
+    controller:
+      extraArgs: [--namespaced, --namespace=website]

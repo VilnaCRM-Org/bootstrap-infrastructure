@@ -175,7 +175,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:858d490af5d084583e6367faccf6bfe33554a7b455411c14d58aed76a98b74b9
+      digest: sha256:1a3d1540668131749fc4928b13d6eb4a12f281d4bd5a79664b0b734d542a5950
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -230,7 +230,7 @@ addons:
       path: platform/addons/policy-controller
       upstream: false
       version: 0.1.0
-      digest: sha256:a9a3bb4bf4970ee3924d0ee9c5969eebd4abe8e85adf6fe4dfda4156ff93c451
+      digest: sha256:394f1d9f36cd3411cca1c08a32b407f27b00b42bc13b0d1a7129c52f071db05e
     released: 2026-03-26
     adopted: 2026-12-23
     images:
@@ -291,7 +291,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:0202a04f7219cbfe1dc9eec5fccbb5ae638c214dd8cca7a9e638a35fb5ae2047
+      digest: sha256:49e01a143a109c276208385d2b6202fa5c30da9995312f078e8684857925cd99
     released: 2026-11-27
     adopted: 2026-12-22
     images:

@@ -23,6 +23,8 @@ metrics:
   # FR-50: 7d in prod, 3d in test.
   retention: 3d
   storage: 2Gi
+  # Empty: the default StorageClass of the cluster. Only for a new volume.
+  storageClass: ""
   # Pods in other namespaces that may query the store: Argo Rollouts, whose
   # analysis reads the recording rules. Nothing else may read or write.
   clients:

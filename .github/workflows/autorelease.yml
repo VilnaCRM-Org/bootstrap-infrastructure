@@ -15,7 +15,35 @@ defaults:
     shell: bash
 
 jobs:
+  # The files for clients (S23.3, #608), built without a secret or a write permission.
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Build the client bundle, the licence table and the SBOM
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm
+          python3 -I scripts/platform_bundle.py --helm "$RUNNER_TEMP/tools/bin/helm" build --out "$RUNNER_TEMP/bundle"
+      - name: Hand the files to the release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-files
+          path: |
+            ${{ runner.temp }}/bundle/vilna-platform-bundle-*.tar.gz
+            ${{ runner.temp }}/bundle/licences.md
+            ${{ runner.temp }}/bundle/sbom.spdx.json
+          if-no-files-found: error
+          retention-days: 7
+
   build:
+    needs: bundle
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -83,6 +111,12 @@ jobs:
               }
             }
 
+      - name: Get the files of the release
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/release-files
+
       - name: Create Release
         uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b
         if: ${{ steps.changelog.outputs.skipped == 'false' && steps.release_check.outputs.exists != 'true' && steps.changelog.outputs.tag != '' }}
@@ -91,3 +125,5 @@ jobs:
           body: ${{ steps.changelog.outputs.clean_changelog }}
           name: ${{ steps.changelog.outputs.tag }}
           token: ${{ env.RELEASE_TOKEN }}
+          files: ${{ runner.temp }}/release-files/*
+          fail_on_unmatched_files: true

@@ -1,0 +1,190 @@
+"""Tests of the rules for service repositories (S7.13, S23.5) and their workflows."""
+
+from __future__ import annotations
+
+import importlib
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from test_platform_tree_support import ROOT
+
+ts = importlib.import_module("template_sync_rules")
+sdk = importlib.import_module("cloud_sdk_gate")
+
+OWN = (
+    "deploy/chart/values-test.yaml",
+    "deploy/chart/release.yaml",
+    "deploy/chart/sealed/db.yaml",
+    "values-prod.yaml",
+)
+
+
+def git(root: Path, *argv: str) -> str:
+    base = {key: os.environ[key] for key in ("PATH",)}
+    env = base | {"HOME": str(root), "GIT_CONFIG_NOSYSTEM": "1"}
+    names = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    done = subprocess.run(
+        ["git", "-C", str(root), *names, *argv],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    return done.stdout.strip()
+
+
+def write(root: Path, text: str, *names: str) -> None:
+    for name in names:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> Path:
+    git(tmp_path, "init", "-q", "-b", "main")
+    write(tmp_path, "service", *OWN, "deploy/chart/Chart.yaml")
+    rules = (ROOT / ts.RULES_FILE).read_text(encoding="utf-8")
+    write(tmp_path, rules, ts.RULES_FILE)
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-qm", "service")
+    git(tmp_path, "checkout", "-qb", "sync")
+    return tmp_path
+
+
+def commit_like_the_action(root: Path) -> None:
+    """The steps of actions-template-sync 8ec19a5 after its pull."""
+    git(root, "add", ".")
+    lines = (root / ts.RULES_FILE).read_text(encoding="utf-8").splitlines()
+    rules = [line for line in lines if line and not line.startswith("#")]
+    git(root, "reset", "-q", "--", *rules)
+    git(root, "clean", "-dfq")
+    git(root, "checkout", "--", ".")
+    git(root, "commit", "-qm", "sync")
+
+
+def pull_request(root: Path) -> int:
+    argv = ["--root", str(root), "pull-request", "--base", "main", "--head", "sync"]
+    return ts.main(argv)
+
+
+def test_the_rules_keep_the_files_of_the_service(service: Path) -> None:
+    write(service, "template", *OWN, "deploy/chart/Chart.yaml", "a/values-new.yaml")
+    commit_like_the_action(service)
+    assert git(service, "diff", "--name-only", "main") == "deploy/chart/Chart.yaml"
+    assert pull_request(service) == 0
+
+
+@pytest.mark.parametrize("name", [*OWN, ts.RULES_FILE])
+def test_a_sync_with_a_file_of_the_service_fails(
+    service: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    text = (service / name).read_text(encoding="utf-8")
+    write(service, f"{text}\n# template", name)
+    git(service, "commit", "-qam", "sync")
+    assert pull_request(service) == 1
+    assert f"the sync must not change {name}" in capsys.readouterr().out
+
+
+def test_a_rename_does_not_hide_a_file(service: Path) -> None:
+    git(service, "mv", OWN[1], "deploy/chart/other.yaml")
+    git(service, "commit", "-qm", "sync")
+    assert pull_request(service) == 1
+
+
+def test_an_unknown_commit_is_an_error(service: Path) -> None:
+    argv = ["--root", str(service), "pull-request", "--base", "none", "--head", "sync"]
+    assert ts.main(argv) == 1
+
+
+def test_the_rules_must_be_there(tmp_path: Path) -> None:
+    assert ts.main(["--root", str(tmp_path), "rules"]) == 1
+    write(tmp_path, "values-*.yaml\nrelease.yaml\nsealed/\n", ts.RULES_FILE)
+    assert ts.main(["--root", str(tmp_path), "rules"]) == 1
+    write(tmp_path, "\n".join(ts.RULES), ts.RULES_FILE)
+    assert ts.main(["--root", str(tmp_path), "rules"]) == 0
+    write(tmp_path, "", f".github/{ts.RULES_FILE}")
+    assert ts.main(["--root", str(tmp_path), "rules"]) == 1
+
+
+def test_this_repository_has_the_rules() -> None:
+    assert ts.main(["--root", str(ROOT), "rules"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "line"),
+    [
+        ("package.json", '"@aws-sdk/client-s3": "3.0.0"'),
+        ("bun.lock", '"aws-sdk": ["aws-sdk@2.0.0"]'),
+        ("composer.json", '"aws/aws-sdk-php": "^3"'),
+        ("Cargo.toml", 'aws-sdk-s3 = "1"'),
+        ("go.mod", "require github.com/aws/aws-sdk-go-v2 v1.0.0"),
+        ("api/requirements-dev.txt", "boto3==1.0"),
+        ("uv.lock", 'name = "aiobotocore"'),
+    ],
+)
+def test_the_sdk_of_aws_is_refused(service: Path, name: str, line: str) -> None:
+    write(service, f"first\n{line}\n", name)
+    git(service, "add", ".")
+    (found,) = sdk.findings(service, sdk.tracked(service))
+    assert found.startswith(f"{name}:2: ")
+    assert sdk.main(["--root", str(service)]) == 1
+
+
+@pytest.mark.parametrize("line", ['"laws": "1"', '"minio": "8"', "aws4fetch"])
+def test_other_packages_pass(service: Path, line: str) -> None:
+    write(service, line, "package.json")
+    git(service, "add", ".")
+    assert sdk.main(["--root", str(service)]) == 0
+
+
+def test_the_gate_must_check_something(service: Path, tmp_path: Path) -> None:
+    assert sdk.main(["--root", str(service)]) == 1
+    assert sdk.main(["--root", str(tmp_path / "none")]) == 1
+
+
+def workflow(name: str) -> dict[Any, Any]:
+    path = ROOT / ".github/workflows" / name
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_the_service_workflow_takes_the_checks_from_main() -> None:
+    document = workflow("service-rules.yml")
+    assert list(document[True]) == ["workflow_call"]
+    assert document["permissions"] == {}
+    job = document["jobs"]["rules"]
+    assert job["permissions"] == {"contents": "read"}
+    checkouts = [step["with"] for step in job["steps"] if "uses" in step]
+    assert checkouts[0]["ref"] == "refs/heads/main"
+    assert all(step["persist-credentials"] is False for step in checkouts)
+    runs = [step["run"] for step in job["steps"] if "run" in step]
+    assert all(run.startswith("python3 -I bootstrap/scripts/") for run in runs)
+
+
+def test_platform_ci_has_no_right_and_skips_drafts() -> None:
+    document = workflow("platform-ci.yml")
+    assert list(document[True]) == ["pull_request"]
+    assert document["permissions"] == {}
+    jobs = document["jobs"]
+    assert "draft" in jobs["bundle"]["if"]
+    assert jobs["install"]["needs"] == "bundle"
+    for job in jobs.values():
+        assert job["permissions"] == {"contents": "read"}
+    assert "secrets." not in str(document)
+
+
+def test_a_release_has_the_bundle_the_licences_and_the_sbom() -> None:
+    jobs = workflow("autorelease.yml")["jobs"]
+    assert jobs["bundle"]["permissions"] == {"contents": "read"}
+    assert "secrets." not in str(jobs["bundle"])
+    assert jobs["build"]["needs"] == "bundle"
+    paths = jobs["bundle"]["steps"][-1]["with"]["path"]
+    for name in ("vilna-platform-bundle-*.tar.gz", "licences.md", "sbom.spdx.json"):
+        assert name in paths
+    release = jobs["build"]["steps"][-1]["with"]
+    assert release["files"].endswith("/release-files/*")
+    assert release["fail_on_unmatched_files"] is True

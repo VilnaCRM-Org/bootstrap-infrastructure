@@ -48,7 +48,9 @@ before every release.
 
 In `enforce` mode a check needs `ghcr.io` and, about once a day, the update server of Sigstore
 (`tuf-repo-cdn.sigstore.dev`). Running pods are never touched, but a pod that moves to another
-node is checked again. If one of the two is down, such a pod does not start. That risk is why
+node is checked again. If one of the two is down, such a pod does not start. The controller also needs
+the update server **to start itself**: without it v0.15.1 stops with `Failed to initialize TUF
+client`. So a restart of the controller during such an outage blocks every new pod. That risk is why
 `enforce` in prod is a decision of the owner.
 
 ## Rights

@@ -1,0 +1,192 @@
+# Installing the platform on your own cluster
+
+For a client who runs VilnaCRM without us (S7.9, S7.10, S23.4; issues 452, 453 and 609). It uses
+only Helm and `kubectl`. Nothing of our hosting (Contabo, Cloudflare, Pulumi) is needed.
+
+**State:** the bundle has the shared components of the platform. Databases, Kafka, Valkey and
+feature flags are not in it yet; the switch table marks what is missing. No bundle has been
+published so far.
+
+## Checklist
+
+- [ ] Kubernetes 1.34 or newer, amd64 or arm64, and `cluster-admin` for the installation.
+- [ ] **The network plugin enforces NetworkPolicy.** k3s does by itself. Flannel alone and the
+      default of some distributions do not: use Calico or Cilium. Test it as shown below. Without
+      it every pod can reach every other pod, and nothing warns you.
+- [ ] A default StorageClass (`kubectl get storageclass`), or the switch `storage-class`.
+- [ ] Helm 3.22 or newer.
+- [ ] One DNS record for each host, pointing at your load balancer or nodes.
+- [ ] A copy of the bundle, checked as in [offline signatures](offline-signatures.md) if you have no
+      internet access.
+- [ ] Your own sealing key, stored offline **before** the first Secret is sealed
+      (`runbooks/sealing-key.md`).
+- [ ] A place outside the cluster for etcd snapshots (`runbooks/etcd-restore.md`).
+
+## What is in the bundle
+
+| File | For |
+| --- | --- |
+| `vilna-platform-<version>.tgz` | The Helm chart with all components |
+| `definitions/` | Definitions of the custom resources, to apply before a component |
+| `example-values.yaml` | Start of your own values file |
+| `mirror-values.yaml`, `images.txt` | Your own registry |
+| `licences.md`, `sbom.spdx.json` | What you receive and under which licence |
+| `runbooks/`, `offline-signatures.md`, `image-signatures.md` | Operation |
+
+## Components
+
+Each component is a release of its own, with its own name as release name and namespace. The chart
+refuses anything else. Install them in this order:
+
+| Component | What it does | Needed |
+| --- | --- | --- |
+| `namespaces` | The namespaces of the others, with the Pod Security level `restricted` | yes |
+| `monitoring-crds` | Definitions of the monitoring objects | yes, before `observability` |
+| `sealed-secrets` | Secrets that may lie in git | yes, after your sealing key |
+| `cert-manager` | Certificates | yes |
+| `edge` | Traefik and the Gateway API, the only way in | yes |
+| `replicator` | Copies the certificate to `edge` | only with TLS at the edge |
+| `cloudflared` | Connector of a Cloudflare Tunnel | only with that tunnel |
+| `observability` | VictoriaMetrics and Alertmanager | recommended |
+| `argo-rollouts` | Canary releases | only if a service uses them |
+| `admission-policies` | Refuses pods that break the rules of the platform | recommended |
+| `policy-controller` | Checks the signature of the images of the services | optional |
+
+## Install
+
+1. Copy `example-values.yaml` to `my-values.yaml` and change the host, the namespaces and the address
+   of the API server. The address is in the output of:
+
+   ```bash
+   kubectl get endpoints kubernetes
+   ```
+
+2. Create the namespaces:
+
+   ```bash
+   helm upgrade --install namespaces vilna-platform-<version>.tgz --create-namespace -n namespaces -f my-values.yaml --set namespaces.enabled=true --wait
+   ```
+
+3. Bring your sealing key into the cluster (`runbooks/sealing-key.md`).
+
+4. Install the next component of the table, then the one after it. If the folder `definitions` has a
+   file for the component, apply it first. Helm cannot create a definition and an object of it in one
+   step, and takes these over afterwards. For example:
+
+   ```bash
+   kubectl apply --server-side -f definitions/cert-manager.yaml
+   ```
+
+   ```bash
+   helm upgrade --install cert-manager vilna-platform-<version>.tgz --create-namespace -n cert-manager -f my-values.yaml --set cert-manager.enabled=true --wait
+   ```
+
+   `--create-namespace` does nothing where the namespace exists. It is needed for the components
+   without pods, such as `monitoring-crds`.
+
+   `policy-controller` checks its own policies. Its first installation therefore ends with
+   `no endpoints available`. Wait for the pod and run the same command once more:
+
+   ```bash
+   kubectl -n policy-controller rollout status deployment policy-controller
+   ```
+
+5. Turn on an issuer (switch `tls-issuer`) only once `cert-manager` runs: it checks each issuer.
+
+To update, run the same commands with the new bundle, the definitions first. To remove a component, run `helm uninstall`.
+Do not uninstall `cert-manager`, `sealed-secrets` or `argo-rollouts` while something uses them: with
+the definitions go all their objects.
+
+## Test that NetworkPolicy works
+
+```bash
+kubectl create namespace netpol-test
+```
+
+```bash
+kubectl -n netpol-test run server --image=docker.io/library/alpine:3.22.8 --port=8080 -- nc -lk -p 8080 -e echo ok
+```
+
+```bash
+kubectl -n netpol-test expose pod server --port=8080
+```
+
+This must print `ok`:
+
+```bash
+kubectl -n netpol-test run before --rm -i --restart=Never --image=docker.io/library/alpine:3.22.8 -- nc -w 5 server 8080
+```
+
+Now deny everything and try again. This must **fail** with a timeout:
+
+```bash
+kubectl -n netpol-test create -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: deny}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+EOF
+```
+
+```bash
+kubectl -n netpol-test run after --rm -i --restart=Never --image=docker.io/library/alpine:3.22.8 -- nc -w 5 server 8080
+```
+
+If it still prints `ok`, stop: install Calico or Cilium first.
+
+```bash
+kubectl delete namespace netpol-test
+```
+
+## Switches
+
+The values go below the name of the component, for example `edge.edge.mode`. Every choice is in
+`charts/vilna-platform/switches.yaml` of our repository with its exact values, and CI renders each.
+
+| Switch | Default | Choices and values |
+| --- | --- | --- |
+| `exposure` | A tunnel: Traefik has only an internal Service | `hostPort`: `edge.edge.mode: hostPort`, `edge.traefik.ports.web.hostPort: 80`, `edge.traefik.updateStrategy.rollingUpdate: {maxSurge: 0, maxUnavailable: 1}`. `serviceLB`: `edge.edge.mode: serviceLB`, `edge.traefik.service.spec: {type: LoadBalancer, externalTrafficPolicy: Local}`; works with MetalLB, kube-vip, Cilium or the load balancer of a cloud |
+| `tunnel-connector` | Off | `cloudflare`: install `cloudflared`. Its token is a Secret named by `cloudflared.tokenSecret` |
+| `tls-issuer` | None | `http01`: `cert-manager.issuers.http01`. `cloudflare-dns01`: `cert-manager.issuers.cloudflareDns01`, needs a sealed token. `private-ca`: `cert-manager.issuers.privateCa.enabled: true`, for a closed network |
+| `storage-class` | The default class of the cluster | `named`: `observability.metrics.storageClass` |
+| `signatures` | Off | `warn` or `enforce`: install `policy-controller` with `policy-controller.mode`. Needs access to `ghcr.io` and Sigstore; in a closed network check each image before you mirror it |
+| `admission-policies` | `Audit`: only warns | `Deny`: `admission-policies.mode: Deny` |
+| `secret-copying` | Only into `edge` | `targets`: `replicator.targets` |
+| `registry` | Public registries | `mirror`: see below |
+| `dns` | You make the records | No component touches DNS |
+| `cdn` | None | Any CDN in front of the edge works |
+| `network-policy` | Always on | Your network plugin must enforce it |
+| `cloud-credentials` | None | No component needs an identity of a cloud |
+| `autoscaler` | None | Install your own if you need it |
+| `backup-s3` | None | Not yet there. It will take any S3 store; SeaweedFS (Apache-2.0) is the one we recommend to run yourself |
+| `messaging` | None | Not yet there (Kafka) |
+| `flags-retriever` | None | Not yet there (feature flags) |
+
+## Your own registry
+
+1. Copy every image of `images.txt`. Keep the full name behind the name of your mirror, so
+   `quay.io/a/b@sha256:…` becomes `registry.example/mirror/quay.io/a/b`. For each line:
+
+   ```bash
+   cosign copy --force quay.io/a/b@sha256:<digest> registry.example/mirror/quay.io/a/b:mirrored
+   ```
+
+2. Put the name of your mirror into the values file:
+
+   ```bash
+   sed -i 's#registry.example/mirror#registry.my-company.net/vilnacrm#g' mirror-values.yaml
+   ```
+
+3. Add `-f mirror-values.yaml` after `-f my-values.yaml` in every command.
+
+The digests stay the same, so the content cannot change on the way. The chart refuses
+`global.imageRegistry` alone, because an image could then still come from outside.
+
+Two limits: the image list of `admission-policies` accepts the services only from
+`ghcr.io/vilnacrm-org`, so keep `images.mode: Audit` with a mirror, and `policy-controller` checks
+only that place.
+
+## Licences
+
+`licences.md` lists every component with its version. The bundle has only licences that the Open
+Source Initiative approved, and nothing under the AGPL; CI refuses anything else.
