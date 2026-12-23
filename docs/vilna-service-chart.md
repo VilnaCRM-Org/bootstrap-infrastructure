@@ -825,16 +825,25 @@ cases (`tests/fixtures/platform/analysis/analysis_test.yaml`).
 
 **Limit.** A pod is a load pod by its label `vilna.io/egress-synthetic-load`. The
 [admission policies](admission-policies.md#jobs-of-argo-rollouts) let only the k6 image run
-with it once they deny. Whoever can start a pod in the website namespace can still run k6
-with a script of his own and send requests that count as synthetic. That cannot hide
-errors of visitors, because those are judged apart, but it can make up the traffic that
-`minRequestRate` asks for. Only Argo CD and Argo Rollouts start pods there, both from
-reviewed commits.
+with it once they deny, only in a pod of a Job, and only when that Job has the form of the
+load. No policy compares the script in the ConfigMap, so whoever can write it there can still
+send requests that count as synthetic. That cannot hide errors of visitors, because those are
+judged apart, but it can make up the traffic that `minRequestRate` asks for. Only Argo CD
+writes ConfigMaps there, from reviewed commits.
 
 ### Before it is enabled
 
-The values of steps 1 to 4 are committed for test, and only those of step 4 for prod. Nobody
-has seen them work in the live cluster yet. In this order, first in test:
+The values of steps 1 to 4 are committed and on in test. For prod those of steps 1, 2 and 4 are
+committed, the add-ons are off, and step 3 is still `false`
+([Switching on prod](prod-switch-on.md)). Nobody has seen a measured canary in the live cluster
+yet.
+
+**No load pod is normal.** The Job exists only while a canary runs: Argo Rollouts creates it
+with the background analysis and deletes it at the end. The first release of a service has no
+canary, so the second one is the first proof. While it runs, the
+[status page](status-page.md) shows the Rollout, its step and the pod `website-load`.
+
+The order, first in test:
 
 1. The edge, the holding page and `observability` run, and `targets` of `observability`
    names `edge` (9100) and `argo-rollouts` (8090)

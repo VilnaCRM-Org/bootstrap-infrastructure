@@ -1,4 +1,9 @@
 {{- if .Values.enabled }}
+{{- range .Values.serviceNamespaces }}
+{{- if not (has . $.Values.namespaces) }}
+{{- fail (printf "serviceNamespaces: %s must be in namespaces too" .) }}
+{{- end }}
+{{- end }}
 {{- range .Values.namespaces }}
 {{- if eq . "argocd" }}
 {{- fail "the Role for argocd belongs to the add-on argocd (statusPageReader)" }}
@@ -23,6 +28,11 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gateways, httproutes]
     verbs: [list]
+  {{- if has . $.Values.serviceNamespaces }}
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [list]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

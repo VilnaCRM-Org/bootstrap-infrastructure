@@ -212,11 +212,13 @@ test: &test
       kind: Role
       name: observability-scrape
     subjects: *vmagent
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &scrape-edge-role
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: observability-scrape, namespace: edge}
     rules: *targets
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &scrape-edge-binding
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: observability-scrape, namespace: edge}
     roleRef: *targets-ref
@@ -257,3 +259,7 @@ prod:
     metadata: {name: kube-state-metrics, namespace: website}
     roleRef: *pods-ref
     subjects: *kube-state-metrics
+  - *scrape-argo-rollouts-role
+  - *scrape-argo-rollouts-binding
+  - *scrape-edge-role
+  - *scrape-edge-binding

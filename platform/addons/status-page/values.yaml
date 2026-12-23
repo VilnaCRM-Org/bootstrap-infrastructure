@@ -21,6 +21,12 @@ apiServer:
 # The Role for `argocd` is in the add-on argocd (statusPageReader), because no other
 # add-on may write there.
 namespaces: []
+# Those of them that run a service, so the page lists their Rollouts too.
+serviceNamespaces: []
+# Lists the pending and firing alerts of vmalert in the add-on observability, which must
+# admit the page (alert.readers there).
+alerts:
+  enabled: false
 # Seconds between two reports.
 intervalSeconds: 60
 resources:

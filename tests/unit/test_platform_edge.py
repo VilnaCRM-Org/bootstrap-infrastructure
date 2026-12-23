@@ -42,7 +42,8 @@ def pod_template() -> dict[str, Any]:
     ports = [{"name": "web", "containerPort": 8000}]
     option = "--providers.kubernetesgateway.gateways"
     gateways = [f"{option}[0].name=edge", f"{option}[1].name=edge-load"]
-    container = {"image": IMAGE, "args": [*gateways, *labels], "ports": ports}
+    container = {"image": IMAGE, "args": [pe.DROP_ALIASES, *gateways, *labels]}
+    container["ports"] = ports
     spec = {"affinity": {"podAntiAffinity": rules}, "containers": [container]}
     return {"metadata": {"labels": {**LABELS, "x": "y"}}, "spec": spec}
 
@@ -321,6 +322,7 @@ CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
         "ED002",
         lambda d: pod(d)["containers"][0]["ports"][0].update(containerPort=8080),
     ),
+    "header aliases": ("ED002", lambda d: pod(d)["containers"][0]["args"].pop(0)),
     "no Service labels": ("ED002", lambda d: pod(d)["containers"][0]["args"].pop()),
     "no metrics Service": (
         "ED002",

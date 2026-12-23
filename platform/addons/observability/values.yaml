@@ -69,7 +69,7 @@ rules:
 alertmanager:
   # Who is notified. Empty is refused when the add-on is on. The only value today is
   # `none`: nobody is told, and the alert AlertsReachNobody fires all the time as a
-  # reminder. See docs/observability.md, "Alerts reach nobody yet".
+  # reminder. See docs/observability.md, "Who sees an alert".
   receiver: ""
   image:
     repository: docker.io/prom/alertmanager
@@ -83,6 +83,9 @@ alertmanager:
 
 alert:
   evaluationInterval: 30s
+  # Pods in other namespaces that may ask vmalert which alerts fire (port 8080), in the
+  # form of metrics.clients: the status page in test.
+  readers: []
   image:
     repository: docker.io/victoriametrics/vmalert
     tag: v1.157.0@sha256:c550cfc345a1f3e130a3c78b3f5a910122448c66b3008d9a29eaa0559e9a23dd

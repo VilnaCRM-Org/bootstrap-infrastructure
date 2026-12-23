@@ -42,6 +42,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import platform_admission as pa
 import platform_chart_smoke as cs
 import platform_edge as pe
 import platform_library_chart as plc
@@ -518,7 +519,11 @@ def _start_probes(run: Run) -> None:
         pod = pe._pod(sender, NAMESPACE, name, labels)
         pod["spec"]["priorityClassName"] = tpt.TEST_PRIORITY
         pods.append(pod)
-    pe._apply(session, pods)
+    connector, load, web = pods
+    pe._apply(session, [connector, web])
+    # The admission policies let only the Job controller create a pod with this label.
+    user = ("--as", pa.JOB_CONTROLLER)
+    run.kube.run(*user, "create", "-f", "-", input_text=json.dumps(load))
     end = session.deadline()
     for pod in pods:
         meta = pod["metadata"]

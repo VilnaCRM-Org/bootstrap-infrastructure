@@ -1,5 +1,5 @@
 suite: edge
-values: [../values.yaml, ../values-prod.yaml]
+values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml]
 set: {enabled: true}
 release: {name: edge, namespace: edge}
 tests:
@@ -84,7 +84,7 @@ tests:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: website}}
               ports: [{protocol: TCP, port: 8080}]
   - it: the client switches open the web ports to every source
-    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/hostport.yaml]
     template: templates/networkpolicy.yaml
     asserts:
       - equal:
@@ -96,7 +96,7 @@ tests:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
                   podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
 
-  - it: the entry point of the load is off by default
+  - it: the entry point of the load can be off
     template: charts/traefik/templates/deployment.yaml
     asserts:
       - notContains: {path: "spec.template.spec.containers[0].ports", content: {name: load}, any: true}
@@ -110,14 +110,14 @@ tests:
           path: "spec.listeners[0].allowedRoutes.namespaces.selector.matchExpressions[0].values"
           value: [website-test]
   - it: the load has its own ClusterIP Service
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     template: charts/traefik/templates/service.yaml
     documentSelector: {path: metadata.name, value: traefik-load}
     asserts:
       - equal: {path: spec.type, value: ClusterIP}
       - equal: {path: spec.ports, value: [{port: 8001, name: load, targetPort: load, protocol: TCP}]}
   - it: the Service of the tunnel does not have the port of the load
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     template: charts/traefik/templates/service.yaml
     documentSelector: {path: metadata.name, value: traefik}
     asserts:
@@ -128,14 +128,14 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].args", content: "--providers.kubernetesgateway.gateways[1].name=edge-load"}
   - it: the public Gateway has no listener for the load
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     template: templates/gateway.yaml
     documentSelector: {path: metadata.name, value: edge}
     asserts:
       - lengthEqual: {path: spec.listeners, count: 3}
       - notContains: {path: spec.listeners, content: {port: 8001}, any: true}
   - it: the Gateway of the load admits only the website
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     template: templates/gateway.yaml
     documentSelector: {path: metadata.name, value: edge-load}
     asserts:
@@ -154,7 +154,7 @@ tests:
                   matchExpressions:
                     - {key: kubernetes.io/metadata.name, operator: In, values: [website]}
   - it: only the load pods of the website reach the port of the load
-    values: [../values.yaml, ../values-prod.yaml, values/load.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     template: templates/networkpolicy.yaml
     asserts:
       - lengthEqual: {path: spec.ingress, count: 3}
@@ -238,12 +238,12 @@ tests:
           pattern: "p.hostPort in \\[9100\\]"
 
   - it: hostPort mode renders with its values
-    values: [../values.yaml, ../values-prod.yaml, values/hostport.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/hostport.yaml]
     template: templates/gateway.yaml
     asserts:
       - isKind: {of: Gateway}
   - it: serviceLB mode renders with its values
-    values: [../values.yaml, ../values-prod.yaml, values/servicelb.yaml]
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/servicelb.yaml]
     template: templates/gateway.yaml
     asserts:
       - isKind: {of: Gateway}

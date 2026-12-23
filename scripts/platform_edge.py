@@ -157,6 +157,10 @@ def _entry_points(docs: Docs) -> list[tuple[Any, Any]]:
     return [(p.get("containerPort"), p.get("name")) for p in _pod_ports(docs)]
 
 
+# Traefik then drops every header whose name has more than letters, digits and "-".
+DROP_ALIASES = "--entryPoints.web.http.aliasHeadersStrategy=delete"
+
+
 def _pod_problems(docs: Docs) -> Iterator[str]:
     """ED002: the pods listen on the web port and use no port of the node."""
     host_ports = any(port.get("hostPort") for port in _pod_ports(docs))
@@ -164,6 +168,8 @@ def _pod_problems(docs: Docs) -> Iterator[str]:
         yield "the Traefik pods must not use the node network or a hostPort"
     if (WEB_PORT, "web") not in _entry_points(docs):
         yield f"the web entry point must listen on {WEB_PORT}, as cloudflared expects"
+    if DROP_ALIASES not in _arguments(docs):
+        yield f"the web entry point must drop header aliases with {DROP_ALIASES}"
 
 
 def _arguments(docs: Docs) -> set[str]:
@@ -508,6 +514,7 @@ FORGED_ADDRESS = "198.51.100.66"
 FORGED_HEADERS = (
     "X-Forwarded-For",
     "X-Real-IP",
+    "X.Real.IP",
     "X_Real_IP",
     "X_Forwarded_For",
     "Forwarded",

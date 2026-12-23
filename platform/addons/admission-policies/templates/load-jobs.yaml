@@ -1,7 +1,8 @@
 {{- if .Values.enabled }}
 # Argo Rollouts may create Jobs in the namespaces of its Rollouts, but only for the
 # synthetic load of a canary (S9.9). RBAC cannot look into a Job, so this policy does.
-# It judges the only account with that right; the pods are judged by the image policy too.
+# It judges every Job of that account, and every Job of anybody whose pods get the label of
+# the load; the pods are judged by the image policy too.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -18,8 +19,10 @@ spec:
         operations: [CREATE, UPDATE]
         resources: [jobs]
   matchConditions:
-    - name: argo-rollouts
-      expression: request.userInfo.username == 'system:serviceaccount:argo-rollouts:argo-rollouts'
+    - name: argo-rollouts-or-load
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:argo-rollouts:argo-rollouts' ||
+        {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }}
   variables:
     - name: pod
       expression: object.spec.template.spec
@@ -32,7 +35,7 @@ spec:
         !has(variables.pod.initContainers) && variables.pod.containers.all(c,
         c.image in {{ .Values.images.load | toJson | replace "\"" "'" }})
       message: >-
-        a Job of Argo Rollouts may run only the image of the synthetic load, listed in
+        a Job of the synthetic load may run only the image of the synthetic load, listed in
         platform/addons/admission-policies, and no init container
       reason: Forbidden
     - expression: >-
@@ -41,14 +44,14 @@ spec:
         (!has(variables.pod.serviceAccountName) ||
         variables.pod.serviceAccountName in ['', 'default'])
       message: >-
-        a Job of Argo Rollouts must set automountServiceAccountToken to false and may use
+        a Job of the synthetic load must set automountServiceAccountToken to false and may use
         only the default ServiceAccount
       reason: Forbidden
     - expression: >-
         !has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) ||
         (has(v.configMap) && v.configMap.name == variables.script))
       message: >-
-        a Job of Argo Rollouts may mount only the ConfigMap with the script of the load
+        a Job of the synthetic load may mount only the ConfigMap with the script of the load
         and emptyDir volumes
       reason: Forbidden
     # The image also has a shell, and k6 can load extensions and send results elsewhere. So
@@ -61,7 +64,7 @@ spec:
         !has(c.startupProbe) && (!has(c.volumeMounts) ||
         c.volumeMounts.all(m, m.mountPath in ['/load', '/tmp'])))
       message: >-
-        a Job of Argo Rollouts may start only k6 with the arguments and mount paths of the
+        a Job of the synthetic load may start only k6 with the arguments and mount paths of the
         library chart, without command, hooks and probes
       reason: Forbidden
     - expression: >-
@@ -72,25 +75,54 @@ spec:
         'LOAD_PATHS', 'LOAD_REQUESTS_PER_MINUTE', 'LOAD_DURATION'] ||
         (e.name == 'K6_AUTO_EXTENSION_RESOLUTION' && has(e.value) && e.value == 'false'))))
       message: >-
-        a Job of Argo Rollouts may set only the environment variables of the library chart,
+        a Job of the synthetic load may set only the environment variables of the library chart,
         as plain values, and name no pull Secret
       reason: Forbidden
     - expression: >-
         !has(variables.pod.tolerations) && !has(variables.pod.nodeSelector) &&
         !has(variables.pod.nodeName) && !has(variables.pod.affinity) &&
+        !has(variables.pod.runtimeClassName) &&
         has(variables.pod.priorityClassName) &&
         variables.pod.priorityClassName == 'vilna-test'
       message: >-
-        a Job of Argo Rollouts must have the priority class vilna-test and may choose no
-        node: no tolerations, nodeSelector, nodeName or affinity
+        a Job of the synthetic load must have the priority class vilna-test and may choose no
+        node and no runtime: no tolerations, nodeSelector, nodeName, affinity or
+        runtimeClassName
       reason: Forbidden
     - expression: >-
         {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }} &&
         object.spec.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
         k == 'vilna.io/egress-synthetic-load')
       message: >-
-        the pods of a Job of Argo Rollouts need the label vilna.io/egress-synthetic-load
+        the pods of a Job of the synthetic load need the label vilna.io/egress-synthetic-load
         with the value true, and may have no other label vilna.io/egress*
+      reason: Forbidden
+    # The selectors of the Services name the service itself (app.kubernetes.io/name), so a
+    # pod with another name and no unknown label is a backend of none. Argo Rollouts adds
+    # the label with its uid, the API server those with the name and the uid of the Job.
+    - expression: >-
+        has(object.spec.template.metadata.labels) &&
+        'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
+        object.spec.template.metadata.labels['app.kubernetes.io/name'] == variables.script &&
+        object.spec.template.metadata.labels.all(k, k.startsWith('vilna.io/egress') ||
+        k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of',
+        'analysisrun.argoproj.io/uid', 'batch.kubernetes.io/controller-uid',
+        'batch.kubernetes.io/job-name', 'controller-uid', 'job-name'])
+      message: >-
+        the pods of a Job of the synthetic load need the label app.kubernetes.io/name with
+        the name of the service and -load, and may have no label that the library chart does
+        not set, so that no Service of the library chart selects them
+      reason: Forbidden
+    # 7260 seconds are the longest load that the library chart allows (120 minutes) and the
+    # minute that it adds.
+    - expression: >-
+        (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
+        (!has(object.spec.completions) || object.spec.completions <= 1) &&
+        has(object.spec.activeDeadlineSeconds) &&
+        object.spec.activeDeadlineSeconds <= 7260
+      message: >-
+        a Job of the synthetic load may run only one pod, once, and needs
+        activeDeadlineSeconds of at most 7260
       reason: Forbidden
 ---
 {{ include "admission-policies.binding" (dict "name" "vilna-tenancy-load-jobs" "mode" .Values.images.mode) }}

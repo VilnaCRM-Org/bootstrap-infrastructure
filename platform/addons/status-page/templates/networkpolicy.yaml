@@ -1,6 +1,6 @@
 {{- if .Values.enabled }}
-# Everything is denied but two paths: the ingress connector reads the page, and the
-# reporter reads the API server. Kubelet probes come from the node, which kube-router
+# Everything is denied but these paths: the ingress connector reads the page, and the
+# reporter reads the API server and, with alerts.enabled, vmalert. Kubelet probes come from the node, which kube-router
 # accepts.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -26,4 +26,16 @@ spec:
           port: 8080
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
+    {{- if .Values.alerts.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalert
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
 {{- end }}

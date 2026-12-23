@@ -2506,8 +2506,16 @@ def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
 def test_pt012_only_the_rollouts_rbac_may_name_the_api_group(tree: Path) -> None:
     rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
     write(tree, pt.ARGO_RBAC_FILE, rule)
+    write(tree, pt.STATUS_RBAC_FILE, rule)
     write(tree, f"{ROLLOUTS}/templates/other.yaml", rule)
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
+
+
+def test_pt012_the_job_policy_may_name_only_the_label_of_a_run(tree: Path) -> None:
+    write(tree, pt.LOAD_JOBS_FILE, "k in ['analysisrun.argoproj.io/uid', 'x']\n")
+    assert pt012(tree) == []
+    write(tree, pt.LOAD_JOBS_FILE, "group: argoproj.io\n")
+    assert pt012(tree) == [f"PT012 {pt.LOAD_JOBS_FILE} : {ARGO_MSG}"]
 
 
 @pytest.mark.parametrize(
