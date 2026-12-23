@@ -1,8 +1,8 @@
 # Switching on the platform in prod
 
 This is step 18 of the [release order](service-release.md) in detail: the add-ons that the
-website needs in prod, before any visitor reaches the new cluster. All prod values are in
-`main` and complete, but the switches are off, so no merge turns anything on by accident.
+website needs in prod, before any visitor reaches the new cluster. Steps 1 to 4 are
+switched on in `main`.
 The steps are three pull requests that change only switches, the digests in
 `platform/versions.yaml` and these pages. Merge one only when the checks of the one before have
 passed, or when the owner has accepted that nobody can see them.
@@ -42,8 +42,8 @@ public hosts of `vilnacrm.com`. The website chart also needs `missingChunksNotCa
 prod values (step 16 there).
 
 `syntheticLoad.prod` and `deploy.prod` are no switches in a values file: every cluster renders
-the same tenant catalog, so they change the live prod cluster at once. They stay `false` until
-their step.
+the same tenant catalog, so they change the live prod cluster at once. `deploy.prod` stays
+`false` until its step.
 
 Step 4 comes before `deploy.prod`: the first release has no canary, but the second one needs
 the metrics and the load. Without them it pauses and waits for a person.
