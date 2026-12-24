@@ -2242,8 +2242,8 @@ GENERATED_FIXTURES = {
 RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
 RELABEL_TENANT = "probe-svc"
 LIVE_KINDS = (
-    "namespaces,configmaps,networkpolicies.networking.k8s.io,resourcequotas,limitranges,"
-    "rolebindings.rbac.authorization.k8s.io"
+    "namespaces,networkpolicies.networking.k8s.io,resourcequotas,limitranges,"
+    "rolebindings.rbac.authorization.k8s.io,configmaps"
 )
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
