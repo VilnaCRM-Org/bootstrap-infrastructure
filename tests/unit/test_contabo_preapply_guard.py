@@ -3535,7 +3535,7 @@ def test_public_hosts_without_a_backend_are_ready_but_in_no_stack_file() -> None
     """S3.7: one record per host and one tunnel config; both stacks leave them out."""
     later = ("api", "shadow-api", "flags")
     everything = _public_config(
-        serve=True, edgeService=PUBLIC_EDGE, hosts=list(guard.PUBLIC_KEYS)
+        serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app", *later]
     )
     pages = _public_config(
         serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app"]
@@ -4167,13 +4167,13 @@ def test_cache_app_first_rule_is_still_judged_with_two_rules() -> None:
     assert any("cache rule must be enabled" in f for f in findings), findings
 
 
-def test_committed_stack_files_do_not_turn_the_cache_app_rule_on() -> None:
+def test_only_the_stack_of_test_turns_the_cache_app_rule_on() -> None:
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
-    for name in ("main", "rehearsal"):
+    for name, app in (("main", False), ("rehearsal", True)):
         config = guard.parse_stack_config(
             (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8"), name
         )
-        assert config.edge_cache_app is False
+        assert config.edge_cache_app is app
 
 
 @pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))

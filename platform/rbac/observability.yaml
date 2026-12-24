@@ -234,6 +234,27 @@ test: &test
     metadata: {name: observability-scrape, namespace: cloudflared}
     roleRef: *targets-ref
     subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: crm-test}
+    rules: *pods
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: crm-test}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: argo-rollouts-crm}
+    rules:
+      - apiGroups: ['']
+        resources: [endpoints, pods, services]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: argo-rollouts-crm}
+    roleRef: *targets-ref
+    subjects: *vmagent
 # As in test, without the targets edge and cloudflared.
 local:
   - *victoria-metrics-operator-role

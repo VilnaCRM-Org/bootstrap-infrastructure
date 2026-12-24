@@ -52,3 +52,21 @@ this file.
 ## Not run
 
 No `pulumi preview`, no run of the changed `promote.yml` on GitHub, no second controller and no canary of the CRM on a cluster.
+
+## Second pull request: the platform side of test
+
+2026-12-24. It switches on in test what works without an image of the CRM: the second rollouts controller, the edge entries,
+metrics, the status page and the cache rule. `deploy.test` stays `false`, so `app` stays on the holding page. It also puts the
+decisions of the owner of that day into the runbook: automatic merges for `crm` too, one set of rules of `main`, one pull request
+in `crm`, and the launch before the API exists.
+
+| Head | Security | Code | Requirements |
+| --- | --- | --- | --- |
+| `3f1a5112` | PASS, low findings | REFUTED: five unit tests still expected the old state of test | FAIL: the same tests, and two pages disagreed about the start of the automatic merge |
+| `697325f6` | PASS | CONFIRMED | PASS, if the runs are green |
+
+All findings are fixed, except two: the load listener has no host per service (see above), and the caller of `service-ci.yml` in
+`crm` belongs to the pull request there. The final head only merges `main` and adds this page; its reviews are in the pull request.
+
+Runs on `697325f6`: 293 chart tests, the platform checks and the unit suite. In the suite 61 tests of one file found no space in
+`/tmp`; that file passed when it was repeated (526 tests).

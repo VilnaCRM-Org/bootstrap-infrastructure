@@ -1,152 +1,64 @@
 # Security Baseline
 
-This template is designed to give DevOps and SRE teams a safe default starting
-point rather than a bare Pulumi skeleton. The controls in this guide describe
-what is already enforced in the repository and what should remain true as the
-template evolves.
-For the current Well-Architected identity, permissions, wildcard, boundary, and
-exception ledger, see [Security Operating Evidence](security-operating-evidence.md).
-For repository data classes, retention, storage, and secret-safety rules, see
-[Data Classification And Retention](data-classification-retention.md).
+This page lists the security controls that exist today, and the rules for new code.
 
-## Threat Model
+## Threat model
 
-The main risks for this repository are:
+- a secret gets out through a log, a file or a local tool
+- a changed package, image or Action brings foreign code
+- a workflow token may do more than its job needs
+- a change of a server or a cluster goes past review
+- a tenant in the cluster reaches the secrets or the traffic of another one
 
-- accidental secret disclosure through local tooling, CI logs, or checked-in files
-- supply-chain drift in the Docker workspace and GitHub Actions automation
-- over-privileged automation tokens in release or deployment workflows
-- non-reproducible infrastructure changes that bypass preview and review
-- unsafe infrastructure defaults that slip past code review without enforceable guardrails
+## Images and downloads
 
-The template does not try to eliminate all operational risk. It does aim to make
-the safe path the easy path for normal day-to-day infrastructure work.
+- The base image is pinned by digest. Pulumi, `uv`, Bats and the other tools are
+  checked with SHA-256.
+- The development image holds no credential and no cloud CLI. Compose mounts only the
+  repository.
+- Service images are signed. The cluster accepts an image only by digest, and the
+  promotion checks the signature again. See [Service release](service-release.md).
+- Charts and add-ons are pinned in `platform/versions.yaml`. See
+  [Platform versions](platform-versions.md).
 
-## Current Built-In Controls
+## GitHub Actions
 
-### Container and Supply Chain
+- Actions are pinned to full commit SHAs. Each workflow has minimal `permissions`, a
+  concurrency group and a time limit, and checks out with `persist-credentials: false`.
+- `workflow_dispatch` works only for the accounts in
+  [dispatch guards](dispatch-guards.md).
+- Pull requests of forks get no secret.
+- An apply waits for a reviewer of its environment. Its job checks that the rule is
+  still there before it reads a secret.
+- Gitleaks, `pip-audit`, Bandit, CodeQL and Dependency Review run on each pull request.
 
-- The Docker base image is pinned by digest, not just by tag.
-- Pulumi, AWS CLI, `uv`, and Bats downloads are verified with SHA-256 checksums.
-- The runtime image carries only the tooling required for development and CI; it
-  does not keep the transient download helpers from the build stage.
-- Unused Pulumi language hosts are removed to reduce image size and attack
-  surface.
-- The container defaults disable noisy update checks and the AWS CLI pager so
-  automation behaves predictably.
+## Servers and clusters
 
-### GitHub Actions
+- The [pre-apply guard](ci-guardrails.md#the-pre-apply-guard) refuses plans that
+  delete, replace, reinstall or open a server.
+- Pulumi state is encrypted and lies in a private R2 bucket with a daily backup. See
+  [State backend](state-backend.md).
+- Nobody reaches the Kubernetes API from the internet. Admins go through
+  [Cloudflare Access](cloudflare-access.md).
+- Each tenant has its own namespaces, Argo CD project, quota and network policies. See
+  [Platform tenancy](platform-tenancy.md) and [Admission policies](admission-policies.md).
+- Secrets come into the cluster as sealed secrets. See
+  [Cluster secrets](cluster-secrets.md).
 
-- Actions are pinned to immutable commit SHAs.
-- CI workflows use least-privilege `permissions` blocks.
-- PR validation workflows use concurrency groups with
-  `cancel-in-progress: true` so stale runs do not compete for runners.
-- Preview, IAM validation, and drift detection use GitHub OIDC and short-lived
-  AWS credentials rather than static access keys.
-- Every infrastructure PR now produces a Pulumi preview artifact before merge.
-- Critical deletes and replacements are blocked even when the pull request
-  carries the legacy destructive-change label.
-- Gitleaks, `pip-audit`, `actionlint`, and CodeQL are part of the review gate.
-- Release workflows serialize runs with `cancel-in-progress: false` so tag and
-  changelog publication cannot be interrupted mid-run.
-- CI jobs define timeouts so hung runs fail fast instead of silently burning
-  minutes.
-- `actions/checkout` runs with `persist-credentials: false` to avoid leaving a
-  writable Git credential behind in the workspace.
+## Secrets
 
-### Pulumi Guardrails
+- Never print, copy or commit a secret. `AGENTS.md` has the full rules, also for AI
+  agents.
+- `.env` is for local values, is ignored by Git and gets owner-only rights.
+  `.env.empty` is the committed fallback without values.
+- [GitHub Actions secrets and variables](github-actions-secrets.md) lists each secret,
+  its place and its only readers.
 
-- Runtime guardrails validate `environment` and `serviceName` before the Pulumi
-  program exports stack metadata.
-- A Pulumi policy pack under `policy/` enforces mandatory default tags, region
-  allowlists, S3 privacy, encryption, logging, wildcard IAM restrictions, and
-  production-database safety for supported AWS resources.
-- Mandatory tags include `DataClassification`, `Criticality`, and
-  `RetentionClass` so reviewers can separate ownership, protection, and
-  retention decisions from resource names.
-- The same preview artifact is reused for destructive-change gating and AWS IAM
-  Access Analyzer validation.
-- The preview artifact is also used for a static cost and quota proxy that
-  highlights durable resource fanout before apply.
-- Policy validation has a dedicated CI workflow and a focused local command:
-  `make test-policy`.
+## Rules for new code
 
-### Secrets and Identity
-
-- Local developer overrides belong in `.env`, which stays git-ignored.
-- Shared Pulumi backends for CI and maintainer workflows should use an AWS
-  KMS-backed secrets-provider by default (for example, `awskms://...`), not a
-  passphrase-backed shared backend.
-- `.env.empty` is the committed fallback used to keep the Docker and Make flows
-  runnable without real credentials.
-- The shared Docker bootstrap script materializes `.env` with owner-only
-  permissions to avoid leaving fallback configuration world-readable.
-- The CI battery is intentionally local-backend-friendly and does not require
-  live AWS credentials by default.
-- Release automation falls back to `GITHUB_TOKEN` when
-  `REPO_GITHUB_TOKEN` is not configured.
-- Bootstrap automation is a management role. It can manage tagged Pulumi
-  secrets and operations-alerting KMS keys, but it does not receive KMS
-  data-plane actions for repository secrets keys.
-
-### Detection and Response
-
-- The stack creates EventBridge rules for AWS Backup failures, KMS key risk
-  events, IAM/OIDC policy changes, and S3 state/log control-plane changes.
-- These rules publish to the environment operations SNS topic. The topic uses a
-  dedicated customer-managed KMS key so the key policy can grant EventBridge
-  the permissions required to publish to an encrypted topic. Account owners
-  must attach the approved subscription and escalation route before treating the
-  alerts as live operational coverage.
-- Incident responders must use metadata-only commands unless a
-  secret-management task explicitly requires handling secret material.
-
-## Recommended Practices for Downstream Repositories
-
-### Prefer Federated Identity
-
-Use GitHub OIDC with short-lived cloud credentials whenever the target platform
-supports it. Static access keys should be treated as an exception for legacy
-systems, not the first choice.
-
-### Keep Permissions Narrow
-
-When you add new workflows:
-
-1. start with `contents: read`
-2. add only the extra scopes the workflow actually needs
-3. document the permission contract in `docs/`
-
-### Review Before Apply
-
-Use `make pulumi-preview` to inspect changes, then `make pulumi-plan` to create
-the saved plan. Review that artifact before applying it with `make pulumi-up-plan`.
-Keep reviewable PRs as the normal path for infrastructure changes; the saved plan
-must remain tied to the exact code and context under review.
-
-### Prefer Ephemeral Validation Stacks
-
-For manual checks, use short-lived stacks such as `pr-17` or `smoke`, then tear
-them down after the test. Shared long-lived development stacks hide drift and
-make failure analysis harder.
-
-## Safe Extension Checklist
-
-When you extend this template, verify all of the following:
-
-- new external downloads are pinned and verified
-- new workflows define `permissions`, `concurrency`, and `timeout-minutes`
-- new Make targets do not print secrets or require live credentials unless that
-  behavior is explicitly documented
-- new AWS resource types are checked against the Pulumi policy pack when they
-  should inherit the repository guardrails
-- new secrets are added to [GitHub Actions Secrets](./github-actions-secrets.md)
-  and referenced from the relevant operator guide
-- structural tests are updated so the security contract stays enforced
-
-## What This Template Intentionally Does Not Do
-
-- Pull requests do not auto-deploy infrastructure.
-- Long-lived credentials are never embedded in the Docker image.
-- CI green status is not treated as a replacement for human review of a
-  production-impacting infrastructure diff.
+1. Pin and verify each new download.
+2. Give a new workflow `permissions`, `concurrency` and `timeout-minutes`. Start with
+   `contents: read`.
+3. Keep each secret in the environment of its one job, not at repository level.
+4. Add a new resource type to the pre-apply guard, with a refused preview.
+5. Write a new secret into the list above, and extend the structural tests.

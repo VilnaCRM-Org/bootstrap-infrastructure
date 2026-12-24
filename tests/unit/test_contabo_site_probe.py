@@ -94,9 +94,17 @@ def test_a_login_without_a_known_team_is_a_problem() -> None:
 
 
 def test_public_hosts_count_only_while_they_are_served() -> None:
-    on = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
+    uptime = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
+    on = uptime | {"hosts": [key for key in uptime["hosts"] if key != "uptime"]}
     public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
     assert public == ["app.vilnacrm.com", "vilnacrm.com", "www.vilnacrm.com"]
+    rehearsal = _targets(_config("rehearsal", uptime), "rehearsal")
+    assert [t.host for t in rehearsal if not t.login] == [
+        "app.vilnacrmtest.com",
+        "uptime.vilnacrmtest.com",
+        "vilnacrmtest.com",
+        "www.vilnacrmtest.com",
+    ]
     off = on | {"serve": False}
     assert all(t.login for t in _targets(_config("main", off), "main"))
 

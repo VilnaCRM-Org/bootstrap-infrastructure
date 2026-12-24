@@ -1,25 +1,37 @@
-"""Unit tests for ``.github/CODEOWNERS`` (§7.1, FR10, D5, SECURITY-4).
+"""Unit tests for ``.github/CODEOWNERS``.
 
-The CODEOWNERS file scopes every governance / IAM / policy / trust-or-scope
-glob to the sole approver ``@Kravalg`` and adds **no** catch-all ``*`` line, so
-unrelated paths stay unowned (D5, no over-scoping). The ``@Kravalg`` glob set
-must stay byte/set-equal to ``scripts/governance_paths.GOVERNANCE_PATH_GLOBS``
-(the single source of truth); any drift between the two lists is a CI failure.
+The file gives every path that can change the servers, the clusters, a release or a
+gate to the sole approver ``@Kravalg``. It has no catch-all ``*`` line, so other paths
+stay without an owner. ``OWNED`` is the second copy of the list: a removed line fails
+here.
 """
 
 from __future__ import annotations
 
-import importlib
-import sys
 from fnmatch import fnmatch
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS_DIR = REPO_ROOT / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-governance_paths = importlib.import_module("governance_paths")
+OWNED = (
+    "/pulumi/",
+    "/docs/contabo-provider.md",
+    "/docs/state-backend.md",
+    "/platform/",
+    "/scripts/",
+    "/.github/actions/",
+    "/.github/workflows/",
+    "/.github/CODEOWNERS",
+    "/Makefile",
+    "/Dockerfile",
+    "/docker-compose*.yml",
+    "/pyproject.toml",
+    "/uv.lock",
+    "/tests/fixtures/contabo_guard/",
+    "/tests/unit/test_contabo_clusters_zero_trust_program.py",
+    "/tests/unit/test_contabo_guard_battery.py",
+    "/tests/unit/test_contabo_preapply_guard.py",
+    "/tests/unit/test_contabo_stack.py",
+)
 
 CODEOWNERS_PATH = REPO_ROOT / ".github" / "CODEOWNERS"
 SOLE_APPROVER = "@Kravalg"
@@ -69,43 +81,25 @@ def test_codeowners_file_exists() -> None:
     assert CODEOWNERS_PATH.is_file(), f"missing {CODEOWNERS_PATH}"
 
 
-def test_kravalg_globs_set_equal_to_governance_path_globs() -> None:
-    """Drift-equality both directions (SECURITY-4): no path in one list only."""
-    codeowners = _kravalg_globs()
-    source = governance_paths.GOVERNANCE_PATH_GLOBS
-
-    # No duplicate globs in the CODEOWNERS @Kravalg block.
-    assert len(codeowners) == len(set(codeowners)), "duplicate @Kravalg glob lines"
-
-    parsed = set(codeowners)
-    expected = set(source)
-    assert parsed == expected, (
-        "CODEOWNERS @Kravalg globs drifted from GOVERNANCE_PATH_GLOBS; "
-        f"codeowners-only={sorted(parsed - expected)} "
-        f"globs-only={sorted(expected - parsed)}"
-    )
+def test_kravalg_globs_equal_the_owned_list() -> None:
+    globs = _kravalg_globs()
+    assert len(globs) == len(set(globs)), "duplicate @Kravalg glob lines"
+    assert set(globs) == set(OWNED)
 
 
-def test_every_governance_glob_resolves_to_kravalg() -> None:
-    """Positive: each governance/IAM/policy glob resolves to @Kravalg."""
-    for glob in governance_paths.GOVERNANCE_PATH_GLOBS:
-        # Probe a concrete path that the glob is meant to own.
-        if glob.endswith("/"):
-            sample = f"{glob}sample_file.py"
-        else:
-            sample = glob
-        assert _resolve_owner(sample) == SOLE_APPROVER, (
-            f"glob {glob!r} (probe {sample!r}) does not resolve to {SOLE_APPROVER}"
-        )
+def test_every_owned_glob_matches_a_file_and_resolves_to_kravalg() -> None:
+    """A line for a deleted path protects nothing."""
+    for glob in OWNED:
+        assert list(REPO_ROOT.glob(glob.strip("/"))), glob
+        sample = f"{glob}sample_file.py" if glob.endswith("/") else glob
+        assert _resolve_owner(sample) == SOLE_APPROVER, glob
 
 
 def test_unrelated_paths_have_no_owner() -> None:
-    """Negative: non-governance paths stay unowned (no catch-all '*' line)."""
+    """Negative: other paths stay unowned (no catch-all '*' line)."""
     for unrelated in (
         "docs/x.md",
         "README.md",
-        "pulumi/app/main.py",
-        "pulumi/user-service-infrastructure/pulumi/__main__.py",
         "tests/x.py",
         "tests/unit/test_codeowners.py",
     ):
@@ -134,9 +128,12 @@ def test_every_owned_line_owner_is_kravalg() -> None:
         )
 
 
-def test_platform_tree_is_owned_by_kravalg() -> None:
-    """SEC-1: the Argo CD platform tree is gated by the sole approver."""
-    assert "/platform/" in governance_paths.GOVERNANCE_PATH_GLOBS
-    for path in ("platform/versions.yaml", "platform/projects/addon-argocd.yaml"):
+def test_live_infrastructure_is_owned_by_kravalg() -> None:
+    """SEC-1: the platform tree and both Pulumi projects need the sole approver."""
+    for path in (
+        "platform/versions.yaml",
+        "platform/projects/addon-argocd.yaml",
+        "pulumi/clusters/__main__.py",
+        "pulumi/state-backend/__main__.py",
+    ):
         assert _resolve_owner(path) == SOLE_APPROVER
-        assert governance_paths.paths_touch_governance([path])

@@ -131,6 +131,8 @@ days in prod and 3 in test, so that hour is already gone. It uses every day the 
 the bounds 0.1 and 0.25. Between them the p95 is a guess: a site where 6 percent of the answers
 take 0.11 seconds would show more than 0.2. For 0.2, add that bound in the edge first.
 
+The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors on, on 2026-12-24.
+
 ### Alerts of the platform
 
 | Alert | Fires when | Severity |
@@ -295,7 +297,8 @@ inconclusive. The fixtures prove it for counters that do not move, for missing s
 and for a canary without a ready pod. A quiet site can stay below the minimum traffic for as long as a
 canary runs, so something has to send requests:
 the synthetic load of S9.9 does, in test and prod, while a canary is in progress
-([Synthetic load](vilna-service-chart.md#synthetic-load-s99)). It is off by default. Where
+([Synthetic load](vilna-service-chart.md#synthetic-load-s99)), and in test all the time where the
+service asks for it. It is off by default. Where
 it is off, a canary of a quiet site pauses.
 
 ## Access
@@ -359,11 +362,11 @@ allowed host, so a visitor could read every path of the store and also delete it
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
 requests more than its share of the plan, when an add-on brings pods of a kind that it cannot
 count, such as a CronJob, or when the sum is above 60 percent of the memory or 70
-percent of the CPUs of the nodes that are left with one node down. On 2026-12-23:
+percent of the CPUs of the nodes that are left with one node down. On 2026-12-24:
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
-| Test | its one node, 24 GB | 4.3 GB (18 percent) | 7.0 GB | 0.9 (11 percent) |
+| Test | its one node, 24 GB | 4.5 GB (19 percent) | 7.7 GB | 0.9 (12 percent) |
 | Prod | 2 of 3 nodes, 48 GB | 4.9 GB (10 percent) | 8.9 GB | 1.6 (10 percent) |
 
 These are the values in Git, not a measurement. Argo CD sets no request and no limit, so it counts

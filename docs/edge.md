@@ -18,9 +18,10 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | --- | --- | --- | --- |
 | `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
-| `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` |
+| `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page`; in test also `crm-test` |
 
-The website namespace is `website-test` in test and `website` in prod.
+The website namespace is `website-test` in test and `website` in prod. In prod the namespace `crm` comes with step 10 of the
+[CRM launch](crm-launch.md).
 
 - Only `HTTPRoute` may attach. Leave `sectionName` out: the route then attaches
   to each listener whose host is in its `hostnames`.
@@ -57,13 +58,15 @@ traefik:
 - Traefik then listens on 8001, and the ClusterIP Service `traefik-load` has only that
   port. The Service `traefik`, to which the tunnel sends everything, does not have it. The
   render fails outside the mode `tunnel` and with a hostPort.
-- A second Gateway, `edge-load`, has the only listener on this port. Only the website
-  namespace may attach to it. The public Gateway `edge` stays as it is, so a route that
+- A second Gateway, `edge-load`, has the only listener on this port. Only the
+  namespaces of the services in `gateway.loadNamespaces` may attach to it: the website, and in
+  test also `crm-test`. The listener has no host, so a wrong route of one service could take
+  the load of the other; its canary would then pause. The public Gateway `edge` stays as it is, so a route that
   names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
   Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
 - The NetworkPolicy admits only pods labelled `vilna.io/egress-synthetic-load: "true"` of
-  the website namespace. The connector is refused.
-- The website namespace needs its side as well: `syntheticLoad` of the tenant
+  the same namespaces. The connector is refused.
+- Each of these namespaces needs its side as well: `syntheticLoad` of the tenant
   ([Platform tenancy](platform-tenancy.md)).
 
 ED010 checks all of this with the load on and off: both values must be equal, and while

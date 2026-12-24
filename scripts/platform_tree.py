@@ -144,15 +144,17 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts-crm": ("crm", "crm-test"),
     "observability": (
         "argo-rollouts",
+        "argo-rollouts-crm",
         "cert-manager",
         "cloudflared",
+        "crm-test",
         "edge",
         "website",
         "website-test",
     ),
     "replicator": ("edge",),
     "sealed-secrets": ("kube-system", "cert-manager", "observability"),
-    "status-page": ("edge", "holding-page", "website-test"),
+    "status-page": ("crm-test", "edge", "holding-page", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
@@ -168,13 +170,16 @@ RBAC_PINNED = (
 )
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
-# PT017: only the test cluster may have the status page. Each entry is an add-on and the
-# switch in its values that must stay off in prod.
+# PT017: only the test cluster may have the status page and the uptime page. Each entry
+# is an add-on and the switch in its values that must stay off in prod.
 TEST_ONLY_SWITCHES = (
     ("argocd", ("argo-cd", "statusPageReader", "enabled")),
     ("cloudflared", ("statusPage", "enabled")),
+    ("cloudflared", ("uptimePage", "enabled")),
     ("namespaces", ("namespaces", "status-page", "enabled")),
+    ("namespaces", ("namespaces", "uptime-page", "enabled")),
     ("status-page", ("enabled",)),
+    ("uptime-page", ("enabled",)),
 )
 # FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
 MONITORING_CRDS_ADDON = "monitoring-crds"
@@ -989,7 +994,7 @@ def _values(ck: Checker, name: str, env: str = "") -> dict[Any, Any]:
 
 
 def _check_test_only(ck: Checker) -> None:
-    """PT017: prod keeps every part of the status page off, with a literal false."""
+    """PT017: prod keeps every part of the two pages off, with a literal false."""
     for name, path in TEST_ONLY_SWITCHES:
         merged = _merge(_values(ck, name), _values(ck, name, "prod"))
         parent = _dig(merged, *path[:-1])
@@ -997,7 +1002,7 @@ def _check_test_only(ck: Checker) -> None:
         # A missing switch is off in the chart; a null or a 0 is no reviewed "off".
         if switches.get(path[-1], False) is not False:
             file = f"{ADDONS_DIR}/{name}/values-prod.yaml"
-            message = "must stay false: the status page is only for the test cluster"
+            message = "must stay false: this page is only for the test cluster"
             ck.add("PT017", file, ".".join(path), message)
 
 

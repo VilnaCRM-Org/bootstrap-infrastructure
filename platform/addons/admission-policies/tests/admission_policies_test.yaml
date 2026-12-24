@@ -381,6 +381,64 @@ tests:
       - equal: {path: spec.policyName, value: vilna-tenancy-load-jobs}
       - equal: {path: spec.validationActions, value: [Deny]}
       - notExists: {path: spec.matchResources}
+  - it: judges every CronJob, whoever sends it
+    values: [../values-test.yaml]
+    template: templates/load-jobs.yaml
+    documentIndex: 2
+    asserts:
+      - equal: {path: metadata.name, value: vilna-tenancy-load-cronjobs}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints
+          value:
+            namespaceSelector: {matchLabels: {vilna.io/tier: service}}
+            resourceRules:
+              - apiGroups: [batch]
+                apiVersions: [v1]
+                operations: [CREATE, UPDATE]
+                resources: [cronjobs]
+      - notExists: {path: spec.matchConditions}
+      - equal:
+          path: spec.variables[0].expression
+          value: object.spec.jobTemplate.spec.template.spec
+  - it: admits only the hourly load of a test namespace as a CronJob
+    values: [../values-test.yaml]
+    template: templates/load-jobs.yaml
+    documentIndex: 2
+    asserts:
+      - lengthEqual: {path: spec.validations, count: 11}
+      - equal:
+          path: spec.validations[0].expression
+          value: request.namespace.endsWith('-test')
+      - equal:
+          path: spec.validations[1].expression
+          value: >-
+            object.metadata.name == variables.script && object.spec.schedule == '0 * * * *' &&
+            object.spec.successfulJobsHistoryLimit <= 3 && object.spec.failedJobsHistoryLimit <= 3
+      - equal:
+          path: spec.validations[8].expression
+          value: >-
+            (has(object.spec.jobTemplate.spec.template.metadata) && has(object.spec.jobTemplate.spec.template.metadata.labels) &&
+            'vilna.io/egress-synthetic-load' in object.spec.jobTemplate.spec.template.metadata.labels &&
+            object.spec.jobTemplate.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true') &&
+            object.spec.jobTemplate.spec.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
+            k == 'vilna.io/egress-synthetic-load')
+      - equal:
+          path: spec.validations[10].expression
+          value: >-
+            (!has(object.spec.jobTemplate.spec.parallelism) || object.spec.jobTemplate.spec.parallelism <= 1) &&
+            (!has(object.spec.jobTemplate.spec.completions) || object.spec.jobTemplate.spec.completions <= 1) &&
+            has(object.spec.jobTemplate.spec.activeDeadlineSeconds) &&
+            object.spec.jobTemplate.spec.activeDeadlineSeconds <= 3720
+  - it: binds the CronJob policy with the mode of the images
+    set: {enabled: true, images.mode: Deny}
+    template: templates/load-jobs.yaml
+    documentIndex: 3
+    asserts:
+      - equal: {path: metadata.name, value: vilna-tenancy-load-cronjobs}
+      - equal: {path: spec.policyName, value: vilna-tenancy-load-cronjobs}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - notExists: {path: spec.matchResources}
   - it: refuses an empty list of the load
     set: {enabled: true, images.load: []}
     asserts:

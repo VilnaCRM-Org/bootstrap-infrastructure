@@ -9,15 +9,26 @@ targets:
     ports: [8082]
   - namespace: argo-rollouts
     ports: [8090]
+  - namespace: argo-rollouts-crm
+    ports: [8090]
   - namespace: cloudflared
     ports: [2000]
   - namespace: edge
     ports: [9100]
 metrics:
+  clients:
+    - namespace: argo-rollouts
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
+    - namespace: argo-rollouts-crm
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
   retention: 3d
 services:
   - name: website
     namespace: website-test
+  - name: crm
+    namespace: crm-test
 alert:
   readers:
     - namespace: status-page
