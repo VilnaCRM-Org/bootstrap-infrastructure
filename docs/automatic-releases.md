@@ -27,8 +27,7 @@ the release pull request stays open for a person. Without the installation of th
 so nothing is opened or merged there.
 
 **`crm` is not ready.** On 2026-12-24 it had no `publish.yml`, no `release.yaml` and none of these rules. Do the settings below
-for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`. The image of `crm` may still lack the files of the last
-release without a refusal ([why](crm-launch.md#not-proven-yet)).
+for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`.
 
 ## What happens after a merge of code
 
@@ -91,7 +90,7 @@ that brings a workflow with the same name starts nothing.
 
 ## The settings
 
-**Do not start before the launch of the service is finished.** Only an administrator of the service can do it. Do steps 1 and 2
+**For `website` do not start before its launch is finished, for `crm` not before step 9 of its [launch](crm-launch.md).** Only an administrator of the service can do it. Do steps 1 and 2
 once for each service; step 3 counts for both. Every command uses this variable, so set it first:
 
 ```bash
@@ -99,7 +98,7 @@ SERVICE=website
 ```
 
 The numbers of rulesets and the state before are those of `website`, read on 2026-12-23. For `crm` use the rulesets that
-step 4 of its launch creates.
+steps 3 and 4 of its launch create.
 
 `vilna-release` (App `6349156`) may skip the review on `main` of the service, and nothing else. **Never** add it to the
 bypass list of `main: checks` (30324018), `main: history` (30324016) or `main: PR only, no direct push` (29735634). They

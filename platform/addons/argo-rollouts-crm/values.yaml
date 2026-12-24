@@ -1,5 +1,5 @@
 # The Argo Rollouts controller of the service crm, a copy of the add-on argo-rollouts
-# (a unit test compares the two). Off in every environment until the launch of the CRM
+# (a unit test compares the two). Off unless an environment turns it on
 # (docs/crm-launch.md); an environment turns it on together with its namespace in
 # platform/addons/namespaces.
 enabled: false

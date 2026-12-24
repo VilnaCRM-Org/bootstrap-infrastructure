@@ -58,6 +58,8 @@ config:
   # Cache Settings Write on the admin token; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeCache:
     enabled: true
+    # The same for the CRM on app.vilnacrmtest.com, before it serves (issue 417).
+    app: true
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,
