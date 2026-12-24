@@ -125,7 +125,12 @@ older entries and all read marks are gone.
    kubectl exec -n kafka kafka-0 -- bash -c 'KAFKA_HEAP_OPTS=-Xmx128m KAFKA_LOG4J_OPTS= /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server "$POD_NAME.$HEADLESS_DOMAIN:9094" --command-config <(printf "%s\n" security.protocol=SSL ssl.truststore.type=PEM ssl.truststore.location=/run/kafka/truststore.pem ssl.keystore.type=PEM ssl.keystore.location=/run/kafka/keystore.pem) --group notification-history --all-topics --reset-offsets --to-earliest --execute'
    ```
 
-3. Start the service again. It stores each event once, also when it reads it twice.
+3. Start the service again, and switch its automatic sync on again if you switched it off. Check
+   that its Application is `Synced`. It must store each event once, also when it reads it twice.
+
+The command resets every topic of the group `notification-history`. So this group may only store
+the history; code that sends mail needs a group of its own, or it sends everything again.
+The notification-service of pull request 35 does not use the group yet.
 
 ## Bring the cache back by hand
 
