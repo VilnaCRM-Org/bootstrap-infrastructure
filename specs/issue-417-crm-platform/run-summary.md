@@ -70,3 +70,10 @@ All findings are fixed, except two: the load listener has no host per service (s
 
 Runs on `697325f6`: 293 chart tests, the platform checks and the unit suite. In the suite 61 tests of one file found no space in
 `/tmp`; that file passed when it was repeated (526 tests).
+
+## Third pull request: serve `app` in test
+
+2026-12-24. `deploy.test` is `true` for `crm`, and the holding page of test is parked, so Argo CD takes the first release of the
+CRM and no other route claims `app`. The vmalert test gets a case with real CRM traffic. The runbook says which steps are done.
+It may be merged only after the first signed image is published and the rulesets of the App exist in `crm`. The checks and the
+reviews of the final head are in the pull request.

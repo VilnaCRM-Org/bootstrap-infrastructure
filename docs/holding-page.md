@@ -3,7 +3,7 @@
 `platform/addons/holding-page` (issue 772, story S39.12) serves one static page
 on the apex, `www` and `app` hosts of an environment's zone until the website
 (and later crm for `app`) takes the host over. It is a plain local chart, like
-`cloudflared`. It is on in test and in prod.
+`cloudflared`. It is on in test and in prod. In test it is parked: its pods run, and no host leads to it.
 
 The page says, in English and Ukrainian, that VilnaCRM is being prepared and
 will be available here soon. It has no script, tracker, external asset,
@@ -79,8 +79,9 @@ of [cloudflare-access.md](cloudflare-access.md), whose step 2 needs this route.
 
 Check after sync, before opening the hosts: the `holding-page` Application is
 Healthy and the HTTPRoute is `Accepted` and `ResolvedRefs`. After the hosts are
-open: `https://app.vilnacrmtest.com/` answers 200 with this page through the tunnel.
-The apex and `www` of test belong to the website already, see the next section. Record
+open, each host that the page lists answers 200 with this page through the tunnel.
+In test it lists none any more: the apex and `www` belong to the website and `app` to the CRM
+([When no host is left for the page](#when-no-host-is-left-for-the-page)). Record
 the result in [time to first serve](time-to-first-serve.md). In prod the hosts open only
 after the website runs ([Website launch](website-launch.md)).
 
@@ -144,7 +145,7 @@ holding page answers again. This is not built here; it needs the S3.1 edge.
 ### When no host is left for the page
 
 After the website has the apex and `www`, the page has only `app`. After the hand-over of `app` to
-the CRM ([CRM launch](crm-launch.md)) it has none. Then set `hostnames: []` and `parked: true` in
+the CRM ([CRM launch](crm-launch.md)) it has none. Test is in this state. Then set `hostnames: []` and `parked: true` in
 `values-<env>.yaml`. The pods stay, and Argo CD removes the route, because the Application keeps its
 other objects.
 
