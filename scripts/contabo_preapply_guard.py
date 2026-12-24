@@ -1395,19 +1395,12 @@ def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]
     return {"view_access_team": domain.partition(".")[0], "view_serve": serve}
 
 
-def _parse_uptime_page(
-    config: Mapping[str, Any], stack: str, label: str
-) -> dict[str, Any]:
-    """Return the uptime page fields (issue 475).
-
-    Mirrors the program: both keys are required, only ``enabled: true`` counts, the
-    stack that owns the record must own the zone of the host, and a placeholder id
-    declares nothing.
-    """
+def _uptime_object(config: Mapping[str, Any], label: str) -> Mapping[str, Any] | None:
+    """Return the ``uptimePage`` object after the shape checks, None if unset."""
     zero_trust = config.get(ZERO_TRUST_KEY)
     raw = zero_trust.get("uptimePage") if isinstance(zero_trust, Mapping) else None
     if raw is None:
-        return {}
+        return None
     if not isinstance(raw, Mapping) or set(raw) != ZT_UPTIME_SETTING_KEYS:
         raise GuardInputError(
             f"{label} zeroTrust.uptimePage must be an object with only enabled "
@@ -1418,17 +1411,41 @@ def _parse_uptime_page(
         raise GuardInputError(
             f"{label} zeroTrust.uptimePage.tunnelId must be a tunnel id"
         )
-    enabled = raw["enabled"] is True
-    if enabled and stack not in (ZT_UPTIME_DNS_STACK, ZT_UPTIME_ROUTE_STACK):
+    return raw
+
+
+def _check_uptime_stack(config: Mapping[str, Any], stack: str, label: str) -> None:
+    """Refuse the page for another stack, or a record outside the zone of the host.
+
+    Without a zone name nothing of the stack is declared, so there is no wrong zone.
+    """
+    if stack not in (ZT_UPTIME_DNS_STACK, ZT_UPTIME_ROUTE_STACK):
         raise GuardInputError(
             f"{label} zeroTrust.uptimePage is unknown to the stack {stack}"
         )
-    # Without a zone name nothing of the stack is declared, so there is no wrong zone.
     zone = _zone_value(config, "zoneName") if stack == ZT_UPTIME_DNS_STACK else None
-    if enabled and zone is not None and ZT_UPTIME_HOST != f"uptime.{zone}":
+    if zone is not None and ZT_UPTIME_HOST != f"uptime.{zone}":
         raise GuardInputError(
             f"{label} zeroTrust.uptimePage needs the zone of {ZT_UPTIME_HOST}"
         )
+
+
+def _parse_uptime_page(
+    config: Mapping[str, Any], stack: str, label: str
+) -> dict[str, Any]:
+    """Return the uptime page fields (issue 475).
+
+    Mirrors the program: both keys are required, only ``enabled: true`` counts, the
+    stack that owns the record must own the zone of the host, and a placeholder id
+    declares nothing.
+    """
+    raw = _uptime_object(config, label)
+    if raw is None:
+        return {}
+    enabled = raw["enabled"] is True
+    if enabled:
+        _check_uptime_stack(config, stack, label)
+    tunnel = str(raw["tunnelId"])
     return {
         "uptime_tunnel": tunnel,
         "uptime_page": enabled and not is_placeholder(tunnel),
@@ -1561,16 +1578,21 @@ def _duplicate_public_key_findings(configs: Sequence[StackConfig]) -> list[str]:
 
 
 def _uptime_page_findings(configs: Sequence[StackConfig]) -> list[str]:
-    """Require one tunnel id in both files while the record of the page exists.
+    """Require one tunnel id in both files, and no route without its record.
 
-    The test stack may be off meanwhile: that is the way back, and the host answers 404.
+    The test stack may be off alone: that is the way back, and the host answers 404.
     """
     ids = {config.stack: config.uptime_tunnel for config in configs}
-    if not any(config.uptime_page for config in configs):
-        return []
-    if ids.get(ZT_UPTIME_DNS_STACK) == ids.get(ZT_UPTIME_ROUTE_STACK):
-        return []
-    return ["zeroTrust.uptimePage.tunnelId differs between the stack files"]
+    on = {config.stack for config in configs if config.uptime_page}
+    findings = []
+    if on and ids.get(ZT_UPTIME_DNS_STACK) != ids.get(ZT_UPTIME_ROUTE_STACK):
+        findings.append("zeroTrust.uptimePage.tunnelId differs between the stack files")
+    if on == {ZT_UPTIME_ROUTE_STACK}:
+        findings.append(
+            f"zeroTrust.uptimePage is on in stack {ZT_UPTIME_ROUTE_STACK} without its "
+            f"record in stack {ZT_UPTIME_DNS_STACK}"
+        )
+    return findings
 
 
 def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
@@ -2331,17 +2353,21 @@ def _zt_uptime_expected(config: StackConfig) -> dict[Any, _Expected]:
 
 
 def _zt_uptime_findings(
-    config: StackConfig, index: Mapping[tuple[str, str], Mapping[str, Any]]
+    config: StackConfig,
+    expected: Mapping[tuple[str, str], _Expected],
+    index: Mapping[tuple[str, str], Mapping[str, Any]],
 ) -> list[str]:
     """Require that the committed tunnel id is the real ingress tunnel of test.
 
     The prod stack cannot read it, so this preview is where a wrong or old id is found,
-    before the record of prod sends visitors there. A tunnel that is created in this
-    preview has no id yet and fails too. The real id is not echoed.
+    before the record of prod sends visitors there. It counts also while the route is
+    off, because the record may stay. A tunnel that is created in this preview has no id
+    yet and fails too. The real id is not echoed.
     """
-    if not config.uptime_page or config.stack != ZT_UPTIME_ROUTE_STACK:
+    key = (ZT_TUNNEL_TYPE, f"zt-tunnel-{ZT_UPTIME_ROUTE_STACK}-ingress")
+    if key not in expected or not _is_committed(config.uptime_tunnel):
         return []
-    step = index.get((ZT_TUNNEL_TYPE, f"zt-tunnel-{config.stack}-ingress"))
+    step = index.get(key)
     if step is not None and _step_output(step, "id") == config.uptime_tunnel:
         return []
     return [
@@ -2784,7 +2810,7 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     findings: list[str] = []
     for step in steps:
         findings.extend(_zt_step_findings(step, config, expected, counts, index))
-    findings.extend(_zt_uptime_findings(config, index))
+    findings.extend(_zt_uptime_findings(config, expected, index))
     return GuardResult("zero-trust", tuple(findings))
 
 

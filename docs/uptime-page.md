@@ -194,14 +194,20 @@ zone of its own stack:
 | `enabled` | Only the boolean `true` counts |
 | `tunnelId` | The id of the tunnel `rehearsal-ingress`. It is not secret. Both files must name the same one |
 
-The prod stack cannot read a value of the test stack, so a person commits the id. A wrong one does
-not get far: the guard compares both files in every run, and in every preview of test it compares
-the id with the real tunnel. While it is a `REPLACE_WITH_` value, neither stack declares anything. If
-the tunnel of test is ever made again, the preview of test fails until both files have the new id.
+The prod stack cannot read a value of the test stack, so the id is committed. It is `tunnelIds.ingress`
+in the outputs at the end of the log of a `/pulumi test up`. The guard compares both files in every run,
+and in every preview of test it compares the id with the real tunnel, also while the route is off.
+**Prod cannot make this second check, and nothing enforces the order.** So always run the preview of test
+at the same commit before prod.
+
+If the tunnel of test must be made again, use one pull request, and merge it only at the end. First write a
+value that starts with `REPLACE_WITH_` in both files, which declares nothing, and run only
+`/pulumi test up`. Then commit the new id in both files and follow the steps below; prod shows an update
+of the record instead of a create.
 
 The host, the origin and the two stacks are fixed in the program and in the guard. The guard refuses
-every other record that leads to the tunnel of another stack, and every other foreign host in a
-tunnel. `publicHosts.hosts` does not know `uptime`, so `uptime.vilnacrmtest.com` cannot be opened by
+every other record that leads to the tunnel of another stack, and every rule of a tunnel that the
+file of its stack does not declare. `publicHosts.hosts` does not know `uptime`, so `uptime.vilnacrmtest.com` cannot be opened by
 mistake.
 
 ### What the zone of prod does to the page
@@ -237,7 +243,8 @@ What limits it:
 - While the test cluster is healthy, the proxy drops every cookie in both directions, and the policy
   of the page admits no script of another host and no frame. This does not help against somebody who
   owns the cluster.
-- The page can be closed in minutes, see [Turn it off](#turn-it-off).
+- The owner can take the name away from the test cluster by deleting its record. **Only that helps
+  after a break-in**, see [After a break-in](#after-a-break-in-into-the-test-cluster).
 
 **A rule for the sites of prod follows from it.** The login of the CRM must use cookies for its own host
 only, best with the prefix `__Host-`, a CSRF check that does not rely on `SameSite`, and no
@@ -270,20 +277,22 @@ because the record and the route belong together.
    Gatus answers through the proxy. **Do not go on before that.** If `uptime-page` fails, see
    [If the first sync fails](platform-tree.md#if-the-first-sync-fails), with
    `application uptime-page`.
-2. Commit the tunnel id (owner gives it): Cloudflare dashboard, Zero Trust, Networks, Tunnels,
-   `rehearsal-ingress`, "Tunnel ID". Put it in `uptimePage.tunnelId` of
-   `pulumi/clusters/Pulumi.rehearsal.yaml` **and** `pulumi/clusters/Pulumi.main.yaml`.
-3. In the dashboard of the zone `vilnacrm.com` (owner): there is no record with the name `uptime`
+2. In the dashboard of the zone `vilnacrm.com` (owner): there is no record with the name `uptime`
    (delete one by hand first, else the create fails), and no Cache Rule, Redirect Rule, Page Rule or Workers Route covers `*.vilnacrm.com`.
-4. `/pulumi test preview`. For this page it shows exactly one update, `zt-config-rehearsal-ingress`,
-   and no create. The guard fails here when the id is wrong.
-5. `/pulumi test up`; the **owner approves** the run in the environment `contabo-test`. Nothing is
+3. `/pulumi test preview`. For this page it shows exactly one update, `zt-config-rehearsal-ingress`.
+   The guard fails here when the id is wrong. The first pull request also switches on the login of the
+   [cluster view](cloudflare-access.md#cluster-view), so there the whole preview is this update and two
+   creates, `zt-app-cluster-view` and `zt-dns-cluster-view`. No replace, no delete.
+4. `/pulumi test up`; the **owner approves** the run in the environment `contabo-test`. Nothing is
    public yet: the route waits for a name.
-6. `/pulumi prod preview`. It shows exactly one create, `zt-dns-uptime-page`, and no update, delete or
+5. `/pulumi prod preview`. It shows exactly one create, `zt-dns-uptime-page`, and no update, delete or
    replace.
-7. `/pulumi prod up`; the **owner approves** it in `contabo-prod`. **From here the page is public.**
-8. Check the page as below, then **merge** on the same day (owner). Between the apply and the merge
-   the nightly drift check fails, because `main` does not know the record and the route yet.
+6. `/pulumi prod up`; the **owner approves** it in `contabo-prod`. **From here the page is public.**
+7. Check the page as below, then **merge** on the same day (owner). Between the apply and the merge
+   the nightly drift check fails, because `main` does not know the record and the route yet. Do steps 4 to
+   7 without a night (01:43 UTC) in between: an open drift issue of test also blocks `/pulumi prod up`.
+8. Until the merge, the pod still has the proxy of `main`, which lets cookies through. Gatus has no login
+   and does not use them. After the merge, wait until `uptime-page` is Synced and check the page again.
 
 **The order matters.** Prod first would send visitors to a tunnel without a route, which answers 404.
 A merge first closes the pull request, and `/pulumi` refuses a closed one (`Refuse a stale PR head` in
@@ -320,8 +329,9 @@ every half hour, because it reads `main`, and open an issue.
 1. **Close the address:** set `uptimePage.enabled: false` in `pulumi/clusters/Pulumi.rehearsal.yaml`,
    and nothing in the file of prod. `/pulumi test preview` shows one update
    (`zt-config-rehearsal-ingress`), then `/pulumi test up` and the merge. The host answers 404, and
-   the site probe stops asking it. No other file changes. The
-   record stays, because it is protected; a record without a route does no harm. Prod needs no step.
+   the site probe stops asking it. One test pins the open host:
+   take its line out of `test_hosts_of_the_test_stack` (`tests/unit/test_contabo_site_probe.py`). The
+   record stays, because it is protected. **This is enough only while the test cluster is trusted.**
 
    To take the record away as well, use "Removing a record" in
    [Cloudflare Access](cloudflare-access.md#public-hosts-s310) on the stack `main`, with the URN
@@ -356,6 +366,22 @@ To cut only the way from the connector, set `uptimePage.enabled: false` in
 `platform/versions.yaml`, the egress rule and the counts in "test adds only the status page, the uptime
 page and the cluster view as origins" and "one switch closes the way to the cluster view"
 (`cloudflared_test.yaml`), and the same unit test.
+
+### After a break-in into the test cluster
+
+The switches above do not help then. The connector in the cluster applies the rules of the tunnel, and
+whoever has its token can run a connector of their own that ignores them. The record keeps sending the
+visitors of `uptime.vilnacrm.com` there. So take the name away first (owner):
+
+1. **At once:** delete the record `uptime` in the Cloudflare dashboard, zone `vilnacrm.com`, DNS. Prod
+   needs nothing else, and the website and the app do not notice it.
+2. Do not run `/pulumi prod up` before step 3 is done: it can make the record again.
+3. Take the record out of the state of the stack `main` and set `enabled: false` in both files, as in
+   step 1 of [Turn it off](#turn-it-off).
+4. Replace the token of the tunnel ("Rotation" in [Cloudflare Access](cloudflare-access.md#tokens)) and rebuild the test
+   cluster. The address comes back only with the steps of [Enable](#enable).
+
+### Remove everything
 
 **To remove everything, with the history:** after step 2 set `keep: false` and turn off
 `uptime-page` in the add-on `namespaces`, in one pull request. Argo CD deletes neither the

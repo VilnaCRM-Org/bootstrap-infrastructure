@@ -670,9 +670,10 @@ def test_uptime_page_needs_the_zone_id_for_its_record(
     ("stack", "layout", "zone", "page", "message"),
     [
         ("prod", "main", "vilnacrmtest.com", {}, "needs the zone of"),
-        ("other", "other", "vilnacrm.com", {}, "unknown to the stack other"),
         ("prod", "main", "vilnacrm.com", {"tunnelId": "x"}, "must be a tunnel id"),
         ("test", "rehearsal", "vilnacrmtest.com", {"tunnelId": None}, "a tunnel id"),
+        ("prod", "main", "vilnacrm.com", {"tunnelId": f"{REAL_ID}x"}, "a tunnel id"),
+        ("prod", "main", "vilnacrm.com", {"tunnelId": f"{REAL_ID}\n"}, "a tunnel id"),
         ("test", "rehearsal", "vilnacrmtest.com", {"host": "a"}, "only enabled and"),
     ],
 )
@@ -688,13 +689,23 @@ def test_uptime_page_is_refused_by_the_program_and_the_guard(
     guard = _guard(monkeypatch)
     with pytest.raises(guard.GuardInputError, match=message):
         _guard_config(guard, layout, settings)
-    if stack == "other":
-        # The program itself knows only the two committed stacks.
-        with pytest.raises((ValueError, KeyError)):
-            _run(monkeypatch, settings, stack=stack)
-        return
     with pytest.raises(ValueError, match=message):
         _run(monkeypatch, settings, stack=stack)
+
+
+def test_uptime_page_is_refused_for_an_unknown_stack(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``__main__`` knows only the two stacks, so the function is called directly."""
+    settings = _uptime("vilnacrm.com")
+    guard = _guard(monkeypatch)
+    with pytest.raises(guard.GuardInputError, match="unknown to the stack other"):
+        _guard_config(guard, "other", settings)
+    for name, module in _modules(Recorder({}, "other")).items():
+        monkeypatch.setitem(sys.modules, name, module)
+    program = runpy.run_path(str(CLUSTERS_DIR / "_zero_trust.py"))
+    with pytest.raises(ValueError, match="unknown to the stack other"):
+        program["_uptime_tunnel"](settings, "other")
 
 
 @pytest.mark.parametrize("value", [None, True, "on", [], {}, {"enabled": True}])
@@ -1194,7 +1205,7 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "_access_record(node, tunnel, node_app, settings, provider)",
         "ingress = _tunnel(",
         "_access_app(STATUS_KEY, policy, account_id, settings, provider)",
-        "_ingress_rules(settings, public, runs_uptime, status_app, view_app)",
+        "_ingress_rules(settings, public, uptime_rules, status_app, view_app)",
         "_view_rules(settings, view_app)",
         "view_app = _view_app(settings, policy, account_id, provider)",
         "_access_app(VIEW_KEY, policy, account_id, settings, provider)",
@@ -1203,7 +1214,8 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "_status_rule(settings, app)",
         "UPTIME_HOST = 'uptime.vilnacrm.com'",
         "uptime = _uptime_tunnel(settings, stack)",
-        "_uptime_record(settings, uptime, provider)",
+        "uptime_rules = _uptime_rules(stack, uptime)",
+        "_uptime_record(settings, stack, uptime, provider)",
         "'aud_tags': [app.aud]",
         "_access_record(STATUS_KEY, ingress, status_app, settings, provider)",
         "return tunnel",
@@ -1370,8 +1382,10 @@ EXPECTED_RETURNS = {
     "_check_team_domain": 0,
     "_view_enabled": 2,
     "_view_app": 2,
-    "_uptime_tunnel": 4,
-    "_uptime_record": 0,
+    "_uptime_object": 2,
+    "_uptime_tunnel": 3,
+    "_uptime_rules": 2,
+    "_uptime_record": 1,
     "_hostname": 1,
     "_access_ready": 1,
     "_status_enabled": 3,
@@ -1578,13 +1592,19 @@ def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
         ("_access_app(node, policy,", "_access_app(node, tunnel,"),
         ("[app.aud]", '["0f0f"]'),
         ("[app.aud]", "[app.aud, other.aud]"),
-        ("runs_uptime, status_app, view_app)", "runs_uptime, policy, view_app)"),
-        ("runs_uptime, status_app, view_app)", "runs_uptime, status_app, status_app)"),
+        ("uptime_rules, status_app, view_app)", "uptime_rules, policy, view_app)"),
+        (
+            "uptime_rules, status_app, view_app)",
+            "uptime_rules, status_app, status_app)",
+        ),
         ("VIEW_KEY, ingress, view_app,", "VIEW_KEY, view_app, ingress,"),
         ("{tunnel_id}.{TUNNEL_DOMAIN}", "{tunnel_id}.example.com"),
         ("name=UPTIME_HOST", 'name="www.vilnacrm.com"'),
         ('"zt-dns-uptime-page"', '"zt-dns-other"'),
-        ("_uptime_record(settings, uptime,", "_uptime_record(settings, other,"),
+        (
+            "_uptime_record(settings, stack, uptime,",
+            "_uptime_record(settings, stack, other,",
+        ),
         ("VIEW_KEY, ingress, view_app,", "VIEW_KEY, ingress, status_app,"),
     ],
 )

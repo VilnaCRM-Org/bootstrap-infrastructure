@@ -69,6 +69,13 @@ def access_teams(configs: Sequence[guard.StackConfig]) -> dict[str, str]:
     }
 
 
+def _uptime_targets(rules: Sequence[Mapping[str, object]]) -> list[Target]:
+    """Return the uptime page if these rules of a tunnel lead to it."""
+    hosts = {rule.get("hostname") for rule in rules}
+    host = guard.ZT_UPTIME_HOST
+    return [Target(host, False)] if host in hosts else []
+
+
 def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]:
     """Return the hosts that this stack publishes."""
     found = []
@@ -78,11 +85,11 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
             agents = "oauthConfiguration" in item.inputs
             for path in ("/", AGENT_PATH) if agents else ("/",):
                 found.append(Target(item.inputs["domain"], True, team, agents, path))
+        elif type_token == guard.ZT_TUNNEL_CONFIG_TYPE:
+            found.extend(_uptime_targets(item.inputs["config"]["ingresses"]))
         elif name.startswith("zt-dns-public-") and config.public_serve:
             if name.removeprefix("zt-dns-public-") in PAGE_KEYS:
                 found.append(Target(item.inputs["name"], False))
-    if config.uptime_page and config.stack == guard.ZT_UPTIME_ROUTE_STACK:
-        found.append(Target(guard.ZT_UPTIME_HOST, False))
     return sorted(found, key=lambda target: (target.host, target.path))
 
 

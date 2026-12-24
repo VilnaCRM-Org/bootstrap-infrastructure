@@ -71,15 +71,13 @@ def test_hosts_of_the_test_stack() -> None:
     page = settings["contabo-clusters:zeroTrust"]["statusPage"]
     team = page["teamDomain"].removesuffix(".cloudflareaccess.com")
     config = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
-    # Under the zone of prod, and only once the tunnel id is committed.
-    uptime = [probe.Target("uptime.vilnacrm.com", False)] if config.uptime_page else []
     assert probe.targets(config, probe.access_teams([config])) == [
         probe.Target(f"app.{zone}", False),
         probe.Target(f"cluster.{zone}", True, team, agents=True),
         probe.Target(f"cluster.{zone}", True, team, agents=True, path="/mcp-readonly"),
         probe.Target(f"kube-rehearsal-1.{zone}", True, team),
         probe.Target(f"status.{zone}", True, team),
-        *uptime,
+        probe.Target("uptime.vilnacrm.com", False),
         probe.Target(zone, False),
         probe.Target(f"www.{zone}", False),
     ]

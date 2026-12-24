@@ -3810,6 +3810,31 @@ def test_the_route_of_test_needs_the_committed_tunnel() -> None:
     assert _has(guard.check_zero_trust({"steps": []}, config).findings, message)
 
 
+def test_the_id_is_compared_while_the_route_is_off_too() -> None:
+    """The record of prod may stay then, and must not lead to another tunnel."""
+    off = _uptime_config("rehearsal", enabled=False)
+    good, bad = (
+        guard.check_zero_trust({"steps": _rehearsal_steps(off, tunnel_id)}, off)
+        for tunnel_id in (UPTIME_TUNNEL, OTHER_TUNNEL)
+    )
+    assert good.ok
+    assert _has(bad.findings, "tunnelId is not the id of the ingress tunnel")
+    # Nothing to compare: no id, or a stack that declares no tunnel.
+    page = {"enabled": True, "tunnelId": UPTIME_TUNNEL}
+    for config in (
+        _uptime_config("rehearsal", tunnelId="REPLACE_WITH_X"),
+        _zt_config("rehearsal", enabled=False, uptimePage=page),
+    ):
+        assert guard.check_zero_trust({"steps": []}, config).ok
+
+
+def test_a_page_that_is_off_needs_no_zone_and_no_known_stack() -> None:
+    page = {"enabled": False, "tunnelId": UPTIME_TUNNEL}
+    for name in ("main", "other"):
+        config = _zt_config(name, uptimePage=page)
+        assert (config.uptime_page, config.uptime_tunnel) == (False, UPTIME_TUNNEL)
+
+
 def test_the_tunnel_of_prod_has_no_route_and_that_of_test_no_record() -> None:
     main = guard.zero_trust_expected(_uptime_config())
     rules = main[(guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")]
@@ -3828,7 +3853,7 @@ def test_the_tunnel_of_prod_has_no_route_and_that_of_test_no_record() -> None:
     [
         ({}, {}, True),
         ({}, {"enabled": False}, True),
-        ({"enabled": False}, {}, True),
+        ({"enabled": False}, {}, False),
         ({}, {"tunnelId": OTHER_TUNNEL}, False),
         ({}, {"tunnelId": OTHER_TUNNEL, "enabled": False}, False),
         ({}, {"tunnelId": "REPLACE_WITH_X"}, False),
@@ -3853,8 +3878,9 @@ def test_committed_uptime_page_names_one_tunnel_in_both_stacks() -> None:
         guard.load_stack_config(root / f"Pulumi.{name}.yaml")
         for name in ("main", "rehearsal")
     )
-    assert main.uptime_tunnel is not None
+    assert guard._is_committed(main.uptime_tunnel)
     assert main.uptime_tunnel == rehearsal.uptime_tunnel
+    assert main.uptime_page
 
 
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:

@@ -313,12 +313,8 @@ def _view_app(
     return _access_app(VIEW_KEY, policy, account_id, settings, provider)
 
 
-def _uptime_tunnel(settings: dict[str, Any], stack: str) -> str | None:
-    """Return the committed tunnel id of the uptime page, None while it is off.
-
-    The id is a value of the test stack that the prod stack cannot read. The pre-apply
-    guard compares it with the real tunnel in every preview of the test stack.
-    """
+def _uptime_object(settings: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the ``uptimePage`` object after the shape checks, None if unset."""
     raw = settings.get("uptimePage")
     if raw is None:
         return None
@@ -326,30 +322,53 @@ def _uptime_tunnel(settings: dict[str, Any], stack: str) -> str | None:
         raise ValueError(
             "zeroTrust.uptimePage must be an object with only enabled and tunnelId"
         )
-    tunnel_id = raw["tunnelId"]
-    placeholder = str(tunnel_id).startswith(PLACEHOLDER_PREFIX)
-    if not placeholder and not re.fullmatch(TUNNEL_ID, str(tunnel_id)):
+    tunnel_id = str(raw["tunnelId"])
+    if not (
+        tunnel_id.startswith(PLACEHOLDER_PREFIX) or re.fullmatch(TUNNEL_ID, tunnel_id)
+    ):
         raise ValueError("zeroTrust.uptimePage.tunnelId must be a tunnel id")
-    if raw["enabled"] is not True:
+    return raw
+
+
+def _uptime_tunnel(settings: dict[str, Any], stack: str) -> str | None:
+    """Return the committed tunnel id of the uptime page, None while it is off.
+
+    The id is a value of the test stack that the prod stack cannot read. The pre-apply
+    guard compares it with the real tunnel in every preview of the test stack.
+    """
+    raw = _uptime_object(settings)
+    if raw is None or raw["enabled"] is not True:
         return None
     if stack not in (UPTIME_DNS_STACK, UPTIME_ROUTE_STACK):
         raise ValueError(f"zeroTrust.uptimePage is unknown to the stack {stack}")
     if stack == UPTIME_DNS_STACK and UPTIME_HOST != f"uptime.{settings['zoneName']}":
         raise ValueError(f"zeroTrust.uptimePage needs the zone of {UPTIME_HOST}")
-    if placeholder:
+    if not _is_set(raw["tunnelId"]):
         pulumi.log.warn(
             "zeroTrust.uptimePage is enabled but tunnelId is still a REPLACE_WITH_ "
             "placeholder; neither its route nor its DNS record is declared"
         )
         return None
-    return str(tunnel_id)
+    return str(raw["tunnelId"])
 
 
-def _uptime_record(settings: dict[str, Any], tunnel_id: str, provider: Any) -> None:
+def _uptime_rules(stack: str, tunnel_id: str | None) -> list[dict[str, str]]:
+    """Return the ingress rule of the uptime page, only in the stack that runs it."""
+    if tunnel_id is None or stack != UPTIME_ROUTE_STACK:
+        return []
+    return [{"hostname": UPTIME_HOST, "service": UPTIME_SERVICE}]
+
+
+def _uptime_record(
+    settings: dict[str, Any], stack: str, tunnel_id: str | None, provider: Any
+) -> None:
     """Declare the record of the uptime page: the prod zone, the tunnel of test."""
+    zone_id = settings.get("zoneId")
+    if tunnel_id is None or stack != UPTIME_DNS_STACK or not _is_set(zone_id):
+        return
     cloudflare.DnsRecord(
         "zt-dns-uptime-page",
-        zone_id=settings["zoneId"],
+        zone_id=zone_id,
         name=UPTIME_HOST,
         type="CNAME",
         ttl=1,
@@ -472,21 +491,20 @@ def _view_rules(settings: dict[str, Any], app: Any) -> list[dict[str, Any]]:
 def _ingress_rules(
     settings: dict[str, Any],
     public: dict[str, Any] | None,
-    uptime: bool,
+    uptime: list[dict[str, str]],
     app: Any,
     view_app: Any,
 ) -> list[Any]:
     """Return the rules: public hosts, uptime page, status page, view, then 404.
 
-    ``uptime`` is true only in the stack that runs the uptime page. ``app`` and
+    ``uptime`` is the rule of the uptime page, empty where it does not run. ``app`` and
     ``view_app`` are the Access applications of the status page and of the cluster view,
     None while they are off.
     """
     rules: list[dict[str, Any]] = []
     if public is not None and public.get("serve") is True:
         rules += _public_rules(public, settings)
-    if uptime:
-        rules.append({"hostname": UPTIME_HOST, "service": UPTIME_SERVICE})
+    rules += uptime
     if app is not None:
         rules.append(_status_rule(settings, app))
     return [*rules, *_view_rules(settings, view_app), CATCH_ALL]
@@ -556,7 +574,7 @@ def declare(
         return None
     public = _public_settings(settings)
     uptime = _uptime_tunnel(settings, stack)
-    runs_uptime = uptime is not None and stack == UPTIME_ROUTE_STACK
+    uptime_rules = _uptime_rules(stack, uptime)
     status = _status_enabled(settings, stack)
     ready = _access_ready(settings)
     policy = _access(stack, account_id, settings, provider) if ready else None
@@ -570,7 +588,7 @@ def declare(
         f"{stack}-ingress",
         f"{stack}-ingress",
         account_id,
-        _ingress_rules(settings, public, runs_uptime, status_app, view_app),
+        _ingress_rules(settings, public, uptime_rules, status_app, view_app),
         provider,
     )
     tunnels = {"ingress": ingress.id}
@@ -588,9 +606,7 @@ def declare(
         )
         tunnels[f"host-{node}"] = hosts[node].id
     names = _public_records(ingress, public, settings, provider)
-    owns_record = stack == UPTIME_DNS_STACK and _is_set(settings.get("zoneId"))
-    if uptime is not None and owns_record:
-        _uptime_record(settings, uptime, provider)
+    _uptime_record(settings, stack, uptime, provider)
     if not ready:
         pulumi.log.warn(
             "zeroTrust is enabled but zoneId, accessIdentityProviderId or "

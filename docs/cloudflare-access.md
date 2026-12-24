@@ -453,7 +453,7 @@ to resume.
    `test` or `prod` on the R2 backend (R2 S3 keys and the CI passphrase as
    environment variables, never typed on a command line), for each Zero
    Trust and DNS URN of the stack (`pulumi stack --show-urns`), DNS records
-   first (the public `zt-dns-public-*` records included), then applications, the policy, the tunnel configs and the tunnels:
+   first (the public `zt-dns-public-*` records and `zt-dns-uptime-page` included), then applications, the policy, the tunnel configs and the tunnels:
    `pulumi state unprotect <urn>`, then `pulumi state delete <urn>`. These
    change only the state; no Cloudflare API call is made and the live
    objects stay.
@@ -461,12 +461,14 @@ to resume.
    delete each object that step 3 removed from the state: the proxied CNAME
    records `kube-<node>.<zone>` and, if public hosts were enabled
    ([Public hosts](#public-hosts-s310)), the public records
-   `zt-dns-public-<key>` (apex, `www.`, `app.`; DNS), then the Access applications for those
+   `zt-dns-public-<key>` (apex, `www.`, `app.`; DNS), in the stack `main` also `zt-dns-uptime-page`
+   (`uptime.vilnacrm.com`), then the Access applications for those
    hostnames, then the reusable Access policy `<stack>-admins`, then the
    tunnels `<stack>-host-<node>` and `<stack>-ingress` (a tunnel can be
    deleted only without an active connector, hence step 2 first). Deleting
    the DNS record first means no hostname resolves while Access is being
-   removed. To keep objects, keep a dependency-closed set and record it in the
+   removed. **For `rehearsal`,** take the record `zt-dns-uptime-page` out of the stack `main` first
+   ([Turn it off](uptime-page.md#turn-it-off)), because it leads to the tunnel that goes. To keep objects, keep a dependency-closed set and record it in the
    issue: never delete an Access application while its DNS record is kept
    (the hostname would route to the tunnel without the Access gate), and keep
    a tunnel only after rotating its secret (Rotation, above), because the old

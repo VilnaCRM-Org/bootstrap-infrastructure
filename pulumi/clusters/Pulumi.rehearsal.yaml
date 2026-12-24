@@ -55,7 +55,7 @@ config:
     # docs/uptime-page.md.
     uptimePage:
       enabled: true
-      tunnelId: REPLACE_WITH_REHEARSAL_INGRESS_TUNNEL_ID
+      tunnelId: d2062c27-eef8-4a77-92e7-4e33a1d252e3
     # Read-only cluster view for the admins and their AI agents behind Access (issue
     # 375). Two reviewed steps: `enabled` (login and record; every page is a 404),
     # prove that the login refuses a person outside the team, then `serve` (route).
