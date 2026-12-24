@@ -360,7 +360,7 @@ in [Automatic releases](automatic-releases.md).
 
 ### Proposed rules for `main`
 
-The same for `website` and `crm`. On 2026-12-24 `website` had the first two, and `crm` had none. A bypass covers all rules of a
+The same for `website` and `crm`. Since 2026-12-24 both have the first two. A bypass covers all rules of a
 ruleset, so there are three:
 
 | Ruleset | Rules | Bypass |
@@ -478,7 +478,7 @@ The next promotion waits until this first deployment is healthy. After it, do
 
 Only `vilna-release` may write `release/*`, `deploy/prod` and the tags `prod/*`; nobody may rewrite the last two. The files
 are in [docs/rulesets/website](rulesets/website). Run this once, as an administrator of `website`, after the App is
-installed. In the files the App has the number 0, which GitHub refuses, so a forgotten number creates nothing.
+installed. For `crm` run it before the App is installed there ([CRM launch](crm-launch.md), step 4). In the files the App has the number 0, which GitHub refuses, so a forgotten number creates nothing.
 
 ```bash
 cd docs/rulesets/website

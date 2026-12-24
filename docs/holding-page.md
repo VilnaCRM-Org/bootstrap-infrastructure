@@ -145,9 +145,9 @@ holding page answers again. This is not built here; it needs the S3.1 edge.
 ### When no host is left for the page
 
 After the website has the apex and `www`, the page has only `app`. After the hand-over of `app` to
-the CRM ([CRM launch](crm-launch.md)) it has none. Test is in this state. Then set `hostnames: []` and `parked: true` in
+the CRM ([CRM launch](crm-launch.md)) it has none. Then set `hostnames: []` and `parked: true` in
 `values-<env>.yaml`. The pods stay, and Argo CD removes the route, because the Application keeps its
-other objects.
+other objects. Test is in this state.
 
 To give a host back, one new commit sets `parked: false`, lists the host, **and** takes the namespace of
 the service out of the listener of that host in the edge values. The new route of the page is younger than

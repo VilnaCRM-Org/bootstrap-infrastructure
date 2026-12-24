@@ -159,6 +159,11 @@ tests:
     template: templates/httproute.yaml
     asserts:
       - equal: {path: spec.hostnames, value: [app.vilnacrmtest.com]}
+      - equal: {path: "spec.parentRefs[0].name", value: edge}
+      - equal: {path: "spec.parentRefs[0].namespace", value: edge}
+      - equal: {path: "spec.parentRefs[0].kind", value: Gateway}
+      - notExists: {path: "spec.parentRefs[0].sectionName"}
+      - equal: {path: "spec.rules[0].backendRefs[0].name", value: holding-page}
   - it: the Gateway reference and listener come from values
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true, gateway: {name: public, namespace: gw, sectionName: http}}

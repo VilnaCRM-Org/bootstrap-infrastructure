@@ -299,9 +299,9 @@ public host after `serve: true` in step 4:
 In test the [status page](status-page.md) shows the Applications, the Gateway, the
 HTTPRoutes, the pods and the events, so look there first. Where it is off or not enough, a
 404 of Traefik, a 502 or a 503 needs kube credentials to find the cause. Set
-`serve: false` again until then. One exception: in test the apex and `www` answer
-`404 page not found` until the first release of the website runs. That is expected, so
-leave `serve` on.
+`serve: false` again until then. One exception: in test a host answers
+`404 page not found` until the first release of its service runs, the website for the apex
+and `www`, the CRM for `app`. That is expected, so leave `serve` on.
 
 After a 200 the kubectl checks of steps 1 and 2 stay **pending** in test: the state of the
 Applications, the Gateway and the HTTPRoute. Read them on the status page once it runs, and

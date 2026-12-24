@@ -26,8 +26,8 @@ if not, nothing is merged automatically. The exceptions of the classic protectio
 the release pull request stays open for a person. Without the installation of the App on a service there is no token for it,
 so nothing is opened or merged there.
 
-**`crm` is not ready.** On 2026-12-24 it had no `publish.yml`, no `release.yaml` and none of these rules. Do the settings below
-for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`.
+**`crm` is not ready.** The ruleset `main: code needs a person` and the exception of the App in the classic protection are
+missing there. Do the settings below for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`.
 
 ## What happens after a merge of code
 
