@@ -278,6 +278,9 @@ One pull request per step, test completely before prod. Refresh the digests in
 | 5. Restore drill | Story S2.8, with the key from the escrow file, not from the cluster | The rows of the chosen time |
 | 6. Services | For user-service, whose namespace must have no routes (ADR-52): the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
 
+In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
+tries again every 30 seconds; the message goes away when the login is there.
+
 ## Open risk
 
 The operator may patch its own two webhook configurations. Kubernetes limits that right to the

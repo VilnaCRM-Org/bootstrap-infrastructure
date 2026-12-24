@@ -3,7 +3,7 @@
 - **Epics:** E25 (`VilnaCRM-Org/bootstrap-infrastructure#328`) and E31
   (`VilnaCRM-Org/bootstrap-infrastructure#334`); input for E2
   (`VilnaCRM-Org/bootstrap-infrastructure#314`)
-- **Date of the runs:** 2026-12-24, 01:00 to 02:15 Asia/Tbilisi
+- **Date of the runs:** 2026-12-24, 01:00 to 02:15 Asia/Tbilisi; encryption and TLS at 06:10
 - **Status:** measured; the maintainers still accept it (S25.6, S31.5)
 
 ## Result
@@ -138,6 +138,28 @@ A pgBackRest with support for the released 19.0 exists (2.60.2 is current). No p
 sidecar contains it. Building our own image was not tried, because it would make this
 repository the maintainer of an experimental backup path.
 
+### Encryption and TLS, with the reviewed chart
+
+This run used the chart of commit `b3009969` with `values-local.yaml`: one node, one instance
+of PostgreSQL 19.0, and RustFS with TLS as the store.
+
+| Case | Result | Evidence |
+| --- | --- | --- |
+| WAL and base backup with our key (SSE-C) | Pass | Base backup `completed`; 4 segments archived, 0 failed |
+| Objects without the key, or with a wrong one | Pass | The store refused all 6 objects both times and returned all 6 with the right key |
+| Restore of the encrypted archive to a timestamp | Pass | 1000 rows, the highest is 1000; row 1001, written after the target, is missing |
+| Connections without TLS | Pass | `sslmode=disable` refused and `require` accepted, on `pg-rw` and on `pg-pooler` |
+
+A database can be asked for before its login exists. The operator then reports
+`role "core" does not exist` and tries again every 30 seconds. In a separate start of the same
+chart, all three databases and logins were ready 55 seconds after the cluster was healthy,
+without help. On three busy nodes the message was still there after almost four minutes; how
+long it stayed was not measured.
+
+The first try of this run stopped early because of an error in the helper script, before
+PostgreSQL started. The network policies were opened for this run; the earlier ones tested
+them.
+
 ### What the alert must look at
 
 While the store was unreachable, the archive command hung for about five minutes before it
@@ -180,6 +202,7 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 - No PHP client went through the Pooler, and no Pooler pod was stopped under load (S2.4).
 - No restore of a target near the end of the retention window, and no expiry of old backups.
 - No full disk. `local-path` sets no limit, so the test would have filled the host.
+- SSE-C ran against a local store. R2 documents it, but no run used R2 with a key.
 - No sealed values: the runs used plain Secrets with the same names.
 - No minor update of the operator.
 - The upgrade from 18 to 19 was checked for its rows and checksums, not for the archive. The
