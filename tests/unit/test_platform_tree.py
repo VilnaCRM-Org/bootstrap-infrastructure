@@ -2509,7 +2509,7 @@ def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
     assert len(rbac_messages(pinned, role(["list"]))) == 1
 
 
-def test_pt012_only_three_rbac_files_may_name_the_api_group(tree: Path) -> None:
+def test_pt012_only_four_rbac_files_may_name_the_api_group(tree: Path) -> None:
     rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
     write(tree, pt.ARGO_RBAC_FILE, rule)
     write(tree, pt.CRM_RBAC_FILE, rule)

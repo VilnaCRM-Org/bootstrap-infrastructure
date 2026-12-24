@@ -3886,10 +3886,14 @@ def test_status_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> N
 def test_committed_cluster_view_is_a_login_without_a_route_in_test_only() -> None:
     """Issue 375: `serve` is the next reviewed step, and prod waits for test."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
-    for name, team in (("main", None), ("rehearsal", "billowing-feather-7733")):
+    committed = {
+        "main": {"team": None, "serve": False},
+        "rehearsal": {"team": "billowing-feather-7733", "serve": False},
+    }
+    for name, state in committed.items():
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         parsed = guard.parse_stack_config(text, name)
-        assert (parsed.view_access_team, parsed.view_serve) == (team, False)
+        assert {"team": parsed.view_access_team, "serve": parsed.view_serve} == state
         view = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
         assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS
 

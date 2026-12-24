@@ -58,7 +58,8 @@ WANTED = {
 
 # The committed switches: the tool with its rights, the way through the connector, and
 # the login at Cloudflare. To close the view, change its row here together with the
-# switch (docs/kube-access.md, "Close the view").
+# switch (docs/kube-access.md, "Close the view"). The route, `serve`, is pinned in
+# test_contabo_preapply_guard.py.
 SWITCHES = {
     "local": {"tool": False, "way": False, "login": False},
     "test": {"tool": True, "way": True, "login": True},

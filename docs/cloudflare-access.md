@@ -647,15 +647,19 @@ requests:
      it on another computer.
 3. **Prepare the route.**
    - `https://status.vilnacrmtest.com` must show the Applications `cluster-view`, `namespaces` and `cloudflared` as Synced and Healthy. The 404
-     of the host says nothing about it. If the first sync failed because the namespace was not there yet, see
-     [If the first sync fails](platform-tree.md#if-the-first-sync-fails).
+     of the host says nothing about it. If the first sync failed because the namespace was not there yet, the next commit on `main` starts it
+     again. The [manual sync](platform-tree.md#if-the-first-sync-fails), with `application cluster-view`, needs the emergency access first.
    - Set up the [emergency access](kube-access.md#emergency-access) for test now. A check of step 4 needs it, and setting it up takes the
      test server away for some minutes.
 4. **Route.** Hard condition: the login is proven, all of step 2. Radar has no login of its own and warns at each start that remote clients need none.
-   That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true`, `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all
-   of them are good.** If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
+   That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true` in
+   `pulumi/clusters/Pulumi.rehearsal.yaml`, and `"serve": True` for `rehearsal` in the test
+   `test_committed_cluster_view_is_a_login_without_a_route_in_test_only` (`tests/unit/test_contabo_preapply_guard.py`), which pins it.
+   `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all of them are good.** If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
    1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as
-      `********`. If one is readable, take `nodes` off the rights, in the chart and in `platform/rbac/cluster-view.yaml`, and replace that secret.
+      `********`. If one is readable, set `serve: false`, replace that secret, and take `nodes` off the rights: the core group in
+      `platform/addons/cluster-view/templates/rbac.yaml`, the same in `platform/rbac/cluster-view.yaml` (one list for every environment), the row
+      `("", "nodes")` of `WANTED` in `tests/unit/test_cluster_view.py`, and the new digest of `cluster-view` in `platform/versions.yaml`.
    2. Repeat the checks of step 2: the member now sees the cluster, and the others see no change.
    3. Through the view, Kubernetes must refuse three things with `forbidden`: one harmless write (set a Deployment to the number of replicas that it
       already has), one Secret, and the log of one pod. If Radar hides one of them itself, its answer proves nothing about the rights. Then ask
@@ -670,14 +674,15 @@ requests:
       kubectl auth can-i get pods --subresource=log -A --as="$as"              # no
       ```
 
-      The first answer must be `yes`. If it is `no`, the name or the cluster is wrong, and the other answers prove nothing.
+      The first answer must be `yes`. If it is `no`, the name or the cluster is wrong, and the other answers prove nothing. Afterwards run `unset KUBECONFIG` and stop the tunnel:
+      no agent may run beside an open admin tunnel.
 
       In the local trial Kubernetes refused the write and the log, but Radar itself refused the Secret, so do ask for that one.
    4. Open the pages `issues`, `helm` and `resources/services`. Each hung once in the automatic browser of the local trial, probably because of the test script.
 5. **After a day of real use** look at the memory of the pod. The numbers of the trial are in the
    [design note](../specs/issue-375-cluster-view/architecture.md#measured).
 
-**Way back:** `serve: false` and `/pulumi test up`. Keep `enabled`: the application and the record are protected, so a preview without them
+**Way back:** `serve: false` in both files of step 4, and `/pulumi test up`. Keep `enabled`: the application and the record are protected, so a preview without them
 fails. Faster ways to close it are in the [design note](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
 
 The application also has **managed OAuth**, for clients that are no browser. Access then is the OAuth server: an agent opens the browser once, and
