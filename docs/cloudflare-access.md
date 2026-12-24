@@ -141,7 +141,9 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     committed config and the actual value's type, and for references only
     "is not the id of <target>";
   - CI checks the redacted preview, so redaction keeps a secret- or
-    token-named key with the value `[redacted]` rather than dropping it.
+    token-named key with the value `[redacted]` rather than dropping it. The one
+    value it shows is `accessTokenLifetime` with a plain duration such as `15m`,
+    because the guard compares it.
   `same` steps are compared like the rest (inputs from the new state, else
   the old state; none is refused) with literal ids, so a value that differs
   from the committed config in the Pulumi state shows in the next preview.

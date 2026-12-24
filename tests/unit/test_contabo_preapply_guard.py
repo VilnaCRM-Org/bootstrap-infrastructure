@@ -4135,6 +4135,23 @@ def _both_document(view_op: str = "same", view_tag: str = "view-tag") -> Any:
     return [*steps[:-1], view, steps[-1]]
 
 
+def test_the_guard_accepts_its_own_expected_preview_after_the_redaction() -> None:
+    """CI checks the redacted copy, so no expected value may be hidden by its name."""
+    for view_op, tag in (("same", "view-tag"), ("create", guard.UNKNOWN_PLACEHOLDER)):
+        document = {"steps": _both_document(view_op, tag)}
+        redacted = cast("Any", stack.redact_preview(document))
+        config = _both_config()
+        found = guard.check_zero_trust(redacted, config).findings
+        assert found == guard.check_zero_trust(document, config).findings
+    document = {"steps": _both_document()}
+    assert _zt_check(cast("Any", stack.redact_preview(document))["steps"], config) == []
+    login = document["steps"][-2]["newState"]["inputs"]["oauthConfiguration"]
+    login["grant"]["accessTokenLifetime"] = "8h"
+    redacted = cast("Any", stack.redact_preview(document))
+    (finding,) = _zt_check(redacted["steps"], config)
+    assert "accessTokenLifetime" in finding
+
+
 def test_view_rule_carries_the_audience_of_its_own_application() -> None:
     assert _zt_check(_both_document(), _both_config()) == []
     # The tag of the status page would let in a login for another application.
