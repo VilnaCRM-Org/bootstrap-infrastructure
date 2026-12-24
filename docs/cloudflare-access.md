@@ -38,8 +38,8 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
   `zero-trust` check (below) also pins the contents of every such step and
   refuses any input key the program does not set. With `publicHosts` (below)
   the same check expects the public records and ingress rules the committed
-  config declares and nothing else, and so it does for the status page and the
-  cluster view.
+  config declares and nothing else, and so it does for the status page, the
+  uptime page and the cluster view.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -211,8 +211,15 @@ does not restart the connector pods.
 
 Rotation: rotate the tunnel's secret in the Cloudflare dashboard (Zero Trust,
 Networks, Tunnels, the tunnel, Refresh token), then reinstall the node (host
-tunnel) or the init node (ingress tunnel). The old connector stops when its
-token is invalid.
+tunnel) or the init node (ingress tunnel).
+
+**The refresh alone does not stop a connector that already runs.** The old token
+only opens no new connection
+([Cloudflare: tunnel tokens](https://developers.cloudflare.com/tunnel/advanced/tunnel-tokens/)).
+After a leak, disconnect all connectors of the tunnel right after the refresh: in
+the dashboard, or with the connection cleanup of the Cloudflare API without a
+connector id. Then reinstall, and check in the dashboard that the tunnel lists only
+the connectors of our nodes.
 
 ## Admin use
 
@@ -398,7 +405,8 @@ answer with a Cloudflare tunnel error. Connector state is not drift (the
 nightly ignores a tunnel's connection outputs). The same rule means the
 nightly does not notice a rogue connector run elsewhere with a leaked tunnel
 token; that residual risk is watched only in the dashboard (the tunnel's
-connector origins) and closed by rotating the tunnel secret. Re-create the link
+connector origins) and closed by rotating the tunnel secret **and** disconnecting
+all connectors (Rotation, above). Re-create the link
 (pointing to `/etc/systemd/system/vilna-host-tunnel.service`) the same way
 to resume.
 

@@ -12,8 +12,7 @@ behind a login.
 for it and nothing else: no pod, no route and no rule. [The address](#the-address) has the reasons
 and the risks.
 
-**Now:** the pod runs in test since the merge of its add-on. The host does not exist before the
-steps in [Enable](#enable).
+The pod runs in test since the merge of its add-on. The steps in [Enable](#enable) make the host.
 
 ## What it shows
 
@@ -203,10 +202,11 @@ at the same commit before prod.
 If the tunnel of test must be made again, use one pull request, and merge it only at the end. First write a
 value that starts with `REPLACE_WITH_` in both files, which declares nothing, and run only
 `/pulumi test up`. Then commit the new id in both files and follow the steps below; prod shows an update
-of the record instead of a create.
+of the record instead of a create. Between the two commits the unit tests are red, because they require
+a real id.
 
 The host, the origin and the two stacks are fixed in the program and in the guard. The guard refuses
-every other record that leads to the tunnel of another stack, and every rule of a tunnel that the
+every other record that names the tunnel of another stack, and every rule of a tunnel that the
 file of its stack does not declare. `publicHosts.hosts` does not know `uptime`, so `uptime.vilnacrmtest.com` cannot be opened by
 mistake.
 
@@ -332,6 +332,9 @@ every half hour, because it reads `main`, and open an issue.
    the site probe stops asking it. One test pins the open host:
    take its line out of `test_hosts_of_the_test_stack` (`tests/unit/test_contabo_site_probe.py`). The
    record stays, because it is protected. **This is enough only while the test cluster is trusted.**
+   With `enabled: false` in the file of prod too, also change
+   `test_committed_uptime_page_names_one_tunnel_in_both_stacks`
+   (`tests/unit/test_contabo_preapply_guard.py`).
 
    To take the record away as well, use "Removing a record" in
    [Cloudflare Access](cloudflare-access.md#public-hosts-s310) on the stack `main`, with the URN
@@ -378,8 +381,11 @@ visitors of `uptime.vilnacrm.com` there. So take the name away first (owner):
 2. Do not run `/pulumi prod up` before step 3 is done: it can make the record again.
 3. Take the record out of the state of the stack `main` and set `enabled: false` in both files, as in
    step 1 of [Turn it off](#turn-it-off).
-4. Replace the token of the tunnel ("Rotation" in [Cloudflare Access](cloudflare-access.md#tokens)) and rebuild the test
-   cluster. The address comes back only with the steps of [Enable](#enable).
+4. Refresh the token of the tunnel, **then disconnect all its connectors**, then rebuild the test cluster
+   ("Rotation" in [Cloudflare Access](cloudflare-access.md#tokens)). The refresh alone leaves a foreign
+   connector running.
+5. The address comes back only with the steps of [Enable](#enable), and only when the dashboard lists no
+   connector of the tunnel except ours. The tunnel id stays the same, so the guard cannot see this.
 
 ### Remove everything
 
