@@ -43,6 +43,12 @@ config:
       serve: true
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
+    # Read-only cluster view behind Access (issue 375). Off until it works in test;
+    # then the same two steps as there, see docs/cloudflare-access.md.
+    clusterView:
+      enabled: false
+      serve: false
+      teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). On before
   # the public hosts, so that the first visitor meets it; see
   # docs/cloudflare-edge-tls.md.

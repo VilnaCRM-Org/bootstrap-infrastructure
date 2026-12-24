@@ -7,15 +7,29 @@ Two ways, for two purposes:
 | For | The owner in a browser, AI agents through MCP | One admin with `kubectl` |
 | Rights | Read only, [the list](#what-the-view-may-read) | Everything (`cluster-admin`) |
 | Login | GitHub team `infra-admins` at Cloudflare Access | The same, and then a personal certificate |
-| State | The rights exist. The tool is not chosen yet ([design](../specs/issue-375-cluster-view/architecture.md)) | [Runbook](#emergency-access), not tried on a live cluster yet |
+| State | In git for test, not tried yet. Prod is off ([design](../specs/issue-375-cluster-view/architecture.md)) | [Runbook](#emergency-access), not tried on a live cluster yet |
 
 Every change still goes through git and Argo CD. Owner decision of 2026-12-24.
 
+## Open the view
+
+It works after both steps of [Cloudflare Access](cloudflare-access.md#cluster-view), not before.
+
+- **In a browser:** `https://cluster.vilnacrmtest.com`, with the GitHub login. A session lasts 8 hours. The tool is
+  [Radar](https://github.com/skyhook-io/radar). Pages for closed kinds are empty, and a button that changes something ends in an error.
+- **For Claude Code:** once per computer, then `/mcp` in a session and "Authenticate" for `vilna-test`. The browser opens for the login.
+
+  ```bash
+  claude mcp add --transport http --scope user vilna-test https://cluster.vilnacrmtest.com/mcp-readonly
+  ```
+
+  The path is `/mcp-readonly`; `/mcp` answers 404. There is no token to copy and no service token.
+
 ## What the view may read
 
-The add-on `platform/addons/cluster-view` holds a ServiceAccount, one ClusterRole and a closed network in the namespace
-`cluster-view`. It does not depend on the tool: whatever tool comes runs as this account, for people and for agents alike.
-**Kubernetes enforces the list,** not the tool. The verbs are `get`, `list` and `watch`. Test has the rights now. Prod has
+The add-on `platform/addons/cluster-view` holds a ServiceAccount, one ClusterRole, the tool and its network in the namespace
+`cluster-view`. The rights do not depend on the tool, and are the same for people and for agents.
+**Kubernetes enforces the list,** not the tool. The verbs are `get`, `list` and `watch`. Prod has
 only the empty namespace, and gets the rights with the tool, after it works in test.
 
 | For | Kinds, in all namespaces | API group |
@@ -63,7 +77,7 @@ k3s v1.34.13+k3s1 writes `********` there for every secret that our bootstrap se
 snapshots. This is read from its source, not seen on a node yet. A unit test fails when the k3s version or the secrets change.
 
 **Take the rights away:** set `enabled: false` in `platform/addons/cluster-view/values-<env>.yaml` with the new digest. Argo CD
-removes the account, its rights and later the tool about 3 minutes after the merge, and every token of the account dies with it. The
+removes the account, its rights and the tool about 3 minutes after the merge, and every token of the account dies with it. The
 closed NetworkPolicy stays on purpose: Argo CD does not empty an Application by itself, so without a last object it
 would remove nothing at all ([why](platform-tree.md#turn-it-off)). Deleting the objects by hand does not help while the switch is on,
 because Argo CD puts them back.

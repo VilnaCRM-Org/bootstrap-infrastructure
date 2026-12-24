@@ -727,6 +727,152 @@ def test_status_rule_checks_the_login_with_the_audience_of_its_own_application(
     assert expected[key].inputs["config"]["ingresses"] == declared
 
 
+VIEW_NAMES = {"zt-app-cluster-view", "zt-dns-cluster-view"}
+VIEW_TEAM = "example-team.cloudflareaccess.com"
+CATCH_ALL = {"service": "http_status:404"}
+
+
+def _view(**overrides: Any) -> dict[str, Any]:
+    return {"enabled": True, "serve": True, "teamDomain": VIEW_TEAM} | overrides
+
+
+@pytest.mark.parametrize("serve", [False, True])
+@pytest.mark.parametrize(
+    ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
+)
+def test_the_cluster_view_is_a_login_first_and_a_route_only_with_serve(
+    monkeypatch: pytest.MonkeyPatch, ci_stack: str, layout: str, serve: bool
+) -> None:
+    """The program and the guard agree in both steps and in both clusters."""
+    settings = _settings(clusterView=_view(serve=serve), **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack=ci_stack)
+    apps = rec.of("ZeroTrustAccessApplication")
+    app, node = apps["zt-app-cluster-view"], apps["zt-app-n-1"]
+    host = f"cluster.{settings['zoneName']}"
+    assert (app["name"], app["domain"]) == (host, host)
+    same = set(node) - {"name", "domain", "opts", "policies"}
+    assert {key: app[key] for key in same} == {key: node[key] for key in same}
+    assert set(app) - set(node) == {"oauth_configuration"}
+    assert [p["id"].value for p in app["policies"]] == ["zt-policy-admins-id"]
+    # A client of the agents may send the login only to the computer of the user.
+    assert app["oauth_configuration"] == {
+        "enabled": True,
+        "dynamic_client_registration": {
+            "enabled": True,
+            "allow_any_on_localhost": True,
+            "allow_any_on_loopback": True,
+        },
+        "grant": {"access_token_lifetime": "15m", "session_duration": "8h"},
+    }
+    record = rec.of("DnsRecord")["zt-dns-cluster-view"]
+    assert record["content"].value == f"zt-tunnel-{layout}-ingress-id.cfargotunnel.com"
+    (dependency,) = record["opts"]["depends_on"]
+    assert dependency.name == "zt-app-cluster-view"
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs[f"zt-config-{layout}-ingress"]["config"]["ingresses"]
+    assert rules[-1] == CATCH_ALL
+    assert len(rules) == (2 if serve else 1)
+    declared = {key: item for key, item in _declared(rec, guard).items()}
+    if serve:
+        login = rules[0]["origin_request"]["access"]
+        assert (login["required"], login["team_name"]) == (True, "example-team")
+        assert [tag.value for tag in login["aud_tags"]] == ["zt-app-cluster-view-aud"]
+        key = (guard.ZT_TUNNEL_CONFIG_TYPE, f"zt-config-{layout}-ingress")
+        rule = declared[key]["config"]["ingresses"][0]
+        rule["originRequest"]["access"]["audTags"] = [guard.ZT_VIEW_AUDIENCE_SLOT]
+    for (token, _name), inputs in declared.items():
+        kind = next(k for k, known in _tokens(guard).items() if known == token)
+        if _slot_value(kind, inputs) is not None:
+            _set_slot(kind, inputs, guard.ZT_SLOT)
+    expected = guard.zero_trust_expected(_guard_config(guard, layout, settings))
+    assert declared == {key: value.inputs for key, value in expected.items()}
+
+
+def test_only_the_cluster_view_has_the_login_for_agents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        statusPage={"enabled": True}, clusterView=_view(), **REAL_SETTINGS
+    )
+    rec = _run(monkeypatch, settings, stack="test")
+    apps = rec.of("ZeroTrustAccessApplication")
+    assert {n for n, app in apps.items() if "oauth_configuration" in app} == {
+        "zt-app-cluster-view"
+    }
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
+    assert [rule.get("hostname", "").partition(".")[0] for rule in rules] == [
+        "status",
+        "cluster",
+        "",
+    ]
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        {"accessIdentityProviderId": "REPLACE_WITH_I"},
+        {"accessGithubTeam": "REPLACE_WITH_TEAM"},
+        {"zoneId": "REPLACE_WITH_ZONE_ID"},
+    ],
+)
+def test_the_cluster_view_has_no_route_without_access(
+    monkeypatch: pytest.MonkeyPatch, missing: dict[str, str]
+) -> None:
+    settings = _settings(clusterView=_view(), **{**REAL_SETTINGS, **missing})
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="test")
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
+    assert rules == [CATCH_ALL]
+    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
+    key = (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-rehearsal-ingress")
+    assert expected[key].inputs["config"]["ingresses"] == rules
+    assert not VIEW_NAMES & {name for _type, name in expected}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, {"enabled": False}, _view(enabled=False, serve=False), {"enabled": "true"}],
+)
+def test_the_cluster_view_is_off_unless_it_is_a_true_boolean(
+    monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    settings = _settings(clusterView=value, **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="prod")
+    assert not VIEW_NAMES & {name for _kind, name, _kwargs in rec.resources}
+    config = _guard_config(guard, "main", settings)
+    assert (config.view_access_team, config.view_serve) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("on", "object with only enabled"),
+        ({}, "object with only enabled"),
+        ({"teamDomain": VIEW_TEAM}, "object with only enabled"),
+        (_view(hosts=["x"]), "object with only enabled"),
+        (_view(teamDomain=None), "clusterView requires teamDomain"),
+        ({"enabled": True}, "clusterView requires teamDomain"),
+        (_view(teamDomain="a.example"), "must be <team>"),
+        (_view(enabled=False, teamDomain=1), "must be <team>"),
+        (_view(enabled=False), "serve requires enabled"),
+        (_view(enabled="true"), "serve requires enabled"),
+    ],
+)
+def test_the_cluster_view_is_refused_by_the_program_and_the_guard(
+    monkeypatch: pytest.MonkeyPatch, value: Any, message: str
+) -> None:
+    settings = _settings(clusterView=value, **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    with pytest.raises(ValueError, match=message):
+        _run(monkeypatch, settings, stack="test")
+    with pytest.raises(guard.GuardInputError, match=message):
+        _guard_config(guard, "rehearsal", settings)
+
+
 @pytest.mark.parametrize("mode", ["create", "existing", "all-same"])
 @pytest.mark.parametrize(
     ("ci_stack", "layout"), [("prod", "main"), ("test", "rehearsal")]
@@ -884,7 +1030,12 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "_access_record(node, tunnel, node_app, settings, provider)",
         "ingress = _tunnel(",
         "_access_app(STATUS_KEY, policy, account_id, settings, provider)",
-        "_ingress_rules(settings, public, status_app)",
+        "_ingress_rules(settings, public, status_app, view_app)",
+        "_view_rules(settings, view_app)",
+        "view_app = _view_app(settings, policy, account_id, provider)",
+        "_access_app(VIEW_KEY, policy, account_id, settings, provider)",
+        "_login_check(settings['clusterView']['teamDomain'], app)",
+        "_access_record(VIEW_KEY, ingress, view_app, settings, provider)",
         "_status_rule(settings, app)",
         "'aud_tags': [app.aud]",
         "_access_record(STATUS_KEY, ingress, status_app, settings, provider)",
@@ -907,6 +1058,7 @@ TRACKED_NAMES = frozenset(
         "app",
         "node_app",
         "status_app",
+        "view_app",
         "cloudflare",
         "pulumi",
         "TUNNEL_DOMAIN",
@@ -921,10 +1073,14 @@ ALLOWED_BINDINGS = sorted(
         ("<module>", "TUNNEL_DOMAIN", "Assign", "'cfargotunnel.com'"),
         ("_tunnel", "tunnel", "Assign", "cloudflare.ZeroTrustTunnelCloudflared"),
         ("_access_app", "policy", "arg", ""),
+        ("_view_app", "policy", "arg", ""),
         ("_access_record", "tunnel", "arg", ""),
         ("_access_record", "app", "arg", ""),
         ("_status_rule", "app", "arg", ""),
+        ("_login_check", "app", "arg", ""),
+        ("_view_rules", "app", "arg", ""),
         ("_ingress_rules", "app", "arg", ""),
+        ("_ingress_rules", "view_app", "arg", ""),
         ("_public_records", "tunnel", "arg", ""),
         ("declare", "ingress", "Assign", "_tunnel"),
         ("declare", "hosts", "Assign", "{}"),
@@ -941,6 +1097,7 @@ ALLOWED_BINDINGS = sorted(
             "_access_app(STATUS_KEY, policy, account_id, settings, provider) "
             "if status else None",
         ),
+        ("declare", "view_app", "Assign", "_view_app"),
         ("declare", "node_app", "Assign", "_access_app"),
         ("declare", "tunnel", "For", "hosts.items()"),
     ]
@@ -1040,7 +1197,12 @@ EXPECTED_RETURNS = {
     "_access": 1,
     "_access_app": 1,
     "_access_record": 0,
-    "_status_rule": 2,
+    "_status_rule": 1,
+    "_login_check": 1,
+    "_view_rules": 2,
+    "_check_team_domain": 0,
+    "_view_enabled": 2,
+    "_view_app": 2,
     "_hostname": 1,
     "_access_ready": 1,
     "_status_enabled": 3,
@@ -1050,7 +1212,7 @@ EXPECTED_RETURNS = {
     "_public_fqdn": 1,
     "_public_rules": 1,
     "_ingress_rules": 1,
-    "_public_records": 2,
+    "_public_records": 3,
     "_warn_ignored_public_hosts": 0,
     "endpoints": 1,
     "declare": 3,
@@ -1247,7 +1409,10 @@ def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
         ("_access_app(node, policy,", "_access_app(node, tunnel,"),
         ("[app.aud]", '["0f0f"]'),
         ("[app.aud]", "[app.aud, other.aud]"),
-        ("settings, public, status_app)", "settings, public, policy)"),
+        ("public, status_app, view_app)", "public, policy, view_app)"),
+        ("public, status_app, view_app)", "public, status_app, status_app)"),
+        ("VIEW_KEY, ingress, view_app,", "VIEW_KEY, view_app, ingress,"),
+        ("VIEW_KEY, ingress, view_app,", "VIEW_KEY, ingress, status_app,"),
     ],
 )
 def test_program_reference_site_mutations_are_refused(old: str, new: str) -> None:

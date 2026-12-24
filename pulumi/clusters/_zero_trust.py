@@ -15,6 +15,10 @@ the stack, so no API token enters Pulumi state.
   With ``statusPage.teamDomain`` the connector also checks the Access login itself:
   the rule carries ``origin_request.access`` with the audience tag that the provider
   returns for the application, so nobody copies the tag by hand.
+* ``clusterView.enabled`` true (issue 375): one more Access application, with managed
+  OAuth for the AI agents, and CNAME for ``cluster.<zone>``. No route yet, so a login
+  that passes gets a 404. ``clusterView.serve`` true adds the tunnel rule, always with
+  the login check of the connector.
 
 Tunnels are remotely managed (``config_src = "cloudflare"``). ``tunnel_secret``
 is never set; Cloudflare generates it and the reinstall helper fetches the
@@ -37,6 +41,10 @@ API names checked against ``pulumi-cloudflare==6.15.0`` on 2026-12-21
   session_duration, policies=[{"id", "precedence"}])``.
 * ``origin_request={"access": {"required", "team_name", "aud_tags"}}`` of an ingress
   rule, and the output ``aud`` of ``ZeroTrustAccessApplication`` (2026-12-23).
+* ``oauth_configuration={"enabled", "dynamic_client_registration": {"enabled",
+  "allow_any_on_localhost", "allow_any_on_loopback"}, "grant": {"access_token_lifetime",
+  "session_duration"}}`` of ``ZeroTrustAccessApplication`` (2026-12-24); the provider
+  calls it beta.
 * ``DnsRecord(zone_id, name, type, ttl, proxied, content)``. ``Record`` is
   deprecated in 6.15.0 in favour of ``DnsRecord``, so ``DnsRecord`` is used.
 """
@@ -82,6 +90,28 @@ STATUS_LABEL = "status"
 STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
 STATUS_REFUSED_STACK = "main"
 STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
+# The view of the cluster for the admins and their AI agents (issue 375), in both
+# clusters. Fixed host and origin, and also past Traefik.
+VIEW_KEY = "cluster-view"
+VIEW_SERVICE = "http://cluster-view.cluster-view.svc.cluster.local:80"
+VIEW_SETTING_KEYS = frozenset({"enabled", "serve", "teamDomain"})
+AGENT_LOGIN_LIFETIME = "15m"
+# Access is the OAuth server for clients that are no browser. A client may register
+# itself only with a redirect to the computer of the user, and there is no other secret.
+VIEW_AGENT_LOGIN = {
+    "enabled": True,
+    "dynamic_client_registration": {
+        "enabled": True,
+        "allow_any_on_localhost": True,
+        "allow_any_on_loopback": True,
+    },
+    "grant": {
+        "access_token_lifetime": AGENT_LOGIN_LIFETIME,
+        "session_duration": SESSION_DURATION,
+    },
+}
+# First label of the hosts that belong to no node.
+LABELS = {STATUS_KEY: STATUS_LABEL, VIEW_KEY: "cluster"}
 # The public host of the Access login page; its first label is the team name.
 TEAM_DOMAIN = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 # OFREP bulk and single-flag evaluation; the first key character excludes
@@ -168,6 +198,7 @@ def _access_app(
         app_launcher_visible=False,
         session_duration=SESSION_DURATION,
         policies=[{"id": policy.id, "precedence": 1}],
+        **({"oauth_configuration": VIEW_AGENT_LOGIN} if node == VIEW_KEY else {}),
         opts=_protected(provider, depends_on=[policy]),
     )
 
@@ -189,8 +220,8 @@ def _access_record(
 
 
 def _hostname(node: str, settings: dict[str, Any]) -> str:
-    """Return the first-level hostname of a node, or of the status page."""
-    label = STATUS_LABEL if node == STATUS_KEY else f"kube-{node}"
+    """Return the first-level hostname of a node, the status page or the view."""
+    label = LABELS.get(node, f"kube-{node}")
     return f"{label}.{settings['zoneName']}"
 
 
@@ -218,18 +249,55 @@ def _status_enabled(settings: dict[str, Any], stack: str) -> bool:
         raise ValueError(
             "zeroTrust.statusPage must be an object with only enabled and teamDomain"
         )
-    domain = raw.get("teamDomain")
-    if domain is not None and not (
-        isinstance(domain, str) and re.fullmatch(TEAM_DOMAIN, domain)
-    ):
-        raise ValueError(
-            "zeroTrust.statusPage.teamDomain must be <team>.cloudflareaccess.com"
-        )
+    _check_team_domain("statusPage", raw)
     if raw["enabled"] is not True:
         return False
     if stack == STATUS_REFUSED_STACK:
         raise ValueError("zeroTrust.statusPage is only for the test cluster")
     return _access_ready(settings)
+
+
+def _check_team_domain(name: str, raw: dict[str, Any]) -> None:
+    """Refuse a ``teamDomain`` that is set and is no host of a login page."""
+    domain = raw.get("teamDomain")
+    if domain is not None and not (
+        isinstance(domain, str) and re.fullmatch(TEAM_DOMAIN, domain)
+    ):
+        raise ValueError(
+            f"zeroTrust.{name}.teamDomain must be <team>.cloudflareaccess.com"
+        )
+
+
+def _view_enabled(settings: dict[str, Any]) -> bool:
+    """Return whether the cluster view is declared; it needs the team of the login."""
+    raw = settings.get("clusterView")
+    if raw is None:
+        return False
+    if (
+        not isinstance(raw, dict)
+        or "enabled" not in raw
+        or set(raw) - VIEW_SETTING_KEYS
+    ):
+        raise ValueError(
+            "zeroTrust.clusterView must be an object with only enabled, serve "
+            "and teamDomain"
+        )
+    _check_team_domain("clusterView", raw)
+    enabled = raw["enabled"] is True
+    if raw.get("serve") is True and not enabled:
+        raise ValueError("zeroTrust.clusterView.serve requires enabled: true")
+    if enabled and raw.get("teamDomain") is None:
+        raise ValueError("zeroTrust.clusterView requires teamDomain")
+    return enabled and _access_ready(settings)
+
+
+def _view_app(
+    settings: dict[str, Any], policy: Any, account_id: str, provider: Any
+) -> Any:
+    """Declare the Access application of the cluster view, or return None if off."""
+    if not _view_enabled(settings):
+        return None
+    return _access_app(VIEW_KEY, policy, account_id, settings, provider)
 
 
 def _public_object(settings: dict[str, Any]) -> dict[str, Any] | None:
@@ -317,35 +385,53 @@ def _status_rule(settings: dict[str, Any], app: Any) -> dict[str, Any]:
     """
     rule = {"hostname": _hostname(STATUS_KEY, settings), "service": STATUS_SERVICE}
     domain = settings["statusPage"].get("teamDomain")
-    if domain is None:
-        return rule
+    return rule if domain is None else {**rule, **_login_check(domain, app)}
+
+
+def _login_check(domain: str, app: Any) -> dict[str, Any]:
+    """Return the part of a rule that makes the connector check the Access login."""
     team = domain.partition(".")[0]
     login = {"required": True, "team_name": team, "aud_tags": [app.aud]}
-    return {**rule, "origin_request": {"access": login}}
+    return {"origin_request": {"access": login}}
+
+
+def _view_rules(settings: dict[str, Any], app: Any) -> list[dict[str, Any]]:
+    """Return the ingress rule of the cluster view, only with ``serve``.
+
+    The login check is not optional here: without it, an application removed by hand
+    would show the cluster to everybody.
+    """
+    if app is None or settings["clusterView"].get("serve") is not True:
+        return []
+    rule = {"hostname": _hostname(VIEW_KEY, settings), "service": VIEW_SERVICE}
+    return [{**rule, **_login_check(settings["clusterView"]["teamDomain"], app)}]
 
 
 def _ingress_rules(
-    settings: dict[str, Any], public: dict[str, Any] | None, app: Any
+    settings: dict[str, Any], public: dict[str, Any] | None, app: Any, view_app: Any
 ) -> list[Any]:
-    """Return the ingress tunnel rules: public hosts, the status page, then 404.
+    """Return the ingress tunnel rules: public hosts, status page, view, then 404.
 
-    ``app`` is the Access application of the status page, None while it is off.
+    ``app`` and ``view_app`` are the Access applications of the status page and of the
+    cluster view, None while they are off.
     """
     rules: list[dict[str, Any]] = []
     if public is not None and public.get("serve") is True:
         rules += _public_rules(public, settings)
     if app is not None:
         rules.append(_status_rule(settings, app))
-    return [*rules, CATCH_ALL]
+    return [*rules, *_view_rules(settings, view_app), CATCH_ALL]
 
 
 def _public_records(
     tunnel: Any,
-    public: dict[str, Any],
+    public: dict[str, Any] | None,
     settings: dict[str, Any],
     provider: Any,
 ) -> list[str]:
-    """Declare one proxied CNAME per public host; return the names."""
+    """Declare one proxied CNAME per public host, if any; return the names."""
+    if public is None:
+        return []
     if not _is_set(settings.get("zoneId")):
         pulumi.log.warn(
             "zeroTrust.publicHosts is enabled but zoneId is still a "
@@ -408,11 +494,12 @@ def declare(
         if status
         else None
     )
+    view_app = _view_app(settings, policy, account_id, provider)
     ingress = _tunnel(
         f"{stack}-ingress",
         f"{stack}-ingress",
         account_id,
-        _ingress_rules(settings, public, status_app),
+        _ingress_rules(settings, public, status_app, view_app),
         provider,
     )
     tunnels = {"ingress": ingress.id}
@@ -429,11 +516,7 @@ def declare(
             provider,
         )
         tunnels[f"host-{node}"] = hosts[node].id
-    names = (
-        _public_records(ingress, public, settings, provider)
-        if public is not None
-        else []
-    )
+    names = _public_records(ingress, public, settings, provider)
     if not ready:
         pulumi.log.warn(
             "zeroTrust is enabled but zoneId, accessIdentityProviderId or "
@@ -447,4 +530,6 @@ def declare(
         _access_record(node, tunnel, node_app, settings, provider)
     if status:
         _access_record(STATUS_KEY, ingress, status_app, settings, provider)
+    if view_app is not None:
+        _access_record(VIEW_KEY, ingress, view_app, settings, provider)
     return tunnels, names

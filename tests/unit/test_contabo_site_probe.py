@@ -35,7 +35,9 @@ class _Answer:
         return None
 
 
-def _opener(status: int, location: str | None = None) -> Any:
+def _opener(
+    status: int, location: str | None = None, challenge: str | None = None
+) -> Any:
     """Return an opener that answers like ``default_opener`` does."""
 
     def open_(call: Any, timeout: int) -> _Answer:
@@ -45,6 +47,8 @@ def _opener(status: int, location: str | None = None) -> Any:
         headers = email.message.Message()
         if location:
             headers["Location"] = location
+        if challenge:
+            headers["WWW-Authenticate"] = challenge
         raise urllib.error.HTTPError(call.full_url, status, "x", headers, None)
 
     return open_
@@ -69,6 +73,7 @@ def test_hosts_of_the_test_stack() -> None:
     config = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
     assert probe.targets(config, probe.access_teams([config])) == [
         probe.Target(f"app.{zone}", False),
+        probe.Target(f"cluster.{zone}", True, team, agents=True),
         probe.Target(f"kube-rehearsal-1.{zone}", True, team),
         probe.Target(f"status.{zone}", True, team),
         probe.Target(zone, False),
@@ -125,6 +130,44 @@ def test_the_login_of_a_foreign_team_is_a_problem() -> None:
     opener = _opener(302, LOGIN)
     assert probe.problem(opener, probe.Target("a.test", True, "team")) is None
     assert probe.problem(opener, probe.Target("a.test", True, "other")) is not None
+
+
+CHALLENGE = (
+    'Bearer realm="x", resource_metadata='
+    '"https://a.test/.well-known/oauth-protected-resource"'
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "challenge", "agents", "good"),
+    [
+        (401, CHALLENGE, True, True),
+        (401, CHALLENGE, False, False),
+        (401, None, True, False),
+        (401, 'Basic realm="https://a.test/.well-known/"', True, False),
+        (401, CHALLENGE.replace("a.test", "b.test"), True, False),
+        (200, None, True, False),
+        (403, CHALLENGE, True, False),
+    ],
+)
+def test_the_host_of_the_agents_may_ask_for_a_login_with_401(
+    status: int, challenge: str | None, agents: bool, good: bool
+) -> None:
+    target = probe.Target("a.test", True, "team", agents)
+    found = probe.problem(_opener(status, None, challenge), target)
+    assert (found is None) is good
+
+
+def test_the_view_names_the_team_too() -> None:
+    document = yaml.safe_load(_config("main"))
+    zone = document["config"]["contabo-clusters:zeroTrust"]
+    zone["clusterView"]["enabled"] = True
+    main = probe.guard.parse_stack_config(yaml.safe_dump(document), "main")
+    teams = probe.access_teams([main])
+    assert teams == {main.account_id: "billowing-feather-7733"}
+    assert probe.Target(
+        "cluster.vilnacrm.com", True, "billowing-feather-7733", True
+    ) in probe.targets(main, teams)
 
 
 def test_a_network_error_is_a_problem() -> None:

@@ -23,7 +23,7 @@ platform/
 │   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
 │   ├── observability/               # VictoriaMetrics and vmagent (see observability.md)
 │   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
-│   ├── cluster-view/                # read-only account of the cluster UI and the agents (kube-access.md)
+│   ├── cluster-view/                # read-only cluster view for people and agents (kube-access.md)
 │   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
 ├── projects/
 │   ├── kustomization.yaml
@@ -766,7 +766,8 @@ in the `cloudflared` namespace, which first boot creates. Its helm-unittest suit
 (`platform/addons/cloudflared/tests`) runs in `make test-platform-tenancy` with
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns, tunnel
 egress and TCP 8000 to the Traefik pods of namespace `edge`. With
-`statusPage.enabled` it also allows TCP 8080 to the pods of `status-page`. Kubelet
+`statusPage.enabled` it also allows TCP 8080 to the pods of `status-page`, and with
+`clusterView.enabled` to those of `cluster-view`. Kubelet
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
@@ -778,6 +779,10 @@ Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `platform/addons/status-page` is the third (issue 384): a read-only text report about the
 test cluster behind Cloudflare Access, on only in test and refused in prod (PT017). Its project may write only a Role and RoleBinding outside its own namespace, and
 PT015 pins them; see [status page](status-page.md).
+
+`platform/addons/cluster-view` is the fourth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
+Access, on in test and off in prod. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
+namespace, and one ClusterRole with its binding, which PT015 pins; see [looking into the clusters](kube-access.md).
 
 ## Edge add-on
 

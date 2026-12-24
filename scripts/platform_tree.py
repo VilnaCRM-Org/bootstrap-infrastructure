@@ -132,8 +132,7 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
     ),
 }
 # Local add-ons that run no pod, so their pin has no image (PT009).
-# `cluster-view` leaves the list with the change that brings its tool.
-ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies", "cluster-view"})
+ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
 # and `argo-rollouts-crm` each write one Role and RoleBinding in the namespace whose
 # Rollouts they run.

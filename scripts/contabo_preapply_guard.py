@@ -158,6 +158,20 @@ ZT_STATUS_KEY = "status-page"
 ZT_STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
 ZT_STATUS_REFUSED_STACK = "main"
 ZT_STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
+# The cluster view (issue 375), an independent copy as well.
+ZT_VIEW_KEY = "cluster-view"
+ZT_VIEW_LABEL = "cluster"
+ZT_VIEW_SERVICE = "http://cluster-view.cluster-view.svc.cluster.local:80"
+ZT_VIEW_SETTING_KEYS = frozenset({"enabled", "serve", "teamDomain"})
+ZT_VIEW_AGENT_LOGIN = {
+    "enabled": True,
+    "dynamicClientRegistration": {
+        "enabled": True,
+        "allowAnyOnLocalhost": True,
+        "allowAnyOnLoopback": True,
+    },
+    "grant": {"accessTokenLifetime": "15m", "sessionDuration": "8h"},
+}
 ZT_TEAM_DOMAIN = re.compile(
     r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 )
@@ -941,6 +955,10 @@ class StackConfig:
     status_page: bool = False
     # Team of ``zeroTrust.statusPage.teamDomain``: the connector checks the login too.
     status_access_team: str | None = None
+    # Team of ``zeroTrust.clusterView.teamDomain`` (issue 375), None while the view is
+    # off. ``view_serve`` adds its ingress rule.
+    view_access_team: str | None = None
+    view_serve: bool = False
 
 
 def stack_name(path: Path) -> str:
@@ -1212,6 +1230,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, label),
         **_parse_status_page(config, stack, label),
+        **_parse_cluster_view(config, label),
     )
 
 
@@ -1322,6 +1341,43 @@ def _parse_status_page(
         )
     team = domain.partition(".")[0] if domain else None
     return {"status_page": True, "status_access_team": team}
+
+
+def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+    """Return the cluster view fields (issue 375).
+
+    Mirrors the program: ``serve`` needs ``enabled``, which needs ``teamDomain``, so a
+    route without the login check of the connector cannot be written.
+    """
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("clusterView") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return {}
+    if (
+        not isinstance(raw, Mapping)
+        or "enabled" not in raw
+        or set(raw) - ZT_VIEW_SETTING_KEYS
+    ):
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView must be an object with only enabled, "
+            "serve and teamDomain"
+        )
+    domain = raw.get("teamDomain")
+    if not _is_team_domain(domain):
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView.teamDomain must be "
+            "<team>.cloudflareaccess.com"
+        )
+    serve = raw.get("serve") is True
+    if raw["enabled"] is not True:
+        if serve:
+            raise GuardInputError(
+                f"{label} zeroTrust.clusterView.serve requires enabled: true"
+            )
+        return {}
+    if domain is None:
+        raise GuardInputError(f"{label} zeroTrust.clusterView requires teamDomain")
+    return {"view_access_team": domain.partition(".")[0], "view_serve": serve}
 
 
 def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
@@ -2012,7 +2068,8 @@ ZT_ID_OPS = frozenset({"same", "update", "import"})
 ZT_METADATA_KEYS = frozenset({"__defaults", "__meta"})
 ZT_SLOT = "<reference slot>"
 ZT_AUDIENCE_SLOT = "<audience slot>"
-ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT})
+ZT_VIEW_AUDIENCE_SLOT = "<audience slot of the cluster view>"
+ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT})
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
@@ -2075,6 +2132,20 @@ def _zt_status_expected(config: StackConfig) -> dict[Any, _Expected]:
         return {}
     host = f"status.{config.zone_name}"
     return _zt_access_expected(config, ZT_STATUS_KEY, host, f"{config.stack}-ingress")
+
+
+def _zt_view_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the Access application and DNS record of the cluster view, if on.
+
+    Its application has the managed OAuth of the agents, and no other one has it.
+    """
+    if config.view_access_team is None:
+        return {}
+    host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
+    found = _zt_access_expected(config, ZT_VIEW_KEY, host, f"{config.stack}-ingress")
+    application = found[(ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_VIEW_KEY}")]
+    application.inputs["oauthConfiguration"] = ZT_VIEW_AGENT_LOGIN
+    return found
 
 
 def _zt_access_expected(
@@ -2182,6 +2253,13 @@ def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected
     if config.status_page and _zt_access_ready(config):
         rule, refs = _zt_status_rule(config)
         rules.append(rule)
+    if config.view_access_team and config.view_serve and _zt_access_ready(config):
+        host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
+        check, ref = _zt_login_check(
+            config.view_access_team, ZT_VIEW_KEY, ZT_VIEW_AUDIENCE_SLOT
+        )
+        rules.append({"hostname": host, "service": ZT_VIEW_SERVICE, **check})
+        refs.append(ref)
     rules.append(dict(ZT_CATCH_ALL))
     name = f"{config.stack}-ingress"
     return _zt_tunnel_expected(config, name, name, rules, *refs)
@@ -2195,16 +2273,18 @@ def _zt_status_rule(config: StackConfig) -> tuple[dict[str, Any], list[_Ref]]:
     }
     if config.status_access_team is None:
         return rule, []
-    rule["originRequest"] = {
-        "access": {
-            "required": True,
-            "teamName": config.status_access_team,
-            "audTags": [ZT_AUDIENCE_SLOT],
-        }
-    }
-    application = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_STATUS_KEY}")
-    ref = _Ref("config", application, slot=ZT_AUDIENCE_SLOT, output="aud")
-    return rule, [ref]
+    check, ref = _zt_login_check(
+        config.status_access_team, ZT_STATUS_KEY, ZT_AUDIENCE_SLOT
+    )
+    return {**rule, **check}, [ref]
+
+
+def _zt_login_check(team: str, key: str, slot: str) -> tuple[dict[str, Any], _Ref]:
+    """Return the login check of a tunnel rule and the slot of its audience tag."""
+    access = {"required": True, "teamName": team, "audTags": [slot]}
+    application = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{key}")
+    ref = _Ref("config", application, slot=slot, output="aud")
+    return {"originRequest": {"access": access}}, ref
 
 
 def _zt_host_expected(
@@ -2234,7 +2314,8 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     not declared. With ``publicHosts.enabled`` the declared public DNS records
     (they need only a committed ``zoneId``) are added, and with ``serve`` the
     ingress tunnel carries the public rules instead of the bare 404. With
-    ``statusPage.enabled`` and Access configured, the status host is added.
+    ``statusPage.enabled`` and Access configured, the status host is added, and with
+    ``clusterView.enabled`` the host of the cluster view.
     """
     if not (
         config.zero_trust_enabled
@@ -2253,6 +2334,7 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
             host = f"kube-{node}.{config.zone_name}"
             expected.update(_zt_access_expected(config, node, host, f"host-{node}"))
         expected.update(_zt_status_expected(config))
+        expected.update(_zt_view_expected(config))
     return expected
 
 

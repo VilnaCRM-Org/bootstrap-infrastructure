@@ -3,3 +3,5 @@
 enabled: true
 statusPage:
   enabled: true
+clusterView:
+  enabled: true

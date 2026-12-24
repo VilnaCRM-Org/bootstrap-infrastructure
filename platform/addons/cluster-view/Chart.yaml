@@ -1,6 +1,6 @@
 apiVersion: v2
 name: cluster-view
-description: Read-only account and namespace of the cluster UI and the MCP server of the AI agents (issue 375). Local chart without an upstream; it runs no pod yet.
+description: Read-only view of the cluster for people and AI agents behind Cloudflare Access (issue 375). Own chart around the pinned image of Radar; the chart of Radar is not used, because it brings rights of its own.
 type: application
 version: 0.1.0
-appVersion: 0.1.0
+appVersion: 1.23.1

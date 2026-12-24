@@ -38,7 +38,8 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
   `zero-trust` check (below) also pins the contents of every such step and
   refuses any input key the program does not set. With `publicHosts` (below)
   the same check expects the public records and ingress rules the committed
-  config declares and nothing else, and so it does for the status page.
+  config declares and nothing else, and so it does for the status page and the
+  cluster view.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -110,7 +111,7 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     ingress rules, a proxied CNAME on the committed zone, the committed
     account id. Any other key (destination, session or approval setting,
     comment, `tunnelSecret`, or an origin request other than the login check
-    of the status page) fails closed; snake/camel
+    of the status page and of the cluster view) fails closed; snake/camel
     twins are refused;
   - the config `tunnelId`, the DNS content and the application's policy id
     must be the real id of the paired expected resource, or the unknown
@@ -620,14 +621,45 @@ the pre-apply guard refuse it for the stack `main`. While a `REPLACE_WITH_` valu
 neither the host nor the rule exists. The enable order and the way back are in
 [status page](status-page.md).
 
+## Cluster view
+
+Issue #375. `zeroTrust.clusterView` adds one host, `cluster.<zone>`, to the ingress tunnel: the read-only
+[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks may have it. It is on in
+test and off in prod.
+
+| Key | Adds |
+| --- | --- |
+| `enabled: true` | The Access application `zt-app-cluster-view` with the same policy, login method and session as the kube API hosts, and the record. Whoever passes the login gets a 404 |
+| `serve: true` | The tunnel rule to the Service of the add-on, past Traefik. **This makes the view reachable behind the login** |
+| `teamDomain` | The login check of the connector. Required as soon as `enabled` is true, so a route without the check cannot be written |
+
+The guard refuses `serve` in the same apply that makes the application, because its audience tag is not known yet. So it takes two pull
+requests:
+
+1. **Login.** `enabled: true`, `serve: false`. `/pulumi test up` before the merge, then merge. Argo CD starts the tool about 3 minutes later.
+2. **Prove the login, before the second pull request.** The page is still a 404 for everybody who passes.
+   - A member of `infra-admins` opens `https://cluster.vilnacrmtest.com`, logs in and gets a 404.
+   - **A GitHub account outside the team must be refused by Cloudflare.** If it sees the 404, stop: the login is open.
+   - `curl -sI https://cluster.vilnacrmtest.com` must answer 302 to our own team domain, or 401 with `WWW-Authenticate`. Never 200 or 404.
+3. **Route.** `serve: true`. `/pulumi test up`, then repeat the three checks: the member now sees the cluster, and the others see no change.
+   Nobody uses the view before that.
+
+**Way back:** `serve: false` and `/pulumi test up`. Keep `enabled`: the application and the record are protected, so a preview without them
+fails. Faster ways to close it are in the [design note](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
+
+The application also has **managed OAuth**, for clients that are no browser. Access then is the OAuth server: an agent opens the browser once, and
+gets a token of 15 minutes that it renews for at most 8 hours. Access asks the policy again at each renewal. A client can register itself only with
+an address on the computer of the user. The provider calls this beta, and nobody has tried it here yet.
+
 ## External probe
 
 `contabo-site-probe.yml` asks every published name from outside, without a secret (issue
 392). Its schedule asks for two runs an hour; GitHub can start them late or drop some, so a
 short outage can pass unseen. The list comes from the stack files, so a new host is probed
-when its switch is merged. A served public host must answer 200. A `kube-<node>` or `status`
-host must send a visitor without a login to the login page of our own Access team. Only the
-test file names it (`statusPage.teamDomain`); it counts for every stack of the same
+when its switch is merged. A served public host must answer 200. A `kube-<node>`, `status` or `cluster`
+host must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
+managed OAuth is good as well; it does not name the team. Only the
+test file names the team (`teamDomain` of `statusPage` or `clusterView`); it counts for every stack of the same
 Cloudflare account, so give the probe both files. After three failed tries the job opens the
 issue "A published hostname fails the external probe" and updates its text; the next good
 run closes it.

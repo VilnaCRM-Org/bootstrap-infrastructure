@@ -1,8 +1,8 @@
 # Project of the add-on Application `cluster-view` (issue 375, docs/kube-access.md). It needs
 # one ClusterRole, because the UI and the agents read in all namespaces.
 # platform/rbac/cluster-view.yaml pins it (PT015). A ClusterRole can grant any permission;
-# CODEOWNERS review of /platform/ is the control. It may not write a Secret or a workload:
-# the change that brings the tool adds the kinds of the tool.
+# CODEOWNERS review of /platform/ is the control. It may not write a Secret or a
+# ConfigMap.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -22,7 +22,11 @@ spec:
       kind: ClusterRoleBinding
   namespaceResourceWhitelist:
     - group: ''
+      kind: Service
+    - group: ''
       kind: ServiceAccount
+    - group: apps
+      kind: Deployment
     - group: networking.k8s.io
       kind: NetworkPolicy
   namespaceResourceBlacklist:

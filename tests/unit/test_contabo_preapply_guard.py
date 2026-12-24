@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -3880,6 +3881,118 @@ def test_status_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> N
     assert _zt_check(steps, _status_config())
     del rules[0]["originRequest"]
     assert _zt_check(steps, _status_config())
+
+
+def test_committed_cluster_view_is_a_login_without_a_route_in_test_only() -> None:
+    """Issue 375: `serve` is the next reviewed step, and prod waits for test."""
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    for name, team in (("main", None), ("rehearsal", "billowing-feather-7733")):
+        text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
+        parsed = guard.parse_stack_config(text, name)
+        assert (parsed.view_access_team, parsed.view_serve) == (team, False)
+        view = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
+        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS
+
+
+VIEW_AGENT_LOGIN = {
+    "enabled": True,
+    "dynamicClientRegistration": {
+        "enabled": True,
+        "allowAnyOnLocalhost": True,
+        "allowAnyOnLoopback": True,
+    },
+    "grant": {"accessTokenLifetime": "15m", "sessionDuration": "8h"},
+}
+
+
+def _both_config() -> Any:
+    """Return the status config with the cluster view on as well."""
+    team = "example-team.cloudflareaccess.com"
+    zone = {
+        "enabled": True,
+        "zoneName": "example.test",
+        "zoneId": "zone",
+        "accessIdentityProviderId": "idp",
+        "accessGithubTeam": "t",
+        "statusPage": {"enabled": True, "teamDomain": team},
+        "clusterView": {"enabled": True, "serve": True, "teamDomain": team},
+    }
+    extra = {
+        "contabo-clusters:zeroTrust": zone,
+        "contabo-clusters:cloudflareAccountId": "acc",
+    }
+    return guard.parse_stack_config(_stack_yaml(MAIN_NODES, **extra), "rehearsal")
+
+
+def _both_document(view_op: str = "same", view_tag: str = "view-tag") -> Any:
+    """Return a preview of the status page, which exists, and of the cluster view."""
+    steps = _status_document("same", "update", "tag", outputs={"aud": "tag"})
+    text = json.dumps(steps[2]).replace("status-page", "cluster-view")
+    view = json.loads(text.replace("status.example.test", "cluster.example.test"))
+    view["op"] = view_op
+    view["newState"]["inputs"]["oauthConfiguration"] = copy.deepcopy(VIEW_AGENT_LOGIN)
+    view["newState"]["outputs"] = {"aud": "view-tag"} if view_op == "same" else {}
+    login = {"required": True, "teamName": "example-team", "audTags": [view_tag]}
+    rule = {
+        "hostname": "cluster.example.test",
+        "service": guard.ZT_VIEW_SERVICE,
+        "originRequest": {"access": login},
+    }
+    config = steps[-1]["newState"]
+    config["inputs"]["config"]["ingresses"].insert(1, rule)
+    config["propertyDependencies"]["config"].append(view["urn"])
+    return [*steps[:-1], view, steps[-1]]
+
+
+def test_view_rule_carries_the_audience_of_its_own_application() -> None:
+    assert _zt_check(_both_document(), _both_config()) == []
+    # The tag of the status page would let in a login for another application.
+    (finding,) = _zt_check(_both_document(view_tag="tag"), _both_config())
+    assert "not the aud of zt-app-cluster-view" in finding
+
+
+def test_view_route_must_wait_for_an_application_that_exists() -> None:
+    """So `serve` is a second change, after the apply that made the login."""
+    steps = _both_document("create", guard.UNKNOWN_PLACEHOLDER)
+    findings = _zt_check(steps, _both_config())
+    assert any("created in this preview" in item for item in findings)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"required": False}, {"teamName": "other"}, {"audTags": ["view-tag", "tag"]}],
+)
+def test_view_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> None:
+    steps = _both_document()
+    rule = steps[-1]["newState"]["inputs"]["config"]["ingresses"][1]
+    rule["originRequest"]["access"].update(change)
+    assert _zt_check(steps, _both_config())
+    del rule["originRequest"]
+    assert _zt_check(steps, _both_config())
+
+
+@pytest.mark.parametrize(
+    ("part", "change"),
+    [
+        ("dynamicClientRegistration", {"allowedUris": ["https://evil.example/*"]}),
+        ("dynamicClientRegistration", {"enabled": False}),
+        ("grant", {"sessionDuration": "720h"}),
+        ("grant", {"accessTokenLifetime": "8h"}),
+    ],
+)
+def test_the_login_for_agents_is_exactly_the_reviewed_one(
+    part: str, change: dict[str, Any]
+) -> None:
+    steps = _both_document()
+    steps[3]["newState"]["inputs"]["oauthConfiguration"][part].update(change)
+    assert _zt_check(steps, _both_config())
+
+
+def test_no_other_application_may_have_the_login_for_agents() -> None:
+    steps = _both_document()
+    steps[2]["newState"]["inputs"]["oauthConfiguration"] = VIEW_AGENT_LOGIN
+    (finding,) = _zt_check(steps, _both_config())
+    assert "oauthConfiguration is unexpected" in finding
 
 
 # ------------------------------------------- cache response rule (issue 694)

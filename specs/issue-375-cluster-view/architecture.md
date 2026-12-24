@@ -1,10 +1,23 @@
 # Design note: the cluster view behind Cloudflare Access
 
-Status: proposal, 2026-12-24. Issue 375. **Nothing of this is built.** The tool is being measured: Radar, or Headlamp plus
-kubernetes-mcp-server. Already in git and independent of the tool: the namespace, the account and its read-only rights
-([docs/kube-access.md](../../docs/kube-access.md#what-the-view-may-read)).
+Status: built for test with Radar, 2026-12-24. Issue 375. **Nothing of it ran in a cluster or in Cloudflare yet.** Prod is prepared
+and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. Short trials
+show 50 to 70 MB, and the final measurement is still open. If it changes the choice, these change and nothing else:
+`templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, and the path of the agents.
 
-Claims about Cloudflare and Claude Code come from their documentation of today. None was tried in our account.
+Claims about Cloudflare and Claude Code come from their documentation of today. None was tried in our account. Claims about
+Radar come from the source of the pinned version.
+
+## Differences from the first proposal
+
+| Proposal | Built | Why |
+| --- | --- | --- |
+| Radar 1.24.2, as in the trials | **1.23.1** of 2026-12-04 | 1.24.0 to 1.24.2 are younger than 14 days. 1.23.1 is the newest that is old enough, and it has the fixes of both critical advisories (1.17.0 and 1.21.5) |
+| Host `<tool>.<zone>` | `cluster.<zone>` | The name stays when the tool changes |
+| `clusterView: {enabled, teamDomain}` | One more key, `serve` | The guard refuses a route to an application that is new in the same apply, because its audience tag is unknown. The gap is useful: the login can be tried while there is nothing behind it |
+| No DNS from the pod | DNS of the cluster is open | `platform.apiServerEgress` is one shared template, and it has the DNS rule |
+| A second application for the path of the agents | One application for the host | Access serves the OAuth data below the root of the host, and nothing says how that works for a path. One application also has only one audience tag |
+| ConfigMap of the Radar chart | None | Without it Radar in a cluster still refuses to change its settings |
 
 ## Path
 
@@ -18,15 +31,15 @@ work while the cluster is broken. The view is a normal pod, and does not go thro
 
 | Part | Test | Prod |
 | --- | --- | --- |
-| Host for people | `<tool>.vilnacrmtest.com` | `<tool>.vilnacrm.com` |
-| Host for agents, only if MCP is a program of its own | `mcp.vilnacrmtest.com` | `mcp.vilnacrm.com` |
+| Host for people | `cluster.vilnacrmtest.com` | `cluster.vilnacrm.com` |
+| Address for agents | the same host, path `/mcp-readonly` | the same host, path `/mcp-readonly` |
 | Tunnel | `rehearsal-ingress` | `main-ingress` |
 
 First-level names, because the free certificate of Cloudflare covers only one level.
 
 ## Cloudflare objects
 
-For each host, as `_access_app` and `_access_record` make them for the status page:
+As `_access_app` and `_access_record` make them for the status page:
 
 1. **Access application:** `self_hosted`, the reusable policy `<stack>-admins`, only the GitHub login method, 8 hours, hidden in the launcher. No
    bypass, no service token.
@@ -35,25 +48,27 @@ For each host, as `_access_app` and `_access_record` make them for the status pa
    For the status page it is optional, but an open view would show the whole cluster to anybody if somebody removed the application by hand.
 4. **DNS record:** proxied CNAME, `depends_on` the application, so the name never answers before the login exists.
 
-A new setting `zeroTrust.clusterView: {enabled, teamDomain}` in both stack files switches it. Do not widen `statusPage`: its rule "never
-in prod" stays.
+The setting `zeroTrust.clusterView: {enabled, serve, teamDomain}` in both stack files switches it. `enabled` makes 1 and 4, `serve` makes
+2 with 3, and `enabled` without `teamDomain` is refused. `statusPage` is not widened: its rule "never in prod" stays.
 
 ## Network
 
-- Namespace `cluster-view`: everything is closed already (`default-deny`). The tool adds one policy: ingress only from pods
-  `app.kubernetes.io/name: cloudflared` in namespace `cloudflared` on the port of the tool; egress only `platform.apiServerEgress`
-  (the API servers of the environment on 6443). No DNS and no internet, so the pod has no direct egress. What it reads can still leave in its answers. If a tool
-  needs a name, it gets the address from `KUBERNETES_SERVICE_HOST`.
-- `cloudflared`: one more egress rule to that pod and port, with a switch of its own beside `statusPage`.
+- Namespace `cluster-view`: everything is closed (`default-deny`). The tool has one policy: ingress only from pods
+  `app.kubernetes.io/name: cloudflared` in namespace `cloudflared` on port 8080; egress only `platform.apiServerEgress`
+  (the DNS of the cluster, and the API servers of the environment on 6443). No internet and no other pod. What the tool reads can still leave in its
+  answers, and in principle as names that the DNS of the cluster asks outside.
+- `cloudflared`: one more egress rule to that pod and port, with the switch `clusterView.enabled`.
 - The pod mounts the token itself (projected, one hour), only in the container that asks the API server.
 
 ## Closing it, the fastest first
 
-1. **The egress rule in `cloudflared`** is the fastest cut in git: one switch in a small add-on. The connector then reaches no pod of the view, and the
+1. **The egress rule in `cloudflared`** (`clusterView.enabled: false`) is the fastest cut in git: one switch in a small add-on. The connector then reaches no pod of the view, and the
    account, the rights and the pod stay for the investigation. About 3 minutes after the merge. A connection that is open already
    may go on, because a NetworkPolicy judges new ones, so restart the connector pods if that matters.
-2. Without git, the owner removes the policy from the Access application or revokes the sessions in the Cloudflare dashboard. That stops new
-   requests at once. The next Pulumi preview shows the difference.
+2. Without git, the owner does two things in the Cloudflare dashboard, on the Access application `cluster.<zone>`, in this order. **Both are
+   needed.** First remove its policy, so nobody gets a new login. Then use "Revoke existing tokens", which ends the
+   sessions that exist. Only the first leaves an open session valid for up to 8 hours. Only the second lets the same
+   person log in again at once. The next Pulumi preview shows the missing policy.
 3. `enabled: false` in `cluster-view` removes the account, the rights and the tool. The closed NetworkPolicy always stays, because Argo CD does not
    empty an Application by itself. The tool must keep this: every object of it hangs on the switch, and `default-deny` never does.
 
@@ -61,56 +76,63 @@ in prod" stays.
 
 | Way | Verdict |
 | --- | --- |
-| **Managed OAuth of Access** ([documentation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)), on the application of the agents | **Recommended.** Claude Code gets a 401 with the address of the login, opens the browser once, and keeps a short token that it renews itself. Access asks the policy again at each renewal. The pod still gets the signed assertion, so the check in the connector stays |
+| **Managed OAuth of Access** ([documentation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)) | **Built, not tried.** Claude Code gets a 401 with the address of the login, opens the browser once, and keeps a short token that it renews itself. Access asks the policy again at each renewal. The pod still gets the signed assertion, so the check in the connector stays |
 | `cloudflared access token -app=<host>` in a `headersHelper` of Claude Code, sent as `cf-access-token` | **Fallback.** Works with the application as it is. The owner runs `cloudflared access login <host>` each 8 hours. The token lies in `~/.cloudflared` until then |
 | Service token of Access | **No.** A long-lived secret on a computer, and it names no person |
 | MCP server portal of Cloudflare | Not needed for one server |
 
 Settings of managed OAuth: `enabled`, dynamic registration only for `localhost` and loopback addresses, access token 15 minutes, grant 8 hours like
-the other sessions. The pinned `pulumi-cloudflare` 6.15.0 has the argument `oauth_configuration`, and marks it as **beta**. If it changes or fails, the fallback of the
-table needs no change in Cloudflare. With managed OAuth, clients other than browsers get 401 instead of
-the redirect, so a separate application for the agents is cleaner. If the tool serves both on one host, a second application for the
-path `/mcp` can carry it; check first that the audience tags of both are in the tunnel rule.
+the other sessions. The pinned `pulumi-cloudflare` 6.15.0 has the argument `oauth_configuration`, and marks it as **beta**. It opens nothing by itself:
+the policy is the same, a client can send the login only to the computer of the user, and the guard compares every
+value. If it fails, take `VIEW_AGENT_LOGIN` out of the program and the guard; the fallback of the table needs nothing in Cloudflare.
+A client that is no browser gets 401 instead of the redirect, so the site probe accepts both for this host.
+
+A token of an agent is good for the whole host, not only for `/mcp-readonly`. The rights are the same on every path, so nothing more
+is open to it.
 
 Cloudflare asks an MCP server behind managed OAuth to check `Cf-Access-Jwt-Assertion`. In our path the connector does it.
 
 Configuration of Claude Code, the two clusters apart:
 
 ```bash
-claude mcp add --transport http --scope user vilna-test https://<host of test>/mcp
-claude mcp add --transport http --scope user vilna-prod https://<host of prod>/mcp
+claude mcp add --transport http --scope user vilna-test https://cluster.vilnacrmtest.com/mcp-readonly
+claude mcp add --transport http --scope user vilna-prod https://cluster.vilnacrm.com/mcp-readonly
 ```
 
-## What the checks allow today
+## What the checks allow
 
-| Check | Allows it in prod? | Must change |
+| Check | Before this change | Now |
 | --- | --- | --- |
-| Pre-apply guard (`scripts/contabo_preapply_guard.py`) | **No, and not in test either.** `zero_trust_expected` lists every allowed Cloudflare object, and an unknown application, record or tunnel rule stops the apply | Read `zeroTrust.clusterView`, add the expected application, record and rule for both stacks, and compare `oauthConfiguration`. Refuse the setting without `teamDomain`. The tests of guard and program change together |
-| `pulumi/clusters/_zero_trust.py` | No. Only `status.<zone>` exists, and the stack `main` refuses it | The objects above. Generalise `_hostname` and `_status_rule`; keep `STATUS_REFUSED_STACK` |
-| PT017 (`scripts/platform_tree.py`) | **Yes.** It lists only the four switches of the status page. A new switch is not in it | Nothing. Do not reuse `statusPage` in `cloudflared`, or PT017 stops prod |
-| PT008, project `addon-cluster-view` | No. It allows only ServiceAccount and NetworkPolicy, besides the pinned ClusterRole | Add Deployment, Service and, if needed, ConfigMap. Never Secret |
-| PT009 | No. The add-on has no image | Pin the image in `platform/versions.yaml` (14 days old at least), and take `cluster-view` off `ADDONS_WITHOUT_IMAGE` |
+| Pre-apply guard (`scripts/contabo_preapply_guard.py`) | **No, and not in test either.** `zero_trust_expected` lists every allowed Cloudflare object, and an unknown application, record or tunnel rule stops the apply | Reads `zeroTrust.clusterView`, expects the application, record and rule in both stacks, and compares `oauthConfiguration`. Refuses the setting without `teamDomain` |
+| `pulumi/clusters/_zero_trust.py` | No. Only `status.<zone>` exists, and the stack `main` refuses it | The objects above. `STATUS_REFUSED_STACK` stays |
+| PT017 (`scripts/platform_tree.py`) | **Yes.** It lists only the four switches of the status page. A new switch is not in it | The same. `cloudflared` has its own switch, `clusterView` |
+| PT008, project `addon-cluster-view` | No. It allows only ServiceAccount and NetworkPolicy, besides the pinned ClusterRole | Deployment and Service too. Never Secret or ConfigMap |
+| PT009 | No. The add-on has no image | The image is pinned in `platform/versions.yaml`, and `cluster-view` is off `ADDONS_WITHOUT_IMAGE` |
 | PT012 | Yes. The file `rbac.yaml` may name `argoproj.io` as the group of a rule | Nothing |
 | PT015 | Yes, as long as the rights stay as they are. A chart from outside must not bring its own ClusterRole | Nothing |
-| Site probe (`scripts/contabo_site_probe.py`) | Does not know the hosts | Expect the redirect to the login for each host. A view that answers 200 without a login must be an alert |
+| Site probe (`scripts/contabo_site_probe.py`) | Does not know the hosts | Expects the login for the host, as a redirect to our team or as the 401 of managed OAuth. A view that answers 200 without a login is an alert |
 | Pod Security `restricted`, admission policies | Yes for a normal pod | Nothing |
 
-## Questions for the choice of the tool
+## Radar against the questions for the tool
 
-1. **Does it work with these rights?** Closed kinds must give an empty page, not a crash.
-2. **Can it run without a login of its own?** Headlamp needs `--unsafe-use-service-account-token` for that. Then every person who passes Access can send
-   any request to the API server with the rights of the account. [The status page](../../docs/status-page.md) refused exactly this. It is acceptable here only
-   because the list is read only and exact, and because the check in the connector is mandatory.
-3. **Does it write?** Buttons for changes, a shell or Helm must be off or hidden. RBAC refuses them in any case.
-4. **Does it store or send anything?** Telemetry off. No volume. Reads of the cluster go to nobody but the browser and the agent.
+1. **Does it work with these rights?** By its source, yes: at the start it asks for each kind whether it may list it, and leaves out the others.
+   It needs no Secret, no ConfigMap and no log to start. The trials had rights on ConfigMaps and logs, so this is **not tried yet**.
+2. **A login of its own?** None (`--auth-mode` is `none`). Every person who passes Access has the rights of the account, on every path of the tool.
+   [The status page](../../docs/status-page.md) refused exactly this. It is acceptable here only because the list is read only and exact, and because
+   the check in the connector is mandatory. A request with another public host name gets 403 (`--allowed-hosts`).
+3. **Does it write?** Shell, Helm writes, own upgrade, port-forwards and the MCP tools that write are off. Other buttons can still show up; RBAC refuses them.
+   `/mcp` answers 404, only `/mcp-readonly` exists.
+4. **Does it store or send anything?** The history is in memory and dies with the pod. Version check, usage report, poll and cloud hints are
+   off. The network policy closes the internet in any case.
 5. **What else may the agent do?** Text from the cluster is data, and it can carry an order for the agent. An agent with this view must not hold write tools that
    run without a question, nor an open admin tunnel.
 6. **Who read what?** Nobody can say. The API server sees one account for all, and there is no log of the objects that were read. The Access log names only who
    logged in, and when.
 
+Empty on purpose: logs, Secrets, ConfigMaps, Helm releases and the charts of the metrics store, which the pod cannot reach.
+
 ## Order
 
-1. The tool in test: image pin, Deployment, Service, policies. The pod is Ready, and no host exists.
-2. Cloudflare for test (`/pulumi test up`). Check: without a login the redirect, with a login the view, a Secret is refused. Look
-   once at the annotation `k3s.io/node-args` of the node: the token and both S3 keys must be `********`. If one is not, take `nodes` off the rights first.
-3. Prod in the same way, with the rights (`values-prod.yaml`) in the same change as the tool.
+[docs/cloudflare-access.md](../../docs/cloudflare-access.md#cluster-view) has the steps. In short: the login first, prove that it refuses a person
+outside the team, then the route. Prod follows in the same way, with the rights (`values-prod.yaml`), the switch in `cloudflared` and `enabled` in one change.
+Before prod, write the measured memory into `resources` and look at the pod once with these exact rights.

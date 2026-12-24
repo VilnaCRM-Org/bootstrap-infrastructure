@@ -48,6 +48,14 @@ config:
     statusPage:
       enabled: true
       teamDomain: billowing-feather-7733.cloudflareaccess.com
+    # Read-only cluster view for the admins and their AI agents behind Access (issue
+    # 375). Two reviewed steps: `enabled` (login and record; every page is a 404),
+    # prove that the login refuses a person outside the team, then `serve` (route).
+    # See docs/cloudflare-access.md. Way back: only `serve: false`.
+    clusterView:
+      enabled: true
+      serve: false
+      teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
   # after the public records; run the probe first and after, see
   # docs/cloudflare-edge-tls.md.

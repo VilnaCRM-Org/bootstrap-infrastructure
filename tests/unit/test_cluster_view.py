@@ -13,6 +13,10 @@ import pytest
 import yaml
 from test_platform_tree_support import ROOT, pt
 
+# isort: split
+# The import above puts `scripts` on the path.
+import contabo_preapply_guard as guard
+
 NAME = "cluster-view"
 READ = {"get", "list", "watch"}
 # Kinds that hold a credential, give one, or can carry one that git does not show.
@@ -89,7 +93,35 @@ def test_the_add_on_is_pinned_and_writes_no_secret_or_other_namespace() -> None:
     assert pt.ADDON_CLUSTER_KINDS[NAME] == kinds
     project = load(f"platform/projects/addon-{NAME}.yaml")["spec"]
     allowed = {item["kind"] for item in project["namespaceResourceWhitelist"]}
-    assert allowed == {"NetworkPolicy", "ServiceAccount"}
+    assert allowed == {"Deployment", "NetworkPolicy", "Service", "ServiceAccount"}
+
+
+@pytest.mark.parametrize(("env", "stack"), [("test", "rehearsal"), ("prod", "main")])
+def test_the_add_on_and_the_tunnel_agree(env: str, stack: str) -> None:
+    """The host, the Service and the switch of the connector belong together."""
+    addon = f"platform/addons/{NAME}"
+    values = pt._merge(load(f"{addon}/values.yaml"), load(f"{addon}/values-{env}.yaml"))
+    path = ROOT / f"pulumi/clusters/Pulumi.{stack}.yaml"
+    config = guard.load_stack_config(path)
+    assert values["host"] == f"{guard.ZT_VIEW_LABEL}.{config.zone_name}"
+    service = f"http://{NAME}.{NAME}.svc.cluster.local:80"
+    assert service == guard.ZT_VIEW_SERVICE
+    connector = pt._merge(
+        load("platform/addons/cloudflared/values.yaml"),
+        load(f"platform/addons/cloudflared/values-{env}.yaml"),
+    )
+    # The way through the connector is open only where the tool runs, and the host
+    # gets a route only where both are on.
+    assert connector["clusterView"]["enabled"] is values["enabled"]
+    assert values["enabled"] or not config.view_access_team
+    assert config.view_access_team or not config.view_serve
+
+
+def test_the_tool_has_the_fixes_of_both_critical_advisories() -> None:
+    """GHSA-w7q8-74xp-j784 (1.17.0) and GHSA-h4q4-5hfg-qpqc (1.21.5)."""
+    (image,) = load("platform/versions.yaml")["addons"][NAME]["images"]
+    assert image["name"].endswith("/radar")
+    assert tuple(int(part) for part in image["tag"].split(".")) >= (1, 21, 5)
 
 
 @pytest.mark.parametrize(

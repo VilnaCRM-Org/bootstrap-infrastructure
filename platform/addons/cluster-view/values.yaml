@@ -1,8 +1,25 @@
-# What the cluster UI and the AI agents may read (docs/kube-access.md). It holds only the
-# account, its rights and a closed network, so it does not depend on the tool: the tool
-# comes later into the same namespace and uses this account. platform/rbac/cluster-view.yaml
-# pins the rights (PT015).
+# The cluster view for the owner and the AI agents (docs/kube-access.md). The account, its
+# rights, the Service and the network do not depend on the tool. Only `image` and
+# `resources` here and templates/deployment.yaml do. platform/rbac/cluster-view.yaml pins
+# the rights (PT015).
 #
-# The switch of the account and its rights, and later of the tool. The closed network stays
-# in every environment, so its namespace must exist there.
+# The switch of the account, its rights and the tool. The closed network stays in every
+# environment, so its namespace must exist there.
 enabled: false
+# Public host of the view, zeroTrust.clusterView in pulumi/clusters. The tool answers no
+# other public name, and the render fails without it.
+host: ''
+# Repository, tag and digest equal the pin addons.cluster-view (PT009).
+image:
+  repository: ghcr.io/skyhook-io/radar
+  tag: 1.23.1
+  digest: sha256:2d32004cdf0674ba9dd0590ff904eb6e4ccc9a725f4fb605ef208de2bd428bd9
+# API server endpoints that the NetworkPolicy allows; set per environment, the render
+# fails when it is empty.
+apiServer:
+  cidrs: []
+# PROVISIONAL (issue 375): short trials used 50 to 70 MB. Set both memory values from the
+# final measurement. The tool itself keeps its heap below 85% of the limit.
+resources:
+  requests: {cpu: 20m, memory: 96Mi}
+  limits: {memory: 256Mi}
