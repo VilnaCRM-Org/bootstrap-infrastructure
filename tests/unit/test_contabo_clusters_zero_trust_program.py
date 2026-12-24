@@ -583,43 +583,146 @@ def _depend(
     return info
 
 
-@pytest.mark.parametrize("serve", [True, False])
-def test_uptime_page_is_one_public_host_with_its_own_origin(
-    monkeypatch: pytest.MonkeyPatch, serve: bool
-) -> None:
-    """Issue 475: without a login, past Traefik, and the program and guard agree."""
-    hosts = ["uptime", "apex", "flags"]
-    settings = _settings(publicHosts=_public(serve=serve, hosts=hosts), **REAL_SETTINGS)
+UPTIME_RULE = {
+    "hostname": "uptime.vilnacrm.com",
+    "service": "http://uptime-page.uptime-page.svc.cluster.local:80",
+}
+
+
+def _uptime(zone: str, public: bool = True, **overrides: Any) -> dict[str, Any]:
+    page = {"enabled": True, "tunnelId": REAL_ID, **overrides}
+    extra = {"publicHosts": _public()} if public else {}
+    settings = _settings(uptimePage=page, **extra, **REAL_SETTINGS)
+    return settings | {"zoneName": zone}
+
+
+def _uptime_part(monkeypatch: pytest.MonkeyPatch, stack: str, settings: Any) -> Any:
+    """Return the record and the rules of the page; the program and the guard agree."""
+    layout = {"prod": "main", "test": "rehearsal"}[stack]
     guard = _guard(monkeypatch)
-    rec = _run(monkeypatch, settings, stack="test")
-    record = rec.of("DnsRecord")["zt-dns-public-uptime"]
-    assert (record["name"], record["proxied"]) == ("uptime.example.test", True)
-    assert record["content"].value == "zt-tunnel-rehearsal-ingress-id.cfargotunnel.com"
-    assert "zt-app-uptime" not in rec.of("ZeroTrustAccessApplication")
+    rec = _run(monkeypatch, settings, stack=stack)
+    expected = guard.zero_trust_expected(_guard_config(guard, layout, settings))
     configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
-    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
-    origin = "http://uptime-page.uptime-page.svc.cluster.local:80"
-    rule = {"hostname": "uptime.example.test", "service": origin}
-    assert (rule in rules) is serve
-    assert rules[-1] == {"service": "http_status:404"}
-    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
-    key = (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-rehearsal-ingress")
-    assert expected[key].inputs["config"]["ingresses"] == rules
-    assert (guard.DNS_RECORD_TYPE, "zt-dns-public-uptime") in expected
+    for name, config in configs.items():
+        key = (guard.ZT_TUNNEL_CONFIG_TYPE, name)
+        assert _camel_inputs(config["config"]) == expected[key].inputs["config"]
+    records = rec.of("DnsRecord")
+    assert set(records) == {n for t, n in expected if t == guard.DNS_RECORD_TYPE}
+    record = records.get("zt-dns-uptime-page")
+    if record is not None:
+        key = (guard.DNS_RECORD_TYPE, "zt-dns-uptime-page")
+        assert _camel_inputs(record) == expected[key].inputs
+    rules = {
+        name: config["config"]["ingresses"].count(UPTIME_RULE)
+        for name, config in configs.items()
+        if UPTIME_RULE in config["config"]["ingresses"]
+    }
+    return record, rules
 
 
-@pytest.mark.parametrize("serve", [True, False])
-def test_uptime_page_is_refused_for_prod_by_the_program_and_the_guard(
-    monkeypatch: pytest.MonkeyPatch, serve: bool
+@pytest.mark.parametrize("public", [True, False])
+def test_uptime_page_is_a_route_in_test_and_a_record_in_prod(
+    monkeypatch: pytest.MonkeyPatch, public: bool
 ) -> None:
-    public = _public(serve=serve, hosts=["apex", "uptime"])
-    settings = _settings(publicHosts=public, **REAL_SETTINGS)
+    """Issue 475: each stack has one part, and the record leads to the other tunnel."""
+    test = _uptime_part(monkeypatch, "test", _uptime("vilnacrmtest.com", public))
+    assert test == (None, {"zt-config-rehearsal-ingress": 1})
+    record, rules = _uptime_part(monkeypatch, "prod", _uptime("vilnacrm.com", public))
+    assert rules == {}
+    options = record.pop("opts")
+    assert options["protect"] is options["retain_on_delete"] is True
+    assert record == {
+        "zone_id": REAL_SETTINGS["zoneId"],
+        "name": "uptime.vilnacrm.com",
+        "type": "CNAME",
+        "ttl": 1,
+        "proxied": True,
+        "content": f"{REAL_ID}.cfargotunnel.com",
+    }
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"enabled": False},
+        {"enabled": "true"},
+        {"tunnelId": "REPLACE_WITH_REHEARSAL_INGRESS_TUNNEL_ID"},
+    ],
+)
+@pytest.mark.parametrize(
+    ("stack", "zone"), [("test", "vilnacrmtest.com"), ("prod", "vilnacrm.com")]
+)
+def test_uptime_page_is_off_without_a_true_boolean_and_a_real_tunnel(
+    monkeypatch: pytest.MonkeyPatch, stack: str, zone: str, change: Any
+) -> None:
+    settings = _uptime(zone, **change)
+    assert _uptime_part(monkeypatch, stack, settings) == (None, {})
+
+
+def test_uptime_page_needs_the_zone_id_for_its_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _uptime("vilnacrm.com") | {"zoneId": "REPLACE_WITH_ZONE_ID"}
+    assert _uptime_part(monkeypatch, "prod", settings) == (None, {})
+
+
+@pytest.mark.parametrize(
+    ("stack", "layout", "zone", "page", "message"),
+    [
+        ("prod", "main", "vilnacrmtest.com", {}, "needs the zone of"),
+        ("other", "other", "vilnacrm.com", {}, "unknown to the stack other"),
+        ("prod", "main", "vilnacrm.com", {"tunnelId": "x"}, "must be a tunnel id"),
+        ("test", "rehearsal", "vilnacrmtest.com", {"tunnelId": None}, "a tunnel id"),
+        ("test", "rehearsal", "vilnacrmtest.com", {"host": "a"}, "only enabled and"),
+    ],
+)
+def test_uptime_page_is_refused_by_the_program_and_the_guard(
+    monkeypatch: pytest.MonkeyPatch,
+    stack: str,
+    layout: str,
+    zone: str,
+    page: Any,
+    message: str,
+) -> None:
+    settings = _uptime(zone, **page)
     guard = _guard(monkeypatch)
-    message = "uptime is only for the test cluster"
-    with pytest.raises(ValueError, match=message):
-        _run(monkeypatch, settings, stack="prod")
     with pytest.raises(guard.GuardInputError, match=message):
-        _guard_config(guard, "main", settings)
+        _guard_config(guard, layout, settings)
+    if stack == "other":
+        # The program itself knows only the two committed stacks.
+        with pytest.raises((ValueError, KeyError)):
+            _run(monkeypatch, settings, stack=stack)
+        return
+    with pytest.raises(ValueError, match=message):
+        _run(monkeypatch, settings, stack=stack)
+
+
+@pytest.mark.parametrize("value", [None, True, "on", [], {}, {"enabled": True}])
+def test_uptime_page_needs_both_keys(
+    monkeypatch: pytest.MonkeyPatch, value: Any
+) -> None:
+    settings = _settings(uptimePage=value, **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    if value is None:
+        assert _uptime_part(monkeypatch, "test", settings) == (None, {})
+        return
+    with pytest.raises(ValueError, match="only enabled and tunnelId"):
+        _run(monkeypatch, settings, stack="test")
+    with pytest.raises(guard.GuardInputError, match="only enabled and tunnelId"):
+        _guard_config(guard, "rehearsal", settings)
+
+
+@pytest.mark.parametrize(("stack", "layout"), [("prod", "main"), ("test", "rehearsal")])
+def test_no_stack_can_publish_uptime_in_its_own_zone(
+    monkeypatch: pytest.MonkeyPatch, stack: str, layout: str
+) -> None:
+    """The host has one address: the list of the public hosts does not know it."""
+    settings = _settings(publicHosts=_public(hosts=["uptime"]), **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    with pytest.raises(ValueError, match="publicHosts.hosts"):
+        _run(monkeypatch, settings, stack=stack)
+    with pytest.raises(guard.GuardInputError, match="publicHosts.hosts"):
+        _guard_config(guard, layout, settings)
 
 
 STATUS_NAMES = {"zt-app-status-page", "zt-dns-status-page"}
@@ -964,7 +1067,7 @@ KIND_POLICY = "ZeroTrustAccessPolicy"
 EXPECTED_SITES = {
     "ZeroTrustTunnelCloudflaredConfig": 1,
     "ZeroTrustAccessApplication": 1,
-    "DnsRecord": 2,
+    "DnsRecord": 3,
 }
 
 
@@ -1029,12 +1132,34 @@ def _is_policy_entry(node: ast.AST | None, var: str) -> bool:
     )
 
 
+def _is_uptime_record(call: ast.Call) -> bool:
+    """Return True for exactly the record of the uptime page.
+
+    It is the one record that no output of this stack can name: the tunnel belongs to
+    the other stack. So the host and the committed id are pinned instead.
+    """
+    name, host, content = (
+        call.args[0],
+        _keyword(call, "name"),
+        _keyword(call, "content"),
+    )
+    return (
+        _is_const(name, "zt-dns-uptime-page")
+        and host is not None
+        and ast.unparse(host) == "UPTIME_HOST"
+        and content is not None
+        and ast.unparse(content) == "f'{tunnel_id}.{TUNNEL_DOMAIN}'"
+    )
+
+
 def _site_problems(call: ast.Call, kind: str, tunnel: str, policy: str) -> list[str]:
     """Return the problems of one reference site, by the constructor kind."""
     if kind == "ZeroTrustTunnelCloudflaredConfig":
         ok = _is_id_of(_keyword(call, "tunnel_id"), tunnel)
     elif kind == "ZeroTrustAccessApplication":
         ok = _is_policy_entry(_keyword(call, "policies"), policy)
+    elif not tunnel:
+        ok = _is_uptime_record(call)
     else:
         ok = _is_domain_format(_keyword(call, "content"), tunnel)
     return [] if ok else [f"{kind} reference is not the pinned direct output"]
@@ -1069,13 +1194,16 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "_access_record(node, tunnel, node_app, settings, provider)",
         "ingress = _tunnel(",
         "_access_app(STATUS_KEY, policy, account_id, settings, provider)",
-        "_ingress_rules(settings, public, status_app, view_app)",
+        "_ingress_rules(settings, public, runs_uptime, status_app, view_app)",
         "_view_rules(settings, view_app)",
         "view_app = _view_app(settings, policy, account_id, provider)",
         "_access_app(VIEW_KEY, policy, account_id, settings, provider)",
         "_login_check(settings['clusterView']['teamDomain'], app)",
         "_access_record(VIEW_KEY, ingress, view_app, settings, provider)",
         "_status_rule(settings, app)",
+        "UPTIME_HOST = 'uptime.vilnacrm.com'",
+        "uptime = _uptime_tunnel(settings, stack)",
+        "_uptime_record(settings, uptime, provider)",
         "'aud_tags': [app.aud]",
         "_access_record(STATUS_KEY, ingress, status_app, settings, provider)",
         "return tunnel",
@@ -1242,6 +1370,8 @@ EXPECTED_RETURNS = {
     "_check_team_domain": 0,
     "_view_enabled": 2,
     "_view_app": 2,
+    "_uptime_tunnel": 4,
+    "_uptime_record": 0,
     "_hostname": 1,
     "_access_ready": 1,
     "_status_enabled": 3,
@@ -1448,9 +1578,13 @@ def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
         ("_access_app(node, policy,", "_access_app(node, tunnel,"),
         ("[app.aud]", '["0f0f"]'),
         ("[app.aud]", "[app.aud, other.aud]"),
-        ("public, status_app, view_app)", "public, policy, view_app)"),
-        ("public, status_app, view_app)", "public, status_app, status_app)"),
+        ("runs_uptime, status_app, view_app)", "runs_uptime, policy, view_app)"),
+        ("runs_uptime, status_app, view_app)", "runs_uptime, status_app, status_app)"),
         ("VIEW_KEY, ingress, view_app,", "VIEW_KEY, view_app, ingress,"),
+        ("{tunnel_id}.{TUNNEL_DOMAIN}", "{tunnel_id}.example.com"),
+        ("name=UPTIME_HOST", 'name="www.vilnacrm.com"'),
+        ('"zt-dns-uptime-page"', '"zt-dns-other"'),
+        ("_uptime_record(settings, uptime,", "_uptime_record(settings, other,"),
         ("VIEW_KEY, ingress, view_app,", "VIEW_KEY, ingress, status_app,"),
     ],
 )

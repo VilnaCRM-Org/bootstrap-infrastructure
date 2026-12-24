@@ -71,12 +71,15 @@ def test_hosts_of_the_test_stack() -> None:
     page = settings["contabo-clusters:zeroTrust"]["statusPage"]
     team = page["teamDomain"].removesuffix(".cloudflareaccess.com")
     config = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
+    # Under the zone of prod, and only once the tunnel id is committed.
+    uptime = [probe.Target("uptime.vilnacrm.com", False)] if config.uptime_page else []
     assert probe.targets(config, probe.access_teams([config])) == [
         probe.Target(f"app.{zone}", False),
         probe.Target(f"cluster.{zone}", True, team, agents=True),
         probe.Target(f"cluster.{zone}", True, team, agents=True, path="/mcp-readonly"),
         probe.Target(f"kube-rehearsal-1.{zone}", True, team),
         probe.Target(f"status.{zone}", True, team),
+        *uptime,
         probe.Target(zone, False),
         probe.Target(f"www.{zone}", False),
     ]
@@ -100,19 +103,28 @@ def test_a_login_without_a_known_team_is_a_problem() -> None:
 
 
 def test_public_hosts_count_only_while_they_are_served() -> None:
-    uptime = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
-    on = uptime | {"hosts": [key for key in uptime["hosts"] if key != "uptime"]}
+    on = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
     public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
     assert public == ["app.vilnacrm.com", "vilnacrm.com", "www.vilnacrm.com"]
-    rehearsal = _targets(_config("rehearsal", uptime), "rehearsal")
-    assert [t.host for t in rehearsal if not t.login] == [
-        "app.vilnacrmtest.com",
-        "uptime.vilnacrmtest.com",
-        "vilnacrmtest.com",
-        "www.vilnacrmtest.com",
-    ]
     off = on | {"serve": False}
     assert all(t.login for t in _targets(_config("main", off), "main"))
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_uptime_page_counts_while_test_has_its_route(enabled: bool) -> None:
+    """Its record is in the prod stack, but the test stack opens and closes it."""
+    page = {
+        "enabled": enabled,
+        "tunnelId": "0123abcd-0123-4abc-8abc-0123456789ab",
+    }
+    hosts = {}
+    for stack in ("main", "rehearsal"):
+        document = yaml.safe_load(_config(stack))
+        document["config"]["contabo-clusters:zeroTrust"]["uptimePage"] = page
+        found = _targets(yaml.safe_dump(document), stack)
+        hosts[stack] = [t for t in found if t.host.startswith("uptime.")]
+    want = [probe.Target("uptime.vilnacrm.com", False)] if enabled else []
+    assert hosts == {"main": [], "rehearsal": want}
 
 
 @pytest.mark.parametrize(

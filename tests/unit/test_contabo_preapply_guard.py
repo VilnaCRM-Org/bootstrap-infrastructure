@@ -3696,6 +3696,167 @@ def test_public_record_is_refused_while_public_hosts_are_off() -> None:
     assert _has(findings, "is not a Zero Trust resource declared by")
 
 
+# ------------------------------------------------- uptime page (issue 475)
+
+UPTIME_TUNNEL = "0123abcd-0123-4abc-8abc-0123456789ab"
+OTHER_TUNNEL = "99999999-0123-4abc-8abc-0123456789ab"
+
+
+def _uptime_config(stack: str = "main", **page: Any) -> Any:
+    zone = {"main": "vilnacrm.com", "rehearsal": "vilnacrmtest.com"}[stack]
+    page = {"enabled": True, "tunnelId": UPTIME_TUNNEL, **page}
+    return _zt_config(stack, zoneName=zone, uptimePage=page)
+
+
+def _uptime_record_step(resource: str = "zt-dns-uptime-page", **inputs: Any) -> Any:
+    body = {
+        "zoneId": ZT_ZONE,
+        "name": "uptime.vilnacrm.com",
+        "type": "CNAME",
+        "ttl": 1,
+        "proxied": True,
+        "content": f"{UPTIME_TUNNEL}.cfargotunnel.com",
+        **inputs,
+    }
+    return _zt_content_step(guard.DNS_RECORD_TYPE, resource, body)
+
+
+def test_the_uptime_record_of_prod_is_admitted() -> None:
+    assert _public_check([_uptime_record_step()], _uptime_config()) == []
+
+
+@pytest.mark.parametrize(
+    ("inputs", "text"),
+    [
+        ({"content": f"{OTHER_TUNNEL}.cfargotunnel.com"}, "content"),
+        ({"content": f"{UPTIME_TUNNEL}.example.com"}, "content"),
+        ({"content": P}, "content"),
+        ({"name": "app.vilnacrm.com"}, "name"),
+        ({"name": "uptime.vilnacrmtest.com"}, "name"),
+        ({"zoneId": "0" * 32}, "zoneId"),
+        ({"proxied": False}, "proxied"),
+        ({"comment": "x"}, "comment is unexpected"),
+    ],
+)
+def test_any_other_uptime_record_is_refused(inputs: Any, text: str) -> None:
+    """A wrong tunnel, host or zone, and a value that is not known yet."""
+    findings = _public_check([_uptime_record_step(**inputs)], _uptime_config())
+    assert len(findings) == 1
+    assert text in findings[0]
+
+
+@pytest.mark.parametrize(
+    ("step", "config"),
+    [
+        (_uptime_record_step(), _uptime_config(enabled=False)),
+        (_uptime_record_step(), _uptime_config(tunnelId="REPLACE_WITH_X")),
+        (_uptime_record_step(), _zt_config(zoneName="vilnacrm.com")),
+        # Another host with the tunnel of test, in the same shape.
+        (
+            _uptime_record_step("zt-dns-public-api", name="api.vilnacrm.com"),
+            _uptime_config(),
+        ),
+    ],
+)
+def test_no_other_record_leads_to_the_tunnel_of_test(step: Any, config: Any) -> None:
+    findings = _public_check([step], config)
+    assert _has(findings, "is not a Zero Trust resource declared by")
+
+
+def test_a_declared_public_host_cannot_point_to_the_tunnel_of_test() -> None:
+    zone = {"zoneName": "vilnacrm.com", "publicHosts": {"enabled": True}}
+    zone["publicHosts"] |= {"hosts": ["app"]}
+    page = {"enabled": True, "tunnelId": UPTIME_TUNNEL}
+    step = _public_record_step(
+        "app", "", name="app.vilnacrm.com", content=f"{UPTIME_TUNNEL}.cfargotunnel.com"
+    )
+    findings = _public_check([step], _zt_config(uptimePage=page, **zone))
+    assert _has(findings, "content is not the unknown placeholder")
+
+
+def _rehearsal_steps(config: Any, tunnel_id: Any, op: str = "same") -> list[Any]:
+    """Return the ingress tunnel of test and its config, as a preview shows them."""
+    names = ("zt-tunnel-rehearsal-ingress", "zt-config-rehearsal-ingress")
+    types = (guard.ZT_TUNNEL_TYPE, guard.ZT_TUNNEL_CONFIG_TYPE)
+    expected = guard.zero_trust_expected(config)
+    steps = []
+    for kind, name in zip(types, names, strict=True):
+        inputs = json.loads(json.dumps(expected[(kind, name)].inputs))
+        if "tunnelId" in inputs:
+            inputs["tunnelId"] = tunnel_id
+        step = _zt_content_step(kind, name, inputs, op)
+        step["urn"] = _zt_urn(kind, name, "rehearsal")
+        steps.append(step)
+    if op == "same":
+        steps[0]["newState"]["id"] = tunnel_id
+    return steps
+
+
+def test_the_route_of_test_needs_the_committed_tunnel() -> None:
+    """The preview of test proves the id that prod cannot read."""
+    config = _uptime_config("rehearsal")
+
+    def check(tunnel_id: Any, op: str = "same") -> tuple[str, ...]:
+        steps = _rehearsal_steps(config, tunnel_id, op)
+        return guard.check_zero_trust({"steps": steps}, config).findings
+
+    message = "tunnelId is not the id of the ingress tunnel of stack rehearsal"
+    assert check(UPTIME_TUNNEL) == ()
+    found = check(OTHER_TUNNEL)
+    assert len(found) == 1
+    assert message in found[0]
+    assert OTHER_TUNNEL not in found[0]
+    assert any(message in item for item in check(P, "create"))
+    assert _has(guard.check_zero_trust({"steps": []}, config).findings, message)
+
+
+def test_the_tunnel_of_prod_has_no_route_and_that_of_test_no_record() -> None:
+    main = guard.zero_trust_expected(_uptime_config())
+    rules = main[(guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")]
+    assert rules.inputs["config"]["ingresses"] == [{"service": "http_status:404"}]
+    test = _uptime_config("rehearsal")
+    assert "zt-dns-uptime-page" not in _expected_names(test)
+    steps = _rehearsal_steps(test, UPTIME_TUNNEL)
+    rules = steps[1]["newState"]["inputs"]["config"]["ingresses"]
+    assert rules[0]["hostname"] == "uptime.vilnacrm.com"
+    rules.insert(0, {**rules[0], "hostname": "app.vilnacrm.com"})
+    assert guard.check_zero_trust({"steps": steps}, test).findings
+
+
+@pytest.mark.parametrize(
+    ("main", "rehearsal", "good"),
+    [
+        ({}, {}, True),
+        ({}, {"enabled": False}, True),
+        ({"enabled": False}, {}, True),
+        ({}, {"tunnelId": OTHER_TUNNEL}, False),
+        ({}, {"tunnelId": OTHER_TUNNEL, "enabled": False}, False),
+        ({}, {"tunnelId": "REPLACE_WITH_X"}, False),
+        (
+            {"tunnelId": OTHER_TUNNEL, "enabled": False},
+            {"enabled": False},
+            True,
+        ),
+    ],
+)
+def test_both_files_name_one_tunnel(main: Any, rehearsal: Any, good: bool) -> None:
+    configs = [_uptime_config("main", **main), _uptime_config("rehearsal", **rehearsal)]
+    found = guard._uptime_page_findings(configs)
+    assert (found == []) is good
+    assert (set(found) <= set(guard.check_nodes(configs).findings)) is True
+
+
+def test_committed_uptime_page_names_one_tunnel_in_both_stacks() -> None:
+    """The record leads to the tunnel that has the route; only test may be off."""
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    main, rehearsal = (
+        guard.load_stack_config(root / f"Pulumi.{name}.yaml")
+        for name in ("main", "rehearsal")
+    )
+    assert main.uptime_tunnel is not None
+    assert main.uptime_tunnel == rehearsal.uptime_tunnel
+
+
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
     """Both stacks publish the M-WEB set (S3.10)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"

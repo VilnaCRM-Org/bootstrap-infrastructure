@@ -3,7 +3,9 @@
 The host list comes from the committed ``Pulumi.<stack>.yaml`` files through the
 pre-apply guard, so a new host is probed without a change here:
 
-* a served public host with a page (apex, www, app, uptime) must answer 200;
+* a served public host with a page (apex, www, app) must answer 200;
+* the uptime page, which runs in test under a host of the prod zone, must answer 200 as
+  long as the test stack has its route;
 * a host behind Cloudflare Access must redirect a visitor without a login to the
   login page of our own Access team, so a lost or foreign login is found as well;
 * the host with a login for agents (managed OAuth) may also refuse with 401, because
@@ -39,7 +41,7 @@ TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
 # The other public hosts (api, shadow-api, flags) have no page to ask for.
-PAGE_KEYS = frozenset({"apex", "www", "app", "uptime"})
+PAGE_KEYS = frozenset({"apex", "www", "app"})
 
 
 # Radar serves its read-only tools for agents here (docs/kube-access.md).
@@ -79,6 +81,8 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
         elif name.startswith("zt-dns-public-") and config.public_serve:
             if name.removeprefix("zt-dns-public-") in PAGE_KEYS:
                 found.append(Target(item.inputs["name"], False))
+    if config.uptime_page and config.stack == guard.ZT_UPTIME_ROUTE_STACK:
+        found.append(Target(guard.ZT_UPTIME_HOST, False))
     return sorted(found, key=lambda target: (target.host, target.path))
 
 

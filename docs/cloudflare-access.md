@@ -114,7 +114,8 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     of the status page and of the cluster view) fails closed; snake/camel
     twins are refused;
   - the config `tunnelId`, the DNS content and the application's policy id
-    must be the real id of the paired expected resource, or the unknown
+    must be the real id of the paired expected resource (only the record of the
+    [uptime page](#uptime-page) has a committed id instead), or the unknown
     placeholder only on a create while that resource is created in the same
     preview and the step's `propertyDependencies` entry for that input (else
     its `dependencies`) lists the target. That shows only that the value
@@ -485,14 +486,14 @@ to resume.
 
 Issue #416. Design: `specs/issue-416-public-hosts/architecture.md`. The apex,
 `www`, `app`, `api`, `shadow-api` and `flags` of each zone can resolve to Cloudflare and
-reach the edge Service through the ingress tunnel. `uptime`, only in test, leads to the
-[uptime page](uptime-page.md) instead. Everything is off until the owner
+reach the edge Service through the ingress tunnel. The host of the
+[uptime page](#uptime-page) is not one of them. Everything is off until the owner
 enables it. The object is `zeroTrust.publicHosts` in the stack file:
 
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api`, `uptime` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and `api` and `shadow-api` until their services exist. `uptime` waits for its own [enable steps](uptime-page.md#enable); the program and the guard refuse it for the stack `main`. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and `api` and `shadow-api` until their services exist. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
@@ -503,9 +504,8 @@ read token (`CLOUDFLARE_R2_READ_TOKEN`, `contabo-pulumi.yml`), which by design
 has no DNS permission, so an import could not read the live record. A
 conflicting record is deleted by hand first, then Pulumi creates the record.
 
-The seven names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
-stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`. `uptime` has none, because the tunnel leads
-straight to its pod.
+The six names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
+stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
 
 Enable order. Test was opened this way. Prod opens after the website runs there, first with
 `www` and with both switches in one apply: [Website launch](website-launch.md), steps 18 and 19.
@@ -561,7 +561,7 @@ What a host answers after the apply, while it has no backend:
 | `flags`, an OFREP evaluation path | The same 404 from Traefik |
 | `flags`, any other path | 404 without a text, from the connector |
 
-The site probe (`contabo-site-probe.yml`) asks only the hosts with a page (apex, `www`, `app`, `uptime`), so
+The site probe (`contabo-site-probe.yml`) asks only the uptime page and the hosts with a page (apex, `www`, `app`), so
 the story that opens another host also adds its check.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
@@ -595,12 +595,25 @@ expected set from the committed config (`public_hosts`, `public_serve`,
 `public_edge`): the records `zt-dns-public-<key>` of the listed hosts as
 proxied CNAMEs of the zone's names that point at the ingress tunnel id, and
 the ingress tunnel config as exactly the public rules in program order
-(apex, `www`, `app`, `api`, `shadow-api`, `uptime`, then for `flags` the OFREP-path rule and a 404
+(apex, `www`, `app`, `api`, `shadow-api`, then for `flags` the OFREP-path rule and a 404
 for the rest of that host) followed by the catch-all 404. Any other record, rule,
 service, path or `originRequest` key is refused; with `publicHosts` off the
 ingress config must be the bare 404. The nightly drift edge pass already
 covers `DnsRecord` and tunnel config URNs, so the new resources are checked
 without a change to the token.
+
+## Uptime page
+
+Issue #475. `zeroTrust.uptimePage: {enabled, tunnelId}` opens `uptime.vilnacrm.com`, the public
+[uptime page](uptime-page.md). It is the only host of one zone that leads to the tunnel of the other stack:
+the page runs in test and stands under the domain of prod. The stack `rehearsal` declares only the rule of its ingress
+tunnel, the stack `main` only the proxied CNAME `zt-dns-uptime-page` to `<tunnelId>.cfargotunnel.com`. So
+each token still writes only its own zone, and prod has no route.
+
+The guard admits exactly this host, zone, stack and tunnel. It compares `tunnelId` between both files
+in every run, and with the real tunnel `rehearsal-ingress` in every preview of test. The steps, the
+expected previews, the risks of the parent domain and the way back are in
+[uptime page](uptime-page.md#the-address).
 
 ## Status page (test only)
 
@@ -697,7 +710,8 @@ an address on the computer of the user. The provider calls this beta, and nobody
 `contabo-site-probe.yml` asks every published name from outside, without a secret (issue
 392). Its schedule asks for two runs an hour; GitHub can start them late or drop some, so a
 short outage can pass unseen. The list comes from the stack files, so a new host is probed
-when its switch is merged. A served public host must answer 200. A `kube-<node>`, `status` or `cluster`
+when its switch is merged. A served public host must answer 200, and so must `uptime.vilnacrm.com` while the test
+stack has its route. A `kube-<node>`, `status` or `cluster`
 host must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
 managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. Only the
 test file names the team (`teamDomain` of `statusPage` or `clusterView`); it counts for every stack of the same
