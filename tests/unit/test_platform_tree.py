@@ -2428,7 +2428,7 @@ def test_pt017_refuses_every_part_in_prod(
     target.write_text(yaml.safe_dump(data), encoding="utf-8")
     assert pt017(switches) == [
         f"PT017 platform/addons/{name}/values-prod.yaml {'.'.join(path)}: must stay "
-        "false: the status page is only for the test cluster"
+        "false: this page is only for the test cluster"
     ]
 
 

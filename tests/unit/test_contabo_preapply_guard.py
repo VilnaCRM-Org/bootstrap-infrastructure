@@ -3536,7 +3536,7 @@ def test_public_hosts_without_a_backend_are_ready_but_in_no_stack_file() -> None
     """S3.7: one record per host and one tunnel config; both stacks leave them out."""
     later = ("api", "shadow-api", "flags")
     everything = _public_config(
-        serve=True, edgeService=PUBLIC_EDGE, hosts=list(guard.PUBLIC_KEYS)
+        serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app", *later]
     )
     pages = _public_config(
         serve=True, edgeService=PUBLIC_EDGE, hosts=["apex", "www", "app"]

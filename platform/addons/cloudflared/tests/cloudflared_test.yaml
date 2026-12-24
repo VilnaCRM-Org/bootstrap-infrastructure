@@ -150,7 +150,7 @@ tests:
                 podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
             ports: [{protocol: TCP, port: 8000}]
       - lengthEqual: {path: spec.egress, count: 3}
-  - it: test adds only the status page and the cluster view as origins
+  - it: test adds only the status page, the uptime page and the cluster view as origins
     values: [../values.yaml, ../values-test.yaml]
     set: {clusterView: {enabled: true}}
     template: templates/networkpolicy.yaml
@@ -166,16 +166,23 @@ tests:
           path: spec.egress[4]
           value:
             to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: uptime-page}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: uptime-page}}
+            ports: [{protocol: TCP, port: 8080}]
+      - equal:
+          path: spec.egress[5]
+          value:
+            to:
               - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cluster-view}}
                 podSelector: {matchLabels: {app.kubernetes.io/name: cluster-view}}
             ports: [{protocol: TCP, port: 8080}]
-      - lengthEqual: {path: spec.egress, count: 5}
+      - lengthEqual: {path: spec.egress, count: 6}
   - it: one switch closes the way to the cluster view
     values: [../values.yaml, ../values-test.yaml]
     set: {clusterView: {enabled: false}}
     template: templates/networkpolicy.yaml
     asserts:
-      - lengthEqual: {path: spec.egress, count: 4}
+      - lengthEqual: {path: spec.egress, count: 5}
       - notContains:
           path: spec.egress
           any: true

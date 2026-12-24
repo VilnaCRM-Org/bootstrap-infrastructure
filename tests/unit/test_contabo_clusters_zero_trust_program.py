@@ -583,6 +583,45 @@ def _depend(
     return info
 
 
+@pytest.mark.parametrize("serve", [True, False])
+def test_uptime_page_is_one_public_host_with_its_own_origin(
+    monkeypatch: pytest.MonkeyPatch, serve: bool
+) -> None:
+    """Issue 475: without a login, past Traefik, and the program and guard agree."""
+    hosts = ["uptime", "apex", "flags"]
+    settings = _settings(publicHosts=_public(serve=serve, hosts=hosts), **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    rec = _run(monkeypatch, settings, stack="test")
+    record = rec.of("DnsRecord")["zt-dns-public-uptime"]
+    assert (record["name"], record["proxied"]) == ("uptime.example.test", True)
+    assert record["content"].value == "zt-tunnel-rehearsal-ingress-id.cfargotunnel.com"
+    assert "zt-app-uptime" not in rec.of("ZeroTrustAccessApplication")
+    configs = rec.of("ZeroTrustTunnelCloudflaredConfig")
+    rules = configs["zt-config-rehearsal-ingress"]["config"]["ingresses"]
+    origin = "http://uptime-page.uptime-page.svc.cluster.local:80"
+    rule = {"hostname": "uptime.example.test", "service": origin}
+    assert (rule in rules) is serve
+    assert rules[-1] == {"service": "http_status:404"}
+    expected = guard.zero_trust_expected(_guard_config(guard, "rehearsal", settings))
+    key = (guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-rehearsal-ingress")
+    assert expected[key].inputs["config"]["ingresses"] == rules
+    assert (guard.DNS_RECORD_TYPE, "zt-dns-public-uptime") in expected
+
+
+@pytest.mark.parametrize("serve", [True, False])
+def test_uptime_page_is_refused_for_prod_by_the_program_and_the_guard(
+    monkeypatch: pytest.MonkeyPatch, serve: bool
+) -> None:
+    public = _public(serve=serve, hosts=["apex", "uptime"])
+    settings = _settings(publicHosts=public, **REAL_SETTINGS)
+    guard = _guard(monkeypatch)
+    message = "uptime is only for the test cluster"
+    with pytest.raises(ValueError, match=message):
+        _run(monkeypatch, settings, stack="prod")
+    with pytest.raises(guard.GuardInputError, match=message):
+        _guard_config(guard, "main", settings)
+
+
 STATUS_NAMES = {"zt-app-status-page", "zt-dns-status-page"}
 
 

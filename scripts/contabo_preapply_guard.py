@@ -151,7 +151,10 @@ PUBLIC_KEYS = {
     "api": "api.",
     "shadow-api": "shadow-api.",
     "flags": "flags.",
+    "uptime": "uptime.",
 }
+# The public uptime page (issue 475), refused for the prod stack as well.
+ZT_UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
 PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
 # The status page of the test cluster (issue 384), an independent copy as well.
 ZT_STATUS_KEY = "status-page"
@@ -1228,7 +1231,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_cache_enabled=_edge_cache_enabled(config),
         edge_cache_app=_edge_cache_app(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
-        **_parse_public_hosts(config, label),
+        **_parse_public_hosts(config, stack, label),
         **_parse_status_page(config, stack, label),
         **_parse_cluster_view(config, label),
     )
@@ -1266,7 +1269,9 @@ def _public_host_keys(hosts: object, label: str) -> tuple[str, ...]:
     )
 
 
-def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+def _parse_public_hosts(
+    config: Mapping[str, Any], stack: str, label: str
+) -> dict[str, Any]:
     """Return the ``publicHosts`` fields of a stack config (issue 416).
 
     Unknown keys are refused even while the switches are off (a typo such as
@@ -1285,6 +1290,10 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
             )
         return {}
     keys = _public_host_keys(raw.get("hosts"), label)
+    if "uptime" in keys and stack == ZT_STATUS_REFUSED_STACK:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.hosts: uptime is only for the test cluster"
+        )
     serve = raw.get("serve") is True
     edge = raw.get("edgeService")
     if serve and edge not in EDGE_SERVICES:
@@ -2204,7 +2213,10 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, str]]:
     edge = str(config.public_edge)
     zone = config.zone_name
     rules = [
-        {"hostname": f"{PUBLIC_KEYS[key]}{zone}", "service": edge}
+        {
+            "hostname": f"{PUBLIC_KEYS[key]}{zone}",
+            "service": ZT_UPTIME_SERVICE if key == "uptime" else edge,
+        }
         for key in config.public_hosts
         if key != "flags"
     ]

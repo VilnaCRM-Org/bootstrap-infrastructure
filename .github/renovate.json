@@ -112,6 +112,11 @@
       "groupName": "platform addon cluster-view",
       "matchDepTypes": ["cluster-view"],
       "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon uptime-page",
+      "matchDepTypes": ["uptime-page"],
+      "matchFileNames": ["platform/versions.yaml"]
     }
   ]
 }
