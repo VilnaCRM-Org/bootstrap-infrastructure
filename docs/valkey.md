@@ -97,7 +97,8 @@ Do this only when the node of the primary is lost and does not come back. When i
 its pod starts with its data and nothing needs a person. It needs access to the cluster.
 
 1. Find the pod that is not the lost one, `valkey-history-0` or `valkey-history-1`.
-2. Make it the primary. The password stays inside the pod:
+2. Make it the primary, but not in the first seconds after this pod has started: it may still be
+   empty then ([Drills](#drills)). The password stays inside the pod:
 
    ```bash
    kubectl exec -n valkey valkey-history-1 -- sh -c 'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning cluster failover takeover'
@@ -159,5 +160,5 @@ Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/
 | The replica of the history is promoted | Writes work 0.4 s after the command; the key is kept |
 
 A stand-in read the events from Kafka, not the notification-service. A replica that has just
-started is listed 4 to 5 seconds before it holds the data, and a promotion in that time loses keys.
+started is listed up to about 6 seconds before it holds the data, and a promotion in that time loses keys.
 The drill waits until the primary shows it with `state=online`.

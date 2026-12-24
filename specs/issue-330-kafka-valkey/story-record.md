@@ -13,7 +13,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | user-service is PHP with keys `us:` | It is Rust. It uses `us:` for all keys only since its open pull request 627, and it writes the topic `notifications` without a version |
 | The id of an event is a UUID of version 7 | The schema accepts version 5 too, because user-service derives some ids from the data |
 | 17.5 GB in steady use, 3.1 GB for the nodes | 21.4 GB and 7.0 GB, measured in 2026-12 |
-| `kafka-provision` runs before the workloads (FR-31) | It is in an Application of its own, so nothing orders it before the pods of the service. Until follow-up 4 decides this, a new topic is one release and its first use the next |
+| `kafka-provision` runs before the workloads (FR-31) | It is in an Application of its own, so nothing orders it before the pods of the service. Until follow-up 5 decides this, a new topic is one release and its first use the next |
 | Topic and user names begin with the service name | They do not: `user.`, `iam.`, `iam-control`. So `grants.yaml` says who owns which prefix |
 | `platform/kafka-grants.yaml` | `platform/addons/kafka/files/grants.yaml`, because Helm reads only files inside the chart |
 | Test and prod share one cluster | Two clusters. The namespaces stay `kafka-test` and `valkey-test` in test, because the tenancy policies name them |
@@ -54,7 +54,8 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 
 [Run 51480668220](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51480668220) on commit `f672e690`, 2026-12-24, passed every drill in one run. The
 numbers are in `docs/kafka.md` and `docs/valkey.md`, section "Drills". Later commits change
-documents, and `pyproject.toml` names `jsonschema` and the two new scripts.
+documents, a help line of the `Makefile`, `pyproject.toml` (it names `jsonschema` and the two new
+scripts), and how the drill script collects failures, with its unit test. No drill changed.
 
 One broker crash: 5989 of 6000 writes acknowledged, 11 failed, none of the acknowledged lost.
 The producer of the drill has no retries; `docs/kafka.md` says what a real producer must do.
@@ -64,5 +65,7 @@ The producer of the drill has no retries; `docs/kafka.md` says what a real produ
 1. An exporter for under-replicated partitions, consumer lag, Valkey memory and disk space.
 2. A setting for the private CA of Valkey in user-service and notification-service.
 3. An alert that is seen to fire on a real cluster.
-4. The second Application `<service>-kafka`, its order before the pods of the service, and
+4. A drill with the values of test. The drills use those of prod; one broker and single Valkey pods
+   were only rendered, never started.
+5. The second Application `<service>-kafka`, its order before the pods of the service, and
    lifting TN001.

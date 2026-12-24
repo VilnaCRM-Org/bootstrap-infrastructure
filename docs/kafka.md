@@ -239,10 +239,11 @@ one each from two other drills. That is not a guarantee, see [Events](#events).
 user-service (pull request 627) sets `acks=all` and idempotence, and its outbox sends an event
 again when a write fails. Its delivery timeout is 5 s, so a crash can still fail a write there.
 
-What the drills do not prove: behaviour on the real disks and network, the certificates of
-step 1, a node that is lost with its disk, and Argo CD running the hook. They set the
-tracking annotation by hand and create the passwords as plain Secrets, not through
-sealed-secrets.
+What the drills do not prove: the values of test (one broker, single Valkey pods without
+Sentinel), which have only render tests and were never started; behaviour on the real disks and
+network, the certificates of step 1, a node that is lost with its disk, and Argo CD running the
+hook. They set the tracking annotation by hand and create the passwords as plain Secrets, not
+through sealed-secrets.
 
 ### Recovery
 
