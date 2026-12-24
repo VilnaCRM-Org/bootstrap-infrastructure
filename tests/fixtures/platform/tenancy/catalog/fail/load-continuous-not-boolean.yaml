@@ -1,0 +1,16 @@
+tenant:
+  name: load-continuous-not-boolean
+  team: web
+  ingress:
+    from: edge
+    ports:
+      - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small
+  syntheticLoad:
+    test: true
+    prod: false
+    continuousTest: 'yes'

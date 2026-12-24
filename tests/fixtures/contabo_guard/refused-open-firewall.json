@@ -1,0 +1,39 @@
+{
+  "steps": [
+    {
+      "op": "same",
+      "urn": "urn:pulumi:main::contabo-clusters::contabo:index/firewall:Firewall::cluster-fw",
+      "newState": {
+        "type": "contabo:index/firewall:Firewall",
+        "protect": true,
+        "retainOnDelete": true,
+        "inputs": {
+          "rules": [
+            {
+              "inbounds": [
+                {
+                  "protocol": "tcp",
+                  "action": "accept",
+                  "status": "active",
+                  "destPorts": [
+                    "22"
+                  ],
+                  "srcCidrs": [
+                    {
+                      "ipv4s": [
+                        "0.0.0.0/0"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "instanceIds": [
+            "203850598"
+          ]
+        }
+      }
+    }
+  ]
+}
