@@ -924,6 +924,16 @@ def _existing_namespaces(kube: pt.Kube) -> set[str]:
     return {str(pt._dig(item, "metadata", "name")) for item in listed}
 
 
+def _ending_namespaces(kube: pt.Kube) -> set[str]:
+    """Return the namespaces that Kubernetes is deleting. They accept no new object."""
+    listed = kube.json("get", "namespaces").get("items") or []
+    return {
+        str(pt._dig(item, "metadata", "name"))
+        for item in listed
+        if pt._dig(item, "metadata", "deletionTimestamp")
+    }
+
+
 def _object_names(kube: pt.Kube, namespace: str, resource: str) -> list[str]:
     """Return the names of the objects of one kind, and nothing else about them.
 
@@ -1007,8 +1017,11 @@ def _service_namespaces(kube: pt.Kube) -> list[str]:
 def _review_platform(kube: pt.Kube) -> list[str]:
     """Return one line per pod of the platform with an image that is not admitted."""
     others = {*_service_namespaces(kube), HOLDING_NAMESPACE, SYSTEM_NAMESPACE}
+    ending = _ending_namespaces(kube) - others
+    for namespace in sorted(ending):
+        print(f"admission: {namespace} is being deleted; not checked", flush=True)
     found = []
-    for namespace in sorted(_existing_namespaces(kube) - others):
+    for namespace in sorted(_existing_namespaces(kube) - others - ending):
         _require_active(kube, namespace, [_platform_probe(namespace)])
         found += _review_pods(kube, namespace, settings=False)
     return found

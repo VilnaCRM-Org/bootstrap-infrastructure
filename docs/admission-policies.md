@@ -260,6 +260,7 @@ with the real policies.
    in each namespace that the policies react to an object that breaks them. For the policy
    on Jobs it does that in the name of Argo Rollouts (`kubectl --as`), so the kubeconfig
    needs the right to impersonate it. Where Argo Rollouts may create no Job, it says so.
+   A platform namespace that is being deleted accepts no pod, so it is named and not checked.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
    the mode to `Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.
