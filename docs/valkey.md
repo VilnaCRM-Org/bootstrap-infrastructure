@@ -142,4 +142,17 @@ kubectl exec -n valkey valkey-1 -- sh -c 'REDISCLI_AUTH="$(cat /run/valkey/passw
 
 `make test-platform-messaging` runs them together with those of [Kafka](kafka.md#drills).
 
-@@VALKEY_RESULTS@@
+Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51480668220), commit `f672e690`):
+
+| Drill | Result |
+| --- | --- |
+| Users | 4 users; all 12 reads of a foreign prefix are refused |
+| Isolation of the services | 5 allowed commands work, 12 foreign or dangerous ones are refused |
+| The primary of the cache is killed | No writes for 7.1 s; the key is kept |
+| The history restarts | The data is kept |
+| Both volumes of the history are lost | 10 of 10 events are back from Kafka after 46.1 s, with the command above; the read marks are gone |
+| The replica of the history is promoted | Writes work 0.4 s after the command; the key is kept |
+
+A stand-in read the events from Kafka, not the notification-service. A replica that has just
+started is listed 4 to 5 seconds before it holds the data, and a promotion in that time loses keys.
+The drill waits until the primary shows it with `state=online`.

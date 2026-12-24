@@ -52,7 +52,12 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 
 ## Drill results
 
-@@RESULTS@@
+[Run 51480668220](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51480668220) on commit `f672e690`, 2026-12-24, passed every drill in one run. The
+numbers are in `docs/kafka.md` and `docs/valkey.md`, section "Drills". Later commits change only
+documents.
+
+One broker crash: 5989 of 6000 writes acknowledged, 11 failed, none of the acknowledged lost.
+The producer of the drill has no retries; `docs/kafka.md` says what a real producer must do.
 
 ## Follow-ups before the switch
 

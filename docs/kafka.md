@@ -66,6 +66,11 @@ The fixtures in `tests/fixtures/platform/messaging/` hold what the three service
 - The plan wants version 7 for `id`. The schema accepts version 5 too, because user-service
   derives some ids from the data.
 - A consumer must accept the same `id` twice and must ignore members that it does not know.
+- A producer sets `acks=all` and `enable.idempotence=true`, leaves the retries on, and gives a
+  write a delivery timeout. A restart of one broker is then a delay and not an error, as long as
+  the timeout is longer than the change of the leader. A write that still fails has an unknown
+  result: Kafka may have stored it. So the producer sends the same event with the same `id` again,
+  and the outbox keeps it until Kafka has acknowledged it.
 - Only additive changes are allowed. `make test-platform-versions` compares the schema with
   the base branch and fails on anything else. A breaking change is a new file
   `v2.schema.json` and new topics `….v2`; the producer writes both until no consumer reads
@@ -195,7 +200,9 @@ for the nodes themselves; the plan still says 17.5 and 3.1 GB. Even when both ad
 whole limits **on top of** the 21.4 GB, prod needs about 21 GB of 72 GB, or of 48 GB while one
 node is down, and test about 8 GB of 24 GB. While a node is down its broker waits; it does not
 move to another node.
-@@USE@@
+
+In the drill, with almost no load, the brokers used 346 to 448 MiB each and every Valkey pod
+5 or 6 MiB (`memory.current` of the container, which includes the page cache).
 
 ## Drills
 
@@ -210,7 +217,27 @@ uv run python ./scripts/platform_messaging_e2e.py --only broker
 
 It runs `provision` first when the drill needs the topics.
 
-@@KAFKA_RESULTS@@
+Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51480668220), commit `f672e690`):
+
+| Drill | Result |
+| --- | --- |
+| Provision three services | 10, 18 and 5 changes; the second run changes nothing. Fewer partitions, a lost topic and a foreign topic are refused |
+| Isolation | All 9 cases: own topic and granted read work; foreign topics and groups, a user without an ACL, a wrong password and no login are refused |
+| One broker crashes while 6000 messages are written | 5989 acknowledged, 11 failed, **0 acknowledged messages lost**, 0 duplicates. Ready after 14.1 s, in sync 3.6 s later |
+| Two brokers stop | A write fails with `NotEnoughReplicasException`; writes work 11.6 s after the start of the two |
+| One broker loses its volume | In sync again after 17.5 s |
+| All brokers and volumes are lost | Topics, users and ACLs are back after 169.1 s, all 5991 messages after 208.5 s |
+
+**The 11 failed writes.** The drill writes with `kafka-verifiable-producer.sh`, which sets
+`retries=0`, and that also switches idempotence off. So each write that meets the change of the
+leader fails at once; its delivery timeout of 180 s does not help. Five runs had 0, 0, 2, 8 and
+11 failures and never lost an acknowledged message. The drill keeps this tool on purpose, because
+it shows every write that a client has to repeat. It does not prove that the retries of a service
+hide a crash. None of the 11 was stored in this run: the topic held 5991 messages, the 5989 and
+one each from two other drills. That is not a guarantee, see [Events](#events).
+
+user-service (pull request 627) sets `acks=all` and idempotence, and its outbox sends an event
+again when a write fails. Its delivery timeout is 5 s, so a crash can still fail a write there.
 
 What the drills do not prove: behaviour on the real disks and network, the certificates of
 step 1, a node that is lost with its disk, and Argo CD running the hook. They set the
