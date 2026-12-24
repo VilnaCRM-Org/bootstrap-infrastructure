@@ -147,9 +147,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         assert sources <= scripts, name
         assert set(contract["forbidden_modules"]) <= scripts | outside, name
     platform = contracts["Platform checks do not reach into hosting or release code"]
-    assert {f"scripts.{name}" for name in scripts if name.startswith("platform_")} == (
-        set(platform["source_modules"])
-    )
+    checks = {name for name in scripts if name.startswith("platform_")}
+    checks |= {"_bundle_images"}
+    assert {f"scripts.{name}" for name in checks} == set(platform["source_modules"])
     assert data["tool"]["vulture"]["min_confidence"] == 80
     assert data["tool"]["vulture"]["paths"] == ["pulumi", "scripts"]
 
