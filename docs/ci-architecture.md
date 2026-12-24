@@ -11,14 +11,12 @@ Docker-backed pull request checks use the same Docker workspace and the same
 - slow suites kept out of pull requests: mutation testing runs only locally (`make ci`), the k3d Edge Spike and the measured canary run nightly
 - safe defaults: least privilege, cancellable duplicates, bounded run time
 
-> **Removed with AWS (2026-12-11):** the AWS-dependent GitHub workflows (Pulumi PR Guardrails, PR Command Runner/Commands, account workflows, Test Deploy, Production, Nightly Guardrails drift, Reviewed PR Preview, Trusted Well-Architected publisher and the Operations Alert Issue Triage workflow) were deleted when the AWS accounts were emptied. Sections below that describe them are historical.
-
 ## Workflow Matrix
 
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
-| `pr-checks.yml` | `make test-pulumi`, `make test-repository-catalogs`, `make test-repository-fanout`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-integration`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
-| `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the preview guardrails only) and the Argo CD e2e matrix, with the draft semantics below; also runs on `ready_for_review`. The e2e matrix runs only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`) |
+| `pr-checks.yml` | `make test-pulumi`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
+| `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e matrix, with the draft semantics below; also runs on `ready_for_review`. The e2e matrix runs only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`) |
 | `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
 | `canary-e2e.yml` | `make test-platform-cluster CLUSTER=canary` | Canary E2E (k3d), about an hour, nightly and by `workflow_dispatch` only. Run it by hand on the branch before a merge that changes the analysis, the Rollout templates or the load (see [Canary run](platform-tree.md#canary-run)) |
 | `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)` or `R2 Backup Inventory` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out |
@@ -27,40 +25,35 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
 
-## Multi-Account Environments
+The workflows for servers, clusters and releases are not in this table. Start with
+[Contabo provider](contabo-provider.md), [Service release](service-release.md) and
+[GitHub Actions secrets](github-actions-secrets.md).
 
-AWS Secrets Manager stores account-local CI configuration in the fixed suffixes
-`test-pr`, `test`, `prod-preview`, and `prod`. Independently pinned repository
-variables `AWS_TEST_ACCOUNT_ID` and `AWS_PROD_ACCOUNT_ID` are validated before
-configuration-role assumption; all returned role/backend/KMS values must agree.
-The protected `test`, `test-preview`, `prod-preview`, `prod`, `governance`,
-`governance-preview`, and `operations-alert-reconcile` environments remain in use.
-Configuration suffixes do not replace approval or main-only branch restrictions.
-The installed trusted main controller validates original comments, current
-permissions, scope, fresh PR head and verified same-head deployment evidence.
-No apply/drift role fallback is permitted.
+### Required checks
 
-The loader reads only the fixed account-local secret and exports validated keys
-without logging the payload. Control roles and secret containers are owned by
-an independently reviewed operator project; the platform consumes references.
-That separate #60 program is not delivered by this alert cutover. Use the
-[AWS Secrets Manager CI cutover manual](aws-secrets-manager-ci-cutover.md).
-Shared state and saved plans retain the existing checkpoint's KMS provider state.
+The ruleset of `main` requires these check names. It is the only guard of the list, so
+an administrator changes the ruleset and this list together. A test compares the list
+with the job names of the workflows.
 
-
-Production apply is intentionally split from production preview. The preview job
-first verifies that the requested commit already has a successful `Pulumi Test
-Deploy` run on `main`, then records sanitized evidence for the reviewed commit.
-The apply job runs only in the protected `prod` environment after required
-reviewers approve it and the commit SHA is still the reviewed SHA.
-
-PR-comment production promotion follows the same account boundaries, but the
-trusted runner performs the test sequence inside the command workflow before
-any production job can start. `/pulumi prod plan` and `/pulumi prod up` both
-save and validate a test plan, apply it to the `test` account, and run
-post-apply drift detection for the exact PR head SHA. Only after that succeeds
-does the runner enter `prod-preview`; `/pulumi prod up` then waits on the
-protected `prod` environment and applies the saved production plan.
+- `Actionlint`
+- `Architecture`
+- `Bandit`
+- `CodeQL (actions)`
+- `CodeQL (python)`
+- `Coverage`
+- `Dependency Audit`
+- `Dependency Hygiene`
+- `Dependency Review`
+- `Hadolint`
+- `Local Battery`
+- `Maintainability`
+- `Policy`
+- `Ruff`
+- `Run Bats Tests`
+- `Secrets Scan`
+- `Structural`
+- `Ty`
+- `Yamllint`
 
 ## Shared Controls
 
@@ -71,7 +64,6 @@ jobs such as CodeQL, Dependency Review, and Scorecard do not invoke it because
 they do not run inside the repository Docker workspace. For the Docker-backed
 jobs, `make start` standardizes the expected local state:
 
-- creates `${HOME}/.aws` with restrictive permissions
 - materializes `.env` from `.env.empty` when needed
 - enforces owner-only permissions on `.env`
 - prepares the `.pulumi-backend` directory used by local-backend test flows
@@ -100,11 +92,7 @@ request cache scope (see "Dev image cache"). Release and synchronization workflo
 ask for broader access only where automation actually needs to write tags,
 releases, or pull requests.
 
-Privileged infrastructure jobs add `id-token: write` only when they need GitHub
-OIDC. Fork pull-request jobs do not bind a GitHub environment and do not request
-OIDC token permission. Privileged jobs should pass `allowed-account-ids` with
-the active environment's `AWS_ACCOUNT_ID` and use purpose-specific roles:
-preview/drift roles for non-mutating checks and apply roles for deployments.
+Only the jobs that sign or publish an artifact ask for `id-token: write`.
 
 ### Workflow layout and shared `Detect changes`
 
@@ -120,8 +108,7 @@ grouped by trigger profile:
   `Detect changes` job, skipped on drafts. The fast jobs stay out of it so
   `ready_for_review` does not re-run them.
 - `service-publish-selftest.yml` stays separate because its jobs hold
-  `packages: write` and `id-token: write`. `well-architected-evidence.yml`
-  keeps its schedule, dispatch guard and concurrency. `codeql.yml` has no
+  `packages: write` and `id-token: write`. `codeql.yml` has no
   `Detect changes` job. `k8s-edge-spike.yml` uses workflow-level `paths` and
   is informational. `library-chart-publish.yml` runs only on a `main` push of
   `charts/vilna-service/**`, holds `packages: write` and `id-token: write` in a
@@ -132,7 +119,7 @@ grouped by trigger profile:
 - The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
   the dev-image action or its cache.
 
-Each of the four workflows that gate jobs has one `Detect changes` job. A new
+Each of the three workflows that gate jobs has one `Detect changes` job. A new
 job that needs gating joins the matching workflow and adds `needs: changes`.
 
 ### Dev image cache
@@ -177,8 +164,8 @@ the Makefile are unchanged, so local runs use the developer's Docker cache.
 Heavy pull request jobs skip themselves when none of the files they read
 changed. Each gated workflow starts with a `Detect changes` job that runs the
 stdlib-only `scripts/ci_changes.py` on `git diff base...head` and exposes
-boolean groups (`python`, `platform`, `bats`, `docker`, `yaml`, `evidence`,
-`service_publish`). Heavy jobs declare `needs: changes` plus the condition
+boolean groups (`python`, `platform`, `bats`, `docker`, `yaml`,
+`service_publish`, and in `pr-heavy.yml` also `cluster`). Heavy jobs declare `needs: changes` plus the condition
 `!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.<group> == 'true')`,
 so a failed or skipped `Detect changes` job runs the gated jobs instead of
 silently skipping them. The path-to-group
@@ -234,10 +221,10 @@ on the same head SHA. To get the full run, mark the PR ready for review.
 The repository intentionally avoids workflow-only logic for the core validation
 battery.
 
-- `make test` is the fast inner-loop command for the prerequisite sanity check, Pulumi structural tests, repository catalog validation, policy, quality, repo hygiene, unit, integration, coverage, and CLI checks.
-- `make ci-pr` runs the whole non-mutation pull-request battery locally in one go. GitHub runs the same targets as separate jobs; `Local Battery` runs only `make ci-guardrails` (`make ci-guardrails-unprivileged` without AWS-backed variables), because every other target of `make ci-pr` is a required job of its own: Structural, Policy, Ruff, Ty, Maintainability, Architecture, Dependency Hygiene, Actionlint, Yamllint, Hadolint, Unit, Integration, Coverage, Run Bats Tests, Secrets Scan, Dependency Audit and Bandit.
+- `make test` is the fast inner-loop command for the prerequisite sanity check, structural tests, policy, quality, repo hygiene, unit, coverage, and CLI checks.
+- `make ci-pr` runs the whole non-mutation pull-request battery locally in one go. GitHub runs the same targets as separate jobs; `Local Battery` runs only `make ci-guardrails`, because every other target of `make ci-pr` is a job of its own: Structural, Policy, Ruff, Ty, Maintainability, Architecture, Dependency Hygiene, Actionlint, Yamllint, Hadolint, Unit, Coverage, Run Bats Tests, Secrets Scan, Dependency Audit and Bandit.
 - `make ci` is the full local superset, including the mutation suite. Mutation runs only locally; no GitHub workflow runs it.
-- `Coverage` does not re-run the suites: it downloads the coverage data the `Unit`, `Policy` and `Integration` jobs uploaded and runs `make test-coverage` (the 100% gates of each suite stay in those jobs and in the combined gate).
+- `Coverage` does not re-run the suites: it downloads the coverage data the `Unit` and `Policy` jobs uploaded and runs `make test-coverage` (the 100% gates of each suite stay in those jobs and in the combined gate).
 - `make report-quality` mirrors the scheduled quality-report workflow locally.
 - `make start` prepares the Docker-backed workspace before CI-style checks or manual Docker sessions.
 - `make doctor` provides a quick prerequisite check before developers start
@@ -245,12 +232,6 @@ battery.
 
 If you add a new CI check, prefer adding a Make target first and making GitHub
 Actions call that target.
-
-Privileged AWS validation is the exception: account checks can be GitHub-only
-when they validate the deployed environment, but they must use metadata-only
-commands such as `aws sts get-caller-identity`, `aws s3api head-bucket`, and
-`aws kms describe-key`. Do not read secret payloads, decrypted parameters, or
-raw Pulumi stack exports in CI evidence.
 
 ## Adding a New Workflow
 
@@ -263,8 +244,7 @@ Use this checklist:
 5. set `timeout-minutes`
 6. call `make start` if the job uses the Docker workspace
 7. bind privileged jobs to the correct GitHub environment
-8. use OIDC with explicit account allow-listing for AWS jobs
-9. extend the structural tests and docs in the same PR
+8. extend the structural tests and docs in the same PR
 
 ## Failure Triage
 

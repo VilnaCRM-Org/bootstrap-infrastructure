@@ -643,6 +643,10 @@ As a product owner, I want a P1 exit record with the evidence of every P1 exit c
   S25.6, S26.2 to S26.4, S28.5, S30.5, S31.5, S39.1 and S39.5) and the flags
   route of S3.10 (S9.6), **When** the exit review runs, **Then** each is
   merged or recorded with its result, and a missing item blocks the P1 exit
+- **Given** the memory figures measured by S30.5 and the cost ledger of S30.6,
+  which uses planning values for memory, **When** the exit review runs, **Then**
+  the ledger is checked again with the measured figures and its total is at or
+  under $125 per month including VAT, and a missing re-check blocks the P1 exit
 
 **Verification:** Gate script of S0.8; exit checklist review; evidence links resolve
 
@@ -2597,7 +2601,7 @@ As an SRE, I want k6 Jobs per service in test at least twice the AnalysisTemplat
 - **Given** a service whose Job is missing, **When** promotion is evaluated, **Then** the gate reports insufficient traffic and never success
 - Amended by S38.5 (#753), 2026-12-21: **Given** the off-peak window of S38.5 (01:00-05:00 UTC, k6 Jobs in test namespaces at PriorityClass `vilna-test`), **When** a k6 load run executes in the window, **Then** the prod probes stay within their budget (FR-106 acceptance, handed over from S38.5)
 - Amended for M-WEB (#476), 2026-12-22. M-WEB builds the load of a canary, in test and in prod: **Given** a canary of the website, **When** its analysis runs, **Then** a k6 Job of the AnalysisRun gives stable and canary each at least twice `analysis.minRequestRate`, through an entry point that visitors cannot reach, and the Job ends with the canary
-- Still open after M-WEB, so #476 stays open: the load all the time in test, which the soak needs (the chart can render it as a CronJob with `syntheticLoad.continuous`, but the AppProject of the website refuses a CronJob), and the proof that a k6 run in the off-peak window keeps the prod probes within their budget
+- Still open after M-WEB, so #476 stays open: the load all the time in test, which the soak needs (since #898 the project `website-test` and the admission policy allow the CronJob that the chart renders with `syntheticLoad.continuous`; the `website` repository must still switch it on), the proof that the recording rules then show traffic above the threshold, and the proof that a k6 run in the off-peak window keeps the prod probes within their budget
 
 **Verification:** k6 job test; budget check. For the M-WEB part: the [canary run](../../docs/platform-tree.md#canary-run)
 

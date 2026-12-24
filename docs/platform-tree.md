@@ -380,7 +380,7 @@ noted.
 
 After the tenancy phase, `scripts/platform_admission.py e2e` tries every rule of the
 [admission policies](admission-policies.md) with server-side dry runs, and then checks the
-Roles, RoleBindings and Services that the platform itself created.
+Roles, RoleBindings, Services and CronJobs that the platform itself created.
 
 After that, `scripts/platform_digest_e2e.py` starts the pinned registry image
 in the Docker network of the cluster and proves that Argo CD deploys a chart by its digest

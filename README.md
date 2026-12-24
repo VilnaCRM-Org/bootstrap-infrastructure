@@ -1,28 +1,25 @@
-# Infrastructure Template for Modern DevOps applications
+# VilnaCRM infrastructure
 
 [![SWUbanner](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://supportukrainenow.org/)
 
 [![PR Checks](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml)
 [![PR Heavy Suites](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml)
 
-Production-ready scaffold for teams that want to ship infrastructure-as-code with Pulumi and Docker from day zero.
+This repository holds the servers, the Kubernetes platform and the release automation of
+VilnaCRM, as code.
 
-## Possibilities
+## What is inside
 
-- Pulumi (Python) starter that exports environment metadata and tagging helpers.
-- Reproducible Docker Compose workspace with a Pulumi-ready container and helper `make` tasks.
-- CI pipelines for structural, policy, preview, security, unit, integration, and CLI-level checks. Mutation tests run locally only.
-- Multi-account GitHub environment guidance for `test`, `prod-preview`, and protected `prod` workflows.
-- Release and template-sync automations to keep downstream repos aligned.
-- Documentation on AWS credential management for secure automation using GitHub OIDC and short-lived credentials.
+- `pulumi/clusters`: the Contabo servers, the Cloudflare tunnel, DNS and Access of the
+  test and the prod cluster. `pulumi/state-backend`: the R2 buckets for the Pulumi state.
+- `platform/`: everything that Argo CD installs in the clusters, with the tenants, their
+  limits and the admission policies.
+- `charts/vilna-service`: the library chart that each service uses.
+- `scripts/`: the guards, the platform checks and the release automation.
+- `.github/workflows`: the pull request checks, the deploy workflows and the reusable
+  workflows of the services.
 
-## Why You Might Need It
-
-Spin up consistent project infrastructure without wiring every component manually. This template gives DevOps teams a single source that:
-
-- Encodes best practices from VilnaCRM’s production stack.
-- Works out-of-the-box with AWS and Pulumi.
-- Keeps infrastructure changes reviewable with local Pulumi previews, policy-pack guardrails, and CI test suites before deploying.
+A change goes to test first, then to prod. A person approves each change of a server.
 
 ## License
 
@@ -41,17 +38,17 @@ All project docs live under `docs/` to keep everything version controlled. Start
 - [CI Guardrails](docs/ci-guardrails.md)
 - [CI Architecture](docs/ci-architecture.md)
 - [Security Baseline](docs/security-baseline.md)
-- [Pulumi Guardrails](docs/pulumi-guardrails.md)
 - [uv and Rust-native Python tooling](docs/uv-rust-python-tooling-plan.md)
 - [SRE Operations](docs/sre-operations.md)
 - [Testing and Validation](docs/README.md#testing-and-validation)
+- [Kubernetes Platform](docs/README.md#kubernetes-platform)
 - [Security](docs/README.md#security)
 - [Contributing](docs/README.md#contributing)
 - [Sponsorship](docs/README.md#sponsorship)
 
 Community Q&A lives under the [`vilnacrm` tag on Stack Overflow](https://stackoverflow.com/questions/tagged/vilnacrm). For questions or feature requests, open an issue.
 
-## Local Pulumi test suites
+## Local test suites
 
 Docker Compose CLI 2.24.0+ is required because `docker-compose.yml` uses the
 `env_file.required` flag (older Compose releases fail to parse it).
@@ -69,8 +66,7 @@ For onboarding, create or update `.env` with any local overrides you need, keep
 `.env.empty` safe to commit, and refresh `.env.dist` only when the example
 values or documented setup flow changes.
 
-If you want a local `uv` environment outside Docker, seed it once so Pulumi's
-Automation API can still use `pip` for package discovery:
+If you want a local `uv` environment outside Docker, create it once:
 
 ```sh
 export UV_PROJECT_ENVIRONMENT="${HOME}/.venvs/bootstrap-infrastructure"
@@ -80,7 +76,7 @@ uv sync --all-groups
 
 The Docker workspace already ships with an isolated seeded environment outside
 the bind-mounted repository tree, so the `make` targets remain the recommended
-way to run the different Pulumi-focused suites (see `docker-compose.yml` for
+way to run the test suites (see `docker-compose.yml` for
 the canonical workspace layout):
 
 ```sh
@@ -89,20 +85,18 @@ make build
 
 # Configuration validation
 make test-pulumi
-make test-repository-catalogs
-make test-repository-fanout
 
 # Rust-based quality gates
 make test-quality
 
-# Pulumi policy and guardrail validation
+# Tests of the guard that each server change must pass
 make test-policy
 
-# Unit tests (pure Pulumi runtime with mocks)
+# Unit tests of the scripts and the Pulumi programs
 make test-unit
 
-# Automation-based integration tests
-make test-integration
+# Combined branch coverage
+make test-coverage
 
 # Mutation analysis (time-consuming)
 make test-mutation
@@ -110,33 +104,19 @@ make test-mutation
 
 Use the local batteries that match the scope of your change:
 
-- `make test` runs the faster structural, repository-catalog, policy, quality, repo-hygiene, unit, integration, coverage, and CLI battery.
-- `make test-security`, `make test-repository-fanout`, and `make test-guardrails` focus on infrastructure safety controls.
+- `make test` runs the faster structural, policy, quality, repo-hygiene, unit, coverage, and CLI battery.
+- `make test-security` and `make test-guardrails` focus on the safety controls.
 - `make ci-pr` runs the whole non-mutation pull-request battery locally before merge; GitHub runs it as separate jobs.
-- `make ci` runs the full local superset, including the prerequisite check, image build, preview guardrails, security scans, and mutation suite. Mutation runs only locally, never in GitHub CI.
+- `make ci` runs the full local superset, including the prerequisite check, image build, guard run, security scans, and mutation suite. Mutation runs only locally, never in GitHub CI.
 - `make report-quality` generates the scheduled Wily, Vulture, docstring-coverage, and SBOM reports locally.
-
-If Pulumi provider plugin downloads hit GitHub rate limits during local preview
-or drift commands, pass `GITHUB_TOKEN="$(gh auth token)"` explicitly to that
-single Make invocation instead of exporting it globally.
 
 Run `make doctor` when you need a fast prerequisite check before debugging local
 Docker or Compose behavior.
 
-`make pulumi-preview`, `make pulumi-plan`, and `make pulumi-up-plan`
-automatically enable the repository policy pack. If the shared `uv`
-environment inside the container is missing core Pulumi Python dependencies,
-the bootstrap helper resyncs it from `uv.lock` before Pulumi starts. The policy
-runtime is refreshed separately in `policy/.venv` from `policy/requirements.txt`
-so Pulumi starts the policy pack consistently in Docker, CI, and local shells.
-Apply reviewed changes through saved plans: run `make pulumi-plan`, review the
-plan artifacts and guardrails, then run `make pulumi-up-plan` for the selected
-stack. Shared backends must use an AWS KMS-backed secrets provider. For
-test/prod CI setup, store account-local values in AWS Secrets Manager JSON
-secrets, project them directly from AWS Secrets Manager, and configure OIDC
-roles as described in [GitHub Actions Secrets and Variables](docs/github-actions-secrets.md).
-The secure human setup sequence is in the
-[AWS Secrets Manager CI cutover manual](docs/aws-secrets-manager-ci-cutover.md).
+Nobody applies a change of a server from a laptop. A maintainer writes
+`/pulumi test preview` or `/pulumi test up` in the pull request, see
+[Contabo provider](docs/contabo-provider.md) and
+[GitHub Actions Secrets and Variables](docs/github-actions-secrets.md).
 
 ## Security
 

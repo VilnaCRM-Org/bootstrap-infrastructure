@@ -5,7 +5,7 @@ This document records the implemented Python tooling changes from
 
 ## What changed
 
-- Poetry was removed from the active Pulumi/Python workflow.
+- Poetry was removed from the active Python workflow.
 - `uv` now owns dependency locking, syncing, and command execution.
 - `uv.lock` is committed and used by the Docker image and local development.
 - Ruff and Ty were added as dedicated CI checks and `make` targets.
@@ -15,12 +15,8 @@ This document records the implemented Python tooling changes from
 The Docker workspace keeps its `uv` virtual environment outside the bind-mounted
 repository tree at `/home/dev/.venvs/bootstrap-infrastructure`.
 
-That design matters for two reasons:
-
-- the host checkout can no longer shadow the interpreter with an incompatible
-  local `.venv`
-- Pulumi Automation still shells out through `pip` for plugin discovery, so the
-  container seeds the managed environment once before syncing dependencies
+So the host checkout cannot shadow the interpreter with an incompatible local
+`.venv`.
 
 If you need a local host-side environment outside Docker, create it the same
 way:
@@ -41,8 +37,7 @@ surface:
 - `make test-quality`
 
 Ruff is used for linting and formatting drift checks. Ty is enabled as a
-required check, with a narrow set of explicit ignores for current Pulumi API
-false positives around `Output.apply` and the coverage bootstrap shim.
+required check, with a narrow set of explicit ignores in the Makefile.
 
 ## CI coverage
 
@@ -56,5 +51,5 @@ GitHub Actions now includes dedicated Python quality jobs in `pr-checks.yml` tha
 - `make test-coverage`
 
 Each quality gate is its own required job in `pr-checks.yml`; `make ci-pr`
-runs the same non-mutation structural, quality, unit, integration, and CLI
+runs the same non-mutation structural, quality, unit, and CLI
 checks locally, and mutation runs only locally through `make ci`.
