@@ -1,2 +1,2 @@
-pulumi==3.223.0
+pulumi==3.282.0
 pulumi-cloudflare==6.15.0
