@@ -1,0 +1,2 @@
+# The part that a service adds to the root Tiltfile (S10.3).
+local_resource('probe-svc-fragment', cmd=['echo', 'the fragment of probe-svc ran'])

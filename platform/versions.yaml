@@ -102,6 +102,14 @@ tools:
     sha256:
       linux-amd64: 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
       linux-arm64: 113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373
+  # Only for the local cluster (docs/local-cluster.md); checksums from the release.
+  tilt:
+    version: 0.38.0
+    released: 2026-12-05
+    adopted: 2026-12-23
+    sha256:
+      linux-amd64: 678bb3fbe9fe4ce6a62f67fd7c560cdc661b324a72e82cfd57e2e9b20ff03261
+      linux-arm64: 73d77eb5f1a3e7677006c2e624c0373585840d306c4c0f84d5d054c174306952
 build_images:
   buildkit:
     image: moby/buildkit

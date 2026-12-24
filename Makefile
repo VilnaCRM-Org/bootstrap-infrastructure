@@ -122,7 +122,7 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	docker run --rm --network none -v "$(CURDIR)/.artifacts/platform-library-chart/queries:/rules:ro" \
 		$(ANALYSIS_VMALERT_TOOL_IMAGE) unittest --files=/rules/analysis_test.yaml
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py tests/unit/test_platform_local.py tests/unit/test_platform_local_config.py tests/unit/test_platform_local_data.py tests/unit/test_platform_local_api.py tests/unit/test_platform_local_workflows.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 OBSERVABILITY_RULES = .artifacts/observability
@@ -136,7 +136,7 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and 
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
 		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_local.py,scripts/platform_local_config.py,scripts/platform_local_data.py' --fail-under=100
 
 test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; check the enabled edge render (ED001-ED010).
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
@@ -164,6 +164,46 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind, or canary for the measured canary on k3d (about an hour).
 	uv run python ./scripts/platform_tree.py e2e --cluster $(if $(filter canary,$(CLUSTER)),k3d --canary,$(CLUSTER))
+
+# Local development cluster (docs/local-cluster.md). No cloud account is needed.
+STACK_NAME    ?= vilna-local
+HTTP_PORT     ?=
+REGISTRY_PORT ?=
+TIMEOUT       ?=
+SERVICES      ?=
+SERVICE       ?= website
+WITH          ?=
+CHECKOUT      ?=
+STACK_ARGS = --name "$(STACK_NAME)" $(if $(HTTP_PORT),--http-port "$(HTTP_PORT)") $(if $(REGISTRY_PORT),--registry-port "$(REGISTRY_PORT)") $(if $(TIMEOUT),--timeout "$(TIMEOUT)") $(if $(WITH),--with "$(WITH)") $(foreach item,$(CHECKOUT),--checkout "$(item)")
+STACK_RUN  = @uv run python ./scripts/platform_local.py
+
+.PHONY: stack-up stack-test stack-logs stack-down stack-stop stack-tilt stack-password stack-check stack-install
+stack-up: ## Start the local k3d cluster with the services of local/services.yaml (needs Docker); SERVICES=website,crm WITH=databases,kafka,valkey,flags HTTP_PORT=8080.
+	$(STACK_RUN) up $(STACK_ARGS) --services "$(SERVICES)"
+
+stack-test: ## Check the running local cluster: hosts, seed data and the rule for Secrets.
+	$(STACK_RUN) test $(STACK_ARGS)
+
+stack-logs: ## Print the logs of one service of the local cluster; SERVICE=website, or api.
+	$(STACK_RUN) logs "$(SERVICE)" $(STACK_ARGS)
+
+stack-stop: ## Stop the local cluster and keep its images and data for the next stack-up.
+	$(STACK_RUN) stop $(STACK_ARGS)
+
+stack-down: ## Delete the local cluster, its registry and its data.
+	$(STACK_RUN) down $(STACK_ARGS)
+
+stack-tilt: ## Start the local cluster with Tilt, which rebuilds a service when its checkout changes; SERVICES=website,crm.
+	$(STACK_RUN) tilt $(STACK_ARGS) --services "$(SERVICES)"
+
+stack-password: ## Show the generated sign-in of the demo user of the local cluster.
+	$(STACK_RUN) password $(STACK_ARGS)
+
+stack-check: ## Check the files of the local cluster offline: pins, services, no AWS (S10.5).
+	$(STACK_RUN) check
+
+stack-install: ## Install CHECKOUT=<service>=<directory> as SERVICE into a throwaway cluster and delete it (S36.32).
+	$(STACK_RUN) install "$(SERVICE)" $(STACK_ARGS)
 
 test-ruff: ## Run Ruff lint and format checks against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi scripts tests

@@ -1,0 +1,86 @@
+# Serves the snapshot in .artifacts/local-cluster to Argo CD, inside the cluster, so that it
+# works with Docker Desktop too. Read-only, and nothing outside the cluster can reach it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vilna-local
+  labels:
+    pod-security.kubernetes.io/enforce: privileged # hostPath of the snapshot
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: git
+  namespace: vilna-local
+spec:
+  selector: {app: git}
+  ports:
+    - {name: git, port: 9418, targetPort: git}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: git
+  namespace: vilna-local
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: git}
+  template:
+    metadata:
+      labels: {app: git}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: git
+          # The Argo CD image holds git and is on the node anyway.
+          image: ${ARGOCD_IMAGE}
+          command: [git, daemon, --reuseaddr, --export-all, --base-path=/srv, /srv]
+          env:
+            # The files belong to the developer, not to the user of this pod.
+            - {name: GIT_CONFIG_COUNT, value: "1"}
+            - {name: GIT_CONFIG_KEY_0, value: safe.directory}
+            - {name: GIT_CONFIG_VALUE_0, value: "*"}
+          ports:
+            - {name: git, containerPort: 9418}
+          readinessProbe:
+            tcpSocket: {port: git}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: srv, mountPath: /srv, readOnly: true}
+      volumes:
+        - name: srv
+          hostPath: {path: /var/lib/vilna-local/srv, type: Directory}
+---
+# The namespace of the stand-in API. Traefik loads no route before it can read every
+# namespace of its listeners, so this comes before the edge.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: local-api
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: edge-traefik
+  namespace: local-api
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edge-traefik-test
+subjects:
+  - {kind: ServiceAccount, name: traefik, namespace: edge}

@@ -364,7 +364,9 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
         "scripts/platform_secrets_e2e.py,"
         "scripts/platform_edge.py,scripts/platform_canary_e2e.py,"
         "scripts/platform_admission.py,"
-        "scripts/platform_observability.py'"
+        "scripts/platform_observability.py,"
+        "scripts/platform_local.py,scripts/platform_local_config.py,"
+        "scripts/platform_local_data.py'"
     )
     assert f"{include} --fail-under=100" in block
     assert block.count("$(COMPOSE) run --rm") == 3

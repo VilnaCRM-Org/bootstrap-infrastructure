@@ -1,0 +1,85 @@
+# The services of the local cluster (docs/local-cluster.md). `path` is the checkout beside
+# this repository. `make stack-up` starts the enabled ones; SERVICES=a,b picks others.
+#
+#   chart         chart directory in the checkout
+#   fallbackChart chart of this repository, used while the checkout has none
+#   build         Docker build of the checkout; `args` are its build arguments and
+#                 `wrapper` is a Dockerfile of this repository on top of the image
+#   released      used when there is no checkout; both digests are on GHCR
+#   needs         add-ons of platform/addons that the service needs
+#   values        chart values on top of the common local ones; ${HTTP_PORT_SUFFIX} is
+#                 empty for port 80, else for example ":8080"
+schemaVersion: 1
+services:
+  website:
+    repository: VilnaCRM-Org/website
+    path: ../website
+    enabled: true
+    host: website.localhost
+    chart: deploy/chart
+    build:
+      dockerfile: Dockerfile
+      target: serving
+    released:
+      chart: sha256:2d22acfbe8668188cfeff4f23835b3f15df16064fbb1c76fdc858b6a49d4b539
+      image: sha256:71996128b498d2129af15654a229f1c837497e6c0ff1bc7a426320c34c71c152
+    needs: []
+    values:
+      runtimeConfig:
+        # The website accepts plain HTTP for loopback names only, not for api.localhost.
+        graphqlApiUrl: http://localhost${HTTP_PORT_SUFFIX}/graphql
+  crm:
+    repository: VilnaCRM-Org/crm
+    path: ../crm
+    enabled: true
+    host: crm.localhost
+    chart: deploy/chart
+    fallbackChart: local/charts/crm
+    build:
+      dockerfile: Dockerfile
+      target: production
+      # Alpine removed the version that the Dockerfile pins (1.37.0-r32), so the build
+      # fails without this. Remove it when the CRM raises its pin.
+      args:
+        BUSYBOX_VERSION: 1.37.0-r35
+      wrapper: local/images/crm/Dockerfile
+    needs: []
+    values:
+      vilna-service:
+        config:
+          APP_CONFIG_API_BASE_URL: http://api.localhost${HTTP_PORT_SUFFIX}
+          APP_CONFIG_GRAPHQL_URL: http://api.localhost${HTTP_PORT_SUFFIX}/graphql
+  # Off until their images and charts are published. Turning one on also needs its entry in
+  # platform/tenancy/tenants. The gateway then replaces the stand-in behind api.localhost.
+  user-service:
+    repository: VilnaCRM-Org/user-service
+    path: ../user-service
+    enabled: false
+    chart: deploy/chart
+    build:
+      dockerfile: Dockerfile
+    needs: [databases, kafka, valkey]
+  api-gateway:
+    repository: VilnaCRM-Org/api-gateway-service
+    path: ../api-gateway-service
+    enabled: false
+    chart: deploy/chart
+    build:
+      dockerfile: Dockerfile
+    needs: [databases, kafka]
+  notification-service:
+    repository: VilnaCRM-Org/notification-service
+    path: ../notification-service
+    enabled: false
+    chart: deploy/chart
+    build:
+      dockerfile: Dockerfile
+    needs: [databases, kafka, valkey]
+  core-service:
+    repository: VilnaCRM-Org/core-service
+    path: ../core-service
+    enabled: false
+    chart: deploy/chart
+    build:
+      dockerfile: Dockerfile
+    needs: [databases, kafka]

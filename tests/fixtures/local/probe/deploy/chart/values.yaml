@@ -1,0 +1,24 @@
+vilna-service:
+  name: probe-svc
+  image:
+    repository: ghcr.io/vilnacrm-org/probe-svc
+  metrics:
+    enabled: false
+  probes:
+    startup:
+      path: /
+    readiness:
+      path: /
+    liveness:
+      path: /
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+hook:
+  exitCode: 0
+  phase: PreSync
+secret:
+  enabled: false

@@ -100,6 +100,13 @@ k3d, kubectl and helm required). It is not part of `make test`, `make ci-pr`
 or `make ci`; GitHub runs it nightly and on demand only. Run one k3d cluster at a time. See
 [k3d edge harness](edge-spike.md).
 
+## Local cluster
+
+`make stack-test` checks a running local cluster, and
+`uv run python tests/e2e/local_cluster_e2e.py start|tilt|faults` starts one, checks it and
+deletes it (Docker required). Neither is part of `make test`, `make ci-pr` or `make ci`. See
+[Local development cluster](local-cluster.md).
+
 ## Which battery to run
 
 | Command | Content |

@@ -41,6 +41,9 @@ CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
 NODE_IMAGE_TOOLS = ("k3d", "kind")
 PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
 HOST_TOOL_NAMES = ("cloudflared",)
+# Only `make stack-tilt` installs it; no other check needs the pin.
+LOCAL_TOOL_NAMES = ("tilt",)
+INSTALLABLE_TOOLS = (*TOOL_NAMES, *LOCAL_TOOL_NAMES)
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
@@ -116,6 +119,11 @@ _TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
         "v{version}/kind-{os}-{arch}",
         ((None, "bin/kind", 0o755),),
     ),
+    "tilt": (
+        "https://github.com/tilt-dev/tilt/releases/download/"
+        "v{version}/tilt.{version}.{os}.{machine}.tar.gz",
+        (("tilt", "bin/tilt", 0o755),),
+    ),
 }
 _PLUGIN_MANIFEST = "helm-plugins/unittest/plugin.yaml"
 _MACHINE_ARCH = {
@@ -124,6 +132,8 @@ _MACHINE_ARCH = {
     "aarch64": "linux-arm64",
     "arm64": "linux-arm64",
 }
+# The name of an architecture in the releases that use {machine}.
+_RELEASE_MACHINE = {"amd64": "x86_64"}
 _SCHEMA_TOOL = {
     "version": None,
     "released": None,
@@ -724,7 +734,7 @@ def _check_tool(
 
 def _check_tools(ctx: Context, tools: Any, base: Any = None) -> list[Finding]:
     required = {name: dict for name in TOOL_NAMES}
-    optional_names = (*PUBLISH_TOOL_NAMES, *HOST_TOOL_NAMES)
+    optional_names = (*PUBLISH_TOOL_NAMES, *HOST_TOOL_NAMES, *LOCAL_TOOL_NAMES)
     optional = {name: dict for name in optional_names}
     findings = _check_keys(ctx, "tools", tools, required, optional)
     present = _as_map(tools)
@@ -1369,7 +1379,8 @@ def _download_verified(
 ) -> bytes:
     """Download one tool archive and verify its pinned sha256."""
     os_name, cpu = arch.split("-", 1)
-    url = _TOOL_URLS[name][0].format(version=pin["version"], os=os_name, arch=cpu)
+    names = {"os": os_name, "arch": cpu, "machine": _RELEASE_MACHINE.get(cpu, cpu)}
+    url = _TOOL_URLS[name][0].format(version=pin["version"], **names)
     archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
     actual = hashlib.sha256(archive).hexdigest()
     if actual != pin["sha256"][arch]:
@@ -1456,13 +1467,13 @@ def install_tools(
 
 
 def parse_only(value: str) -> tuple[str, ...]:
-    """Parse an ``--only`` comma list into known tool names in TOOL_NAMES order."""
+    """Parse an ``--only`` comma list into known tool names in a fixed order."""
     names = {item.strip() for item in value.split(",")}
-    unknown = sorted(name for name in names if name not in TOOL_NAMES)
+    unknown = sorted(name for name in names if name not in INSTALLABLE_TOOLS)
     if unknown:
-        known = ", ".join(TOOL_NAMES)
+        known = ", ".join(INSTALLABLE_TOOLS)
         raise UsageError(f"--only: unknown tool(s) {unknown!r}; known: {known}")
-    return tuple(name for name in TOOL_NAMES if name in names)
+    return tuple(name for name in INSTALLABLE_TOOLS if name in names)
 
 
 def _list_items(document: Mapping[Any, Any]) -> list[Any] | None:

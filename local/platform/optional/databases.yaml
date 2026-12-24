@@ -1,0 +1,13 @@
+# The script adds the sealed passwords. Backups need a bucket, so they stay off.
+enabled: true
+cluster:
+  enabled: true
+backup:
+  enabled: false
+databases:
+  core:
+    namespace: core-service-test
+  gateway:
+    namespace: api-gateway-test
+  users:
+    namespace: user-service-test

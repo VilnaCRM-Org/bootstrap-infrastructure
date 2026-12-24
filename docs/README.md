@@ -185,6 +185,9 @@ Continuous integration runs automatically on every pull request. You can also va
 
 ## Kubernetes Platform
 
+- [Local development cluster](local-cluster.md) starts the platform with the website and
+  the CRM on your computer (`make stack-up`), and installs a service pull request into a
+  throwaway cluster.
 - [Platform versions](platform-versions.md) describes `platform/versions.yaml`,
   the pin rules and `make test-platform-versions`.
 - [Platform tenancy](platform-tenancy.md) describes the tenant catalog, the

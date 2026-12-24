@@ -1,0 +1,10 @@
+apiVersion: v2
+name: crm
+description: The CRM on the local cluster, until its repository has deploy/chart.
+type: application
+version: 0.0.1
+dependencies:
+  # The script copies charts/vilna-service of this repository into charts/.
+  - name: vilna-service
+    version: 0.8.0
+    repository: file://../../../charts/vilna-service
