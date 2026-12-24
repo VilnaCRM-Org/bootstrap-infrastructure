@@ -10,7 +10,7 @@ WORKFLOW_PATH = PROJECT_ROOT / ".github" / "workflows" / "k8s-edge-spike.yml"
 MAKEFILE = PROJECT_ROOT / "Makefile"
 DOCS_DIR = PROJECT_ROOT / "docs"
 ACTION_SHA_REF = re.compile(r"^[^@]+@[0-9a-f]{40}$")
-BATTERY_TARGETS = ("test", "test-battery", "ci", "ci-pr", "ci-pr-unprivileged")
+BATTERY_TARGETS = ("test", "test-battery", "ci", "ci-pr")
 ALERT_PATH = PROJECT_ROOT / ".github" / "workflows" / "nightly-failure-alert.yml"
 
 

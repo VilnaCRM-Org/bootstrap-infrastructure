@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: "pip"
-    directory: "/pulumi"
+    directories:
+      - "/pulumi/clusters"
+      - "/pulumi/state-backend"
     schedule:
       interval: "weekly"
     commit-message:

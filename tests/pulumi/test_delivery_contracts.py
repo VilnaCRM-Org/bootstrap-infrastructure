@@ -14,9 +14,6 @@ sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
 import workflow_pins  # noqa: E402
 
 WORKFLOWS_DIR = PROJECT_ROOT / ".github" / "workflows"
-AWS_CI_LOADER_ACTION = (
-    PROJECT_ROOT / ".github" / "actions" / "load-aws-ci-env" / "action.yml"
-)
 DOCKERFILE = PROJECT_ROOT / "Dockerfile"
 DOCKER_COMPOSE = PROJECT_ROOT / "docker-compose.yml"
 SECRETS_DOC = PROJECT_ROOT / "docs" / "github-actions-secrets.md"
@@ -35,7 +32,6 @@ PULL_REQUEST_WORKFLOW_TIMEOUTS = {
         "maintainability": 15,
         "architecture": 15,
         "dependency_hygiene": 15,
-        "integration": 20,
         "coverage": 15,
         "secrets": 10,
         "dependency_audit": 15,
@@ -51,13 +47,10 @@ PULL_REQUEST_WORKFLOW_TIMEOUTS = {
 DOCS_INDEX = PROJECT_ROOT / "docs" / "README.md"
 ROOT_README = PROJECT_ROOT / "README.md"
 PREPARE_SCRIPT = PROJECT_ROOT / "scripts" / "prepare_docker_context.py"
-PREPARE_POLICY_SCRIPT = PROJECT_ROOT / "scripts" / "prepare_policy_pack.py"
-SCRIPT_SUPPORT = PROJECT_ROOT / "scripts" / "_script_support.py"
 DETAILED_DOCS = (
     "ci-quality-gates.md",
     "ci-guardrails.md",
     "ci-architecture.md",
-    "pulumi-guardrails.md",
     "security-baseline.md",
     "sre-operations.md",
 )
@@ -150,14 +143,11 @@ def test_dockerfile_pins_base_image_and_verifies_downloads() -> None:
     assert "ARG TARGETARCH=amd64" not in dockerfile_text
     assert "PULUMI_SHA256_AMD64" in dockerfile_text
     assert "PULUMI_SHA256_ARM64" in dockerfile_text
-    assert "AWSCLI_SHA256_AMD64" in dockerfile_text
-    assert "AWSCLI_SHA256_ARM64" in dockerfile_text
+    assert "aws" not in dockerfile_text.lower()
     assert "UV_SHA256_AMD64" in dockerfile_text
     assert "UV_SHA256_ARM64" in dockerfile_text
     assert "BATS_SHA256" in dockerfile_text
     assert "UV_PROJECT_ENVIRONMENT" in dockerfile_text
-    assert "PULUMI_PYTHON_CMD" in dockerfile_text
-    assert 'AWS_PAGER=""' in dockerfile_text
     assert "PULUMI_HOME" in dockerfile_text
     assert "PULUMI_SKIP_UPDATE_CHECK=true" in dockerfile_text
     assert "PYTHONDONTWRITEBYTECODE=1" in dockerfile_text
@@ -175,7 +165,6 @@ def test_dockerfile_pins_base_image_and_verifies_downloads() -> None:
     assert UV_LOCKFILE.exists()
     assert dockerfile_text.count('case "${TARGETARCH}" in') >= 3
     assert "/opt/pulumi/pulumi-language-dotnet" in dockerfile_text
-    assert "/usr/local/aws-cli/v2/current/dist/awscli/examples" in dockerfile_text
     assert dockerfile_text.count("sha256sum -c -") >= 4
 
 
@@ -222,29 +211,13 @@ def test_docker_compose_keeps_workspace_and_credentials_contract() -> None:
     assert service["tty"] is True
     assert service["stdin_open"] is True
 
-    volumes = service["volumes"]
-    assert any(
-        volume["source"] == "." and volume["target"] == "/workspace"
-        for volume in volumes
-    )
-    assert any(
-        volume["source"] == "${HOME}/.aws"
-        and volume["target"] == "/home/dev/.aws"
-        and volume["read_only"] is True
-        for volume in volumes
-    )
+    # The workspace is the only mount: no credential directory of the host.
+    assert service["volumes"] == [
+        {"type": "bind", "source": ".", "target": "/workspace"}
+    ]
 
     assert service["env_file"] == [{"path": ".env", "required": False}]
-    assert service["environment"] == [
-        "PULUMI_BACKEND_URL",
-        "AWS_ACCESS_KEY_ID",
-        "AWS_SECRET_ACCESS_KEY",
-        "AWS_SESSION_TOKEN",
-        "AWS_PROFILE",
-        "AWS_REGION",
-        "AWS_DEFAULT_REGION",
-        "PYTHONPATH=/workspace/pulumi",
-    ]
+    assert service["environment"] == ["PULUMI_BACKEND_URL"]
 
 
 def test_prepare_docker_context_script_creates_expected_files(tmp_path: Path) -> None:
@@ -266,9 +239,7 @@ def test_prepare_docker_context_script_creates_expected_files(tmp_path: Path) ->
         timeout=30,
     )
 
-    aws_dir = home_dir / ".aws"
-    assert aws_dir.is_dir()
-    assert stat.S_IMODE(aws_dir.stat().st_mode) == 0o700
+    assert not list(home_dir.iterdir())
     assert (repo_dir / ".env").read_text(encoding="utf-8") == (
         "PULUMI_SKIP_UPDATE_CHECK=true\n"
     )
@@ -376,35 +347,9 @@ def test_prepare_docker_context_script_requires_env_template(tmp_path: Path) -> 
     assert "error: .env.empty not found" in result.stderr
 
 
-def test_prepare_policy_pack_script_uses_shared_uv_environment() -> None:
-    """Keep policy-pack bootstrap aligned with the shared uv-managed interpreter."""
-    script_text = PREPARE_POLICY_SCRIPT.read_text(encoding="utf-8")
-    support_text = SCRIPT_SUPPORT.read_text(encoding="utf-8")
-
-    assert PREPARE_POLICY_SCRIPT.exists()
-    assert SCRIPT_SUPPORT.exists()
-    assert (
-        'POLICY_VENV", f"{Path.home()}/.venvs/bootstrap-infrastructure"' in script_text
-    )
-    assert 'policy_link = policy_dir / ".venv"' in script_text
-    assert "policy_link.symlink_to(policy_venv)" in script_text
-    assert 'env["UV_PROJECT_ENVIRONMENT"] = str(policy_venv)' in script_text
-    assert '"uv", "sync", "--frozen", "--all-groups"' in script_text
-    assert "policy_import_probe(root_dir)" in script_text
-    assert "sys.path.insert(0," in support_text
-    assert "import pulumi" in support_text
-    assert "import pulumi_policy" in support_text
-    assert "import policy.config" in support_text
-    assert "import policy.guardrails" in support_text
-    assert "import policy.pack" in support_text
-
-
 def test_new_helper_scripts_keep_local_ci_behaviour_explicit() -> None:
     """Keep extracted helper scripts discoverable and safe to execute locally."""
     doctor_script = (PROJECT_ROOT / "scripts" / "doctor.py").read_text(encoding="utf-8")
-    preview_summary_script = (
-        PROJECT_ROOT / "scripts" / "publish_pulumi_preview_summary.py"
-    ).read_text(encoding="utf-8")
     wily_script = (
         PROJECT_ROOT / "scripts" / "report_maintainability_trends.py"
     ).read_text(encoding="utf-8")
@@ -421,9 +366,6 @@ def test_new_helper_scripts_keep_local_ci_behaviour_explicit() -> None:
     assert '"git", "rev-parse", "--verify", "HEAD"' in wily_script
     assert "Wily maintainability report skipped" in wily_script
     assert "Current maintainability snapshot from radon" in wily_script
-    assert "PULUMI_REQUIRE_SHARED_BACKEND" in preview_summary_script
-    assert '"make", "test-preview"' in preview_summary_script
-    assert "GITHUB_STEP_SUMMARY" in preview_summary_script
 
 
 def test_coverage_bearing_make_targets_enforce_full_line_coverage() -> None:
@@ -433,9 +375,8 @@ def test_coverage_bearing_make_targets_enforce_full_line_coverage() -> None:
 
     assert "branch = True" in coverage_config
     assert "rm -f .coverage.unit .coverage.unit.*" in makefile_text
-    assert "rm -f .coverage.integration .coverage.integration.*" in makefile_text
     assert "rm -f .coverage.policy .coverage.policy.*" in makefile_text
-    assert "TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,policy/*,scripts/*" in makefile_text
+    assert "TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,scripts/*" in makefile_text
     assert "BRANCH_COVERAGE_MIN      ?= 100" in makefile_text
     assert "UNIT_COVERAGE_INCLUDE    ?= pulumi/*,scripts/*" in makefile_text
     assert (
@@ -443,63 +384,21 @@ def test_coverage_bearing_make_targets_enforce_full_line_coverage() -> None:
         "--fail-under=100" in makefile_text
     )
     assert (
-        "INTEGRATION_COVERAGE_INCLUDE ?= pulumi/__main__.py,pulumi/app/*"
-        in makefile_text
+        "POLICY_COVERAGE_INCLUDE  ?= scripts/contabo_preapply_guard.py,"
+        "scripts/contabo_guard_battery.py" in makefile_text
     )
     assert (
-        "coverage run --parallel-mode -m pytest -q tests/integration" in makefile_text
+        "coverage report --show-missing --include='$(POLICY_COVERAGE_INCLUDE)' "
+        "--fail-under=100" in makefile_text
     )
-    assert (
-        "coverage report --show-missing --fail-under=100 "
-        "--include='$(INTEGRATION_COVERAGE_INCLUDE)'" in makefile_text
-    )
-    assert "coverage report --show-missing --include='policy/*' --fail-under=100" in (
-        makefile_text
-    )
-    assert (
-        "coverage combine --keep .coverage.unit .coverage.integration "
-        ".coverage.policy" in makefile_text
-    )
+    assert "coverage combine --keep .coverage.unit .coverage.policy" in makefile_text
     assert (
         "coverage report --show-missing --fail-under=$(BRANCH_COVERAGE_MIN) "
         '--include="$(TOTAL_COVERAGE_INCLUDE)"' in makefile_text
     )
     assert "scripts" in coverage_config
     assert "/workspace/pulumi" in coverage_config
-    assert "/workspace/policy" in coverage_config
     assert "/workspace/scripts" in coverage_config
-    assert "pulumi/sitecustomize.py" not in coverage_config
-
-
-def test_makefile_keeps_pulumi_guardrails_secret_safe() -> None:
-    """Protect preview and drift targets from leaking tokens or creating typo stacks."""
-    makefile_text = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
-    pulumi_command_text = (
-        PROJECT_ROOT / "scripts" / "run_pulumi_command.py"
-    ).read_text(encoding="utf-8")
-    pulumi_command_support_text = (
-        PROJECT_ROOT / "scripts" / "_pulumi_command_support.py"
-    ).read_text(encoding="utf-8")
-    pulumi_command_combined_text = pulumi_command_text + pulumi_command_support_text
-    guardrail_runs = "$(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV)"
-
-    assert "GITHUB_TOKEN='$(GITHUB_TOKEN)'" not in makefile_text  # nosec B101
-    assert "export GITHUB_TOKEN" in makefile_text  # nosec B101
-    assert "PULUMI_CWD_FLAG   = -C $(PULUMI_DIR)" in makefile_text  # nosec B101
-    assert '-e PULUMI_DIR="$(PULUMI_DIR)"' in makefile_text  # nosec B101
-    assert "Pulumi.dev.yaml" in makefile_text  # nosec B101
-    assert "Pulumi.test.yaml" in makefile_text  # nosec B101
-    assert "export PULUMI_STACK" in makefile_text  # nosec B101
-    assert "./scripts/run_pulumi_command.py refresh" in makefile_text  # nosec B101
-    assert "./scripts/run_pulumi_command.py destroy" in makefile_text  # nosec B101
-    assert makefile_text.count(guardrail_runs) >= 6  # nosec B101
-    assert "shared backend stack {stack} does not exist" in pulumi_command_combined_text  # nosec B101
-    assert "stack change-secrets-provider" not in pulumi_command_combined_text  # nosec B101
-    assert '"--save-plan"' in pulumi_command_combined_text  # nosec B101
-    assert '"summarize"' in pulumi_command_combined_text  # nosec B101
-    assert "direct Pulumi {command} is disabled in GitHub Actions" in (  # nosec B101
-        pulumi_command_combined_text
-    )
 
 
 def test_bats_suite_covers_every_public_make_target() -> None:
@@ -514,13 +413,6 @@ def test_bats_suite_covers_every_public_make_target() -> None:
         "make -n doctor",
         "make -n start",
         "make -n nightly-quality",
-        "make -n publish-pulumi-preview-summary",
-        "make -n pulumi-preview",
-        "make -n pulumi-plan",
-        "make -n pulumi-up",
-        "make -n pulumi-up-plan",
-        "make -n pulumi-refresh",
-        "make -n pulumi-destroy",
         "make -n report-dead-code",
         "make -n report-docstrings",
         "make -n report-maintainability-trends",
@@ -533,21 +425,15 @@ def test_bats_suite_covers_every_public_make_target() -> None:
         "make -n test-architecture",
         "make -n test-bandit",
         "make -n test-coverage",
-        "make -n test-crossguard",
         "make -n test-dependency-hygiene",
         "make -n test-deps-security",
         "make -n test-dockerfile",
-        "make -n test-destructive-diff",
-        "make -n test-drift",
         "make -n test-guardrails",
-        "make -n test-iam-validation",
-        "make -n test-preview",
         "make -n test-platform-guardrails",
         "make -n report-owners",
         "make -n test-lockfile",
         "make -n test-maintainability",
         "make -n test-repo-hygiene",
-        "make -n test-repository-catalogs",
         "make -n test-security",
         "make -n test-secrets",
         "make -n test-yaml",
@@ -555,7 +441,6 @@ def test_bats_suite_covers_every_public_make_target() -> None:
         "make -n test-ruff",
         "make -n test-ty",
         "make -n test-unit",
-        "make -n test-integration",
         "make -n test-pulumi",
         "make -n test-policy",
         "make -n test-mutation",
@@ -582,7 +467,7 @@ def test_local_battery_workflow_runs_only_the_guardrails() -> None:
     assert "pull_request" in triggers
     assert workflow["jobs"]["local_battery"]["timeout-minutes"] == 20
     assert "Start development environment" in step_names
-    assert "Run preview guardrails inside Docker" in step_names
+    assert "Run the pre-apply guard offline inside Docker" in step_names
     assert any("make ci-guardrails" in line for line in run_lines)
     assert not any("make ci-pr" in line for line in run_lines)
     assert not any("make ci" == line for line in run_lines)
@@ -590,7 +475,7 @@ def test_local_battery_workflow_runs_only_the_guardrails() -> None:
 
 
 def test_makefile_secret_and_guardrail_targets_stay_developer_safe() -> None:
-    """Keep secret and preview guardrails aligned with local developer workflows."""
+    """Keep the secret scan and the guard run free of credentials."""
     makefile_text = (PROJECT_ROOT / "Makefile").read_text(encoding="utf-8")
 
     assert (
@@ -599,11 +484,9 @@ def test_makefile_secret_and_guardrail_targets_stay_developer_safe() -> None:
     )
     assert "GITLEAKS_LOG_OPTS ?= -1" in makefile_text
     assert "gitleaks dir ." not in makefile_text
-    guardrails_block = makefile_text.split("test-guardrails:", maxsplit=1)[1].split(
-        "test-drift:",
-        maxsplit=1,
-    )
-    assert "\n\t$(MAKE) test-iam-validation\n" not in guardrails_block[0]  # nosec B101
+    guard = makefile_text.split("test-guardrails:", maxsplit=1)[1].split("\n\n")[0]
+    assert "uv run python ./scripts/contabo_guard_battery.py" in guard
+    assert " -e " not in guard
 
 
 def test_ci_workflows_keep_make_entrypoints_in_sync() -> None:
@@ -612,17 +495,13 @@ def test_ci_workflows_keep_make_entrypoints_in_sync() -> None:
         "pr-checks.yml": {
             "bats_tests": ["make test-cli"],
             "policy": ["make test-policy"],
-            "structural": [
-                "make test-pulumi",
-                "make test-repository-catalogs",
-            ],
+            "structural": ["make test-pulumi"],
             "unit": ["make test-unit"],
             "ruff": ["make test-ruff"],
             "ty": ["make test-ty"],
             "maintainability": ["make test-maintainability"],
             "architecture": ["make test-architecture"],
             "dependency_hygiene": ["make test-dependency-hygiene"],
-            "integration": ["make test-integration"],
             "coverage": ["make test-coverage"],
             "secrets": ["make test-secrets"],
             "dependency_audit": ["make test-deps-security"],
@@ -687,147 +566,6 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
 def test_actions_are_pinned_to_full_commit_shas() -> None:
     """The one pin rule, for workflows and local actions (S36.31)."""
     assert workflow_pins.unpinned(PROJECT_ROOT) == []
-
-
-def test_aws_ci_loader_reads_secrets_manager_without_pulumi_cloud() -> None:
-    """Load CI config directly from AWS Secrets Manager through GitHub OIDC."""
-    action_text = AWS_CI_LOADER_ACTION.read_text(encoding="utf-8")
-    action = yaml.safe_load(action_text)
-    resolve_step = action["runs"]["steps"][0]
-    configure_aws_step = next(
-        step
-        for step in action["runs"]["steps"]
-        if step.get("name") == "Configure AWS config-read credentials"
-    )
-    load_step = next(
-        step
-        for step in action["runs"]["steps"]
-        if step.get("name") == "Load AWS Secrets Manager CI values"
-    )
-    validate_step = next(
-        step
-        for step in action["runs"]["steps"]
-        if step.get("name") == "Validate AWS Secrets Manager CI environment"
-    )
-    boundary_step = next(
-        step
-        for step in action["runs"]["steps"]
-        if step.get("name") == "Record AWS Secrets Manager source-of-truth boundary"
-    )
-
-    assert action["name"] == "Load AWS Secrets Manager CI environment"  # nosec B101
-    assert "organization" not in action["inputs"]  # nosec B101
-    assert "config-role-arn" in action["inputs"]  # nosec B101
-    assert "aws-region" in action["inputs"]  # nosec B101
-    assert "pulumi/auth-actions" not in action_text  # nosec B101
-    assert "pulumi/esc-action" not in action_text  # nosec B101
-    assert "PULUMI_ESC" not in action_text  # nosec B101
-    assert ".github/ci/pulumi-esc.json" not in action_text  # nosec B101
-    assert "secretsmanager get-secret-value" in load_step["run"]  # nosec B101
-    assert "--query SecretString" in load_step["run"]  # nosec B101
-    assert '"PULUMI_DIR"' in load_step["run"]  # nosec B101
-    assert "safe Pulumi project path" in load_step["run"]  # nosec B101
-    assert "Secret ID:" in boundary_step["run"]  # nosec B101
-    assert "Pulumi Cloud/ESC: not used" in boundary_step["run"]  # nosec B101
-    assert action["runs"]["steps"].index(resolve_step) < action["runs"]["steps"].index(  # nosec B101
-        boundary_step
-    )
-    assert action["runs"]["steps"].index(boundary_step) < action["runs"]["steps"].index(  # nosec B101
-        configure_aws_step
-    )
-    assert configure_aws_step["with"]["role-to-assume"] == (  # nosec B101
-        "${{ inputs.config-role-arn }}"
-    )
-    assert configure_aws_step["with"]["allowed-account-ids"] == (  # nosec B101
-        "${{ steps.aws-target.outputs.config_account_id }}"
-    )
-    assert "GITHUB_STEP_SUMMARY" in boundary_step["run"]  # nosec B101
-    assert all(
-        "setup-uv" not in step.get("uses", "") for step in action["runs"]["steps"]
-    )
-    assert validate_step["env"]["CI_CONFIG_ACTION_PATH"] == "${{ github.action_path }}"
-    assert (
-        'python3 -I "${CI_CONFIG_ACTION_PATH}/../../../scripts/'
-        'validate_ci_environment.py"' in validate_step["run"]
-    )
-    assert (  # nosec B101
-        "uv run" not in validate_step["run"]
-    )
-    assert "--purpose" in validate_step["run"]  # nosec B101
-    assert (  # nosec B101
-        "python3 scripts/validate_ci_environment.py" not in validate_step["run"]
-    )
-
-
-def test_multi_account_environment_docs_are_explicit() -> None:
-    """Document AWS Secrets Manager-backed fixed CI configuration."""
-    docs = "\n".join(
-        (
-            SECRETS_DOC.read_text(encoding="utf-8"),
-            (PROJECT_ROOT / "docs" / "ci-guardrails.md").read_text(encoding="utf-8"),
-            (PROJECT_ROOT / ".github" / "github-actions-secrets.md").read_text(
-                encoding="utf-8"
-            ),
-            (PROJECT_ROOT / "docs" / "ci-architecture.md").read_text(encoding="utf-8"),
-            (PROJECT_ROOT / "docs" / "security-operating-evidence.md").read_text(
-                encoding="utf-8"
-            ),
-            (PROJECT_ROOT / "docs" / "sre-operations.md").read_text(encoding="utf-8"),
-            (PROJECT_ROOT / "docs" / "aws-secrets-manager-ci-cutover.md").read_text(
-                encoding="utf-8"
-            ),
-            (
-                PROJECT_ROOT
-                / "specs"
-                / "issue-20-pulumi-esc-ci-config"
-                / "architecture.md"
-            ).read_text(encoding="utf-8"),
-        )
-    )
-    normalized_docs = docs.lower()
-
-    assert "aws secrets manager" in normalized_docs  # nosec B101
-    assert "githubciconfigread" in normalized_docs  # nosec B101
-    assert "pulumi cloud and pulumi esc are not used" in normalized_docs  # nosec B101
-    assert "pulumi_access_token" in normalized_docs  # nosec B101
-    assert "put-secret-value" in normalized_docs  # nosec B101
-    assert "get-secret-value` for verification" in normalized_docs  # nosec B101
-    assert "aws_test_pr_ci_config_role_arn" in normalized_docs  # nosec B101
-    assert "aws_prod_preview_ci_config_role_arn" in normalized_docs  # nosec B101
-    assert "githubciconfigreadrolearns" in normalized_docs  # nosec B101
-    assert "pulumi-esc.json" not in normalized_docs  # nosec B101
-    assert "pulumi/auth-actions" not in normalized_docs  # nosec B101
-    assert "pulumi/esc-action" not in normalized_docs  # nosec B101
-    assert (  # nosec B101
-        "account-configuration boundary is the pulumi esc environment"
-        not in normalized_docs
-    )
-    assert (  # nosec B101
-        "load privileged account configuration from the correct fixed esc environment"
-        not in normalized_docs
-    )
-    assert "aws secrets manager is the account-configuration boundary" in (  # nosec B101
-        normalized_docs
-    )
-    assert "pulumiescsecretsreadrolearn" not in normalized_docs  # nosec B101
-    assert "github environment" in normalized_docs  # nosec B101
-    for variable_name in (
-        "AWS_ACCOUNT_ID",
-        "AWS_PREVIEW_ROLE_ARN",
-        "AWS_APPLY_ROLE_ARN",
-        "AWS_DRIFT_ROLE_ARN",
-        "AWS_OPERATIONS_ALERT_TRIAGE_ROLE_ARN",
-        "PULUMI_BACKEND_URL",
-        "PULUMI_SECRETS_PROVIDER",
-    ):
-        assert variable_name in docs  # nosec B101
-    for secret_id in (
-        "/bootstrap-infrastructure/ci/test-pr",
-        "/bootstrap-infrastructure/ci/test",
-        "/bootstrap-infrastructure/ci/prod-preview",
-        "/bootstrap-infrastructure/ci/prod",
-    ):
-        assert secret_id in docs  # nosec B101
 
 
 def test_template_sync_workflows_keep_guardrails() -> None:
@@ -948,7 +686,7 @@ def test_quality_workflow_runs_quality_gates_on_push_and_pull_request() -> None:
 
 
 def test_policy_workflow_runs_on_push_and_pull_request() -> None:
-    """Keep Pulumi policy validation wired into the PR check surface."""
+    """Keep the tests of the pre-apply guard wired into the PR check surface."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
@@ -980,13 +718,9 @@ def test_operator_docs_are_present_and_indexed() -> None:
 def test_testing_docs_call_out_full_coverage_contract() -> None:
     """Keep the operator docs explicit about mandatory coverage contracts."""
     testing_doc = (PROJECT_ROOT / "docs" / "testing.md").read_text(encoding="utf-8")
-    guardrails_doc = (PROJECT_ROOT / "docs" / "pulumi-guardrails.md").read_text(
-        encoding="utf-8"
-    )
 
     assert "100% line coverage" in testing_doc
     assert "100% branch coverage" in testing_doc
-    assert "100% line coverage" in guardrails_doc
 
 
 def test_ci_architecture_docs_match_make_entrypoints() -> None:
@@ -1002,12 +736,8 @@ def test_ci_architecture_docs_match_make_entrypoints() -> None:
     assert "GitHub-native" in architecture_doc
     assert "CodeQL" in architecture_doc
     assert "prerequisite sanity check" in architecture_doc
-    assert "Pulumi structural tests" in architecture_doc
     assert "make ci-pr" in architecture_doc
     assert "tracked Git content" in quality_doc
-    assert "separate privileged step" in quality_doc
-    assert "excluded from `make ci-pr`" in quality_doc
-    assert "without live AWS credentials" in quality_doc
 
 
 def test_agents_guidance_keeps_make_start_wording_current() -> None:
@@ -1026,85 +756,12 @@ def test_sre_docs_map_blocking_ci_checks_back_to_local_commands() -> None:
     assert "`Maintainability` -> `make test-maintainability`" in operations_doc
     assert "`Architecture` -> `make test-architecture`" in operations_doc
     assert "`Dependency Hygiene` -> `make test-dependency-hygiene`" in operations_doc
-    assert (  # nosec B101
-        "`Coverage` -> `make test-unit && make test-integration-unprivileged && "
-        "make test-policy && make test-coverage`" in operations_doc
+    assert (
+        "`Coverage` -> `make test-unit && make test-policy && make test-coverage`"
+        in operations_doc
     )
-    assert "`Integration` -> `make test-integration-unprivileged`" in operations_doc  # nosec B101
-    assert (  # nosec B101
-        "`Local Battery` -> `make ci-guardrails-unprivileged`" in operations_doc
-    )
+    assert "`Policy` -> `make test-policy`" in operations_doc
+    assert "`Local Battery` -> `make ci-guardrails`" in operations_doc
     assert "`Bandit` -> `make test-bandit`" in operations_doc
     assert "`Yamllint` -> `make test-yaml`" in operations_doc
     assert "`Hadolint` -> `make test-dockerfile`" in operations_doc
-    assert "stack change-secrets-provider" in operations_doc  # nosec B101
-    assert "awskms://alias/ALIAS_NAME?region=REGION" in operations_doc  # nosec B101
-
-
-def test_operations_alert_backfill_requires_protected_manual_confirmation() -> None:
-    """Backfilled canonical alert issues must be protected and fingerprinted."""
-    workflow = yaml.safe_load(
-        (WORKFLOWS_DIR / "operations-alert-backfill.yml").read_text(encoding="utf-8")
-    )
-    triggers = _triggers(workflow)
-    job = workflow["jobs"]["backfill"]
-    run = job["steps"][1]["run"]
-
-    assert "workflow_dispatch" in triggers  # nosec B101
-    assert len(triggers["workflow_dispatch"]["inputs"]) <= 10  # nosec B101
-    assert "stable_event_json" in triggers["workflow_dispatch"]["inputs"]  # nosec B101
-    assert job["environment"] == "operations-alert-reconcile"  # nosec B101
-    assert workflow["permissions"] == {"contents": "read", "issues": "write"}  # nosec B101
-    assert "id-token" not in workflow["permissions"]  # nosec B101
-    assert job["steps"][0]["uses"] == (  # nosec B101
-        "actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5"
-    )
-    assert (  # nosec B101
-        "I confirm these stable fields represent the canonical operations alert stream"
-        in run
-    )
-    assert "sre_confirmation_reference must be an HTTPS URL" in run  # nosec B101
-    assert "stable_event_json.source is required" in run  # nosec B101
-    assert "python3 scripts/operations_alert_triage.py" in run  # nosec B101
-    assert r'--search "\"${fingerprint}\" in:body"' in run  # nosec B101
-    assert "gh issue create" in run  # nosec B101
-    assert "gh issue comment" in run  # nosec B101
-
-
-def test_operator_runbook_keeps_reviewed_plan_and_output_scope():
-    """Operator instructions must preserve ownership and saved-plan authority."""
-    guide = (PROJECT_ROOT / "docs/github-ci-bootstrap-stack.md").read_text()
-    for phrase in (
-        "manage_control_resources=False",
-        "PulumiAutomation",
-        "Config recorder IAM",
-        "replication IAM",
-        "retained-policy inventory",
-        "encrypted backups",
-        "checkpoint VersionId/ETag",
-        "zero-drift",
-        "github-ci-bootstrap:pulumiBackendUrl",
-        "state/test",
-        "state/prod",
-        "make pulumi-plan",
-        "make pulumi-up-plan",
-        "PULUMI_EXPECTED_SHA",
-        "governanceGithubVariables",
-        "AWS_TEST_ACCOUNT_ID",
-        "AWS_PROD_ACCOUNT_ID",
-        "AWS_TEST_PR_CI_CONFIG_ROLE_ARN",
-        "AWS_PROD_PREVIEW_CI_CONFIG_ROLE_ARN",
-        "job_workflow_ref",
-        "test-preview",
-        "governance-preview",
-        "Operator receipts are not GitHub OIDC",
-        "not exempt governor policies",
-    ):
-        assert phrase in guide
-    assert "up --stack test --yes" not in guide
-    assert "up --stack prod --yes" not in guide
-    assert "| PR guardrails preview | `test-pr` | `AWS_PREVIEW_ROLE_ARN`" in guide
-    assert (
-        "| Operations alert triage | `test` | `AWS_OPERATIONS_ALERT_TRIAGE_ROLE_ARN`"
-        in guide
-    )

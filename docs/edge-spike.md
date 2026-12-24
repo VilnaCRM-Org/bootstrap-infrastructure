@@ -139,7 +139,7 @@ only one k3d cluster at a time, and do not run it next to an E2E run or other
 heavy test runs.
 
 `make test-edge-spike` is deliberately not part of `make test`, `make ci-pr`,
-`make ci-pr-unprivileged`, `make ci` or `make test-coverage`.
+`make ci` or `make test-coverage`.
 
 ## CI job
 

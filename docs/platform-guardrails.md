@@ -85,7 +85,7 @@ request. A pull request of a fork gets the diff in the job summary only.
 
 ## Policy parity
 
-The old Pulumi policy pack has eight rules, all for AWS. The new stack has no AWS resource,
+The old Pulumi policy pack, now removed, had eight rules, all for AWS. The new stack has no AWS resource,
 and the [pre-apply guard](ci-guardrails.md) refuses every type that is not on its list.
 `tests/unit/test_policy_parity.py` proves that for each family and for IAM.
 

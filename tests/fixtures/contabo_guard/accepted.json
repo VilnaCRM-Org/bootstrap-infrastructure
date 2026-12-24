@@ -1,0 +1,55 @@
+{
+  "steps": [
+    {
+      "op": "same",
+      "urn": "urn:pulumi:main::contabo-clusters::contabo:index/instance:Instance::main-1",
+      "newState": {
+        "type": "contabo:index/instance:Instance",
+        "protect": true,
+        "retainOnDelete": true,
+        "ignoreChanges": [
+          "userData",
+          "imageId",
+          "rootPassword",
+          "sshKeys",
+          "region"
+        ]
+      }
+    },
+    {
+      "op": "same",
+      "urn": "urn:pulumi:main::contabo-clusters::contabo:index/firewall:Firewall::cluster-fw",
+      "newState": {
+        "type": "contabo:index/firewall:Firewall",
+        "protect": true,
+        "retainOnDelete": true,
+        "inputs": {
+          "rules": [
+            {
+              "inbounds": [
+                {
+                  "protocol": "udp",
+                  "action": "accept",
+                  "status": "active",
+                  "destPorts": [
+                    "51820"
+                  ],
+                  "srcCidrs": [
+                    {
+                      "ipv4s": [
+                        "203.0.113.10/32"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "instanceIds": [
+            "203850598"
+          ]
+        }
+      }
+    }
+  ]
+}
