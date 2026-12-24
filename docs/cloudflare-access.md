@@ -641,8 +641,25 @@ requests:
    - A member of `infra-admins` opens `https://cluster.vilnacrmtest.com`, logs in and gets a 404.
    - **A GitHub account outside the team must be refused by Cloudflare.** If it sees the 404, stop: the login is open.
    - `curl -sI https://cluster.vilnacrmtest.com` must answer 302 to our own team domain, or 401 with `WWW-Authenticate`. Never 200 or 404.
-3. **Route.** `serve: true`. `/pulumi test up`, then repeat the three checks: the member now sees the cluster, and the others see no change.
-   Nobody uses the view before that.
+     The same for `/mcp-readonly`.
+   - In the Cloudflare dashboard, in the OAuth settings of this application, **"Allow device authorization" must be off.** Git does not control
+     it: the provider has no such field, so neither the guard nor a drift check sees it. With it, somebody could get a login approved by a member and use
+     it on another computer.
+3. **Route.** `serve: true`, `/pulumi test up`, and then these checks in this order. **Nobody uses the view and no agent is connected before all
+   of them are good.** If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
+   1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as
+      `********`. If one is readable, take `nodes` off the rights, in the chart and in `platform/rbac/cluster-view.yaml`, and replace that secret.
+   2. Repeat the checks of step 2: the member now sees the cluster, and the others see no change.
+   3. Through the view, Kubernetes must refuse three things with `forbidden`: one harmless write (set a Deployment to the number of replicas that it
+      already has), one Secret, and the log of one pod. If Radar hides one of them itself, its answer proves nothing about the rights. Then ask
+      Kubernetes over the [emergency access](kube-access.md#emergency-access):
+
+      ```bash
+      as=system:serviceaccount:cluster-view:cluster-view
+      kubectl auth can-i patch deployments --subresource=scale -A --as="$as"   # no
+      kubectl auth can-i get secrets -A --as="$as"                             # no
+      kubectl auth can-i get pods --subresource=log -A --as="$as"              # no
+      ```
 
 **Way back:** `serve: false` and `/pulumi test up`. Keep `enabled`: the application and the record are protected, so a preview without them
 fails. Faster ways to close it are in the [design note](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
@@ -658,7 +675,7 @@ an address on the computer of the user. The provider calls this beta, and nobody
 short outage can pass unseen. The list comes from the stack files, so a new host is probed
 when its switch is merged. A served public host must answer 200. A `kube-<node>`, `status` or `cluster`
 host must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
-managed OAuth is good as well; it does not name the team. Only the
+managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. Only the
 test file names the team (`teamDomain` of `statusPage` or `clusterView`); it counts for every stack of the same
 Cloudflare account, so give the probe both files. After three failed tries the job opens the
 issue "A published hostname fails the external probe" and updates its text; the next good

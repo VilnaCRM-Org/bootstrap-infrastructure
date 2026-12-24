@@ -59,7 +59,7 @@ tests:
         equal:
           path: subjects
           value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]
-  - it: opens only the way from the connector and the ways to the API server and the DNS
+  - it: opens only the way from the connector and the way to the API server, not even DNS
     values: [../values.yaml, ../values-test.yaml]
     template: templates/networkpolicy-tool.yaml
     asserts:
@@ -75,10 +75,6 @@ tests:
       - equal:
           path: spec.egress
           value:
-            - to:
-                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
-                  podSelector: {matchLabels: {k8s-app: kube-dns}}
-              ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
             - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
               ports: [{protocol: TCP, port: 6443}]
   - it: fails without the addresses of the API servers

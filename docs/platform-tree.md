@@ -570,7 +570,8 @@ every k3s server of that environment (`wireguardIp` in
 `pulumi/clusters/Pulumi.<stack>.yaml`, which first boot writes as
 `advertise-address`). The public node addresses in `platform/tenancy/values.yaml`
 are not API server endpoints. The render fails when the list is empty or holds a
-range wider than `/12`.
+range wider than `/12`. `cluster-view` leaves out the DNS rule: its tool finds the API
+server by address, and a name lookup would be a way out.
 
 The rule names the endpoints and not the Service address. k3s runs kube-proxy in
 iptables mode, which translates the Service address in the `nat` table before the

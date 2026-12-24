@@ -1,7 +1,9 @@
 {{- if .Values.enabled }}
 # The only open paths of the namespace: the ingress connector asks the tool, and the tool
-# asks the API server. The tool has no way to the internet or to another pod but the
-# cluster DNS. Kubelet probes come from the node, which kube-router accepts.
+# asks the API server. This egress list is a security boundary: Radar sends a GET from its
+# pod to a Service for every reader (POST /api/curl/service), so each new destination is
+# open to all readers. No DNS either: Radar finds the API server by address, and a name
+# lookup is a way out. Kubelet probes come from the node, which kube-router accepts.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -25,5 +27,9 @@ spec:
         - protocol: TCP
           port: 8080
   egress:
-    {{- include "platform.apiServerEgress" . | nindent 4 }}
+    {{- range fromYamlArray (include "platform.apiServerEgress" .) }}
+    {{- if (first .to).ipBlock }}
+    {{- toYaml (list .) | nindent 4 }}
+    {{- end }}
+    {{- end }}
 {{- end }}

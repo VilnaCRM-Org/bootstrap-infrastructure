@@ -15,7 +15,6 @@ Radar come from the source of the pinned version.
 | Radar 1.24.2, as in the trials | **1.23.1** of 2026-12-04 | 1.24.0 to 1.24.2 are younger than 14 days. 1.23.1 is the newest that is old enough, and it has the fixes of both critical advisories (1.17.0 and 1.21.5) |
 | Host `<tool>.<zone>` | `cluster.<zone>` | The name stays when the tool changes |
 | `clusterView: {enabled, teamDomain}` | One more key, `serve` | The guard refuses a route to an application that is new in the same apply, because its audience tag is unknown. The gap is useful: the login can be tried while there is nothing behind it |
-| No DNS from the pod | DNS of the cluster is open | `platform.apiServerEgress` is one shared template, and it has the DNS rule |
 | A second application for the path of the agents | One application for the host | Access serves the OAuth data below the root of the host, and nothing says how that works for a path. One application also has only one audience tag |
 | ConfigMap of the Radar chart | None | Without it Radar in a cluster still refuses to change its settings |
 
@@ -54,9 +53,13 @@ The setting `zeroTrust.clusterView: {enabled, serve, teamDomain}` in both stack 
 ## Network
 
 - Namespace `cluster-view`: everything is closed (`default-deny`). The tool has one policy: ingress only from pods
-  `app.kubernetes.io/name: cloudflared` in namespace `cloudflared` on port 8080; egress only `platform.apiServerEgress`
-  (the DNS of the cluster, and the API servers of the environment on 6443). No internet and no other pod. What the tool reads can still leave in its
-  answers, and in principle as names that the DNS of the cluster asks outside.
+  `app.kubernetes.io/name: cloudflared` in namespace `cloudflared` on port 8080; egress only to
+  the API servers of the environment on 6443. No DNS, no internet and no other pod. What the tool reads can leave only in its answers.
+- **This egress list is a security boundary.** `POST /api/curl/service` of Radar has no switch: every reader can let the pod send a GET to a Service, and
+  without a login of its own Radar does not ask for a right. Only the network stops it. So each new destination in this policy, for
+  example the metrics store, is open to all readers, and needs the same review as a new right.
+- **Why no DNS:** by the source of 1.23.1 the start needs only the API server, and finds it by the address in `KUBERNETES_SERVICE_HOST`. Names are looked up
+  only for things that are closed here in any case: metrics, registries, updates, the GET above. Not tried in a container yet.
 - `cloudflared`: one more egress rule to that pod and port, with the switch `clusterView.enabled`.
 - The pod mounts the token itself (projected, one hour), only in the container that asks the API server.
 
@@ -126,13 +129,22 @@ claude mcp add --transport http --scope user vilna-prod https://cluster.vilnacrm
    off. The network policy closes the internet in any case.
 5. **What else may the agent do?** Text from the cluster is data, and it can carry an order for the agent. An agent with this view must not hold write tools that
    run without a question, nor an open admin tunnel.
-6. **Who read what?** Nobody can say. The API server sees one account for all, and there is no log of the objects that were read. The Access log names only who
-   logged in, and when.
+6. **Who read what?** Half of the answer exists. Radar writes a line for each HTTP request (method, path, status) and for most calls of an MCP tool (tool, kind,
+   namespace, but not the name of the object) to its output. **The person is missing:** the API server sees one account for all, and Radar sees only the connector. The lines
+   end with the pod. The Access log of Cloudflare names who logged in, and when, but not what was read.
+
+   **Condition before prod:** see these lines in test, check how long Cloudflare keeps the Access login log, and record here that the owner accepts what is
+   missing.
 
 Empty on purpose: logs, Secrets, ConfigMaps, Helm releases and the charts of the metrics store, which the pod cannot reach.
 
 ## Order
 
 [docs/cloudflare-access.md](../../docs/cloudflare-access.md#cluster-view) has the steps. In short: the login first, prove that it refuses a person
-outside the team, then the route. Prod follows in the same way, with the rights (`values-prod.yaml`), the switch in `cloudflared` and `enabled` in one change.
-Before prod, write the measured memory into `resources` and look at the pod once with these exact rights.
+outside the team and that "Allow device authorization" is off, then the route.
+
+Right after `serve: true`, before any agent is connected, a member looks at the annotation `k3s.io/node-args` of a node in the browser. If a secret is not masked
+there, `nodes` leaves the rights. Then one harmless write, one Secret and one pod log through the view must be refused by Kubernetes. Only then does anybody use it.
+
+Prod follows in the same way, with the rights (`values-prod.yaml`), the switch in `cloudflared` and `enabled` in one change.
+Before prod, write the measured memory into `resources`, look at the pod once with these exact rights, and meet the condition of question 6.

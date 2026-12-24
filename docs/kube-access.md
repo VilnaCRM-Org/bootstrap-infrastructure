@@ -13,7 +13,7 @@ Every change still goes through git and Argo CD. Owner decision of 2026-12-24.
 
 ## Open the view
 
-It works after both steps of [Cloudflare Access](cloudflare-access.md#cluster-view), not before.
+It works after all steps of [Cloudflare Access](cloudflare-access.md#cluster-view) and their checks, not before.
 
 - **In a browser:** `https://cluster.vilnacrmtest.com`, with the GitHub login. A session lasts 8 hours. The tool is
   [Radar](https://github.com/skyhook-io/radar). Pages for closed kinds are empty, and a button that changes something ends in an error.
@@ -74,7 +74,8 @@ subresource, a write verb and the closed kinds.
 
 The nodes are on the list although k3s copies its own configuration into their annotation `k3s.io/node-args`. The pinned
 k3s v1.34.13+k3s1 writes `********` there for every secret that our bootstrap sets: the cluster token and both S3 keys of the etcd
-snapshots. This is read from its source, not seen on a node yet. A unit test fails when the k3s version or the secrets change.
+snapshots. This is read from its source, not seen on a node yet, so a member looks at it first
+([step 3](cloudflare-access.md#cluster-view)). A unit test fails when the k3s version or the secrets change.
 
 **Take the rights away:** set `enabled: false` in `platform/addons/cluster-view/values-<env>.yaml` with the new digest. Argo CD
 removes the account, its rights and the tool about 3 minutes after the merge, and every token of the account dies with it. The

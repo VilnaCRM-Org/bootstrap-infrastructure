@@ -74,6 +74,7 @@ def test_hosts_of_the_test_stack() -> None:
     assert probe.targets(config, probe.access_teams([config])) == [
         probe.Target(f"app.{zone}", False),
         probe.Target(f"cluster.{zone}", True, team, agents=True),
+        probe.Target(f"cluster.{zone}", True, team, agents=True, path="/mcp-readonly"),
         probe.Target(f"kube-rehearsal-1.{zone}", True, team),
         probe.Target(f"status.{zone}", True, team),
         probe.Target(zone, False),
@@ -156,6 +157,18 @@ def test_the_host_of_the_agents_may_ask_for_a_login_with_401(
     target = probe.Target("a.test", True, "team", agents)
     found = probe.problem(_opener(status, None, challenge), target)
     assert (found is None) is good
+
+
+def test_the_path_of_the_agents_is_asked() -> None:
+    asked: list[str] = []
+
+    def open_(call: Any, timeout: int) -> _Answer:
+        asked.append(call.full_url)
+        return _Answer(200)
+
+    target = probe.Target("a.test", True, "team", True, probe.AGENT_PATH)
+    assert probe.problem(open_, target) is not None
+    assert asked == ["https://a.test/mcp-readonly"]
 
 
 def test_the_view_names_the_team_too() -> None:

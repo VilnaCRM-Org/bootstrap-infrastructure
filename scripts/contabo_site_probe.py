@@ -8,7 +8,8 @@ pre-apply guard, so a new host is probed without a change here:
   login page of our own Access team, so a lost or foreign login is found as well;
 * the host with a login for agents (managed OAuth) may also refuse with 401, because
   Access takes a client that is no browser for an agent. The answer must then point to
-  the login data below the host itself. It does not name the team.
+  the login data below the host itself. It does not name the team. The path of the
+  agents is probed as well, because an application for one path could open it alone.
 
 An Access team belongs to a Cloudflare account. The stack that names it
 (``teamDomain`` of ``statusPage`` or ``clusterView``) counts for every stack of the
@@ -41,6 +42,10 @@ PAUSE = 20
 PAGE_KEYS = frozenset({"apex", "www", "app"})
 
 
+# Radar serves its read-only tools for agents here (docs/kube-access.md).
+AGENT_PATH = "/mcp-readonly"
+
+
 @dataclass(frozen=True)
 class Target:
     """One hostname and whether it must ask for a login, and of which team."""
@@ -49,6 +54,7 @@ class Target:
     login: bool
     team: str | None = None
     agents: bool = False
+    path: str = "/"
 
 
 def access_teams(configs: Sequence[guard.StackConfig]) -> dict[str, str]:
@@ -68,21 +74,22 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
         if type_token == guard.ZT_ACCESS_APPLICATION_TYPE:
             team = teams.get(str(config.account_id))
             agents = "oauthConfiguration" in item.inputs
-            found.append(Target(item.inputs["domain"], True, team, agents))
+            for path in ("/", AGENT_PATH) if agents else ("/",):
+                found.append(Target(item.inputs["domain"], True, team, agents, path))
         elif name.startswith("zt-dns-public-") and config.public_serve:
             if name.removeprefix("zt-dns-public-") in PAGE_KEYS:
                 found.append(Target(item.inputs["name"], False))
-    return sorted(found, key=lambda target: target.host)
+    return sorted(found, key=lambda target: (target.host, target.path))
 
 
-def _answer(opener: Opener, host: str) -> tuple[int, str, str]:
+def _answer(opener: Opener, address: str) -> tuple[int, str, str]:
     """Return the status, the redirect host and the login challenge of one request."""
     headers = {
         "User-Agent": "vilna-site-probe",
         "Accept": "text/html",
         "Cache-Control": "no-cache",
     }
-    call = urllib.request.Request(f"https://{host}/", headers=headers)
+    call = urllib.request.Request(f"https://{address}", headers=headers)
     try:
         with opener(call, timeout=TIMEOUT) as got:
             return got.status, "", ""
@@ -105,7 +112,7 @@ def _agent_login(status: int, challenge: str, host: str) -> bool:
 def problem(opener: Opener, target: Target) -> str | None:
     """Return what is wrong with one host, or None."""
     try:
-        status, location, challenge = _answer(opener, target.host)
+        status, location, challenge = _answer(opener, target.host + target.path)
     except (OSError, HTTPException, ValueError) as error:
         return type(error).__name__
     if not target.login:
@@ -147,7 +154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for target in found:
             result = probe(opener, target, time.sleep)
             failed = failed or result is not None
-            print(f"- {target.host}: {result or 'ok'}")
+            print(f"- {target.host}{target.path.rstrip('/')}: {result or 'ok'}")
     return 1 if failed else 0
 
 
