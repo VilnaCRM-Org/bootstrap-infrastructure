@@ -28,7 +28,6 @@ import re
 import subprocess  # nosec B404 - fixed argv only, shell=False throughout
 import sys
 import time
-import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -116,7 +115,7 @@ def system_fetch(url: str) -> bytes:
     try:
         with urllib.request.urlopen(url, timeout=300) as response:  # nosec B310
             return response.read()
-    except (urllib.error.URLError, OSError) as exc:
+    except OSError as exc:
         raise NodeOpsError(f"download failed ({type(exc).__name__})") from exc
 
 

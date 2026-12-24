@@ -9,10 +9,10 @@ restoreDrill:
   # with `pg`. With it, the state of that many hours ago is restored, and only read,
   # because nothing is left to compare it with.
   drills:
-    latest:
-      schedule: "17 2 * * 0"
     # 13 days and 23 hours, for a cluster with a recovery window of 14 days (FR-15).
     # window: {schedule: "17 4 * * 0", ageHours: 335}
+    latest:
+      schedule: "17 2 * * 0"
   # A query for each database that must give `t`, in place of `SELECT true`.
   smoke: {}
   # `pg` archives an open WAL segment after 60 seconds.
