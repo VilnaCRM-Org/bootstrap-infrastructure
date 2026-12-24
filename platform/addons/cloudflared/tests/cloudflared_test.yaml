@@ -152,6 +152,7 @@ tests:
       - lengthEqual: {path: spec.egress, count: 3}
   - it: test adds only the status page and the cluster view as origins
     values: [../values.yaml, ../values-test.yaml]
+    set: {clusterView: {enabled: true}}
     template: templates/networkpolicy.yaml
     asserts:
       - equal:

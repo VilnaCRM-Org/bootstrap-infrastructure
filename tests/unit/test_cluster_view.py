@@ -56,6 +56,15 @@ WANTED = {
     ("apps", "deployments"),
 }
 
+# The committed switches: the tool with its rights, the way through the connector, and
+# the login at Cloudflare. To close the view, change its row here together with the
+# switch (docs/kube-access.md, "Close the view").
+SWITCHES = {
+    "local": {"tool": False, "way": False, "login": False},
+    "test": {"tool": True, "way": True, "login": True},
+    "prod": {"tool": False, "way": False, "login": False},
+}
+
 
 def load(path: str) -> Any:
     return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
@@ -110,10 +119,11 @@ def test_the_add_on_and_the_tunnel_agree(env: str, stack: str) -> None:
         load("platform/addons/cloudflared/values.yaml"),
         load(f"platform/addons/cloudflared/values-{env}.yaml"),
     )
-    # The way through the connector is open only where the tool runs, and the host
-    # gets a route only where both are on.
-    assert connector["clusterView"]["enabled"] is values["enabled"]
-    assert values["enabled"] or not config.view_access_team
+    assert {
+        "tool": values["enabled"],
+        "way": connector["clusterView"]["enabled"],
+        "login": config.view_access_team is not None,
+    } == SWITCHES[env]
     assert config.view_access_team or not config.view_serve
 
 
@@ -124,17 +134,15 @@ def test_the_tool_has_the_fixes_of_both_critical_advisories() -> None:
     assert tuple(int(part) for part in image["tag"].split(".")) >= (1, 21, 5)
 
 
-@pytest.mark.parametrize(
-    ("env", "rights", "namespace"),
-    [("local", False, True), ("test", True, True), ("prod", False, True)],
-)
-def test_test_goes_first(env: str, rights: bool, namespace: bool) -> None:
+@pytest.mark.parametrize("env", pt.ENVIRONMENTS)
+def test_test_goes_first(env: str) -> None:
     def merged(addon: str) -> Any:
         base = load(f"platform/addons/{addon}/values.yaml")
         return pt._merge(base, load(f"platform/addons/{addon}/values-{env}.yaml"))
 
-    assert merged(NAME)["enabled"] is rights
-    assert merged("namespaces")["namespaces"][NAME]["enabled"] is namespace
+    assert merged(NAME)["enabled"] is SWITCHES[env]["tool"]
+    assert merged("cloudflared")["clusterView"]["enabled"] is SWITCHES[env]["way"]
+    assert merged("namespaces")["namespaces"][NAME]["enabled"] is True
 
 
 def test_the_closed_network_has_no_switch() -> None:

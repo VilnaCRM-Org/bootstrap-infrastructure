@@ -577,5 +577,16 @@ def test_renew_needs_access(home: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert "there is no access to renew" in capsys.readouterr().err
 
 
+def test_renew_needs_the_ca_before_it_changes_anything(
+    home: Path, cluster: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (home / "test-ca.crt").unlink()
+    before = {item.name: item.read_bytes() for item in home.iterdir()}
+    assert _run(home, "renew") == 1
+    assert "test-ca.crt is missing" in capsys.readouterr().err
+    assert {item.name: item.read_bytes() for item in home.iterdir()} == before
+    assert not (cluster / "calls").exists()
+
+
 def test_both_clusters_can_be_open_at_once() -> None:
     assert len(set(access.PORTS.values())) == len(access.PORTS) == len(access.NODES)

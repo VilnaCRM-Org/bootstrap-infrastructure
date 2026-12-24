@@ -349,6 +349,8 @@ def renew(identity: Identity) -> Path:
     admin = identity.file("yaml")
     if not admin.is_file():
         raise AccessError(f"{admin} is missing: there is no access to renew")
+    if not identity.ca.is_file():
+        raise AccessError(f"{identity.ca} is missing: copy the CA of the cluster there")
     with tempfile.TemporaryDirectory(dir=identity.directory) as folder:
         fresh = replace(identity, directory=Path(folder))
         request(fresh)

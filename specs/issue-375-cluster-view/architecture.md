@@ -65,14 +65,14 @@ The setting `zeroTrust.clusterView: {enabled, serve, teamDomain}` in both stack 
 
 ## Closing it, the fastest first
 
-1. **The egress rule in `cloudflared`** (`clusterView.enabled: false`) is the fastest cut in git: one switch in a small add-on. The connector then reaches no pod of the view, and the
+1. **The egress rule in `cloudflared`** (`clusterView.enabled: false`) is the fastest cut in git: one switch in a small add-on, with its digest and one row of a test ([the files](../../docs/kube-access.md#what-the-view-may-read), "Close the view"). The connector then reaches no pod of the view, and the
    account, the rights and the pod stay for the investigation. About 3 minutes after the merge. A connection that is open already
    may go on, because a NetworkPolicy judges new ones, so restart the connector pods if that matters.
 2. Without git, the owner does two things in the Cloudflare dashboard, on the Access application `cluster.<zone>`, in this order. **Both are
    needed.** First remove its policy, so nobody gets a new login. Then use "Revoke existing tokens", which ends the
    sessions that exist. Only the first leaves an open session valid for up to 8 hours. Only the second lets the same
    person log in again at once. The next Pulumi preview shows the missing policy.
-3. `enabled: false` in `cluster-view` removes the account, the rights and the tool. The closed NetworkPolicy always stays, because Argo CD does not
+3. `enabled: false` in `cluster-view` removes the account, the rights and the tool. The same place lists its files. The closed NetworkPolicy always stays, because Argo CD does not
    empty an Application by itself. The tool must keep this: every object of it hangs on the switch, and `default-deny` never does.
 
 ## How an agent logs in without a long-lived secret

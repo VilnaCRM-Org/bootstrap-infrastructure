@@ -41,17 +41,20 @@ tests:
       - {hasDocuments: {count: 0}, template: templates/networkpolicy-tool.yaml}
   - it: mounts the token of the account into no pod by itself
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/serviceaccount.yaml
     asserts:
       - equal: {path: metadata.name, value: cluster-view}
       - equal: {path: automountServiceAccountToken, value: false}
   - it: closes the network of every pod in the namespace
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/networkpolicy.yaml
     asserts:
       - equal: {path: spec, value: {podSelector: {}, policyTypes: [Ingress, Egress]}}
   - it: gives the rights to this account alone
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/rbac.yaml
     asserts:
       - hasDocuments: {count: 2}
@@ -61,6 +64,7 @@ tests:
           value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]
   - it: opens only the way from the connector and the way to the API server, not even DNS
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/networkpolicy-tool.yaml
     asserts:
       - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: cluster-view}}
@@ -85,6 +89,7 @@ tests:
       - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
   - it: offers one Service for the connector
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/service.yaml
     asserts:
       - equal: {path: spec.type, value: ClusterIP}
@@ -92,6 +97,7 @@ tests:
       - equal: {path: spec.ports, value: [{name: http, port: 80, targetPort: http}]}
   - it: runs the pinned tool with every way to write or to call out switched off
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/deployment.yaml
     asserts:
       - equal: {path: spec.replicas, value: 1}
@@ -131,6 +137,7 @@ tests:
       - failedTemplate: {errorMessage: host must name the public host of the view}
   - it: hardens the pod and gives it only a token of one hour
     values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
     template: templates/deployment.yaml
     asserts:
       - equal: {path: spec.template.spec.serviceAccountName, value: cluster-view}

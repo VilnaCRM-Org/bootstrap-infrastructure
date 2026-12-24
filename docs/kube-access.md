@@ -66,7 +66,7 @@ only the empty namespace, and gets the rights with the tool, after it works in t
 A tool shows an error or an empty page for a closed kind. That is right; do not add a right to make a page work.
 
 What the rights cannot close: a pod spec shows the literal values of its environment variables, and events and conditions can
-quote an error text. The specs come from this public repository. Everything that an agent reads goes to the provider of
+quote an error text. The specs come from this public repository and from the public charts of the services, so no literal secret may be in either. Everything that an agent reads goes to the provider of
 its model. Kubernetes also gives every account its defaults: the list of API kinds, the version, and the question "may I".
 
 `platform/rbac/cluster-view.yaml` pins the rights (PT015), and `tests/unit/test_cluster_view.py` refuses a wildcard, a
@@ -75,9 +75,17 @@ subresource, a write verb and the closed kinds.
 The nodes are on the list although k3s copies its own configuration into their annotation `k3s.io/node-args`. The pinned
 k3s v1.34.13+k3s1 writes `********` there for every secret that our bootstrap sets: the cluster token and both S3 keys of the etcd
 snapshots. This is read from its source, not seen on a node yet, so a member looks at it first
-([step 3](cloudflare-access.md#cluster-view)). A unit test fails when the k3s version or the secrets change.
+([step 4](cloudflare-access.md#cluster-view)). A unit test fails when the k3s version or the secrets change.
 
-**Take the rights away:** set `enabled: false` in `platform/addons/cluster-view/values-<env>.yaml` with the new digest. Argo CD
+**Close the view:** one switch, in one small pull request. All three files change together, or the checks of the pull request are red.
+
+| | Only the way to it (fastest cut) | The account, its rights and the tool |
+| --- | --- | --- |
+| Switch | `clusterView.enabled: false` in `platform/addons/cloudflared/values-<env>.yaml` | `enabled: false` in `platform/addons/cluster-view/values-<env>.yaml` |
+| New digest in `platform/versions.yaml` | `addons.cloudflared.chart.digest`, from `uv run python scripts/platform_versions.py digest --chart platform/addons/cloudflared` | `addons.cluster-view.chart.digest`, the same command with `platform/addons/cluster-view` |
+| Row of the environment in `SWITCHES`, `tests/unit/test_cluster_view.py` | `"way": False` | `"tool": False` |
+
+**Take the rights away:** the right column. Argo CD
 removes the account, its rights and the tool about 3 minutes after the merge, and every token of the account dies with it. The
 closed NetworkPolicy stays on purpose: Argo CD does not empty an Application by itself, so without a last object it
 would remove nothing at all ([why](platform-tree.md#turn-it-off)). Deleting the objects by hand does not help while the switch is on,

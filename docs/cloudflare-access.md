@@ -645,7 +645,13 @@ requests:
    - In the Cloudflare dashboard, in the OAuth settings of this application, **"Allow device authorization" must be off.** Git does not control
      it: the provider has no such field, so neither the guard nor a drift check sees it. With it, somebody could get a login approved by a member and use
      it on another computer.
-3. **Route.** Hard condition: the login is proven, all of step 2. Radar has no login of its own and warns at each start that remote clients need none.
+3. **Prepare the route.**
+   - `https://status.vilnacrmtest.com` must show the Applications `cluster-view`, `namespaces` and `cloudflared` as Synced and Healthy. The 404
+     of the host says nothing about it. If the first sync failed because the namespace was not there yet, see
+     [If the first sync fails](platform-tree.md#if-the-first-sync-fails).
+   - Set up the [emergency access](kube-access.md#emergency-access) for test now. A check of step 4 needs it, and setting it up takes the
+     test server away for some minutes.
+4. **Route.** Hard condition: the login is proven, all of step 2. Radar has no login of its own and warns at each start that remote clients need none.
    That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true`, `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all
    of them are good.** If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
    1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as
@@ -653,18 +659,22 @@ requests:
    2. Repeat the checks of step 2: the member now sees the cluster, and the others see no change.
    3. Through the view, Kubernetes must refuse three things with `forbidden`: one harmless write (set a Deployment to the number of replicas that it
       already has), one Secret, and the log of one pod. If Radar hides one of them itself, its answer proves nothing about the rights. Then ask
-      Kubernetes over the [emergency access](kube-access.md#emergency-access):
+      Kubernetes over the [emergency access](kube-access.md#emergency-access), with its tunnel open and `ME` set to your login:
 
       ```bash
+      export KUBECONFIG=~/.config/vilna-kube/test-$ME.yaml
       as=system:serviceaccount:cluster-view:cluster-view
+      kubectl auth can-i list pods -A --as="$as"                               # yes
       kubectl auth can-i patch deployments --subresource=scale -A --as="$as"   # no
       kubectl auth can-i get secrets -A --as="$as"                             # no
       kubectl auth can-i get pods --subresource=log -A --as="$as"              # no
       ```
 
+      The first answer must be `yes`. If it is `no`, the name or the cluster is wrong, and the other answers prove nothing.
+
       In the local trial Kubernetes refused the write and the log, but Radar itself refused the Secret, so do ask for that one.
    4. Open the pages `issues`, `helm` and `resources/services`. Each hung once in the automatic browser of the local trial, probably because of the test script.
-4. **After a day of real use** look at the memory of the pod. The numbers of the trial are in the
+5. **After a day of real use** look at the memory of the pod. The numbers of the trial are in the
    [design note](../specs/issue-375-cluster-view/architecture.md#measured).
 
 **Way back:** `serve: false` and `/pulumi test up`. Keep `enabled`: the application and the record are protected, so a preview without them
