@@ -61,7 +61,8 @@ images:
 # meaning as `mode` above.
 hygiene:
   mode: Audit
-# The images of every other namespace except kube-system (S6.7, FR-37). Own switch too.
+# The images of every other namespace except kube-system and `systemNamespaces` (S6.7,
+# FR-37). Own switch too.
 platformImages:
   mode: Audit
   # More namespaces like kube-system, where the cluster itself starts images by tag. The

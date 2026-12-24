@@ -14,7 +14,7 @@ policy, whoever sends it.
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
-| `vilna-platform-images` | Outside the service namespaces, `holding-page` and `kube-system`: an image without a digest, with the tag `latest`, or from ECR |
+| `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
 | `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
@@ -264,6 +264,8 @@ with the real policies.
    on Jobs it does that in the name of Argo Rollouts (`kubectl --as`), so the kubeconfig
    needs the right to impersonate it. Where Argo Rollouts may create no Job, it says so.
    A platform namespace that is being deleted accepts no pod, so it is named and not checked.
+   Each namespace that `vilna-platform-images` leaves out is named too: read that list, because
+   nothing there was checked. In test and prod it holds only `holding-page` and `kube-system`.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
    the mode to `Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.

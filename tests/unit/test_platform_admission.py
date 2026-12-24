@@ -68,7 +68,7 @@ class Cluster:
         self.verdicts[key(pa.opaque("holding-page"))] = pa.ROUTE_POLICY
         for policy, item in pa._tenancy_probes("holding-page"):
             self.verdicts[key(item)] = policy
-        for namespace in ("default", "argocd"):
+        for namespace in ("default", "argocd", "service"):
             policy, item = pa._platform_probe(namespace)
             self.verdicts[key(item)] = policy
         probe = {"image": f"example.invalid/{pa.PROBE}{pa.DIGEST}"}
@@ -79,7 +79,7 @@ class Cluster:
         self.debug = pa.IMAGE_POLICY
         self.namespaces = ["website", "website-test"]
         self.ending: set[str] = set()
-        self.left_out = ["service", "holding-page", "kube-system"]
+        self.left_out = ["holding-page", "kube-system"]
         self.live: dict[str, list[Any]] = {
             name: [] for name in (*self.namespaces, "holding-page")
         }
@@ -124,10 +124,21 @@ class Cluster:
             ]
             return json.dumps({"items": items})
         if "get validatingadmissionpolicies" in joined:
-            names = self.route_namespaces["namespaces"]
+            key, names = (
+                "kubernetes.io/metadata.name",
+                self.route_namespaces["namespaces"],
+            )
+            expressions = [{"key": key, "operator": "In", "values": names}]
             if pa.PLATFORM_IMAGE_POLICY in argv:
-                names = self.left_out
-            selector = {"matchExpressions": [{"values": names}]}
+                expressions = [
+                    {
+                        "key": "vilna.io/tier",
+                        "operator": "NotIn",
+                        "values": ["service"],
+                    },
+                    {"key": key, "operator": "NotIn", "values": self.left_out},
+                ]
+            selector = {"matchExpressions": expressions}
             constraints = {"namespaceSelector": selector}
             return json.dumps({"spec": {"matchConstraints": constraints}})
         space = argv[argv.index("--namespace") + 1]
@@ -479,8 +490,20 @@ def test_the_review_covers_the_images_of_the_platform(capsys: Any) -> None:
     captured = capsys.readouterr()
     assert "violation: argocd/Pod/redis: " in captured.err
     assert policy in captured.err
-    assert "kube-system" not in captured.out
-    assert "local-path-storage" not in captured.out
+    # What the live policy leaves out is named, so a wrong entry there shows.
+    for namespace in ("kube-system", "local-path-storage"):
+        assert f"vilna-platform-images leaves out {namespace}" in captured.out
+        assert f"pods in {namespace}" not in captured.out
+
+
+def test_the_review_checks_a_namespace_with_the_name_of_the_tier(capsys: Any) -> None:
+    """`service` in the selector is the value of a label, not a namespace."""
+    cluster = Cluster("Audit")
+    cluster.namespaces.append("service")
+    _, bad = pa._platform_probe("service")
+    cluster.pods["service"] = [bad]
+    assert cluster.main("review") == 1
+    assert "violation: service/Pod/" in capsys.readouterr().err
 
 
 def test_the_review_skips_a_namespace_that_is_being_deleted(capsys: Any) -> None:
