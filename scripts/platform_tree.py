@@ -191,6 +191,11 @@ TEST_ONLY_SWITCHES = (
 )
 # FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
 MONITORING_CRDS_ADDON = "monitoring-crds"
+# A HorizontalPodAutoscaler (autoscaling/v2) adds pods, not nodes, and is allowed.
+NODE_AUTOSCALER = re.compile(
+    r"(?im)^(?:[^#\n]*\bimage:|apiVersion:)\s*[\"']?"
+    r"(\S*(?:autoscaler|karpenter|autoscaling\.k8s\.io)[^\s\"']*)"
+)
 MONITORING_GROUP = "monitoring.coreos.com"
 MONITORING_PLURALS = ("prometheusrules", "servicemonitors")
 OBSERVABILITY_ADDON = "observability"
@@ -1543,6 +1548,14 @@ def monitoring_crd_problem(addon: str, rendered: str) -> str | None:
     if got == want:
         return None
     return f"{MONITORING_GROUP} CRDs must be exactly {want}, got {got}"
+
+
+def node_autoscaler_problem(rendered: str) -> str | None:
+    """Why one render brings a node autoscaler: a grown cluster is a stack change."""
+    found = NODE_AUTOSCALER.search(rendered)
+    if not found:
+        return None
+    return f"node autoscaler {found[1]}: docs/runbooks/grow-rule.md is the only way"
 
 
 def _check_root(ck: Checker) -> None:
@@ -2941,18 +2954,26 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
-def _monitoring_crd_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
-    """PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two."""
+def _addon_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT016 and PT018 on every add-on, rendered as test and prod.
+
+    PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two.
+    PT018: no add-on brings a node autoscaler.
+    """
     findings = []
     for name in _addon_dirs(root):
         for env in ("test", "prod"):
             rendered = render_enabled_addon(root, name, env, helm, runner)
-            message = monitoring_crd_problem(name, rendered)
-            if message:
-                where = f"render[{env}]"
-                findings.append(
-                    Finding("PT016", f"{ADDONS_DIR}/{name}", where, message)
-                )
+            problems = {
+                "PT016": monitoring_crd_problem(name, rendered),
+                "PT018": node_autoscaler_problem(rendered),
+            }
+            where = f"render[{env}]"
+            findings += [
+                Finding(rule, f"{ADDONS_DIR}/{name}", where, message)
+                for rule, message in problems.items()
+                if message
+            ]
     return findings
 
 
@@ -3035,7 +3056,7 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
         findings += _rbac_findings(Path(args.root), args.helm, deps.runner)
-        findings += _monitoring_crd_findings(Path(args.root), args.helm, deps.runner)
+        findings += _addon_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0

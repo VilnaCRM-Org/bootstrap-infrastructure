@@ -1,0 +1,29 @@
+# Restore drill of the cluster `pg` (docs/runbooks/postgresql-restore.md). The keys
+# `cluster` and `databases` are those of the add-on databases, whose operator watches only
+# its own namespace: the files of this chart move there, and only `restoreDrill` is new.
+restoreDrill:
+  enabled: false
+  # The interpreter of the script; repository, tag and digest are set when it moves.
+  pythonImage: {repository: "", tag: "", digest: ""}
+  # One CronJob for each entry. Without `ageHours` the newest state is restored and compared
+  # with `pg`. With it, the state of that many hours ago is restored, and only read,
+  # because nothing is left to compare it with.
+  drills:
+    # 13 days and 23 hours, for a cluster with a recovery window of 14 days (FR-15).
+    # window: {schedule: "17 4 * * 0", ageHours: 335}
+    latest:
+      schedule: "17 2 * * 0"
+  # A query for each database that must give `t`, in place of `SELECT true`.
+  smoke: {}
+  # `pg` archives an open WAL segment after 60 seconds.
+  settleSeconds: 90
+  # A restore that takes longer fails. The whole Job gets 30 minutes more.
+  restoreMinutes: 60
+  storage: {size: 10Gi, storageClass: local-path}
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+cluster:
+  image: {repository: "", tag: "", digest: ""}
+  parameters: {}
+databases: {}

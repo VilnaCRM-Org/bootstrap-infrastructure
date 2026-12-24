@@ -2368,6 +2368,39 @@ def test_pt016_an_operator_crd_in_any_enabled_addon_fails_the_check(
     assert "--include-crds" in runner.seen[-1]
 
 
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("        image: registry.k8s.io/autoscaling/cluster-autoscaler:v1.34.2", True),
+        ('      - image: "public.ecr.aws/karpenter/controller:1.8.1"', True),
+        ("apiVersion: karpenter.sh/v1", True),
+        ("apiVersion: autoscaling.k8s.io/v1", True),
+        ("apiVersion: autoscaling/v2", False),
+        ("  # image: cluster-autoscaler", False),
+        ("  name: cluster-autoscaler-dashboard", False),
+    ],
+)
+def test_pt018_no_addon_brings_a_node_autoscaler(
+    tree: Path, tmp_path: Path, capsys: Any, line: str, found: bool
+) -> None:
+    helm = write(tmp_path, "helm", "#!/bin/sh\n")
+    # The other rules see an object that they do not know.
+    doc = line if line.startswith("apiVersion") else f"spec:\n{line}"
+    runner = fake_helm(class_render())
+
+    def render(argv: Any, *args: Any, **kwargs: Any) -> Any:
+        result = runner(argv, *args, **kwargs)
+        if "enabled=true" in argv:
+            result.stdout += f"\n---\n{doc}\n"
+        return result
+
+    argv = ["check", "--root", str(tree), "--helm", str(helm)]
+    assert pt.main(argv, pt.Deps(runner=render)) == int(found)
+    err = capsys.readouterr().err
+    for env in ("test", "prod"):
+        assert (f"PT018 {ADDON} render[{env}]: node autoscaler" in err) is found
+
+
 def test_cli_check_helm_must_be_a_file(tree: Path, capsys: Any) -> None:
     argv = ["check", "--root", str(tree), "--helm", str(tree / "nope")]
     assert pt.main(argv) == 2

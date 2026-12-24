@@ -161,7 +161,7 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests))
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) charts/restore-drill
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/rules.yaml \
 		--tests $(OBSERVABILITY_TESTS:%=tests/fixtures/platform/observability/%)
@@ -240,6 +240,10 @@ contabo-network-check: ## Probe the public node addresses from nodeCidrs with TC
 	for item in $$CHECK_ADDRESS; do set -- "$$@" --address "$$item"; done; \
 	if [ -n "$$CHECK_OUTPUT" ]; then set -- "$$@" --output "$$CHECK_OUTPUT"; fi; \
 	uv run python scripts/contabo_network_check.py "$$@"
+
+.PHONY: test-runbooks
+test-runbooks: ## Check the runbook inventory, owners, drill dates, links and named commands (S22.4); prints what was never tried live.
+	uv run python scripts/runbook_inventory.py
 
 comma := ,
 
