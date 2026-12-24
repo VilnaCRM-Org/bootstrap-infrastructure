@@ -117,9 +117,14 @@ def _clean_run(
     input_text: str | None = None,
     env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a command without any AWS variable of the developer (S10.5)."""
+    """Run a command without any AWS variable of the developer (S10.5).
+
+    An image has no attestation, which holds the time of its build: the same files then
+    give the same digest, and a deployment of them restarts no pod.
+    """
     given = os.environ if env is None else env
     kept = {key: val for key, val in given.items() if not _AWS_VARIABLE.match(key)}
+    kept["BUILDX_NO_DEFAULT_ATTESTATIONS"] = "1"
     return pt._run(argv, timeout=timeout, input_text=input_text, env=kept)
 
 
@@ -611,6 +616,37 @@ def _holds(run: Local, revision: Any, commit: str) -> bool:
     return run.deps.runner(argv, timeout=60).returncode == 0
 
 
+def _hooks_done(run: Local, name: str, operation: Any) -> bool:
+    """Whether the hook Jobs of a sync that Argo CD calls successful really are.
+
+    Its cache may still hold the Job of the sync before under the same name, and then it
+    takes the result of that one. A Job that is gone was deleted after its success.
+    """
+    results = pt._dig(operation, "syncResult", "resources")
+    for item in results if isinstance(results, list) else []:
+        if item.get("kind") != "Job" or not item.get("hookType"):
+            continue
+        job = f"jobs.batch/{item['name']}"
+        found = ("get", job, "--ignore-not-found", "-o", "json")
+        text = run.kube.run("--namespace", str(item["namespace"]), *found)
+        if not text.strip():
+            continue
+        status = json.loads(text).get("status", {})
+        conditions = {
+            condition["type"]: condition
+            for condition in status.get("conditions", [])
+            if condition["status"] == "True"
+        }
+        if "Failed" in conditions:
+            reason = conditions["Failed"].get("message")
+            raise pt.E2EError(
+                f"Argo CD could not install {name}: Job/{item['name']}: {reason}"
+            )
+        if "Complete" not in conditions:
+            return False
+    return True
+
+
 def _settled(run: Local, name: str, app: Any, commit: str, since: datetime) -> bool:
     """Whether the sync of this deployment, with every hook Job, succeeded.
 
@@ -629,7 +665,7 @@ def _settled(run: Local, name: str, app: Any, commit: str, since: datetime) -> b
     if phase in ("Running", "Terminating"):
         return False
     if _holds(run, pt._dig(operation, "syncResult", "revision"), commit):
-        return phase == "Succeeded"
+        return phase == "Succeeded" and _hooks_done(run, name, operation)
     _sync(run, name)
     return False
 

@@ -93,15 +93,19 @@ class Handler(BaseHTTPRequestHandler):
 
     api: Api
 
+    def _given(self, name: str, default: str) -> str:
+        """A header of the request, in one line, so that an answer may repeat it."""
+        return self.headers.get(name, default).replace("\r", "").replace("\n", "")
+
     def _send(self, status: int, document: Any) -> None:
         data = json.dumps(document).encode()
         self.send_response(status)
-        origin = self.headers.get("Origin", "")
+        origin = self._given("Origin", "")
         if ORIGIN.fullmatch(origin):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Access-Control-Allow-Credentials", "true")
             self.send_header("Vary", "Origin")
-            asked = self.headers.get("Access-Control-Request-Headers", "content-type")
+            asked = self._given("Access-Control-Request-Headers", "content-type")
             self.send_header("Access-Control-Allow-Headers", asked)
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Content-Type", "application/json")

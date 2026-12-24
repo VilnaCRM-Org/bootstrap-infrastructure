@@ -79,6 +79,16 @@ def test_a_page_of_a_local_host_may_call_it(api: http.client.HTTPConnection) -> 
     assert answer.getheader("Access-Control-Allow-Origin") is None
 
 
+def test_an_answer_repeats_a_header_in_one_line(
+    api: http.client.HTTPConnection,
+) -> None:
+    """A header may be folded over two lines; the answer must not be."""
+    folded = {"Access_Control_Request_Headers": "content-type,\r\n x-one"}
+    origin = "http://vilnacrm.localhost"
+    _, _, answer = ask(api, "OPTIONS", "/graphql", Origin=origin, **folded)
+    assert answer.getheader("Access-Control-Allow-Headers") == "content-type, x-one"
+
+
 def test_sign_up_adds_a_user(api: http.client.HTTPConnection) -> None:
     given = {"email": "new@vilnacrm.localhost", "initials": "N U"}
     user = graphql(api, "createUser", given)["data"]["createUser"]["user"]

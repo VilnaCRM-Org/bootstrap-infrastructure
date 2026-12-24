@@ -24,6 +24,7 @@ guide is `docs/local-cluster.md`; this file keeps the decisions and the evidence
 | Tilt calls the script instead of building images itself | Tilt puts a tag into the manifests; the admission policies accept only a digest |
 | The root `Tiltfile` includes `deploy/Tiltfile` of a checkout; the resource of the service comes from `local/services.yaml` | A service starts before it has a fragment, and a fragment holds only what the service adds |
 | A service counts as installed when the sync of its own commit, with every hook, succeeded; the script starts that sync when Argo CD does not | A hook after the installation runs when the pods are already healthy, and a change of a hook alone starts no sync |
+| The script also reads each hook Job of that sync from the cluster | Argo CD 3.6.3 can take the result of the Job of the sync before, which has the same name, from its cache. It then calls a sync successful whose Job fails; seen in the first run on GitHub and in 1 of 4 local tries |
 | A chart of a checkout has no symlink, and its dependencies come from the registry of the organisation | A chart can then read nothing outside its own directory |
 | The snapshot is built beside the served repository and moved there when it is complete | A service that is refused changes nothing |
 | Images keep their GHCR name and come from the local registry first | The policies about image names stay switched on |

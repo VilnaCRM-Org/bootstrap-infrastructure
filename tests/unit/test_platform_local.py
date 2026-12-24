@@ -657,6 +657,34 @@ def test_a_hook_after_the_installation_counts(
     assert code == 1 and "not Synced and Healthy" in err
 
 
+def job(*conditions: dict[str, str]) -> str:
+    """A Job as kubectl prints it."""
+    return json.dumps({"status": {"conditions": list(conditions)}})
+
+
+def test_a_hook_that_argo_cd_wrongly_calls_successful(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Its cache may hold the Job of the sync before, with the same name."""
+    running(world, capsys, "website")
+    hook = {"kind": "Job", "name": "migrate", "namespace": "website-test"}
+    results = [{**hook, "hookType": "PostSync"}, {**hook, "name": "plain"}]
+    operation = {"syncResult": {"resources": [{"kind": "Service"}, *results]}}
+    world.apps["website-local"] = application("website-local", operationState=operation)
+    ask = "--namespace website-test get jobs.batch/migrate"
+    broken = {"type": "Failed", "status": "True", "message": "exit 3"}
+    world.answers[ask] = job(broken)
+    code, _, err = main(world, capsys, "deploy", "website")
+    assert code == 1 and "Job/migrate: exit 3" in err
+    world.answers[ask] = job({**broken, "status": "False"})
+    code, _, err = main(world, capsys, "deploy", "website", "--timeout", "10")
+    assert code == 1 and "not Synced and Healthy" in err
+    for done in (job({"type": "Complete", "status": "True"}), ""):
+        world.answers[ask] = done
+        assert main(world, capsys, "deploy", "website")[0] == 0
+    assert not any("jobs.batch/plain" in line for line in world.lines())
+
+
 @pytest.mark.parametrize("phase", ["Failed", "Succeeded"])
 def test_a_change_of_a_hook_alone_starts_a_sync(
     world: World, capsys: pytest.CaptureFixture[str], phase: str
@@ -964,6 +992,8 @@ def test_children_get_no_aws_variable(monkeypatch: pytest.MonkeyPatch) -> None:
     assert pl._clean_run(argv, timeout=30).stdout == "[]\n"
     given = {**os.environ, "AWS_PROFILE": "y"}
     assert pl._clean_run(argv, timeout=30, env=given).stdout == "[]\n"
+    script = "import os; print(os.environ['BUILDX_NO_DEFAULT_ATTESTATIONS'])"
+    assert pl._clean_run([*argv[:-1], script], timeout=30).stdout == "1\n"
 
 
 def test_http_and_port_of_this_computer() -> None:
