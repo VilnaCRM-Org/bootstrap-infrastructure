@@ -230,6 +230,7 @@ source_modules = [
     "scripts.platform_chart_admission",
     "scripts.platform_chart_admission_cases",
     "scripts.platform_chart_smoke",
+    "scripts.platform_databases",
     "scripts.platform_digest_e2e",
     "scripts.platform_edge",
     "scripts.platform_library_chart",
