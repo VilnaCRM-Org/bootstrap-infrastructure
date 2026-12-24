@@ -2,6 +2,7 @@ suite: argo-rollouts-crm
 templates:
   - templates/networkpolicy.yaml
   - templates/rbac.yaml
+  - templates/verify.yaml
   - charts/argo-rollouts/templates/controller/clusterrole.yaml
   - charts/argo-rollouts/templates/controller/clusterrolebinding.yaml
   - charts/argo-rollouts/templates/aggregate-roles.yaml
@@ -216,3 +217,138 @@ tests:
       - equal:
           path: subjects
           value: [{kind: ServiceAccount, name: argo-rollouts-crm, namespace: argo-rollouts-crm}]
+  - it: github-verify and the reaper are off
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/verify.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: github-verify is a pinned plugin of the controller, next to the plugin of the Gateway API
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - lengthEqual: {path: spec.template.spec.initContainers, count: 2}
+      - equal: {path: 'spec.template.spec.initContainers[0].name', value: gatewayapi-plugin}
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].image
+          pattern: '^ghcr\.io/vilnacrm-org/github-verify:v0\.1\.0@sha256:[0-9a-f]{64}$'
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: github-verify-app, secret: {secretName: github-verify-app, optional: true}}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: github-verify-app, mountPath: /etc/github-verify, readOnly: true}
+  - it: the platform names the repositories that an analysis may use
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    template: charts/argo-rollouts/templates/controller/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data.metricProviderPlugins
+          pattern: '--allow-repository=VilnaCRM-Org/[a-z]+\n  location: file:///verify/github-verify\n  name: vilnacrm/github-verify$'
+  - it: the add-on renders no Secret, sealed or not (ED009)
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    template: templates/verify.yaml
+    asserts:
+      - containsDocument: {kind: SealedSecret, apiVersion: bitnami.com/v1alpha1, any: true}
+        not: true
+      - containsDocument: {kind: Secret, apiVersion: v1, any: true}
+        not: true
+  - it: only the controller reaches the GitHub API, and no private address through it
+    release: {name: own}
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    template: templates/verify.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/component: rollouts-controller
+                app.kubernetes.io/instance: own
+            policyTypes: [Egress]
+            egress:
+              - to:
+                  - ipBlock:
+                      cidr: 0.0.0.0/0
+                      except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+                ports: [{protocol: TCP, port: 443}]
+  - it: the reaper runs every five minutes for the service namespace, without any privilege
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    template: templates/verify.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.schedule, value: '*/5 * * * *'}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: inconclusive-reaper}
+      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value: [reaper, --namespace=crm-test]
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+  - it: the reaper may only read and patch Rollouts and read AnalysisRuns
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    template: templates/rbac.yaml
+    documentSelector: {path: '$[?(@.kind == "Role")].metadata.name', value: inconclusive-reaper}
+    asserts:
+      - equal: {path: metadata.namespace, value: crm-test}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [argoproj.io], resources: [rollouts], verbs: [get, list]}
+            - {apiGroups: [argoproj.io], resources: [rollouts/status], verbs: [patch]}
+            - {apiGroups: [argoproj.io], resources: [analysisruns], verbs: [get, list]}
+  - it: the switch alone does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {verify.enabled: true, verify.allowedRepositories: [VilnaCRM-Org/x]}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "verify.enabled needs verify.image: registry, name and tag of the image github-verify"}
+  - it: an image without a digest does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    set: {verify.digest: ''}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "verify.enabled needs verify.digest: the sha256 digest of verify.image"}
+  - it: no repository does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    set: {verify.allowedRepositories: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "verify.enabled needs verify.allowedRepositories: the repositories that an analysis may name"}
+  - it: a plugin without the switch does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    set: {verify.enabled: false}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "argo-rollouts.controller.metricProviderPlugins needs verify.enabled"}
+  - it: a controller without its entry in initContainers does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    set: {argo-rollouts.controller.initContainers: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.initContainers: '}
+  - it: a controller without its entry in metricProviderPlugins does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    set: {argo-rollouts.controller.metricProviderPlugins: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.metricProviderPlugins: '}
+  - it: a controller without its entry in volumes does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    set: {argo-rollouts.controller.volumes: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.volumes: '}
+  - it: a controller without its entry in volumeMounts does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml]
+    set: {argo-rollouts.controller.volumeMounts: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.volumeMounts: '}

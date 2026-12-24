@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "experiments.json, the registry of running and planned experiments (S37.18)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "generatedAt", "sources", "experiments"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "enum": [1] },
+    "generatedAt": { "$ref": "#/$defs/instant" },
+    "sources": {
+      "description": "Commit of `main` that was read, for each repository.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{40}$" }
+    },
+    "experiments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "environment",
+          "repository",
+          "owner",
+          "state",
+          "control",
+          "variants",
+          "startDate",
+          "maximumDurationDays",
+          "endDate",
+          "guardrails"
+        ],
+        "properties": {
+          "key": { "type": "string", "minLength": 1 },
+          "environment": { "type": "string", "enum": ["test", "prod"] },
+          "repository": { "type": "string", "minLength": 1 },
+          "owner": { "type": "string", "minLength": 1 },
+          "state": { "type": "string", "enum": ["planned", "running", "ended"] },
+          "control": { "type": "string", "minLength": 1 },
+          "variants": {
+            "type": "array",
+            "minItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "header", "qaContext"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "header": {
+                  "description": "Forces the variant, with a token of class shadow, once the relay can do it (OQ-VARIANT).",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "value", "tokenClass"],
+                  "properties": {
+                    "name": { "type": "string", "enum": ["x-vilna-variant"] },
+                    "value": { "type": "string", "minLength": 3 },
+                    "tokenClass": { "type": "string", "enum": ["shadow"] }
+                  }
+                },
+                "qaContext": {
+                  "description": "The fallback: attributes of the evaluation context that force the variant now. Empty where nothing can.",
+                  "type": "object",
+                  "additionalProperties": { "type": "string" }
+                }
+              }
+            }
+          },
+          "startDate": { "$ref": "#/$defs/day" },
+          "maximumDurationDays": { "type": "integer", "minimum": 1 },
+          "endDate": { "$ref": "#/$defs/day" },
+          "guardrails": {
+            "description": "Read by components/ab-analysis. A query returns a result only while the guardrail is broken.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "query"],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9][a-z0-9-]*$",
+                  "maxLength": 100
+                },
+                "query": { "type": "string", "minLength": 1 }
+              }
+            }
+          },
+          "minimumSampleSize": { "type": "integer", "minimum": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "day": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "instant": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  }
+}

@@ -618,6 +618,21 @@ def test_the_policy_names_the_arguments_and_variables_of_the_job() -> None:
     assert set(re.findall(r"'((?:LOAD|K6)_[A-Z0-9_]+)'", text)) == names
 
 
+def test_the_smoke_policy_names_what_the_library_chart_renders() -> None:
+    policy = (ROOT / ADDON / "templates/smoke-jobs.yaml").read_text(encoding="utf-8")
+    chart = (ROOT / "charts/vilna-service/templates/_shadow.tpl").read_text()
+    job = chart.split('define "vilna-service.shadowtemplate"')[1]
+    args = re.search(r"args: (\[.*\])", job)
+    assert args and f"c.args == {yaml.safe_load(args[1])!r}" in policy
+    pattern = r"\b((?:SMOKE|K6)_[A-Z0-9_]+)\b"
+    assert set(re.findall(pattern, policy)) == set(
+        re.findall(r"- name: ((?:SMOKE|K6)_[A-Z0-9_]+)", job)
+    )
+    seconds = re.search(r"activeDeadlineSeconds: (\d+)", job)
+    assert seconds and f"activeDeadlineSeconds <= {seconds[1]}" in policy
+    assert "priorityClassName == 'vilna-test'" in policy
+
+
 def test_the_longest_load_is_that_of_the_library_chart() -> None:
     text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
     schema = json.loads(

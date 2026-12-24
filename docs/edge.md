@@ -72,6 +72,13 @@ traefik:
 ED010 checks all of this with the load on and off: both values must be equal, and while
 they are off there is no port, Service, second Gateway or rule.
 
+## Guard of the shadow canary
+
+`shadow.enabled` adds the Deployment `shadow-guard`, a second Traefik that only checks tokens, and lets the first one
+read Middlewares in the namespaces of `shadow.namespaces`. It is off in all environments.
+[Shadow canary](shadow-canary.md) describes it. ED011 checks that the guard and the reading of Middlewares are on
+together, that only Traefik reaches the guard, that it reaches nothing, and that each token has a date for its alert.
+
 ## Client address
 
 **No backend may trust a client-address header behind this edge until the owner has

@@ -74,6 +74,8 @@ def test_run_all_paths_enable_every_group(path):
     expected = ci_changes.all_groups(True)
     # The cluster e2e has its own, narrower run-all list.
     expected["cluster"] = ci_changes._matches(path, ci_changes.CLUSTER_RUN_ALL_PATTERNS)
+    # The Go and Rust programs run for their own files only.
+    expected["components"] = False
     assert groups == expected
 
 
@@ -144,7 +146,17 @@ def test_cluster_group_skips_unrelated_paths(path):
     assert not groups["cluster"]
     # Run-all paths still enable every other group.
     if ci_changes._matches(path, ci_changes.RUN_ALL_PATTERNS):
-        assert all(value for name, value in groups.items() if name != "cluster")
+        narrow = ci_changes.NARROW_RUN_ALL
+        assert all(value for name, value in groups.items() if name not in narrow)
+
+
+def test_components_run_for_their_own_files_only():
+    assert _only(ci_changes.classify(["components/a/src/lib.rs"]), "components")
+    # A run-all path next to them does not switch them off.
+    assert ci_changes.classify(["Makefile", "components/a/go.mod"])["components"]
+    assert _only(
+        ci_changes.classify(["components/a/Dockerfile"]), "components", "docker"
+    )
 
 
 def test_platform_change_also_runs_python_contract_tests():
@@ -269,6 +281,7 @@ def test_main_writes_github_output_and_summary(tmp_path, capsys):
         "docker=false",
         "yaml=false",
         "service_publish=false",
+        "components=false",
     ]
     assert "ci-changes event=pull_request:" in capsys.readouterr().out
 
@@ -321,10 +334,12 @@ def test_changes_job_is_unprivileged_and_pinned_everywhere():
         assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
         assert detect["run"] == "python3 scripts/ci_changes.py", name
         assert set(detect["env"]) == {"BASE_SHA", "HEAD_SHA"}, name
-        # Only the heavy workflow gates a job on the cluster group.
+        # Each of these groups gates a job of one workflow only.
         expected = set(ci_changes.GROUPS)
         if name != "pr-heavy.yml":
             expected -= {"cluster"}
+        if name != "pr-checks.yml":
+            expected -= {"components"}
         assert set(job["outputs"]) == expected, name
 
 
@@ -351,6 +366,17 @@ def test_service_publish_fixture_group():
         "python",
         "service_publish",
     )
+
+
+def test_components_job_runs_only_for_a_pull_request_that_changes_them():
+    job = _workflow("pr-checks.yml")["jobs"]["components"]
+    assert job["if"] == (
+        "${{ !cancelled() && github.event_name == 'pull_request' && "
+        "(needs.changes.result != 'success' || "
+        "needs.changes.outputs.components == 'true') }}"
+    )
+    runs = [step["run"] for step in job["steps"] if "run" in step]
+    assert runs == ["make test-github-verify", "make test-ab-analysis"]
 
 
 def test_never_skipped_security_jobs_are_not_gated():

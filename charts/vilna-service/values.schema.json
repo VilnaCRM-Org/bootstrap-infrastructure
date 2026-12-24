@@ -414,7 +414,8 @@
       "required": [
         "maxSurge",
         "steps",
-        "trafficRouting"
+        "trafficRouting",
+        "shadow"
       ],
       "properties": {
         "maxSurge": {
@@ -470,6 +471,122 @@
           "properties": {
             "enabled": {
               "type": "boolean"
+            }
+          }
+        },
+        "shadow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "verify",
+            "smoke"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "route": {
+              "type": "string",
+              "enum": [
+                "static"
+              ]
+            },
+            "host": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^(\\*\\.)?[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+            },
+            "verify": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "tokenSecret",
+                "deadlineMinutes"
+              ],
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9._-]*$"
+                },
+                "tokenSecret": {
+                  "type": "string",
+                  "pattern": "^[A-Z_][A-Z0-9_]{0,99}$"
+                },
+                "deadlineMinutes": {
+                  "type": "integer",
+                  "minimum": 5,
+                  "maximum": 40
+                }
+              }
+            },
+            "smoke": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "paths",
+                "headers"
+              ],
+              "properties": {
+                "paths": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 20,
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256,
+                    "pattern": "^(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*/?$",
+                    "not": {
+                      "pattern": "^/(api|graphql)(/|$)"
+                    }
+                  }
+                },
+                "content": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "digestHeader": {
+                  "$ref": "#/$defs/headerName"
+                },
+                "headers": {
+                  "type": "object",
+                  "maxProperties": 16,
+                  "propertyNames": {
+                    "$ref": "#/$defs/headerName"
+                  },
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "route"
+            ],
+            "properties": {
+              "verify": {
+                "required": [
+                  "repository"
+                ]
+              },
+              "smoke": {
+                "required": [
+                  "content"
+                ]
+              }
             }
           }
         }

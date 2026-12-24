@@ -140,7 +140,7 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and 
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; test the proxy of the uptime page in its image; check the enabled edge render (ED001-ED010).
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; test the proxy of the uptime page in its image; check the enabled edge render (ED001-ED011).
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
@@ -155,13 +155,20 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 		--tests tests/fixtures/platform/observability/certificates_test.yaml
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/local:/rules:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/rules/certificates_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/shadow/rules.yaml \
+		--values tests/fixtures/platform/observability/shadow-values.yaml \
+		--tests tests/fixtures/platform/observability/shadow_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/shadow:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/shadow_test.yaml
 	docker run --rm --network none -v "$(CURDIR)/platform/addons/uptime-page/files:/etc/uptime-page:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/uptime-page:/test:ro" --read-only --cap-drop ALL \
 		--user 65532:65532 --tmpfs /tmp:size=4m,mode=1777 --entrypoint sh $(UPTIME_PROXY_IMAGE) /test/proxy_test.sh
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
-		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants \
+		--catalog-extra tests/fixtures/platform/tenancy/shadow
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_edge.py check \
@@ -169,6 +176,19 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind, or canary for the measured canary on k3d (about an hour).
 	uv run python ./scripts/platform_tree.py e2e --cluster $(if $(filter canary,$(CLUSTER)),k3d --canary,$(CLUSTER))
+
+# The Go and Rust programs under components/ run on the host: go.mod and
+# rust-toolchain.toml pin the compilers. They are not part of test, ci-pr or ci.
+.PHONY: test-github-verify test-ab-analysis
+test-github-verify: ## Check and test the metric plugin github-verify with the race detector (needs Go and a C compiler).
+	cd components/github-verify && test -z "$$(gofmt -l . | tee /dev/stderr)"
+	cd components/github-verify && go vet ./...
+	cd components/github-verify && CGO_ENABLED=1 go test -race ./...
+
+test-ab-analysis: ## Check and test the A/B analysis job (needs rustup).
+	cd components/ab-analysis && cargo fmt --check
+	cd components/ab-analysis && cargo clippy --locked --all-targets -- -D warnings
+	cd components/ab-analysis && cargo test --locked
 
 test-ruff: ## Run Ruff lint and format checks against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi scripts tests

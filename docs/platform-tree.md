@@ -188,7 +188,7 @@ targets.
 | PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
 | PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` or `ADDON_EXTRA_NAMESPACES` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace or, outside its own namespace, anything but these RBAC objects. Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
-| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts` and of `status-page` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid`) also fails. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts` and of `status-page` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` and `smoke-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid`) also fails. |
 | PT017 | A part of the status page or of the uptime page is on in the merged prod values: `enabled` of `status-page` or `uptime-page`, one of their namespaces, `statusPage.enabled` or `uptimePage.enabled` of `cloudflared`, or `argo-cd.statusPageReader.enabled` of `argocd` (`TEST_ONLY_SWITCHES`). A switch that is set must be a literal `false`; `null`, `0` and `"false"` fail. |
 
 ## Local end-to-end run
@@ -622,7 +622,8 @@ The rights on Jobs exist only for the synthetic load. Kubernetes then creates th
 the Job, under the quota, the Pod Security level and the NetworkPolicies of the
 namespace. The controller still cannot change a Job, create a CronJob or a Pod, or do
 anything with Jobs in another namespace. RBAC cannot look into a Job, so the admission
-policy `vilna-tenancy-load-jobs` admits only the load Job
+policy `vilna-tenancy-load-jobs` admits only the load Job, and `vilna-tenancy-smoke-jobs`
+only the smoke Job of the [shadow canary](shadow-canary.md)
 ([Jobs of Argo Rollouts](admission-policies.md#jobs-of-argo-rollouts)); until
 `images.mode` is `Deny` in an environment, it only warns there. Whoever can write an
 AnalysisTemplate in the website namespace can start a pod there; the same people can
@@ -653,6 +654,15 @@ Pods or CronJobs, or write in another namespace. The plugin then shifts an HTTPR
 75/25 and back to 100/0 for a promoted canary, and back to 100/0 for one that an
 AnalysisRun aborts. The [canary run](#canary-run) covers real traffic through the Gateway
 and queries that succeed. Not covered: header routes and the features in the table above.
+
+### Verification through GitHub
+
+Both Rollouts add-ons can load a second plugin, `vilnacrm/github-verify`. It starts the browser
+tests of a service in GitHub and waits for the result. A CronJob then aborts a pause without a
+decision after 60 minutes (S37.4). Both are off with `verify.enabled: false`. The
+[README](../components/github-verify/README.md#switch-on) has the steps to turn them on. They
+give the controller a way to every public address on port 443 and one Secret, so they need their
+own review.
 
 ### Turn it off
 
@@ -815,3 +825,4 @@ enable order and hostPort policy are in [edge](edge.md).
 | ED008 | The listeners are not exactly `apex`, `www` and `app` of the Gateway `edge` and, with the load, `load` of the Gateway `edge-load`, or one has another host, port or protocol, or admits a namespace that may not own its host. |
 | ED009 | A project that reaches `holding-page`, `website` or `website-test` has no list of allowed kinds, or the list has a wildcard, Secret, SealedSecret or Certificate. Or the holding-page chart renders one of these three. Traefik can read Secrets there (ADR-52). |
 | ED010 | With the load on, Traefik has no entry point 8001, or its Service `traefik-load` is not a ClusterIP with only that port. With the load off, one of them exists. Or Traefik does not serve exactly the Gateways `edge` and `edge-load`. |
+| ED011 | The guard of the shadow canary is on and Traefik does not read Middlewares, or the reverse. Or the guard runs another image than Traefik, can be reached by something else than Traefik, may reach anything, or has a token without a date in the add-on `observability`. Or Sealed Secrets is off or does not watch `edge` while the guard is on. Or the project `addon-edge` allows SealedSecret while the guard is off, or does not while it is on. |

@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "One flag of deploy/flags/<env>.yaml (S9.6)",
+  "description": "The part of the format of GO Feature Flag that we use, plus codeDefault and experiment, which the relay ignores.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["codeDefault", "variations", "defaultRule"],
+  "properties": {
+    "codeDefault": {},
+    "variations": {
+      "type": "object",
+      "minProperties": 2,
+      "propertyNames": { "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$" }
+    },
+    "defaultRule": { "$ref": "#/$defs/serve" },
+    "targeting": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "query"],
+        "minProperties": 3,
+        "maxProperties": 3,
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "query": { "type": "string", "pattern": "\\S" },
+          "variation": { "type": "string" },
+          "percentage": { "$ref": "#/$defs/percentage" },
+          "progressiveRollout": { "$ref": "#/$defs/progressiveRollout" }
+        }
+      }
+    },
+    "scheduledRollout": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["date", "defaultRule"],
+        "properties": {
+          "date": { "$ref": "#/$defs/date" },
+          "defaultRule": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "maxProperties": 1,
+            "properties": {
+              "percentage": { "$ref": "#/$defs/percentage" },
+              "progressiveRollout": { "$ref": "#/$defs/progressiveRollout" }
+            }
+          }
+        }
+      }
+    },
+    "disable": { "type": "boolean" },
+    "trackEvents": { "type": "boolean" },
+    "bucketingKey": { "type": "string", "minLength": 1 },
+    "version": { "type": "string" },
+    "metadata": { "type": "object" },
+    "experiment": { "type": "object", "required": ["control"] }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "percentage": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "number", "minimum": 0, "maximum": 100 }
+    },
+    "rolloutEnd": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variation", "percentage", "date"],
+      "properties": {
+        "variation": { "type": "string" },
+        "percentage": { "type": "number", "minimum": 0, "maximum": 100 },
+        "date": { "$ref": "#/$defs/date" }
+      }
+    },
+    "progressiveRollout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["initial", "end"],
+      "properties": {
+        "initial": { "$ref": "#/$defs/rolloutEnd" },
+        "end": { "$ref": "#/$defs/rolloutEnd" }
+      }
+    },
+    "serve": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "variation": { "type": "string" },
+        "percentage": { "$ref": "#/$defs/percentage" },
+        "progressiveRollout": { "$ref": "#/$defs/progressiveRollout" }
+      }
+    }
+  }
+}

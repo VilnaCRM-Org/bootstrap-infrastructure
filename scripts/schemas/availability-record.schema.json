@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Availability record for flags-lint (S36.44)",
+  "description": "Interim form: S36.44 owns the real record. The signature is the review of the owner on the file.",
+  "type": "object",
+  "required": ["signedBy", "signedOn", "services"],
+  "properties": {
+    "signedBy": { "type": "string", "enum": ["Kravalg"] },
+    "signedOn": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "services": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["rto", "rpo"],
+        "properties": {
+          "rto": { "type": "string", "minLength": 1 },
+          "rpo": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

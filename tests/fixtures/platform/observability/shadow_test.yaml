@@ -1,0 +1,87 @@
+# vmalert-tool tests of the sources `shadow` and `qa-agent` and of the age of the tokens
+# (docs/shadow-canary.md), rendered with shadow-values.yaml.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: failing tests spend no error budget and page nobody
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="traefik-metrics"}
+        values: 1x90
+      - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+600x90
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+        values: 0+600x90
+      - series: traefik_router_requests_total{namespace="observability",code="502",router="httproute-website-test-website-shadow-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+60x90
+      - series: traefik_service_requests_total{namespace="observability",code="502",exported_service="httproute-website-test-website-shadow-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-canary-0@kubernetesgateway"}
+        values: 0+60x90
+      - series: traefik_router_requests_total{namespace="observability",code="502",router="httproute-website-test-website-qa-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+30x90
+      - series: traefik_router_requests_total{namespace="observability",code="403",router="httproute-website-test-website-qa-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+90x90
+      - series: traefik_service_requests_total{namespace="observability",code="502",exported_service="httproute-website-test-website-qa-gw-edge-edge-ep-web-0-00112233445566778899-svc-website-test-website-0@kubernetesgateway"}
+        values: 0+30x90
+    metricsql_expr_test:
+      - expr: round(service:http_requests:rate5m, 0.01) > 0
+        eval_time: 80m
+        exp_samples:
+          - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
+            value: 10
+          - labels: 'service:http_requests:rate5m{service="website",revision="stable",source="visitors"}'
+            value: 10
+          - labels: 'service:http_requests:rate5m{service="website",revision="canary",source="shadow"}'
+            value: 1
+          - labels: 'service:http_requests:rate5m{service="website",revision="stable",source="qa-agent"}'
+            value: 0.5
+      - expr: service:http_error_ratio:rate5m
+        eval_time: 80m
+        exp_samples:
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable",source="visitors"}'
+            value: 0
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="canary",source="shadow"}'
+            value: 1
+          - labels: 'service:http_error_ratio:rate5m{service="website",revision="stable",source="qa-agent"}'
+            value: 1
+    alert_rule_test:
+      - {eval_time: 80m, groupname: website, alertname: ErrorBudgetBurnFast, exp_alerts: []}
+      - {eval_time: 80m, groupname: website, alertname: ErrorBudgetBurnSlow, exp_alerts: []}
+  - name: the same errors of visitors page
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="traefik-metrics"}
+        values: 1x90
+      - series: traefik_router_requests_total{namespace="observability",code="502",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+60x90
+    alert_rule_test:
+      - eval_time: 80m
+        groupname: website
+        alertname: ErrorBudgetBurnFast
+        exp_alerts:
+          - exp_labels: {service: website, severity: critical}
+            exp_annotations:
+              summary: website answers too many requests with 5xx; at this rate the monthly error budget lasts 2 days.
+  - name: a token warns after 23 days and is critical after 30
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: shadow-tokens
+        alertname: ShadowTokenAging
+        exp_alerts:
+          - exp_labels: {token: qa-agents-synthetic, severity: warning}
+            exp_annotations:
+              summary: The token qa-agents-synthetic is 23 days old; rotate it before day 30 (docs/shadow-canary.md).
+          - exp_labels: {token: verify-shadow, severity: warning}
+            exp_annotations:
+              summary: The token verify-shadow is 23 days old; rotate it before day 30 (docs/shadow-canary.md).
+      - eval_time: 10m
+        groupname: shadow-tokens
+        alertname: ShadowTokenTooOld
+        exp_alerts:
+          - exp_labels: {token: verify-shadow, severity: critical}
+            exp_annotations:
+              summary: The token verify-shadow is over 30 days old; rotate it now (docs/shadow-canary.md).

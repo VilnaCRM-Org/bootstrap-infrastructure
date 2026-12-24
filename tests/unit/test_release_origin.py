@@ -62,6 +62,7 @@ class History:
         self.status = "ahead"
         # The commit whose release ``deploy/prod`` names, and the rules of that branch.
         self.prod: str | None = None
+        self.main_rules: list[dict[str, Any]] = []
         self.rules = ["creation", "update", "deletion", "non_fast_forward"]
         # The commits of that branch, and what GitHub logged about it.
         self.line = [PROD, "7" * 40]
@@ -144,8 +145,11 @@ class History:
                 "total_commits": len(commits),
                 "commits": commits[start : start + ro.PAGE],
             }
-        if tail == "rules/branches/deploy/prod":
-            return [{"type": item} for item in self.rules]
+        if match := re.fullmatch(
+            r"rules/branches/(main\?per_page=100|deploy/prod)", tail
+        ):
+            own = [{"type": item} for item in self.rules]
+            return own if match[1] == "deploy/prod" else self.main_rules
         if match := re.fullmatch(r"compare/(\w+)\.\.\.(\w+)", tail):
             known = [BASE, *(item["sha"] for item in self.commits)]
             if match[2] not in known:
@@ -309,6 +313,22 @@ def test_only_a_listed_person_may_merge_code(merger: Any) -> None:
     history = History()
     history.merge(merger, {rr.RELEASE_PATH: ("100644", "x"), "src/a": ("100644", "x")})
     with pytest.raises(ro.OriginError, match="not on the list of mergers"):
+        history.check()
+
+
+def test_the_release_app_may_merge_a_kill_where_flags_lint_is_required() -> None:
+    history = History()
+    history.merge(RELEASER, {"deploy/flags/prod.yaml": ("100644", "x")})
+    with pytest.raises(ro.OriginError, match="by an App and changes"):
+        history.check()
+    history = History()
+    check = {"context": "flags / Flags lint", "integration_id": 15368}
+    parameters = {"required_status_checks": [check]}
+    history.main_rules = [{"type": "required_status_checks", "parameters": parameters}]
+    history.merge(RELEASER, {"deploy/flags/prod.yaml": ("100644", "x")})
+    history.check()
+    history.merge(RELEASER, {"deploy/flags/other.yaml": ("100644", "x")})
+    with pytest.raises(ro.OriginError, match="by an App and changes"):
         history.check()
 
 

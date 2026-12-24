@@ -167,7 +167,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:9d9ecd446adecdb4a478bff5b77bb0666733f2086db2df4a9f70624d82452a7a
+      digest: sha256:cffd900878854d3a392e37c565e2edf857d456a9d6457226d9ab9f6f9a58e292
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -237,7 +237,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:466caba0707dca2dd2b4c74c64e4e6e172f09c392cb7cf6f7829da9004f3bed9
+      digest: sha256:c115330c8c5553f9a76343a542da2faed60b6a063a50332d935100a18433f312
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -257,7 +257,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:7ead69b79cedff521d6dd9115f632f8e563fb2f56acbba713f671070655d12c1
+      digest: sha256:6a02f1b42b06f2eabed7ba2f50e5f414368bf81c21d4e698a37c6c6924d2edea
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -288,7 +288,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:05b3c6ff4b57c0af83b9705d8a61e77c3727ef6800034b106cd07f5682e3462a
+      digest: sha256:662b85aea6a7719307538d01eb3ad18403836ce13848e356173ac0cf2d9ecaf1
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -351,7 +351,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:f6ac76d2bf60ccee0a24f02c2f85961340b38c26a0f0fee726e4ad84a34e6408
+      digest: sha256:eb6d36e83304827f53ee84e209c03fc72318087c1a093ebd7d47c17b475f0e08
     released: 2026-12-17
     adopted: 2026-12-22
     images:

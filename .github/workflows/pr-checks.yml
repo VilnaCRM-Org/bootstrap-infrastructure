@@ -37,6 +37,7 @@ jobs:
       docker: ${{ steps.detect.outputs.docker }}
       yaml: ${{ steps.detect.outputs.yaml }}
       service_publish: ${{ steps.detect.outputs.service_publish }}
+      components: ${{ steps.detect.outputs.components }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -641,6 +642,26 @@ jobs:
 
       - name: Lint Dockerfile
         run: make test-dockerfile
+
+  # Runs on the host: go.mod and rust-toolchain.toml pin the compilers.
+  components:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
+    name: Components (Go and Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Test the metric plugin github-verify
+        run: make test-github-verify
+
+      - name: Test the A/B analysis job
+        run: make test-ab-analysis
 
   dev_image:
     name: Prime dev image cache

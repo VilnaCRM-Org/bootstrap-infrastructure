@@ -98,6 +98,11 @@ known_first_party = [
     "r2_backup_rules",
     "_canary_gate",
     "_deploy_switch",
+    "_flag_change",
+    "_flag_file",
+    "_flag_kill_shape",
+    "_flag_rules",
+    "_json_schema",
     "_holds",
     "_release_change",
     "_release_history",
@@ -108,13 +113,21 @@ known_first_party = [
     "_site_probe",
     "_site_timeline",
     "_soak",
+    "experiments_publish",
+    "experiments_registry",
+    "flag_kill",
+    "flag_kill_drill",
+    "flag_kill_pr",
+    "flags_lint",
     "measure_site",
     "prod_branch",
     "prod_watch",
     "promote",
+    "qa_finding",
     "release_pr",
     "release_record",
     "release_shape",
+    "runner_minutes",
     "_script_support",
 ]
 
@@ -168,7 +181,9 @@ name = "Jobs that hold the release App token need no installed package"
 type = "forbidden"
 source_modules = [
     "scripts._deploy_switch",
+    "scripts._flag_change",
     "scripts._holds",
+    "scripts._json_schema",
     "scripts._release_change",
     "scripts._release_history",
     "scripts._release_http",
@@ -176,12 +191,24 @@ source_modules = [
     "scripts._release_signatures",
     "scripts._run_plan",
     "scripts._site_probe",
+    "scripts.experiments_publish",
+    "scripts.flag_kill_drill",
+    "scripts.flag_kill_pr",
     "scripts.prod_branch",
     "scripts.prod_watch",
+    "scripts.qa_finding",
     "scripts.release_pr",
     "scripts.release_record",
+    "scripts.runner_minutes",
 ]
-forbidden_modules = ["_canary_gate", "cryptography", "promote", "yaml"]
+forbidden_modules = [
+    "_canary_gate",
+    "_flag_file",
+    "cryptography",
+    "flags_lint",
+    "promote",
+    "yaml",
+]
 
 [[tool.importlinter.contracts]]
 name = "Change detection runs before anything is installed"
@@ -194,6 +221,11 @@ name = "Release code does not reach into hosting or platform code"
 type = "forbidden"
 source_modules = [
     "scripts._deploy_switch",
+    "scripts._flag_change",
+    "scripts._flag_file",
+    "scripts._flag_kill_shape",
+    "scripts._flag_rules",
+    "scripts._json_schema",
     "scripts._holds",
     "scripts._release_change",
     "scripts._release_history",
@@ -202,6 +234,12 @@ source_modules = [
     "scripts._release_signatures",
     "scripts._run_plan",
     "scripts._site_probe",
+    "scripts.experiments_publish",
+    "scripts.experiments_registry",
+    "scripts.flag_kill",
+    "scripts.flag_kill_drill",
+    "scripts.flag_kill_pr",
+    "scripts.flags_lint",
     "scripts.prod_branch",
     "scripts.prod_watch",
     "scripts.release_pr",

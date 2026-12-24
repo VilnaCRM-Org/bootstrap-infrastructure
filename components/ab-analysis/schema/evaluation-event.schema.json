@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Evaluation event of an experiment flag (S37.11)",
+  "description": "The value of a record of the Kafka topic flags.evaluations.v1. It is the event envelope of the platform (docs/kafka.md) with the type flag.evaluated. The key of the record is data.targetingKeyHash.",
+  "type": "object",
+  "required": ["id", "type", "occurredAt", "data"],
+  "properties": {
+    "id": {
+      "description": "UUID v7. The shipper makes it.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[57][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "type": { "const": "flag.evaluated" },
+    "occurredAt": {
+      "description": "UTC time of the evaluation, not of the shipping.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,9})?Z$"
+    },
+    "data": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["flagKey", "variant", "targetingKeyHash", "environment", "forced"],
+      "properties": {
+        "flagKey": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-z0-9][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$"
+        },
+        "variant": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "targetingKeyHash": {
+          "description": "Lower-case hex of HMAC-SHA256(salt, flagKey + newline + targeting key). The SDK makes it. A raw user identifier is never in an event.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "environment": { "enum": ["test", "prod"] },
+        "forced": {
+          "description": "True when a validated x-vilna-variant header chose the variant. The analysis leaves these events out.",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

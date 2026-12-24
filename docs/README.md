@@ -199,6 +199,12 @@ Continuous integration runs automatically on every pull request. You can also va
   routes, exposure modes, the hostPort policy and the enable order.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
 - [CRM launch](crm-launch.md) is the order of all steps for the second service, `crm`, with the way back.
+- [Shadow canary](shadow-canary.md) lets only tests reach a new version before its first
+  visitor: the guard, the tokens and the order to switch it on. All of it is off.
+- [QA hooks](qa-hooks.md) describes how a QA run reports a fault and stops an experiment, the
+  Apps and tokens behind it, synthetic tenants and the rehearsal. All of it is off.
+- [Experiments](experiments.md) has the rules for flag files, the kill of an experiment and the
+  list of all experiments. All of it is off.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.
