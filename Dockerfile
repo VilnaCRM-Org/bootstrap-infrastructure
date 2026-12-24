@@ -1,4 +1,4 @@
-# Debian slim keeps the image small while remaining compatible with AWS CLI v2.
+# Debian slim keeps the image small.
 ARG BASE_IMAGE=python:3.11.15-slim-bookworm@sha256:cd67330292a51e2963156f74ff340455d66b2172e9190e99f40dff9357471177
 FROM ${BASE_IMAGE} AS tooling
 
@@ -11,9 +11,6 @@ ARG GID=1000
 ARG PULUMI_VERSION=3.223.0
 ARG PULUMI_SHA256_AMD64=4297489a17a71981d212c0e47db2b3f59e67fbaf0fddf52226def8b71538d519
 ARG PULUMI_SHA256_ARM64=d5f5fc5e2068df8ac018b3297b0c0f38e8d284293a656ad48489a2c6b5a317bf
-ARG AWSCLI_VERSION=2.16.9
-ARG AWSCLI_SHA256_AMD64=8c09f0aa7743fb04a28ac7a6f3c2822d6ffcc58bcace2beaf55258ee0f67c4cb
-ARG AWSCLI_SHA256_ARM64=82636f7ec20c57beeed19a14f8684113e0edfb30e79f1a615809de2dfb482712
 ARG UV_VERSION=0.9.21
 ARG UV_SHA256_AMD64=0a1ab27383c28ef1c041f85cbbc609d8e3752dfb4b238d2ad97b208a52232baf
 ARG UV_SHA256_ARM64=416984484783a357170c43f98e7d2d203f1fb595d6b3b95131513c53e50986ef
@@ -38,7 +35,6 @@ RUN printf 'Acquire::Retries "5";\nAcquire::http::Timeout "30";\n' > /etc/apt/ap
         curl \
         shellcheck \
         shfmt \
-        unzip \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Pulumi CLI once and expose it on the PATH for all users
@@ -64,23 +60,6 @@ RUN bash -o pipefail -c 'set -euo pipefail \
         /opt/pulumi/pulumi-resource-pulumi-nodejs \
         /opt/pulumi/pulumi-watch \
     && rm -rf /tmp/pulumi.tar.gz'
-
-# Install AWS CLI v2
-RUN bash -o pipefail -c 'set -euo pipefail \
-    && case "${TARGETARCH}" in \
-        amd64) awscli_arch="linux-x86_64"; awscli_sha256="${AWSCLI_SHA256_AMD64}" ;; \
-        arm64) awscli_arch="linux-aarch64"; awscli_sha256="${AWSCLI_SHA256_ARM64}" ;; \
-        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac \
-    && curl --fail --silent --show-error --location \
-        --retry 12 --retry-delay 10 --retry-max-time 240 --retry-all-errors \
-        "https://awscli.amazonaws.com/awscli-exe-${awscli_arch}-${AWSCLI_VERSION}.zip" \
-        --output "/tmp/awscliv2.zip" \
-    && echo "${awscli_sha256}  /tmp/awscliv2.zip" | sha256sum -c - \
-    && unzip /tmp/awscliv2.zip -d /tmp \
-    && /tmp/aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli \
-    && rm -rf /usr/local/aws-cli/v2/current/dist/awscli/examples \
-    && rm -rf /tmp/aws /tmp/awscliv2.zip'
 
 # Install uv for dependency management and command execution
 RUN bash -o pipefail -c 'set -euo pipefail \
@@ -151,7 +130,6 @@ ARG GID=1000
 ENV DEBIAN_FRONTEND=noninteractive
 ENV HOME=/home/${USERNAME}
 ENV PATH="/opt/pulumi:/home/${USERNAME}/.local/bin:/home/${USERNAME}/.pulumi/bin:${PATH}"
-ENV AWS_PAGER=""
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV PULUMI_HOME=${HOME}/.pulumi
 ENV PULUMI_SKIP_UPDATE_CHECK=true
@@ -160,7 +138,6 @@ ENV PYTHONUNBUFFERED=1
 ENV UV_LINK_MODE=copy
 ENV UV_CACHE_DIR=${HOME}/.cache/uv
 ENV UV_PROJECT_ENVIRONMENT=${HOME}/.venvs/bootstrap-infrastructure
-ENV PULUMI_PYTHON_CMD=${UV_PROJECT_ENVIRONMENT}/bin/python
 
 # Bookworm's rolling security repositories do not provide stable patch pins for these runtime packages.
 # hadolint ignore=DL3008
@@ -190,7 +167,6 @@ RUN set -eux; \
     fi
 
 COPY --from=tooling /opt/pulumi /opt/pulumi
-COPY --from=tooling /usr/local/aws-cli /usr/local/aws-cli
 COPY --from=tooling /usr/local/bin/uv /usr/local/bin/uv
 COPY --from=tooling /usr/local/bin/uvx /usr/local/bin/uvx
 COPY --from=tooling /usr/local/bin/actionlint /usr/local/bin/actionlint
@@ -199,9 +175,7 @@ COPY --from=tooling /usr/local/bin/hadolint /usr/local/bin/hadolint
 COPY --from=tooling /usr/bin/shellcheck /usr/local/bin/shellcheck
 COPY --from=tooling /usr/bin/shfmt /usr/local/bin/shfmt
 
-RUN ln -sf /opt/pulumi/pulumi /usr/local/bin/pulumi \
-    && ln -sf /usr/local/aws-cli/v2/current/bin/aws /usr/local/bin/aws \
-    && ln -sf /usr/local/aws-cli/v2/current/bin/aws_completer /usr/local/bin/aws_completer
+RUN ln -sf /opt/pulumi/pulumi /usr/local/bin/pulumi
 
 FROM runtime-base AS dev
 
@@ -219,9 +193,8 @@ RUN --mount=type=cache,target=/home/${USERNAME}/.cache/uv,uid=${UID},gid=${GID} 
     uv venv --seed "${UV_PROJECT_ENVIRONMENT}" \
     && uv sync --frozen --all-groups \
     && pulumi version >/dev/null \
-    && aws --version >/dev/null \
     && jq --version >/dev/null \
-    && uv run --frozen python -c 'import pulumi, pulumi_aws' \
+    && uv run --frozen python -c 'import cryptography, yaml' \
     && chown -R "${USERNAME}:$(id -g "${USERNAME}")" \
         "${UV_PROJECT_ENVIRONMENT}" \
         "${UV_CACHE_DIR}"

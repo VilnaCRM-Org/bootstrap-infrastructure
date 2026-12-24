@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {
+      "op": "create",
+      "urn": "urn:pulumi:main::contabo-clusters::aws:s3/bucket:Bucket::b",
+      "newState": {
+        "type": "aws:s3/bucket:Bucket"
+      }
+    }
+  ]
+}
