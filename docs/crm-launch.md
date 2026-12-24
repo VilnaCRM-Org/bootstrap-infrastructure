@@ -152,6 +152,9 @@ under `edgeCache` in the stack of the environment.
 `deploy.<env>: true` in `platform/tenancy/tenants/crm.yaml`, and in the holding page `hostnames: []` with `parked: true`
 ([why](holding-page.md#when-no-host-is-left-for-the-page)).
 
+The uptime page looks for the holding page on `app`. Change its check "App (opening soon)" in the same pull request, and
+back again with the holding page, or it turns red ([Uptime page](uptime-page.md#what-it-shows)).
+
 In prod a gap is visible to visitors. Two pull requests avoid most of it: first only `deploy.prod: true`, and
 10 minutes later the change of the holding page. While both routes exist, the older one should win, which is the holding page. That
 rule of the Gateway API is not proven with this Traefik version. If it does not hold, the CRM only appears earlier.

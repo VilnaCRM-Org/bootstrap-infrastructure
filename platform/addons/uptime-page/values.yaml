@@ -1,0 +1,43 @@
+# Public uptime page (docs/uptime-page.md). On only in test: PT017 refuses it in prod.
+# What is checked is in files/gatus.yaml.
+enabled: false
+# Where the namespace exists: the closed network and the history stay while `enabled` is
+# false. So `enabled: false` alone removes the pod, the Service and the ConfigMap.
+keep: false
+# The public addresses of all nodes, which no check may reach. The same list as
+# cluster.nodeCidrs in platform/tenancy/values.yaml (a unit test compares them).
+nodeCidrs:
+  - 85.190.234.133/32
+  - 185.177.116.94/32
+  - 212.90.121.155/32
+  - 217.76.61.160/32
+# Gatus, and the proxy before it. Repository, tag and digest of both equal the pins
+# addons.uptime-page (PT009 and a unit test).
+image:
+  repository: ghcr.io/twin/gatus
+  tag: v5.38.0
+  digest: sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415
+proxyImage:
+  repository: docker.io/nginxinc/nginx-unprivileged
+  tag: 1.30.6-alpine-slim
+  digest: sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+storage:
+  # The default storage class of k3s (local-path) does not enforce the size. The history
+  # is bounded by Gatus itself (docs/uptime-page.md, "History").
+  size: 128Mi
+  # Argo CD never deletes the history, also when the page is turned off.
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+# Messages about the hosts of prod. Off until the owner chooses a receiver: `type` is the
+# name of a Gatus provider, for example `slack`, and `secretName` a Secret of this
+# namespace whose key `alerting.yaml` holds the provider with its address.
+alerts:
+  type: ""
+  secretName: uptime-page-alerts
+resources:
+  gatus:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  proxy:
+    requests: {cpu: 5m, memory: 8Mi}
+    limits: {memory: 32Mi}
