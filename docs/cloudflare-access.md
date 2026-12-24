@@ -536,7 +536,8 @@ has no DNS permission, so an import could not read the live record. A
 conflicting record is deleted by hand first, then Pulumi creates the record.
 
 The seven names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
-stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
+stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`. `uptime` has none, because the tunnel leads
+straight to its pod.
 
 Enable order. Test was opened this way. Prod opens after the website runs there, first with
 `www` and with both switches in one apply: [Website launch](website-launch.md), steps 18 and 19.

@@ -44,8 +44,9 @@ Point at a red bar, or click on a name. The lines name the reason:
 | Only `[BODY]` | Something answers, but not the right page |
 | Only `[RESPONSE_TIME]` | It answers, but slower than 5 seconds |
 
-The page never shows the text of an error. It is in the log of the container `gatus`. The JSON
-answer of the page also holds the status code.
+The page never shows the text of an error, and neither does the log of the container `gatus`:
+Gatus drops the text before it writes the log (`errors=0`). To find the reason, ask the host
+yourself with `curl -v`. The JSON answer of the page also holds the status code.
 
 ### When Cloudflare refuses the monitor
 
@@ -97,7 +98,7 @@ upgrade.
 
 | Data | Kept |
 | --- | --- |
-| Single checks | The last 100 of each name, about 1 hour 40 minutes |
+| Single checks | The last 100 of each name: about 1 hour 40 minutes for a page, four days for a certificate |
 | Changes between good and bad | The last 50 of each name |
 | Uptime and response time | 30 days |
 
@@ -129,9 +130,9 @@ secret. All that is missing:
    does not start without the Secret, so the Secret comes first.
 
 Then the live services send a message after three failed checks in a row, and one when two are
-good again. The test environment sends none. A provider must be reachable by HTTPS on port 443;
-mail on port 587 also needs a rule in the NetworkPolicy. After a change of the Secret,
-restart the pod.
+good again. For the certificate, which is checked once an hour, that takes two to three hours.
+The test environment sends none. A provider must be reachable by HTTPS on port 443; mail on
+port 587 also needs a rule in the NetworkPolicy. After a change of the Secret, restart the pod.
 
 vmagent does not read Gatus. Gatus serves its metrics on the port of the page, and a scrape
 needs a Role, a ServiceMonitor and a network rule. The messages above do not need it.
@@ -201,7 +202,7 @@ Needs: the ingress connector of test, which runs.
    not there yet. Argo CD then tries again five times, for about 155 seconds in all.
 2. Look at [status.vilnacrmtest.com](https://status.vilnacrmtest.com): the Applications
    `uptime-page`, `namespaces` and `cloudflared` are Synced and Healthy. `Healthy` includes that
-   the page answers through the proxy. **Do not go on before that.** If `uptime-page` still fails
+   Gatus answers through the proxy. **Do not go on before that.** If `uptime-page` still fails
    after about three minutes, Argo CD does not try this commit again. The next commit on `main`
    starts it, or a manual sync: see
    [If the first sync fails](platform-tree.md#if-the-first-sync-fails), with
