@@ -345,14 +345,25 @@ def sign_in_cluster(admin: Path, name: str, document: str) -> str:
     raise AccessError("the cluster approved the request but signed no certificate")
 
 
+def pair_works(identity: Identity) -> bool:
+    """Return whether the current certificate is good and fits the current key."""
+    try:
+        check_certificate(identity, identity.file("crt"))
+    except AccessError:
+        return False
+    return True
+
+
 def restore_pair(identity: Identity) -> None:
     """Put the old pair back if a renewal stopped while it replaced the files.
 
-    The old key is the marker: it is stored last and removed first, so with it the old
+    A pair that works always stays, so a leftover copy never replaces a newer one. The
+    old key is the marker: it is stored last and removed first, so with it the old
     certificate is there too, or is back in its place already.
     """
     key, certificate = identity.file("key.old"), identity.file("crt.old")
-    if not key.is_file():
+    if not key.is_file() or pair_works(identity):
+        key.unlink(missing_ok=True)
         certificate.unlink(missing_ok=True)
         return
     if certificate.is_file():

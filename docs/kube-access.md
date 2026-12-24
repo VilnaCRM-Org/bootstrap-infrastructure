@@ -164,7 +164,9 @@ git push origin --delete rescue-test-<hash>
 PATH="$HOME/.local/bin:$PATH" uv run python scripts/contabo_kube_access.py renew --environment test --login $ME
 ```
 
-If it stops halfway, run it again: it first puts the old key and certificate back.
+If it stops halfway, run it again: it puts the old key and certificate back when the new ones are not
+complete. After a hard stop, also delete a folder `tmp...` that is left in `~/.config/vilna-kube`: it can
+hold an unused key.
 
 After it has run out, only another admin or the rescue system helps. The last day:
 `openssl x509 -noout -enddate -in ~/.config/vilna-kube/test-$ME.crt`. If you do not want to renew every month, let it run out. Then an

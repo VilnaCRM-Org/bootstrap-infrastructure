@@ -608,7 +608,12 @@ def test_an_interrupted_renewal_loses_no_access(
         else:
             access.replace_pair(owner, fresh)
     shutil.rmtree(fresh.directory)
+    usable = owner.file("key").read_bytes() if access.pair_works(owner) else None
     access.restore_pair(owner)
+    # A pair that works stays: a leftover copy never replaces a newer one.
+    assert usable in (None, owner.file("key").read_bytes())
+    # Only between the new key and the new certificate the pair does not fit.
+    assert (usable is None) == (stop in (3, 4))
     access.check_certificate(owner, owner.file("crt"))
     assert stat.S_IMODE(owner.file("key").stat().st_mode) == 0o600
     assert {item.name for item in home.iterdir()} == names
