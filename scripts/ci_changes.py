@@ -24,24 +24,20 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "python": (
         "pulumi/**",
         "scripts/**",
-        "policy/**",
         "tests/**",
         "specs/**",
         "docs/**",
         "platform/**",
         "charts/**",
         "README.md",
+        "CONTRIBUTING.md",
         "AGENTS.md",
         "*.py",
-        "conftest.py",
-        ".coveragerc",
-        ".importlinter",
+        # They would override pyproject.toml, so adding one runs the linters.
         "ruff.toml",
-        "mypy.ini",
+        ".ruff.toml",
         "ty.toml",
-        "requirements*.txt",
-        "setup.cfg",
-        "outputs/**",
+        ".coveragerc",
         ".gitignore",
         ".env.dist",
         ".qlty/**",
@@ -57,8 +53,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "tests/k3d/**",
         "tests/**/test_platform*",
         "tests/fixtures/platform/**",
-        "tests/conftest.py",
-        "tests/unit/fixtures/**",
         ".coveragerc",
     ),
     # Inputs of ``make test-platform-cluster`` (scripts/platform_tree.py e2e on
@@ -74,7 +68,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "tests/fixtures/platform/**",
     ),
     "bats": (
-        "tests/bats/**",
         "*.bats",
         "scripts/**",
     ),
@@ -88,20 +81,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "yaml": (
         "pulumi/*.yml",
         "pulumi/*.yaml",
-        "policy/*.yml",
-        "policy/*.yaml",
         ".yamllint*",
         ".hadolint*",
     ),
     "service_publish": ("tests/fixtures/service-publish/**",),
-    # Inputs of tests/unit/test_well_architected_evidence_data.py.
-    "evidence": (
-        "specs/**",
-        "outputs/**",
-        "scripts/_*.py",
-        "tests/unit/test_well_architected_evidence_data.py",
-        "tests/conftest.py",
-    ),
 }
 
 # Any of these changing means every group runs.

@@ -5,6 +5,10 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import yaml
+
+WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+
 
 def _git(repo: Path, *args: str) -> str:
     return subprocess.run(
@@ -80,3 +84,23 @@ def test_pr_range_finds_marker_added_only_in_merge_commit(tmp_path: Path) -> Non
     assert _scan(repo, config, "-1") == 0
     assert _scan(repo, config, f"{base}..{head}") == 0
     assert _scan(repo, config, f"--diff-merges=separate {base}..{head}") == 7
+
+
+def test_the_required_scans_keep_their_scope() -> None:
+    """Gitleaks reads the exact commits of a pull request, CodeQL both languages."""
+    checks = yaml.safe_load((WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8"))
+    ranges = [
+        step["env"]["GITLEAKS_LOG_OPTS"]
+        for job in checks["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("run") == "make test-secrets"
+    ]
+    assert ranges == [
+        "${{ github.event_name == 'pull_request' && "
+        "format('--diff-merges=separate {0}..{1}', "
+        "github.event.pull_request.base.sha, "
+        "github.event.pull_request.head.sha) || '-1' }}"
+    ]
+    codeql = yaml.safe_load((WORKFLOWS / "codeql.yml").read_text(encoding="utf-8"))
+    matrix = codeql["jobs"]["analyze"]["strategy"]["matrix"]
+    assert matrix["language"] == ["python", "actions"]
