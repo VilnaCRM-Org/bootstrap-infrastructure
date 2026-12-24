@@ -352,7 +352,8 @@ def _stand_in_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[An
     """Return the rules that answer the names of the lost zone, if one is set.
 
     The edge knows only its own names, so each rule sends the matching own name as
-    the ``Host`` header. ``flags`` has no rule here.
+    the ``Host`` header. ``flags`` has no rule here, and neither has
+    ``uptime``, which prod never has.
     """
     if public.get("standInFor") is None:
         return []
@@ -364,7 +365,7 @@ def _stand_in_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[An
             "origin_request": {"http_host_header": _public_fqdn(key, settings)},
         }
         for key in _public_keys(public)
-        if key != "flags"
+        if key not in ("flags", "uptime")
     ]
 
 

@@ -563,6 +563,11 @@ def test_guard_expected_set_equals_the_programs_declared_resources(
     [
         ("main", "main", {"standInTunnel": "0a1b2c3d-0000-4000-8000-00000000000a"}),
         ("test", "rehearsal", {"standInFor": "vilnacrm.com"}),
+        (
+            "test",
+            "rehearsal",
+            {"standInFor": "vilnacrm.com", "hosts": ["apex", "uptime", "flags"]},
+        ),
     ],
 )
 @pytest.mark.parametrize("serve", [True, False])
@@ -570,7 +575,7 @@ def test_guard_and_program_agree_on_the_stand_in(
     monkeypatch: pytest.MonkeyPatch,
     ci_stack: str,
     layout: str,
-    extra: dict[str, str],
+    extra: dict[str, Any],
     serve: bool,
 ) -> None:
     guard = _guard(monkeypatch)
@@ -1905,7 +1910,7 @@ PAGES = ["apex", "www", "app"]
 def test_stand_in_tunnel_answers_the_prod_names_with_its_own_host_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    public = _public(hosts=[*PAGES, "flags"], standInFor=LOST_ZONE)
+    public = _public(hosts=[*PAGES, "uptime", "flags"], standInFor=LOST_ZONE)
     rec = _run(monkeypatch, _settings(publicHosts=public), stack="rehearsal")
     rules = rec.of("ZeroTrustTunnelCloudflaredConfig")["zt-config-rehearsal-ingress"][
         "config"
@@ -1919,7 +1924,7 @@ def test_stand_in_tunnel_answers_the_prod_names_with_its_own_host_header(
         for label in ("", "www.", "app.")
     ] + [{"service": "http_status:404"}]
     # Only the rules change: no record of the lost zone belongs to this stack.
-    assert rec.exports["publicHosts"] == PUBLIC_NAMES
+    assert rec.exports["publicHosts"] == [*PUBLIC_NAMES, "uptime.example.test"]
 
 
 def test_stand_in_records_keep_their_names_and_point_to_the_other_tunnel(

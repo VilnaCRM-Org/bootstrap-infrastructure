@@ -2197,7 +2197,7 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
                 "originRequest": {"httpHostHeader": f"{PUBLIC_KEYS[key]}{zone}"},
             }
             for key in config.public_hosts
-            if key != "flags"
+            if key not in ("flags", "uptime")
         )
     return rules
 
