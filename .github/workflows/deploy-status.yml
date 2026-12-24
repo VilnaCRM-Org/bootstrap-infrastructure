@@ -40,7 +40,7 @@ jobs:
     # Admits only main; holds the key of the release App.
     environment: release
     permissions:
-      actions: read # the runs of the cross-service suite
+      actions: read  # the runs of the cross-service suite
       contents: read
     strategy:
       fail-fast: false

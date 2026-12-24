@@ -55,6 +55,7 @@ UNREADABLE = (
     EOFError,
     RuntimeError,
     OSError,
+    ValueError,
 )
 # gzip, bzip2, xz and zstd.
 PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ", b"\x28\xb5\x2f\xfd")

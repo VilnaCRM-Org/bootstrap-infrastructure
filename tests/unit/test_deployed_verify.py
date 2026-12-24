@@ -285,6 +285,7 @@ def test_a_report_that_cannot_be_read_is_refused(
         "a.har.bz2": b"BZh9...",
         "c.zip": damaged(deflated, 35),
         "d.zip": damaged(lzma, 44),
+        "e.zip": damaged(deflated, -6),
         "a.zip": "no archive",
         "b.zip": deep,
         "a.html": "data:application/zip;base64,abc",
