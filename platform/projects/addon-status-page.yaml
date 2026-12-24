@@ -16,6 +16,8 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: status-page
     - server: https://kubernetes.default.svc
+      namespace: crm-test
+    - server: https://kubernetes.default.svc
       namespace: edge
     - server: https://kubernetes.default.svc
       namespace: holding-page
