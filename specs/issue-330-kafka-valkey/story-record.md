@@ -13,7 +13,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | user-service is PHP with keys `us:` | It is Rust. It uses `us:` for all keys only since its open pull request 627, and it writes the topic `notifications` without a version |
 | The id of an event is a UUID of version 7 | The schema accepts version 5 too, because user-service derives some ids from the data |
 | 17.5 GB in steady use, 3.1 GB for the nodes | 21.4 GB and 7.0 GB, measured in 2026-12 |
-| `kafka-provision` runs before the workloads (FR-31) | It is in an Application of its own, so nothing orders it before the pods of the service. Until follow-up 5 decides this, a new topic is one release and its first use the next |
+| `kafka-provision` runs before the workloads (FR-31) | It is in an Application of its own, so nothing orders it before the pods of the service. Until follow-up 6 decides this, a new topic is one release and its first use the next |
 | Topic and user names begin with the service name | They do not: `user.`, `iam.`, `iam-control`. So `grants.yaml` says who owns which prefix |
 | `platform/kafka-grants.yaml` | `platform/addons/kafka/files/grants.yaml`, because Helm reads only files inside the chart |
 | Test and prod share one cluster | Two clusters. The namespaces stay `kafka-test` and `valkey-test` in test, because the tenancy policies name them |
@@ -67,5 +67,9 @@ The producer of the drill has no retries; `docs/kafka.md` says what a real produ
 3. An alert that is seen to fire on a real cluster.
 4. A drill with the values of test. The drills use those of prod; one broker and single Valkey pods
    were only rendered, never started.
-5. The second Application `<service>-kafka`, its order before the pods of the service, and
+5. The unread counts of notification-service. It writes them to `notifications`, which belongs to
+   user-service, and a grant never gives `Write`. Without a decision the history works, but every
+   unread count is refused. **The owner decides:** a topic of its own (`notification.` belongs to
+   the service already), which its code must support, or a grant that may write.
+6. The second Application `<service>-kafka`, its order before the pods of the service, and
    lifting TN001.

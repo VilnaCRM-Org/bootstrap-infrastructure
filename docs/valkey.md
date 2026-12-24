@@ -114,8 +114,9 @@ There is no automatic failover, because one shard has no majority that could dec
 ## Fill the history again
 
 After the loss of both volumes the history is empty, and it stays empty: the consumer group has
-read the events already and continues after them. Kafka keeps `iam.events.v1` for 7 days, so
-older entries and all read marks are gone.
+read the events already and continues after them. Kafka keeps the topic `notifications` for 7 days
+and the service keeps an entry for 24 hours by default (`HISTORY_TTL`), so older entries and all
+read marks are gone.
 
 1. Stop the service, because Kafka refuses a change of a group that is in use:
    `kubectl scale -n notification-service rollout/notification-service --replicas=0`. Argo CD
@@ -131,7 +132,7 @@ older entries and all read marks are gone.
 
 The command resets every topic of the group `notification-history`. So this group may only store
 the history; code that sends mail needs a group of its own, or it sends everything again.
-The notification-service of pull request 35 does not use the group yet.
+notification-service uses this group for its history only (`HISTORY_CONSUMER_GROUP`).
 
 ## Bring the cache back by hand
 
@@ -159,6 +160,7 @@ Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/
 | Both volumes of the history are lost | 10 of 10 events are back from Kafka after 46.1 s, with the command above; the read marks are gone |
 | The replica of the history is promoted | Writes work 0.4 s after the command; the key is kept |
 
-A stand-in read the events from Kafka, not the notification-service. A replica that has just
+A stand-in read the events from Kafka, from `iam.events.v1`, and not the notification-service from
+`notifications`. A replica that has just
 started is listed up to about 6 seconds before it holds the data, and a promotion in that time loses keys.
 The drill waits until the primary shows it with `state=online`.
