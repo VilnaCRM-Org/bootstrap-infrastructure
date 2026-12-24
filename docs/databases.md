@@ -51,6 +51,8 @@ to read every Secret of the cluster, the sealing key included.
 step 4) and merge the two values of this add-on and the `DATABASE_URL` of user-service close
 together. The operator sets the new password at once; until user-service has restarted with
 the new `DATABASE_URL`, its new connections fail. Plan a short interruption.
+Step 4 also prints new values for `core` and `gateway`: discard them, or their passwords change
+too.
 
 ## Pooler
 
