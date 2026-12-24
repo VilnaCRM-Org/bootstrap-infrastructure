@@ -208,6 +208,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
   enable order. It is on in test, and prod refuses it.
+- [Uptime page](uptime-page.md) describes the public Gatus page in the test cluster that asks
+  the hosts of prod and test from outside: how to read it, its limits and the enable order.
 - [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).

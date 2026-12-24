@@ -30,6 +30,8 @@ images:
   docker.io/traefik: {licence: MIT, bundle: true}
   ghcr.io/static-web-server/static-web-server: {licence: MIT OR Apache-2.0, bundle: false, reason: "Holding and status page of our own domains"}
   docker.io/library/python: {licence: Python-2.0, bundle: false, reason: "Status page of our own test cluster"}
+  docker.io/nginxinc/nginx-unprivileged: {licence: BSD-2-Clause, bundle: false, reason: "Uptime page of our own services"}
+  ghcr.io/twin/gatus: {licence: Apache-2.0, bundle: false, reason: "Uptime page of our own services"}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}

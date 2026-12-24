@@ -162,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:163c7601200568cd564117c3ee78193dc1274e6663e4d314ec1deb2adf03b0b8
+      digest: sha256:b3c04a66fb9ce68237829c1f603ecc9c975239217df7949d2ed51972ef6fdae9
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -359,7 +359,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:84114002693959efe7058f9adda20d1d0c398faaa3f52bc6d36399477082a4e0
+      digest: sha256:c34cc66667b850a46897138d2e0cf84c47cc613f0a237ce0d84bb9afe8f145f3
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -416,3 +416,22 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=status-page
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  uptime-page:
+    chart:
+      name: uptime-page
+      source: local
+      path: platform/addons/uptime-page
+      upstream: false
+      version: 0.1.0
+      digest: sha256:ea9e367c1907109332ec993a8c408a81e18d5be9bd601983e0a53085925f7882
+    released: 2026-10-28
+    adopted: 2026-12-23
+    images:
+      - name: docker.io/nginxinc/nginx-unprivileged
+        # renovate: datasource=docker depName=docker.io/nginxinc/nginx-unprivileged addon=uptime-page
+        tag: 1.30.6-alpine-slim
+        digest: sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+      - name: ghcr.io/twin/gatus
+        # renovate: datasource=docker depName=ghcr.io/twin/gatus addon=uptime-page
+        tag: v5.38.0
+        digest: sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415
