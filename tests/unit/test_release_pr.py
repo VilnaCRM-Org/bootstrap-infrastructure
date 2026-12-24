@@ -9,7 +9,7 @@ import base64
 import json
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -48,6 +48,37 @@ def record(sha: str = C1, **overrides: str) -> rr.ReleaseRecord:
     return rr.ReleaseRecord(**values)
 
 
+def rules() -> dict[str, list[Any]]:
+    """Return the rules of docs/automatic-releases.md, by branch."""
+    check = {"context": "release / Release shape", "integration_id": 15368}
+    reviewer = {
+        "file_patterns": [*sorted(rp.ALL_FILES), "!deploy/chart/release.yaml"],
+        "minimum_approvals": 1,
+    }
+    return {
+        "main": [
+            {"type": "deletion", "ruleset_id": 1},
+            {"type": "non_fast_forward", "ruleset_id": 1},
+            {"type": "pull_request", "ruleset_id": 2, "parameters": {}},
+            {
+                "type": "pull_request",
+                "ruleset_id": 3,
+                "parameters": {"required_reviewers": [reviewer]},
+            },
+            {
+                "type": "required_status_checks",
+                "ruleset_id": 2,
+                "parameters": {"required_status_checks": [check]},
+            },
+        ],
+        "release/*": [{"type": name} for name in ("creation", "update", "deletion")],
+        "deploy/prod": [
+            {"type": name}
+            for name in ("creation", "update", "deletion", "non_fast_forward")
+        ],
+    }
+
+
 class FakeGitHub:
     """The parts of the GitHub API that the helper uses, for one repository."""
 
@@ -68,6 +99,16 @@ class FakeGitHub:
         self.refusal = 0
         self.changed = ["src/index.ts", rr.RELEASE_PATH]
         self.error: tuple[str, int] | None = None
+        self.runs: list[dict[str, Any]] = [{}]
+        self.more_runs = 0
+        self.rules = rules()
+        self.bypass: dict[str, dict[str, str]] = {}
+        self.lists = {
+            "git/trees/": self._tree_at,
+            "rules/branches/": self._rules,
+            "rulesets/": self._ruleset,
+            "actions/workflows/": self._publish_runs,
+        }
 
     def file(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
         assert repo == REPO and path == rr.RELEASE_PATH
@@ -89,6 +130,7 @@ class FakeGitHub:
             "state": "open",
             "user": {"login": BOT},
             "head": {"ref": branch, "repo": {"full_name": REPO}, "sha": head},
+            "merged": False,
             **overrides,
         }
         self.pulls.append(pull)
@@ -104,10 +146,11 @@ class FakeGitHub:
         return getattr(self, f"_{method.lower()}")(tail, payload)
 
     def _get(self, path: str, _payload: Any) -> Any:
-        if path.startswith("git/trees/"):
-            return self._tree(path.split("/")[2].removesuffix("?recursive=1"))
         if path.startswith("compare/"):
             return self._compare(*path.removeprefix("compare/").split("..."))
+        for begin, answer in self.lists.items():
+            if path.startswith(begin):
+                return answer(path)
         if path.startswith("commits?"):
             assert path.startswith(f"commits?sha={self.history[-1]}&per_page=")
             return [{"sha": item} for item in reversed(self.history)]
@@ -131,6 +174,33 @@ class FakeGitHub:
             pull["head"]["sha"] = "f" * 40
             self.heads["f" * 40] = pull["head"]["ref"]
         return found
+
+    def _ruleset(self, path: str) -> dict[str, str]:
+        return self.bypass.get(path, {"current_user_can_bypass": "never"})
+
+    def _rules(self, path: str) -> list[Any]:
+        branch, _, query = path.removeprefix("rules/branches/").partition("?")
+        assert query == "per_page=100"
+        return self.rules["release/*" if branch.startswith("release/") else branch]
+
+    def _publish_runs(self, path: str) -> dict[str, Any]:
+        """Return ``runs``; what a run does not name is that of a good one."""
+        begin = "actions/workflows/publish.yml/runs?head_sha="
+        assert path.startswith(begin) and path.endswith("&per_page=100")
+        good = {
+            "path": rp.PUBLISH_PATH,
+            "event": "push",
+            "head_branch": "main",
+            "head_sha": path.removeprefix(begin).partition("&")[0],
+            "head_repository": {"id": 1},
+            "repository": {"id": 1},
+            "conclusion": "success",
+        }
+        runs = [{**good, **run} for run in self.runs]
+        return {"total_count": len(runs) + self.more_runs, "workflow_runs": runs}
+
+    def _tree_at(self, path: str) -> dict[str, Any]:
+        return self._tree(path.split("/")[2].removesuffix("?recursive=1"))
 
     def _tree(self, commit: str) -> dict[str, Any]:
         branch = self.heads.get(commit, "main")
@@ -177,7 +247,9 @@ class FakeGitHub:
     def _put(self, path: str, payload: Any) -> None:
         if path.endswith("/merge"):
             pull = self.pulls[int(path.split("/")[1]) - 1]
-            assert payload == {"sha": pull["head"]["sha"], "merge_method": "squash"}
+            assert payload["merge_method"] == "squash"
+            if payload["sha"] != pull["head"]["sha"]:
+                raise web.HttpError(409, path)
             if self.refusal:
                 raise web.HttpError(self.refusal, path)
             pull["state"] = "closed"
@@ -364,7 +436,7 @@ def test_an_urgent_release_must_be_proven_too() -> None:
 
 
 def test_other_services_need_no_predecessor(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert rp.PREDECESSOR_SERVICES == {"website"}
+    assert rp.PREDECESSOR_SERVICES == {"crm", "website"}
     monkeypatch.setattr(rp, "PREDECESSOR_SERVICES", frozenset({"crm"}))
     verifier = FakeVerifier("", None)
     assert planner(released(), FakeRegistry(C2), verifier).plan("website").reason == (
@@ -484,6 +556,30 @@ def publish(github: FakeGitHub, plan: rp.Plan) -> str:
     return rp.Publisher(github, BOT).open(plan)  # type: ignore[arg-type]
 
 
+class Waiting:
+    """A publisher whose time passes only in its pauses."""
+
+    def __init__(self, github: FakeGitHub, auto_merge: bool = True) -> None:
+        self.now = 0.0
+        self.pauses = 0
+        self.during: Callable[[int], object] = lambda _pause: None
+        self.publisher = rp.Publisher(
+            github,  # type: ignore[arg-type]
+            BOT,
+            auto_merge,
+            lambda: self.now,
+            self._sleep,
+        )
+
+    def _sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.pauses += 1
+        self.during(self.pauses)
+
+    def open(self) -> str:
+        return self.publisher.open(open_plan())
+
+
 def test_a_release_without_the_last_files_is_never_merged_by_the_app() -> None:
     github = released()
     publisher = rp.Publisher(github, BOT, True)  # type: ignore[arg-type]
@@ -590,15 +686,22 @@ def test_a_release_that_happened_meanwhile_stops_the_run(current: str | None) ->
     assert github.writes == []
 
 
+def test_a_release_that_another_run_made_already_is_no_error() -> None:
+    github = FakeGitHub(record(C3).render())
+    assert publish(github, open_plan()).endswith("is released already; nothing to do")
+    assert github.writes == []
+
+
 def test_the_app_merges_only_what_it_verified_and_the_rules_allow() -> None:
     def merge(github: FakeGitHub) -> str:
-        publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
-        return publisher.open(open_plan())
+        return Waiting(github).open()
 
     github = released()
     for status in (405, 409):
         github.refusal = status
-        assert merge(github) == "release pull request #1 is open"
+        with pytest.raises(rp.RefusedError, match="#1 could not be merged for 15 min"):
+            merge(github)
+        assert github.pulls[0]["state"] == "open"
     github.refusal = 500
     with pytest.raises(web.HttpError):
         merge(github)
@@ -637,8 +740,198 @@ def test_a_push_during_the_check_stops_the_merge() -> None:
     github.push_after = 2
     github.call = call  # type: ignore[method-assign]
     publisher = rp.Publisher(github, BOT, auto_merge=True)  # type: ignore[arg-type]
-    assert publisher.open(open_plan()) == "release pull request #1 is open"
+    with pytest.raises(rp.RefusedError, match="changed after it was checked"):
+        publisher.open(open_plan())
     assert seen == [f"{1:040x}"]
+
+
+@pytest.mark.parametrize("pauses", [0, 1, 3, 29, 30])
+def test_one_run_waits_for_the_check_and_merges(pauses: int) -> None:
+    github = released()
+    github.refusal = 405 if pauses else 0
+    waiting = Waiting(github)
+
+    def during(pause: int) -> None:
+        github.refusal = 0 if pause == pauses else 405
+
+    waiting.during = during
+    assert waiting.open() == "release pull request #1 is merged"
+    assert waiting.pauses == pauses
+
+
+def test_the_wait_for_the_check_is_bounded() -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    with pytest.raises(rp.RefusedError, match="A check failed or is missing"):
+        waiting.open()
+    assert waiting.pauses * rp.MERGE_PAUSE == rp.MERGE_WAIT == 900
+    # The pull request stays, so the next run or a person can merge it.
+    assert github.pulls[0]["state"] == "open"
+
+
+@pytest.mark.parametrize(
+    ("change", "state"),
+    [({"state": "closed"}, "closed"), ({"state": "closed", "merged": True}, "merged")],
+)
+def test_a_person_ends_the_wait(change: dict[str, Any], state: str) -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    waiting.during = lambda pause: github.pulls[0].update(change if pause == 2 else {})
+    assert waiting.open() == f"release pull request #1 is {state}"
+    assert waiting.pauses == 2
+
+
+def test_a_short_outage_does_not_end_the_wait() -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    outages = iter([500, 500, 405, 500, 503])
+
+    waiting.during = lambda _pause: setattr(github, "refusal", next(outages, 0))
+    assert waiting.open() == "release pull request #1 is merged"
+    assert waiting.pauses == 6
+
+
+@pytest.mark.parametrize("path", ["/merge", "GET repos/VilnaCRM-Org/website/pulls/1"])
+def test_a_lasting_error_ends_the_wait(path: str) -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    waiting.during = lambda _pause: setattr(github, "error", (path, 403))
+    with pytest.raises(web.HttpError, match="HTTP 403"):
+        waiting.open()
+    assert waiting.pauses == rp.MAX_FAILURES
+
+
+def test_a_lost_answer_of_the_merge_counts_as_merged() -> None:
+    github = released()
+    real = github._put
+
+    def put(path: str, payload: Any) -> None:
+        real(path, payload)
+        if path.endswith("/merge"):
+            github.pulls[0]["merged"] = True
+            raise web.HttpError(0, path)
+
+    github._put = put  # type: ignore[method-assign]
+    waiting = Waiting(github)
+    assert waiting.open() == "release pull request #1 is merged"
+    assert waiting.pauses == 0
+
+
+def test_a_push_during_the_wait_ends_it() -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    waiting.during = lambda _pause: github.pulls[0]["head"].update(sha="f" * 40)
+    with pytest.raises(rp.RefusedError, match="changed after it was checked"):
+        waiting.open()
+    assert waiting.pauses == 1
+
+
+def _without(branch: str, kind: str) -> Callable[[dict[str, list[Any]]], None]:
+    def change(found: dict[str, list[Any]]) -> None:
+        found[branch] = [item for item in found[branch] if item["type"] != kind]
+
+    return change
+
+
+def _reviewer(**values: Any) -> Callable[[dict[str, list[Any]]], None]:
+    return lambda found: found["main"][3]["parameters"]["required_reviewers"][0].update(
+        values
+    )
+
+
+def _check(**values: Any) -> Callable[[dict[str, list[Any]]], None]:
+    return lambda found: found["main"][4]["parameters"]["required_status_checks"][
+        0
+    ].update(values)
+
+
+@pytest.mark.parametrize(
+    ("change", "missing"),
+    [
+        (_without("main", "deletion"), "the rules of main"),
+        (_without("main", "non_fast_forward"), "the rules of main"),
+        (_without("main", "required_status_checks"), "the required check"),
+        (_check(integration_id=None), "the required check"),
+        (_check(context="another check"), "the required check"),
+        (_reviewer(minimum_approvals=0), "the review of code"),
+        (_reviewer(file_patterns=["*.md", "!deploy/chart/release.yaml"]), "the review"),
+        (_reviewer(file_patterns=[*rp.ALL_FILES]), "the review of code"),
+        (
+            _reviewer(file_patterns=["**", "!deploy/chart/release.yaml"]),
+            "the review of code",
+        ),
+        (
+            _reviewer(
+                file_patterns=[*rp.ALL_FILES, "!src/**", "!deploy/chart/release.yaml"]
+            ),
+            "the review of code",
+        ),
+        (_without("release/*", "creation"), r"the rules of release/\*"),
+        (_without("release/*", "update"), r"the rules of release/\*"),
+        (_without("deploy/prod", "update"), "the rules of deploy/prod"),
+        (lambda found: [item.clear() for item in found.values()], "main, the required"),
+    ],
+)
+def test_the_app_never_merges_where_a_rule_is_missing(
+    change: Callable[[dict[str, list[Any]]], object], missing: str
+) -> None:
+    github = released()
+    change(github.rules)
+    waiting = Waiting(github)
+    with pytest.raises(rp.RefusedError, match=f"waits for a person: .*{missing}"):
+        waiting.open()
+    # The pull request stays open for a person.
+    assert github.pulls[0]["state"] == "open"
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
+@pytest.mark.parametrize("number", ["1", "2", "3"])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"current_user_can_bypass": "always"},
+        {"current_user_can_bypass": "pull_requests_only"},
+        {},
+    ],
+)
+def test_the_app_never_merges_where_it_may_bypass_a_rule_of_main(
+    number: str, answer: dict[str, str]
+) -> None:
+    github = released()
+    github.bypass[f"rulesets/{number}"] = answer
+    with pytest.raises(rp.RefusedError, match="lacks rules of main that bind the App"):
+        Waiting(github).open()
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
+def test_the_documented_rule_holds_the_patterns_that_the_app_demands() -> None:
+    text = (ROOT / "docs/automatic-releases.md").read_text()
+    block = text.partition("file_patterns: [")[2].partition("]")[0]
+    patterns = [item.strip().strip('"') for item in block.split(",")]
+    assert patterns[-1] == f"!{rr.RELEASE_PATH}"
+    assert set(patterns[:-1]) == rp.ALL_FILES
+
+
+@pytest.mark.parametrize("path", ["rules/branches/", "rulesets/"])
+def test_the_app_does_not_merge_when_the_rules_cannot_be_read(path: str) -> None:
+    github = released()
+    github.error = (path, 403)
+    with pytest.raises(web.HttpError, match="HTTP 403"):
+        Waiting(github).open()
+    assert not any(item.endswith("/merge") for item in github.writes)
+
+
+def test_a_person_merges_while_the_switch_is_off() -> None:
+    github = released()
+    waiting = Waiting(github, auto_merge=False)
+    assert waiting.open() == "release pull request #1 is open"
+    assert waiting.pauses == 0
+    assert not any(item.endswith("/merge") for item in github.writes)
 
 
 def test_a_plan_without_a_release_opens_nothing() -> None:
@@ -687,7 +980,7 @@ def run_plan(
         self: rp.Planner, service: str, source_sha: str | None, allow_stale: bool
     ) -> rp.Plan:
         assert self.github.token == "read-token"
-        assert allow_stale is ("true" in argv)
+        assert allow_stale is ("true" in argv and "--wait" not in argv)
         assert source_sha == (C3 if "--source-sha" in argv else None)
         outcome = outcomes[service]
         if isinstance(outcome, Exception):
@@ -713,6 +1006,55 @@ def run_plan(
     return code, {k: json.loads(v) for k, v in (line.split("=", 1) for line in lines)}
 
 
+@pytest.mark.parametrize(
+    ("runs", "state"),
+    [
+        ([{"conclusion": "failure"}], "failure"),
+        ([{"conclusion": "cancelled"}], "cancelled"),
+        ([{"conclusion": "skipped"}], "skipped"),
+        ([{"conclusion": None}], "not finished"),
+        ([], "none found"),
+        ([{}, {"conclusion": "failure"}], "failure, success"),
+        ([{"event": "workflow_dispatch"}], "of another kind"),
+        ([{"head_branch": "feat/x"}], "of another kind"),
+        ([{"head_sha": C1}], "of another kind"),
+        ([{"head_repository": {"id": 2}}], "of another kind"),
+        ([{"path": ".github/workflows/other.yml"}], "of another kind"),
+    ],
+)
+@pytest.mark.parametrize("wanted", [None, C3])
+def test_a_build_whose_publish_run_is_no_success_is_not_released(
+    runs: list[dict[str, Any]], state: str, wanted: str | None
+) -> None:
+    # Both tags exist and the signatures are fine: only the smoke test failed.
+    github = released()
+    github.runs = runs
+    verifier = FakeVerifier()
+    plan = planner(github, FakeRegistry(C3), verifier).plan("website", wanted, True)
+    reason = f"the publish run of {C3} is no success: {state}"
+    assert plan == rp.Plan("website", "unfinished", reason, C1)
+    assert verifier.calls == []
+
+
+def test_a_list_of_publish_runs_that_is_not_complete_is_no_success() -> None:
+    github = released()
+    github.more_runs = 1
+    assert planner(github, FakeRegistry(C3)).plan("website").action == "unfinished"
+
+
+def test_a_publish_run_that_cannot_be_read_opens_nothing() -> None:
+    github = released()
+    github.error = ("publish.yml/runs", 403)
+    with pytest.raises(web.HttpError):
+        planner(github, FakeRegistry(C3)).plan("website")
+
+
+def test_several_good_publish_runs_are_fine() -> None:
+    github = released()
+    github.runs = [{}, {"path": f"{rp.PUBLISH_PATH}@refs/heads/main"}]
+    assert planner(github, FakeRegistry(C3)).plan("website").action == "open"
+
+
 def test_plan_reports_open_and_refused_services(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -728,6 +1070,124 @@ def test_plan_reports_open_and_refused_services(
     assert [item.name for item in (tmp_path / "plans").iterdir()] == ["website.json"]
     text = (tmp_path / "plans/website.json").read_text(encoding="utf-8")
     assert rp.Plan(**unseal(text, RUN, time.time())) == open_plan()
+
+
+class Looks:
+    """Answers of the planner, one per look, with a clock that only sleeping moves."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.now = 0.0
+        self.seen = 0
+
+    def plan(self, service: str, _source_sha: str | None, _stale: bool) -> rp.Plan:
+        answer = self.answers[min(self.seen, len(self.answers) - 1)]
+        self.seen += 1
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+    def run(self, wait: bool = True) -> rp.Outcome:
+        planner: Any = self
+        return rp._look_until(
+            lambda: rp._look(planner, ["website"], "", False),
+            wait,
+            lambda: self.now,
+            self.sleep,
+        )
+
+
+NOTHING = rp.Plan("website", "none", "no newer published commit")
+OUTAGE = web.HttpError(503, "x")
+
+
+@pytest.mark.parametrize(
+    ("answers", "looks"),
+    [
+        ((open_plan(),), 1),
+        ((NOTHING, NOTHING, open_plan()), 3),
+        ((rp.Plan("website", "stale", "waits"), open_plan()), 2),
+        ((rp.Plan("website", "unfinished", "smoke"), open_plan()), 2),
+        ((OUTAGE, OUTAGE, NOTHING, OUTAGE, OUTAGE, open_plan()), 6),
+    ],
+)
+def test_a_scheduled_run_looks_until_there_is_a_release(
+    answers: tuple[Any, ...], looks: int
+) -> None:
+    world = Looks(*answers)
+    outcome = world.run()
+    assert outcome == rp.Outcome((open_plan(),), (), False)
+    assert (world.seen, world.now) == (looks, (looks - 1) * rp.LOOK_PAUSE)
+
+
+def test_the_look_for_a_release_is_bounded() -> None:
+    world = Looks(NOTHING)
+    assert world.run() == rp.Outcome((), (), False)
+    assert world.now == rp.LOOK_WAIT
+
+
+@pytest.mark.parametrize(
+    ("answer", "looks"),
+    [
+        (rp.RefusedError("no"), 1),
+        (OUTAGE, rp.MAX_FAILURES),
+        (rp.SignatureError("cosign verify failed"), rp.MAX_FAILURES),
+    ],
+)
+def test_a_refused_build_and_a_lasting_outage_end_the_look(
+    answer: Exception, looks: int
+) -> None:
+    world = Looks(answer)
+    assert world.run().refused == ("website",)
+    assert world.seen == looks
+
+
+def test_a_refused_build_beside_an_outage_ends_the_look() -> None:
+    planner: Any = Looks(OUTAGE, rp.RefusedError("no"))
+    outcome = rp._look(planner, ["crm", "website"], "", False)
+    assert outcome == rp.Outcome((), ("crm", "website"), False)
+
+
+@pytest.mark.parametrize("answer", [NOTHING, OUTAGE, open_plan()])
+def test_a_run_by_hand_looks_once(answer: Any) -> None:
+    world = Looks(answer)
+    world.run(wait=False)
+    assert (world.seen, world.now) == (1, 0)
+
+
+@pytest.mark.parametrize(("value", "waits"), [("true", True), ("false", False)])
+def test_only_true_makes_the_plan_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str, waits: bool
+) -> None:
+    seen: list[bool] = []
+
+    def look_until(look: Any, wait: bool, *_clock: Any) -> rp.Outcome:
+        seen.append(wait)
+        return look()
+
+    monkeypatch.setattr(rp, "_look_until", look_until)
+    code, outputs = run_plan(tmp_path, monkeypatch, "--wait", value)
+    assert code == 0 and outputs == {"open": ["website"], "refused": ["crm"]}
+    assert seen == [waits]
+
+
+def test_a_plan_is_sealed_when_the_long_look_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(rp.time, "time", lambda: now[0])
+
+    def look_until(look: Any, *_rest: Any) -> rp.Outcome:
+        now[0] += rp.LOOK_WAIT
+        return look()
+
+    monkeypatch.setattr(rp, "_look_until", look_until)
+    run_plan(tmp_path, monkeypatch, "--wait", "true")
+    text = (tmp_path / "plans/website.json").read_text()
+    assert json.loads(text)["made"] == 1000 + rp.LOOK_WAIT
 
 
 def test_plan_can_be_limited_to_one_service_and_commit(

@@ -29,7 +29,8 @@ STEPS: list[dict[str, Any]] = SELECT["steps"]
 DOWNLOAD, UPLOAD = ("actions/download-artifact@", "actions/upload-artifact@")
 CRONS = {"website": "3,18,33,48 * * * *", "crm": "10,25,40,55 * * * *"}
 SERVICE_EXPR = (
-    "inputs.service || (github.event.schedule == '10,25,40,55 * * * *' "
+    "inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' "
+    "|| github.event.workflow_run.display_title == 'Release PR crm') "
     "&& 'crm') || 'website'"
 )
 CRM_SWITCH, WEBSITE_SWITCH = (
@@ -54,9 +55,14 @@ def step(prefix: str, name: str | None = None) -> dict[str, Any]:
     return found[0]
 
 
-def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
+def test_only_the_schedule_a_release_run_and_the_maintainers_can_start_it() -> None:
     assert DOCUMENT[True] == {
         "schedule": [{"cron": CRONS["website"]}, {"cron": CRONS["crm"]}],
+        "workflow_run": {
+            "workflows": ["Release PR"],
+            "types": ["completed"],
+            "branches": ["main"],
+        },
         "workflow_dispatch": {
             "inputs": {
                 "service": {
@@ -78,6 +84,36 @@ def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
     assert SELECT["if"] == (
         f"{SWITCH} == 'true' && github.ref == 'refs/heads/main' && {SAME_ACTOR}"
     )
+
+
+def test_a_workflow_with_the_name_of_the_release_run_starts_nothing() -> None:
+    release = yaml.safe_load((ROOT / ".github/workflows/release-pr.yml").read_text())
+    assert release["name"] == "Release PR"
+    assert JOBS["dispatch-guard"]["if"].split() == [
+        "github.event_name",
+        "!=",
+        "'workflow_run'",
+        "||",
+        "(github.event.workflow_run.path",
+        "==",
+        "'.github/workflows/release-pr.yml'",
+        "&&",
+        "github.event.workflow_run.head_repository.full_name",
+        "==",
+        "github.repository",
+        "&&",
+        """contains(fromJSON('["schedule","workflow_dispatch"]'),""",
+        "github.event.workflow_run.event))",
+    ]
+    # Every other job needs a guard that has passed.
+    for name in ("watch", "settle"):
+        assert "needs.dispatch-guard.result == 'success'" in JOBS[name]["if"]
+    assert "always()" not in SELECT["if"] + JOBS["promote"]["if"]
+    # Of the run that started this one only its title is used, to compare it.
+    used = TEXT.replace(
+        "github.event.workflow_run.display_title == 'Release PR crm'", ""
+    )
+    assert used.count("github.event.workflow_run.") == 3
 
 
 def test_the_selection_reads_only_and_holds_no_secret() -> None:
@@ -102,7 +138,9 @@ def test_one_run_serves_one_service_the_same_everywhere() -> None:
         assert job["concurrency"]["cancel-in-progress"] is False
 
 
-def evaluate(expression: str, schedule: str, service: str, **switches: str) -> Any:
+def evaluate(
+    expression: str, schedule: str, service: str, title: str = "", **switches: str
+) -> Any:
     """Evaluate a real expression of the workflow.
 
     `&&` and `||` return one of their operands, as `and` and `or` do in Python. A
@@ -111,7 +149,11 @@ def evaluate(expression: str, schedule: str, service: str, **switches: str) -> A
     text = expression.replace("&&", " and ").replace("||", " or ")
     names = {
         "inputs": SimpleNamespace(service=service),
-        "github": SimpleNamespace(event=SimpleNamespace(schedule=schedule)),
+        "github": SimpleNamespace(
+            event=SimpleNamespace(
+                schedule=schedule, workflow_run=SimpleNamespace(display_title=title)
+            )
+        ),
         "vars": defaultdict(str, switches),
     }
     return eval(text, {"__builtins__": {}}, names)  # noqa: S307  # nosec B307
@@ -125,18 +167,20 @@ def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
     assert crons[0] not in DOCUMENT["env"]["SERVICE"]
     real = DOCUMENT["env"]["SERVICE"].removeprefix("${{").removesuffix("}}").strip()
     runs = {
-        (crons[0], ""): "website",
-        (crons[1], ""): "crm",
-        ("", "crm"): "crm",
-        ("", "website"): "website",
+        (crons[0], "", ""): "website",
+        (crons[1], "", ""): "crm",
+        ("", "crm", ""): "crm",
+        ("", "website", ""): "website",
+        ("", "", "Release PR website"): "website",
+        ("", "", "Release PR crm"): "crm",
     }
-    for (schedule, service), want in runs.items():
-        assert evaluate(real, schedule, service) == want
+    for (schedule, service, title), want in runs.items():
+        assert evaluate(real, schedule, service, title) == want
         on = {CRM_SWITCH: "of crm", WEBSITE_SWITCH: "of website"}
-        assert evaluate(SWITCH, schedule, service, **on) == f"of {want}"
+        assert evaluate(SWITCH, schedule, service, title, **on) == f"of {want}"
         # A switch without a value never falls back to the one of the other service.
         other = WEBSITE_SWITCH if want == "crm" else CRM_SWITCH
-        assert evaluate(SWITCH, schedule, service, **{other: "true"}) == ""
+        assert evaluate(SWITCH, schedule, service, title, **{other: "true"}) == ""
     # A dispatch always carries the input, whose default is the website.
     choice = DOCUMENT[True]["workflow_dispatch"]["inputs"]["service"]
     assert choice["default"] == "website"
@@ -254,7 +298,12 @@ def test_the_cosign_pin_equals_the_pin_file() -> None:
 
 
 def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
-    assert STEPS[0]["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    # A waiting job would otherwise use the lists of trust from the start of its run.
+    assert STEPS[0]["with"] == {
+        "ref": "refs/heads/main",
+        "fetch-depth": 0,
+        "persist-credentials": False,
+    }
 
 
 # The watch
@@ -278,6 +327,16 @@ def test_prod_is_watched_whatever_happened_to_the_promotion() -> None:
     assert pw.LIMIT < job["timeout-minutes"] * 60
     assert job["concurrency"]["cancel-in-progress"] is False
     assert job["concurrency"]["group"].startswith("watch-prod")
+
+
+def test_every_job_uses_the_code_of_main_of_today() -> None:
+    # A plan of one job is read by the next one, so all of them take the same code.
+    for name in ("promote", "watch", "settle"):
+        checkout = JOBS[name]["steps"][0]
+        assert checkout["with"] == {
+            "ref": "refs/heads/main",
+            "persist-credentials": False,
+        }
 
 
 def test_every_verdict_is_settled_with_the_key() -> None:
@@ -313,7 +372,9 @@ def test_only_a_maintainer_starts_a_rollback() -> None:
     assert choice["options"] == ["website", "crm"] == list(reversed(sorted(st.SITES)))
     assert ROLLBACK["env"]["SERVICE"] == "${{ inputs.service }}"
     assert set(ROLLBACK["jobs"]) == {"dispatch-guard", "rollback"}
-    assert ROLLBACK["jobs"]["dispatch-guard"] == JOBS["dispatch-guard"]
+    # The same guard, without the condition for a start by the end of `release-pr.yml`.
+    guard = {key: value for key, value in JOBS["dispatch-guard"].items() if key != "if"}
+    assert ROLLBACK["jobs"]["dispatch-guard"] == guard
     job = ROLLBACK["jobs"]["rollback"]
     assert job["needs"] == "dispatch-guard"
     assert job["if"] == f"github.ref == 'refs/heads/main' && {SAME_ACTOR}"

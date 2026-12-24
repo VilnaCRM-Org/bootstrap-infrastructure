@@ -79,13 +79,17 @@ the guarded job, as the template-sync workflows do, or, for a workflow-level
 group shared with scheduled, push or pull request runs, isolate manual dispatches
 in their own group, for example
 `${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}`
-(as `nightly-quality.yml` and `well-architected-evidence.yml` do), so a rejected
+(as `nightly-quality.yml` does), so a rejected
 dispatch never cancels running work.
 
 ## Allowlists
 
 All existing dispatchable workflows, `release-pr.yml`, `promote.yml` and `service-rollback.yml` among them, use the maintainers `Kravalg,dmytrocraft`
 (see `AGENTS.md`).
+
+The end of every `release-pr.yml` run starts `promote.yml`, also when the guard has refused that run. So anybody who may
+dispatch a workflow can cause a start of `promote.yml`. It is only a start: that run uses the code of `main` and checks
+every gate.
 
 Of the separate Apps in the plan only `vilna-release` exists, and it dispatches
 nothing. The bots below are future entries. No guard admits `vilnacrm-app[bot]`,

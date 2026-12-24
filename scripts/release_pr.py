@@ -4,8 +4,13 @@
   catalog, checks who merged its history, verifies its signatures and attestations and
   writes one plan per service. It needs no write token. A refused service does not
   stop the others. A build that lacks the files of the last release is only reported.
+  With ``--wait true`` it looks again for some hours until there is a release.
 * ``open`` opens the release pull request of a plan with the App token and closes
-  the older ones. The pull request changes only ``deploy/chart/release.yaml``.
+  the older ones. The pull request changes only ``deploy/chart/release.yaml``. With
+  ``--auto-merge true`` it also waits for the required check and merges.
+
+A release needs a publish run of its commit that has ended well. The tags appear before
+the last jobs of that run, for example the smoke test of ``website``.
 
 The workflow is pull based: no service repository can start it, and nothing that a
 service repository says is trusted. The registry tags ``source-<sha>`` are only
@@ -28,7 +33,7 @@ from typing import Any
 
 from _release_change import Change, ChangeError
 from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
-from _release_origin import Origin
+from _release_origin import PROD_BRANCH, PROTECTED, Origin
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from _run_plan import PlanError, seal, unseal
@@ -52,8 +57,32 @@ TITLE_ANNOTATION = "org.opencontainers.image.title"
 ISSUE = 438
 # Services whose image keeps the files of the released image, so that open pages still
 # find their scripts. Each image must be built on the released one (S19.7, issue 556).
-PREDECESSOR_SERVICES = frozenset({"website"})
+PREDECESSOR_SERVICES = frozenset({"crm", "website"})
 MAX_PULLS = 100
+# The required check takes about 90 seconds. The next scheduled run is hours away, so
+# this run waits; the job has some minutes more (release-pr.yml).
+MERGE_WAIT = 15 * 60
+MERGE_PAUSE = 30
+# The caller of service-publish.yml in every service.
+PUBLISH_PATH = ".github/workflows/publish.yml"
+# The required check of service-ci.yml and the App "GitHub Actions" that reports it.
+RELEASE_CHECK = ("release / Release shape", 15368)
+MAIN_RULES = {"pull_request", "deletion", "non_fast_forward"}
+BRANCH_RULES = {"creation", "update", "deletion"}
+# Every file, whichever way GitHub reads the patterns (docs/automatic-releases.md).
+ALL_FILES = frozenset(
+    (
+        "* .* ** **/* **/.* .*/** .*/**/* .*/.*"
+        " **/.*/** **/.*/**/* **/.*/.* **/.*/**/.*"
+    ).split()
+)
+# The third failed try in a row ends the wait; a short outage of GitHub does not.
+MAX_FAILURES = 3
+# A scheduled run looks for new builds this long, because GitHub starts most of the
+# scheduled runs hours late or never. GitHub ends every job after 6 hours.
+LOOK_WAIT = 5 * 60 * 60
+# A look can cost about 80 requests, and all runs of the repository share 1000 an hour.
+LOOK_PAUSE = 10 * 60
 
 
 class RefusedError(Exception):
@@ -74,6 +103,7 @@ EXPECTED_ERRORS = (
 class Plan:
     """Outcome of ``plan``; ``record`` is set only for the action ``open``.
 
+    The action ``unfinished`` says that the publish run is no success.
     ``stale`` marks a release that a maintainer wants although it lacks the files of the
     last release.
     """
@@ -163,6 +193,21 @@ class Planner:
             return Plan(service, "none", "no newer published commit", sha)
         if sha is not None and not self._new_code(repo, sha, record.source_sha):
             return Plan(service, "none", "only the release file changed", sha)
+        return self._judge(current, record, source_sha is not None, allow_stale)
+
+    def _judge(
+        self,
+        current: ReleaseRecord | None,
+        record: ReleaseRecord,
+        forced: bool,
+        allow_stale: bool,
+    ) -> Plan:
+        """Return the plan for a found build: its publish run, then its signatures."""
+        service = record.service
+        sha = current.source_sha if current else None
+        problem = self._publish_problem(f"{ORG}/{service}", record.source_sha)
+        if problem:
+            return Plan(service, "unfinished", problem, sha)
         gap = self._stale(current, record)
         if gap and not allow_stale:
             return Plan(service, "stale", gap, sha)
@@ -172,8 +217,32 @@ class Planner:
             gap or "verified",
             sha,
             asdict(record),
-            forced=source_sha is not None,
+            forced=forced,
             stale=bool(gap),
+        )
+
+    def _publish_problem(self, repo: str, source_sha: str) -> str:
+        """Say why the publish of the commit has not ended well, or return ``""``.
+
+        Every publish run of the commit counts, in its last attempt. No run is a problem
+        too, and so is a list that does not fit on one page.
+        """
+        name = PUBLISH_PATH.rpartition("/")[2]
+        found = self.github.call(
+            "GET",
+            f"repos/{repo}/actions/workflows/{name}/runs"
+            f"?head_sha={source_sha}&per_page=100",
+        )
+        runs = found["workflow_runs"]
+        ended = {
+            run["conclusion"] if _publishes(run, source_sha) else "of another kind"
+            for run in runs
+        }
+        if ended == {"success"} and found["total_count"] == len(runs):
+            return ""
+        states = ", ".join(sorted(str(item or "not finished") for item in ended))
+        return (
+            f"the publish run of {source_sha} is no success: {states or 'none found'}"
         )
 
     def _stale(self, current: ReleaseRecord | None, record: ReleaseRecord) -> str:
@@ -234,7 +303,7 @@ class Planner:
     def _candidate(
         self, service: str, commits: Sequence[str], tokens: tuple[str, str]
     ) -> ReleaseRecord | None:
-        """Return the newest commit whose publish run finished (both tags exist)."""
+        """Return the newest commit that has both tags."""
         for sha in commits:
             image, chart = self._artifacts(service, sha, tokens)
             if image and chart:
@@ -251,6 +320,16 @@ class Planner:
             return None, None
         chart = f"vilnacrm-org/charts/{service}"
         return image, self.registry.manifest(chart, tag, tokens[1])
+
+
+def _publishes(run: Mapping[str, Any], source_sha: str) -> bool:
+    """Return whether a push of this commit to ``main`` started the publish run."""
+    return (
+        run["path"].partition("@")[0] == PUBLISH_PATH
+        and (run["event"], run["head_branch"]) == ("push", "main")
+        and run["head_sha"] == source_sha
+        and run["head_repository"]["id"] == run["repository"]["id"]
+    )
 
 
 def _record(service: str, sha: str, image: Manifest, chart: Manifest) -> ReleaseRecord:
@@ -273,6 +352,8 @@ class Publisher:
     github: GitHub
     bot: str
     auto_merge: bool = False
+    clock: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
 
     def open(self, plan: Plan) -> str:
         """Open the release pull request; return what was done."""
@@ -281,7 +362,11 @@ class Publisher:
         record = ReleaseRecord(**plan.record)
         repo = f"{ORG}/{record.service}"
         base = main_commit(self.github, repo)
-        blob = self._unchanged(repo, base, plan)
+        found = self.github.file(repo, RELEASE_PATH, base)
+        if found is not None and found[0] == record.render():
+            # Another run has found the same build and was faster.
+            return f"{record.source_sha} is released already; nothing to do"
+        blob = self._unchanged(found, plan)
         branch = f"{BRANCH_PREFIX}{record.source_sha}"
         number, state = self._existing(repo, branch)
         if state == "closed" and not plan.forced:
@@ -291,25 +376,91 @@ class Publisher:
         head = self._verify(repo, number, base, record)
         self._supersede(repo, number, record.source_sha)
         # A person reads the warning about the missing files before the merge.
-        merged = not plan.stale and self._merge(repo, number, head)
-        return f"release pull request #{number} is {'merged' if merged else 'open'}"
+        if not self.auto_merge or plan.stale:
+            return f"release pull request #{number} is open"
+        self._require_rules(repo, number, branch)
+        return f"release pull request #{number} is {self._merge(repo, number, head)}"
 
-    def _unchanged(self, repo: str, base: str, plan: Plan) -> str:
+    def _unchanged(self, found: tuple[str, str] | None, plan: Plan) -> str:
         """Return the blob of ``release.yaml``; refuse when a release came between."""
-        found = self.github.file(repo, RELEASE_PATH, base)
         current = parse(found[0], plan.service) if found else None
         if found is None or (current.source_sha if current else None) != plan.current:
             raise RefusedError("the released commit changed after the plan was made")
         return found[1]
 
-    def _merge(self, repo: str, number: int, head: str) -> bool:
-        """Merge the verified commit, if switched on; return whether it is merged.
+    def _require_rules(self, repo: str, number: int, branch: str) -> None:
+        """Leave the merge to a person when the service lacks a rule that protects it.
 
-        GitHub refuses while a required check or approval is missing, and when somebody
-        pushed to the branch meanwhile. The next run tries again.
+        GitHub says for each ruleset whether the caller, here the App, may bypass it.
+        On ``release/*`` and ``deploy/prod`` the App needs that, on ``main`` never.
         """
-        if not self.auto_merge:
-            return False
+        main = self._rules(repo, "main")
+        missing = [
+            text
+            for text, there in (
+                ("the rules of main", MAIN_RULES <= {item["type"] for item in main}),
+                (f"the required check {RELEASE_CHECK[0]}", _requires_check(main)),
+                ("the review of code by a person", _requires_person(main)),
+                ("rules of main that bind the App", self._binds_app(repo, main)),
+                ("the rules of release/*", self._has(repo, branch, BRANCH_RULES)),
+                (
+                    f"the rules of {PROD_BRANCH}",
+                    self._has(repo, PROD_BRANCH, PROTECTED),
+                ),
+            )
+            if not there
+        ]
+        if missing:
+            raise RefusedError(
+                f"#{number} is open and waits for a person: {repo} lacks"
+                f" {', '.join(missing)} (docs/automatic-releases.md)"
+            )
+
+    def _has(self, repo: str, branch: str, wanted: set[str]) -> bool:
+        return wanted <= {item["type"] for item in self._rules(repo, branch)}
+
+    def _binds_app(self, repo: str, rules: Sequence[Any]) -> bool:
+        """Return whether the App may bypass none of the rulesets behind ``rules``."""
+        answers = [
+            self.github.call("GET", f"repos/{repo}/rulesets/{number}")
+            for number in sorted({item["ruleset_id"] for item in rules})
+        ]
+        return all(item.get("current_user_can_bypass") == "never" for item in answers)
+
+    def _rules(self, repo: str, branch: str) -> list[Any]:
+        """Return the active rules of a branch, which need not exist yet."""
+        path = f"repos/{repo}/rules/branches/{branch}?per_page=100"
+        return list(self.github.call("GET", path))
+
+    def _merge(self, repo: str, number: int, head: str) -> str:
+        """Merge the verified commit as soon as the rules allow it; return the state.
+
+        GitHub itself decides about the checks and the approvals in every try.
+        """
+        end = self.clock() + MERGE_WAIT
+        failures = 0
+        while True:
+            try:
+                state, failures = self._try_merge(repo, number, head), 0
+            except HttpError as error:
+                state, failures = "open", failures + 1
+                if failures == MAX_FAILURES:
+                    raise
+                print(f"::warning::{error}")
+            if state != "open":
+                return state
+            if self.clock() + MERGE_PAUSE > end:
+                raise RefusedError(
+                    f"#{number} could not be merged for {MERGE_WAIT // 60} minutes. A"
+                    " check failed or is missing, a conversation is open, main has"
+                    " moved, there is a conflict, or the rules still ask the App for an"
+                    " approval"
+                )
+            print(f"#{number} cannot be merged yet; trying again", flush=True)
+            self.sleep(MERGE_PAUSE)
+
+    def _try_merge(self, repo: str, number: int, head: str) -> str:
+        """Ask for the merge once; return the state of the pull request after it."""
         try:
             self.github.call(
                 "PUT",
@@ -317,10 +468,18 @@ class Publisher:
                 {"sha": head, "merge_method": "squash"},
             )
         except HttpError as error:
-            if error.status in {405, 409}:
-                return False
-            raise
-        return True
+            refused = error
+        else:
+            return "merged"
+        pull = self.github.call("GET", f"repos/{repo}/pulls/{number}")
+        if pull["head"]["sha"] != head:
+            raise RefusedError(f"#{number} changed after it was checked")
+        # The answer was lost, or a person has merged it or closed it to stop it.
+        if pull["merged"] or pull["state"] != "open":
+            return "merged" if pull["merged"] else "closed"
+        if refused.status not in {405, 409}:
+            raise refused
+        return "open"
 
     def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
         """Return the App's own pull requests; those of anyone else do not count."""
@@ -422,6 +581,29 @@ class Publisher:
                 self._close(repo, item["number"], item["head"]["ref"], reason)
 
 
+def _requires_check(rules: Sequence[Any]) -> bool:
+    """Return whether a merge needs the release check, as GitHub Actions reports it."""
+    return RELEASE_CHECK in {
+        (check["context"], check.get("integration_id"))
+        for item in rules
+        if item["type"] == "required_status_checks"
+        for check in item["parameters"]["required_status_checks"]
+    }
+
+
+def _requires_person(rules: Sequence[Any]) -> bool:
+    """Return whether a person must approve every file but ``release.yaml``."""
+    return any(
+        reviewer["minimum_approvals"] > 0
+        and ALL_FILES <= set(reviewer["file_patterns"])
+        and [item for item in reviewer["file_patterns"] if item.startswith("!")]
+        == [f"!{RELEASE_PATH}"]
+        for rule in rules
+        if rule["type"] == "pull_request"
+        for reviewer in rule["parameters"].get("required_reviewers") or []
+    )
+
+
 def _b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode()
 
@@ -455,6 +637,7 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--service", default="")
     plan.add_argument("--source-sha", default="")
     plan.add_argument("--allow-stale-predecessor", default="")
+    plan.add_argument("--wait", default="")
     plan.add_argument("--output-dir", type=Path, required=True)
     plan.add_argument("--github-output", type=Path, required=True)
     opening = commands.add_parser("open")
@@ -477,31 +660,83 @@ def _select(root: Path, only: str, source_sha: str, allow_stale: bool) -> list[s
     return [only] if only else names
 
 
+@dataclass(frozen=True)
+class Outcome:
+    """What one look has found; ``outage`` when another look may go better.
+
+    That is an error of GitHub or the registry, and one of cosign, which does not tell a
+    bad signature from a server that did not answer. Neither opens a release.
+    """
+
+    plans: tuple[Plan, ...]
+    refused: tuple[str, ...]
+    outage: bool
+
+
+def _look(
+    planner: Planner, services: Sequence[str], source_sha: str, allow_stale: bool
+) -> Outcome:
+    """Plan every service once and print what was found."""
+    plans, failed = [], {}
+    for service in services:
+        try:
+            plan = planner.plan(service, source_sha or None, allow_stale)
+        except EXPECTED_ERRORS as error:
+            print(f"::error::{service}: {error}")
+            failed[service] = isinstance(error, (HttpError, SignatureError))
+            continue
+        # Such a build waits for the next push or for its publish run. That is no error
+        # here; the service reports its failed publish itself.
+        prefix = "::notice::" if plan.action in {"stale", "unfinished"} else ""
+        print(f"{prefix}{service}: {plan.action} ({plan.reason})")
+        if plan.action == "open":
+            plans.append(plan)
+    return Outcome(tuple(plans), tuple(failed), bool(failed) and all(failed.values()))
+
+
+def _look_until(
+    look: Callable[[], Outcome],
+    wait: bool,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> Outcome:
+    """Look until there is something to do; without ``wait`` look once.
+
+    A refused build ends the wait, so that the run reports it. An outage has
+    ``MAX_FAILURES`` tries.
+    """
+    end = clock() + LOOK_WAIT
+    failures = 0
+    while True:
+        outcome = look()
+        failures = failures + 1 if outcome.outage else 0
+        done = outcome.plans or (outcome.refused and not outcome.outage)
+        if not wait or done or failures == MAX_FAILURES or clock() + LOOK_PAUSE > end:
+            return outcome
+        print(f"the next look is in {LOOK_PAUSE // 60} minutes", flush=True)
+        sleep(LOOK_PAUSE)
+
+
 def _plan_all(
     args: argparse.Namespace, planner: Planner, env: Mapping[str, str]
 ) -> None:
     """Plan every selected service; list the open and the refused ones as outputs."""
-    outcome: dict[str, list[str]] = {"open": [], "refused": []}
     args.output_dir.mkdir(parents=True, exist_ok=True)
     allow_stale = args.allow_stale_predecessor == "true"
-    for service in _select(args.root, args.service, args.source_sha, allow_stale):
-        try:
-            plan = planner.plan(service, args.source_sha or None, allow_stale)
-        except EXPECTED_ERRORS as error:
-            print(f"::error::{service}: {error}")
-            outcome["refused"].append(service)
-            continue
-        # A stale build waits for the next push, which is no error and needs no alert.
-        prefix = "::notice::" if plan.action == "stale" else ""
-        print(f"{prefix}{service}: {plan.action} ({plan.reason})")
-        if plan.action == "open":
-            path = args.output_dir / f"{service}.json"
-            path.write_text(seal(asdict(plan), env, time.time()), encoding="utf-8")
-            outcome["open"].append(service)
+    services = _select(args.root, args.service, args.source_sha, allow_stale)
+    outcome = _look_until(
+        lambda: _look(planner, services, args.source_sha, allow_stale),
+        args.wait == "true",
+        time.monotonic,
+        time.sleep,
+    )
+    for plan in outcome.plans:
+        path = args.output_dir / f"{plan.service}.json"
+        path.write_text(seal(asdict(plan), env, time.time()), encoding="utf-8")
+    names = {"open": [plan.service for plan in outcome.plans]}
+    names["refused"] = list(outcome.refused)
     with args.github_output.open("a", encoding="utf-8") as handle:
-        handle.writelines(
-            f"{key}={json.dumps(names)}\n" for key, names in outcome.items()
-        )
+        handle.writelines(f"{key}={json.dumps(names[key])}\n" for key in names)
 
 
 def _dispatch(

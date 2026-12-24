@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import release_pr as rp  # noqa: E402
+
 WORKFLOW = ROOT / ".github/workflows/release-pr.yml"
 TEXT = WORKFLOW.read_text(encoding="utf-8")
 DOCUMENT: dict[Any, Any] = yaml.safe_load(TEXT)
@@ -20,6 +25,27 @@ SAME_ACTOR = (
 
 def steps(job: str) -> list[dict[str, Any]]:
     return JOBS[job]["steps"]
+
+
+SERVICE = (
+    "inputs.service || (github.event.schedule == '14,29,44,59 * * * *' "
+    "&& 'crm') || 'website'"
+)
+
+
+def test_one_run_serves_one_service_of_the_catalog() -> None:
+    # A build of one service would otherwise end the look for the other one.
+    crons = [item["cron"] for item in DOCUMENT[True]["schedule"]]
+    assert crons == ["7,22,37,52 * * * *", "14,29,44,59 * * * *"]
+    choice = DOCUMENT[True]["workflow_dispatch"]["inputs"]["service"]
+    assert (choice["type"], choice["default"]) == ("choice", "website")
+    assert sorted(choice["options"]) == rp.catalog_services(ROOT)
+    # promote.yml compares this title.
+    assert DOCUMENT["run-name"] == "Release PR ${{ " + SERVICE + " }}"
+    promote = (ROOT / ".github/workflows/promote.yml").read_text()
+    assert f"display_title == '{DOCUMENT['name']} crm'" in promote
+    step = next(item for item in steps("plan") if item.get("id") == "plan")
+    assert step["env"]["SERVICE"] == "${{ " + SERVICE + " }}"
 
 
 def test_only_the_schedule_and_the_maintainers_can_start_it() -> None:
@@ -78,13 +104,38 @@ def test_a_person_merges_until_the_owner_switches_it_on() -> None:
     assert '--auto-merge "$AUTO_MERGE"' in last["run"]
 
 
+def test_the_job_outlives_the_wait_for_the_check() -> None:
+    # The rest is for the set-up and the pull request. The App token lives an hour.
+    assert rp.MERGE_WAIT + 8 * 60 <= JOBS["open"]["timeout-minutes"] * 60 < 60 * 60
+    assert JOBS["open"]["concurrency"]["cancel-in-progress"] is False
+
+
+# A waiting job would otherwise use the lists of trust from the start of its run.
+FRESH = {"ref": "refs/heads/main", "persist-credentials": False}
+
+
+def test_only_a_scheduled_run_looks_for_hours_and_blocks_no_maintainer() -> None:
+    plan = JOBS["plan"]
+    step = next(item for item in steps("plan") if item.get("id") == "plan")
+    assert step["env"]["WAIT"] == "${{ github.event_name == 'schedule' }}"
+    assert '--wait "$WAIT"' in step["run"]
+    # The rest is for the set-up and the last look. GitHub ends a job after 6 hours.
+    assert rp.LOOK_WAIT + 20 * 60 <= plan["timeout-minutes"] * 60 < 6 * 60 * 60
+    assert plan["concurrency"] == {
+        "group": "release-pr-look-${{ " + SERVICE + " }}-"
+        "${{ github.event_name == 'schedule' "
+        "&& 'schedule' || github.run_id }}",
+        "cancel-in-progress": False,
+    }
+
+
 def test_the_job_with_the_key_builds_and_installs_nothing() -> None:
     for item in steps("open"):
         run = item.get("run", "")
         for word in ("pip ", "uv ", "curl", "npm", "docker", "cosign"):
             assert word not in run
         if str(item.get("uses", "")).startswith("actions/checkout@"):
-            assert item["with"] == {"persist-credentials": False}
+            assert item["with"] == FRESH
 
 
 def test_inputs_reach_scripts_only_through_the_environment() -> None:
@@ -112,4 +163,4 @@ def test_the_cosign_pin_equals_the_pin_file() -> None:
 
 def test_main_is_checked_out_with_history_for_the_signer_list() -> None:
     checkout = steps("plan")[0]
-    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert checkout["with"] == {**FRESH, "fetch-depth": 0}

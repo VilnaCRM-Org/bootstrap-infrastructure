@@ -18,13 +18,14 @@ tests:
   - it: renders the enabled namespaces in test
     values: [../values.yaml, ../values-test.yaml]
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 7}
       - {equal: {path: metadata.name, value: argo-rollouts}, documentIndex: 0}
-      - {equal: {path: metadata.name, value: cluster-view}, documentIndex: 1}
-      - {equal: {path: metadata.name, value: edge}, documentIndex: 2}
-      - {equal: {path: metadata.name, value: holding-page}, documentIndex: 3}
-      - {equal: {path: metadata.name, value: observability}, documentIndex: 4}
-      - {equal: {path: metadata.name, value: status-page}, documentIndex: 5}
+      - {equal: {path: metadata.name, value: argo-rollouts-crm}, documentIndex: 1}
+      - {equal: {path: metadata.name, value: cluster-view}, documentIndex: 2}
+      - {equal: {path: metadata.name, value: edge}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: holding-page}, documentIndex: 4}
+      - {equal: {path: metadata.name, value: observability}, documentIndex: 5}
+      - {equal: {path: metadata.name, value: status-page}, documentIndex: 6}
   - it: every namespace enforces the restricted profile and is never pruned
     set:
       namespaces: {argo-rollouts: {enabled: true}}
