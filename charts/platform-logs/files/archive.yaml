@@ -1,0 +1,47 @@
+# The archive of S36.15: access lines of the edge and the audit log of the API server go
+# to the locked bucket, one directory per kind and day (UTC). Program logs never do.
+transforms:
+  archived:
+    type: filter
+    inputs: [container_lines, audit_lines]
+    condition: .kind == "edge" || .kind == "audit"
+sinks:
+  archive:
+    type: aws_s3
+    inputs: [archived]
+    endpoint: ${ARCHIVE_ENDPOINT}
+    region: auto
+    bucket: ${ARCHIVE_BUCKET}
+    key_prefix: "logs/{{ kind }}/%Y/%m/%d/"
+    filename_time_format: "%H%M%S"
+    filename_append_uuid: true
+    filename_extension: ndjson.gz
+    content_type: application/x-ndjson
+    # The object is a gzip file, not a transfer encoding, so a download stays compressed.
+    content_encoding: ""
+    compression: gzip
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+    # One object per kind and quarter of an hour at most: about 200 writes a day and node.
+    batch:
+      max_bytes: 10000000
+      timeout_secs: 900
+    request:
+      retry_max_duration_secs: 300
+    # Also after a refusal, for example of an expired token. Without this Vector would drop
+    # the lines.
+    retry_strategy:
+      type: all
+    healthcheck:
+      enabled: false
+    # Lines wait on the disk of the node while the bucket cannot be reached. When the
+    # queue is full the collector stops reading, and the files of the node are the queue,
+    # until the node compresses or deletes them.
+    buffer:
+      type: disk
+      max_size: 536870912
+      when_full: block
+    acknowledgements:
+      enabled: true

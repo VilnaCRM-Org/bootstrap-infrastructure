@@ -1,0 +1,44 @@
+# Alerts of the log store and its collector; tests/alerts.yaml runs them.
+groups:
+  - name: logs
+    rules:
+      - alert: LogCollectorDown
+        expr: up{namespace="logs",job="vector"} == 0 or absent(up{namespace="logs",job="vector"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Logs of a node are not collected. The programs go on.
+          description: Vector does not answer. It reads on from its last position when it is back, as long as the node still has the files uncompressed.
+      - alert: LogStoreDown
+        expr: up{namespace="logs",job="victoria-logs"} == 0 or absent(up{namespace="logs",job="victoria-logs"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Logs cannot be searched, and new lines are lost for the search.
+      - alert: LogLinesDropped
+        expr: sum by (pod, component_id) (increase(vector_component_discarded_events_total{namespace="logs",intentional="false"}[15m]) or increase(vector_buffer_discarded_events_total{namespace="logs"}[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The collector drops lines at {{ $labels.component_id }}.
+      # Audit lines of one node in an hour. The API server keeps at most 250 MB of them, so
+      # at this rate the node still holds about six hours.
+      - alert: ApiAuditVolumeHigh
+        expr: sum by (pod) (increase(vector_component_received_event_bytes_total{namespace="logs",component_id="audit_lines"}[1h])) > 40e6
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: The API server writes more audit lines than the node has room for.
+      # A batch leaves after at most 15 minutes, so lines that wait while nothing left for
+      # an hour mean that the bucket cannot be reached.
+      - alert: LogArchiveStuck
+        expr: sum by (pod) (vector_buffer_size_events{namespace="logs",component_id="archive"}) > 0 unless sum by (pod) (increase(vector_component_sent_events_total{namespace="logs",component_id="archive"}[1h])) > 0
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Lines wait on the disk of the node and do not reach the locked bucket.

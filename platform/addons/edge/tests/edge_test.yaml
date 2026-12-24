@@ -275,3 +275,19 @@ tests:
     template: templates/gateway.yaml
     asserts:
       - isKind: {of: Gateway}
+
+  - it: writes no access log with the committed values
+    template: charts/traefik/templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains: {path: "spec.template.spec.containers[0].args", content: "--accesslog=true"}
+  - it: the prepared access log drops everything but its list
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    template: charts/traefik/templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--accesslog=true"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--accesslog.format=json"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--accesslog.fields.defaultmode=drop"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--accesslog.fields.headers.defaultmode=drop"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "--accesslog.fields.headers.names.Cf-Ray=keep"}

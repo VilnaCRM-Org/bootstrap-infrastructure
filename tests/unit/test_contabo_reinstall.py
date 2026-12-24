@@ -180,6 +180,7 @@ class FakeSpec:
     sealing_fingerprint: str
     repo_url: str
     repo_revision: str
+    api_audit: bool = False
 
 
 @dataclass(frozen=True)
