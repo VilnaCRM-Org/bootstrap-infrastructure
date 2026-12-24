@@ -114,7 +114,9 @@ add-on on top. Kafka and Valkey must count with the limits above.
 
 ## Failure behaviour
 
-Measured with three instances, two Pooler pods and a client that writes every 0.2 seconds:
+Measured with three instances, two Pooler pods and a client that writes every 0.2 seconds.
+These runs used the network policies as they were before the reviews. With the final ones only
+the forced deletion was repeated: 25 s on both paths, and one more Pooler error after that.
 
 | Failure of the primary | Direct writes back after | Through the Pooler |
 | --- | --- | --- |
