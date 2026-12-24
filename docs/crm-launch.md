@@ -25,7 +25,7 @@ The state after step 1. Step 6 switches the platform side of test on.
 | Edge, holding page, observability, status page | They render the same objects as before. `app` stays on the holding page |
 | `promote.yml`, `service-rollback.yml` | Runs for the website work as before. The CRM has its own schedule, and its jobs are skipped until its own switch is on |
 | `release-pr.yml` | The CRM has its own schedule there too. Its runs say `none` until `release.yaml` exists in `crm` |
-| Cloudflare cache rule | Not created. The switch `edgeCache.app` is not in any stack file, so no preview shows a change |
+| Cloudflare cache rule | Not created until the apply of step 5, for test only. In prod the switch `edgeCache.app` comes with step 10 |
 
 ## One service cannot stop the other
 
