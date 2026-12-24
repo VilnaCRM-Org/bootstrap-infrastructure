@@ -125,6 +125,7 @@ class Cluster:
             (r"valkey-history-0.*user user-service", "WRONGPASS"),
             (r"incr |zadd |eval ", "1"),
             (r"get us:kept|get nh:\{drill\}:kept", "1"),
+            (r"valkey-history-\d.* info replication", "slave0:ip=x,state=online"),
             (r"info replication", "role:slave"),
             (r"zcard ", "10"),
             (r"exists ", "0"),
@@ -335,9 +336,12 @@ FAILURES = [
     ("failover", r"set us:kept", "READONLY", "cannot write"),
     ("failover", r"get us:kept", "", "the key is gone"),
     ("history", r"printf 'event", "TimeoutException", "cannot write the events"),
-    ("history", r"zcard", "0", "a restart lost the history"),
+    ("history", r"history\.valkey.* zcard", "0", "0 of 10 events are kept"),
+    ("history", r"history-0\.valkey.* zcard", "0", "a restart lost the history"),
     ("history", r"exists nh:{drill}:z", "1", "the history is not empty"),
     ("history", r"exists nh:{drill}:w", "1", "the read mark came back"),
+    ("history", r" -c .* set nh:{drill}:w", "MOVED 1 x", "cannot write the read mark"),
+    ("promotion", r" -c .* set nh:{drill}:kept", "MOVED 1 x", "cannot write to the"),
     ("promotion", r"takeover", "ERR", "the promotion failed"),
     ("promotion", r"get nh:{drill}:kept", "", "has lost a key"),
 ]
@@ -364,12 +368,25 @@ def test_a_refusal_must_say_that_nothing_was_changed(
         me.provision_drill(run, chart)
 
 
+def test_the_drills_wait_until_the_replica_has_the_data(
+    cluster: Cluster, run: Any
+) -> None:
+    nodes = iter(("a myself,master - 0-16383",))
+    states = iter(("slave0:ip=x,state=wait_bgsave", "slave0:ip=x,state=online"))
+    cluster.add(r"cluster nodes", lambda _c: next(nodes, NODES))
+    cluster.add(r"info replication", lambda _c: next(states))
+    me.wait_history(run)
+    assert next(states, None) is None
+
+
 def test_a_history_that_comes_back_short_fails(cluster: Cluster, run: Any) -> None:
     counts = iter((10, 9))
+    kept = iter((10, 10, 9))
     cluster.add(
         r"grep '\^event-'",
         lambda _c: "\n".join(f"event-{n}" for n in range(next(counts))),
     )
+    cluster.add(r" zcard ", lambda _c: str(next(kept)))
     with pytest.raises(pt.E2EError, match="10 events before, 9 after"):
         me.history_drill(run)
 

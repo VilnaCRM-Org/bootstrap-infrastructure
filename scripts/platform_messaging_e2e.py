@@ -851,9 +851,16 @@ def outbox_file() -> str:
 
 
 def valkey(host: str, command: str, user: str, port: int = 6379) -> str:
-    """Return a valkey-cli command of one service user."""
+    """Return a valkey-cli command of one service user.
+
+    The Service of the history leads to either pod, and the replica answers with the
+    address of the primary (``MOVED``). A cluster client follows it, so ``-c`` does too.
+    The name of one pod stays without it: then the answer must be of this pod.
+    """
     login = "REDISCLI_AUTH=$(cat /client/valkey)"
     options = "--tls --cacert /client/ca.crt --no-auth-warning"
+    if host == "valkey-history":
+        options += " -c"
     return (
         f"{login} timeout 5 valkey-cli -h {host}.valkey.svc.cluster.local"
         f" -p {port} {options} --user {user} {command}"
@@ -984,6 +991,8 @@ def rebuild_history(run: Run) -> int:
     for number, event in enumerate(events):
         command = f"zadd nh:{{drill}}:z {number} {event}"
         ask(run, "notification-service", "valkey-history", command)
+    kept = ask(run, "notification-service", "valkey-history", "zcard nh:{drill}:z")
+    expect(kept == str(len(events)), f"{kept} of {len(events)} events are kept")
     return len(events)
 
 
@@ -997,7 +1006,8 @@ def history_drill(run: Run) -> None:
     service, host = "notification-service", "valkey-history"
     ask(run, service, host, "del nh:{drill}:z")
     before = rebuild_history(run)
-    ask(run, service, host, "set nh:{drill}:w 5")
+    text = ask(run, service, host, "set nh:{drill}:w 5")
+    expect(text == "OK", f"cannot write the read mark: {text}")
     run.deps.sleep(2.0)
     kill(run, VALKEY, "valkey-history-0", "valkey-history-1")
     run.deps.sleep(2.0)
@@ -1024,14 +1034,20 @@ def history_drill(run: Run) -> None:
 
 
 def wait_history(run: Run) -> None:
-    """Wait until both pods of the history are ready and agree on the slots."""
+    """Wait until both pods of the history are ready, agree and hold the same data."""
     for number in range(2):
         name = f"valkey-history-{number}"
         wait_for(run, name, lambda pod=name: pod_ready(run, VALKEY, pod), 180)
 
     def paired() -> bool:
         text = ask(run, "notification-service", "valkey-history-0", "cluster nodes")
-        return "slave" in text and "fail" not in text and len(text.splitlines()) == 2
+        if "slave" not in text or "fail" in text or len(text.splitlines()) != 2:
+            return False
+        # A new replica is listed some seconds before it has copied the data.
+        owner = next((line for line in text.splitlines() if "0-16383" in line), "")
+        primary_pod = f"valkey-history-{0 if 'valkey-history-0' in owner else 1}"
+        text = ask(run, "notification-service", primary_pod, "info replication")
+        return "state=online" in text
 
     wait_for(run, "the replica of the history", paired, 120)
 
@@ -1039,7 +1055,8 @@ def wait_history(run: Run) -> None:
 def promotion_drill(run: Run) -> None:
     """The node of the history primary is gone; a person promotes the replica."""
     service = "notification-service"
-    ask(run, service, "valkey-history", "set nh:{drill}:kept 1")
+    text = ask(run, service, "valkey-history", "set nh:{drill}:kept 1")
+    expect(text == "OK", f"cannot write to the history: {text}")
     text = ask(run, service, "valkey-history-0", "cluster nodes")
     owner = next(line for line in text.splitlines() if "0-16383" in line)
     old = 0 if "valkey-history-0" in owner else 1
