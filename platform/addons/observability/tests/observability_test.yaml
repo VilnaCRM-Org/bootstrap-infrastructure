@@ -25,13 +25,14 @@ tests:
     templates: [templates/alerting.yaml, templates/kube-state-metrics.yaml, templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/rules.yaml, templates/servicemonitors.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: scrapes the edge and Argo Rollouts in test
+  - it: scrapes the edge and both controllers of Argo Rollouts in test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/servicemonitors.yaml
     asserts:
-      - hasDocuments: {count: 4}
+      - hasDocuments: {count: 5}
       - {equal: {path: metadata.name, value: argo-rollouts}, documentIndex: 2}
-      - {equal: {path: metadata.name, value: traefik}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: argo-rollouts-crm}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: traefik}, documentIndex: 4}
   - it: test keeps metrics for 3 days on a 2 GB volume (FR-50)
     values: [../values.yaml, ../values-test.yaml]
     template: templates/metrics.yaml
@@ -130,7 +131,7 @@ tests:
           any: true
           content: {alert: MetricsSourceMissing, expr: 'absent(up{job="argo-rollouts-crm-metrics"} == 1)'}
   - it: without the controller of the CRM nothing asks for its metrics
-    values: [../values.yaml, ../values-test.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     template: templates/rules.yaml
     asserts:
       - notContains:

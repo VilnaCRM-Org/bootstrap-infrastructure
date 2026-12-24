@@ -158,16 +158,19 @@ def test_ruleset_name_follows_the_stack_file(
 
 
 @pytest.mark.parametrize(
-    ("file", "zone", "stack"),
-    [("main", "vilnacrm.com", "prod"), ("rehearsal", "vilnacrmtest.com", "test")],
+    ("file", "zone", "stack", "want"),
+    [
+        ("main", "vilnacrm.com", "prod", {"enabled": True}),
+        ("rehearsal", "vilnacrmtest.com", "test", {"enabled": True, "app": True}),
+    ],
 )
 def test_stack_files_turn_it_on_for_the_committed_zone(
-    monkeypatch: pytest.MonkeyPatch, file: str, zone: str, stack: str
+    monkeypatch: pytest.MonkeyPatch, file: str, zone: str, stack: str, want: Any
 ) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
     cache = config["contabo-clusters:edgeCache"]
-    assert cache == {"enabled": True}
+    assert cache == want
     zero_trust = config["contabo-clusters:zeroTrust"]
     assert zero_trust["zoneName"] == zone
     off = _run(monkeypatch, {"enabled": False}, zero_trust, stack=stack)
@@ -224,9 +227,9 @@ def test_app_alone_without_enabled_declares_nothing(
     assert "edgeCache" not in rec.exports
 
 
-@pytest.mark.parametrize("file", ["main", "rehearsal"])
-def test_committed_stack_files_render_exactly_one_rule_today(
-    monkeypatch: pytest.MonkeyPatch, file: str
+@pytest.mark.parametrize(("file", "app"), [("main", False), ("rehearsal", True)])
+def test_the_rule_of_the_crm_is_on_in_test_and_off_in_prod(
+    monkeypatch: pytest.MonkeyPatch, file: str, app: bool
 ) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
@@ -234,5 +237,5 @@ def test_committed_stack_files_render_exactly_one_rule_today(
     stack = "prod" if file == "main" else "test"
     rec = _run(monkeypatch, cache, config["contabo-clusters:zeroTrust"], stack=stack)
     ((_, ruleset),) = rec.of("Ruleset").items()
-    assert len(ruleset["rules"]) == 1
-    assert len(rec.exports["edgeCache"]["hosts"]) == 2
+    assert len(ruleset["rules"]) == 1 + app
+    assert len(rec.exports["edgeCache"]["hosts"]) == 2 + app

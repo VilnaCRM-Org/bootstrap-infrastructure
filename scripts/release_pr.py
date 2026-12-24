@@ -57,7 +57,7 @@ TITLE_ANNOTATION = "org.opencontainers.image.title"
 ISSUE = 438
 # Services whose image keeps the files of the released image, so that open pages still
 # find their scripts. Each image must be built on the released one (S19.7, issue 556).
-PREDECESSOR_SERVICES = frozenset({"website"})
+PREDECESSOR_SERVICES = frozenset({"crm", "website"})
 MAX_PULLS = 100
 # The required check takes about 90 seconds. The next scheduled run is hours away, so
 # this run waits; the job has some minutes more (release-pr.yml).

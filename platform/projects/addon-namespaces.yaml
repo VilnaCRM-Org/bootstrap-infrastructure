@@ -51,6 +51,9 @@ spec:
       name: status-page
     - group: ''
       kind: Namespace
+      name: uptime-page
+    - group: ''
+      kind: Namespace
       name: valkey
     - group: ''
       kind: Namespace

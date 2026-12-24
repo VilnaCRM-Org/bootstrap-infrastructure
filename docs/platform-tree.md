@@ -191,7 +191,7 @@ targets.
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
 | PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` or `ADDON_EXTRA_NAMESPACES` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace or, outside its own namespace, anything but these RBAC objects. Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
 | PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts` and of `status-page` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid` and `kafka-tenant.yaml` there the annotation `argocd.argoproj.io/tracking-id`) also fails. |
-| PT017 | A part of the status page is on in the merged prod values: `enabled` of `status-page`, its namespace, `statusPage.enabled` of `cloudflared` or `argo-cd.statusPageReader.enabled` of `argocd` (`TEST_ONLY_SWITCHES`). A switch that is set must be a literal `false`; `null`, `0` and `"false"` fail. |
+| PT017 | A part of the status page or of the uptime page is on in the merged prod values: `enabled` of `status-page` or `uptime-page`, one of their namespaces, `statusPage.enabled` or `uptimePage.enabled` of `cloudflared`, or `argo-cd.statusPageReader.enabled` of `argocd` (`TEST_ONLY_SWITCHES`). A switch that is set must be a literal `false`; `null`, `0` and `"false"` fail. |
 
 ## Local end-to-end run
 
@@ -640,7 +640,7 @@ Features that need wider rights, each in its own review:
 
 | Feature | Would need |
 | --- | --- |
-| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, off until the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
+| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and off in prod until step 10 of the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |
@@ -767,7 +767,8 @@ in the `cloudflared` namespace, which first boot creates. Its helm-unittest suit
 (`platform/addons/cloudflared/tests`) runs in `make test-platform-tenancy` with
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns, tunnel
 egress and TCP 8000 to the Traefik pods of namespace `edge`. With
-`statusPage.enabled` it also allows TCP 8080 to the pods of `status-page`. Kubelet
+`statusPage.enabled` it also allows TCP 8080 to the pods of `status-page`, and with
+`uptimePage.enabled` to those of `uptime-page`. Kubelet
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
@@ -779,6 +780,11 @@ Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `platform/addons/status-page` is the third (issue 384): a read-only text report about the
 test cluster behind Cloudflare Access, on only in test and refused in prod (PT017). Its project may write only a Role and RoleBinding outside its own namespace, and
 PT015 pins them; see [status page](status-page.md).
+
+`platform/addons/uptime-page` is the fourth (issue 475): the public uptime page, on only in
+test and refused in prod (PT017). Its project allows ConfigMap, Service, Deployment,
+NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
+[uptime page](uptime-page.md).
 
 ## Edge add-on
 

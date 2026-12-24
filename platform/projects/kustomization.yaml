@@ -18,6 +18,7 @@ resources:
   - addon-status-page.yaml
   - addon-kafka.yaml
   - addon-valkey.yaml
+  - addon-uptime-page.yaml
   - platform-tenancy.yaml
   - crm.yaml
   - crm-test.yaml

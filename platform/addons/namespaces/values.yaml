@@ -27,6 +27,9 @@ namespaces:
   # Only in test: PT017 refuses it in prod (docs/status-page.md).
   status-page:
     enabled: false
+  # Only in test as well (docs/uptime-page.md).
+  uptime-page:
+    enabled: false
   valkey:
     enabled: false
   valkey-test:
