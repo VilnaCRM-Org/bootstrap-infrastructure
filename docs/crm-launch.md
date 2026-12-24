@@ -152,9 +152,9 @@ under `edgeCache` in the stack of the environment.
 `deploy.<env>: true` in `platform/tenancy/tenants/crm.yaml`, and in the holding page `hostnames: []` with `parked: true`
 ([why](holding-page.md#when-no-host-is-left-for-the-page)).
 
-The uptime page looks for the holding page on `app`. Change its check "App (opening soon)" in the same pull request, and
-back again with the holding page, or it turns red ([Uptime page](uptime-page.md#what-it-shows)). For test this is done: the
-check is called `App` and looks for the CRM.
+The uptime page looks for the holding page on `app`. Change its check "App (opening soon)" in the pull request that
+changes the holding page, and back again with the holding page, or it turns red
+([Uptime page](uptime-page.md#what-it-shows)). For test this is done: the check is called `App` and looks for the CRM.
 
 In prod a gap is visible to visitors. Two pull requests avoid most of it: first only `deploy.prod: true`, and
 10 minutes later the change of the holding page. While both routes exist, the older one should win, which is the holding page. That
@@ -183,8 +183,8 @@ Nothing older exists, so the workflow cannot go back by itself.
 1. [Holding page back](#holding-page-back).
 2. Publish a repaired version and release it in test. The open `hold-prod` issue stops its promotion.
 3. Prepare one pull request that hands `app` to the CRM again: the namespace of the CRM back in the listener `app`, in
-   `loadNamespaces` and in `kubernetesGateway.namespaces`, and in the holding page `hostnames: []` with `parked: true`. It
-   must be green and ready to merge.
+   `loadNamespaces` and in `kubernetesGateway.namespaces`, in the holding page `hostnames: []` with `parked: true`, and
+   the check of the uptime page. It must be green and ready to merge.
 4. The owner decides about the time of the canary: after step 6 the failed version can answer visitors again until the
    repaired one has replaced it. If it is not safe to show, do not go on; find another way first.
 5. Only now the owner closes the `hold-prod` issue. From here a scheduled run can promote at any time. Start **Promote**

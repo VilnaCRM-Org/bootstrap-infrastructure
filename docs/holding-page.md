@@ -153,6 +153,9 @@ To give a host back, one new commit sets `parked: false`, lists the host, **and*
 the service out of the listener of that host in the edge values. The new route of the page is younger than
 the route of the service, so without the second change it would lose the tie.
 
+Both changes also need the check of `app` on the [uptime page](uptime-page.md#what-it-shows), in the same
+pull request. A unit test compares it with `hostnames`.
+
 ## Remove the add-on
 
 Emptying the host list fails the render, `enabled: false` renders nothing but
