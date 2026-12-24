@@ -1,0 +1,210 @@
+{
+  "note": "Add new controls at the end. Never delete one: set status to retired and add adr, a link such as specs/issue-307-k8s-native-platform/architecture.md#ADR-47.",
+  "controls": [
+    {
+      "id": "SB-001",
+      "title": "Actions and reusable workflows are pinned to a full commit SHA",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "tests/pulumi/test_delivery_contracts.py",
+          "contains": "test_actions_are_pinned_to_full_commit_shas"
+        },
+        {
+          "file": "scripts/workflow_pins.py",
+          "contains": "def unpinned("
+        }
+      ]
+    },
+    {
+      "id": "SB-002",
+      "title": "Images, charts and tools are pinned by digest and checked before use",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/platform_versions.py",
+          "contains": "sha256 mismatch"
+        },
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-platform-versions"
+        }
+      ]
+    },
+    {
+      "id": "SB-003",
+      "title": "The cluster admits only images by digest from the reviewed registries",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "platform/addons/admission-policies/templates/images.yaml",
+          "contains": "ValidatingAdmissionPolicy"
+        }
+      ]
+    },
+    {
+      "id": "SB-004",
+      "title": "No secret is committed",
+      "status": "active",
+      "evidence": [
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-secrets"
+        }
+      ]
+    },
+    {
+      "id": "SB-005",
+      "title": "Every secret has an owner and a rotation date",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/guardrail_registers.py",
+          "contains": "def secret_problems("
+        },
+        {
+          "file": ".github/workflows/platform-registers.yml",
+          "contains": "guardrail_registers.py expiry"
+        }
+      ]
+    },
+    {
+      "id": "SB-006",
+      "title": "A plan that deletes, replaces or opens a server, or that holds a type outside the allowlist, is refused",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/contabo_preapply_guard.py",
+          "contains": "def is_allowlisted_type("
+        },
+        {
+          "file": "tests/unit/test_contabo_preapply_guard.py",
+          "contains": "test_check_preview_refuses_resource_types_outside_the_allowlist"
+        }
+      ]
+    },
+    {
+      "id": "SB-007",
+      "title": "RBAC with a wildcard, a cluster-wide role or a secret read has a recorded reason",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/platform_guardrails.py",
+          "contains": "def rbac_risks("
+        },
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-platform-guardrails"
+        }
+      ]
+    },
+    {
+      "id": "SB-008",
+      "title": "The exact RBAC of an add-on is pinned",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/platform_tree.py",
+          "contains": "PT015"
+        }
+      ]
+    },
+    {
+      "id": "SB-009",
+      "title": "Stateful objects survive a prune, and their removal needs a label",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/platform_guardrails.py",
+          "contains": "def removed_findings("
+        },
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "approved-config-change"
+        }
+      ]
+    },
+    {
+      "id": "SB-010",
+      "title": "The rendered manifests have no critical finding without a recorded reason",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "scripts/platform_guardrails.py",
+          "contains": "def scan("
+        }
+      ]
+    },
+    {
+      "id": "SB-011",
+      "title": "Tenants are separated by namespace, quota, network policy and Argo CD project",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "platform/tenancy/templates/networkpolicies.yaml",
+          "contains": "NetworkPolicy"
+        },
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-platform-tenancy"
+        }
+      ]
+    },
+    {
+      "id": "SB-012",
+      "title": "Admins reach the clusters only through Cloudflare Access",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "docs/cloudflare-access.md",
+          "contains": "Access"
+        },
+        {
+          "file": "scripts/contabo_preapply_guard.py",
+          "contains": "ZERO_TRUST_TYPES"
+        }
+      ]
+    },
+    {
+      "id": "SB-013",
+      "title": "Manual workflows start only for the listed maintainers",
+      "status": "active",
+      "evidence": [
+        {
+          "file": "docs/dispatch-guards.md",
+          "contains": "allowlist"
+        },
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-dispatch-guards"
+        }
+      ]
+    },
+    {
+      "id": "SB-014",
+      "title": "The supply chain is scored every night",
+      "status": "active",
+      "evidence": [
+        {
+          "file": ".github/workflows/scorecard.yml",
+          "contains": "ossf/scorecard-action@"
+        }
+      ]
+    },
+    {
+      "id": "SB-015",
+      "title": "Python code and dependencies are scanned on each pull request",
+      "status": "active",
+      "evidence": [
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-bandit"
+        },
+        {
+          "file": ".github/workflows/pr-checks.yml",
+          "contains": "make test-deps-security"
+        }
+      ]
+    }
+  ]
+}

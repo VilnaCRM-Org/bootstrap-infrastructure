@@ -1,0 +1,112 @@
+name: Service Diff
+
+# S36.28 (issue 710). A service calls it on every pull request, a release pull request
+# included. It renders deploy/chart for test and prod on both sides and keeps one comment
+# with the difference. The job that reads the pull request has read rights only; the job
+# that writes the comment checks out nothing. See docs/platform-guardrails.md.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  render:
+    name: Render service diff
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      # Copy of tools.helm in platform/versions.yaml.
+      HELM_VERSION: 3.22.1
+      HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
+      REPOSITORY_NAME: ${{ github.event.repository.name }}
+    steps:
+      # The full name of the branch: a tag may be called `main` too.
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          path: bootstrap
+          persist-credentials: false
+      # The merge result, so the diff is what the merge changes.
+      - name: Check out the head
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: head
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Take the base from the merge commit
+        run: git -C head worktree add --detach ../base HEAD^1
+      - name: Install the pinned helm
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 3 \
+            --output "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256}  $RUNNER_TEMP/helm.tar.gz" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
+      - name: Render both sides
+        run: |
+          set -euo pipefail
+          python3 bootstrap/scripts/service_manifest_diff.py \
+            --service "${REPOSITORY_NAME}" --base base --head head \
+            --helm "$RUNNER_TEMP/bin/helm" --out diff/diff.md
+          cat diff/diff.md >> "${GITHUB_STEP_SUMMARY}"
+      - name: Upload the diff
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: service-manifest-diff
+          path: diff/diff.md
+          if-no-files-found: error
+          retention-days: 7
+
+  comment:
+    name: Comment service diff
+    needs: render
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      MARKER: "<!-- service-manifest-diff -->"
+    steps:
+      - name: Download the diff
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: service-manifest-diff
+          path: diff
+      - name: Upsert pull request comment
+        run: |
+          set -euo pipefail
+          [[ "${PR_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "invalid PR number" >&2; exit 1; }
+          [[ "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid head SHA" >&2; exit 1; }
+          jq -n \
+            --rawfile diff diff/diff.md \
+            --arg marker "${MARKER}" \
+            --arg sha "${HEAD_SHA}" \
+            '{body: (($marker + "\nRendered from the merge result of head `" + $sha + "` onto base.\n\n" + $diff)[0:60000])}' \
+            > comment.json
+          existing="$(
+            gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
+              | jq -s --arg marker "${MARKER}" \
+                '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))] | first | .id // empty'
+          )"
+          if [ -n "${existing}" ]; then
+            [[ "${existing}" =~ ^[0-9]+$ ]] || { echo "invalid comment id" >&2; exit 1; }
+            gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" --input comment.json
+          else
+            gh api --method POST "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" --input comment.json
+          fi

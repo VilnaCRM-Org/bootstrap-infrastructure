@@ -1,0 +1,63 @@
+{
+  "note": "Who answers for what. A new layer, add-on or team needs a line here.",
+  "owners": {
+    "platform": {
+      "github": [
+        "Kravalg",
+        "dmytrocraft"
+      ],
+      "what": "Servers, clusters, add-ons and delivery"
+    },
+    "web": {
+      "github": [
+        "Kravalg",
+        "dmytrocraft"
+      ],
+      "what": "Website and CRM front end"
+    }
+  },
+  "layers": {
+    "k3s": {
+      "owner": "platform",
+      "workflows": [
+        "contabo-drift.yml",
+        "contabo-state-backup.yml",
+        "r2-backup-inventory.yml",
+        "canary-e2e.yml"
+      ]
+    },
+    "edge": {
+      "owner": "platform",
+      "workflows": [
+        "contabo-site-probe.yml",
+        "k8s-edge-spike.yml"
+      ]
+    },
+    "databases": {
+      "owner": "platform",
+      "workflows": [],
+      "notLive": "No database runs in a cluster yet"
+    },
+    "kafka": {
+      "owner": "platform",
+      "workflows": [],
+      "notLive": "No Kafka runs in a cluster yet"
+    }
+  },
+  "addons": {
+    "admission-policies": "platform",
+    "argo-rollouts": "platform",
+    "argo-rollouts-crm": "platform",
+    "argocd": "platform",
+    "cert-manager": "platform",
+    "cloudflared": "platform",
+    "edge": "platform",
+    "holding-page": "platform",
+    "monitoring-crds": "platform",
+    "namespaces": "platform",
+    "observability": "platform",
+    "replicator": "platform",
+    "sealed-secrets": "platform",
+    "status-page": "platform"
+  }
+}

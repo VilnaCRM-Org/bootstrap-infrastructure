@@ -1090,7 +1090,7 @@ def test_publish_baseline_passes_and_keys_stay_optional(tmp_path: Path) -> None:
         "k3d",
         "kind",
     )
-    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign")
+    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign", "trivy")
     assert pv.HOST_TOOL_NAMES == ("cloudflared",)
 
 
