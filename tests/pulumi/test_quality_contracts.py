@@ -139,7 +139,6 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_deploy_switch",
         "_holds",
         "_release_change",
-        "_render_diff",
         "_release_history",
         "_release_http",
         "_release_origin",

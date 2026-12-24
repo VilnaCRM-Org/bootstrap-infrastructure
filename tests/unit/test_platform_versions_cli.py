@@ -28,7 +28,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 pv = importlib.import_module("platform_versions")
-rd = importlib.import_module("_render_diff")
 
 PUBLISH_WORKFLOW = ROOT / ".github/workflows/service-publish.yml"
 PUBLIC_KEY = ROOT / "platform/signing/cosign.pub"
@@ -978,8 +977,8 @@ def test_u45_backtick_runs_get_a_longer_fence(tmp_path: Path) -> None:
     head = _render_tree(tmp_path / "head", {("a", "test"): "x: 1\n```\n`````\n"})
     text = pv.build_diff(_pins(a="1.0.0"), _pins(a="1.0.0"), base, head)
     assert "``````diff" in text
-    assert rd._fence("no ticks") == "```"
-    assert rd._fence("``` and ```` here") == "`````"
+    assert pv._fence("no ticks") == "```"
+    assert pv._fence("``` and ```` here") == "`````"
 
 
 def test_u45_oversize_output_is_capped_with_a_note(tmp_path: Path) -> None:
@@ -2015,3 +2014,15 @@ def test_install_tools_installs_trivy_only_when_asked(
 
 def load_yaml(path: Path) -> dict[str, dict[str, object]]:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_the_script_runs_isolated_like_the_publish_workflows() -> None:
+    """``python3 -I`` hides scripts/, so the script may import no module of it."""
+    script = ROOT / "scripts/platform_versions.py"
+    result = subprocess.run(
+        [sys.executable, "-I", str(script), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

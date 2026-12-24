@@ -50,7 +50,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "platform/**",
         "charts/**",
         "scripts/platform_*.py",
-        "scripts/_render_diff.py",
         "scripts/_script_support.py",
         "tests/charts/**",
         "tests/fixtures/platform/**",

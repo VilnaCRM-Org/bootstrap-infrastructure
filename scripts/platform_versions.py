@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import difflib
 import hashlib
 import http.client
 import io
@@ -21,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from _render_diff import _cell, _details_block, _unified_diff
 
 MINIMUM_RELEASE_AGE_DAYS = 14
 SCHEMA_VERSION = 1
@@ -79,6 +79,7 @@ _FIXTURE_NAME = re.compile(r"(PV\d{3})-[A-Za-z0-9-]+\.yaml", re.ASCII)
 _RENOVATE_UNSUPPORTED = re.compile(r"(?<!\\)\(\?(?!:|<[A-Za-z_][A-Za-z0-9_]*>)")
 _RENOVATE_NAMED_GROUP = re.compile(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>")
 _YAML_DOC_SEPARATOR = re.compile(r"(?m)^---[ \t]*$")
+_CELL_UNSAFE = re.compile(r"[^A-Za-z0-9._:/+\- ]")
 _CONTAINER_KEYS = ("containers", "initContainers", "ephemeralContainers")
 
 # (URL template, files); each file is (archive member template, path under
@@ -1836,6 +1837,11 @@ def pin_rows(
     return rows
 
 
+def _cell(value: object, limit: int = 80) -> str:
+    text = _CELL_UNSAFE.sub("?", str(value))
+    return text[:limit] + ("..." if len(text) > limit else "")
+
+
 def _pin_table(rows: Sequence[tuple[str, str, str, str]]) -> str:
     if not rows:
         return "No pin changes.\n"
@@ -1849,9 +1855,45 @@ def _pin_table(rows: Sequence[tuple[str, str, str, str]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _fence(text: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(3, longest + 1)
+
+
 def _read_render(directory: Path, key: str, env_name: str) -> str:
     target = directory / key / f"{env_name}.yaml"
     return target.read_text(encoding="utf-8") if target.is_file() else ""
+
+
+def _unified_diff(base: str, head: str, label: str) -> list[str]:
+    return list(
+        difflib.unified_diff(
+            base.splitlines(),
+            head.splitlines(),
+            fromfile=f"base/{label}",
+            tofile=f"head/{label}",
+            lineterm="",
+        )
+    )
+
+
+def _details_block(title: str, lines: Sequence[str], limit: int) -> str | None:
+    added = sum(1 for line in lines[2:] if line.startswith("+"))
+    removed = sum(1 for line in lines[2:] if line.startswith("-"))
+    summary = f"{_cell(title)}: +{added} -{removed} lines"
+    overhead = len(summary) + 200
+    if limit <= overhead:
+        return None
+    body = "\n".join(lines)
+    note = ""
+    if len(body) > limit - overhead:
+        body = body[: limit - overhead - 40].rsplit("\n", 1)[0]
+        note = "\n... diff truncated ..."
+    fence = _fence(body)
+    return (
+        f"<details><summary>{summary}</summary>\n\n"
+        f"{fence}diff\n{body}{note}\n{fence}\n\n</details>\n"
+    )
 
 
 def _diffable_keys(base: Mapping[Any, Any], head: Mapping[Any, Any]) -> list[str]:

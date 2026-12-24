@@ -2,7 +2,7 @@
 
 A release pull request changes ``deploy/chart/release.yaml``: then both sides are the
 published charts of the two records, by digest, which is what Argo CD applies. Any other
-pull request compares the chart sources. Standard library and helm only.
+pull request compares the chart sources. Needs helm, and PyYAML as on the runners.
 
 Exit code 1 when the head does not render; the message names the file.
 """
@@ -18,7 +18,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from _render_diff import _details_block, _fence, _unified_diff
+from platform_versions import _details_block, _fence, _unified_diff
 from release_record import (
     RELEASE_PATH,
     SERVICE_RE,
