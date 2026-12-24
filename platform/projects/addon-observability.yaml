@@ -18,7 +18,11 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: argo-rollouts
     - server: https://kubernetes.default.svc
+      namespace: argo-rollouts-crm
+    - server: https://kubernetes.default.svc
       namespace: cert-manager
+    - server: https://kubernetes.default.svc
+      namespace: crm-test
     - server: https://kubernetes.default.svc
       namespace: databases
     - server: https://kubernetes.default.svc

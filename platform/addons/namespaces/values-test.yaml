@@ -1,6 +1,8 @@
 namespaces:
   argo-rollouts:
     enabled: true
+  argo-rollouts-crm:
+    enabled: true
   edge:
     enabled: true
   holding-page:

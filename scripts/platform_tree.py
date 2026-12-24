@@ -156,7 +156,9 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "databases": ("user-service", "user-service-test"),
     "observability": (
         "argo-rollouts",
+        "argo-rollouts-crm",
         "cert-manager",
+        "crm-test",
         "databases",
         "edge",
         "website",
@@ -164,7 +166,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     ),
     "replicator": ("edge",),
     "sealed-secrets": ("kube-system", "cert-manager", "databases", "observability"),
-    "status-page": ("edge", "holding-page", "website-test"),
+    "status-page": ("crm-test", "edge", "holding-page", "website-test"),
 }
 # The only objects besides RBAC that an add-on may write outside its own namespace
 # (PT015).

@@ -2562,8 +2562,8 @@ def test_the_controller_of_the_crm_is_a_copy_of_the_first() -> None:
     for env in pt.ENVIRONMENTS:
         want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"))
         got = load(ROOT, f"{crm}/values-{env}.yaml")
-        # Off until the launch of the CRM (docs/crm-launch.md).
-        assert got == {**want, "enabled": False}, env
+        # On only in test until part 3 of docs/crm-launch.md.
+        assert got == {**want, "enabled": env == "test"}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
         # The namespace may come first, never the add-on.
         space = spaces["namespaces"].get("argo-rollouts-crm", {"enabled": False})
