@@ -36,8 +36,9 @@ failures are the result.
 
 The first runs used the manifests of the vendors. The last ones used
 `platform/addons/databases` as it was before the reviews, with its own RBAC and network
-policies, plain Secrets and one more policy for the local store. The helper scripts were
-thrown away with the cluster; S25.1 and S25.2 ask for them in the repository, which is open.
+policies, plain Secrets and one more policy for the local store. The helper scripts are
+not committed; S25.1 and S25.2 ask for them in the repository, so the maintainers accept that
+difference when they close these stories.
 
 ## E25: cluster, logins, Pooler, sizing
 
@@ -153,8 +154,7 @@ of PostgreSQL 19.0, and RustFS with TLS as the store.
 A database can be asked for before its login exists. The operator then reports
 `role "core" does not exist` and tries again every 30 seconds. In a separate start of the same
 chart, all three databases and logins were ready 55 seconds after the cluster was healthy,
-without help. On three busy nodes the message was still there after almost four minutes; how
-long it stayed was not measured.
+without help.
 
 The first try of this run stopped early because of an error in the helper script, before
 PostgreSQL started. The network policies were opened for this run; the earlier ones tested

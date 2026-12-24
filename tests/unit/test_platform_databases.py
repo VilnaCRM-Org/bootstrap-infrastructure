@@ -30,6 +30,18 @@ def run(root: Path) -> int:
     return int(pd.main(["size", "--env", "prod", "--root", str(root)]))
 
 
+def test_the_tree_check_allows_exactly_the_copies_of_passwords() -> None:
+    base = load(ROOT, f"{pd.ADDON}/values.yaml")
+    copies = set()
+    for env in ("test", "prod"):
+        merged = pd._merged(base, load(ROOT, f"{pd.ADDON}/values-{env}.yaml"))
+        for entry in merged["databases"].values():
+            if "copy" in entry:
+                name = f"{entry['namespace']}/{entry['copy']['secret']}"
+                copies.add(f"SealedSecret/{name}")
+    assert copies == pt.ADDON_FOREIGN_OBJECTS["databases"]
+
+
 def test_every_environment_fits(capsys: Any) -> None:
     assert pd.main(["size"]) == 0
     out = capsys.readouterr().out

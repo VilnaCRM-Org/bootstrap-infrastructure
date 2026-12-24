@@ -261,6 +261,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
 
    For prod take `sealing-prod.crt` and the namespace `user-service`.
 5. Decide how the gateway gets its password ([Databases and logins](#databases-and-logins)).
+   Then make and seal `databases.gateway.encryptedPassword` again, together with the copy:
+   nobody can read the first one.
 6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
    record.
 
