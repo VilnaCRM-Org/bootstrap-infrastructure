@@ -10,6 +10,7 @@ authors = [
 ]
 dependencies = [
     "cryptography==50.0.1",
+    "jsonschema>=4.26,<5",
     "pyyaml>=6,<7",
 ]
 
@@ -233,8 +234,10 @@ source_modules = [
     "scripts.platform_chart_smoke",
     "scripts.platform_digest_e2e",
     "scripts.platform_edge",
+    "scripts.platform_event_envelope",
     "scripts.platform_library_chart",
     "scripts.platform_library_chart_crd",
+    "scripts.platform_messaging_e2e",
     "scripts.platform_observability",
     "scripts.platform_rollouts_smoke",
     "scripts.platform_secrets_e2e",
