@@ -71,5 +71,7 @@ The producer of the drill has no retries; `docs/kafka.md` says what a real produ
    user-service, and a grant never gives `Write`. Without a decision the history works, but every
    unread count is refused. **The owner decides:** a topic of its own (`notification.` belongs to
    the service already), which its code must support, or a grant that may write.
+   S17.3 plans that write, so it cannot be delivered as written today. Once the counts may be
+   written, record what a loss of Kafka costs, because they go through no outbox.
 6. The second Application `<service>-kafka`, its order before the pods of the service, and
    lifting TN001.

@@ -44,7 +44,8 @@ A service declares its topics, users and ACLs in the values of its own chart, un
 To read a topic of another service, both changes are needed: an entry in `grants` here, and
 the ACL in the chart of the consumer. A grant gives `Read` and `Describe`, never `Write`.
 
-The fixtures in `tests/fixtures/platform/messaging/` hold what the three services need today.
+The fixtures in `tests/fixtures/platform/messaging/` hold what the three services need today,
+except the write of the unread counts of notification-service (story record, follow-up 5).
 
 ## Events
 
