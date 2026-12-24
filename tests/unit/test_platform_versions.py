@@ -1063,6 +1063,7 @@ def publish_doc() -> dict[str, Any]:
     data["tools"]["syft"] = publish_tool("ef", "1.57.2")
     data["tools"]["buildx"] = publish_tool("ab", "0.39.1")
     data["tools"]["cosign"] = publish_tool("cd", "3.1.6")
+    data["tools"]["trivy"] = publish_tool("12", "0.77.0")
     data["build_images"] = {
         "buildkit": build_image("moby/buildkit", "v0.35.1", "1"),
         "buildkit-syft-scanner": build_image(
@@ -1345,6 +1346,8 @@ def test_pv014_covers_every_documented_env_key() -> None:
         "BUILDX_SHA256",
         "COSIGN_VERSION",
         "COSIGN_SHA256",
+        "TRIVY_VERSION",
+        "TRIVY_SHA256",
         "HELM_VERSION",
         "HELM_SHA256",
         "BUILDKIT_IMAGE",

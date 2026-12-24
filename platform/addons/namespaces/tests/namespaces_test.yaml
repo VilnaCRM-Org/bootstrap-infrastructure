@@ -38,3 +38,13 @@ tests:
       - equal:
           path: metadata.annotations
           value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+  - it: a client can allow ports of the node for the edge only by name
+    set:
+      namespaces: {edge: {enabled: true, podSecurity: privileged}}
+    asserts:
+      - equal: {path: "metadata.labels[\"pod-security.kubernetes.io/enforce\"]", value: privileged}
+  - it: another level is refused
+    set:
+      namespaces: {edge: {enabled: true, podSecurity: none}}
+    asserts:
+      - failedTemplate: {errorPattern: must be restricted or privileged}

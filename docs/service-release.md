@@ -554,4 +554,11 @@ The owner decided on 2026-12-22 to do these two steps after the first release. W
 | `changed after the plan was made` | Another release was merged meanwhile. The next run plans again |
 
 To stop trusting an old version of `service-publish.yml`, raise `SIGNER_FLOOR` in `scripts/_release_signatures.py`.
-Services must then pin a commit of our `main` that is not older.
+Services must then pin a commit of our `main` that is not older. Remove the old commits from
+`platform/signing/workflow-commits.txt` and from `workflowCommits` of the add-on `policy-controller` in the same pull
+request: clients and the cluster read those lists. Platform CI fails on a commit that is older than the floor.
+
+- **Routine:** wait until test and prod of every service run an image of a newer version and no older release is needed for a
+  rollback. An older release is refused for prod from then on.
+- **The old version is no longer safe:** do it at once. With `policy-controller` in mode `enforce`, the pods of an old image
+  then cannot start again, so publish and release new images right away.

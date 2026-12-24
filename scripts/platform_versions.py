@@ -158,6 +158,8 @@ _WORKFLOW_PINS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("BUILDX_SHA256", ("tools", "buildx", "sha256", "linux-amd64")),
     ("COSIGN_VERSION", ("tools", "cosign", "version")),
     ("COSIGN_SHA256", ("tools", "cosign", "sha256", "linux-amd64")),
+    ("TRIVY_VERSION", ("tools", "trivy", "version")),
+    ("TRIVY_SHA256", ("tools", "trivy", "sha256", "linux-amd64")),
     ("HELM_VERSION", ("tools", "helm", "version")),
     ("HELM_SHA256", ("tools", "helm", "sha256", "linux-amd64")),
     ("BUILDKIT_IMAGE", ("build_images", "buildkit")),

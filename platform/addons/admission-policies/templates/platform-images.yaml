@@ -1,0 +1,51 @@
+{{- if .Values.enabled }}
+{{- $exempt := .Values.platformImages.exemptions | toJson | replace "\"" "'" }}
+# The images of everything that is no service (S6.7, FR-37): by digest, no tag `latest`
+# and never from ECR. The service namespaces and the holding page have the stricter lists
+# of images.yaml. kube-system is left out, because k3s brings its own images by tag.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-platform-images
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: vilna.io/tier
+          operator: NotIn
+          values: [service]
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [holding-page, kube-system]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    # A change of a running pod brings no new image, and a listed one is reviewed.
+    - name: images
+      expression: >-
+        {{- include "admission-policies.podImages" "object" | nindent 8 }}
+        .filter(i, !(i in {{ $exempt }}) && (oldObject == null ||
+        !(i in {{ include "admission-policies.podImages" "oldObject" | nindent 8 | trim }})))
+  validations:
+    - expression: >-
+        variables.images.all(i, i.matches('@sha256:[0-9a-f]{64}$'))
+      message: a pod may name its images only by digest
+      reason: Forbidden
+    - expression: >-
+        variables.images.all(i, !i.matches(':latest(@|$)'))
+      message: a pod may not use the tag latest
+      reason: Forbidden
+    # The registry is everything before the first slash.
+    - expression: >-
+        variables.images.all(i, !i.lowerAscii().matches(
+        '^([^/]*[.])?(ecr(-fips)?[.][^/]*amazonaws[.](com([.]cn)?|eu)|dkr-ecr(-fips)?[.][^/]*on[.]aws|' +
+        'ecr-public[.]aws[.]com|public[.]ecr[.]aws)(:[0-9]+)?/'))
+      message: a pod may not run an image from ECR; mirror it or use its first registry
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-platform-images" "mode" .Values.platformImages.mode) }}
+{{- end }}

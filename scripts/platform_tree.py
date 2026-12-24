@@ -120,6 +120,16 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
+    "policy-controller": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+            ("policy.sigstore.dev", "ClusterImagePolicy"),
+        }
+    ),
     "replicator": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
     "observability": frozenset({CLUSTER_KIND_CRD}),
@@ -164,6 +174,7 @@ RBAC_PINNED = (
     "cert-manager",
     "edge",
     "observability",
+    "policy-controller",
     "replicator",
     "sealed-secrets",
     "status-page",

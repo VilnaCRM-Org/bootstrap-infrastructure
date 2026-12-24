@@ -57,3 +57,15 @@ images:
   holdingPage:
     # platform/addons/holding-page, image.
     - ghcr.io/static-web-server/static-web-server:2.44.3@sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+# How pods run, and Secrets with data that Argo CD applies (S6.5). Own switch: the same
+# meaning as `mode` above.
+hygiene:
+  mode: Audit
+# The images of every other namespace except kube-system (S6.7, FR-37). Own switch too.
+platformImages:
+  mode: Audit
+  # Reviewed exceptions: the whole reference, as the pod names it.
+  exemptions:
+    # Redis of Argo CD. docker.io/library/redis has the same digest; the add-on changes
+    # its registry in a pull request of its own.
+    - ecr-public.aws.com/docker/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763

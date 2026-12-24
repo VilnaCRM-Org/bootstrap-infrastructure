@@ -1,0 +1,5 @@
+# Off until test has run with `mode: warn` and then with `mode: enforce`.
+enabled: false
+replicas: 2
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]

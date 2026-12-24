@@ -309,7 +309,7 @@ def make_repo(
     shutil.copy(PUBLIC_KEY, root / "platform/signing/cosign.pub")
     _align_helm_pin(root / ".github/workflows/service-publish.yml")
     published = yaml.safe_load((ROOT / "platform/versions.yaml").read_text())
-    publish_tools = ("syft", "buildx", "cosign")
+    publish_tools = ("syft", "buildx", "cosign", "trivy")
     tools = {**tools_block(), **{k: published["tools"][k] for k in publish_tools}}
     real = {
         "schema_version": 1,
