@@ -347,7 +347,7 @@ tests:
       - equal: {path: 'spec.groups[?(@.name=="shadow-tokens")].rules[1].expr', value: vector(time() - 1798070400) > 2592000}
   - it: a service without the shadow canary has only the two old sources
     values: [../values.yaml, ../values-test.yaml]
-    set: 
+    set:
       enabled: true
       services: [{name: website, namespace: website-test}, {name: crm, namespace: crm-test}]
     template: templates/rules.yaml
