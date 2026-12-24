@@ -60,6 +60,7 @@
     "policy-controller": "platform",
     "replicator": "platform",
     "sealed-secrets": "platform",
-    "status-page": "platform"
+    "status-page": "platform",
+    "uptime-page": "platform"
   }
 }

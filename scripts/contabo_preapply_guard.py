@@ -151,7 +151,10 @@ PUBLIC_KEYS = {
     "api": "api.",
     "shadow-api": "shadow-api.",
     "flags": "flags.",
+    "uptime": "uptime.",
 }
+# The public uptime page (issue 475), refused for the prod stack as well.
+ZT_UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
 PUBLIC_SETTING_KEYS = frozenset(
     {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
 )
@@ -1303,6 +1306,10 @@ def _parse_public_hosts(
             )
         return {}
     keys = _public_host_keys(raw.get("hosts"), label)
+    if "uptime" in keys and stack == ZT_STATUS_REFUSED_STACK:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.hosts: uptime is only for the test cluster"
+        )
     serve = raw.get("serve") is True
     edge = raw.get("edgeService")
     if serve and edge not in EDGE_SERVICES:
@@ -2171,7 +2178,10 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
     edge = str(config.public_edge)
     zone = config.zone_name
     rules: list[dict[str, Any]] = [
-        {"hostname": f"{PUBLIC_KEYS[key]}{zone}", "service": edge}
+        {
+            "hostname": f"{PUBLIC_KEYS[key]}{zone}",
+            "service": ZT_UPTIME_SERVICE if key == "uptime" else edge,
+        }
         for key in config.public_hosts
         if key != "flags"
     ]

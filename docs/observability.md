@@ -364,7 +364,7 @@ percent of the CPUs of the nodes that are left with one node down. On 2026-12-24
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
-| Test | its one node, 24 GB | 4.5 GB (19 percent) | 7.5 GB | 0.9 (12 percent) |
+| Test | its one node, 24 GB | 4.5 GB (19 percent) | 7.7 GB | 0.9 (12 percent) |
 | Prod | 2 of 3 nodes, 48 GB | 4.9 GB (10 percent) | 8.9 GB | 1.6 (10 percent) |
 
 These are the values in Git, not a measurement. Argo CD sets no request and no limit, so it counts

@@ -55,6 +55,7 @@ EXCLUDED = {
     "flags": "off everywhere; its switch for clients is an open part of S7.10",
     "holding-page": "only for our own domains",
     "status-page": "only for our own test cluster",
+    "uptime-page": "watches only our own domains",
 }
 # Files of the bundle besides the chart: the name in the bundle and the source.
 FILES = {

@@ -136,7 +136,7 @@ second stayed below 100 MiB of resident memory, the program file included.
 
 | Cluster | Add-ons today, request / limit | With flags | Nodes |
 | --- | --- | --- | --- |
-| Test | 1076 / 3456 MiB | 1164 / 3632 MiB | 1 × 24 GB |
+| Test | 1116 / 3616 MiB | 1204 / 3792 MiB | 1 × 24 GB |
 | Prod | 1304 / 4096 MiB | 1392 / 4272 MiB | 3 × 24 GB |
 
 The add-ons are summed from the renders on 2026-12-24, with the 48 / 192 MiB of the

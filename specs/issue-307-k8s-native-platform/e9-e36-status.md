@@ -20,7 +20,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Partly done | This pull request: the relay as the add-on `flags`, off ([guide](../../docs/feature-flags.md)). Open: the switch-on, and `flags-lint` in the service repositories |
 | S9.7 (#474) Guardrails and `flag-kill` | Waits | S9.4 and S9.6 |
-| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. Open: a check each minute from outside (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
+| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. The [uptime page](../../docs/uptime-page.md) (#907) asks the hosts each minute from the test cluster; it sends no message yet. Open: a check from outside of Contabo (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
 | S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. The load all the time in test is allowed since #898 ([how](../../docs/platform-tenancy.md#the-load-all-the-time)). Open: a service that switches it on, and the proof in the off-peak window |
 | S9.10 (#477) Exposure ladder | Waits | S9.6 |
 | S9.11 (#478) Restore-drill reports | Waits | S9.4 and the databases |

@@ -60,7 +60,8 @@ TUNNEL_DOMAIN = "cfargotunnel.com"
 # Public hosts (issue 416): fixed list, not configurable. Keys double as the
 # ``hosts`` entries and the ``zt-dns-public-<key>`` resource names.
 # ``api``, ``shadow-api`` and ``flags`` (S3.7, issue 413) have no backend yet, so no
-# stack file lists them.
+# stack file lists them. ``uptime`` is the public uptime page (issue 475); it goes past
+# Traefik to its own Service, and the stack of the prod cluster refuses it.
 PUBLIC_LABELS = {
     "apex": None,
     "www": "www",
@@ -68,7 +69,9 @@ PUBLIC_LABELS = {
     "api": "api",
     "shadow-api": "shadow-api",
     "flags": "flags",
+    "uptime": "uptime",
 }
+UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
 PUBLIC_SETTING_KEYS = frozenset(
     {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
 )
@@ -287,7 +290,10 @@ def _public_settings(settings: dict[str, Any], stack: str) -> dict[str, Any] | N
         raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
     if not enabled:
         return None
-    _public_keys(raw)
+    if "uptime" in _public_keys(raw) and stack == STATUS_REFUSED_STACK:
+        raise ValueError(
+            "zeroTrust.publicHosts.hosts: uptime is only for the test cluster"
+        )
     if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
         raise ValueError(
             f"zeroTrust.publicHosts.edgeService must be one of {sorted(EDGE_SERVICES)}"
@@ -328,7 +334,10 @@ def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]
     edge = public["edgeService"]
     keys = _public_keys(public)
     rules: list[dict[str, Any]] = [
-        {"hostname": _public_fqdn(key, settings), "service": edge}
+        {
+            "hostname": _public_fqdn(key, settings),
+            "service": UPTIME_SERVICE if key == "uptime" else edge,
+        }
         for key in keys
         if key != "flags"
     ]

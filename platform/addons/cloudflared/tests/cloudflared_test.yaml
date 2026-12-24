@@ -157,7 +157,7 @@ tests:
                 podSelector: {matchLabels: {app.kubernetes.io/name: traefik}}
             ports: [{protocol: TCP, port: 8000}]
       - lengthEqual: {path: spec.egress, count: 3}
-  - it: test adds only the status page as an origin
+  - it: test adds only the status page and the uptime page as origins
     values: [../values.yaml, ../values-test.yaml]
     template: templates/networkpolicy.yaml
     asserts:
@@ -168,7 +168,14 @@ tests:
               - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: status-page}}
                 podSelector: {matchLabels: {app.kubernetes.io/name: status-page}}
             ports: [{protocol: TCP, port: 8080}]
-      - lengthEqual: {path: spec.egress, count: 4}
+      - equal:
+          path: spec.egress[4]
+          value:
+            to:
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: uptime-page}}
+                podSelector: {matchLabels: {app.kubernetes.io/name: uptime-page}}
+            ports: [{protocol: TCP, port: 8080}]
+      - lengthEqual: {path: spec.egress, count: 5}
   - it: each connector is a target of its own on the metrics port
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/service.yaml
