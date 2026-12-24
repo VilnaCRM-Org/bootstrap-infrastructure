@@ -3,7 +3,8 @@
 Status: built for test with Radar, 2026-12-24. Issue 375. **It ran in a local k3d cluster, not in ours, and nothing of it in Cloudflare yet.** Prod is prepared
 and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
 [stays below](#measured), so Radar stays. If the tool ever changes, these change and nothing else:
-`templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, and the path of the agents.
+`templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, the path of the agents, and
+their tests (`cluster_view_test.yaml`, `test_cluster_view.py`).
 
 Claims about Cloudflare and Claude Code come from their documentation of today. None was tried in our account. Claims about
 Radar come from the source of the pinned version.
@@ -87,7 +88,8 @@ The setting `zeroTrust.clusterView: {enabled, serve, teamDomain}` in both stack 
 Settings of managed OAuth: `enabled`, dynamic registration only for `localhost` and loopback addresses, access token 15 minutes, grant 8 hours like
 the other sessions. The pinned `pulumi-cloudflare` 6.15.0 has the argument `oauth_configuration`, and marks it as **beta**. It opens nothing by itself:
 the policy is the same, a client can send the login only to the computer of the user, and the guard compares every
-value. If it fails, take `VIEW_AGENT_LOGIN` out of the program and the guard; the fallback of the table needs nothing in Cloudflare.
+value. If it fails, take `VIEW_AGENT_LOGIN` out of the program and the guard, and out of the tests of the program, the guard and the site
+probe. The probe finds the path of the agents by this setting, so give it another condition. After that, the fallback of the table needs nothing in Cloudflare.
 A client that is no browser gets 401 instead of the redirect, so the site probe accepts both for this host.
 
 A token of an agent is good for the whole host, not only for `/mcp-readonly`. The rights are the same on every path, so nothing more
@@ -169,5 +171,7 @@ outside the team and that "Allow device authorization" is off, then the route.
 Right after `serve: true`, before any agent is connected, a member looks at the annotation `k3s.io/node-args` of a node in the browser. If a secret is not masked
 there, `nodes` leaves the rights. Then one harmless write, one Secret and one pod log through the view must be refused by Kubernetes. Only then does anybody use it.
 
-Prod follows in the same way, with the rights (`values-prod.yaml`), the switch in `cloudflared` and `enabled` in one change.
+Prod follows in the same way, with the rights (`values-prod.yaml`), the switch in `cloudflared` and `enabled` in one change. With it go both digests, the row `prod` of `SWITCHES`,
+the row `main` in the test of the guard that pins the committed view, the prod hosts in `test_contabo_site_probe.py`, and the prod cases of
+`cluster_view_test.yaml` and `cloudflared_test.yaml`.
 Before prod, compare the memory in test with the numbers above, and meet the condition of question 6.

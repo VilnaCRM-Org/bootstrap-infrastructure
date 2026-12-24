@@ -655,7 +655,8 @@ requests:
    That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true` in
    `pulumi/clusters/Pulumi.rehearsal.yaml`, and `"serve": True` for `rehearsal` in the test
    `test_committed_cluster_view_is_a_login_without_a_route_in_test_only` (`tests/unit/test_contabo_preapply_guard.py`), which pins it.
-   `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all of them are good.** If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
+   `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all of them are good.**
+   When they are, merge on the same day: the nightly drift check compares the cluster with `main`. If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
    1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as
       `********`. If one is readable, set `serve: false`, replace that secret, and take `nodes` off the rights: the core group in
       `platform/addons/cluster-view/templates/rbac.yaml`, the same in `platform/rbac/cluster-view.yaml` (one list for every environment), the row
@@ -682,7 +683,7 @@ requests:
 5. **After a day of real use** look at the memory of the pod. The numbers of the trial are in the
    [design note](../specs/issue-375-cluster-view/architecture.md#measured).
 
-**Way back:** `serve: false` in both files of step 4, and `/pulumi test up`. Keep `enabled`: the application and the record are protected, so a preview without them
+**Way back:** `serve: false` in both files of step 4, `/pulumi test up`, and merge on the same day. Keep `enabled`: the application and the record are protected, so a preview without them
 fails. Faster ways to close it are in the [design note](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
 
 The application also has **managed OAuth**, for clients that are no browser. Access then is the OAuth server: an agent opens the browser once, and
