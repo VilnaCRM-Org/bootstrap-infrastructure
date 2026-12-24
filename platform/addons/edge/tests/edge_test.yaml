@@ -78,7 +78,7 @@ tests:
           value: [holding-page, website-test]
       - equal:
           path: "spec.listeners[?(@.name == 'app')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
-          value: [holding-page]
+          value: [crm-test, holding-page]
 
   - it: the NetworkPolicy admits only the connector and limits egress
     template: templates/networkpolicy.yaml
@@ -136,7 +136,7 @@ tests:
       - equal: {path: "spec.listeners[0].port", value: 8001}
       - equal:
           path: "spec.listeners[0].allowedRoutes.namespaces.selector.matchExpressions[0].values"
-          value: [website-test]
+          value: [website-test, crm-test]
   - it: the load has its own ClusterIP Service
     values: [../values.yaml, ../values-prod.yaml]
     template: charts/traefik/templates/service.yaml

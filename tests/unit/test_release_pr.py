@@ -436,7 +436,7 @@ def test_an_urgent_release_must_be_proven_too() -> None:
 
 
 def test_other_services_need_no_predecessor(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert rp.PREDECESSOR_SERVICES == {"website"}
+    assert rp.PREDECESSOR_SERVICES == {"crm", "website"}
     monkeypatch.setattr(rp, "PREDECESSOR_SERVICES", frozenset({"crm"}))
     verifier = FakeVerifier("", None)
     assert planner(released(), FakeRegistry(C2), verifier).plan("website").reason == (

@@ -21,8 +21,8 @@ A build that fails a check opens nothing and fails the run; other services are n
 
 ### An image keeps the files of the last release
 
-An open page loads more scripts later. So the image of `website` also holds the files of the image before it, which its
-publish takes from the released image. The signed provenance names that image (`PREDECESSOR_DIGEST`). For the services in
+An open page loads more scripts later. So the images of `website` and `crm` also hold the files of the image before,
+which the publish takes from the released image. The signed provenance names that image (`PREDECESSOR_DIGEST`). For the services in
 `PREDECESSOR_SERVICES` of `scripts/release_pr.py`, `release-pr.yml` compares it, on every platform, with `image.digest`
 of `release.yaml` on `main`:
 
@@ -360,15 +360,17 @@ in [Automatic releases](automatic-releases.md).
 
 ### Proposed rules for `main`
 
-A proposal for `website`; nothing was changed. A bypass covers all rules of a ruleset, so there are three:
+The same for `website` and `crm`. On 2026-12-24 `website` had the first two, and `crm` had none. A bypass covers all rules of a
+ruleset, so there are three:
 
 | Ruleset | Rules | Bypass |
 | --- | --- | --- |
-| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`) | App `vilnacrm-app`, always |
+| `main: checks` | Pull request with 0 approvals; required check `release / Release shape` and the checks of the service, each from GitHub Actions (`integration_id: 15368`) | `vilnacrm-app` and `@Kravalg`, always |
 | `main: history` | No deletion; no force push | Nobody |
-| `main: review` | Pull request with 1 approval, code owner, approval of the last push, stale approvals dismissed | App `vilna-release`, only for pull requests (`bypass_mode: pull_request`) |
+| `main: code needs a person` | Pull request with the approval of the owners team for every file except `release.yaml` ([command](automatic-releases.md#1-keep-code-behind-a-person)) | `vilnacrm-app` and `@Kravalg`, always |
 
-`vilna-release` then skips the review and never the checks.
+`vilna-release` is in no bypass of these three. So it can never skip the checks, and it needs a person for every file but
+`release.yaml`.
 
 `vilnacrm-app` is in the first list because `autorelease.yml` pushes the changelog and the version number straight to
 `main`, without a pull request. It must never be in the bypass of the rulesets for `release/*`, `deploy/prod` and `prod/*`. The
@@ -376,15 +378,17 @@ bypass also means that its key can push other code there without a check; the [c
 history](#who-may-merge-released-code) keeps that out of a release. It can neither delete nor rewrite `main`, because
 `main: history` is a ruleset of its own without a bypass.
 
-**Do not create `main: review` while `RELEASE_AUTO_MERGE` is on.** The App refuses to merge where it may bypass a ruleset of
-`main`, so every automatic merge would stop.
+**Never give `vilna-release` a bypass in a ruleset of `main`,** for example in one that asks for all approvals. The App refuses
+to merge where it may bypass a ruleset of `main`, so every automatic merge would stop.
 
-**Open decision of the owner:** ([Automatic releases](automatic-releases.md) do not need it.) `main: review` asks for a pull request too, so it refuses the push of `autorelease.yml`.
-Either `vilnacrm-app` gets the bypass there as well, or that workflow opens a pull request. It is decided together with
-the key of that App, after the first release. Until then `main: review` stays off.
+**The third ruleset is not tried yet.** If its [check](automatic-releases.md#1-keep-code-behind-a-person) fails, the owner deletes it,
+automatic merging stays off, and a ruleset that asks for a review of every pull request is the next candidate, also without
+a bypass for `vilna-release`.
 
-The classic branch protection also asks for approvals, and it knows no such split: remove it when all three rulesets are active, or add `vilna-release` to its list of actors that may bypass
-pull requests. The ruleset that exists today, `main: PR only, no direct push`, lets `@Kravalg` push directly. Such a push
+The classic branch protection stays, because it asks for the approvals of the whole pull request. `vilna-release` gets its only
+exception there, and only after the third ruleset is checked ([step 2](automatic-releases.md#2-let-the-app-skip-the-review)).
+
+`website` has a fourth ruleset, `main: PR only, no direct push` (29735634). It stays. It lets `@Kravalg` push directly. Such a push
 has no pull request, so nothing after it can be released until `BASELINES` is moved.
 
 ## Manual run

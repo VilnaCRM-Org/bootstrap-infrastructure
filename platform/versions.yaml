@@ -154,7 +154,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:65b01913b24e4572db21ee08e0bef4a50846def60a436d54d42166a50313a7b2
+      digest: sha256:23f200818e0407d6b5566ebeb53873cd89bf53f642b62bacae93e92bbb2b2027
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -167,7 +167,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:ea3ef1b10d1677ea64963a0551709503358e29ddad6c795769e5ba11a0a24363
+      digest: sha256:9d9ecd446adecdb4a478bff5b77bb0666733f2086db2df4a9f70624d82452a7a
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -257,7 +257,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:0a96c6fe423965d65f5dd79bc86c36d71235a81432c8f6f3074c84e85ebf2703
+      digest: sha256:7ead69b79cedff521d6dd9115f632f8e563fb2f56acbba713f671070655d12c1
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -288,7 +288,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:18768592f8466ae0905b63f8f8f9a592b61450a122038db84facfa76b0aa34e3
+      digest: sha256:05b3c6ff4b57c0af83b9705d8a61e77c3727ef6800034b106cd07f5682e3462a
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -336,7 +336,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:84114002693959efe7058f9adda20d1d0c398faaa3f52bc6d36399477082a4e0
+      digest: sha256:c34cc66667b850a46897138d2e0cf84c47cc613f0a237ce0d84bb9afe8f145f3
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -351,7 +351,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:2d3979dcbe7d0d7bebef8120f4f8ba0c2d00e29014a7b9927f279b449823c68d
+      digest: sha256:f6ac76d2bf60ccee0a24f02c2f85961340b38c26a0f0fee726e4ad84a34e6408
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -401,7 +401,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:b4a027f6d601cdbd62fad2a613c50fc8583723f114a8ff9703369993d7c54223
+      digest: sha256:d07646a20accbdbec074491805ef19ed4124b57bed67039edcf68a7de0d6e782
     released: 2026-11-15
     adopted: 2026-12-22
     images:
@@ -413,3 +413,22 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=status-page
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  uptime-page:
+    chart:
+      name: uptime-page
+      source: local
+      path: platform/addons/uptime-page
+      upstream: false
+      version: 0.1.0
+      digest: sha256:ea9e367c1907109332ec993a8c408a81e18d5be9bd601983e0a53085925f7882
+    released: 2026-10-28
+    adopted: 2026-12-23
+    images:
+      - name: docker.io/nginxinc/nginx-unprivileged
+        # renovate: datasource=docker depName=docker.io/nginxinc/nginx-unprivileged addon=uptime-page
+        tag: 1.30.6-alpine-slim
+        digest: sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+      - name: ghcr.io/twin/gatus
+        # renovate: datasource=docker depName=ghcr.io/twin/gatus addon=uptime-page
+        tag: v5.38.0
+        digest: sha256:085ed63da963728965d00a3c78aa6167e3bf135218485b893201758e079e8415

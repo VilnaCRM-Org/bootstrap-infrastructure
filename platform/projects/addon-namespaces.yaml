@@ -46,6 +46,9 @@ spec:
     - group: ''
       kind: Namespace
       name: status-page
+    - group: ''
+      kind: Namespace
+      name: uptime-page
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

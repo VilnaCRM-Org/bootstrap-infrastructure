@@ -1,0 +1,33 @@
+# Project of the add-on Application `uptime-page` (issue 475, docs/uptime-page.md). It may
+# write only the namespaced kinds of the page in its own namespace. It has no
+# cluster-scoped kinds, no RBAC and no Secret.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-uptime-page
+  namespace: argocd
+spec:
+  description: Add-on uptime-page (platform/addons/uptime-page)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: uptime-page
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet
