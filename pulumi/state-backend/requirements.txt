@@ -1,4 +1,4 @@
-pulumi==3.223.0
+pulumi==3.282.0
 # Exact pins, verified on PyPI on 2026-12-18 to install together with pulumi 3.223.0 and to expose every API name used. pulumi-cloudflare 6.x
 # provides the account-owned AccountToken resource used by __main__.py.
 pulumi-cloudflare==6.15.0
