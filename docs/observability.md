@@ -388,9 +388,8 @@ environment is enough:
    `argo-rollouts-crm`, with its own alert. `{namespace: argocd, ports: [8082]}` and
    `{namespace: cloudflared, ports: [2000]}` bring the alerts of Argo CD and of the tunnel. Each
    also changes `platform/rbac/observability.yaml` when it is not in it for the environment; the
-   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test and prod have all of them
-   but the CRM. When a
-   service chart ships a ServiceMonitor, add its namespace to `watch` and to
+   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test has all of them, prod all but
+   the CRM. When a service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.

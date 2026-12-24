@@ -20,7 +20,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Waits | The session on flags |
 | S9.7 (#474) Guardrails and `flag-kill` | Waits | S9.4 and S9.6 |
-| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. Open: a check each minute from outside (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
+| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. The [uptime page](../../docs/uptime-page.md) (pull request 907) asks prod each minute, but from the test cluster at the same provider; it sends no message, and its host is not public yet. Open: a check each minute from outside Contabo (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
 | S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. Since pull request 898 the platform allows the load all the time in test. Open: the `website` repository must switch it on, then the proof that the rules show it and the proof in the off-peak window |
 | S9.10 (#477) Exposure ladder | Waits | S9.6 |
 | S9.11 (#478) Restore-drill reports | Waits | S9.4 and the databases |
@@ -30,10 +30,10 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 
 | Story | State | Reason or next step |
 | --- | --- | --- |
-| S36.1 (#683) Quality target before publish | Waits | Release workflows, near pull request 900. Not a monitoring change |
+| S36.1 (#683) Quality target before publish | Waits | Release workflows. Not a monitoring change |
 | S36.2 (#684) Verification before promotion | Waits | S37.3 and S37.4 |
 | S36.3 (#685) Cross-service e2e | Waits | The backends |
-| S36.4 (#686) Prod smoke and content probe | Partly done | `scripts/prod_watch.py` checks the commit that prod serves after a release. A marker text needs a change in `scripts/contabo_site_probe.py`, which changed on 2026-12-23 |
+| S36.4 (#686) Prod smoke and content probe | Partly done | `scripts/prod_watch.py` checks the commit that prod serves after a release. The [uptime page](../../docs/uptime-page.md) asks prod each minute for a marker text, but it aborts no canary and sends no message. Open: the smoke Job, and a probe that rolls a canary back |
 | S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
 | S36.6 (#688) Canary signal at low traffic | Partly done | The canary reads the edge and the synthetic load. Without data it pauses, never passes, and fires `CanaryNeedsAttention`. In prod the release workflow ends a canary that is still paused after about an hour: it puts the release before back and holds the next ones, unless the release is itself a rollback or nothing older exists. In test it only pauses. Open: the abort inside the cluster, by the reaper of S37.4; see the decisions |
 | S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
@@ -48,7 +48,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
 | S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Then a reviewed change of the checks lets the sealed address in ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
 | S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |
-| S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, rendered by the add-on for each entry of `services` and not by the library chart (amendment of ADR-31, accepted on 2026-12-24). Open: the deploy durations, and a check that fails for a service without a dashboard |
+| S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, and one for the CRM in test that stays empty until it is deployed, rendered by the add-on for each entry of `services` and not by the library chart (amendment of ADR-31, accepted on 2026-12-24). Open: the deploy durations, and a check that fails for a service without a dashboard |
 | S36.20 (#702) Previews | Waits | The frontends |
 | S36.21 (#703) Account baseline | Waits | S36.16; the AWS part is a proposed drop |
 | S36.22 (#704) Control-plane alerts | Waits | A receiver (S36.17). The Cloudflare notifications are a change of `pulumi/clusters` of its own |
@@ -57,7 +57,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
 | S36.26 (#708) Policy pack for the new stack | Later | `scripts/contabo_preapply_guard.py` guards the plans today. The rest is a policy pack of its own |
 | S36.27 (#709) Stateful prune safety | Waits | The databases. `Prune=false` protects the namespaces and the CRDs of the Gateway API, Argo Rollouts and the monitoring. Not protected: the CRDs of cert-manager, Sealed Secrets and Traefik. Those of Argo CD have only `Delete=false`. The metrics volume has no such option; the operator keeps it when the store object goes |
-| S36.28 (#710) Rendered diff on pull requests | Waits | Service pull requests, after pull request 900 |
+| S36.28 (#710) Rendered diff on pull requests | Waits | Service pull requests |
 | S36.29 (#711) RBAC gate | Mostly done | PT015 pins every rule of the pinned add-ons and fails on any change. Open: a check for wildcards in the service charts, and the add-on argocd, whose rules (one with wildcards, from its upstream chart) are not pinned |
 | S36.30 (#712) Scorecard and manifest scan | Half done | The nightly Scorecard runs. The manifest scan belongs to the session on the supply chain |
 | S36.31 (#713) Pins of workflows | Later | No `uses:` with a branch or a tag is left here. The one rule for all repositories is open |
