@@ -158,7 +158,26 @@ without help.
 
 The first try of this run stopped early because of an error in the helper script, before
 PostgreSQL started. The network policies were opened for this run. The earlier runs enforced
-the policies as they were before the reviews.
+the policies as they were before the reviews; the final ones are tested below.
+
+### Three instances with the final network policies
+
+Three nodes and the chart of commit `65e733fb` with `values-prod.yaml`, every policy enforced.
+Differences from prod: PostgreSQL 19.0 is allowed, disks of 3 GiB, plain Secrets, the address
+of the local API server, and one more rule for the local store, whose address is private.
+
+| Case | Result | Evidence |
+| --- | --- | --- |
+| Standbys join and stream | Pass | Two standbys, `streaming`, `quorum`, TLS 1.3 |
+| Replication without TLS | Pass | `pg_hba.conf rejects connection ... no encryption` |
+| Clients, on `pg-rw` and on `pg-pooler` | Pass | A labelled pod of user-service gets in; one without the label and one of the website do not |
+| Pooler to port 8000 of an instance | Pass | Closed; port 5432 is open for it, and port 8000 is open for a standby |
+| Primary deleted by force while a client writes | Pass | Writes are back after 25 s on `pg-rw` and on `pg-pooler`; on the Pooler one more error half a second later |
+| Data after the failover | Pass | 1009 confirmed writes, none missing; the same 1009 rows on all three instances |
+| Cluster after the failover | Pass | The old primary is a standby again; both standbys stream over TLS 1.3 |
+| Archive on the new primary | Pass | 4 segments archived after one failed attempt |
+
+An earlier try ended without a result, because the machine ran low on disk.
 
 ### What the alert must look at
 
@@ -203,10 +222,8 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 - No restore of a target near the end of the retention window, and no expiry of old backups.
 - No full disk. `local-path` sets no limit, so the test would have filled the host.
 - SSE-C ran against a local store. R2 documents it, but no run used R2 with a key.
-- The final network policies never ran enforced: the rule that keeps the Pooler away from port
-  8000 came after the runs. No standby has joined with these policies and with the line that
-  refuses connections without TLS. Prod would be the first place, so it needs one more k3d run
-  with three instances first.
+- The loss of a whole node was measured with the network policies as they were before the
+  reviews. With the final ones only a deleted primary was tested.
 - No sealed values: the runs used plain Secrets with the same names.
 - No minor update of the operator.
 - The upgrade from 18 to 19 was checked for its rows and checksums, not for the archive. The
