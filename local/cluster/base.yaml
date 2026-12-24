@@ -5,7 +5,38 @@ kind: Namespace
 metadata:
   name: vilna-local
   labels:
-    pod-security.kubernetes.io/enforce: privileged # hostPath of the snapshot
+    pod-security.kubernetes.io/enforce: restricted
+---
+# The snapshot on the node (local/k3d/cluster.yaml). As a volume of the cluster, and not a
+# hostPath of the pod, it lets the namespace keep the strictest pod security level.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: vilna-local-snapshot
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: vilna-local, name: snapshot}
+  local: {path: /var/lib/vilna-local/srv}
+  nodeAffinity:
+    required:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: kubernetes.io/os, operator: In, values: [linux]}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: snapshot
+  namespace: vilna-local
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: vilna-local-snapshot
+  resources:
+    requests: {storage: 1Gi}
 ---
 apiVersion: v1
 kind: Service
@@ -35,11 +66,12 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: git
           # The Argo CD image holds git and is on the node anyway.
-          image: ${ARGOCD_IMAGE}
+          image: ${ARGOCD_IMAGE}:${ARGOCD_TAG}
           command: [git, daemon, --reuseaddr, --export-all, --base-path=/srv, /srv]
           env:
             # The files belong to the developer, not to the user of this pod.
@@ -53,7 +85,7 @@ spec:
             periodSeconds: 2
           resources:
             requests: {cpu: 10m, memory: 16Mi}
-            limits: {memory: 128Mi}
+            limits: {cpu: "1", memory: 128Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -62,7 +94,7 @@ spec:
             - {name: srv, mountPath: /srv, readOnly: true}
       volumes:
         - name: srv
-          hostPath: {path: /var/lib/vilna-local/srv, type: Directory}
+          persistentVolumeClaim: {claimName: snapshot, readOnly: true}
 ---
 # The namespace of the stand-in API. Traefik loads no route before it can read every
 # namespace of its listeners, so this comes before the edge.

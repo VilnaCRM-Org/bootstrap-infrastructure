@@ -99,9 +99,33 @@ def test_images_equal_the_pins_of_test() -> None:
     images = lc.images(ROOT)
     pins = (ROOT / pt.PINS_PATH).read_text(encoding="utf-8")
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    for name, image in images.items():
-        digest = image.rpartition("@")[2]
-        assert digest in (dockerfile if name == "PYTHON_IMAGE" else pins), name
+    names = {"ARGOCD_IMAGE", "PYTHON_IMAGE"}  # without a tag: it is a value of its own
+    assert images["ARGOCD_IMAGE"] in pins
+    assert images["PYTHON_IMAGE"] == "docker.io/library/python"
+    for name in images.keys() - names:
+        digest = images[name].rpartition("@")[2]
+        assert digest.startswith("sha256:"), name
+        assert digest in (dockerfile if name == "PYTHON_TAG" else pins), name
+
+
+def test_manifests_name_the_whole_pinned_image() -> None:
+    images = lc.images(ROOT)
+    for path, name in (("cluster/base", "ARGOCD"), ("api/api", "PYTHON")):
+        text = (ROOT / f"local/{path}.yaml").read_text("utf-8")
+        (deployment,) = (
+            doc
+            for doc in yaml.safe_load_all(lc.fill(text, {**images, "CHECKSUM": "x"}))
+            if doc["kind"] == "Deployment"
+        )
+        (container,) = deployment["spec"]["template"]["spec"]["containers"]
+        assert (
+            container["image"] == images[f"{name}_IMAGE"] + ":" + images[f"{name}_TAG"]
+        )
+
+
+def test_the_snapshot_needs_no_privileged_namespace() -> None:
+    text = (ROOT / "local/cluster/base.yaml").read_text("utf-8")
+    assert "hostPath:" not in text and "enforce: privileged" not in text
 
 
 def test_no_overlay_changes_an_image_or_a_chart() -> None:
@@ -297,6 +321,8 @@ def test_check_finds_a_literal_image_and_an_old_library(tmp_path: Path) -> None:
     chart.write_text(yaml.safe_dump(document), encoding="utf-8")
     first, second = lc.check(tmp_path)
     assert "image x:1 must come from" in first and "must be " in second
+    base.write_text("image: ${PYTHON_IMAGE}:3.11\n", encoding="utf-8")
+    assert "image ${PYTHON_IMAGE}:3.11 must come from" in lc.check(tmp_path)[0]
 
 
 def test_a_public_mirror_of_docker_hub_is_no_aws_account() -> None:
@@ -311,9 +337,8 @@ def test_the_tiltfile_names_the_repository_and_the_script() -> None:
 
 def test_the_fixture_uses_the_pinned_python_image() -> None:
     text = (ROOT / "tests/fixtures/local/probe/Dockerfile").read_text("utf-8")
-    assert lc.images(ROOT)["PYTHON_IMAGE"].endswith(
-        text.split("FROM ")[1].splitlines()[0]
-    )
+    image = text.split("FROM ")[1].splitlines()[0]
+    assert image == f"python:{lc.images(ROOT)['PYTHON_TAG']}"
 
 
 def test_state_of_the_cluster_is_ignored_by_git() -> None:

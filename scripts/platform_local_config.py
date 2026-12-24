@@ -229,11 +229,17 @@ def images(root: Path) -> dict[str, str]:
             "the pins of the Argo CD or of the Python image are missing"
         )
     registry = pt._dig(pins, "build_images", "registry")
+    argocd_name, _, argocd_tag = _pinned(server[0], "addons.argocd.images").partition(
+        ":"
+    )
+    python_name, _, python_tag = python[1].partition(":")
     return {
         "NODE_IMAGE": pt._node_image(root, "k3d"),
         "REGISTRY_IMAGE": _pinned(registry, "build_images.registry"),
-        "ARGOCD_IMAGE": _pinned(server[0], "addons.argocd.images"),
-        "PYTHON_IMAGE": f"docker.io/library/{python[1]}",
+        "ARGOCD_IMAGE": argocd_name,
+        "ARGOCD_TAG": argocd_tag,
+        "PYTHON_IMAGE": f"docker.io/library/{python_name}",
+        "PYTHON_TAG": python_tag,
     }
 
 
@@ -426,7 +432,7 @@ def _literal_images(name: str, text: str) -> list[str]:
     return [
         f"{name}: image {item} must come from platform/versions.yaml"
         for item in found
-        if not _PLACEHOLDER.fullmatch(item)
+        if not all(_PLACEHOLDER.fullmatch(part) for part in item.split(":"))
     ]
 
 

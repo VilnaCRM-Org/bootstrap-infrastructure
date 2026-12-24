@@ -7,5 +7,7 @@ FROM ${SERVICE_IMAGE}
 USER 1000:1000
 WORKDIR /tmp
 ENV APP_CONFIG_HTML=/tmp/site/index.html SERVE_CONFIG=/tmp/serve.json
+# Kubernetes runs the probes of the chart.
+HEALTHCHECK NONE
 ENTRYPOINT ["/bin/sh", "-c", "cp -R /app/dist /tmp/site && exec /app/scripts/docker-entrypoint.sh \"$@\"", "--"]
 CMD ["serve", "-s", "/tmp/site", "-l", "tcp://0.0.0.0:8080", "-c", "/tmp/serve.json", "--no-request-logging"]

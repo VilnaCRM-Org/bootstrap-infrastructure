@@ -45,11 +45,12 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        runAsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: api
           # The base image of the development container (Dockerfile).
-          image: ${PYTHON_IMAGE}
+          image: ${PYTHON_IMAGE}:${PYTHON_TAG}
           command: [python, -I, -u, /app/server.py]
           env:
             - {name: SEED_FILE, value: /app/seed.json}
@@ -63,7 +64,7 @@ spec:
             periodSeconds: 2
           resources:
             requests: {cpu: 10m, memory: 32Mi}
-            limits: {memory: 128Mi}
+            limits: {cpu: 500m, memory: 128Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
