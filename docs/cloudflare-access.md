@@ -645,7 +645,8 @@ requests:
    - In the Cloudflare dashboard, in the OAuth settings of this application, **"Allow device authorization" must be off.** Git does not control
      it: the provider has no such field, so neither the guard nor a drift check sees it. With it, somebody could get a login approved by a member and use
      it on another computer.
-3. **Route.** `serve: true`, `/pulumi test up`, and then these checks in this order. **Nobody uses the view and no agent is connected before all
+3. **Route.** Hard condition: the login is proven, all of step 2. Radar has no login of its own and warns at each start that remote clients need none.
+   That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true`, `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all
    of them are good.** If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
    1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as
       `********`. If one is readable, take `nodes` off the rights, in the chart and in `platform/rbac/cluster-view.yaml`, and replace that secret.
@@ -660,6 +661,11 @@ requests:
       kubectl auth can-i get secrets -A --as="$as"                             # no
       kubectl auth can-i get pods --subresource=log -A --as="$as"              # no
       ```
+
+      In the local trial Kubernetes refused the write and the log, but Radar itself refused the Secret, so do ask for that one.
+   4. Open the pages `issues`, `helm` and `resources/services`. Each hung once in the automatic browser of the local trial, probably because of the test script.
+4. **After a day of real use** look at the memory of the pod. The numbers of the trial are in the
+   [design note](../specs/issue-375-cluster-view/architecture.md#measured).
 
 **Way back:** `serve: false` and `/pulumi test up`. Keep `enabled`: the application and the record are protected, so a preview without them
 fails. Faster ways to close it are in the [design note](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).

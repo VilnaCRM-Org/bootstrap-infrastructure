@@ -18,8 +18,10 @@ image:
 # fails when it is empty.
 apiServer:
   cidrs: []
-# PROVISIONAL (issue 375): short trials used 50 to 70 MB. Set both memory values from the
-# final measurement. The tool itself keeps its heap below 85% of the limit.
+# Measured on 2026-12-24 with this chart in k3d, 81 pods on one node: about 50 MB idle,
+# 99 MB at most under load, CPU 226m on average and 431m at most. A cluster of real size
+# and long sessions are not measured, so check real use after the first deploy. No CPU
+# limit. The tool itself keeps its heap below 85% of the memory limit.
 resources:
   requests: {cpu: 20m, memory: 96Mi}
   limits: {memory: 256Mi}

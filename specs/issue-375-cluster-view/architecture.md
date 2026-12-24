@@ -1,8 +1,8 @@
 # Design note: the cluster view behind Cloudflare Access
 
-Status: built for test with Radar, 2026-12-24. Issue 375. **Nothing of it ran in a cluster or in Cloudflare yet.** Prod is prepared
-and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. Short trials
-show 50 to 70 MB, and the final measurement is still open. If it changes the choice, these change and nothing else:
+Status: built for test with Radar, 2026-12-24. Issue 375. **It ran in a local k3d cluster, not in ours, and nothing of it in Cloudflare yet.** Prod is prepared
+and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
+[stays below](#measured), so Radar stays. If the tool ever changes, these change and nothing else:
 `templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, and the path of the agents.
 
 Claims about Cloudflare and Claude Code come from their documentation of today. None was tried in our account. Claims about
@@ -59,7 +59,7 @@ The setting `zeroTrust.clusterView: {enabled, serve, teamDomain}` in both stack 
   without a login of its own Radar does not ask for a right. Only the network stops it. So each new destination in this policy, for
   example the metrics store, is open to all readers, and needs the same review as a new right.
 - **Why no DNS:** by the source of 1.23.1 the start needs only the API server, and finds it by the address in `KUBERNETES_SERVICE_HOST`. Names are looked up
-  only for things that are closed here in any case: metrics, registries, updates, the GET above. Not tried in a container yet.
+  only for things that are closed here in any case: metrics, registries, updates, the GET above. Proven in the trial below: the pod was ready after 2 seconds.
 - `cloudflared`: one more egress rule to that pod and port, with the switch `clusterView.enabled`.
 - The pod mounts the token itself (projected, one hour), only in the container that asks the API server.
 
@@ -119,10 +119,11 @@ claude mcp add --transport http --scope user vilna-prod https://cluster.vilnacrm
 ## Radar against the questions for the tool
 
 1. **Does it work with these rights?** By its source, yes: at the start it asks for each kind whether it may list it, and leaves out the others.
-   It needs no Secret, no ConfigMap and no log to start. The trials had rights on ConfigMaps and logs, so this is **not tried yet**.
+   It needs no Secret, no ConfigMap and no log to start. The trial below proves it with exactly these rights.
 2. **A login of its own?** None (`--auth-mode` is `none`). Every person who passes Access has the rights of the account, on every path of the tool.
    [The status page](../../docs/status-page.md) refused exactly this. It is acceptable here only because the list is read only and exact, and because
-   the check in the connector is mandatory. A request with another public host name gets 403 (`--allowed-hosts`).
+   the check in the connector is mandatory. Radar warns at each start that remote clients need no login. That is expected, and it makes the proven login a **hard
+   condition of `serve: true`**. A request with another public host name gets 403 (`--allowed-hosts`).
 3. **Does it write?** Shell, Helm writes, own upgrade, port-forwards and the MCP tools that write are off. Other buttons can still show up; RBAC refuses them.
    `/mcp` answers 404, only `/mcp-readonly` exists.
 4. **Does it store or send anything?** The history is in memory and dies with the pod. Version check, usage report, poll and cloud hints are
@@ -136,7 +137,29 @@ claude mcp add --transport http --scope user vilna-prod https://cluster.vilnacrm
    **Condition before prod:** see these lines in test, check how long Cloudflare keeps the Access login log, and record here that the owner accepts what is
    missing.
 
-Empty on purpose: logs, Secrets, ConfigMaps, Helm releases and the charts of the metrics store, which the pod cannot reach.
+Empty or on "Loading", on purpose: logs, Secrets, ConfigMaps, Helm releases and the charts of the metrics store, which the pod cannot reach.
+
+## Measured
+
+2026-12-24, this chart (rendered from commit 57133e79) with Radar 1.23.1 in k3d with k3s v1.34.13, one node, 81 pods, network policies enforced.
+
+| | Idle | Heavy load, browser and MCP together |
+| --- | --- | --- |
+| Memory of the container (cgroup) | about 50 MB | 99 MB at most |
+| Resident memory of the process, with the shared pages of its binary | 123 MB | 168 MB at most |
+| CPU | 12m | 226m on average, 431m at most |
+
+Request 96Mi and limit 256Mi stay, without a CPU limit. **A cluster of real size and long sessions are not measured, so real use is checked after the first deploy.**
+
+Proven there:
+
+- It starts without DNS, and its pod reaches only the API server: no DNS, no internet, no other pod.
+- `/mcp-readonly` answers with 28 tools that read. `/mcp` answers 404.
+- Kubernetes refused scaling, deleting a pod, cordoning a node and pod logs, and the cluster was unchanged. Radar itself refused Secrets
+  (`--secret-access=none`), so the missing right on Secrets is proven by the pinned role, not by this trial.
+
+Not proven there: Cloudflare Access, managed OAuth, the connector and `POST /api/curl/service` with a valid request. The pages `issues`, `helm` and
+`resources/services` hung once in the automatic browser, probably because of the test script; somebody opens them after the deploy.
 
 ## Order
 
@@ -147,4 +170,4 @@ Right after `serve: true`, before any agent is connected, a member looks at the 
 there, `nodes` leaves the rights. Then one harmless write, one Secret and one pod log through the view must be refused by Kubernetes. Only then does anybody use it.
 
 Prod follows in the same way, with the rights (`values-prod.yaml`), the switch in `cloudflared` and `enabled` in one change.
-Before prod, write the measured memory into `resources`, look at the pod once with these exact rights, and meet the condition of question 6.
+Before prod, compare the memory in test with the numbers above, and meet the condition of question 6.

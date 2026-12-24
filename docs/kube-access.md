@@ -7,7 +7,7 @@ Two ways, for two purposes:
 | For | The owner in a browser, AI agents through MCP | One admin with `kubectl` |
 | Rights | Read only, [the list](#what-the-view-may-read) | Everything (`cluster-admin`) |
 | Login | GitHub team `infra-admins` at Cloudflare Access | The same, and then a personal certificate |
-| State | In git for test, not tried yet. Prod is off ([design](../specs/issue-375-cluster-view/architecture.md)) | [Runbook](#emergency-access), not tried on a live cluster yet |
+| State | In git for test. The tool ran in a local cluster, the login is not tried yet. Prod is off ([design](../specs/issue-375-cluster-view/architecture.md)) | [Runbook](#emergency-access), not tried on a live cluster yet |
 
 Every change still goes through git and Argo CD. Owner decision of 2026-12-24.
 
@@ -16,7 +16,7 @@ Every change still goes through git and Argo CD. Owner decision of 2026-12-24.
 It works after all steps of [Cloudflare Access](cloudflare-access.md#cluster-view) and their checks, not before.
 
 - **In a browser:** `https://cluster.vilnacrmtest.com`, with the GitHub login. A session lasts 8 hours. The tool is
-  [Radar](https://github.com/skyhook-io/radar). Pages for closed kinds are empty, and a button that changes something ends in an error.
+  [Radar](https://github.com/skyhook-io/radar). Pages for closed kinds stay empty or on "Loading", and a button that changes something ends in an error.
 - **For Claude Code:** once per computer, then `/mcp` in a session and "Authenticate" for `vilna-test`. The browser opens for the login.
 
   ```bash
