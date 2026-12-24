@@ -284,9 +284,12 @@ def test_one_run_shows_the_faults_of_every_drill(
 ) -> None:
     cluster.add("counts", "counts 6000 1 0 0")
     cluster.add(r"get us:kept", "")
+    cluster.add(r"scale .*--replicas=1", 1)
     assert me.main(["--root", str(repo)], deps) == 1
     error = capsys.readouterr().err
     assert "broker: " in error and "failover: the key is gone" in error
+    # A command that fails is reported beside the others, not instead of them.
+    assert "quorum: " in error
     names = [item["drill"] for item in evidence(repo)["results"]]
     assert names[-1] == "everything lost" and "one broker crashes" not in names
 

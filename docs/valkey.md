@@ -117,7 +117,7 @@ read the events already and continues after them. Kafka keeps `iam.events.v1` fo
 older entries and all read marks are gone.
 
 1. Stop the service, because Kafka refuses a change of a group that is in use:
-   `kubectl scale -n notification-service deployment/notification-service --replicas=0`. Argo CD
+   `kubectl scale -n notification-service rollout/notification-service --replicas=0`. Argo CD
    may start it again; then switch its automatic sync off first.
 2. Send the group back to the beginning:
 

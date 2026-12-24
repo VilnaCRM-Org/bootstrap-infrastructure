@@ -925,44 +925,6 @@ vilna-service:
 If the load stops or cannot start, the analysis has no data and the canary pauses. A
 broken load never passes a canary and never rolls one back.
 
-## Topics, users and ACLs in Kafka (S7.6)
-
-A service that uses [Kafka](kafka.md) declares its topics, users and ACLs in its own chart.
-Argo CD installs the chart a second time in the namespace `kafka` (test: `kafka-test`). There
-the library renders only three objects: the ConfigMap with the declaration, the SealedSecret
-`kafka-user-<name>` with the passwords, and the Job `provision-<name>`, which applies them in
-every sync. In the namespace of the service nothing changes, except that
-`kafka.sealedUsers.service` adds the SealedSecret with the same passwords for the pods.
-
-```yaml
-vilna-service:
-  name: user-service
-  egress: {classes: [kafka]}
-  kafka:
-    enabled: true
-    topics:
-      - name: user.events.v1
-        partitions: 3
-        config: {retention.ms: "1209600000"}
-    users:
-      - {name: user-service, producerByteRate: 10485760, consumerByteRate: 10485760}
-    acls:
-      - {user: user-service, type: topic, name: user., pattern: prefixed, operations: [Read, Write, Describe]}
-      - {user: user-service, type: group, name: user-service, pattern: prefixed, operations: [Read]}
-    sealedUsers:
-      platform: {user-service: AgB...}
-      service: {user-service: AgC...}
-```
-
-The rules VS36 to VS42 find a mistake early. They are no protection, because a service can
-change its own chart: the Job compares every line with
-`platform/addons/kafka/files/grants.yaml`, and the admission policy `vilna-kafka-tenant`
-admits no other Job. To see before a release whether a foreign topic is granted, pass the key
-`grants` of that file as `kafka.grants`.
-
-The real catalog refuses `kafka: true` (TN001) until Kafka is switched on, so no service can
-use this in test or prod yet.
-
 ### The load all the time, in test
 
 `syntheticLoad.continuous` adds the CronJob `<name>-load`. It starts a Job at every full hour, and
@@ -1055,6 +1017,44 @@ Copy the report into issue 476.
 **What it proves.** The hourly load is small, about 2 requests a second. A heavy load test needs its
 own measurement with the same commands. And test and prod run on two clusters today, so the load of
 test shares only Cloudflare with prod. Measure again when they share the main cluster.
+
+## Topics, users and ACLs in Kafka (S7.6)
+
+A service that uses [Kafka](kafka.md) declares its topics, users and ACLs in its own chart.
+Argo CD installs the chart a second time in the namespace `kafka` (test: `kafka-test`). There
+the library renders only three objects: the ConfigMap with the declaration, the SealedSecret
+`kafka-user-<name>` with the passwords, and the Job `provision-<name>`, which applies them in
+every sync. In the namespace of the service nothing changes, except that
+`kafka.sealedUsers.service` adds the SealedSecret with the same passwords for the pods.
+
+```yaml
+vilna-service:
+  name: user-service
+  egress: {classes: [kafka]}
+  kafka:
+    enabled: true
+    topics:
+      - name: user.events.v1
+        partitions: 3
+        config: {retention.ms: "1209600000"}
+    users:
+      - {name: user-service, producerByteRate: 10485760, consumerByteRate: 10485760}
+    acls:
+      - {user: user-service, type: topic, name: user., pattern: prefixed, operations: [Read, Write, Describe]}
+      - {user: user-service, type: group, name: user-service, pattern: prefixed, operations: [Read]}
+    sealedUsers:
+      platform: {user-service: AgB...}
+      service: {user-service: AgC...}
+```
+
+The rules VS36 to VS42 find a mistake early. They are no protection, because a service can
+change its own chart: the Job compares every line with
+`platform/addons/kafka/files/grants.yaml`, and the admission policy `vilna-kafka-tenant`
+admits no other Job. To see before a release whether a foreign topic is granted, pass the key
+`grants` of that file as `kafka.grants`.
+
+The real catalog refuses `kafka: true` (TN001) until Kafka is switched on, so no service can
+use this in test or prod yet.
 
 ## Publish and consume the library chart (S7.11)
 

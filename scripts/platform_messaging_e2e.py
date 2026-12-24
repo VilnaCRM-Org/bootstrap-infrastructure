@@ -1157,7 +1157,7 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
             continue
         try:
             drill(run, chart)
-        except pt.E2EError as error:
+        except (pt.E2EError, pt.ToolError) as error:
             # One run shows every fault, but without the topics the rest means nothing.
             problems.append(f"{name}: {error}")
             if name == "provision":
