@@ -19,7 +19,8 @@ behind a login.
 | | Website with www | `https://www.vilnacrm.com/` | The same |
 | | App (opening soon) | `https://app.vilnacrm.com/` | 200, the text of the [holding page](holding-page.md), under 5 seconds |
 | | Security certificate | `vilnacrm.com:443` | A valid certificate for more than 14 days |
-| Test environment | The same four | `vilnacrmtest.com` | The same |
+| Test environment | Website, Website with www, Security certificate | `vilnacrmtest.com` | The same |
+| | App | `https://app.vilnacrmtest.com/` | 200, the marker of the CRM app, under 5 seconds |
 
 Each page is asked once a minute with one GET request, the certificate once an hour. The
 certificate has its own line, because a late renewal is not an outage. An invalid
@@ -27,9 +28,10 @@ certificate also fails the pages.
 
 **"App (opening soon)" is green when the holding page answers.** It does not say that an app
 works. When the app replaces the holding page, the check fails until the entry is changed, so
-change both together.
+change both together; a unit test compares them. In test the app has replaced it: `App` there
+fails until the first release of the CRM runs ([CRM launch](crm-launch.md), steps 7 and 8).
 
-`API`, `Accounts and sign-in` and `App` are in `files/gatus.yaml` with `enabled: false`. They
+`API`, `Accounts and sign-in` and the `App` of the live services are in `files/gatus.yaml` with `enabled: false`. They
 are not asked and not on the page. To open one, set its real address and a marker, and remove
 `enabled`. A new name or group starts a new history.
 
