@@ -331,14 +331,14 @@ tests:
     asserts:
       - lengthEqual: {path: 'spec.groups[0].rules', count: 28}
       - equal: {path: 'spec.groups[0].name', value: website}
-  - it: one disk alert follows the planned size of the store, the other the disk of the node
+  - it: the disk alert of the store follows its planned size, NodeDiskLow covers the disk
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/rules.yaml
     asserts:
       - equal: {path: 'spec.groups[1].name', value: storage}
       - equal: {path: 'spec.groups[1].rules[0].expr', value: 'sum(vm_data_size_bytes{namespace="observability"}) > 8589934592'}
-      - equal: {path: 'spec.groups[1].rules[1].expr', value: 'min(vm_free_disk_space_bytes{namespace="observability"} / vm_total_disk_space_bytes{namespace="observability"}) < 0.15'}
+      - lengthEqual: {path: 'spec.groups[1].rules', count: 1}
   - it: a size in another unit does not render, because the alerts need it
     values: [../values.yaml, ../values-local.yaml]
     set: {metrics.storage: 10G}

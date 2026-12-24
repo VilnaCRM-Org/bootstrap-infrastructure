@@ -3,8 +3,7 @@
 Issue [#639](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/639) (S29.2). etcd holds every
 Kubernetes object of a cluster. k3s writes a snapshot every 6 hours to R2 and to the disk of each server, so a restore
 loses at most 6 hours of cluster state. This page is for our servers `main-*` and `rehearsal-1`. The cluster of a client has
-another way in and another page (pull request
-[#903](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/903)).
+another way in and [another page](etcd-restore.md).
 
 Nobody has a shell on a server. The restore therefore goes through the Contabo rescue system: there you leave a job on
 the disk with `scripts/k3s_node_ops.py`, and the server runs it once at its next boot, before k3s.

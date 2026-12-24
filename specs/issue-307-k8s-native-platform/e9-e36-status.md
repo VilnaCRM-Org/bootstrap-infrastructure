@@ -1,6 +1,6 @@
 # Status of the epics E9 and E36
 
-State of 2026-12-23, after the pull request that adds this file. The website is the only live
+State of 2026-12-24, after the pull request that adds this file ("this pull request"). The website is the only live
 service. The stories are in [epics.md](epics.md). Nothing is dropped here: each "Proposed drop"
 is a proposal, and the owner decides ([list](#proposed-drops)).
 
@@ -18,10 +18,10 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S9.3 (#470) VictoriaLogs and Vector | Waits | For the first backend. The website writes no log that an alert needs |
 | S9.4 (#471) alert-bridge | Waits | S9.3, S37.2 and the App `vilna-dispatch`. It is a Rust service of its own |
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
-| S9.6 (#473) Flag relay and `flags-lint` | Waits | The session on flags |
+| S9.6 (#473) Flag relay and `flags-lint` | Partly done | This pull request: the relay as the add-on `flags`, off ([guide](../../docs/feature-flags.md)). Open: the switch-on, and `flags-lint` in the service repositories |
 | S9.7 (#474) Guardrails and `flag-kill` | Waits | S9.4 and S9.6 |
 | S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. Open: a check each minute from outside (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
-| S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. Open: the load all the time in test, and the proof in the off-peak window. The task names pull request 898 for it, but that one only removes AWS tools, so nobody works on the open part |
+| S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. The load all the time in test is allowed since #898 ([how](../../docs/platform-tenancy.md#the-load-all-the-time)). Open: a service that switches it on, and the proof in the off-peak window |
 | S9.10 (#477) Exposure ladder | Waits | S9.6 |
 | S9.11 (#478) Restore-drill reports | Waits | S9.4 and the databases |
 | S9.12 (#479) Saturation of the monitoring | Done for the metrics | This pull request: memory, lost data, failing rules and notifications; disk and volume existed. The logs follow with S9.3 |
@@ -55,21 +55,21 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. The sealed address needs the same change of the checks as S36.17. Owner: an account at a monitor, and an uptime check on the website |
 | S36.24 (#706) MFA and no static keys | Waits | The owner checks the accounts |
 | S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
-| S36.26 (#708) Policy pack for the new stack | Later | `scripts/contabo_preapply_guard.py` guards the plans today. The rest is a policy pack of its own |
-| S36.27 (#709) Stateful prune safety | Waits | The databases. `Prune=false` protects the namespaces and the CRDs of the Gateway API, Argo Rollouts and the monitoring. Not protected: the CRDs of cert-manager, Sealed Secrets and Traefik. Those of Argo CD have only `Delete=false`. The metrics volume has no such option; the operator keeps it when the store object goes |
-| S36.28 (#710) Rendered diff on pull requests | Waits | Service pull requests, after pull request 900 |
-| S36.29 (#711) RBAC gate | Mostly done | PT015 pins every rule of the pinned add-ons and fails on any change. Open: a check for wildcards in the service charts, and the add-on argocd, whose rules (one with wildcards, from its upstream chart) are not pinned |
-| S36.30 (#712) Scorecard and manifest scan | Half done | The nightly Scorecard runs. The manifest scan belongs to the session on the supply chain |
-| S36.31 (#713) Pins of workflows | Later | No `uses:` with a branch or a tag is left here. The one rule for all repositories is open |
+| S36.26 (#708) Policy pack for the new stack | Mostly done | `scripts/contabo_preapply_guard.py` refuses every type outside its list. This pull request: a test for all eight old AWS rules and IAM ([map](../../docs/platform-guardrails.md#policy-parity)). A new Pulumi policy pack and the tag rule are proposed drops |
+| S36.27 (#709) Stateful prune safety | Partly done | This pull request: GR002 and GR003 refuse a stateful object without the options and its removal without a label. Open: an admission policy, and the prune test in k3d. `Prune=false` protects the namespaces and the CRDs of the Gateway API, Argo Rollouts and the monitoring. Not protected: the CRDs of cert-manager, Sealed Secrets and Traefik. Those of Argo CD have only `Delete=false`. The metrics volume has no such option; the operator keeps it when the store object goes |
+| S36.28 (#710) Rendered diff on pull requests | Partly done | This pull request: the reusable workflow `service-diff.yml`. Open: each service must call it |
+| S36.29 (#711) RBAC gate | Done | PT015 pins the rules of the pinned add-ons. This pull request: GR001 asks for a reason for each wildcard, cluster-wide right and secret read. Known limit: a new rule in an add-on that PT015 does not pin (`argocd`) passes when its kind already has a reason |
+| S36.30 (#712) Scorecard and manifest scan | Mostly done | The nightly Scorecard runs. This pull request: GR004, Trivy on the rendered manifests. Open: record the first score |
+| S36.31 (#713) Pins of workflows | Done | This pull request: one rule for workflows, reusable workflows and local actions, and the weekly updates of Dependabot |
 | S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |
 | S36.33 (#715) Runner image on GHCR | Proposed drop | |
 | S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts. Open: a failed certificate and the check of the documents. Restore follows the databases |
-| S36.35 (#717) Security baseline document | Waits | S36.13 and S36.27 |
-| S36.36 (#718) Rotation and expiry | Waits | The rotation per secret is in `cluster-secrets.json`; expiry dates are not. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
-| S36.37 (#719) Evidence collector | Waits | S36.35. Its AWS part is a proposed drop |
+| S36.35 (#717) Security baseline document | Done | This pull request: [the document](../../docs/platform-security-baseline.md), a checklist and a register of the controls with evidence |
+| S36.36 (#718) Rotation and expiry | Done, dates open | This pull request: a register of names and dates, and a weekly check that fails 30 days or more before a date. Owner: the real dates. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
+| S36.37 (#719) Evidence collector | Done | This pull request: one file for each layer every month. Its AWS part is a proposed drop |
 | S36.38 (#720) Argo CD alerts | Done | This pull request |
-| S36.39 (#721) Cost labels | Waits | A second service. With one, all cost has one owner |
-| S36.40 (#722) Cost delta | Later | The ledger has the real prices since pull request 897 |
+| S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. Open: an owner label on the workloads of the add-ons. The cost-center label is a proposed drop |
+| S36.40 (#722) Cost delta | Done | This pull request: the monthly difference on pull requests that change `pulumi/clusters`, with the cap enforced. Owner: confirm that Contabo charges no egress |
 | S36.41 (#723) Reviewer for prod | Waits | `user-service` and the gateway |
 | S36.42 (#724) Valkey TLS and AUTH | Waits | The session on Valkey |
 | S36.43 (#725) PostgreSQL audit log | Waits | The session on databases, and S9.3 |
@@ -89,7 +89,8 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 | --- | --- |
 | S36.33 Runner image on GHCR | It exists so that ECR can be removed. AWS is gone, and no workflow uses a private image of ECR. The Redis image of Argo CD still comes from the public registry `ecr-public.aws.com`; it needs no account. The criterion that CI fails on a reference to ECR goes too, or that image must move first |
 | S36.21, the AWS part (PM-199 to PM-201, "the empty AWS accounts") | There is no AWS account left to list |
-| S36.26, the IAM pins and the access analyzer | Already recorded as void in the story; the criterion on exceptions can go with it |
+| S36.26, the IAM pins, the access analyzer, the tag rule and a new Pulumi policy pack | The first two are recorded as void in the story. Contabo and Cloudflare resources have no such tags, and the pre-apply guard already refuses what is not on its list |
+| S36.39, the cost-center label | One owner pays for everything. The register of owners names who is responsible |
 | S36.37, the AWS evidence | Its accounts are gone. The workflow `Well-Architected Data Validation` only checks evidence files that are in the repository; it collects nothing |
 | S9.8, the removal of CloudWatch EMF, Synthetics, dashboards and alarms | The AWS side is gone. Only a search in the PHP code is left, which belongs to those repositories |
 | S36.13, a bucket of its own with 365 days for access and WAF logs | One bucket with 400 days keeps them longer |

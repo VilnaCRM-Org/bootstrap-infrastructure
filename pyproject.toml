@@ -239,6 +239,8 @@ name = "Platform checks do not reach into hosting or release code"
 type = "forbidden"
 source_modules = [
     "scripts.platform_admission",
+    "scripts.platform_budget",
+    "scripts.platform_bundle",
     "scripts.platform_canary_e2e",
     "scripts.platform_chart_admission",
     "scripts.platform_chart_admission_cases",
@@ -250,6 +252,8 @@ source_modules = [
     "scripts.platform_library_chart",
     "scripts.platform_library_chart_crd",
     "scripts.platform_observability",
+    "scripts.platform_portability",
+    "scripts.platform_rolling_restart",
     "scripts.platform_rollouts_smoke",
     "scripts.platform_secrets_e2e",
     "scripts.platform_services",

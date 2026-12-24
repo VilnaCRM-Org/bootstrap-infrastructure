@@ -60,7 +60,7 @@
       "evidence": [
         {
           "file": "scripts/guardrail_registers.py",
-          "contains": "def secret_problems("
+          "contains": "def rotation_problems("
         },
         {
           "file": ".github/workflows/platform-registers.yml",

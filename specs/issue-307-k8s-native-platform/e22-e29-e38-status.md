@@ -1,6 +1,6 @@
 # Status of the epics E22, E29 and E38
 
-State of 2026-12-23, after the pull request that adds this file. The stories are in [epics.md](epics.md). Nothing is dropped
+State of 2026-12-24, after the pull request that adds this file. The stories are in [epics.md](epics.md). Nothing is dropped
 here: each proposal is for the owner to decide ([list](#proposed-drops-and-changes)). Lab results are in the
 [drill record](../issue-332-k3s-operations/drill-record.md).
 
@@ -17,7 +17,7 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 | S22.1 (#602) Manual restore drill, measured RTO | Waits, then needs live | #905 and the first backup in test. Then one run of the drill by hand gives the time ([PostgreSQL restore](../../docs/runbooks/postgresql-restore.md)) |
 | S22.2 (#603) Drill check script | Done | `restore_drill.py check` compares two clusters: rows, checksum and a smoke query for each database. An unreachable one fails. 100 % branch coverage, tried against PostgreSQL 19 |
 | S22.3 (#604) Weekly CronJob | Code done, off | The chart `charts/restore-drill`, both drills (newest state, and 13 days 23 hours). Tried on k3d with the chart of #905. Open: the move into the add-on after #905, the switch, and the issue and page for a failed drill (S9.11, #478) |
-| S22.4 (#605) Runbook inventory | Code done | [Inventory](../../docs/runbooks/README.md) and `make test-runbooks`; the unit tests fail on a dead link, a missing owner or an unknown command. Open: Kafka (#902) and client install (#903) come with their pull requests, and no runbook has a live drill date |
+| S22.4 (#605) Runbook inventory | Code done | [Inventory](../../docs/runbooks/README.md) and `make test-runbooks`; the unit tests fail on a dead link, a missing owner or an unknown command. Open: Kafka comes with #902, and no runbook has a live drill date |
 
 ## E29 k3s operations (#332)
 
@@ -47,8 +47,8 @@ S38.1 (#749), S38.3 (#751) and S38.5 (#753) are closed.
 | S38.8 (#756) Weekly drill in test | Code done, off | The CronJob of S22.3. Open: the switch, a read-only token, and the decision whether test may restore the data of prod |
 | S38.9 (#757) Switch of the records, rehearsal | Code done | `standInFor` and `standInTunnel`, off, with the preview guard, and `scripts/site_loss_records.py`, which proves that no record is lost. Open: the live rehearsal with its times |
 | S38.10 (#758) Acceptance tests of the first week | Needs live or owner | `fio`, steal and load on the real servers, and the decision about the 12-month term |
-| S38.11 (#759) Capacity and grow alert | Waits | The alert for steal is in #906. Possible after it: the weekly check that opens an issue |
-| S38.12 (#760) No AWS left, price scenarios | Partly done | The ledger prints the three scenarios, all below 125 USD. #898 removes the AWS parts. Possible after it: the script that refuses a new AWS name |
+| S38.11 (#759) Capacity and grow alert | Partly done | The alert for steal, `NodeCpuSteal`, is here. Possible now: the weekly check that opens an issue |
+| S38.12 (#760) No AWS left, price scenarios | Partly done | The ledger prints the three scenarios, all below 125 USD. #898 removed the AWS parts. Possible now: the script that refuses a new AWS name |
 
 ## Proposed drops and changes
 
@@ -62,6 +62,6 @@ Each needs a yes from the owner. Until then the stories stay as they are.
    locked second copy already covers the loss of the site.
 4. **S29.6: accept the dry run in containers** instead of the test cluster, because a server for a day is paid for a month.
 5. **S29.1: close it** with the unit test of the alert.
-6. **S38.12: keep only the script against new AWS names,** after #898. The table of the old design has no user any more.
+6. **S38.12: keep only the script against new AWS names.** The table of the old design has no user any more.
 7. **S38.10: drop `pg_test_fsync` and `fio` as a gate** if the 12-month term is not wanted soon. They are needed only for that
    decision.

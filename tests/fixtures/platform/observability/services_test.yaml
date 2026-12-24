@@ -359,17 +359,13 @@ tests:
         alertname: CanaryNeedsAttention
         exp_alerts: []
 
-  - name: a full volume and a full disk are reported apart
+  - name: a full volume is reported
     interval: 1m
     input_series:
       - series: vm_data_size_bytes{namespace="observability",type="storage/big"}
         values: 9000000000x40
       - series: vm_data_size_bytes{namespace="observability",type="indexdb/file"}
         values: 1000x40
-      - series: vm_free_disk_space_bytes{namespace="observability",path="/victoria-metrics-data"}
-        values: 24000000000x20 21000000000x20
-      - series: vm_total_disk_space_bytes{namespace="observability",path="/victoria-metrics-data"}
-        values: 150000000000x40
     alert_rule_test:
       - eval_time: 18m
         groupname: storage
@@ -379,15 +375,3 @@ tests:
               severity: warning
             exp_annotations:
               summary: The metrics store uses more than 80 percent of its planned 2Gi.
-      - eval_time: 18m
-        groupname: storage
-        alertname: MetricsDiskLow
-        exp_alerts: []
-      - eval_time: 38m
-        groupname: storage
-        alertname: MetricsDiskLow
-        exp_alerts:
-          - exp_labels:
-              severity: critical
-            exp_annotations:
-              summary: The disk under the metrics store has less than 15 percent free. Below 5 percent the kubelet evicts pods of the node.

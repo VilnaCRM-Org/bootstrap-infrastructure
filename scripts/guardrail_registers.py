@@ -125,10 +125,10 @@ def _entry_problem(
     return None
 
 
-def secret_problems(root: Path, today: dt.date) -> Iterator[str]:
+def rotation_problems(root: Path, today: dt.date) -> Iterator[str]:
     """Yield each secret without an entry or without a valid date."""
     data = _load(root, SECRETS)
-    names = [entry.get("name") for entry in data["secrets"]]
+    names = [entry.get("name") for entry in data["rotations"]]
     for name in sorted(used_secrets(root) - set(names)):
         yield f"{SECRETS}: {name} is used and has no entry"
     for name in sorted(set(names) - used_secrets(root)):
@@ -136,7 +136,7 @@ def secret_problems(root: Path, today: dt.date) -> Iterator[str]:
     if len(names) != len(set(names)):
         yield f"{SECRETS}: a name is listed twice"
     owners = _load(root, OWNERS)["owners"]
-    for entry in data["secrets"]:
+    for entry in data["rotations"]:
         # Exact keys: there is no field in which a value could be recorded.
         if set(entry) != SECRET_KEYS:
             yield f"{SECRETS}: {entry.get('name')} needs exactly {sorted(SECRET_KEYS)}"
@@ -148,11 +148,11 @@ def secret_problems(root: Path, today: dt.date) -> Iterator[str]:
             yield f"{SECRETS}: {entry['name']}: {problem}"
 
 
-def due_secrets(root: Path, today: dt.date) -> list[str]:
+def due_rotations(root: Path, today: dt.date) -> list[str]:
     """Return a line for each secret that is due within the notice period."""
     limit = today + dt.timedelta(days=NOTICE_DAYS)
     lines = []
-    for entry in _load(root, SECRETS)["secrets"]:
+    for entry in _load(root, SECRETS)["rotations"]:
         due = _date(entry["rotateBy"])
         if due is not None and due <= limit:
             state = "is overdue since" if due < today else "is due on"
@@ -217,8 +217,8 @@ def removed_controls(root: Path, base: Path) -> list[str]:
 
 def problems(root: Path, today: dt.date) -> list[str]:
     """Return every problem of the three registers."""
-    secrets = secret_problems(root, today)
-    return [*owner_problems(root), *secrets, *control_problems(root)]
+    rotations = rotation_problems(root, today)
+    return [*owner_problems(root), *rotations, *control_problems(root)]
 
 
 def main(argv: Sequence[str] | None = None, *, today: dt.date | None = None) -> int:
@@ -232,7 +232,7 @@ def main(argv: Sequence[str] | None = None, *, today: dt.date | None = None) -> 
     if args.command == "check":
         found = problems(args.root, today)
     elif args.command == "expiry":
-        found = due_secrets(args.root, today)
+        found = due_rotations(args.root, today)
     elif args.base_root is None:
         parser.error("compare needs --base-root")
     else:

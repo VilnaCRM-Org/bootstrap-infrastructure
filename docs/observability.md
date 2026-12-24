@@ -169,17 +169,16 @@ from inside the cluster is silent when the cluster is dead. For the website, the
 | `NothingMeasured` | Nothing is stored for 5 minutes: vmagent or the store is down, or the disk of the store is full | critical |
 | `MetricsSourceMissing` | Traefik, kube-state-metrics, Argo Rollouts or Argo CD is not scraped for 10 minutes | warning |
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
-| `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
 | `MetricsLost` | The queue of vmagent overflows, the store rejects its data, or vmalert drops data, for 10 minutes | critical |
 | `MonitoringMemoryHigh` | VictoriaMetrics, vmagent or vmalert uses 80 percent of its memory limit. The other parts do not report theirs | warning |
 | `RulesFail` | vmalert cannot evaluate a rule for 15 minutes | warning |
 | `NotificationsFail` | Alertmanager cannot send, or vmalert cannot reach it, for 10 minutes | critical |
 | `AlertsReachNobody` | No receiver is set | warning |
 
-`local-path` does not enforce the size of a volume, and the two alerts about it only warn: they
-stop nothing, and [nobody receives them yet](#who-sees-an-alert). What limits the store
+`local-path` does not enforce the size of a volume, and the alert about it only warns: it
+stops nothing, and [nobody receives them yet](#who-sees-an-alert). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
-5 percent of the disk is free, whatever filled it, so `MetricsDiskLow` fires before that.
+5 percent of the disk is free, whatever filled it, so `NodeDiskLow` fires before that.
 A pause step with a duration below 15 minutes does not fire `CanaryNeedsAttention`.
 Alerts are also stored as the series `ALERTS`, so an analysis can read them.
 

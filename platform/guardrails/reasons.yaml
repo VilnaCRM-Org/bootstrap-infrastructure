@@ -62,6 +62,11 @@ rbac:
       - binds:Role/argocd-repo-server:ServiceAccount/argocd/argocd-repo-server
     reason: The component gets its own role in its own namespace.
   - addon: argocd
+    object: RoleBinding/observability-scrape
+    allow:
+      - binds:Role/observability-scrape:ServiceAccount/observability/vmagent
+    reason: vmagent finds the metrics of Argo CD (docs/observability.md). It reads no Secret.
+  - addon: argocd
     object: RoleBinding/status-page-reader
     allow:
       - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
@@ -134,6 +139,16 @@ rbac:
     object: Role/vmalertmanager-config
     allow: [named-secret-read]
     reason: The sidecar reloads the generated configuration, one Secret by name.
+  - addon: policy-controller
+    object: ClusterRole/policy-controller
+    allow: [cluster-wide]
+    reason: >-
+      Webhook configurations, CRDs and image policies have no namespace. It changes only its
+      own ones, by name, and the role has no right on a Secret (docs/image-signatures.md).
+  - addon: policy-controller
+    object: Role/policy-controller
+    allow: [secret-read]
+    reason: Watches the certificate of its own webhook, only in its own namespace.
   - addon: replicator
     object: ClusterRole/replicator-read
     allow: [cluster-wide]
@@ -193,3 +208,6 @@ scan:
   - addon: edge
     scan: KSV-0041
     reason: Traefik lists Secrets only where a namespace owner binds it; see rbac above.
+  - addon: policy-controller
+    scan: KSV-0114
+    reason: Writes the authority into its three own webhook configurations; see rbac above.

@@ -22,7 +22,7 @@ TODAY = dt.date(2026, 1, 15)
 
 def test_the_committed_secret_register_holds_names_and_dates_only() -> None:
     data = json.loads((ROOT / gr.SECRETS).read_text(encoding="utf-8"))
-    for entry in data["secrets"]:
+    for entry in data["rotations"]:
         assert set(entry) == gr.SECRET_KEYS
         for key in ("lastRotated", "rotateBy"):
             assert entry[key] is None or dt.date.fromisoformat(entry[key])
@@ -44,7 +44,7 @@ def repo(tmp_path: Path) -> Path:
         gr.SECRETS: {
             "startedOn": "2026-01-01",
             "classes": {"key": {"cadenceDays": 90}, "id": {"cadenceDays": None}},
-            "secrets": [
+            "rotations": [
                 secret("API_KEY", rotateBy="2026-04-01"),
                 secret("APP_ID", **{"class": "id"}),
             ],
@@ -119,15 +119,15 @@ def test_a_team_without_an_owner_fails(repo: Path) -> None:
 
 
 def first(**more: Any) -> Edit:
-    return lambda data: data["secrets"][0].update(more)
+    return lambda data: data["rotations"][0].update(more)
 
 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (lambda d: d["secrets"].pop(0), "API_KEY is used and has no entry"),
-        (lambda d: d["secrets"].append(secret("OLD")), "OLD is used nowhere"),
-        (lambda d: d["secrets"].append(d["secrets"][0]), "listed twice"),
+        (lambda d: d["rotations"].pop(0), "API_KEY is used and has no entry"),
+        (lambda d: d["rotations"].append(secret("OLD")), "OLD is used nowhere"),
+        (lambda d: d["rotations"].append(d["rotations"][0]), "listed twice"),
         (first(rotateBy=None), "API_KEY: no recorded expiry"),
         (first(rotateBy="soon"), "API_KEY: no recorded expiry"),
         (first(rotateBy="2026-04-02"), "later than 90 days after 2026-01-01"),
@@ -137,7 +137,7 @@ def first(**more: Any) -> Edit:
         (first(owner="nobody"), "unknown owner nobody"),
         (first(value="oops"), "API_KEY needs exactly"),
         (first(**{"class": "other"}), "unknown class other"),
-        (lambda d: d["secrets"][1].update(rotateBy="2026-02-01"), "has no rotateBy"),
+        (lambda d: d["rotations"][1].update(rotateBy="2026-02-01"), "has no rotateBy"),
     ],
 )
 def test_a_bad_secret_entry_fails(repo: Path, change: Edit, message: str) -> None:
@@ -167,7 +167,7 @@ def test_a_secret_that_only_a_cluster_has(repo: Path) -> None:
         f"{gr.SECRETS}: ns/token is used and has no entry"
     ]
     entry = secret("ns/token", rotateBy="2026-04-01")
-    edit(repo, gr.SECRETS, lambda d: d["secrets"].append(entry))
+    edit(repo, gr.SECRETS, lambda d: d["rotations"].append(entry))
     assert gr.problems(repo, TODAY) == []
 
 

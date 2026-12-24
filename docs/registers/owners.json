@@ -52,10 +52,12 @@
     "cert-manager": "platform",
     "cloudflared": "platform",
     "edge": "platform",
+    "flags": "platform",
     "holding-page": "platform",
     "monitoring-crds": "platform",
     "namespaces": "platform",
     "observability": "platform",
+    "policy-controller": "platform",
     "replicator": "platform",
     "sealed-secrets": "platform",
     "status-page": "platform"
