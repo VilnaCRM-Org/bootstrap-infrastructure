@@ -37,6 +37,12 @@ tests:
           value: kubernetes.io/hostname
       - equal: {path: spec.strategy.rollingUpdate.maxUnavailable, value: 0}
       - equal: {path: spec.strategy.rollingUpdate.maxSurge, value: 1}
+  - it: prod leaves a lost node after 30 seconds
+    template: templates/deployment.yaml
+    values: [../values-prod.yaml]
+    asserts:
+      - lengthEqual: {path: spec.template.spec.tolerations, count: 2}
+      - equal: {path: "spec.template.spec.tolerations[1].tolerationSeconds", value: 30}
   - it: prod has a PodDisruptionBudget with minAvailable 1
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/poddisruptionbudget.yaml

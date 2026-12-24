@@ -1,0 +1,148 @@
+# Upgrade k3s
+
+Issue [#642](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/642) (S29.5). Always the test cluster first, then two
+weeks of waiting, then prod, one server at a time. One step is at most one minor version.
+
+The system-upgrade-controller of [#423](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/423) is not in the
+platform yet. Until then `scripts/k3s_node_ops.py upgrade` does the work of its Plan on one server: it checks the
+checksum of the download, takes a snapshot, keeps the old binary, replaces k3s, restarts it and waits until the node is
+`Ready` with the new version. Running pods keep running during the restart of k3s.
+
+## 1. The pull request
+
+1. Read the release notes of k3s and the "Urgent Upgrade Notes" of Kubernetes for the new minor.
+2. Change the version, the URL and the checksum in `pulumi/clusters/k3s-pin.json`. The checksum is in
+   `sha256sum-amd64.txt` of the k3s release.
+3. Change the k3d node image in `platform/versions.yaml` to the same version. The reinstall plan refuses another one
+   (RI013). [Platform versions](../platform-versions.md) names the other pins that depend on the Kubernetes version.
+4. CI installs the whole platform on k3d with the new version. Merge when it is green.
+   **The merge changes no server,** but it stops joins in prod: [known limit](#known-limit-joins-after-an-upgrade).
+
+**To Kubernetes 1.35 or later** the servers need cgroup v2, else the kubelet does not start. Ubuntu 24.04 has it. Check it
+on each server, with `IMAGE` from [Upgrade one server](#2-upgrade-one-server):
+
+```bash
+kubectl debug node/<node> --profile=sysadmin --quiet -i --image="$IMAGE" -- chroot /host stat -fc %T /sys/fs/cgroup
+```
+
+It must print `cgroup2fs`.
+
+## 2. Upgrade one server
+
+Run this in a clean checkout of `main` after the merge. `kubectl` needs
+[personal kube credentials](../cloudflare-access.md#personal-kube-credentials). In prod open the path through **another**
+server than the one you upgrade (`kube-main-2.vilnacrm.com` for main-1).
+
+The image is only a shell that starts `chroot`. It is the one that the platform already pins:
+
+```bash
+IMAGE=docker.io/library/python:3.14.10-alpine3.24@sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+```
+
+```bash
+NODE=rehearsal-1
+```
+
+1. All servers are `Ready`, and the last [backup inventory](../r2-buckets.md#backup-inventory-and-alerts) is green:
+
+   ```bash
+   kubectl get nodes
+   ```
+
+2. **Prod only:** move the pods away. Test has one server, so there is nothing to move them to.
+
+   ```bash
+   kubectl drain "$NODE" --ignore-daemonsets --delete-emptydir-data --timeout=300s
+   ```
+
+3. Copy the script to the server. The two checksums must be equal:
+
+   ```bash
+   kubectl debug "node/$NODE" --profile=sysadmin --quiet -i --image="$IMAGE" -- chroot /host sh -c "mkdir -p /usr/local/lib/vilna && head -c $(wc -c < scripts/k3s_node_ops.py) > /usr/local/lib/vilna/k3s_node_ops.py && sha256sum /usr/local/lib/vilna/k3s_node_ops.py" < scripts/k3s_node_ops.py
+   ```
+
+   ```bash
+   sha256sum scripts/k3s_node_ops.py
+   ```
+
+4. Start the upgrade. It runs as a unit of the server, so it goes on when the connection ends:
+
+   ```bash
+   kubectl debug "node/$NODE" --profile=sysadmin --quiet -i --image="$IMAGE" -- chroot /host systemd-run --unit=vilna-upgrade --collect python3 -I /usr/local/lib/vilna/k3s_node_ops.py upgrade --pin "$(cat pulumi/clusters/k3s-pin.json)"
+   ```
+
+5. Read what it did. The last line must be `<node> is Ready with <new version>`. **Write down the name of the snapshot.**
+
+   ```bash
+   kubectl debug "node/$NODE" --profile=sysadmin --quiet -i --image="$IMAGE" -- chroot /host journalctl -u vilna-upgrade -o cat --no-pager
+   ```
+
+6. **Prod only:** let pods in again, and wait until every pod runs:
+
+   ```bash
+   kubectl uncordon "$NODE"
+   ```
+
+7. Delete the debug pods:
+
+   ```bash
+   kubectl get pods -o name | grep '^pod/node-debugger-' | xargs -r kubectl delete
+   ```
+
+8. Check: `kubectl get --raw /readyz` prints `ok`, the condition `EtcdIsVoter` is `True` for every server
+   ([command](etcd-restore-contabo.md#check)), and every Application is `Synced` and `Healthy`. For test this is also on
+   `https://status.vilnacrmtest.com`.
+
+**The upgrade stopped halfway,** for example because the server lost power? Run step 4 again. If the new binary is already on the
+disk, it only restarts k3s and waits.
+
+## 3. Prod, two weeks later
+
+Go on only if test ran for two weeks with the new version without a problem from it, and the last snapshots of test are in
+R2. Tell the others not to merge prod changes during the upgrade. Then do section 2 for main-1, main-2 and main-3, **one
+after the other**, with all checks between them. A drained server and a broken one at the same time are two lost servers,
+and etcd needs two of three.
+
+## Way back
+
+**One server does not come back, the other two work.** Do not touch the others. The kubelet of the server is down, so this
+goes through the rescue system. The upgrade kept the old binary:
+
+1. Through another server: `kubectl delete node <node>`.
+2. Steps 2 to 4 of [Restore etcd](etcd-restore-contabo.md#restore) on the broken server, then:
+
+   ```bash
+   chroot /mnt python3 -I /usr/local/lib/vilna/k3s_node_ops.py schedule rejoin --server <WireGuard address of a good server> --previous-binary <old version>
+   ```
+
+3. Unmount and boot normally. The server joins again with the old version. This works as long as not every server has the
+   new version.
+
+**The whole cluster must go back,** or test does not come back: a newer etcd state does not run with an older k3s. Restore
+the snapshot from before the upgrade, with the old binary: [Restore etcd](etcd-restore-contabo.md#restore), with
+`--previous-binary <old version>`, for example `v1.34.13+k3s1`, at the end of the command in step 6 and in step 8. A server that
+you had not upgraded keeps its binary; one whose kept binary has another version is refused. The snapshot is the
+`pre-upgrade-<old version>-<node>-<unix time>` of the first server that you upgraded. **Everything that changed in the
+cluster after that snapshot is lost.** Argo CD brings back what is in git.
+
+Then revert the pull request of section 1.
+
+## Known limit: joins after an upgrade
+
+RI016 allows a join only when the pin equals the k3s version in the last boot report of every other server. An upgrade
+writes no such report. So a lost prod server cannot be reinstalled as a `join`:
+
+- **From the merge of the pin until prod is upgraded,** also during the two weeks of waiting. Remedy: revert the pull request
+  of the pin, join the server, then merge the pin again.
+- **After prod is upgraded,** until the record of the upgrade exists
+  ([Upgrade seam](../k3s-node-bootstrap.md#upgrade-seam-system-upgrade-controller)). There is no remedy today, so this must be
+  solved before the first upgrade of prod.
+
+Test is not affected, because its one server is always an `init`.
+
+## What is proven
+
+[Drill record](../../specs/issue-332-k3s-operations/drill-record.md), drills F and G, on 2026-12-23: three servers from v1.34.13+k3s1 to
+v1.35.12+k3s1 with these commands, the way back of the whole cluster, and the way back of one server that did not start.
+In containers. **Only a live drill can prove:** the download and the debug pod on a real server, the drain of the real
+prod pods, and the time.

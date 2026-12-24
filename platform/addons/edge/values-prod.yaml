@@ -24,6 +24,11 @@ traefik:
   podDisruptionBudget:
     enabled: true
     minAvailable: 1
+  # Another node takes the pod 30 s after its node is lost, not after 300 s
+  # (docs/runbooks/node-loss.md).
+  tolerations:
+    - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+    - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
   affinity:
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
