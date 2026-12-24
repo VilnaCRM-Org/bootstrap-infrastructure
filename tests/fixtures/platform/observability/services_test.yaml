@@ -1,6 +1,8 @@
 # vmalert-tool tests of the rules in platform/addons/observability/templates/rules.yaml,
 # rendered for the environment test. The label values have the form that Traefik v3.8.3
-# builds (docs/observability.md).
+# builds (docs/observability.md). `crm` has rules before its first release: while Traefik
+# is measured its two counts are 0, and its ratio and latency stay absent, so that a canary
+# is inconclusive. Each expectation names its series.
 rule_files:
   - rules.yaml
 evaluation_interval: 1m
@@ -38,6 +40,12 @@ tests:
       - expr: round(service:http_requests:rate5m{source="visitors"}, 0.01)
         eval_time: 28m
         exp_samples:
+          - labels: 'service:http_requests:rate5m{service="crm",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="crm",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="crm",revision="stable",source="visitors"}'
+            value: 0
           - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
             value: 10
           - labels: 'service:http_requests:rate5m{service="website",revision="canary",source="visitors"}'
@@ -113,6 +121,11 @@ tests:
               job: argo-rollouts-metrics
             exp_annotations:
               summary: No metrics from argo-rollouts-metrics; nobody is told about a canary that waits.
+          - exp_labels:
+              severity: warning
+              job: argo-rollouts-crm-metrics
+            exp_annotations:
+              summary: No metrics from argo-rollouts-crm-metrics; nobody is told about a canary that waits.
 
   - name: a canary without a ready pod has no data, and the site shows the errors
     interval: 1m
@@ -152,6 +165,10 @@ tests:
       - expr: service:http_errors:increase15m{revision="canary"}
         eval_time: 28m
         exp_samples:
+          - labels: 'service:http_errors:increase15m{service="crm",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="crm",revision="canary",source="visitors"}'
+            value: 0
           - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="synthetic"}'
             value: 0
           - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="visitors"}'
@@ -235,6 +252,18 @@ tests:
       - expr: service:http_requests:rate5m
         eval_time: 28m
         exp_samples:
+          - labels: 'service:http_requests:rate5m{service="crm",revision="all",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="crm",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="crm",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="crm",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="crm",revision="stable",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="crm",revision="stable",source="visitors"}'
+            value: 0
           - labels: 'service:http_requests:rate5m{service="website",revision="all",source="synthetic"}'
             value: 0
           - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
@@ -250,6 +279,18 @@ tests:
       - expr: service:http_errors:increase15m
         eval_time: 28m
         exp_samples:
+          - labels: 'service:http_errors:increase15m{service="crm",revision="all",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="crm",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="crm",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="crm",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="crm",revision="stable",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="crm",revision="stable",source="visitors"}'
+            value: 0
           - labels: 'service:http_errors:increase15m{service="website",revision="all",source="synthetic"}'
             value: 0
           - labels: 'service:http_errors:increase15m{service="website",revision="all",source="visitors"}'
