@@ -227,7 +227,10 @@ switches of their own, and TN016 does not ask for them:
   listed by its whole reference in `platformImages.exemptions`. A unit test compares the list
   with `platform/versions.yaml`, so it must go when the add-on moves to
   `docker.io/library/redis`, which has the same digest.
-- **`kube-system` is left out,** because k3s starts its own images there by tag.
+- **`kube-system` is left out,** because k3s starts its own images there by tag. Another
+  cluster can have such a namespace too: `platformImages.systemNamespaces` leaves it out. Only
+  the disposable clusters use it, for `local-path-storage`: kind creates each volume with a
+  helper pod there, and without the entry no volume is created.
 
 The step to `Deny` is a decision of the owner. The check below covers these policies too: it
 tries each live pod again with its own settings, and the images of every platform namespace.

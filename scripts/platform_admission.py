@@ -56,7 +56,6 @@ CRM_NAMESPACE = "crm-test"
 CRM_NAMESPACES = ("crm", CRM_NAMESPACE)
 HOLDING_NAMESPACE = "holding-page"
 # k3s brings the images of this namespace itself, by tag.
-SYSTEM_NAMESPACE = "kube-system"
 PROBE = "admission-probe"
 RBAC_GROUP = "rbac.authorization.k8s.io"
 PROTECTED = (
@@ -906,15 +905,20 @@ def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
         raise pt.E2EError(f"{JOB_POLICY} is not active in namespace {namespace}")
 
 
-def _route_namespaces(kube: pt.Kube) -> list[str]:
-    """Return the existing namespaces that the Secret policy selects."""
-    policy = kube.json("get", "validatingadmissionpolicies", ROUTE_POLICY)
-    selector = pt._dig(policy, "spec", "matchConstraints", "namespaceSelector")
-    names = [
+def _selector_values(kube: pt.Kube, policy: str) -> list[str]:
+    """Return every value in the namespace selector of a policy in the cluster."""
+    live = kube.json("get", "validatingadmissionpolicies", policy)
+    selector = pt._dig(live, "spec", "matchConstraints", "namespaceSelector")
+    return [
         name
         for item in pt._dig(selector, "matchExpressions") or []
         for name in item.get("values") or []
     ]
+
+
+def _route_namespaces(kube: pt.Kube) -> list[str]:
+    """Return the existing namespaces that the Secret policy selects."""
+    names = _selector_values(kube, ROUTE_POLICY)
     existing = _existing_namespaces(kube)
     return [name for name in names if name in existing]
 
@@ -1016,7 +1020,9 @@ def _service_namespaces(kube: pt.Kube) -> list[str]:
 
 def _review_platform(kube: pt.Kube) -> list[str]:
     """Return one line per pod of the platform with an image that is not admitted."""
-    others = {*_service_namespaces(kube), HOLDING_NAMESPACE, SYSTEM_NAMESPACE}
+    # The policy names the namespaces that it leaves out, such as kube-system.
+    left_out = _selector_values(kube, PLATFORM_IMAGE_POLICY)
+    others = {*_service_namespaces(kube), *left_out}
     ending = _ending_namespaces(kube) - others
     for namespace in sorted(ending):
         print(f"admission: {namespace} is being deleted; not checked", flush=True)
