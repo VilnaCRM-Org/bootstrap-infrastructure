@@ -20,6 +20,7 @@ import hashlib
 import http.client
 import re
 import secrets
+import shutil
 import ssl
 import stat
 import subprocess  # nosec B404
@@ -344,6 +345,33 @@ def sign_in_cluster(admin: Path, name: str, document: str) -> str:
     raise AccessError("the cluster approved the request but signed no certificate")
 
 
+def restore_pair(identity: Identity) -> None:
+    """Put the old pair back if a renewal stopped while it replaced the files.
+
+    The old key is the marker: it is stored last and removed first, so with it the old
+    certificate is there too, or is back in its place already.
+    """
+    key, certificate = identity.file("key.old"), identity.file("crt.old")
+    if not key.is_file():
+        certificate.unlink(missing_ok=True)
+        return
+    if certificate.is_file():
+        certificate.replace(identity.file("crt"))
+    key.replace(identity.file("key"))
+
+
+def replace_pair(identity: Identity, fresh: Identity) -> None:
+    """Move the fresh files into place; keep the old pair until all are there."""
+    for kind in ("crt", "key"):
+        copy = fresh.file(f"{kind}.old")
+        shutil.copy2(identity.file(kind), copy)
+        copy.replace(identity.file(f"{kind}.old"))
+    for kind in ("key", "csr", "crt"):
+        fresh.file(kind).replace(identity.file(kind))
+    for kind in ("key", "crt"):
+        identity.file(f"{kind}.old").unlink()
+
+
 def renew(identity: Identity) -> Path:
     """Make a new key and certificate; replace the old files only when it worked."""
     admin = identity.file("yaml")
@@ -351,6 +379,7 @@ def renew(identity: Identity) -> Path:
         raise AccessError(f"{admin} is missing: there is no access to renew")
     if not identity.ca.is_file():
         raise AccessError(f"{identity.ca} is missing: copy the CA of the cluster there")
+    restore_pair(identity)
     with tempfile.TemporaryDirectory(dir=identity.directory) as folder:
         fresh = replace(identity, directory=Path(folder))
         request(fresh)
@@ -358,8 +387,7 @@ def renew(identity: Identity) -> Path:
         certificate = sign_in_cluster(admin, name, manifest(fresh, name))
         fresh.file("crt").write_text(certificate, "ascii")
         check_certificate(fresh, fresh.file("crt"))
-        for kind in ("key", "csr", "crt"):
-            fresh.file(kind).replace(identity.file(kind))
+        replace_pair(identity, fresh)
     return kubeconfig(identity, identity.ca)
 
 

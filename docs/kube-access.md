@@ -161,8 +161,10 @@ git push origin --delete rescue-test-<hash>
 **In an emergency** you need only steps 5 and 7. The certificate runs 30 days. Renew it before, with the tunnel open:
 
 ```bash
-uv run python scripts/contabo_kube_access.py renew --environment test --login $ME
+PATH="$HOME/.local/bin:$PATH" uv run python scripts/contabo_kube_access.py renew --environment test --login $ME
 ```
+
+If it stops halfway, run it again: it first puts the old key and certificate back.
 
 After it has run out, only another admin or the rescue system helps. The last day:
 `openssl x509 -noout -enddate -in ~/.config/vilna-kube/test-$ME.crt`. If you do not want to renew every month, let it run out. Then an

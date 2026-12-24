@@ -11,6 +11,7 @@ import base64
 import hashlib
 import json
 import re
+import shutil
 import ssl
 import stat
 import subprocess
@@ -571,6 +572,56 @@ def test_renew_changes_nothing_when_the_cluster_does_not_sign(
     error = capsys.readouterr().err
     assert "kubectl create failed: error: the server says no" in error
     assert {item.name: item.read_bytes() for item in home.iterdir()} == before
+
+
+@pytest.mark.parametrize("stop", range(8))
+def test_an_interrupted_renewal_loses_no_access(
+    home: Path, cluster: Path, monkeypatch: pytest.MonkeyPatch, stop: int
+) -> None:
+    """Stop at every file step; the next renewal starts with a pair that fits."""
+    owner = access.Identity(home, "test", LOGIN)
+    names = {item.name for item in home.iterdir()}
+    steps = iter(range(9))
+
+    def stopping(real: Any) -> Any:
+        def step(path: Path, *args: Any, **options: Any) -> Any:
+            if home in (path.parent, *(Path(item).parent for item in args)):
+                if next(steps) == stop:
+                    raise KeyboardInterrupt
+            return real(path, *args, **options)
+
+        return step
+
+    with monkeypatch.context() as patch:
+        fresh = access.replace(owner, directory=home / "fresh")
+        fresh.directory.mkdir(mode=0o700)
+        access.request(fresh)
+        certificate = access.sign_in_cluster(
+            owner.file("yaml"), "admin-x", access.manifest(fresh, "admin-x")
+        )
+        fresh.file("crt").write_text(certificate, "ascii")
+        patch.setattr(Path, "replace", stopping(Path.replace))
+        patch.setattr(Path, "unlink", stopping(Path.unlink))
+        if stop < 7:
+            with pytest.raises(KeyboardInterrupt):
+                access.replace_pair(owner, fresh)
+        else:
+            access.replace_pair(owner, fresh)
+    shutil.rmtree(fresh.directory)
+    access.restore_pair(owner)
+    access.check_certificate(owner, owner.file("crt"))
+    assert stat.S_IMODE(owner.file("key").stat().st_mode) == 0o600
+    assert {item.name for item in home.iterdir()} == names
+    assert _run(home, "renew") == 0
+
+
+def test_a_restore_that_was_interrupted_goes_on(home: Path, cluster: Path) -> None:
+    """The old certificate is back in its place, the old key is not yet."""
+    owner = access.Identity(home, "test", LOGIN)
+    owner.file("key").rename(owner.file("key.old"))
+    access.restore_pair(owner)
+    access.check_certificate(owner, owner.file("crt"))
+    assert not owner.file("key.old").exists()
 
 
 def test_renew_needs_access(home: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1452,6 +1452,9 @@ def install_tools(
     """Verify every selected tool download, then write the tools under dest."""
     tools = _tool_pins(pins, deps)
     arch = _arch_key(_machine())
+    missing = sorted(set(only) - set(tools))
+    if missing:
+        raise ToolError(f"{pins}: no pin for the tool(s) {missing!r}")
     pending = []
     for name in only:
         pin = _as_map(tools.get(name))

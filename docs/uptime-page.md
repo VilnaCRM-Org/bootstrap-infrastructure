@@ -201,8 +201,8 @@ at the same commit before prod.
 
 If the tunnel of test must be made again, use one pull request, and merge it only at the end. First write a
 value that starts with `REPLACE_WITH_` in both files, which declares nothing, and run only
-`/pulumi test up`. Then commit the new id in both files and follow the steps below; prod shows an update
-of the record instead of a create. Between the two commits the unit tests are red, because they require
+`/pulumi test up`. Then commit the new id in both files and follow [Enable](#enable) with two differences: **leave the record
+`uptime` in the dashboard**, because Pulumi manages it, and prod shows one update of it instead of a create. Between the two commits the unit tests are red, because they require
 a real id.
 
 The host, the origin and the two stacks are fixed in the program and in the guard. The guard refuses
@@ -278,7 +278,7 @@ because the record and the route belong together.
    [If the first sync fails](platform-tree.md#if-the-first-sync-fails), with
    `application uptime-page`.
 2. In the dashboard of the zone `vilnacrm.com` (owner): there is no record with the name `uptime`
-   (delete one by hand first, else the create fails), and no Cache Rule, Redirect Rule, Page Rule or Workers Route covers `*.vilnacrm.com`.
+   (delete one that Pulumi does not manage by hand first, else the create fails), and no Cache Rule, Redirect Rule, Page Rule or Workers Route covers `*.vilnacrm.com`.
 3. `/pulumi test preview`. For this page it shows exactly one update, `zt-config-rehearsal-ingress`.
    The guard fails here when the id is wrong. The first pull request also switches on the login of the
    [cluster view](cloudflare-access.md#cluster-view), so there the whole preview is this update and two
@@ -384,7 +384,8 @@ visitors of `uptime.vilnacrm.com` there. So take the name away first (owner):
 4. Refresh the token of the tunnel, **then disconnect all its connectors**, then rebuild the test cluster
    ("Rotation" in [Cloudflare Access](cloudflare-access.md#tokens)). The refresh alone leaves a foreign
    connector running.
-5. The address comes back only with the steps of [Enable](#enable), and only when the dashboard lists no
+5. To bring the address back, set `uptimePage.enabled: true` in both files again, with the two tests of
+   [Turn it off](#turn-it-off), and follow [Enable](#enable). Do it only when the dashboard lists no
    connector of the tunnel except ours. The tunnel id stays the same, so the guard cannot see this.
 
 ### Remove everything
