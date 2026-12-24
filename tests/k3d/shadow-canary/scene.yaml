@@ -34,10 +34,10 @@ spec:
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 1
-      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532}
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: guard
-          image: TRAEFIK_IMAGE
+          image: "@{traefik}"
           args:
             - --global.checkNewVersion=false
             - --entryPoints.web.address=:8000/tcp
@@ -48,6 +48,9 @@ spec:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
           volumeMounts: [{name: rules, mountPath: /etc/guard}]
       volumes: [{name: rules, configMap: {name: shadow-guard}}]
 ---
@@ -66,8 +69,19 @@ kind: Pod
 metadata: {name: probe, namespace: website-test}
 spec:
   terminationGracePeriodSeconds: 1
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
   containers:
-    - {name: probe, image: "docker.io/library/busybox:1.37", command: [sleep, "100000"]}
+    - name: probe
+      image: mirror.gcr.io/library/busybox:1.37
+      command: [sleep, "100000"]
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 200m, memory: 64Mi}
 ---
 apiVersion: v1
 kind: Service
@@ -79,8 +93,19 @@ kind: Pod
 metadata: {name: mirror-target, namespace: website-test, labels: {app: mirror-target}}
 spec:
   terminationGracePeriodSeconds: 1
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
   containers:
-    - {name: target, image: "WHOAMI_IMAGE", args: [--port=8080, --name=mirror, --verbose]}
+    - name: target
+      image: "@{whoami}"
+      args: [--port=8080, --name=mirror, --verbose]
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 200m, memory: 64Mi}
 ---
 # Neither condition can hold, so every measurement is inconclusive.
 apiVersion: argoproj.io/v1alpha1

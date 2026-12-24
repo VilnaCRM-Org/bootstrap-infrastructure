@@ -243,7 +243,7 @@ def install(args: argparse.Namespace) -> None:
     apply([i for i in items if i["kind"] != "CustomResourceDefinition"])
     # Outside the policies of the namespace of the service, like the tunnel.
     labels = {"app.kubernetes.io/name": "cloudflared"}
-    image = "docker.io/library/busybox:1.37"
+    image = "mirror.gcr.io/library/busybox:1.37"
     probe = {
         "apiVersion": "v1",
         "kind": "Pod",

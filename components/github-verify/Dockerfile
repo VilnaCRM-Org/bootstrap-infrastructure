@@ -11,4 +11,6 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /github-verify /github-verify
 USER 65532:65532
+# The controller starts the plugin and the CronJob the reaper: Kubernetes ignores this.
+HEALTHCHECK NONE
 ENTRYPOINT ["/github-verify"]

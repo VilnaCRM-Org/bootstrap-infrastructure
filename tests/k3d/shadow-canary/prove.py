@@ -243,8 +243,8 @@ def install(args: argparse.Namespace) -> None:
 def scene(args: argparse.Namespace) -> None:
     """Install the guard and the services."""
     text = (HERE / "scene.yaml").read_text("utf-8")
-    text = text.replace("TRAEFIK_IMAGE", args.traefik_image).replace(
-        "WHOAMI_IMAGE", args.whoami
+    text = text.replace("@{traefik}", args.traefik_image).replace(
+        "@{whoami}", args.whoami
     )
     items = [i for i in yaml.safe_load_all(text) if i]
     header = {
