@@ -254,6 +254,21 @@ local:
       kind: Role
       name: observability-scrape
     subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: databases}
+    rules:
+      - apiGroups: ['']
+        resources: [endpoints, pods, services]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: databases}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: observability-scrape
+    subjects: *vmagent
 prod:
   - *victoria-metrics-operator-role
   - *victoria-metrics-operator-binding

@@ -199,6 +199,8 @@ Continuous integration runs automatically on every pull request. You can also va
   routes, exposure modes, the hostPort policy and the enable order.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
 - [CRM launch](crm-launch.md) is the order of all steps for the second service, `crm`, with the way back.
+- [In-cluster databases](databases.md) describes PostgreSQL with CloudNativePG: logins, Pooler,
+  sizing, backups, the owner steps and the switch-on order. It is off in every environment.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.

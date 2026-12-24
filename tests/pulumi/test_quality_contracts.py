@@ -85,6 +85,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_chart_admission",
         "platform_chart_admission_cases",
         "platform_chart_smoke",
+        "platform_databases",
         "platform_edge",
         "platform_library_chart",
         "platform_library_chart_crd",

@@ -1,0 +1,165 @@
+{{- if .Values.enabled }}
+# Every pod of the namespace reaches only DNS and the API server; the rules below add the
+# rest. Nothing is reachable unless a rule names it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: databases
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+---
+# The API server calls the webhook from any server node, with the address of that node's
+# overlay interface, so the rule names no source. The webhook serves TLS and only checks
+# or completes objects.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cnpg-operator
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloudnative-pg
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 9443
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "databases.pluginLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9090
+{{- if .Values.backup.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: barman-cloud
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "databases.pluginLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - protocol: TCP
+          port: 9090
+{{- end }}
+{{- if .Values.cluster.enabled }}
+---
+# The instances and the Jobs that create them. Replication and the backup of a new
+# instance run between them. The pods of the Pooler carry the same label, but they have
+# their own rules and do not need the object store.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pg
+  annotations:
+    {{- toYaml .Values.annotations.kept | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: pg
+    matchExpressions:
+      - key: cnpg.io/poolerName
+        operator: DoesNotExist
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg
+            matchExpressions:
+              - key: cnpg.io/poolerName
+                operator: DoesNotExist
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 8000
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/poolerName: pg-pooler
+        {{- include "databases.clients" . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 5432
+    {{- include "databases.metricsFrom" 9187 | nindent 4 }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 8000
+    {{- if .Values.backup.enabled }}
+    # The object store. It has no fixed addresses; private ones are left out.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pg-pooler
+  annotations:
+    {{- toYaml .Values.annotations.kept | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/poolerName: pg-pooler
+  policyTypes: [Ingress, Egress]
+  {{- with include "databases.clients" . }}
+  ingress:
+    - from:
+        {{- . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 5432
+  {{- end }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg
+      ports:
+        - protocol: TCP
+          port: 5432
+{{- end }}
+{{- end }}

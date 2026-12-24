@@ -8,12 +8,13 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.8.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.8.1: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
-PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), and 0.8.0 adds
-absolute limits for a canary and `canary.fastRollbackMinutes`.
+PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
+absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.8.1 sends the
+egress class `databases` to the namespace `databases` in test too.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -1080,6 +1081,7 @@ cosign on the runner.
 | --- | --- | --- |
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
+| 0.8.1 | published by the merge | Only for a service with the class `databases`; the others need no upgrade |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway

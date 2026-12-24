@@ -1,0 +1,131 @@
+"""The add-on databases: connection sizing and the parts that must fit together."""
+
+from __future__ import annotations
+
+import importlib
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from test_platform_tree_support import ROOT, load, pt
+
+pd = importlib.import_module("platform_databases")
+ADDON = ROOT / "platform/addons/databases"
+
+
+def tree(tmp_path: Path, overlay: dict[str, Any]) -> Path:
+    """A repository whose environment prod has ``overlay`` on the real values."""
+    target = tmp_path / pd.ADDON
+    target.mkdir(parents=True)
+    text = (ADDON / "values.yaml").read_text(encoding="utf-8")
+    (target / "values.yaml").write_text(text, encoding="utf-8")
+    merged = pd._merged(load(ROOT, f"{pd.ADDON}/values-prod.yaml"), overlay)
+    (target / "values-prod.yaml").write_text(yaml.safe_dump(merged), encoding="utf-8")
+    return tmp_path
+
+
+def run(root: Path) -> int:
+    return int(pd.main(["size", "--env", "prod", "--root", str(root)]))
+
+
+def test_the_tree_check_allows_exactly_the_copies_of_passwords() -> None:
+    base = load(ROOT, f"{pd.ADDON}/values.yaml")
+    copies = set()
+    for env in ("test", "prod"):
+        merged = pd._merged(base, load(ROOT, f"{pd.ADDON}/values-{env}.yaml"))
+        for entry in merged["databases"].values():
+            if "copy" in entry:
+                name = f"{entry['namespace']}/{entry['copy']['secret']}"
+                copies.add(f"SealedSecret/{name}")
+    assert copies == pt.ADDON_FOREIGN_OBJECTS["databases"]
+
+
+def test_every_environment_fits(capsys: Any) -> None:
+    assert pd.main(["size"]) == 0
+    out = capsys.readouterr().out
+    assert "prod: core 55, gateway 30, users 55; 140 of 150 connections" in out
+    assert [line.split(":")[0] for line in out.splitlines()] == list(pt.ENVIRONMENTS)
+
+
+def test_too_many_connections_name_the_service_to_shrink(
+    tmp_path: Path, capsys: Any
+) -> None:
+    root = tree(tmp_path, {"databases": {"gateway": {"direct": 90}}})
+    assert run(root) == 1
+    want = (
+        "error: prod: 210 connections with the reserve, max_connections is 150;"
+        " shrink gateway (90 connections)\n"
+    )
+    assert capsys.readouterr().err == want
+
+
+def test_too_little_memory_fails(tmp_path: Path, capsys: Any) -> None:
+    root = tree(tmp_path, {"cluster": {"parameters": {"max_connections": "300"}}})
+    assert run(root) == 1
+    err = capsys.readouterr().err
+    assert "error: prod: 1412 MiB needed, the limit is 1024 MiB; shrink core" in err
+
+
+def test_unreadable_values_are_a_usage_error(tmp_path: Path, capsys: Any) -> None:
+    assert run(tmp_path) == 3
+    root = tree(tmp_path, {"cluster": {"parameters": {"work_mem": "4096"}}})
+    assert run(root) == 3
+    assert "'4096' is not a memory size with a unit" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("text", "size"), [("512kB", 0.5), ("64MB", 64), ("1Gi", 1024), ("2048Ki", 2)]
+)
+def test_sizes(text: str, size: float) -> None:
+    assert pd.mebibytes(text) == size
+
+
+def test_the_copied_crd_belongs_to_the_pinned_plugin() -> None:
+    text = (ADDON / "files/objectstores-crd.yaml").read_text(encoding="utf-8")
+    annotations = yaml.safe_load(text)["metadata"]["annotations"]
+    plugin = load(ROOT, f"{pd.ADDON}/values.yaml")["plugin"]
+    assert annotations["vilnacrm.io/plugin-version"] == plugin["image"]["tag"]
+    assert plugin["sidecarImage"]["tag"] == plugin["image"]["tag"]
+
+
+def test_the_images_of_the_values_are_the_pinned_ones() -> None:
+    values = load(ROOT, f"{pd.ADDON}/values.yaml")
+    images = [
+        values["cluster"]["image"],
+        values["pooler"]["image"],
+        values["plugin"]["image"],
+        # Only a variable of the plugin names it, so PV020 does not see it.
+        values["plugin"]["sidecarImage"],
+    ]
+    refs = {f"{i['repository']}:{i['tag']}@{i['digest']}" for i in images}
+    operator = values["cloudnative-pg"]["image"]
+    refs.add(f"{operator['repository']}:{operator['tag']}")
+    pins = load(ROOT, "platform/versions.yaml")["addons"]["databases"]["images"]
+    assert refs == {f"{i['name']}:{i['tag']}@{i['digest']}" for i in pins}
+
+
+def test_it_is_off_where_it_is_not_released() -> None:
+    values = [load(ROOT, f"{pd.ADDON}/values.yaml")]
+    values += [load(ROOT, f"{pd.ADDON}/values-{env}.yaml") for env in pt.ENVIRONMENTS]
+    for item in values:
+        assert item["enabled"] is False
+        assert item.get("cluster", {}).get("enabled", False) is False
+
+
+def test_the_alerts_read_the_job_and_port_of_the_metrics_service() -> None:
+    cluster = (ADDON / "templates/cluster.yaml").read_text(encoding="utf-8")
+    alerts = (
+        ROOT / "platform/addons/observability/templates/databases.yaml"
+    ).read_text(encoding="utf-8")
+    assert "app.kubernetes.io/name: pg-metrics" in cluster
+    assert "app.kubernetes.io/name: pg-metrics" in alerts
+    assert 'job="pg-metrics"' in alerts
+    local = load(ROOT, "platform/addons/observability/values-local.yaml")["targets"]
+    assert {"namespace": "databases", "ports": [9187]} in local
+    # Every metric that a rule reads passes the keep filter of the scrape.
+    kept = re.search(r"regex: >-\n\s+(\S+)", alerts)
+    assert kept
+    used = set(re.findall(r"\b((?:cnpg|barman_cloud)_\w+)\{", alerts))
+    assert used and all(re.fullmatch(kept[1], name) for name in used)

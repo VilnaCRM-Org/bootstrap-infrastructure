@@ -1,0 +1,261 @@
+suite: databases
+release: {name: databases, namespace: databases}
+templates:
+  - templates/cluster.yaml
+  - templates/networkpolicies.yaml
+  - templates/plugin.yaml
+  - templates/rbac.yaml
+  - templates/secrets.yaml
+tests:
+  - it: is off in test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in local
+    values: [../values.yaml, ../values-local.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the operator comes first, without a cluster and without a sealed value
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/cluster.yaml
+      - hasDocuments: {count: 0}
+        template: templates/secrets.yaml
+      - hasDocuments: {count: 3}
+        template: templates/networkpolicies.yaml
+
+  # The cluster
+  - it: one instance in test, which a drain may stop
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - equal: {path: spec.instances, value: 1}
+      - equal: {path: spec.enablePDB, value: false}
+      - notExists: {path: spec.postgresql.synchronous}
+      - equal: {path: spec.bootstrap.initdb.dataChecksums, value: true}
+      - equal: {path: spec.postgresql.parameters.io_method, value: worker}
+      - equal: {path: spec.enableSuperuserAccess, value: false}
+      - equal: {path: spec.postgresql.pg_hba, value: [hostnossl all all all reject]}
+      - equal: {path: spec.postgresql.parameters.log_parameter_max_length, value: "0"}
+  - it: three instances in prod, one per node, and a commit waits for one standby
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.allowFirstRelease: true}
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - equal: {path: spec.instances, value: 3}
+      - equal: {path: spec.enablePDB, value: true}
+      - equal: {path: spec.postgresql.synchronous, value: {method: any, number: 1, dataDurability: required}}
+      - equal: {path: spec.affinity.podAntiAffinityType, value: required}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: "Prune=false,Delete=false"}
+  - it: prod refuses the first release of a major version
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: first release of a major version}
+  - it: prod takes the release after it
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.image.tag: 19.1-202702150000-minimal-trixie}
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - matchRegex: {path: spec.imageName, pattern: "^ghcr.io/cloudnative-pg/postgresql:19[.]1-[0-9]{12}-minimal-trixie@sha256:"}
+  - it: a tag that moves does not render
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {cluster.image.tag: 19-minimal-trixie}
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: is not an exact release}
+  - it: neither does the tag of a minor release without its build
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {cluster.image.tag: 19.0-minimal-trixie}
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: is not an exact release}
+  - it: an image without a digest does not render
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {pooler.image.digest: ""}
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: needs a sha256 digest}
+  - it: a commit cannot wait for more standbys than there are
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {cluster.synchronousStandbys: 1}
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: must be less than cluster.instances}
+
+  # Databases, logins and the Pooler
+  - it: each service owns one database through one login with a limit
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.allowFirstRelease: true}
+    template: templates/cluster.yaml
+    asserts:
+      - equal: {path: spec.password, value: {mode: secret, secret: users-login}}
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: users}
+      # Two Pooler pods with 20 and 5 connections, and 5 direct ones.
+      - equal: {path: spec.connectionLimit, value: 55}
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: users}
+      - equal: {path: spec.connectionLimit, value: 30}
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: gateway}
+      - equal: {path: spec.owner, value: users}
+        documentSelector: {path: "$[?(@.kind == 'Database')].metadata.name", value: users}
+  - it: the Pooler keeps the contract of user-service
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Pooler}
+    asserts:
+      - equal: {path: spec.pgbouncer.poolMode, value: transaction}
+      - equal: {path: spec.deploymentStrategy.rollingUpdate, value: {maxSurge: 0, maxUnavailable: 1}}
+      - equal: {path: spec.pgbouncer.parameters.max_prepared_statements, value: "200"}
+      - equal:
+          path: spec.pgbouncer.parameters.track_extra_parameters
+          value: statement_timeout,lock_timeout,idle_in_transaction_session_timeout,plan_cache_mode
+
+  # Secrets
+  - it: a password goes into a login Secret that nothing copies
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/secrets.yaml
+    documentSelector: {path: metadata.name, value: users-login}
+    asserts:
+      - equal: {path: kind, value: SealedSecret}
+      - equal: {path: spec.encryptedData, value: {password: AgUsers=}}
+      - equal: {path: spec.template.type, value: kubernetes.io/basic-auth}
+      - equal: {path: spec.template.data, value: {username: users}}
+      - notExists: {path: spec.template.metadata.annotations}
+  - it: a missing sealed value stops the render and is named
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {databases.core.encryptedPassword: ""}
+    template: templates/secrets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "sealed value password of Secret core-login is required"}
+  - it: backups do not start without the key that encrypts them
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {backup.encryptedCredentials.sse-key: ""}
+    template: templates/secrets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "sealed value sse-key of Secret backup-s3 is required"}
+  - it: prod does not start without backups
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.allowFirstRelease: true, backup.enabled: false}
+    template: templates/cluster.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "backup.enabled must stay true"}
+  - it: the migration of user-service gets the password in its own namespace
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/secrets.yaml
+    documentSelector: {path: metadata.name, value: pg-role-users}
+    asserts:
+      - equal: {path: metadata.namespace, value: user-service-test}
+      - equal: {path: spec.template.metadata.namespace, value: user-service-test}
+      - equal: {path: spec.template.data.username, value: users}
+      - equal: {path: spec.encryptedData.password, value: AgUsersCopy=}
+  - it: without a sealed value there is no copy
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {databases.users.copy.encryptedPassword: ""}
+    template: templates/secrets.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+  - it: what the cluster needs stays when a switch is turned off
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/secrets.yaml
+    asserts:
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: "Prune=false,Delete=false"}
+
+  # Backups
+  - it: another major version writes to another archive
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.image.tag: 18.7-202612070809-minimal-trixie}
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - equal: {path: "spec.plugins[0].parameters", value: {barmanObjectName: pg, serverName: pg-18}}
+  - it: the window is 14 days in prod
+    values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.allowFirstRelease: true}
+    template: templates/cluster.yaml
+    asserts:
+      - equal: {path: spec.retentionPolicy, value: 14d}
+        documentSelector: {path: kind, value: ObjectStore}
+      - equal: {path: spec.configuration.destinationPath, value: "s3://backups-pg/"}
+        documentSelector: {path: kind, value: ObjectStore}
+      - equal: {path: spec.method, value: plugin}
+        documentSelector: {path: kind, value: ScheduledBackup}
+  - it: and 3 days in test, in the bucket of test
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: ObjectStore}
+    asserts:
+      - equal: {path: spec.retentionPolicy, value: 3d}
+      - equal: {path: spec.configuration.s3Credentials.sseCustomerKey, value: {name: backup-s3, key: sse-key}}
+      - equal: {path: spec.configuration.destinationPath, value: "s3://backups-pg-rehearsal/"}
+  - it: the plugin works in one namespace and gives its instances a pinned image
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/plugin.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: WATCH_NAMESPACE, value: databases}
+      - matchRegex:
+          path: spec.template.spec.containers[0].env[1].value
+          pattern: "^ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v[0-9.]+@sha256:[0-9a-f]{64}$"
+      # Not the private key of the operator.
+      - equal:
+          path: spec.template.spec.volumes[1].secret
+          value: {secretName: barman-cloud-client-tls, items: [{key: tls.crt, path: tls.crt}]}
+  - it: prod keeps a plugin when it loses a node, or the operator cannot fail over
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/plugin.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].topologyKey", value: kubernetes.io/hostname}
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: DoNotSchedule}
+
+  # Network and rights
+  - it: nothing in the namespace is reachable unless a rule names it
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/networkpolicies.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.podSelector, value: {}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 2}
+  - it: the Pooler admits only the labelled pods of the services
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/networkpolicies.yaml
+    documentSelector: {path: metadata.name, value: pg-pooler}
+    asserts:
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 3}
+      - contains:
+          path: spec.ingress[0].from
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: user-service-test}}
+            podSelector: {matchLabels: {vilna.io/egress-databases: "true"}}
+  - it: only the instances reach the object store
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/networkpolicies.yaml
+    documentSelector: {path: metadata.name, value: pg}
+    asserts:
+      - equal: {path: "spec.podSelector.matchExpressions", value: [{key: cnpg.io/poolerName, operator: DoesNotExist}]}
+      - equal: {path: "spec.egress[1].to[0].ipBlock.cidr", value: 0.0.0.0/0}
+      - equal: {path: "spec.egress[1].ports", value: [{protocol: TCP, port: 443}]}
+  - it: no right on Secrets reaches beyond the namespace
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    documentSelector: {path: kind, value: ClusterRole}
+    asserts:
+      - notContains: {path: rules, any: true, content: {resources: [secrets]}}
+      - lengthEqual: {path: rules, count: 4}
