@@ -79,7 +79,7 @@ the guarded job, as the template-sync workflows do, or, for a workflow-level
 group shared with scheduled, push or pull request runs, isolate manual dispatches
 in their own group, for example
 `${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}`
-(as `nightly-quality.yml` and `well-architected-evidence.yml` do), so a rejected
+(as `nightly-quality.yml` does), so a rejected
 dispatch never cancels running work.
 
 ## Allowlists

@@ -7,7 +7,6 @@ import subprocess  # nosec B404
 import sys
 from pathlib import Path
 from typing import TextIO
-from urllib.parse import unquote, urlparse
 
 
 def repo_root(script_path: str) -> Path:
@@ -43,28 +42,6 @@ def run(
     )
 
 
-def discover_stacks(pulumi_dir: Path, configured_stacks: str | None) -> list[str]:
-    """Return explicit stack names or discover them from committed stack files."""
-    if configured_stacks:
-        return split_values(configured_stacks)
-
-    return sorted(
-        path.name.removeprefix("Pulumi.").removesuffix(".yaml")
-        for path in pulumi_dir.glob("Pulumi.*.yaml")
-        if path.name not in {"Pulumi.yaml", "Pulumi.example.yaml"}
-    )
-
-
-def ensure_file_backend_directory(backend_url: str) -> None:
-    """Create the local Pulumi backend directory when a file:// backend is used."""
-    parsed = urlparse(backend_url)
-    if parsed.scheme != "file":
-        return
-
-    backend_dir = Path(unquote(parsed.path)).resolve()
-    backend_dir.mkdir(parents=True, exist_ok=True)
-
-
 def find_uv_binary() -> str:
     """Locate the uv executable inside or outside the container image."""
     configured_uv = os.environ.get("UV_BIN")
@@ -83,17 +60,3 @@ def find_uv_binary() -> str:
 
     print("uv executable not found. Set UV_BIN or install uv.", file=sys.stderr)
     raise SystemExit(127)
-
-
-def policy_import_probe(root_dir: Path) -> list[str]:
-    """Build a small import probe for the policy-pack environment."""
-    probe = (
-        "import sys\n"
-        f"sys.path.insert(0, {root_dir.as_posix()!r})\n"
-        "import pulumi\n"
-        "import pulumi_policy\n"
-        "import policy.config\n"
-        "import policy.guardrails\n"
-        "import policy.pack\n"
-    )
-    return ["-c", probe]

@@ -1,12 +1,21 @@
 {{- if .Values.enabled }}
+{{- range $kind := list "jobs" "cronjobs" }}
+{{- $cron := eq $kind "cronjobs" }}
+{{- $job := ternary "object.spec.jobTemplate.spec" "object.spec" $cron }}
+---
+{{- if $cron }}
+# A CronJob in a service namespace may only be the synthetic load all the time in test
+# (S9.9), whoever sends it. The Jobs that it creates are judged by the policy above as well.
+{{- else }}
 # Argo Rollouts may create Jobs in the namespaces of its Rollouts, but only for the
 # synthetic load of a canary (S9.9). RBAC cannot look into a Job, so this policy does.
 # It judges every Job of its accounts, and every Job of anybody whose pods get the label of
 # the load; the pods are judged by the image policy too.
+{{- end }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: vilna-tenancy-load-jobs
+  name: vilna-tenancy-load-{{ $kind }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -17,7 +26,8 @@ spec:
       - apiGroups: [batch]
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
-        resources: [jobs]
+        resources: [{{ $kind }}]
+  {{- if not $cron }}
   matchConditions:
     - name: argo-rollouts-or-load
       expression: >-
@@ -25,17 +35,35 @@ spec:
         'system:serviceaccount:argo-rollouts:argo-rollouts',
         'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm'] ||
         {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }}
+  {{- end }}
   variables:
     - name: pod
-      expression: object.spec.template.spec
+      expression: {{ $job }}.template.spec
     # The ConfigMap with the k6 script (vilna-service.loadname of the library chart).
     - name: script
       expression: >-
-        {{- include "admission-policies.serviceName" . | nindent 8 }} + '-load'
+        {{- include "admission-policies.serviceName" $ | nindent 8 }} + '-load'
   validations:
+    {{- if $cron }}
+    - expression: request.namespace.endsWith('-test')
+      message: >-
+        a CronJob may run only in a test namespace; in prod the load runs only during a canary
+      reason: Forbidden
+    # The name allows one CronJob. One run an hour that ends after 62 minutes means two pods
+    # at once around the full hour, and one else. The kept Jobs count in the quota that the
+    # Job of a canary needs too. Other values of suspend and concurrencyPolicy only make it
+    # fewer pods.
+    - expression: >-
+        object.metadata.name == variables.script && object.spec.schedule == '0 * * * *' &&
+        object.spec.successfulJobsHistoryLimit <= 3 && object.spec.failedJobsHistoryLimit <= 3
+      message: >-
+        the only CronJob of a service is the synthetic load: named like the service with -load,
+        once an hour (0 * * * *), and with at most 3 finished Jobs kept of each kind
+      reason: Forbidden
+    {{- end }}
     - expression: >-
         !has(variables.pod.initContainers) && variables.pod.containers.all(c,
-        c.image in {{ .Values.images.load | toJson | replace "\"" "'" }})
+        c.image in {{ $.Values.images.load | toJson | replace "\"" "'" }})
       message: >-
         a Job of the synthetic load may run only the image of the synthetic load, listed in
         platform/addons/admission-policies, and no init container
@@ -92,8 +120,8 @@ spec:
         runtimeClassName
       reason: Forbidden
     - expression: >-
-        {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }} &&
-        object.spec.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
+        {{- include "admission-policies.hasLoadLabel" (printf "%s.template" $job) | nindent 8 }} &&
+        {{ $job }}.template.metadata.labels.all(k, !k.startsWith('vilna.io/egress') ||
         k == 'vilna.io/egress-synthetic-load')
       message: >-
         the pods of a Job of the synthetic load need the label vilna.io/egress-synthetic-load
@@ -103,10 +131,10 @@ spec:
     # pod with another name and no unknown label is a backend of none. Argo Rollouts adds
     # the label with its uid, the API server those with the name and the uid of the Job.
     - expression: >-
-        has(object.spec.template.metadata.labels) &&
-        'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
-        object.spec.template.metadata.labels['app.kubernetes.io/name'] == variables.script &&
-        object.spec.template.metadata.labels.all(k, k.startsWith('vilna.io/egress') ||
+        has({{ $job }}.template.metadata.labels) &&
+        'app.kubernetes.io/name' in {{ $job }}.template.metadata.labels &&
+        {{ $job }}.template.metadata.labels['app.kubernetes.io/name'] == variables.script &&
+        {{ $job }}.template.metadata.labels.all(k, k.startsWith('vilna.io/egress') ||
         k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of',
         'analysisrun.argoproj.io/uid', 'batch.kubernetes.io/controller-uid',
         'batch.kubernetes.io/job-name', 'controller-uid', 'job-name'])
@@ -116,16 +144,17 @@ spec:
         not set, so that no Service of the library chart selects them
       reason: Forbidden
     # 7260 seconds are the longest load that the library chart allows (120 minutes) and the
-    # minute that it adds.
+    # minute that it adds. The hourly load has 61 minutes and the same minute.
     - expression: >-
-        (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
-        (!has(object.spec.completions) || object.spec.completions <= 1) &&
-        has(object.spec.activeDeadlineSeconds) &&
-        object.spec.activeDeadlineSeconds <= 7260
+        (!has({{ $job }}.parallelism) || {{ $job }}.parallelism <= 1) &&
+        (!has({{ $job }}.completions) || {{ $job }}.completions <= 1) &&
+        has({{ $job }}.activeDeadlineSeconds) &&
+        {{ $job }}.activeDeadlineSeconds <= {{ ternary 3720 7260 $cron }}
       message: >-
         a Job of the synthetic load may run only one pod, once, and needs
-        activeDeadlineSeconds of at most 7260
+        activeDeadlineSeconds of at most {{ ternary 3720 7260 $cron }}
       reason: Forbidden
 ---
-{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-load-jobs" "mode" .Values.images.mode) }}
+{{ include "admission-policies.binding" (dict "name" (printf "vilna-tenancy-load-%s" $kind) "mode" $.Values.images.mode) }}
+{{- end }}
 {{- end }}
