@@ -37,9 +37,10 @@ ENVIRONMENTS = ("test", "prod")
 ARCHES = ("linux-amd64", "linux-arm64")
 TOOL_NAMES = ("helm", "kubeconform", "helm-unittest", "kubectl", "k3d", "kind")
 DEFAULT_INSTALL_TOOLS = ("helm", "kubeconform")
+INSTALL_TOOL_NAMES = (*TOOL_NAMES, "trivy")
 CRD_SCHEMA_TEMPLATE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 NODE_IMAGE_TOOLS = ("k3d", "kind")
-PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign")
+PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign", "trivy")
 HOST_TOOL_NAMES = ("cloudflared",)
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
@@ -116,7 +117,14 @@ _TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
         "v{version}/kind-{os}-{arch}",
         ((None, "bin/kind", 0o755),),
     ),
+    "trivy": (
+        "https://github.com/aquasecurity/trivy/releases/download/"
+        "v{version}/trivy_{version}_Linux-{bits}.tar.gz",
+        (("trivy", "bin/trivy", 0o755),),
+    ),
 }
+# Trivy names its archives by its own architecture words.
+_TRIVY_BITS = {"amd64": "64bit", "arm64": "ARM64"}
 _PLUGIN_MANIFEST = "helm-plugins/unittest/plugin.yaml"
 _MACHINE_ARCH = {
     "x86_64": "linux-amd64",
@@ -1369,7 +1377,9 @@ def _download_verified(
 ) -> bytes:
     """Download one tool archive and verify its pinned sha256."""
     os_name, cpu = arch.split("-", 1)
-    url = _TOOL_URLS[name][0].format(version=pin["version"], os=os_name, arch=cpu)
+    url = _TOOL_URLS[name][0].format(
+        version=pin["version"], os=os_name, arch=cpu, bits=_TRIVY_BITS[cpu]
+    )
     archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
     actual = hashlib.sha256(archive).hexdigest()
     if actual != pin["sha256"][arch]:
@@ -1456,13 +1466,13 @@ def install_tools(
 
 
 def parse_only(value: str) -> tuple[str, ...]:
-    """Parse an ``--only`` comma list into known tool names in TOOL_NAMES order."""
+    """Parse an ``--only`` comma list into tool names in INSTALL_TOOL_NAMES order."""
     names = {item.strip() for item in value.split(",")}
-    unknown = sorted(name for name in names if name not in TOOL_NAMES)
+    unknown = sorted(name for name in names if name not in INSTALL_TOOL_NAMES)
     if unknown:
-        known = ", ".join(TOOL_NAMES)
+        known = ", ".join(INSTALL_TOOL_NAMES)
         raise UsageError(f"--only: unknown tool(s) {unknown!r}; known: {known}")
-    return tuple(name for name in TOOL_NAMES if name in names)
+    return tuple(name for name in INSTALL_TOOL_NAMES if name in names)
 
 
 def _list_items(document: Mapping[Any, Any]) -> list[Any] | None:

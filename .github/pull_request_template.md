@@ -47,3 +47,16 @@
 - [ ] I have added tests to cover my changes.
 - [ ] All new and existing tests passed.
 - [ ] You have only one commit (if not, squash them into one commit).
+
+## New add-on or cluster component
+
+<!--- Delete this section if the pull request adds none. docs/platform-security-baseline.md explains each point. -->
+
+- [ ] Its chart and images are pinned by digest in `platform/versions.yaml`.
+- [ ] It has an owner in `docs/registers/owners.json`.
+- [ ] Its RBAC is minimal, pinned in `platform/rbac/`, and each exception has a reason in `platform/guardrails/reasons.yaml`.
+- [ ] Its pods run without root, privileges and host access, and have requests and limits.
+- [ ] Network policies allow only the traffic it needs.
+- [ ] What holds data has `Prune=false,Delete=false`, a backup and a tested restore.
+- [ ] Each new secret has a rotation date in `docs/registers/secret-rotation.json`, never a value.
+- [ ] A new control has an entry in `docs/registers/security-controls.json`.

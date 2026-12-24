@@ -1,14 +1,18 @@
 """Structural tests for release automation and repository hardening."""
 
 import os
-import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+import workflow_pins  # noqa: E402
+
 WORKFLOWS_DIR = PROJECT_ROOT / ".github" / "workflows"
 DOCKERFILE = PROJECT_ROOT / "Dockerfile"
 DOCKER_COMPOSE = PROJECT_ROOT / "docker-compose.yml"
@@ -50,7 +54,6 @@ DETAILED_DOCS = (
     "security-baseline.md",
     "sre-operations.md",
 )
-ACTION_SHA_REF = re.compile(r"^[^@]+@[0-9a-f]{40}$")
 
 
 def _triggers(workflow: dict) -> dict:
@@ -426,6 +429,8 @@ def test_bats_suite_covers_every_public_make_target() -> None:
         "make -n test-deps-security",
         "make -n test-dockerfile",
         "make -n test-guardrails",
+        "make -n test-platform-guardrails",
+        "make -n report-owners",
         "make -n test-lockfile",
         "make -n test-maintainability",
         "make -n test-repo-hygiene",
@@ -559,25 +564,8 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
 
 
 def test_actions_are_pinned_to_full_commit_shas() -> None:
-    """Keep GitHub Actions dependencies pinned to immutable refs."""
-    for workflow_path in sorted(WORKFLOWS_DIR.glob("*.yml")):
-        workflow = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
-
-        for job in workflow.get("jobs", {}).values():
-            uses = job.get("uses")
-            if uses and not uses.startswith("./"):
-                assert ACTION_SHA_REF.match(uses), (
-                    f"{workflow_path.name} must pin reusable workflow `{uses}` "
-                    "to a full commit SHA"
-                )
-            for step in job.get("steps", []):
-                uses = step.get("uses")
-                if not uses or uses.startswith("./"):
-                    continue
-
-                assert ACTION_SHA_REF.match(uses), (
-                    f"{workflow_path.name} must pin `{uses}` to a full commit SHA"
-                )
+    """The one pin rule, for workflows and local actions (S36.31)."""
+    assert workflow_pins.unpinned(PROJECT_ROOT) == []
 
 
 def test_template_sync_workflows_keep_guardrails() -> None:

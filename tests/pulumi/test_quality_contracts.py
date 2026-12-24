@@ -70,6 +70,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_cluster_secrets_store",
         "cluster_secrets",
         "contabo_cloud_init",
+        "contabo_cost_ledger",
         "contabo_drift",
         "contabo_guard_battery",
         "contabo_network_check",
@@ -78,6 +79,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "contabo_reinstall",
         "contabo_stack",
         "contabo_state_backend",
+        "guardrail_registers",
         "k3s_first_boot",
         "library_chart_publish",
         "platform_admission",
@@ -86,6 +88,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_chart_admission_cases",
         "platform_chart_smoke",
         "platform_edge",
+        "platform_evidence",
+        "platform_guardrails",
         "platform_library_chart",
         "platform_library_chart_crd",
         "platform_observability",
@@ -115,6 +119,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "release_pr",
         "release_record",
         "release_shape",
+        "service_manifest_diff",
+        "workflow_pins",
         "_script_support",
     ]
     assert deptry["known_first_party"] == expected_first_party  # nosec B101

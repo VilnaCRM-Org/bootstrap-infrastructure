@@ -95,6 +95,14 @@ tools:
     sha256:
       linux-amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
       linux-arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+  trivy:
+    # Checksums from the signed checksum file of the release, verified on 2026-12-23.
+    version: 0.77.0
+    released: 2026-12-01
+    adopted: 2026-12-23
+    sha256:
+      linux-amd64: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+      linux-arm64: fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
   cloudflared:
     version: 2026.12.0
     released: 2026-12-03

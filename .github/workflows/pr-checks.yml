@@ -159,6 +159,26 @@ jobs:
           PLATFORM_VERSIONS_BASE_ROOT: ${{ github.event_name == 'pull_request' && '.artifacts/platform-base' || '' }}
         run: make test-platform-versions
 
+      # Read live, so a re-run of this job sees a label that was added later.
+      - name: Read the approval label
+        id: approval
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          labels="$(gh api "repos/${GH_REPO}/issues/${PR_NUMBER}/labels" --jq '.[].name')" || labels=""
+          approved=false
+          if grep -Fxq approved-config-change <<< "${labels}"; then approved=true; fi
+          echo "approved=${approved}" >> "${GITHUB_OUTPUT}"
+
+      - name: Check RBAC, stateful objects and critical findings
+        if: ${{ !cancelled() }}
+        env:
+          PLATFORM_REMOVAL_APPROVED: ${{ steps.approval.outputs.approved }}
+        run: make test-platform-guardrails
+
       - name: Publish job summary
         id: summary
         if: always()
@@ -221,6 +241,102 @@ jobs:
             --arg marker "${MARKER}" \
             --arg sha "${HEAD_SHA}" \
             '{body: (($marker + "\nRendered from the merge result of head `" + $sha + "` onto base.\n\n" + $diff)[0:60000])}' \
+            > comment.json
+          existing="$(
+            gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
+              | jq -s --arg marker "${MARKER}" \
+                '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker)))] | first | .id // empty'
+          )"
+          if [ -n "${existing}" ]; then
+            [[ "${existing}" =~ ^[0-9]+$ ]] || { echo "invalid comment id" >&2; exit 1; }
+            gh api --method PATCH "repos/${GH_REPO}/issues/comments/${existing}" --input comment.json
+          else
+            gh api --method POST "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" --input comment.json
+          fi
+
+  cost:
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+    name: Cost delta and controls
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      comment: ${{ steps.cost.outputs.comment }}
+    steps:
+      # The merge commit and its first parent, the base. Standard library only.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Take the base from the merge commit
+        run: git worktree add --detach .artifacts/base HEAD^1
+
+      - name: Compare the monthly cost
+        id: cost
+        run: |
+          status=0
+          mkdir -p .artifacts/cost
+          python3 scripts/contabo_cost_ledger.py --base .artifacts/base/pulumi/clusters \
+            > .artifacts/cost/cost.md || status=$?
+          cat .artifacts/cost/cost.md >> "${GITHUB_STEP_SUMMARY}"
+          comment=true
+          if git diff --quiet HEAD^1 HEAD -- pulumi/clusters; then comment=false; fi
+          echo "comment=${comment}" >> "${GITHUB_OUTPUT}"
+          exit "${status}"
+
+      - name: Check the owners, the secret dates and the controls
+        if: ${{ !cancelled() }}
+        run: python3 scripts/guardrail_registers.py check
+
+      - name: Refuse a deleted security control
+        if: ${{ !cancelled() }}
+        run: python3 scripts/guardrail_registers.py compare --base-root .artifacts/base
+
+      - name: Upload the cost delta
+        if: ${{ !cancelled() && steps.cost.outputs.comment == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cost-delta
+          path: .artifacts/cost/cost.md
+          if-no-files-found: error
+          retention-days: 7
+
+  cost_comment:
+    name: Comment cost delta
+    needs: cost
+    if: >-
+      always()
+      && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && needs.cost.outputs.comment == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      MARKER: "<!-- cost-delta -->"
+    steps:
+      - name: Download the cost delta
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: cost-delta
+          path: cost-delta
+
+      - name: Upsert pull request comment
+        run: |
+          set -euo pipefail
+          [[ "${PR_NUMBER}" =~ ^[1-9][0-9]*$ ]] || { echo "invalid PR number" >&2; exit 1; }
+          [[ "${HEAD_SHA}" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid head SHA" >&2; exit 1; }
+          jq -n \
+            --rawfile diff cost-delta/cost.md \
+            --arg marker "${MARKER}" \
+            --arg sha "${HEAD_SHA}" \
+            '{body: (($marker + "\nComputed from the merge result of head `" + $sha + "` onto base.\n\n" + $diff)[0:60000])}' \
             > comment.json
           existing="$(
             gh api --paginate "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" \
