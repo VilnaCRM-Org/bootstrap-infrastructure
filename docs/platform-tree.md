@@ -778,6 +778,11 @@ Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 test cluster behind Cloudflare Access, on only in test and refused in prod (PT017). Its project may write only a Role and RoleBinding outside its own namespace, and
 PT015 pins them; see [status page](status-page.md).
 
+`platform/addons/flags` is the fourth (issue 331): the relay for feature flags, off
+everywhere. Its project `addon-flags` allows ConfigMap, Service, Deployment,
+NetworkPolicy, ServiceMonitor and PrometheusRule in the `flags` namespace, and no route
+or RBAC; see [feature flags](feature-flags.md).
+
 ## Edge add-on
 
 `platform/addons/edge` (S3.1, S4.10) is an umbrella chart over the vendored

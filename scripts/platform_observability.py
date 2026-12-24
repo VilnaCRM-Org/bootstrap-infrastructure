@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the rules of the add-on observability as a file for vmalert-tool (S9.2).
+"""Write the rules of an add-on, observability by default, for vmalert-tool (S9.2).
 
 ``vmalert-tool unittest`` reads plain rule files, while the chart renders
 PrometheusRule objects. ``rules`` renders one environment with ``enabled: true`` and
@@ -32,6 +32,7 @@ def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:
     parser = argparse.ArgumentParser(prog="platform_observability")
     parser.add_argument("command", choices=("rules",))
     parser.add_argument("--helm", required=True)
+    parser.add_argument("--addon", default=pt.OBSERVABILITY_ADDON)
     parser.add_argument("--env", choices=pt.ENVIRONMENTS, default="test")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tests", type=Path, help="copied next to --out")
@@ -40,7 +41,7 @@ def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:
     runner = (deps or pt.Deps()).runner
     try:
         rendered = pt.render_enabled_addon(
-            args.root, pt.OBSERVABILITY_ADDON, args.env, args.helm, runner
+            args.root, args.addon, args.env, args.helm, runner
         )
     except pt.ToolError as exc:
         print(f"error: {exc}", file=sys.stderr)

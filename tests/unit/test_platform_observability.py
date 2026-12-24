@@ -71,16 +71,23 @@ def rule(*names: str) -> dict[str, Any]:
     return {"kind": "PrometheusRule", "spec": {"groups": groups}}
 
 
-def run_rules(tmp_path: Path, text: str, code: int = 0) -> int:
+def run_rules(tmp_path: Path, text: str, code: int = 0, addon: str = "") -> int:
     def runner(argv: list[str], **_kwargs: Any) -> Any:
-        assert argv[:3] == ["helm", "template", "observability"]
+        assert argv[:3] == ["helm", "template", addon or "observability"]
         assert argv[-2:] == ["--set", "enabled=true"]
         return subprocess.CompletedProcess(argv, code, stdout=text, stderr="broken")
 
     argv = ["rules", "--helm", "helm", "--out", str(tmp_path / "out/rules.yaml")]
     tests = tmp_path / "some_test.yaml"
     tests.write_text("tests: []\n", encoding="utf-8")
+    argv += ["--addon", addon] if addon else []
     return int(po.main([*argv, "--tests", str(tests)], pt.Deps(runner=runner)))
+
+
+def test_the_rules_of_another_addon_can_be_written(tmp_path: Path) -> None:
+    assert run_rules(tmp_path, yaml.safe_dump(rule("flags")), addon="flags") == 0
+    groups = load(tmp_path / "out/rules.yaml")["groups"]
+    assert [group["name"] for group in groups] == ["flags"]
 
 
 def test_rules_of_every_prometheus_rule_reach_the_file(tmp_path: Path) -> None:

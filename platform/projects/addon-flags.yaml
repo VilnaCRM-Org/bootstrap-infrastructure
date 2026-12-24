@@ -1,0 +1,37 @@
+# Project of the add-on Application `flags` (GO Feature Flag relay proxy, issue 331). It
+# may write only the namespaced kinds of the relay in the namespace `flags`, which the
+# add-on `namespaces` creates (docs/feature-flags.md). It has no RBAC, no route and no
+# cluster-scoped kinds, and Argo CD's own objects are blacklisted so the add-on cannot
+# create projects or Applications and widen its own privileges.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-flags
+  namespace: argocd
+spec:
+  description: Add-on flags (platform/addons/flags)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: flags
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+    - group: monitoring.coreos.com
+      kind: PrometheusRule
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet
