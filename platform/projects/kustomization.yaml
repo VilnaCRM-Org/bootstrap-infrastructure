@@ -17,6 +17,7 @@ resources:
   - addon-databases.yaml
   - addon-holding-page.yaml
   - addon-status-page.yaml
+  - addon-uptime-page.yaml
   - platform-tenancy.yaml
   - crm.yaml
   - crm-test.yaml

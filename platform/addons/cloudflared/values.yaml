@@ -18,6 +18,10 @@ podDisruptionBudget:
 # (docs/status-page.md). PT017 refuses it in prod.
 statusPage:
   enabled: false
+# The third one: the public uptime page of the test cluster (docs/uptime-page.md). PT017
+# refuses it in prod.
+uptimePage:
+  enabled: false
 resources:
   requests:
     cpu: 50m

@@ -11,3 +11,5 @@ namespaces:
     enabled: true
   status-page:
     enabled: true
+  uptime-page:
+    enabled: true
