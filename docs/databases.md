@@ -47,6 +47,11 @@ Do not add `api-gateway` to `additionalNamespaces` as a shortcut: the password w
 readable by the proxy that faces the internet. The replicator is no way either: it would have
 to read every Secret of the cluster, the sealing key included.
 
+**Change of the password of user-service.** Make all three sealed forms in one run (owner
+step 4) and merge the two values of this add-on and the `DATABASE_URL` of user-service close
+together. The operator sets the new password at once; until user-service has restarted with
+the new `DATABASE_URL`, its new connections fail. Plan a short interruption.
+
 ## Pooler
 
 | Service | Address | Why |
@@ -262,7 +267,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    For prod take `sealing-prod.crt` and the namespace `user-service`.
 5. Decide how the gateway gets its password ([Databases and logins](#databases-and-logins)).
    Then make and seal `databases.gateway.encryptedPassword` again, together with the copy:
-   nobody can read the first one.
+   nobody can read the first one. The same holds for `databases.core.encryptedPassword` when
+   core-service moves to PostgreSQL.
 6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
    record.
 
@@ -275,10 +281,10 @@ One pull request per step, test completely before prod. Refresh the digests in
 | --- | --- | --- |
 | 1. Namespace | `databases: true` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with the Roles that `local` has in `platform/rbac/sealed-secrets.yaml` | Both Applications are Healthy |
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
-| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
+| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a k3d run with three instances and the final network policies (a standby joins, failover, the Pooler gets no answer on port 8000), a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing` |
 | 5. Restore drill | Story S2.8, with the key from the escrow file, not from the cluster | The rows of the chosen time |
-| 6. Services | For user-service, whose namespace must have no routes (ADR-52): the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
+| 6. Services | For user-service, whose namespace must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
 
 In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
 tries again every 30 seconds; the message goes away when the login is there.

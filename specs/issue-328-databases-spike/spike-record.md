@@ -157,8 +157,8 @@ chart, all three databases and logins were ready 55 seconds after the cluster wa
 without help.
 
 The first try of this run stopped early because of an error in the helper script, before
-PostgreSQL started. The network policies were opened for this run; the earlier ones tested
-them.
+PostgreSQL started. The network policies were opened for this run. The earlier runs enforced
+the policies as they were before the reviews.
 
 ### What the alert must look at
 
@@ -203,6 +203,10 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 - No restore of a target near the end of the retention window, and no expiry of old backups.
 - No full disk. `local-path` sets no limit, so the test would have filled the host.
 - SSE-C ran against a local store. R2 documents it, but no run used R2 with a key.
+- The final network policies never ran enforced: the rule that keeps the Pooler away from port
+  8000 came after the runs. No standby has joined with these policies and with the line that
+  refuses connections without TLS. Prod would be the first place, so it needs one more k3d run
+  with three instances first.
 - No sealed values: the runs used plain Secrets with the same names.
 - No minor update of the operator.
 - The upgrade from 18 to 19 was checked for its rows and checksums, not for the archive. The
