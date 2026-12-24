@@ -9,7 +9,7 @@ is **off in test and prod**. A reviewed change switches it on, see [Turn it on](
 | Mode | One primary, a replica in prod | Cluster mode with one shard, a replica in prod |
 | Failover | Three Sentinels promote the replica | [A person promotes the replica](#promote-the-history) |
 | On disk | Nothing | Append-only file, written each second, on a 1 GiB volume |
-| When all pods are lost | It starts empty | It starts empty; the service fills it again from Kafka |
+| When all pods are lost | It starts empty | It starts empty; [a person lets the service read Kafka again](#fill-the-history-again) |
 | `maxmemory` | 100 MB | 100 MB |
 
 Test has one pod per store and no Sentinel.
@@ -109,6 +109,23 @@ its pod starts with its data and nothing needs a person. It needs access to the 
    A new one starts empty on another node and follows the new primary.
 
 There is no automatic failover, because one shard has no majority that could decide it.
+
+## Fill the history again
+
+After the loss of both volumes the history is empty, and it stays empty: the consumer group has
+read the events already and continues after them. Kafka keeps `iam.events.v1` for 7 days, so
+older entries and all read marks are gone.
+
+1. Stop the service, because Kafka refuses a change of a group that is in use:
+   `kubectl scale -n notification-service deployment/notification-service --replicas=0`. Argo CD
+   may start it again; then switch its automatic sync off first.
+2. Send the group back to the beginning:
+
+   ```bash
+   kubectl exec -n kafka kafka-0 -- bash -c 'KAFKA_HEAP_OPTS=-Xmx128m KAFKA_LOG4J_OPTS= /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server "$POD_NAME.$HEADLESS_DOMAIN:9094" --command-config <(printf "%s\n" security.protocol=SSL ssl.truststore.type=PEM ssl.truststore.location=/run/kafka/truststore.pem ssl.keystore.type=PEM ssl.keystore.location=/run/kafka/keystore.pem) --group notification-history --all-topics --reset-offsets --to-earliest --execute'
+   ```
+
+3. Start the service again. It stores each event once, also when it reads it twice.
 
 ## Bring the cache back by hand
 

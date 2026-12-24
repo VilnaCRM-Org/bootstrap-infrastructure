@@ -46,7 +46,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | S5.4 | Topics and ACLs return after the loss of the cluster | Proven on k3d (drill), with a file that stands in for the outbox. **Not done** on the live test cluster, and the state of the gateway was not part of it |
 | S5.4 | Loss window of a topic without an outbox | No such topic exists today. Kafka has no snapshot, so such a topic would lose everything |
 | S5.4 | One broker with `acks=all` | Proven (drill) |
-| S5.5 | The history comes back from Kafka; read marks reset | Proven with a stand-in for the consumer (drill). The real service repeats it later |
+| S5.5 | The history comes back from Kafka; read marks reset | Proven with a stand-in for the consumer (drill). It does not happen by itself: a person must reset the offsets of the group first (`docs/valkey.md`). The real service repeats it later |
 | S5.6 | A new service entry reaches nothing of others; a wildcard fails | Proven: topics, every entry of the grants against every other (unit) and three services on a real cluster (drill); keys, every user against every other (drill) |
 | S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was not tested |
 

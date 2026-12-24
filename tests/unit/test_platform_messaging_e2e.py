@@ -76,6 +76,7 @@ class Cluster:
         self.killed = ""
         self.outbox = iter(("7\n", "7\n"))
         self.rules: list[tuple[str, Answer]] = [
+            (r"--reset-offsets", "GROUP TOPIC\nnotification-history iam.events.v1 0 0"),
             (r"openssl .*-keyout (\S+)", self.write_files),
             (r"openssl x509", self.write_files),
             (r"k3d kubeconfig write", self.write_files),
@@ -342,6 +343,7 @@ FAILURES = [
     ("history", r"exists nh:{drill}:w", "1", "the read mark came back"),
     ("history", r" -c .* set nh:{drill}:w", "MOVED 1 x", "cannot write the read mark"),
     ("promotion", r" -c .* set nh:{drill}:kept", "MOVED 1 x", "cannot write to the"),
+    ("history", r"--reset-offsets", "Error: x", "the offsets were not reset"),
     ("promotion", r"takeover", "ERR", "the promotion failed"),
     ("promotion", r"get nh:{drill}:kept", "", "has lost a key"),
 ]
@@ -437,3 +439,8 @@ def test_a_failover_waits_until_sentinel_names_the_replica(
     cluster.add("get-master-addr-by-name", lambda _c: next(answers))
     me.failover_drill(run)
     assert run.evidence[0]["no_writes_seconds"] == 2.0
+
+
+def test_the_guide_has_the_command_that_the_drill_runs() -> None:
+    guide = (ROOT / "docs/valkey.md").read_text(encoding="utf-8")
+    assert f"kafka-0 -- bash -c '{me.REPLAY_HISTORY}'" in guide

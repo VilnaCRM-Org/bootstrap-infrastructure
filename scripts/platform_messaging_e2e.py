@@ -980,10 +980,29 @@ def failover_drill(run: Run) -> None:
     run.record("cache primary killed", no_writes_seconds=away, key_kept=True)
 
 
+# The command of docs/valkey.md, "Fill the history again". It logs in with the
+# certificate of the broker, so nobody needs a password.
+REPLAY_HISTORY = (
+    "KAFKA_HEAP_OPTS=-Xmx128m KAFKA_LOG4J_OPTS= /opt/kafka/bin/kafka-consumer-groups.sh"
+    ' --bootstrap-server "$POD_NAME.$HEADLESS_DOMAIN:9094" --command-config'
+    ' <(printf "%s\\n" security.protocol=SSL ssl.truststore.type=PEM'
+    " ssl.truststore.location=/run/kafka/truststore.pem ssl.keystore.type=PEM"
+    " ssl.keystore.location=/run/kafka/keystore.pem) --group notification-history"
+    " --all-topics --reset-offsets --to-earliest --execute"
+)
+
+
+def replay_history(run: Run) -> None:
+    """Let the group of the history read its topics from the beginning again."""
+    pod = ("exec", "-n", KAFKA, "kafka-0", "--")
+    text = run.kube.run(*pod, "bash", "-c", REPLAY_HISTORY)
+    done = re.search(r"^notification-history +iam\.events\.v1 ", text, re.MULTILINE)
+    expect(done is not None, f"the offsets were not reset: {text[-1500:]}")
+
+
 def rebuild_history(run: Run) -> int:
     """Stand in for the history consumer: read Kafka and write the history."""
     read = consume("iam.events.v1", "notification-service", "notification-history")
-    read = read.replace(" --group notification-history", "")
     _done, text = run.shell(
         "notification-service", KAFKA_CLIENT, f"{read} 2>/dev/null | grep '^event-'"
     )
@@ -1020,6 +1039,8 @@ def history_drill(run: Run) -> None:
     wait_history(run)
     empty = ask(run, service, host, "exists nh:{drill}:z nh:{drill}:w")
     expect(empty == "0", f"the history is not empty: {empty}")
+    # The group has read these events already, so it must first go back.
+    replay_history(run)
     after = rebuild_history(run)
     marks = ask(run, service, host, "exists nh:{drill}:w")
     expect(before == after == 10, f"{before} events before, {after} after the loss")
