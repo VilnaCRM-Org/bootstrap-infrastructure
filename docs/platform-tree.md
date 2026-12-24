@@ -21,7 +21,7 @@ platform/
 │       └── values-{local,test,prod}.yaml
 │   ├── namespaces/                  # creates the namespaces of the other add-ons
 │   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
-│   ├── observability/               # VictoriaMetrics and vmagent (see observability.md)
+│   ├── observability/               # metrics, alerts, node-exporter and Perses (see observability.md)
 │   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
 │   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
 ├── projects/
@@ -509,7 +509,7 @@ those of the environment, for example `values-test.yaml`.
 | Step | Change | Check |
 | --- | --- | --- |
 | 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
-| 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs only step 1 | A test alert arrives |
+| 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs step 1 and the reviewed change of the checks that is named there | A test alert arrives |
 | 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
 | 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |
@@ -760,13 +760,14 @@ annotation and a `charts/` directory; PT009 and PT012 apply as described above.
 `platform/addons/cloudflared` is the first such add-on (issue 751). It is enabled
 in test and prod, where first boot created the tunnel token Secret; `local` sets
 `enabled: false` and renders nothing. Its project
-`addon-cloudflared` allows only Deployment, PodDisruptionBudget and NetworkPolicy
+`addon-cloudflared` allows only Deployment, Service, PodDisruptionBudget and NetworkPolicy
 in the `cloudflared` namespace, which first boot creates. Its helm-unittest suite
 (`platform/addons/cloudflared/tests`) runs in `make test-platform-tenancy` with
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns, tunnel
 egress and TCP 8000 to the Traefik pods of namespace `edge`. With
 `statusPage.enabled` it also allows TCP 8080 to the pods of `status-page`, and with
-`uptimePage.enabled` to those of `uptime-page`. Kubelet
+`uptimePage.enabled` to those of `uptime-page`. It admits only vmagent, to the
+metrics Service on TCP 2000. Kubelet
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,

@@ -1,0 +1,103 @@
+{{- if and .Values.enabled .Values.services }}
+{{- $routers := "traefik_router_requests_total" }}
+{{- $buckets := "traefik_router_request_duration_seconds_bucket" }}
+{{- with .Values.rules.traffic }}
+{{- $traffic := . }}
+{{- $days := trimSuffix "d" (toString $.Values.metrics.retention) | int }}
+{{- if lt $days 3 }}
+{{- fail "metrics.retention must be 3d or more, because TrafficDrop compares with two days before" }}
+{{- end }}
+# The successors of the edge, traffic and availability alarms of the old stack (S36.11).
+# They look at what visitors get at the router; the burn-rate alerts of the group of the
+# service judge the monthly budget. The two about blocked requests need a WAF (S36.7).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: traffic
+spec:
+  groups:
+    {{- range $service := $.Values.services }}
+    {{- $selector := include "observability.selector" (dict "service" $service "revision" "all" "source" "visitors") }}
+    {{- $rollout := printf "namespace=\"observability\",exported_namespace=\"%s\",name=\"%s\"" $service.namespace $service.name }}
+    {{- $known := "(max_over_time(up{namespace=\"observability\",job=\"traefik-metrics\"}[90s] offset 5m) == 1 or last_over_time(process_start_time_seconds{namespace=\"observability\",job=\"traefik-metrics\"}[5m]) > time() - 600)" }}
+    {{- $errors := printf "sum(increase_pure(%s{%s,code=~\"5..\"}[5m]) and on (instance) %s)" $routers $selector $known }}
+    {{- $requests := printf "sum(increase_pure(%s{%s}[5m]) and on (instance) %s)" $routers $selector $known }}
+    - name: {{ $service.name }}-traffic
+      rules:
+        # Traefik creates the series of a code at its first answer. Only increase_pure() counts
+        # that value whatever its size. It would also count the whole past of a pod after a time
+        # without measurements. So a pod counts only when it was measured just before the
+        # window, or when it started so late that its past is recent. One failed scrape of a
+        # new pod must not hide its start, hence last_over_time().
+        - alert: ServerErrors
+          expr: >-
+            {{ $errors }} > {{ $traffic.errorRatio }} * {{ $requests }} and {{ $errors }} >= {{ $traffic.minErrors }}
+          for: 1m
+          labels:
+            service: {{ $service.name }}
+            severity: critical
+          annotations:
+            summary: {{ $service.name }} answers more than {{ mulf $traffic.errorRatio 100 }} percent of the requests with 5xx.
+        - alert: SlowResponses
+          expr: >-
+            histogram_quantile(0.95, sum by (le) (rate({{ $buckets }}{ {{- $selector }}}[5m]))) > {{ $traffic.latencySeconds }}
+            and on () (sum(increase({{ $routers }}{ {{- $selector }}}[5m])) >= {{ $.Values.rules.minRequests }})
+          for: 5m
+          labels:
+            service: {{ $service.name }}
+            severity: warning
+          annotations:
+            summary: One of 20 requests to {{ $service.name }} takes longer than {{ $traffic.latencySeconds }} seconds in the cluster.
+        - alert: TrafficFlood
+          expr: sum(rate({{ $routers }}{ {{- $selector }}}[5m])) * 60 > {{ int $traffic.floodPerMinute }}
+          for: 5m
+          labels:
+            service: {{ $service.name }}
+            severity: warning
+          annotations:
+            summary: {{ $service.name }} gets more than {{ int $traffic.floodPerMinute }} requests per minute.
+        # The old alarm compared with the hour a week ago. The store keeps {{ $days }} days, so
+        # this compares with the quietest same hour of the days before. Two of them must have
+        # data, so that one day with a peak cannot fire it.
+        - alert: TrafficDrop
+          {{- $hours := list }}
+          {{- range $day := untilStep 1 $days 1 }}
+          {{- $hours = append $hours (printf "sum(increase(%s{%s}[1h] offset %dd))" $routers $selector $day) }}
+          {{- end }}
+          expr: >-
+            ({{ include "observability.whileMeasured" (printf "increase(%s{%s}[1h])" $routers $selector) }})
+            < {{ $traffic.dropShare }} * (min({{ join ", " $hours }}) >= {{ int $traffic.dropMinRequests }})
+            and on () (count({{ join ", " $hours }}) >= 2)
+          for: 15m
+          labels:
+            service: {{ $service.name }}
+            severity: warning
+          annotations:
+            summary: {{ $service.name }} gets less than {{ mulf $traffic.dropShare 100 }} percent of the requests of the same hour on the days before.
+        - alert: ServiceDown
+          expr: max(rollout_info_replicas_available{ {{- $rollout }}}) == 0 and max(rollout_info_replicas_desired{ {{- $rollout }}}) > 0
+          for: 2m
+          labels:
+            service: {{ $service.name }}
+            severity: critical
+          annotations:
+            summary: No pod of {{ $service.name }} is ready.
+        - alert: ReplicasMissing
+          expr: max(rollout_info_replicas_available{ {{- $rollout }}}) < max(rollout_info_replicas_desired{ {{- $rollout }}})
+          for: 15m
+          labels:
+            service: {{ $service.name }}
+            severity: warning
+          annotations:
+            summary: {{ $service.name }} runs with fewer ready pods than wanted for 15 minutes.
+        # increase() would count old restarts again after a new pod of kube-state-metrics.
+        - alert: ContainerRestarts
+          expr: sum(increase_prometheus(kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="{{ $service.namespace }}",exported_pod=~"{{ $service.name }}-[0-9a-z]+-[0-9a-z]+"}[15m])) >= 3
+          labels:
+            service: {{ $service.name }}
+            severity: warning
+          annotations:
+            summary: Containers of {{ $service.name }} restarted 3 times or more in 15 minutes.
+    {{- end }}
+{{- end }}
+{{- end }}

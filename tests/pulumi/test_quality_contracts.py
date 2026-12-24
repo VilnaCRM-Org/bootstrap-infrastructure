@@ -81,6 +81,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "k3s_first_boot",
         "library_chart_publish",
         "platform_admission",
+        "platform_budget",
         "platform_canary_e2e",
         "platform_chart_admission",
         "platform_chart_admission_cases",

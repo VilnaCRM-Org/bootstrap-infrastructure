@@ -2,10 +2,10 @@
 
 `platform/addons/observability` stores the metrics that canaries and alerts are
 judged by: VictoriaMetrics (one node), vmagent, vmalert and Alertmanager, all run by
-the VictoriaMetrics operator, and kube-state-metrics for container restarts.
+the VictoriaMetrics operator, kube-state-metrics for container restarts, node-exporter for the
+nodes, and Perses for dashboards.
 `platform/addons/monitoring-crds` installs the two CRDs that service
-charts use, ServiceMonitor and PrometheusRule. Stories: S9.1 (#468) and S9.2 (#469); choice: ADR-13
-in the [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
+charts use, ServiceMonitor and PrometheusRule. Stories: S9.1 (#468), S9.2 (#469), S36.11 (#693), S36.18 (#700) and S36.38 (#720); choice: ADR-13 in the [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
 
 Both add-ons are on in test, in prod and in the local end-to-end run.
 
@@ -107,22 +107,92 @@ Two alerts per service watch the error budget of NFR-1 (99.5 percent):
 | `ErrorBudgetBurnFast` | 7.2 percent over 1 hour and over 5 minutes | critical |
 | `ErrorBudgetBurnSlow` | 3 percent over 6 hours and over 30 minutes | warning |
 
-Both need at least 50 requests in the long window. Four more alerts watch the canaries and
-the store itself:
+Both need at least 50 requests in the long window.
+
+### Alerts of a service
+
+They look only at visitors, and at the thresholds of `rules.traffic`. They succeed the alarms
+that CloudFront and AWS WAF had (S36.11).
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
+| `ServiceDown` | A Rollout wants pods and has none available for 2 minutes | critical |
+| `ServerErrors` | More than 1 percent of the answers of 5 minutes are 5xx, and at least 5, for 1 minute. A pod of Traefik that was not measured for some minutes counts again about 5 minutes later | critical |
+| `SlowResponses` | The p95 is above 0.25 seconds for 5 minutes, with at least 50 requests in each 5 minutes | warning |
+| `TrafficFlood` | More than 1000 requests a minute for 5 minutes. A run of `measure_site.py` can cause it | warning |
+| `TrafficDrop` | The last hour has less than a quarter of the quietest same hour of the days before. Two of those days must have data, and each at least 400 requests | warning |
+| `ReplicasMissing` | Fewer pods are available than wanted for 15 minutes | warning |
+| `ContainerRestarts` | 3 or more restarts in 15 minutes | warning |
+
+`TrafficDrop` does not compare with the same hour a week ago, as S36.11 asks: the store keeps 7
+days in prod and 3 in test, so that hour is already gone. It uses every day the store has.
+
+`SlowResponses` uses 0.25 seconds and not the 0.2 of S36.11, because the histogram of Traefik has
+the bounds 0.1 and 0.25. Between them the p95 is a guess: a site where 6 percent of the answers
+take 0.11 seconds would show more than 0.2. For 0.2, add that bound in the edge first.
+
+The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors on, on 2026-12-24.
+
+### Alerts of the platform
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `AppOutOfSync` | An Argo CD Application differs from Git for 15 minutes and no sync runs | warning |
+| `AppSyncFailed` | The last sync of an Application failed and it is not Synced, for 5 minutes. After a revert it is Synced and the alert ends. A hook that fails in an app that is Synced shows only in Argo CD | critical |
+| `AppUnhealthy` | An Application is Degraded, Missing or Unknown for 15 minutes | critical |
+| `AppStuck` | A sync runs, or an Application is Progressing, for 2 hours | warning |
+| `TunnelDown` | No connector has a connection to Cloudflare for 2 minutes | critical |
+| `TunnelConnectorMissing` | Fewer connectors than `tunnel.connectors` are connected for 10 minutes | warning |
+| `TunnelOriginErrors` | More than 5 percent of the requests of the tunnel, and at least 10, do not reach the edge | critical |
+| `NodeMissing` | Fewer nodes than `nodes.count` report for 5 minutes | critical |
+| `NodeCpuSteal` | Other machines of the host take more than 10 percent of the CPU for 15 minutes | warning |
+| `NodeMemoryLow`, `NodeDiskLow` | Less than 10 percent of the memory or 15 percent of the disk is free | critical |
+| `NodeOomKill` | The kernel killed a process for memory in the last 15 minutes | warning |
 | `CanaryNeedsAttention` | A Rollout is paused, aborted, invalid or failed for `rules.stuckCanaryMinutes` (15) | critical |
-| `MetricsSourceMissing` | Traefik, kube-state-metrics or Argo Rollouts is not scraped for 10 minutes | warning |
+
+What to do when one about Argo CD fires. Nobody has kube credentials for the live clusters, so the
+way is Git and the [status page](status-page.md) of test:
+
+| Alert | Do |
+| --- | --- |
+| `AppSyncFailed` | Look at the last commit that changed the add-on or service. Revert it, or fix it with a new commit; both start a new sync. If a project was changed too, see [below](#after-a-merge-that-also-changes-a-project) |
+| `AppOutOfSync` | Something changes the object in the cluster, or the sync never starts. Any commit on `main` starts one. When it stays, compare the fields that a controller writes with Git |
+| `AppUnhealthy` | Look at the other alerts of the same time first (nodes, memory, metrics). When it began with a commit, revert that one |
+| `AppStuck` | A release waits (see [`CanaryNeedsAttention`](#when-canaryneedsattention-fires)), or an object never becomes ready. Revert the commit it began with |
+
+The first four need `argocd` in `targets`, and those of the tunnel need `cloudflared`. An alert
+from inside the cluster is silent when the cluster is dead. For the website, the workflow
+`Contabo Site Probe` looks from outside every 30 minutes and opens an issue.
+
+### Alerts of the monitoring itself
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `NothingMeasured` | Nothing is stored for 5 minutes: vmagent or the store is down, or the disk of the store is full | critical |
+| `MetricsSourceMissing` | Traefik, kube-state-metrics, Argo Rollouts or Argo CD is not scraped for 10 minutes | warning |
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
 | `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
+| `MetricsLost` | The queue of vmagent overflows, the store rejects its data, or vmalert drops data, for 10 minutes | critical |
+| `MonitoringMemoryHigh` | VictoriaMetrics, vmagent or vmalert uses 80 percent of its memory limit. The other parts do not report theirs | warning |
+| `RulesFail` | vmalert cannot evaluate a rule for 15 minutes | warning |
+| `NotificationsFail` | Alertmanager cannot send, or vmalert cannot reach it, for 10 minutes | critical |
+| `AlertsReachNobody` | No receiver is set | warning |
 
-`local-path` does not enforce the size of a volume, and the last two alerts only warn: they
+`local-path` does not enforce the size of a volume, and the two alerts about it only warn: they
 stop nothing, and [nobody receives them yet](#who-sees-an-alert). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
 5 percent of the disk is free, whatever filled it, so `MetricsDiskLow` fires before that.
 A pause step with a duration below 15 minutes does not fire `CanaryNeedsAttention`.
 Alerts are also stored as the series `ALERTS`, so an analysis can read them.
+
+While `NothingMeasured` fires, the alerts of the tunnel and the nodes are silent on purpose: they
+could not tell a dead tunnel from a dead vmagent. Look at vmagent first, and at the website from
+outside.
+
+A counter of an exporter starts again as a new series when the pod of the exporter is replaced.
+`increase` counts its first value as a rise, so an alert on such a counter uses
+`increase_prometheus`, which does not. The series for the canary keeps `increase` on purpose: it
+sees a restart before the first scrape, and a wrong value there stops a canary, not visitors.
 
 vmalert sets the `namespace` label of every result to the namespace of its rule.
 Consumers must select `namespace="observability"`: a service may bring its own
@@ -131,6 +201,16 @@ PrometheusRule, but it cannot produce that label.
 `make test-platform-tenancy` runs the rules with `vmalert-tool` on the fixtures in
 `tests/fixtures/platform/observability/`. The fixtures hold the label values as
 Traefik v3.8.3 builds them, so an upgrade of Traefik must compare them again.
+
+### A new metric
+
+vmagent keeps only the series that the keep list of a ServiceMonitor names, so an alert on any
+other metric is silent for ever. `scripts/platform_observability.py lint`, a part of
+`make test-platform-tenancy`, fails when a rule or a dashboard asks for a metric that nothing
+collects. Add the metric to the keep list of its ServiceMonitor. The parts of the monitoring
+have no keep list; a metric of theirs goes into `OWN_METRICS` of the script, after you have
+seen it on the `/metrics` page of the pinned version. The check cannot tell whether a name in a
+keep list exists upstream.
 
 ### When `CanaryNeedsAttention` fires
 
@@ -167,28 +247,48 @@ analysis of a canary, which reads the store. While it is so, the alert
 `AlertsReachNobody` fires all the time. Setting `alertmanager.receiver` to nothing or
 to another name fails the render.
 
-No target works without a secret: the address of a webhook or a mail password is one.
-Sealed Secrets, which brings it into the cluster, is there but still off
-([Switch-on order](platform-tree.md#switch-on-order)).
-
 Everything works without Slack: a canary is aborted or paused by the controller, and the
 release workflow sees a waiting canary from outside. Only nobody gets a message.
 
-Owner step, before prod is turned on ([Switching on prod](prod-switch-on.md)): choose the Slack
-channel (ADR-30) and create an incoming webhook for it. Sealed Secrets must be on first
-(step 1 there); it may already unseal in `observability`. Do not put the address in a values file and not in
-`configRawYaml`, which is readable in Git. The follow-up change, with its own review:
+### Turn on a receiver
 
-1. A SealedSecret in the namespace `observability` with the address. The owner makes it like
-   the [token of the zone](platform-tree.md#switch-on-order), with this namespace and with
-   `--name alertmanager-slack`.
-2. The kind SealedSecret in the `namespaceResourceWhitelist` of
-   `platform/projects/addon-observability.yaml`.
-3. The receiver in Alertmanager, which reads the address from the Secret as a file
-   (`api_url_file`), and `alertmanager.receiver` with its name.
-4. In the NetworkPolicy `alertmanager`, egress to TCP 443 outside the private address
-   ranges. DNS is already allowed. NetworkPolicy knows no host names, so this opens
-   HTTPS to every public address.
+The receiver is prepared and off. Two are possible, together or alone:
+
+- **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
+  each group of alerts, again after 12 hours, and one when it is resolved.
+- **Heartbeat** (`alertmanager.heartbeat.enabled: true`): the alert `Heartbeat` fires all the
+  time and goes to a monitor outside the cluster about every 2 minutes. That monitor raises the
+  alarm when it stops, for example because the cluster is dead (S36.23).
+
+Each needs an address, which is a secret. Alertmanager reads it from the key `url` of the Secret
+`alertmanager-slack` or `alertmanager-heartbeat` in `observability`. Never put an address in a
+values file or into `configRawYaml`: Git is public.
+
+1. **Owner:** decide the Slack channel (ADR-30) and create an incoming webhook, or create a
+   heartbeat at the monitor. Let the monitor wait 10 minutes.
+2. Turn on Sealed Secrets ([Switch-on order](platform-tree.md#switch-on-order), step 1).
+3. **Owner:** seal the address for the namespace `observability` under the name of the Secret,
+   as the [token of the zone](platform-tree.md#switch-on-order) is sealed.
+4. In one pull request, commit the SealedSecret in a small add-on of its own. Its project has two
+   destinations, its own namespace and `observability`. **The checks refuse this today**, and the change that allows it
+   needs a security review, because it widens a guardrail:
+   - `scripts/platform_tree.py`: PT015 refuses a SealedSecret outside the namespace of its
+     add-on. Allow exactly this add-on, this namespace and the two names above. PT008 needs the
+     namespace in `ADDON_EXTRA_NAMESPACES`, and PT009 the add-on in `ADDONS_WITHOUT_IMAGE`.
+   - `platform/rbac/<name>.yaml` with an empty list for each environment (PT015).
+   - `platform/projects/addon-<name>.yaml` and its entry in the `kustomization.yaml` there.
+   - `platform/versions.yaml`: the entry of the add-on (PT001).
+
+   The project `addon-observability` must not get the kind SealedSecret instead: it reaches the
+   namespaces of the website, where Traefik can read Secrets, and check ED009 refuses it.
+5. When the Secret exists, set the values above in a second pull request, with the new digest
+   of the add-on in `platform/versions.yaml`. The render then
+   opens HTTPS to public addresses in the NetworkPolicy of Alertmanager. A NetworkPolicy knows no
+   host names, so this is every public address. Without the Secret the new pod does not start.
+6. `AlertsReachNobody` stops only with Slack. Check that a test alert arrives. It needs no kube
+   credentials: set `alertmanager.testAlert: true` in the values of the environment, with the new
+   digest. `TestAlert` arrives a few minutes after the sync. Revert it, and the message that it is
+   resolved arrives too.
 
 ## No data is never success
 
@@ -215,12 +315,34 @@ it is off, a canary of a quiet site pauses.
   in another namespace. A `namespace` label of the target becomes
   `exported_namespace`.
 - **Network.** The store has no authentication; its NetworkPolicy is the only access
-  control. It admits vmagent, vmalert and the Argo Rollouts controller, on port 8428. The
+  control. It admits vmagent, vmalert, the dashboards and the Argo Rollouts controller, on port 8428. The
   controller's own NetworkPolicy needs the matching egress rule. vmalert admits vmagent and
   the pods of `alert.readers` on port 8080, which are the status page in test and nobody in
-  prod. Its answers hold labels and expressions, no secret. Nothing is exposed
+  prod. Its answers hold labels and expressions, no secret. The dashboards admit nobody and
+  reach only the store. node-exporter admits only vmagent. Nothing is exposed
   outside the cluster. To query by hand, run `wget` inside the pod
   `vmsingle-metrics`.
+
+- **Nodes.** node-exporter has no access to the host: no host network, no host path, no
+  capability. It reads what the kernel shows every container in `/proc`, and the disk through an
+  empty volume that lies on it. The namespace stays at the Pod Security level `restricted`.
+
+## Dashboards
+
+Perses shows three kinds of dashboards from `platform/addons/observability/dashboards`: the
+platform, the edge, and one for each entry of `services`. They are on in test and in
+prod. Git is the only place to change one: Perses refuses every write, and its data is an empty
+volume. There is no dashboard for databases, Kafka or cost yet, because nothing reports those.
+
+No address leads to Perses, and its NetworkPolicy admits nobody. With kube credentials:
+
+```bash
+kubectl -n observability port-forward deployment/perses 8080:8080
+```
+
+**Before anybody else may reach it, it needs a login of its own.** Perses v0.55.1 has the route
+`/proxy/unsaved/`, which ignores the list of allowed paths of a datasource. It does keep to the
+allowed host, so a visitor could read every path of the store and also delete its data.
 
 ## Memory
 
@@ -232,15 +354,26 @@ it is off, a canary of a quiet site pauses.
 | vmalert and its sidecar | 64 MiB | 192 MiB | 64 MiB | 192 MiB |
 | Alertmanager and its sidecar | 48 MiB | 160 MiB | 48 MiB | 160 MiB |
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
-| Total | 480 MiB | 1344 MiB | 544 MiB | 1472 MiB |
+| node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
+| Perses | 96 MiB | 256 MiB | 96 MiB | 256 MiB |
+| Total | 592 MiB | 1664 MiB | 688 MiB | 1920 MiB |
 
-The architecture plans about 3.0 GB for all platform components of the main
-cluster. These numbers are estimates until the add-on has run.
+`scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
+add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
+requests more than its share of the plan, when an add-on brings pods of a kind that it cannot
+count, such as a CronJob, or when the sum is above 60 percent of the memory or 70
+percent of the CPUs of the nodes that are left with one node down. On 2026-12-24:
 
-The one node of the test cluster has 24 GB. With this add-on, its add-ons request 788 MiB
-together and may use 2432 MiB; Argo CD sets neither and is planned with 0.45 GB. The quota of
-`website-test` adds at most 1 GiB. With 2.35 GB for k3s and the system this stays below
-7 GB, even when every limit is reached and Argo CD uses what is planned.
+| Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
+| --- | --- | --- | --- | --- |
+| Test | its one node, 24 GB | 4.5 GB (19 percent) | 7.7 GB | 0.9 (12 percent) |
+| Prod | 2 of 3 nodes, 48 GB | 4.9 GB (10 percent) | 8.9 GB | 1.6 (10 percent) |
+
+These are the values in Git, not a measurement. Argo CD sets no request and no limit, so it counts
+with the 0.45 GB of the plan and no CPU, and nothing would stop it from using more. k3s and the system count
+with estimates of their memory only: 2.35 GB for test and 1.03 GB for each node of prod. A few add-ons request more
+than the plan gave them, first of all Argo Rollouts with 268 MB instead of 70 MB. The check allows
+what is set now, and the comment at `SHARES` in the script names each of them.
 
 ## Enable
 
@@ -252,10 +385,11 @@ environment is enough:
 3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
    `{namespace: edge, ports: [9100]}`. An analysis needs the edge;
    `CanaryNeedsAttention` needs Argo Rollouts. The controller of the CRM is a target of its own,
-   `argo-rollouts-crm`, with its own alert. Both also change
-   `platform/rbac/observability.yaml` when they are not in it for the environment. Test and
-   prod have both. When a
-   service chart ships a ServiceMonitor, add its namespace to `watch` and to
+   `argo-rollouts-crm`, with its own alert. `{namespace: argocd, ports: [8082]}` and
+   `{namespace: cloudflared, ports: [2000]}` bring the alerts of Argo CD and of the tunnel. Each
+   also changes `platform/rbac/observability.yaml` when it is not in it for the environment; the
+   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test has all of them, prod all but
+   the CRM. When a service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.
@@ -278,6 +412,31 @@ credentials, which nobody has for the live clusters yet ([Edge](edge.md#enable))
 them the first proof is the canary of the second release: when metrics or load are missing,
 it pauses. The first release has no canary, so it proves nothing here.
 
+### After a merge that also changes a project
+
+A new kind or namespace of an add-on needs its AppProject, which the Application `root` syncs.
+Nothing orders it before the add-on. When the add-on comes first, Argo CD refuses the sync, tries
+five times and then waits for the next commit. So check after such a merge that `root` and each
+changed add-on are Synced at the merged commit. If one is not, any later commit on `main` starts
+it again. The website keeps running meanwhile, because a refused sync changes nothing.
+
+The [status page](status-page.md) shows this for test. In prod nobody can see it yet: there is no
+status page, nobody has kube credentials, and the alerts that would tell are part of the add-on
+that waits. So always follow such a merge with another commit on `main`, 15 minutes later or more,
+when `root` has synced the projects. Any merge that is due anyway will do.
+
+Go back in two pull requests:
+
+1. Revert the whole merge, then put back `platform/projects` and the new namespaces in
+   `ADDON_EXTRA_NAMESPACES` of `scripts/platform_tree.py`. The tests, the `Makefile` and the
+   scripts must go back with the add-ons, or the checks fail.
+2. Wait until Argo CD has removed the objects: the status page shows it for test. For prod, wait a
+   day after the first merge and make sure that another commit followed it. Then revert
+   `platform/projects` and `ADDON_EXTRA_NAMESPACES`. Waiting longer does no harm.
+
+In one step the project may lose a namespace while objects are left in it, and Argo CD can then
+not remove them.
+
 Turning the add-on off leaves the volume and the CRDs in place.
 
 ## Limits
@@ -294,6 +453,8 @@ Turning the add-on off leaves the volume and the CRDs in place.
   `status.updateStatus: failed` and changes nothing. Before a change, validate
   every `VM` object against `config/crd/overlay/crd.yaml` of the operator
   release, which has the full schema.
+- After a restart of vmagent and of Argo CD at once, `AppOutOfSync` needs its 15 minutes again.
+- The memory of a node is that of the whole host in `/proc`. On k3d all nodes show the same.
 - Rule PV020 does not see the images of custom resources; a unit test compares them
   with the pins.
 

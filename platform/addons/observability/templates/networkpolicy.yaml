@@ -61,6 +61,8 @@ spec:
           port: 8429
         - protocol: TCP
           port: 9093
+        - protocol: TCP
+          port: 9100
     {{- range .Values.targets }}
     - to:
         - namespaceSelector:
@@ -90,6 +92,11 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "observability.podLabels" "vmalert" | nindent 14 }}
+        {{- if .Values.dashboards.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: perses
+        {{- end }}
         {{- range .Values.metrics.clients }}
         - namespaceSelector:
             matchLabels:
@@ -155,8 +162,8 @@ spec:
         - protocol: TCP
           port: 9093
 ---
-# No way out but the API server, from which the sidecar reads the configuration. A
-# receiver outside the cluster needs one more rule here.
+# No way out but the API server, from which the sidecar reads the configuration, and
+# HTTPS to public addresses once there is a receiver. NetworkPolicy knows no host names.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -179,6 +186,15 @@ spec:
           port: 9093
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
+    {{- if fromJsonArray (include "observability.receiverSecrets" .) }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 443
+    {{- end }}
 {{- if .Values.services }}
 ---
 apiVersion: networking.k8s.io/v1

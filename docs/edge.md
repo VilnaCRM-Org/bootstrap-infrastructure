@@ -213,13 +213,14 @@ to a DaemonSet `svclb-traefik-*` with the labels of Service `edge/traefik`.
 Labels alone are refused. Someone who can create a DaemonSet in `kube-system`
 could still imitate one, but that right already means control of the cluster.
 
-**Exemptions.** A DaemonSet on the node network, such as a node exporter, gets an
-entry in `hostPortPolicy.exemptions` in the same pull request that adds it:
+**Exemptions.** A DaemonSet on the node network, such as a log agent with a port, gets an
+entry in `hostPortPolicy.exemptions` in the same pull request that adds it. The
+node-exporter of the add-on `observability` runs on the pod network and must not get one.
 
 ```yaml
 hostPortPolicy:
   exemptions:
-    - {namespace: observability, daemonSet: node-exporter, ports: [9100]}
+    - {namespace: example, daemonSet: example-agent, ports: [9200]}
 ```
 
 The change needs the CODEOWNERS review of `/platform/`. A pod passes only when the

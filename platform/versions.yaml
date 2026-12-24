@@ -135,7 +135,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:ece84c4f22ac48d3e6f113694f63ca2c56d44b497619228c2f0cf394c36fbf23
+      digest: sha256:12baf7b1ec0a84772303ae5b2d6dcbc7d491339ae12d818d29b0b18578b541ca
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -288,7 +288,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:05b3c6ff4b57c0af83b9705d8a61e77c3727ef6800034b106cd07f5682e3462a
+      digest: sha256:d01706833b645abd03c99e89f77fa256da35fab6132d831862ae40872a74e326
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -321,6 +321,14 @@ addons:
         # renovate: datasource=docker depName=registry.k8s.io/kube-state-metrics/kube-state-metrics addon=observability
         tag: v2.20.0
         digest: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+      - name: docker.io/prom/node-exporter
+        # renovate: datasource=docker depName=docker.io/prom/node-exporter addon=observability
+        tag: v1.13.1-distroless
+        digest: sha256:eff07245bb583af003f21fb238cea72480a0df30856f0d75337d8ca7ded1f9af
+      - name: docker.io/persesdev/perses
+        # renovate: datasource=docker depName=docker.io/persesdev/perses addon=observability
+        tag: v0.55.1-distroless
+        digest: sha256:292605f009770f07aa17217e70f877fabbc74858d0af9054d395064e1c411c06
       # The load Job of the chart vilna-service (syntheticLoad.image, S9.9). It runs in
       # the namespaces of the services and has no signature of ours: the signature check
       # of S6.4 must exempt exactly the digests in images.load of the add-on
@@ -336,7 +344,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:c34cc66667b850a46897138d2e0cf84c47cc613f0a237ce0d84bb9afe8f145f3
+      digest: sha256:830d40da9e6aa76f3cc59943f6c12f739c1b90a8254e254850dc15e366d7407e
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -351,7 +359,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:f6ac76d2bf60ccee0a24f02c2f85961340b38c26a0f0fee726e4ad84a34e6408
+      digest: sha256:297f3ce2bfc4172d2691cebc17ff0348c240cb8ba4c97191345eb5bdd2364738
     released: 2026-12-17
     adopted: 2026-12-22
     images:

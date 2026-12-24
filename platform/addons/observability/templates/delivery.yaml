@@ -1,0 +1,81 @@
+{{- if and .Values.enabled (include "observability.hasTarget" (dict "root" . "namespace" "argocd")) }}
+# Health, sync and drift of everything that Argo CD delivers (S36.38). The state of an app
+# is in the labels of argocd_app_info, so a change of state starts a new series; `max by
+# (name)` over the selected states keeps one alert per app. The Service, its NetworkPolicy
+# and the Role for vmagent are part of the add-on argocd.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: argocd
+spec:
+  namespaceSelector:
+    matchNames: [argocd]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-metrics
+      app.kubernetes.io/component: application-controller
+  endpoints:
+    - port: http-metrics
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: argocd_app_(info|sync_total)|process_.+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: delivery
+spec:
+  groups:
+    - name: delivery
+      rules:
+        # A sync that was asked for (`operation`) or runs (`phase`) is not drift.
+        - alert: AppOutOfSync
+          expr: >-
+            max by (name)
+            (argocd_app_info{namespace="observability",sync_status!="Synced",operation="",phase!="Running"}) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `The app {{ $labels.name }} differs from Git for 15 minutes and nothing brings it back.` }}
+        # The phase stays Failed after a bad commit is reverted, because an app that is Synced
+        # starts no new sync.
+        - alert: AppSyncFailed
+          expr: >-
+            max by (name)
+            (argocd_app_info{namespace="observability",phase=~"Failed|Error",sync_status!="Synced"}) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ `The last sync of the app {{ $labels.name }} failed and its retries are used up.` }}
+        - alert: AppUnhealthy
+          expr: >-
+            max by (name)
+            (argocd_app_info{namespace="observability",health_status=~"Degraded|Missing|Unknown"}) > 0
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ `The app {{ $labels.name }} is degraded, missing or unknown for 15 minutes.` }}
+        # A measured canary takes about an hour, so two hours are not a release.
+        - alert: AppStuck
+          expr: >-
+            max by (name)
+            (argocd_app_info{namespace="observability",phase="Running"}
+            or argocd_app_info{namespace="observability",health_status="Progressing"}) > 0
+          for: 2h
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `The app {{ $labels.name }} syncs or progresses for 2 hours without an end.` }}
+        - alert: MetricsSourceMissing
+          expr: absent(up{job="argocd-application-controller-metrics"} == 1)
+          for: 10m
+          labels:
+            job: argocd-application-controller-metrics
+            severity: warning
+          annotations:
+            summary: No metrics from the controller of Argo CD; it may be down, and nobody is told about drift.
+{{- end }}
