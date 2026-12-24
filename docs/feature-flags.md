@@ -136,10 +136,10 @@ second stayed below 100 MiB of resident memory, the program file included.
 
 | Cluster | Add-ons today, request / limit | With flags | Nodes |
 | --- | --- | --- | --- |
-| Test | 836 / 2624 MiB | 924 / 2800 MiB | 1 × 24 GB |
+| Test | 1004 / 3296 MiB | 1092 / 3472 MiB | 1 × 24 GB |
 | Prod | 1160 / 3648 MiB | 1248 / 3824 MiB | 3 × 24 GB |
 
-The add-ons are summed from the renders on 2026-12-23, with the 48 / 192 MiB of the
+The add-ons are summed from the renders on 2026-12-24, with the 48 / 192 MiB of the
 sidecars that the metrics operator adds (observability.md) and without Argo CD, which sets no
 request, and without init containers. The plan has 0.10 GB for two relays; two pods request 0.18 GB. The extra 0.08 GB
 is small against the free memory of both clusters. During a rollout there are two pods.

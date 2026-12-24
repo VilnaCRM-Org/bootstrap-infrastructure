@@ -24,7 +24,7 @@ def render(info: bytes) -> bytes:
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    """GET /metrics, and 503 when the relay does not answer."""
+    """GET /metrics, and 503 without a good answer of the relay."""
 
     timeout = 5
 
@@ -36,7 +36,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             relay = http.client.HTTPConnection(RELAY, timeout=2)
             with contextlib.closing(relay):
                 relay.request("GET", "/info")
-                body = render(relay.getresponse().read(65536))
+                answer = relay.getresponse()
+                if answer.status != 200:
+                    raise http.client.HTTPException(answer.status)
+                body = render(answer.read(65536))
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
             self.send_error(503)
             return

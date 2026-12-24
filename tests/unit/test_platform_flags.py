@@ -42,9 +42,10 @@ class Info(http.server.BaseHTTPRequestHandler):
     """/info of the relay."""
 
     body = b""
+    status = 200
 
     def do_GET(self) -> None:
-        self.send_response(200)
+        self.send_response(self.status)
         self.end_headers()
         self.wfile.write(self.body)
 
@@ -96,6 +97,15 @@ def test_without_a_date_there_is_no_metric(
     body: bytes, port: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(Info, "body", body)
+    assert get(port)[0] == 503
+
+
+def test_an_error_status_gives_no_metric(
+    port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Info, "body", b'{"cacheRefresh": "2026-12-23T10:00:00Z"}')
+    assert get(port)[0] == 200
+    monkeypatch.setattr(Info, "status", 500)
     assert get(port)[0] == 503
 
 
