@@ -380,7 +380,7 @@ noted.
 
 After the tenancy phase, `scripts/platform_admission.py e2e` tries every rule of the
 [admission policies](admission-policies.md) with server-side dry runs, and then checks the
-Roles, RoleBindings and Services that the platform itself created.
+Roles, RoleBindings, Services and CronJobs that the platform itself created.
 
 After that, `scripts/platform_digest_e2e.py` starts the pinned registry image
 in the Docker network of the cluster and proves that Argo CD deploys a chart by its digest
@@ -638,7 +638,7 @@ Features that need wider rights, each in its own review:
 
 | Feature | Would need |
 | --- | --- |
-| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, off until the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
+| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and off in prod until step 10 of the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |

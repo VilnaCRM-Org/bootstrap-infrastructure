@@ -162,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:3c02f5238c567648ac31f701f49baa755512ea499ea4bafc66e49517a9a82170
+      digest: sha256:163c7601200568cd564117c3ee78193dc1274e6663e4d314ec1deb2adf03b0b8
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -175,7 +175,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:da93457b762d894e07d8561bea06f761ca4b34ef9d59b83256a3aeb8325a032d
+      digest: sha256:ed5b8a8094a5ad89a68cb5c9d42082f88ad673fe81642bfc5ac9038e9e608dc4
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -280,7 +280,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:0a96c6fe423965d65f5dd79bc86c36d71235a81432c8f6f3074c84e85ebf2703
+      digest: sha256:7ead69b79cedff521d6dd9115f632f8e563fb2f56acbba713f671070655d12c1
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -311,7 +311,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:2619ce171efca47884cf5d27ee4bb8e10ee00d746e6d2bb319dde0b08b8c7ae7
+      digest: sha256:940e2b5cb71b270c816af1921ebc42c8848c8ec1a2b8a2aa5b2e638c543eed8d
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -374,7 +374,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:2d3979dcbe7d0d7bebef8120f4f8ba0c2d00e29014a7b9927f279b449823c68d
+      digest: sha256:f6ac76d2bf60ccee0a24f02c2f85961340b38c26a0f0fee726e4ad84a34e6408
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -404,7 +404,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:b4a027f6d601cdbd62fad2a613c50fc8583723f114a8ff9703369993d7c54223
+      digest: sha256:d07646a20accbdbec074491805ef19ed4124b57bed67039edcf68a7de0d6e782
     released: 2026-11-15
     adopted: 2026-12-22
     images:

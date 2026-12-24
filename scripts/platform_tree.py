@@ -154,14 +154,16 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts-crm": ("crm", "crm-test"),
     "observability": (
         "argo-rollouts",
+        "argo-rollouts-crm",
         "cert-manager",
+        "crm-test",
         "edge",
         "website",
         "website-test",
     ),
     "replicator": ("edge",),
     "sealed-secrets": ("kube-system", "cert-manager", "observability"),
-    "status-page": ("edge", "holding-page", "website-test"),
+    "status-page": ("crm-test", "edge", "holding-page", "website-test"),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"

@@ -2,12 +2,8 @@ version: 2
 updates:
   - package-ecosystem: "pip"
     directories:
-      - "/pulumi"
       - "/pulumi/clusters"
-      - "/pulumi/github-ci-bootstrap"
-      - "/pulumi/governance"
       - "/pulumi/state-backend"
-      - "/policy"
     schedule:
       interval: "weekly"
     commit-message:
