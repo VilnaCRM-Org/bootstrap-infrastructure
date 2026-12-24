@@ -136,10 +136,10 @@ second stayed below 100 MiB of resident memory, the program file included.
 
 | Cluster | Add-ons today, request / limit | With flags | Nodes |
 | --- | --- | --- | --- |
-| Test | 836 / 2624 MiB | 924 / 2800 MiB | 1 × 24 GB |
-| Prod | 1160 / 3648 MiB | 1248 / 3824 MiB | 3 × 24 GB |
+| Test | 1076 / 3456 MiB | 1164 / 3632 MiB | 1 × 24 GB |
+| Prod | 1304 / 4096 MiB | 1392 / 4272 MiB | 3 × 24 GB |
 
-The add-ons are summed from the renders on 2026-12-23, with the 48 / 192 MiB of the
+The add-ons are summed from the renders on 2026-12-24, with the 48 / 192 MiB of the
 sidecars that the metrics operator adds (observability.md) and without Argo CD, which sets no
 request, and without init containers. The plan has 0.10 GB for two relays; two pods request 0.18 GB. The extra 0.08 GB
 is small against the free memory of both clusters. During a rollout there are two pods.
@@ -181,7 +181,9 @@ next one. Nobody needs `kubectl` for this.
    `victoria-metrics-operator.watchNamespaces`, and `{namespace: flags, ports: [1032,
    9102]}` to `targets`. This writes Roles into `flags`, so `ADDON_EXTRA_NAMESPACES`,
    `platform/rbac/observability.yaml` and the project of `observability` change as well.
-6. **Switch.** `enabled: true` in `platform/addons/flags/values-<env>.yaml`.
+6. **Switch.** `enabled: true` in `platform/addons/flags/values-<env>.yaml`, and a share of the
+   memory plan for `flags` in `SHARES` of `scripts/platform_budget.py` (it requests 93 MB). Without
+   it the budget check fails.
 
 Check it: in test, the [status page](status-page.md) must show the Application `flags` as
 healthy, which it is only after the relay has read every flag file. The page shows no pods or

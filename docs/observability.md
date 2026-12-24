@@ -176,9 +176,10 @@ from inside the cluster is silent when the cluster is dead. For the website, the
 | `AlertsReachNobody` | No receiver is set | warning |
 
 `local-path` does not enforce the size of a volume, and the alert about it only warns: it
-stops nothing, and [nobody receives them yet](#who-sees-an-alert). What limits the store
+stops nothing, and [nobody receives it yet](#who-sees-an-alert). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
 5 percent of the disk is free, whatever filled it, so `NodeDiskLow` fires before that.
+Where `metrics.storageClass` puts the store on another volume, only `MetricsVolumeFilling` sees that one.
 A pause step with a duration below 15 minutes does not fire `CanaryNeedsAttention`.
 Alerts are also stored as the series `ALERTS`, so an analysis can read them.
 
@@ -359,11 +360,11 @@ allowed host, so a visitor could read every path of the store and also delete it
 add-ons and the quotas of the tenants request (S4.9). It fails, and names the add-on, when one
 requests more than its share of the plan, when an add-on brings pods of a kind that it cannot
 count, such as a CronJob, or when the sum is above 60 percent of the memory or 70
-percent of the CPUs of the nodes that are left with one node down. On 2026-12-23:
+percent of the CPUs of the nodes that are left with one node down. On 2026-12-24:
 
 | Cluster | Judged with | Memory requests | Memory if every limit is reached | CPU requests |
 | --- | --- | --- | --- | --- |
-| Test | its one node, 24 GB | 4.3 GB (18 percent) | 7.0 GB | 0.9 (11 percent) |
+| Test | its one node, 24 GB | 4.5 GB (19 percent) | 7.5 GB | 0.9 (12 percent) |
 | Prod | 2 of 3 nodes, 48 GB | 4.9 GB (10 percent) | 8.9 GB | 1.6 (10 percent) |
 
 These are the values in Git, not a measurement. Argo CD sets no request and no limit, so it counts
@@ -385,9 +386,8 @@ environment is enough:
    `argo-rollouts-crm`, with its own alert. `{namespace: argocd, ports: [8082]}` and
    `{namespace: cloudflared, ports: [2000]}` bring the alerts of Argo CD and of the tunnel. Each
    also changes `platform/rbac/observability.yaml` when it is not in it for the environment; the
-   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test and prod have all of them
-   but the CRM. When a
-   service chart ships a ServiceMonitor, add its namespace to `watch` and to
+   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test has all of them, prod
+   all but the CRM. When a service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.

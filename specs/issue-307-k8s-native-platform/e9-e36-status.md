@@ -63,7 +63,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.31 (#713) Pins of workflows | Done | This pull request: one rule for workflows, reusable workflows and local actions, and the weekly updates of Dependabot |
 | S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |
 | S36.33 (#715) Runner image on GHCR | Proposed drop | |
-| S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts. Open: a failed certificate and the check of the documents. Restore follows the databases |
+| S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts, node loss, the restore of etcd and PostgreSQL, site loss, k3s upgrade, the grow rule and the [inventory](../../docs/runbooks/README.md) with its check. Open: a failed certificate, and live drills |
 | S36.35 (#717) Security baseline document | Done | This pull request: [the document](../../docs/platform-security-baseline.md), a checklist and a register of the controls with evidence |
 | S36.36 (#718) Rotation and expiry | Done, dates open | This pull request: a register of names and dates, and a weekly check that fails 30 days or more before a date. Owner: the real dates. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
 | S36.37 (#719) Evidence collector | Done | This pull request: one file for each layer every month. Its AWS part is a proposed drop |

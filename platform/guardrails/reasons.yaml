@@ -143,8 +143,8 @@ rbac:
     object: ClusterRole/policy-controller
     allow: [cluster-wide]
     reason: >-
-      Webhook configurations, CRDs and image policies have no namespace. It changes only its
-      own ones, by name, and the role has no right on a Secret (docs/image-signatures.md).
+      Webhook configurations, CRDs and image policies have no namespace. It changes webhooks
+      and CRDs only by name, but every image policy and trust root. It has no right on a Secret.
   - addon: policy-controller
     object: Role/policy-controller
     allow: [secret-read]

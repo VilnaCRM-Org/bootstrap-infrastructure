@@ -32,7 +32,8 @@ make test-platform-guardrails
 so an add-on that is still off is checked too. The reviewed reasons are in
 [`platform/guardrails/reasons.yaml`](../platform/guardrails/reasons.yaml). For most
 add-ons `platform/rbac/` (PT015) pins the exact rules; the reasons say why. An add-on that is
-not in `RBAC_PINNED`, such as `argocd`, can get a new rule of a kind that its reason allows. When a pull request
+not in `RBAC_PINNED`, such as `argocd`, can get a new rule of a kind that its reason allows. GR001 also has no
+rule for `pods/exec`, `serviceaccounts/token` or a write to a Secret: PT015 or the review must catch those. When a pull request
 fails, first try to make the right smaller. Add a reason only when that is not possible.
 
 ## Stateful objects

@@ -20,7 +20,8 @@ for a week (NFR-41):
 kubectl describe nodes | grep -A 8 'Allocated resources'
 ```
 
-The alert for it is S38.11 ([#759](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/759)). First look for a pod that
+`NodeCpuSteal`, `NodeMemoryLow` and `NodeDiskLow` report a node that is short of something now. The weekly check of the
+requests is open (S38.11, [#759](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/759)). First look for a pod that
 requests far more than it uses. That is cheaper.
 
 ## Which way

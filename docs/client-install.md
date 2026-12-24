@@ -53,7 +53,7 @@ refuses anything else. Install them in this order:
 | `edge` | Traefik and the Gateway API, the only way in | yes |
 | `replicator` | Copies ConfigMaps from `cert-manager` to `edge`. It copies no Secret, so no certificate | no |
 | `cloudflared` | Connector of a Cloudflare Tunnel | only with that tunnel |
-| `observability` | VictoriaMetrics, Alertmanager and node metrics. `observability.nodes.count` is the number of your nodes | recommended |
+| `observability` | VictoriaMetrics, Alertmanager and node metrics. `observability.nodes.count` is the number of your nodes. The dashboards are off by default (`observability.dashboards.enabled`) | recommended |
 | `argo-rollouts` | Canary releases | only if a service uses them |
 | `admission-policies` | Refuses pods that break the rules of the platform | recommended |
 | `policy-controller` | Checks the signature of the images of the services | optional |
