@@ -5,6 +5,7 @@
   (`VilnaCRM-Org/bootstrap-infrastructure#314`)
 - **Date of the runs:** 2026-12-24, 01:00 to 02:15 Asia/Tbilisi; encryption and TLS at 06:10
 - **Status:** measured; the maintainers still accept it (S25.6, S31.5)
+- **Stories:** S25.1 to S25.4 can close after the merge. S25.5, S25.6, S31.* and S2.* stay open
 
 ## Result
 

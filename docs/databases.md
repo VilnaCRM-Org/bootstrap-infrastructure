@@ -103,14 +103,14 @@ Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
 | | Test | Prod |
 | --- | --- | --- |
 | Plan for all data of the environment | 1.85 GB | 5.5 GB, also for Kafka and Valkey |
-| Left of it at the requests of this add-on | 1.1 GB | 3.4 GB |
+| Left of it at the requests of this add-on | 1.1 GB | 3.3 GB |
 | Left of it at the limits | nothing, 0.2 GB over | nothing |
 | Memory of the cluster | 24 GB | 72 GB, 48 GB with one node down |
 
 **Both clusters have room, the group "data" of the plan does not at full load.** The plan has a
 peak of 25 GB with 7.0 GB of node overhead (measured on 2026-12-17; the table in
 `architecture.md` still has 3.1 GB and a peak of 21 GB). If every part of this add-on reached
-its limit, prod would need about 3.4 GB more, 28 of 48 GB. Test would need about 11 of 24 GB:
+its limit, prod would need about 3.3 GB more, 28 of 48 GB. Test would need about 11 of 24 GB:
 2.3 GB of overhead, 3.0 GB of platform, 1.85 GB of data, 1.95 GB of apps and 2.0 GB for this
 add-on on top. Kafka and Valkey must count with the limits above.
 
@@ -283,7 +283,8 @@ One pull request per step, test completely before prod. Refresh the digests in
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 1. Namespace | `databases: true` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with the Roles that `local` has in `platform/rbac/sealed-secrets.yaml` | Both Applications are Healthy |
+| 0. Sealed Secrets | It is off in test and prod today, and without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
+| 1. Namespace | `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with the Roles that `local` has in `platform/rbac/sealed-secrets.yaml` | Both Applications are Healthy |
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
 | 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing` |
