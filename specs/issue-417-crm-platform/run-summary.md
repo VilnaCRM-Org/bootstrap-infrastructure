@@ -64,4 +64,10 @@ in `crm`, and the launch before the API exists.
 | --- | --- | --- | --- |
 | `3f1a5112` | PASS, low findings | REFUTED: five unit tests still expected the old state of test | FAIL: the same tests, and two pages disagreed about the start of the automatic merge |
 
-All findings are fixed, except the missing host of the load listener (see above).
+| `697325f6` | PASS | CONFIRMED | PASS, if the runs are green |
+
+All findings are fixed, except two: the load listener has no host per service (see above), and the caller of `service-ci.yml` in
+`crm` belongs to the pull request there. The final head only merges `main` and adds this page; its reviews are in the pull request.
+
+Runs on `697325f6`: 293 chart tests, the platform checks and the unit suite. In the suite 61 tests of one file found no space in
+`/tmp`; that file passed when it was repeated (526 tests).
