@@ -63,7 +63,6 @@ in `crm`, and the launch before the API exists.
 | Head | Security | Code | Requirements |
 | --- | --- | --- | --- |
 | `3f1a5112` | PASS, low findings | REFUTED: five unit tests still expected the old state of test | FAIL: the same tests, and two pages disagreed about the start of the automatic merge |
-
 | `697325f6` | PASS | CONFIRMED | PASS, if the runs are green |
 
 All findings are fixed, except two: the load listener has no host per service (see above), and the caller of `service-ci.yml` in
