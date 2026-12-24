@@ -1,0 +1,188 @@
+{{- if and .Values.enabled .Values.dashboards.enabled }}
+{{- $store := printf "vmsingle-metrics.%s.svc" .Release.Namespace }}
+{{- $documents := dict }}
+{{- range $name := list "edge" "platform" }}
+{{- $_ := set $documents $name ($.Files.Get (printf "dashboards/%s.yaml" $name)) }}
+{{- end }}
+{{- range $service := .Values.services }}
+{{- $text := $.Files.Get "dashboards/service.yaml" | replace "SERVICE" $service.name | replace "NAMESPACE" $service.namespace }}
+{{- $_ := set $documents (printf "service-%s" $service.name) $text }}
+{{- end }}
+# Dashboards as code. `readonly` refuses every write, and the data is an empty volume, so
+# nothing but Git can change a dashboard. The proxy reaches the store and nothing else.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: perses
+data:
+  config.yaml: |
+    security:
+      readonly: true
+    database:
+      file:
+        folder: /perses/data
+        extension: yaml
+    plugin:
+      path: /perses/plugins
+      enabled: [Prometheus, TimeSeriesChart]
+    provisioning:
+      folders: [/etc/perses/provisioning]
+      interval: 1h
+    datasource:
+      disable_local: true
+      project:
+        disable: true
+      proxy:
+        allowed_hosts: [{{ $store }}]
+        http:
+          allowed_schemes: [http]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: perses-dashboards
+data:
+  # Perses reads the files in the order of their names, and the dashboards need these two.
+  00-base.yaml: |
+    - kind: Project
+      metadata:
+        name: platform
+    - kind: GlobalDatasource
+      metadata:
+        name: metrics
+      spec:
+        default: true
+        plugin:
+          kind: PrometheusDatasource
+          spec:
+            proxy:
+              kind: HTTPProxy
+              spec:
+                url: http://{{ $store }}:8428
+                # Perses looks for the pattern anywhere in the path. Without ^ and $ it also
+                # lets a write through whose path only contains a query.
+                allowedEndpoints:
+                  - method: GET
+                    endpointPattern: ^/api/v1/(query|query_range|labels|series|metadata|label/[^/]+/values)$
+                  - method: POST
+                    endpointPattern: ^/api/v1/(query|query_range|labels|series)$
+  {{- range $name, $text := $documents }}
+  {{ $name }}.yaml: |
+    {{- include "observability.dashboard" (dict "name" $name "source" (fromYaml $text)) | nindent 4 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: perses
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: perses
+  labels:
+    app.kubernetes.io/name: perses
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: perses
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: perses
+      annotations:
+        # A changed dashboard restarts the pod, which then reads it.
+        vilna.io/dashboards: {{ printf "%s%s" (toJson $documents) (toJson .Values.dashboards) | sha256sum }}
+    spec:
+      serviceAccountName: perses
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: perses
+          {{- with .Values.dashboards.image }}
+          image: {{ .repository }}:{{ .tag }}
+          {{- end }}
+          args:
+            - --config=/etc/perses/config/config.yaml
+            - --log.level=warning
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            initialDelaySeconds: 30
+          resources:
+            {{- toYaml .Values.dashboards.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/perses/config
+              readOnly: true
+            - name: dashboards
+              mountPath: /etc/perses/provisioning
+              readOnly: true
+            - name: work
+              mountPath: /perses
+      volumes:
+        - name: config
+          configMap:
+            name: perses
+        - name: dashboards
+          configMap:
+            name: perses-dashboards
+        # It unpacks its plugins here at the start, about 270 MB.
+        - name: work
+          emptyDir:
+            sizeLimit: 512Mi
+---
+# Nobody may connect: there is no login, and its proxy for unsaved data sources reaches
+# every path of the store. A port-forward comes from the node, which kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: perses
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: perses
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmsingle" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8428
+{{- end }}

@@ -136,7 +136,7 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # and `argo-rollouts-crm` each write one Role and RoleBinding in the namespace whose
 # Rollouts they run.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
-# those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
+# those that it reports on (their Roles in `argocd` are part of the add-on `argocd`).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
 # `replicator` writes its copies in `edge`.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
@@ -146,6 +146,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "argo-rollouts",
         "argo-rollouts-crm",
         "cert-manager",
+        "cloudflared",
         "crm-test",
         "edge",
         "website",
@@ -189,6 +190,9 @@ SCRAPE_EXPRESSION = (
     'count(up{job="victoria-metrics-operator"} == 1)'
     ' and count(up{job="kube-state-metrics"} == 1)'
     ' and count(up{job="argo-rollouts-metrics"} == 1)'
+    ' and count(up{job="argocd-application-controller-metrics"} == 1)'
+    ' and count(argocd_app_info{namespace="observability"})'
+    ' and count(up{job="node-exporter"} == 1)'
     ' and count(ALERTS{alertname="AlertsReachNobody"} == 1)'
 )
 SCRAPE_QUERY = (

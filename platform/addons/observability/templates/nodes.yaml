@@ -1,0 +1,220 @@
+{{- if .Values.enabled }}
+# It has no right in Kubernetes, no volume of the host and no port of the host, as Pod
+# Security `restricted` of the namespace demands.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: node-exporter
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: node-exporter
+  labels:
+    app.kubernetes.io/name: node-exporter
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: node-exporter
+  ports:
+    - name: http
+      port: 9100
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-exporter
+  labels:
+    app.kubernetes.io/name: node-exporter
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: node-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: node-exporter
+    spec:
+      serviceAccountName: node-exporter
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: node-exporter
+          {{- with .Values.nodes.image }}
+          image: {{ .repository }}:{{ .tag }}
+          {{- end }}
+          # Only collectors whose files describe the node and not the container.
+          args:
+            - --web.listen-address=:9100
+            - --web.disable-exporter-metrics
+            - --collector.disable-defaults
+            - --collector.cpu
+            - --collector.filesystem
+            - --collector.filesystem.mount-points-include=^/node-disk$
+            - --collector.loadavg
+            - --collector.meminfo
+            - --collector.vmstat
+            - --collector.vmstat.fields=^oom_kill$
+          ports:
+            - name: http
+              containerPort: 9100
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            {{- toYaml .Values.nodes.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: node-disk
+              mountPath: /node-disk
+              readOnly: true
+      volumes:
+        # Always empty. It lies on the disk of the node, whose size and free space it shows.
+        - name: node-disk
+          emptyDir: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: node-exporter
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: node-exporter
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9100
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: node-exporter
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: node-exporter
+  endpoints:
+    - port: http
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: node_cpu_seconds_total|node_filesystem_(avail|size)_bytes|node_load5|node_memory_Mem(Available|Total)_bytes|node_vmstat_oom_kill
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: nodes
+spec:
+  groups:
+    - name: nodes
+      rules:
+        - alert: NodeMissing
+          expr: (count(up{namespace="observability",job="node-exporter"} == 1) or vector(0)) < {{ int .Values.nodes.count }} and on () (count(up{namespace="observability"} == 1) > 0)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Fewer than {{ int .Values.nodes.count }} nodes of the cluster report.
+        # Contabo has no alert API, so a noisy neighbour shows only here (S38.11).
+        - alert: NodeCpuSteal
+          expr: avg by (node) (rate(node_cpu_seconds_total{namespace="observability",mode="steal"}[5m])) > 0.1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `Other machines on the host take more than 10 percent of the CPU of the node {{ $labels.node }}.` }}
+        - alert: NodeMemoryLow
+          expr: min by (node) (node_memory_MemAvailable_bytes{namespace="observability"} / node_memory_MemTotal_bytes{namespace="observability"}) < 0.1
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ `The node {{ $labels.node }} has less than 10 percent of its memory left.` }}
+        # The kubelet of k3s evicts pods below 5 percent.
+        - alert: NodeDiskLow
+          expr: min by (node) (node_filesystem_avail_bytes{namespace="observability"} / node_filesystem_size_bytes{namespace="observability"}) < 0.15
+          for: 15m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ `The disk of the node {{ $labels.node }} has less than 15 percent free. Below 5 percent the kubelet evicts pods.` }}
+        # increase() would count the first value of a new pod of node-exporter as new kills.
+        - alert: NodeOomKill
+          expr: sum by (node) (increase_prometheus(node_vmstat_oom_kill{namespace="observability"}[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `The kernel killed a process on the node {{ $labels.node }} because memory ran out.` }}
+    # The stack watches itself (S9.12). When it is down as a whole, only a monitor outside
+    # the cluster can tell (S36.23).
+    - name: saturation
+      rules:
+        # Without vmagent every other alert is silent or would name a wrong cause.
+        - alert: NothingMeasured
+          expr: absent(up{namespace="observability"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: No measurement is stored. vmagent or the store is down, or the disk of the store is full. The other alerts see nothing.
+        - alert: MonitoringMemoryHigh
+          expr: max by (job) (process_resident_memory_anon_bytes{namespace="observability"} / vm_available_memory_bytes{namespace="observability"}) > 0.8
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `The pod of {{ $labels.job }} uses more than 80 percent of its memory limit.` }}
+        # In the next three the window is shorter than `for`, so one short failure, such as a
+        # restart of the receiving side, does not fire.
+        - alert: MetricsLost
+          expr: >-
+            (sum(increase(vm_persistentqueue_bytes_dropped_total{namespace="observability"}[5m])) or vector(0))
+            + (sum(increase(vmagent_remotewrite_packets_dropped_total{namespace="observability"}[5m])) or vector(0))
+            + (sum(increase(vmalert_remotewrite_dropped_rows_total{namespace="observability"}[5m])) or vector(0)) > 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Metrics are dropped, so alerts and canaries judge old data.
+        - alert: RulesFail
+          expr: sum(increase(vmalert_execution_errors_total{namespace="observability"}[5m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: vmalert cannot evaluate a rule, so its alert is silent.
+        - alert: NotificationsFail
+          expr: >-
+            (sum(increase(alertmanager_notifications_failed_total{namespace="observability"}[5m])) or vector(0))
+            + (sum(increase(vmalert_alerts_send_errors_total{namespace="observability"}[5m])) or vector(0)) > 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Alerts do not reach Alertmanager or its receiver.
+{{- end }}

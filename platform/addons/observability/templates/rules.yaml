@@ -112,6 +112,23 @@ spec:
           annotations:
             summary: Alertmanager has no receiver, so nobody is notified of any alert.
         {{- end }}
+        {{- if .Values.alertmanager.heartbeat.enabled }}
+        # Fires always. The monitor outside the cluster raises the alarm when it stops.
+        - alert: Heartbeat
+          expr: vector(1)
+          labels:
+            severity: none
+          annotations:
+            summary: The alerting of this cluster works.
+        {{- end }}
+        {{- if .Values.alertmanager.testAlert }}
+        - alert: TestAlert
+          expr: vector(1)
+          labels:
+            severity: warning
+          annotations:
+            summary: This is a test of the receiver. Nothing is wrong.
+        {{- end }}
         {{- $jobs := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
         {{- range .Values.targets }}
         {{- if eq .namespace "argo-rollouts-crm" }}

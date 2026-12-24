@@ -1,0 +1,40 @@
+# One dashboard per entry of `services` (S36.19). SERVICE and NAMESPACE are replaced.
+title: "Service: SERVICE"
+rows:
+  - title: Visitors
+    panels:
+      - title: Requests per second
+        unit: requests/sec
+        queries:
+          - {expr: 'service:http_requests:rate5m{namespace="observability",service="SERVICE",source="visitors"}', legend: '{{revision}}'}
+      - title: Share of 5xx answers
+        unit: percent-decimal
+        queries:
+          - {expr: 'service:http_error_ratio:rate5m{namespace="observability",service="SERVICE",source="visitors"}', legend: '{{revision}}'}
+      - title: Latency, 95th percentile
+        unit: seconds
+        queries:
+          - {expr: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="SERVICE",source="visitors"}', legend: '{{revision}}'}
+      - title: Requests by status code
+        unit: requests/sec
+        queries:
+          - {expr: 'sum by (code) (rate(traefik_router_requests_total{namespace="observability",router=~"httproute-NAMESPACE-SERVICE-gw-edge-edge-ep-web-.+"}[5m]))', legend: '{{code}}'}
+  - title: Release
+    panels:
+      - title: Phase of the Rollout
+        unit: decimal
+        queries:
+          - {expr: 'max by (phase) (rollout_info{namespace="observability",exported_namespace="NAMESPACE",name="SERVICE"})', legend: '{{phase}}'}
+      - title: Requests of the load test per second
+        unit: requests/sec
+        queries:
+          - {expr: 'service:http_requests:rate5m{namespace="observability",service="SERVICE",source="synthetic"}', legend: '{{revision}}'}
+      - title: Ready and wanted pods
+        unit: decimal
+        queries:
+          - {expr: 'max(rollout_info_replicas_available{namespace="observability",exported_namespace="NAMESPACE",name="SERVICE"})', legend: ready}
+          - {expr: 'max(rollout_info_replicas_desired{namespace="observability",exported_namespace="NAMESPACE",name="SERVICE"})', legend: wanted}
+      - title: Container restarts in 15 minutes
+        unit: decimal
+        queries:
+          - {expr: 'service:container_restarts:increase15m{namespace="observability",service="SERVICE"}', legend: '{{pod_template_hash}}'}

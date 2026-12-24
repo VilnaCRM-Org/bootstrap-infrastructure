@@ -1,7 +1,7 @@
 # The exact RBAC that the add-on observability may render, per environment (PT015).
 # Labels and annotations are not compared. A namespace in `watch` adds the Role
 # observability-operator there, one in `targets` the Role observability-scrape, both
-# with the same rules as below. A service in `services` adds the Role
+# with the same rules as below (the one in argocd is part of the add-on argocd). A service in `services` adds the Role
 # kube-state-metrics in its namespace.
 test: &test
   - &victoria-metrics-operator-role
@@ -244,7 +244,18 @@ test: &test
     metadata: {name: observability-scrape, namespace: argo-rollouts-crm}
     roleRef: *targets-ref
     subjects: *vmagent
-# As in test, without the target edge.
+  - &scrape-cloudflared-role
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: cloudflared}
+    rules: *targets
+  - &scrape-cloudflared-binding
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: cloudflared}
+    roleRef: *targets-ref
+    subjects: *vmagent
+# As in test, without the targets edge and cloudflared and without the crm.
 local:
   - *victoria-metrics-operator-role
   - *victoria-metrics-operator-binding
@@ -299,3 +310,5 @@ prod:
   - *scrape-argo-rollouts-binding
   - *scrape-edge-role
   - *scrape-edge-binding
+  - *scrape-cloudflared-role
+  - *scrape-cloudflared-binding

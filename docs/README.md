@@ -191,7 +191,7 @@ Continuous integration runs automatically on every pull request. You can also va
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
 - [Observability](observability.md) describes the metrics store, where request
-  metrics come from and how to enable it.
+  metrics come from, every alert, the dashboards, the memory budget and how to enable it.
 - [Platform guardrails](platform-guardrails.md) describes the gates for RBAC, stateful objects,
   manifests, secret dates, owners and cost, and the reasons they accept.
 - [Platform security baseline](platform-security-baseline.md) has the threats, the controls and the
