@@ -1,0 +1,334 @@
+"""The checks around the suites of ``deployed-verify.yml`` (S37.3, issue 729).
+
+* ``plan`` turns the declared suites into the matrix and waits until the site serves the
+  release that is expected. The site names only a commit; ``release.yaml`` says which
+  image digest belongs to it.
+* ``check`` asks the site once more after the suites, so that a result never mixes two
+  releases.
+* ``scan`` refuses a report that holds the shadow token, or a request with one of our
+  headers to a foreign host. It runs before the report is published.
+
+Standard library only: nothing is installed next to the suites of a service.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import binascii
+import io
+import json
+import lzma
+import os
+import re
+import sys
+import time
+import zipfile
+import zlib
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from _release_history import Releases
+from _release_http import GitHub, HttpError, Opener, default_opener
+from _site_probe import SITES, StateError, observe
+from prod_branch import PROD_BRANCH
+from release_pr import RefusedError
+from release_record import RecordError, ReleaseRecord
+
+TARGET_RE = re.compile(r"[a-z0-9][a-z0-9_-]*")
+MAX_SUITES = 20
+# A target with this end runs only the specs with the tag @prod-safe. The name is asked
+# for instead of a filter, so a repository without such specs fails and never runs all.
+PROD_SUFFIX = "-prod-safe"
+PAUSE = 60
+# The relay of the flags is an own host of the same environment (epic E37).
+RELAYS = {"test": "flags.vilnacrmtest.com", "prod": "flags.vilnacrm.com"}
+HEADERS = frozenset({"x-vilna-shadow", "x-vilna-synthetic", "x-vilna-variant"})
+MAX_FILE = 256 * 1024 * 1024
+MAX_DEPTH = 3
+UNREADABLE = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    RuntimeError,
+    OSError,
+)
+# gzip, bzip2, xz and zstd.
+PACKED = (b"\x1f\x8b", b"BZh", b"\xfd7zXZ", b"\x28\xb5\x2f\xfd")
+# The HTML report of Playwright holds its data as a zip file in a script element.
+EMBEDDED = re.compile(rb"data:application/zip;base64,([A-Za-z0-9+/=]+)")
+LOGS = (".har", ".trace", ".network", ".json", ".jsonl", ".ndjson")
+
+
+class LeakError(Exception):
+    """A report may not be published; the message never repeats what was found."""
+
+
+# ---------------------------------------------------------------------- plan
+
+
+def suites(text: str, profile: str) -> list[str]:
+    """Return the make targets to run; refuse anything that is not a list of names."""
+    try:
+        names = json.loads(text)
+    except ValueError:
+        names = None
+    if not isinstance(names, list) or not 0 < len(names) <= MAX_SUITES:
+        raise RefusedError(f"suites must be a JSON list of 1 to {MAX_SUITES} targets")
+    if not all(isinstance(name, str) and TARGET_RE.fullmatch(name) for name in names):
+        raise RefusedError("a suite must be one make target of [a-z0-9_-]")
+    if len(set(names)) != len(names):
+        raise RefusedError("a suite is named twice")
+    return [name + PROD_SUFFIX for name in names] if profile == "prod" else names
+
+
+def expected(
+    github: GitHub, service: str, profile: str, commit: str
+) -> ReleaseRecord | None:
+    """Return the release that the environment should serve, ``None`` without one.
+
+    Test follows the release file at the commit of the caller, prod its own branch.
+    """
+    releases = Releases(github, service)
+    if profile == "prod":
+        head = github.branch(releases.repo, PROD_BRANCH)
+        return releases.record(head) if head else None
+    return releases.record(commit)
+
+
+def await_commit(
+    opener: Opener,
+    hosts: Sequence[str],
+    commit: str,
+    wait: int,
+    sleep: Callable[[float], None],
+    strict: bool = False,
+) -> None:
+    """Return when every host serves ``commit``; raise after ``wait`` seconds.
+
+    With ``strict`` another commit raises at once, and only a lost answer is waited for.
+    """
+    left = wait
+    while True:
+        try:
+            seen = observe(opener, hosts)
+            problem = "" if seen == commit else f"the site serves {seen}"
+            if problem and strict:
+                raise RefusedError(problem)
+        except StateError as error:
+            problem = str(error)
+        if not problem:
+            return
+        if left < PAUSE:
+            raise RefusedError(f"the site does not serve {commit}: {problem}")
+        print(f"not yet: {problem}", flush=True)
+        sleep(PAUSE)
+        left -= PAUSE
+
+
+def _plan(args: argparse.Namespace, github: GitHub, opener: Opener) -> None:
+    names = suites(args.suites, args.profile)
+    record = expected(github, args.service, args.profile, args.commit)
+    if record is None and not args.digest:
+        print(f"{args.profile} has no release of {args.service}; nothing to verify")
+        _output(args.github_output, {"suites": "[]", "commit": "", "url": ""})
+        return
+    if record is None or args.digest not in {"", record.image_digest}:
+        raise RefusedError(f"{args.profile} should not serve the digest of this run")
+    hosts = SITES[args.service][args.profile]
+    await_commit(opener, hosts, record.source_sha, args.wait * 60, time.sleep)
+    print(f"{hosts[0]} serves {record.source_sha}, image {record.image_digest}")
+    values = {"suites": json.dumps(names), "commit": record.source_sha}
+    _output(args.github_output, {**values, "url": f"https://{hosts[0]}"})
+
+
+def _output(path: Path, values: Mapping[str, str]) -> None:
+    with path.open("a", encoding="utf-8") as handle:
+        handle.writelines(f"{key}={value}\n" for key, value in values.items())
+
+
+# ---------------------------------------------------------------------- scan
+
+
+def _requests(value: Any) -> Iterator[tuple[str, set[str]]]:
+    """Yield address and header names of every request in a log, however deep."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+            if isinstance(item.get("url"), str):
+                yield item["url"], _names(item.get("headers"))
+
+
+def _names(headers: Any) -> set[str]:
+    if isinstance(headers, dict):
+        return {str(name).lower() for name in headers}
+    if isinstance(headers, list):
+        return {
+            str(item.get("name")).lower() for item in headers if isinstance(item, dict)
+        }
+    return set()
+
+
+def _documents(name: str, data: bytes) -> Iterator[Any]:
+    """Yield the JSON documents of a log: one file, or one per line."""
+    try:
+        yield json.loads(data)
+        return
+    except (ValueError, RecursionError):
+        if name.endswith(".har"):
+            raise LeakError(f"{name} cannot be read") from None
+    for line in data.splitlines():
+        if line.strip():
+            try:
+                yield json.loads(line)
+            except (ValueError, RecursionError):
+                raise LeakError(f"{name} cannot be read") from None
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _stays(url: str, allowed: set[str]) -> bool:
+    """Return whether a request goes to our hosts; a bare path stays on the site."""
+    if "\\" in url:
+        # A browser reads it as a slash, and this library does not.
+        return False
+    path = url.startswith("/") and not url.startswith("//")
+    return path or _host(url) in allowed
+
+
+def _members(name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
+    """Yield the files of a zip file, each within the limit of size."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            entries = archive.infolist()
+            if sum(entry.file_size for entry in entries) > MAX_FILE:
+                raise LeakError(f"{name} is too large to be checked")
+            for entry in entries:
+                yield f"{name}!{entry.filename}", archive.read(entry)
+    except UNREADABLE:
+        raise LeakError(f"{name} cannot be read") from None
+
+
+def _packed(name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
+    """Yield the files that are packed into this one."""
+    if data.startswith(PACKED):
+        raise LeakError(f"{name} is packed in a way that is not checked")
+    if name.endswith(".zip") or zipfile.is_zipfile(io.BytesIO(data)):
+        yield from _members(name, data)
+    for number, match in enumerate(EMBEDDED.finditer(data)):
+        try:
+            inner = base64.b64decode(match.group(1), validate=True)
+        except binascii.Error:
+            raise LeakError(f"{name} cannot be read") from None
+        yield from _members(f"{name}#{number}", inner)
+
+
+def inspect(name: str, data: bytes, token: str, allowed: set[str], depth: int) -> None:
+    """Raise when one file holds the token or shows a header that left our hosts."""
+    if token and token.encode() in data:
+        raise LeakError(f"{name} holds the shadow token")
+    if name.lower().endswith(LOGS):
+        for document in _documents(name.lower(), data):
+            for url, headers in _requests(document):
+                if headers & HEADERS and not _stays(url, allowed):
+                    raise LeakError(f"{name} shows our headers on {_host(url)!r}")
+    for inner, content in _packed(name, data):
+        if depth == MAX_DEPTH:
+            raise LeakError(f"{name} is packed too deeply to be checked")
+        inspect(inner, content, token, allowed, depth + 1)
+
+
+def scan(roots: Sequence[Path], token: str, allowed: set[str]) -> int:
+    """Inspect every file below ``roots``; return how many there were."""
+    count = 0
+    for root in roots:
+        # A single file is a report too. A link could show a file from elsewhere.
+        for path in [root, *sorted(root.rglob("*"))]:
+            if path.is_symlink():
+                raise LeakError(f"{path} is a link")
+            if not path.is_file():
+                continue
+            if path.stat().st_size > MAX_FILE:
+                raise LeakError(f"{path} is too large to be checked")
+            inspect(str(path), path.read_bytes(), token, allowed, 0)
+            count += 1
+    return count
+
+
+def report_paths(text: str, base: Path) -> list[Path]:
+    """Return the report paths, one per line, that lie inside ``base``."""
+    found = []
+    for line in filter(None, (item.strip() for item in text.splitlines())):
+        path = base / line
+        # The upload reads these lines too, and would expand `~`, `*` and a backslash.
+        plain = re.fullmatch(r"[A-Za-z0-9._/-]+", line)
+        if not plain or base.resolve() not in path.resolve().parents:
+            raise LeakError("a report path must name one path inside the repository")
+        found.append(path)
+    return found
+
+
+# ---------------------------------------------------------------------- main
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Checks around the deployed suites.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan, check, look = (commands.add_parser(n) for n in ("plan", "check", "scan"))
+    for command in (plan, check, look):
+        command.add_argument("--service", choices=sorted(SITES), required=True)
+        command.add_argument("--profile", choices=("test", "prod"), required=True)
+    for command in (plan, check):
+        command.add_argument("--commit", required=True)
+    plan.add_argument("--suites", required=True)
+    plan.add_argument("--digest", default="")
+    plan.add_argument("--wait", type=int, choices=range(0, 121), default=0)
+    plan.add_argument("--github-output", type=Path, required=True)
+    look.add_argument("--base", type=Path, required=True)
+    look.add_argument("--reports", default="")
+    return parser
+
+
+def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Opener) -> None:
+    hosts = SITES[args.service][args.profile]
+    if args.command == "plan":
+        _plan(args, GitHub(env.get("GH_TOKEN", ""), opener), opener)
+    elif args.command == "check":
+        await_commit(opener, hosts, args.commit, 120, time.sleep, strict=True)
+    else:
+        allowed = {*hosts, RELAYS[args.profile]}
+        paths = report_paths(args.reports, args.base)
+        count = scan(paths, env.get("SHADOW_TOKEN", ""), allowed)
+        print(f"{count} report files hold no token and no leaked header")
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    env: Mapping[str, str] = os.environ,
+    opener: Opener | None = None,
+) -> int:
+    """Run one subcommand; a refusal prints one error line and returns 1."""
+    args = _parser().parse_args(argv)
+    try:
+        _run(args, env, opener or default_opener())
+    except (RefusedError, RecordError, HttpError, LeakError) as error:
+        print(f"::error::{error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

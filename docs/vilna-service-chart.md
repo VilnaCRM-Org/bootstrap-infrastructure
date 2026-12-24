@@ -8,12 +8,13 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.8.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.9.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
-PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), and 0.8.0 adds
-absolute limits for a canary and `canary.fastRollbackMinutes`.
+PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
+absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.9.0 adds
+`contentSmoke` (S36.2, S36.4).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -108,6 +109,10 @@ must name the current library version.
 | `syntheticLoad.maxDurationMinutes` | integer | yes | 10 to 120. Default `60`. |
 | `syntheticLoad.target`, `.gateway` | string, object | yes | The Service and the Gateway (`name`, `namespace`) that only the load can reach. Default `http://traefik-load.edge.svc.cluster.local:8001` and Gateway `edge-load` in `edge`. Rule VS33. |
 | `syntheticLoad.image`, `.resources` | | yes | k6 1.8.3 by digest, 64 MiB requested and at most 128 MiB. |
+| `contentSmoke.enabled` | boolean | yes | Default `false`. See [Content smoke](#content-smoke-s362-s364). Rules VS36 and VS37. |
+| `contentSmoke.marker` | string | yes | Text that every page of `syntheticLoad.paths` holds: 3 to 100 of `A-Za-z0-9 ._-`. |
+| `contentSmoke.headers` | list | yes | Lower-case names of headers that every page has. Default `[]`. |
+| `contentSmoke.requests` | integer | yes | 20 to 500. Default `100`. |
 | `metrics.path` | string | yes | Default `/metrics`, used by the ServiceMonitor. |
 | `metrics.serviceMonitor.enabled` | boolean | yes | Default `false`. Rule VS27. |
 | `prometheusRule` | object | yes | `enabled` (default `false`) and `rules`, 1 to 50 alerts with `alert`, `expr` and optional `for`, `labels`, `annotations`. Recording rules are refused. |
@@ -381,6 +386,8 @@ word. The effective container port is `containerPort`, or `port` when
 | VS33 | With `syntheticLoad.enabled` no `httpRoute.parentRefs` entry names the Gateway `syntheticLoad.gateway`. A public entry needs no `sectionName`. | `httpRoute.parentRefs must not name the Gateway %s/%s of syntheticLoad; the route of the visitors would count as load` |
 | VS34 | `canary.fastRollbackMinutes` needs `canary.trafficRouting.enabled`. | `canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests` |
 | VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`, and `analysis.latencyCapSeconds` is at least `analysis.maxLatencyFactor` times `analysis.latencyFloorSeconds`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` or `analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds` |
+| VS36 | `contentSmoke.enabled` needs `syntheticLoad.enabled`. | `contentSmoke.enabled needs syntheticLoad.enabled; it uses its Gateway and its script` |
+| VS37 | With `contentSmoke.enabled` an analysis step after the last `setWeight` has the template `content-smoke`. | `contentSmoke.enabled needs a step in canary.steps after the last setWeight whose analysis has the template content-smoke; without it nobody reads the result` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -1001,6 +1008,39 @@ Copy the report into issue 476.
 **What it proves.** The hourly load is small, about 2 requests a second. A heavy load test needs its
 own measurement with the same commands. And test and prod run on two clusters today, so the load of
 test shares only Cloudflare with prod. Measure again when they share the main cluster.
+
+## Content smoke (S36.2, S36.4)
+
+A k6 Job that looks for a text and for headers on the pages of the synthetic load. One bad
+answer fails the analysis, so the Rollout aborts and stable keeps all visitors. It is off by
+default and needs version 0.9.0:
+
+```yaml
+vilna-service:
+  contentSmoke:
+    enabled: true
+    marker: VilnaCRM
+    headers: [x-content-type-options]
+  canary:
+    steps:
+      - setWeight: 50
+      - analysis:
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+            - templateName: content-smoke
+```
+
+- It is read-only. The script knows only GET, and the schema refuses a `method` or any other key.
+- It uses the image, the Gateway and the ConfigMap of the load. The admission policy allows no
+  other Job in a namespace of a service, and it needs no change for this one.
+- The requests follow the weights, so stable answers a part of them. With 100 requests
+  for one path a canary with 10 percent stays unseen in less than one of 30000 runs. The paths
+  share the requests, so with several paths raise `requests` by the same factor. The marker must therefore be on the
+  pages of both versions: release a new text first, and change the marker with a later release.
+- The Job needs a free place in the quota of the namespace and has 10 minutes. A Job that cannot
+  start fails the analysis too: the smoke never passes without an answer.
 
 ## Publish and consume the library chart (S7.11)
 

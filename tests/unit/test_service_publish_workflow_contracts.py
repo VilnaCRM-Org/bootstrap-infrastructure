@@ -85,8 +85,9 @@ def test_workflow_is_reusable_only_with_the_documented_interface() -> None:
         "build-contexts",
         "signing-key",
         "expect-signing-key-failure",
+        "quality-target",
     }
-    for name in ("build-args", "build-contexts"):
+    for name in ("build-args", "build-contexts", "quality-target"):
         assert inputs[name]["default"] == "" and inputs[name]["type"] == "string"
     assert inputs["chart"]["default"] == "" and inputs["chart"]["type"] == "string"
     assert inputs["signing-key"]["default"] == "auto"
@@ -121,7 +122,8 @@ def test_workflow_is_reusable_only_with_the_documented_interface() -> None:
 def test_permissions_are_read_only_except_on_the_publish_job() -> None:
     workflow = load(WORKFLOW)
     assert workflow["permissions"] == {"contents": "read"}
-    assert list(workflow["jobs"]) == ["publish"]
+    assert list(workflow["jobs"]) == ["quality", "publish"]
+    assert workflow["jobs"]["quality"]["permissions"] == {"contents": "read"}
     job = workflow["jobs"]["publish"]
     assert job["permissions"] == {
         "contents": "read",
@@ -440,6 +442,7 @@ def test_selftest_wiring() -> None:
         assert "timeout-minutes" not in jobs[name]
         assert "secrets" not in jobs[name]
     assert jobs["ok"]["with"] == {
+        "quality-target": "help",
         "context": "tests/fixtures/service-publish/ok",
         "target": "local",
         "chart": (

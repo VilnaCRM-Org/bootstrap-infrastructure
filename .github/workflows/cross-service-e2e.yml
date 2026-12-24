@@ -1,0 +1,64 @@
+name: Cross-service E2E
+
+# S36.3 (issue 685). Registration, token, a call through the gateway and the notification,
+# against test only. promote.yml reads the result of the newest run, when the variable
+# CROSS_SERVICE_E2E_REQUIRED names the service. Off until CROSS_SERVICE_E2E_ENABLED is `true`:
+# the services behind api.vilnacrmtest.com do not run yet. See docs/test-gates.md.
+
+on:
+  schedule:
+    - cron: '47 */2 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    # While the suite is off, no run needs a runner.
+    if: vars.CROSS_SERVICE_E2E_ENABLED == 'true'
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  suite:
+    name: Run the cross-service suite against test
+    needs: dispatch-guard
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Here and not on the workflow, so a run that the guard refuses replaces no other.
+    concurrency:
+      group: cross-service-e2e
+      cancel-in-progress: false
+    # Admits only main; holds the client of the suite.
+    environment: cross-service-e2e
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Run the steps
+        env:
+          E2E_CLIENT_ID: ${{ secrets.E2E_CLIENT_ID }}
+          E2E_CLIENT_SECRET: ${{ secrets.E2E_CLIENT_SECRET }}
+          E2E_NOTIFICATION_PATH: ${{ vars.E2E_NOTIFICATION_PATH }}
+        run: python3 scripts/cross_service_e2e.py --report "$RUNNER_TEMP/report.md"
+      - name: Show both attempts of every step
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          if [[ -f "$RUNNER_TEMP/report.md" ]]; then
+            cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi

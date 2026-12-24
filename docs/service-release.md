@@ -144,6 +144,9 @@ The release passes when all of these are true:
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
 
+The owner can add two gates that are off today, the suites against test and the cross-service suite: see
+[Test gates](test-gates.md).
+
 A release that fails a check of the last row stops the run with an error. The other gates only wait. When nothing but the
 soak is missing, the same run looks again every 15 minutes. It ends at once when time alone cannot help: a hold, a
 deployment of prod without a verdict, a withdrawn release, a chart without the canary analysis. Two failed reads in a row
