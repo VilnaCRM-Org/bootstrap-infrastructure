@@ -78,6 +78,9 @@ TENANT_KEYS = frozenset(
 )
 # Optional: which environments have the synthetic load of a canary (S9.9).
 LOAD_KEY = "syntheticLoad"
+# Optional in it: the same load all the time, by a CronJob. Only test may have it, so
+# there is no such key for prod.
+CONTINUOUS_KEY = "continuousTest"
 LOAD_LABEL = "vilna.io/egress-synthetic-load"
 LOAD_PORT = 8001
 SIZE_KEYS = frozenset(
@@ -245,6 +248,9 @@ EDGE_WHITELIST = [
     {"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"},
     {"group": "policy", "kind": "PodDisruptionBudget"},
 ]
+# Only the test project of a tenant with ``continuousTest`` gets it. The admission
+# policy vilna-tenancy-load-cronjobs admits no other CronJob than the synthetic load.
+CRONJOB = {"group": "batch", "kind": "CronJob"}
 KAFKA_WHITELIST = [
     {"group": "batch", "kind": "Job"},
     {"group": "", "kind": "ConfigMap"},
@@ -477,12 +483,15 @@ def _flag_problems(
 
 def _load_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
     load = tenant.get(LOAD_KEY, dict.fromkeys(ENVS, False))
-    if not (isinstance(load, dict) and set(load) == set(ENVS)):
-        return [(f"tenant.{LOAD_KEY}", "must have exactly prod and test")]
+    if not (isinstance(load, dict) and set(load) - {CONTINUOUS_KEY} == set(ENVS)):
+        message = f"must have prod and test, and optionally {CONTINUOUS_KEY}"
+        return [(f"tenant.{LOAD_KEY}", message)]
     if not all(isinstance(value, bool) for value in load.values()):
         return [(f"tenant.{LOAD_KEY}", "every value must be a boolean")]
     if any(load.values()) and _dig(tenant, "ingress", "from") != "edge":
         return [(f"tenant.{LOAD_KEY}", "needs ingress.from edge")]
+    if load.get(CONTINUOUS_KEY) and not load["test"]:
+        return [(f"tenant.{LOAD_KEY}.{CONTINUOUS_KEY}", "needs test: true")]
     return []
 
 
@@ -1473,9 +1482,12 @@ def _destination(namespace: str) -> dict[str, str]:
     return {"server": IN_CLUSTER, "namespace": namespace}
 
 
-def _service_project(name: str, namespace: str, edge: bool) -> dict[str, Any]:
+def _service_project(
+    name: str, namespace: str, edge: bool, cronjob: bool
+) -> dict[str, Any]:
+    listed = [*EDGE_WHITELIST, CRONJOB] if cronjob else EDGE_WHITELIST
     kinds = (
-        {"namespaceResourceWhitelist": EDGE_WHITELIST}
+        {"namespaceResourceWhitelist": listed}
         if edge
         else {"namespaceResourceBlacklist": BLACKLIST}
     )
@@ -1501,13 +1513,17 @@ def _kafka_project(name: str, project: str, namespace: str) -> dict[str, Any]:
 
 
 def tenant_projects(
-    name: str, kafka: bool, edge: bool = False
+    name: str, kafka: bool, edge: bool = False, continuous: bool = False
 ) -> dict[str, dict[str, Any]]:
-    """Return the R9 AppProjects of one tenant keyed by project name."""
-    found = {
-        _env_ns(name, env): _service_project(name, _env_ns(name, env), edge)
-        for env in ENVS
-    }
+    """Return the R9 AppProjects of one tenant keyed by project name.
+
+    ``continuous`` admits the CronJob of the synthetic load, in test only.
+    """
+    found = {}
+    for env in ENVS:
+        namespace = _env_ns(name, env)
+        cronjob = continuous and env == "test"
+        found[namespace] = _service_project(name, namespace, edge, cronjob)
     for env in ENVS if kafka else ():
         project = f"{_env_ns(name, env)}-kafka"
         namespace = "kafka" if env == "prod" else "kafka-test"
@@ -1517,7 +1533,8 @@ def tenant_projects(
 
 def _catalog_projects(tenant: Tenant) -> dict[str, dict[str, Any]]:
     edge = tenant.data["ingress"]["from"] == "edge"
-    return tenant_projects(tenant.name, tenant.data["kafka"], edge)
+    continuous = bool(_dig(tenant.data, LOAD_KEY, CONTINUOUS_KEY))
+    return tenant_projects(tenant.name, tenant.data["kafka"], edge, continuous)
 
 
 def tenancy_project(tenants: Sequence[Tenant]) -> dict[str, Any]:

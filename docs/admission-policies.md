@@ -13,6 +13,7 @@ policy, whoever sends it.
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
 | `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
+| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -99,8 +100,9 @@ What runs there, from the charts on 2026-12-22:
 - **Only the disposable clusters admit more:** the probe image and the Traefik image that
   stands in for the website in the canary phase. A unit test keeps them out of test and prod.
 - **Own switch.** `images.mode` is separate from `mode`, so the two can go to `Deny` one after
-  the other. The first service needs both. `images.mode` also switches the policy on the
-  [Jobs of Argo Rollouts](#jobs-of-argo-rollouts).
+  the other. The first service needs both. `images.mode` also switches the policies on the
+  [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) and on
+  [the CronJob of the load](#the-cronjob-of-the-load).
 - **The k6 image has no signature of ours.** No signature check runs in the cluster yet, so
   there is nothing to exempt. When one comes (policy-controller, the rest of S6.4), its
   exemption must name exactly the digests in `images.load`: no tag, no wildcard and not the
@@ -141,6 +143,31 @@ admits both forms while a service uses the older library. A service moves to the
 the library only after the new policy is synced on the cluster.
 A Job that is refused does not abort a canary: it stays without data and waits.
 
+### The CronJob of the load
+
+In test a service may have the same load [all the
+time](vilna-service-chart.md#the-load-all-the-time-in-test). That is a CronJob, and it is the only
+one that a service namespace may have. `vilna-tenancy-load-cronjobs` judges every CronJob,
+whoever sends it. It comes from the same template as the policy above, so all checks of the
+pod in the table above hold for `spec.jobTemplate` too. It also asks for:
+
+| Field | Must be |
+| --- | --- |
+| Namespace | Ends in `-test`. So prod refuses every CronJob |
+| Name | `<service>-load`, so there is only one |
+| `schedule` | `0 * * * *` |
+| `activeDeadlineSeconds` of the Job | At most 3720: the 61 minutes of the library chart and one minute. So at most two load pods of the CronJob run at once |
+| `successfulJobsHistoryLimit`, `failedJobsHistoryLimit` | At most 3 each, the largest default of Kubernetes. Finished Jobs count in the quota that the Job of a canary needs too |
+
+`suspend`, `concurrencyPolicy` and `startingDeadlineSeconds` are not judged: no value of them
+starts more pods than that.
+
+The CronJob controller of Kubernetes then creates a Job each hour. Its pods have the label of
+the load, so `vilna-tenancy-load-jobs` judges that Job as well, and `vilna-tenancy-images`
+admits its pod, because the Job controller creates it. The CronJob is the second gate. The first
+one is the project of the service: it lists the kind only for test, and only when the tenant
+asks for it ([Platform tenancy](platform-tenancy.md#the-load-all-the-time)).
+
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
 the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
 in `images.load` run in such a pod, and admits a new one only from the Job controller of
@@ -166,7 +193,7 @@ of the open pull requests #842, #843 and #848:
 | vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces. In those of the backend services Sealed Secrets and the metrics store get reviewed bindings ([Backend launch](backend-launch.md)) |
 
 The e2e tries these bindings and near misses of each, and the Job of the load with near
-misses in the name of Argo Rollouts.
+misses in the name of Argo Rollouts. It tries the CronJob of the load with the same near misses.
 
 ## Modes
 
@@ -202,7 +229,7 @@ with the real policies.
    uv run python scripts/platform_admission.py review --kubeconfig <path>
    ```
 
-   It sends every Role, RoleBinding and Service of the service namespaces and of
+   It sends every Role, RoleBinding, Service and CronJob of the service namespaces and of
    `holding-page` back to the API server as a server-side dry run, so nothing changes. For
    each pod it tries a new pod with the same images, also as a dry run, and the image of a
    volume counts as one of them. When the quota of a namespace is full, it says so and the

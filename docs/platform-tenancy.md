@@ -30,6 +30,7 @@ tenant:
   syntheticLoad:        # optional; which environments may run the load of a canary
     test: true
     prod: false
+    continuousTest: false # optional; true admits the load all the time, in test only
 ```
 
 A file may hold only the key `tenant`, so a tenant cannot override `classes`,
@@ -65,6 +66,31 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |
 | ResourceQuota `deny-platform-priority` | prod namespaces only: `pods: "0"` scoped to PriorityClass `In [vilna-platform, system-cluster-critical, system-node-critical]` |
 | LimitRange `tenancy` | container default requests (cpu, memory, ephemeral-storage), default limits (memory, ephemeral-storage) and a memory and ephemeral-storage maximum |
+
+### The load all the time
+
+With `syntheticLoad.continuousTest: true` the project `<name>-test` also lists the kind
+`batch/CronJob`. Nothing else changes, and the project `<name>` of prod never lists it. There is
+no such key for prod: every other key under `syntheticLoad` fails TN001, and so does
+`continuousTest: true` without `test: true`. TN011 compares both generated projects with the
+catalog, so nobody can add the kind by hand. The admission policy
+[`vilna-tenancy-load-cronjobs`](admission-policies.md#the-cronjob-of-the-load) admits no other
+CronJob than the load. The website has it on.
+
+The size `small` holds it in test without a change. This is the fullest moment for the website:
+a canary, its load Job, and the two minutes in which two hourly Jobs overlap.
+
+| | Requests CPU | Requests memory | Limits memory | Pods | Jobs |
+| --- | --- | --- | --- | --- | --- |
+| Website, stable and canary: 2 pods | 50m | 128Mi | 256Mi | 2 | 0 |
+| Load, 2 pods of the CronJob and 1 of the canary | 150m | 192Mi | 384Mi | 3 | 3 |
+| Finished Jobs that are kept | 0 | 0 | 0 | 0 | 2 |
+| Together | 200m | 320Mi | 640Mi | 5 | 5 |
+| Quota | 500m | 512Mi | 1Gi | 10 | 10 |
+
+The five pods request 320Mi of ephemeral storage and have limits of 1280Mi, of 1Gi and 2Gi. A
+service with other values must do this sum again: two pods of the website may become four pods with
+the 100m and 128Mi that the chart sets by default, and those alone use 512Mi.
 
 **Follow-up:** the tenant catalog must know its cluster before anything runs in a
 `<name>-test` namespace of the prod cluster. Today every cluster renders the same objects.
@@ -164,7 +190,7 @@ as Jobs in test namespaces at `vilna-test` priority. The window does not apply t
 synthetic load of the chart `vilna-service` (S9.9, issue 476): a few requests per
 second at `vilna-test` priority, in test and, during a canary only, in prod (agreed
 by the owner on 2026-12-22). The k6 run in the window with the prod probes (FR-106
-acceptance) is not done yet.
+acceptance) is not done yet: [how to measure it](vilna-service-chart.md#measure-prod-in-the-load-test-window).
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
@@ -313,8 +339,8 @@ shows both with real Helm.
 
 `deploy.test: true` and `deploy.prod: true` are refused (TN016) until an add-on of that
 environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips`,
-`vilna-tenancy-metrics` and `vilna-route-secrets` of S6.5 and `vilna-tenancy-images` and `vilna-tenancy-load-jobs` of
-S6.4, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
+`vilna-tenancy-metrics` and `vilna-route-secrets` of S6.5 and `vilna-tenancy-images`, `vilna-tenancy-load-jobs` and
+`vilna-tenancy-load-cronjobs` of S6.4, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
 and a tenant with `kafka: true` cannot be deployed until its second Application exists
 (S5.3).
 

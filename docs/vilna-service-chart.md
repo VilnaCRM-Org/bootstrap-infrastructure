@@ -779,9 +779,9 @@ A quiet site never reaches `minRequestRate`, so its canary would always pause. W
 
 - **When.** Only while a canary is in progress. The Rollout starts the Job as a
   background analysis, and Argo Rollouts deletes it when the canary ends. It stops by
-  itself after `maxDurationMinutes`. In test, `continuous` adds the same load every
-  hour, so that the soak has data too. It renders a CronJob, which the project of the
-  website refuses: leave it off there.
+  itself after `maxDurationMinutes`. In test, `continuous` adds the same load all the
+  time, so that the soak has data too
+  ([The load all the time, in test](#the-load-all-the-time-in-test)).
 - **What.** GET requests for the public pages in `paths`, one after the other, with the
   User-Agent `VilnaCRM-Synthetic-Load/1.0`. Logs can leave it out by that name. k6 runs
   no JavaScript, so page analytics never sees it.
@@ -836,12 +836,12 @@ writes ConfigMaps there, from reviewed commits.
 ### Before it is enabled
 
 The values of steps 1 to 4 are committed and on in test and in prod
-([Switching on prod](prod-switch-on.md)). Nobody has seen a measured canary in the live cluster
-yet.
+([Switching on prod](prod-switch-on.md)). One canary of the website ran in test on
+2026-12-23 ([Drills](website-prod-record.md#drills)). None is recorded in prod yet.
 
-**No load pod is normal.** The Job exists only while a canary runs: Argo Rollouts creates it
-with the background analysis and deletes it at the end. The first release of a service has no
-canary, so the second one is the first proof. While it runs, the
+**No load pod is normal without `continuous`.** The Job then exists only while a canary runs:
+Argo Rollouts creates it with the background analysis and deletes it at the end. The first
+release of a service has no canary, so the second one is the first proof. While it runs, the
 [status page](status-page.md) shows the Rollout, its step and the pod `website-load`.
 
 The order, first in test:
@@ -905,11 +905,104 @@ vilna-service:
       - analysis: *judge
 ```
 
-`paths` may name more public pages. Leave `fastRollbackMinutes`, `continuous`,
-`metrics.serviceMonitor` and `prometheusRule` at their defaults.
+`paths` may name more public pages. Leave `fastRollbackMinutes`, `metrics.serviceMonitor` and
+`prometheusRule` at their defaults, and `continuous` in prod.
 
 If the load stops or cannot start, the analysis has no data and the canary pauses. A
 broken load never passes a canary and never rolls one back.
+
+### The load all the time, in test
+
+`syntheticLoad.continuous` adds the CronJob `<name>-load`. It starts a Job at every full hour, and
+each one runs for 61 minutes. So the next one is there before the last one ends. The load is the
+same as that of a canary: for the website in test 120 requests a minute.
+
+**Two gates, in this repository.** Both are on for the website:
+
+1. `continuousTest: true` in `platform/tenancy/tenants/website.yaml`. It lets the project
+   `website-test` write a CronJob ([Platform tenancy](platform-tenancy.md#the-load-all-the-time)).
+2. The [admission policy](admission-policies.md#the-cronjob-of-the-load) that admits this one CronJob
+   only.
+
+In prod the project does not list the kind, the policy refuses every CronJob, and the chart refuses
+`continuous` outside a namespace that ends in `-test`.
+
+**How the website turns it on.** Only after both gates are merged and synced in test. Before that,
+the sync of the website fails there, because its project does not permit the CronJob. In the
+repository `website`, add one line to `deploy/chart/values-test.yaml` and leave `values.yaml` and
+`values-prod.yaml` alone:
+
+```yaml
+vilna-service:
+  syntheticLoad:
+    enabled: true
+    continuous: true
+    paths: [/]
+```
+
+The next release brings it to test. The first Job starts at the next full hour. To turn it off,
+remove the line and release again. A change of the CronJob in the cluster does not last: Argo CD
+puts it back.
+
+**What changes for a canary.** Nothing in how it is judged. The load uses only the route
+`<name>-synthetic`, so its requests never count as requests of visitors. While a canary runs, its
+own Job adds to the load, so the synthetic rate is two or, in the overlap, three times as high. If
+the Job of a canary does not start, the CronJob still gives real data and the canary can go on.
+Without both it pauses.
+
+**See that the rules have traffic above the threshold.** This needs [personal kube
+credentials](cloudflare-access.md#personal-kube-credentials) for test, which nobody has yet. The
+commands only read:
+
+```bash
+export KUBECONFIG="$HOME/.config/vilna-kube/test-<login>.yaml"
+kubectl -n website-test get cronjob,job,pod
+QUERY='min_over_time(service:http_requests:rate5m{service="website",revision="stable",source="synthetic"}[2h])'
+kubectl -n observability exec deploy/vmsingle-metrics -- wget -qO- \
+  "http://127.0.0.1:8428/api/v1/query?query=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$QUERY")"
+```
+
+Run it at least three hours after the first Job started, without a release in between. The answer
+must have one result, and its value must be above 0.5 (`analysis.minRequestRate`). About 2 is
+expected. Look for gaps too: the same command with `count_over_time(...[2h])` must give about 240,
+because the rules write a value every 30 seconds. An empty result means that nothing was measured.
+That is a failure and not a quiet hour. Without credentials the [status page](status-page.md) shows
+only that the pods `website-load-<number>` run, and no numbers.
+
+### Measure prod in the load-test window
+
+The last open criterion of S9.9 (FR-106): a k6 run between 01:00 and 05:00 UTC leaves the prod
+probes within their budget. **Not done yet.** The budget is that of NFR-1: at most 0.5 % of the
+requests may fail. The owner, or Claude when asked, does this:
+
+1. Choose a night when prod serves the website and no release runs, neither in test nor in prod. The
+   clients of the measurement count as visitors, so they would take part in the verdict of a canary.
+2. At about 01:50 UTC, look at the [status page](status-page.md): a pod `website-load-<number>` must be
+   `Running` in `website-test`. Without it there is no k6 run, and the measurement proves nothing.
+3. Probe every host once, then measure for 130 minutes. That holds two hours of the
+   load, with the overlaps at 02:00 and 03:00:
+
+   ```bash
+   uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.rehearsal.yaml pulumi/clusters/Pulumi.main.yaml
+   make measure-site HOST=vilnacrm.com MINUTES=130
+   uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.rehearsal.yaml pulumi/clusters/Pulumi.main.yaml
+   ```
+
+4. Look at the status page again: the load still runs, in a newer pod.
+5. Look for an alert of the scheduled probe in that time:
+
+   ```bash
+   gh issue list -R VilnaCRM-Org/bootstrap-infrastructure --label contabo-site-probe --state all --limit 5
+   ```
+
+It passes when both probes end with exit code 0, no issue of step 5 was opened in that time, and in
+the report every code other than `200` together is at most 0.5 % of `Requests`. Names such as
+`TimeoutError` count as failures too, unless your own network was the cause; then measure again.
+Copy the report into issue 476.
+
+**What it proves.** The hourly load is small, about 2 requests a second. A heavy load test needs its
+own measurement with the same commands. And test and prod run on two clusters today, so the load of
+test shares only Cloudflare with prod. Measure again when they share the main cluster.
 
 ## Publish and consume the library chart (S7.11)
 

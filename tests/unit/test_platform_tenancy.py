@@ -411,7 +411,10 @@ CATALOG_MESSAGES = {
     "scrape-8081": "port 8081 is reserved",
     "unknown-class": "unknown classes ['bogus']",
     "unknown-key": "keys must be exactly",
-    "load-one-env": "must have exactly prod and test",
+    "load-one-env": "must have prod and test, and optionally continuousTest",
+    "load-continuous-prod": "must have prod and test, and optionally continuousTest",
+    "load-continuous-without-test": "syntheticLoad.continuousTest: needs test: true",
+    "load-continuous-not-boolean": "every value must be a boolean",
     "load-not-boolean": "every value must be a boolean",
     "load-without-edge": "needs ingress.from edge",
     "unknown-size": "must be one of ['small']",
@@ -971,6 +974,21 @@ def test_projects_handles_a_kustomization_without_resources(
     assert resources[0] == "platform-tenancy.yaml"
 
 
+def cronjob_cases() -> list[tuple[str, Any, str, str]]:
+    """The CronJob belongs in the test project of the website and nowhere else."""
+
+    def added(doc: Any) -> None:
+        doc["spec"]["namespaceResourceWhitelist"].append(tpt.CRONJOB)
+
+    def removed(doc: Any) -> None:
+        doc["spec"]["namespaceResourceWhitelist"].remove(tpt.CRONJOB)
+
+    return [
+        ("cronjob-in-prod", added, "website", "TN011"),
+        ("no-cronjob-in-test", removed, "website-test", "TN011"),
+    ]
+
+
 def project_cases() -> list[tuple[str, Any, str, str]]:
     """Mutations of tenant projects: (id, change, project file, expected rule)."""
 
@@ -1017,7 +1035,9 @@ def project_cases() -> list[tuple[str, Any, str, str]]:
     ]
 
 
-@pytest.mark.parametrize("case", project_cases(), ids=lambda case: case[0])
+@pytest.mark.parametrize(
+    "case", [*project_cases(), *cronjob_cases()], ids=lambda case: case[0]
+)
 def test_t25_tenant_project_mutations(tenancy: Path, case: Any) -> None:
     _name, change, project, rule = case
     edit(tenancy, f"platform/projects/{project}.yaml", change)
@@ -1624,8 +1644,27 @@ def test_check_cli_exits_2_without_a_pinned_kube_version(
     assert code == 2 and "cannot load" in err
 
 
+def test_only_the_test_project_of_a_tenant_that_asks_may_write_a_cronjob() -> None:
+    def kinds(project: dict[str, Any]) -> list[dict[str, str]]:
+        return project["spec"]["namespaceResourceWhitelist"]
+
+    projects = tpt.tenant_projects("shop", kafka=False, edge=True, continuous=True)
+    assert kinds(projects["shop-test"]) == [*tpt.EDGE_WHITELIST, tpt.CRONJOB]
+    assert kinds(projects["shop"]) == tpt.EDGE_WHITELIST
+    without = tpt.tenant_projects("shop", kafka=False, edge=True)
+    assert [kinds(project) for project in without.values()] == [tpt.EDGE_WHITELIST] * 2
+    # The website is the one tenant with the load all the time, in test.
+    live = {
+        path.stem
+        for path in (ROOT / "platform/projects").glob("*.yaml")
+        if "CronJob" in path.read_text(encoding="utf-8")
+    }
+    assert live == {"website-test"}
+
+
 # Options of the chart that a service behind the edge cannot use: its project refuses
-# these kinds on purpose. They are off by default.
+# these kinds on purpose. They are off by default. The CronJob is the load all the time,
+# which a tenant may ask for in test (continuousTest).
 REFUSED_BEHIND_THE_EDGE = {"CronJob", "PrometheusRule", "ServiceMonitor"}
 
 
