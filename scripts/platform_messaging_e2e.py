@@ -1151,9 +1151,18 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     if chosen - WITHOUT_TOPICS:
         # Every other drill needs the topics, the users and their rights.
         chosen.add("provision")
+    problems = []
     for name, drill in DRILLS:
-        if not chosen or name in chosen:
+        if chosen and name not in chosen:
+            continue
+        try:
             drill(run, chart)
+        except pt.E2EError as error:
+            # One run shows every fault, but without the topics the rest means nothing.
+            problems.append(f"{name}: {error}")
+            if name == "provision":
+                break
+    expect(not problems, "; ".join(problems))
 
 
 def write_evidence(run: Run, passed: bool) -> None:

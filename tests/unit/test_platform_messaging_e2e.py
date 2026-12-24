@@ -279,6 +279,27 @@ def test_a_failed_drill_leaves_evidence_and_no_cluster(
     assert not any("must-fail" in call for call in cluster.calls)
 
 
+def test_one_run_shows_the_faults_of_every_drill(
+    cluster: Cluster, deps: Any, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster.add("counts", "counts 6000 1 0 0")
+    cluster.add(r"get us:kept", "")
+    assert me.main(["--root", str(repo)], deps) == 1
+    error = capsys.readouterr().err
+    assert "broker: " in error and "failover: the key is gone" in error
+    names = [item["drill"] for item in evidence(repo)["results"]]
+    assert names[-1] == "everything lost" and "one broker crashes" not in names
+
+
+def test_without_the_topics_the_drills_stop(
+    cluster: Cluster, deps: Any, repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster.add(r"logs -n kafka", "changes: 1\n")
+    assert me.main(["--root", str(repo)], deps) == 1
+    assert "provision: " in capsys.readouterr().err
+    assert [item["drill"] for item in evidence(repo)["results"]] == ["start"]
+
+
 def test_keep_leaves_the_cluster(cluster: Cluster, deps: Any, repo: Path) -> None:
     argv = ["--root", str(repo), "--keep", "--only", "memory", "--network", "own"]
     assert me.main(argv, deps) == 0
