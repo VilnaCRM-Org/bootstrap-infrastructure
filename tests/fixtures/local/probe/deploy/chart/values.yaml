@@ -18,6 +18,8 @@ vilna-service:
     limits:
       memory: 64Mi
 hook:
+  # A service behind the edge may have no Job at all (docs/platform-tenancy.md).
+  enabled: true
   exitCode: 0
   phase: PreSync
 secret:

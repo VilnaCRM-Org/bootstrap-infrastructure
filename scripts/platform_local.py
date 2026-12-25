@@ -427,9 +427,11 @@ def write_snapshot(run: Local) -> tuple[list[lc.Service], list[str]]:
             lc.allow_source(tree, service, GIT_URL)
         generated = {"namespaces": ld.namespaces_overlay(addons)}
         if ld.DATABASES in addons:
-            generated[ld.DATABASES] = _sealed_values(run, tree)
+            generated |= ld.database_values(tree, _sealed_values(run, tree))
         lc.apply_overlays(cfg.root, tree, services, addons, generated)
         lc.allow_controllers(tree, lc.uncontrolled(tree, services))
+        if ld.FLAGS in addons:
+            lc.share_class(tree, ld.FLAGS)
         if not (cfg.tree / ".git").is_dir():
             init = ["git", "init", "--quiet", "--initial-branch=main", str(cfg.tree)]
             run.call(init)
@@ -509,22 +511,24 @@ def start_platform(run: Local, services: Sequence[lc.Service]) -> None:
     names = ["root", *pt._addon_dirs(run.cfg.tree), *pt._tenancy_apps(run.cfg.tree)]
     _refresh(run, "--all")
     for name in addons:
-        if name in ld.MARKS:
+        if name in ld.GENERATED:
             _data_secrets(run, name)
     wait_applications(run, names, since)
-    _apply(run, _manifest(run, "local/cluster/dev-secrets.yaml"))
     for service in lc.uncontrolled(run.cfg.tree, chosen):
         _rollouts_controller(run, service)
 
 
 def _data_secrets(run: Local, addon: str) -> None:
     """Generate the Secrets of a store once, as soon as Argo CD made its namespace."""
-    space = ld.namespace(addon)
+    made = ld.secrets(addon, run.cfg.tree, run.deps.password)
     deadline = run.deps.monotonic() + run.cfg.timeout
-    run.kube.retry("wait", "--for=create", f"namespace/{space}", deadline=deadline)
-    if not _has(run, "secret", ld.MARKS[addon], "--namespace", space):
-        for item in ld.secrets(addon, run.cfg.tree, run.deps.password):
-            _apply(run, json.dumps(item))
+    for space in dict.fromkeys(item["metadata"]["namespace"] for item in made):
+        run.kube.retry("wait", "--for=create", f"namespace/{space}", deadline=deadline)
+    mark, space = ld.MARKS.get(addon), ld.namespace(addon)
+    if mark and _has(run, "secret", mark, "--namespace", space):
+        return
+    for item in made:
+        _apply(run, json.dumps(item))
 
 
 def _rollouts_controller(run: Local, service: lc.Service) -> None:
@@ -821,18 +825,12 @@ def choose(cfg: Config, names: Sequence[str]) -> tuple[list[Source], list[str]]:
 def _build(run: Local, service: lc.Service, checkout: Path) -> str:
     """Build the checkout and push the image to the local registry; its digest."""
     build = service.build
-    tag = f"{LOOPBACK}:{run.cfg.registry_port}/vilnacrm-org/{service.name}:local"
-    base = f"vilna-local/{service.name}:base" if build.wrapper else tag
-    argv = ["docker", "build", "--tag", base]
+    name = lc.published_name(service)
+    tag = f"{LOOPBACK}:{run.cfg.registry_port}/vilnacrm-org/{name}:local"
+    argv = ["docker", "build", "--tag", tag]
     argv += ["--file", str(checkout / build.dockerfile)]
     argv += ["--target", build.target] if build.target else []
-    argv += [part for item in build.args for part in ("--build-arg", item)]
     run.call([*argv, str(checkout)], BUILD_SECONDS)
-    if build.wrapper:
-        wrapper = run.cfg.root / build.wrapper
-        argv = ["docker", "build", "--tag", tag, "--file", str(wrapper)]
-        argv += ["--build-arg", f"SERVICE_IMAGE={base}", str(wrapper.parent)]
-        run.call(argv, BUILD_SECONDS)
     pushed = _PUSHED.search(run.call(["docker", "push", tag], BUILD_SECONDS))
     if pushed is None:
         raise pt.ToolError(f"docker push {tag} printed no digest")
@@ -880,24 +878,15 @@ def _check_dependencies(chart: Path) -> None:
 
 
 def _copy_chart(run: Local, service: lc.Service, checkout: Path, target: Path) -> None:
-    """The chart of the checkout with its library, or the local stand-in chart."""
-    root = run.cfg.root
+    """The chart of the checkout, with the library that it names."""
     chart = checkout / service.chart
-    own = not (chart / "Chart.yaml").is_file()
-    if own and not service.fallback_chart:
+    if not (chart / "Chart.yaml").is_file():
         raise pt.UsageError(f"{service.name}: {chart} has no Chart.yaml")
-    if not own:
-        _refuse_symlinks(checkout, chart)
+    _refuse_symlinks(checkout, chart)
     ignore = shutil.ignore_patterns("charts", "tests")
-    shutil.copytree(
-        root / service.fallback_chart if own else chart, target, ignore=ignore
-    )
-    if own:
-        library = target / "charts" / "vilna-service"
-        shutil.copytree(root / "charts/vilna-service", library)
-    else:
-        _check_dependencies(target)
-        run.call([run.tools["helm"], "dependency", "build", str(target)], 300)
+    shutil.copytree(chart, target, ignore=ignore)
+    _check_dependencies(target)
+    run.call([run.tools["helm"], "dependency", "build", str(target)], 300)
 
 
 def _pull_chart(run: Local, service: lc.Service, target: Path) -> None:
@@ -905,10 +894,11 @@ def _pull_chart(run: Local, service: lc.Service, target: Path) -> None:
     work = run.cfg.state / "pull" / service.name
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    url = f"oci://{lc.IMAGE_PREFIX}/charts/{service.name}@{service.released['chart']}"
+    name = lc.published_name(service)
+    url = f"oci://{lc.IMAGE_PREFIX}/charts/{name}@{service.released['chart']}"
     argv = [run.tools["helm"], "pull", url, "--untar", "--untardir", str(work)]
     run.call(argv, 300)
-    shutil.move(work / service.name, target)
+    shutil.move(work / name, target)
 
 
 def _application(service: lc.Service, values: Sequence[str]) -> dict[str, Any]:
@@ -1060,11 +1050,25 @@ def check_policies(run: Local) -> None:
         run.kube.run(*argv, input_text=empty)
         run.kube.run(*argv, input_text=secret)
     except pt.ToolError as exc:
-        if "vilna-local-service-secrets" not in str(exc) or "without-data" in str(exc):
+        if "vilna-tenancy-secrets" not in str(exc) or "without-data" in str(exc):
             raise
         note("a Secret with data from a service repository is refused")
         return
     raise pt.E2EError("a Secret with data from a service repository was admitted")
+
+
+def check_dev_secrets(run: Local) -> None:
+    """FR-55: every Secret that this script made for an add-on has the label."""
+    saved = json.loads((run.cfg.state / SELECTION).read_text("utf-8"))
+    addons, _absent = ld.expand(run.cfg.root, saved["addons"])
+    for addon in [name for name in addons if name in ld.GENERATED]:
+        for item in ld.secrets(addon, run.cfg.tree, run.deps.password):
+            name, space = (item["metadata"][key] for key in ("name", "namespace"))
+            label = 'go-template={{index .metadata.labels "vilna.io/dev-secret"}}'
+            argv = ("--namespace", space, "get", "secret", name, "-o", label)
+            if run.kube.run(*argv).strip() != "true":
+                raise pt.E2EError(f"Secret {space}/{name} lacks vilna.io/dev-secret")
+        note(f"the Secrets of {addon} have the label vilna.io/dev-secret")
 
 
 def memory(run: Local) -> dict[str, str]:
@@ -1159,6 +1163,7 @@ def cmd_test(_args: argparse.Namespace, cfg: Config, deps: Deps) -> dict[str, An
     if status != 200 or DEMO_EMAIL not in body:
         raise pt.E2EError(f"the API has no seed data (status {status})")
     check_policies(run)
+    check_dev_secrets(run)
     return {"services": [item.name for item in services]}
 
 

@@ -1,4 +1,5 @@
 {{- $service := index .Values "vilna-service" }}
+{{- if .Values.hook.enabled }}
 # PreSync runs before the new version, like the migration of a service.
 apiVersion: batch/v1
 kind: Job
@@ -32,3 +33,4 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+{{- end }}

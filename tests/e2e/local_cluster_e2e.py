@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
 """End-to-end tests of the local cluster with real Docker and k3d (E10, S36.32).
 
-    uv run python tests/e2e/local_cluster_e2e.py start|tilt|faults
+    uv run python tests/e2e/local_cluster_e2e.py start|tilt|faults|backends
 
 ``start`` is the way of a developer on a clean computer: a missing program is named,
 one command starts the cluster, the hosts answer, and a second start works. ``tilt``
 runs Tilt with a test service. ``faults`` proves that a broken hook Job and a Secret
-with data stop an install. Every scenario deletes its cluster.
+with data stop an install. ``backends`` turns on the services that wait for their
+images, each with a stand-in, together with the website, the CRM and the data tier.
+Every scenario deletes its cluster.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = str(ROOT / "scripts" / "platform_local.py")
@@ -26,9 +31,21 @@ STATE = ROOT / ".artifacts" / "local-cluster"
 # One cluster per scenario, so that they can run side by side.
 SCENARIO = sys.argv[1] if len(sys.argv) > 1 else "start"
 NAME = f"e2e-{SCENARIO}"
-OFFSET = {"start": 0, "tilt": 1, "faults": 2}.get(SCENARIO, 0)
+OFFSET = {"start": 0, "tilt": 1, "faults": 2, "backends": 3}.get(SCENARIO, 0)
 PORTS = ("--http-port", str(8180 + OFFSET), "--registry-port", str(5180 + OFFSET))
-ADDONS = "databases,kafka,valkey,flags"
+BACKENDS = ("user-service", "api-gateway", "notification-service", "core-service")
+# The class of the network rules and the address of each store. A service reaches one
+# only with the class in its own chart and in its tenant.
+STORES = {
+    "databases": ("databases", "pg-rw.databases.svc", 5432),
+    "kafka": ("kafka", "kafka.kafka-test.svc", 9093),
+    "valkey": ("valkey", "valkey-0.valkey-test.svc", 6379),
+    "flags": ("flags", "flags.flags.svc", 1031),
+}
+HISTORY = ("valkey-history", "valkey-history.valkey-test.svc", 6379)
+CONNECT = (
+    "import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 10)"
+)
 
 
 def run(
@@ -44,7 +61,7 @@ def run(
     print(output[-12000:], flush=True)
     lines = result.stdout.strip().splitlines()
     last = lines[-1] if lines else ""
-    return result.returncode, output, json.loads(last) if last[:1] == "{" else {}
+    return result.returncode, output, json.loads(last) if last.startswith("{") else {}
 
 
 def expect(condition: bool, message: str) -> None:
@@ -65,7 +82,7 @@ def start(services: Sequence[str]) -> None:
     empty.mkdir(parents=True, exist_ok=True)
     code, output, _ = run("up", env={**os.environ, "PATH": str(empty)})
     expect(code == 2 and "docker is not installed" in output, "Docker is named")
-    chosen = ("--services", ",".join(services), "--with", ADDONS)
+    chosen = ("--services", ",".join(services))
     code, _, last = run("up", *chosen)
     expect(code == 0 and last["services"] == list(services), "one command starts it")
     if "openQuestion" in last:
@@ -97,7 +114,7 @@ def faults(_services: Sequence[str]) -> None:
     for name, reason in (
         ("broken-hook", "probe-svc-migrate"),
         ("broken-hook-after", "probe-svc-migrate"),
-        ("secret", "vilna-local-service-secrets"),
+        ("secret", "vilna-tenancy-secrets"),
     ):
         code, output, _ = run("install", "probe-svc", *file(name))
         errors = [line for line in output.splitlines() if line.startswith("error: ")]
@@ -105,10 +122,76 @@ def faults(_services: Sequence[str]) -> None:
         expect(not (STATE / NAME).exists(), "its cluster is deleted")
 
 
+def stores(name: str, needs: Sequence[str]) -> list[tuple[str, str, int]]:
+    """The stores of a service that this checkout has already."""
+    found = {**STORES}
+    if name == "notification-service":
+        found["valkey"] = HISTORY
+    return [found[item] for item in needs if (ROOT / "platform/addons" / item).is_dir()]
+
+
+def stand_ins(folder: Path) -> tuple[Path, dict[str, list[tuple[str, str, int]]]]:
+    """``local/services.yaml`` with every switch on and a stand-in as each checkout."""
+    document = yaml.safe_load((ROOT / "local/services.yaml").read_text("utf-8"))
+    reach = {}
+    for name, entry in document["services"].items():
+        entry["path"] = str(folder / "no-checkout")
+        if name not in BACKENDS:
+            continue
+        expect(entry["enabled"] is False, f"{name} is off")
+        reach[name] = stores(name, entry["needs"])
+        classes = [item[0] for item in reach[name]]
+        library = {"name": name, "egress": {"classes": classes}}
+        # A service behind the edge may have no Job (docs/platform-tenancy.md).
+        hook = {"enabled": name != "api-gateway"}
+        entry |= {"enabled": True, "path": str(FIXTURES / "probe")}
+        entry["values"] = {"vilna-service": library, "hook": hook}
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.copytree(FIXTURES / "backends/tenants", folder / "tenants")
+    target = folder / "services.yaml"
+    target.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    return target, reach
+
+
+def connect(name: str, host: str, port: int) -> bool:
+    """Whether a pod of the service opens a connection to a store."""
+    kubectl = next(STATE.glob("tools-*/bin/kubectl"))
+    argv = [str(kubectl), "--kubeconfig", str(STATE / NAME / "kubeconfig")]
+    argv += ["--namespace", f"{name}-test"]
+    pods = subprocess.run(
+        [*argv, "get", "pods", "--field-selector=status.phase=Running", "-o", "name"],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout.split()
+    command = ["--", "python3", "-c", CONNECT, host, str(port)]
+    result = subprocess.run(
+        [*argv, "exec", pods[0], *command], text=True, capture_output=True, check=False
+    )
+    print(result.stderr[-500:], flush=True)
+    return result.returncode == 0
+
+
+def backends(_services: Sequence[str]) -> None:
+    """FR-55, S10.2, S10.4: the whole product, stand-ins for the missing images."""
+    services, reach = stand_ins(STATE / "stand-ins")
+    code, _, last = run("up", "--services-file", str(services), "--with", "flags")
+    expect(code == 0, "every service starts from its switch")
+    expect(set(last["services"]) == {"website", "crm", *BACKENDS}, "none is skipped")
+    expect("openQuestion" not in last, "the whole product starts within 15 minutes")
+    print(f"whole product: {json.dumps(last)}", flush=True)
+    code, _, _ = run("test", "--services-file", str(services))
+    expect(code == 0, "hosts, seed data and the labels of the Secrets")
+    for name, addresses in reach.items():
+        for _, host, port in addresses:
+            expect(connect(name, host, port), f"{name} reaches {host}:{port}")
+
+
 SCENARIOS: dict[str, Callable[[Sequence[str]], None]] = {
     "start": start,
     "tilt": tilt,
     "faults": faults,
+    "backends": backends,
 }
 
 

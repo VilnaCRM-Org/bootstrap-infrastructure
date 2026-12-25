@@ -45,8 +45,9 @@ jobs:
       fail-fast: false
       matrix:
         # start: a clean computer (S10.1, S10.4, S10.5); tilt: S10.3; faults: a broken
-        # hook Job and a Secret with data (S36.32, S10.2).
-        scenario: [start, tilt, faults]
+        # hook Job and a Secret with data (S36.32, S10.2); backends: the whole product
+        # with stand-ins for the services without an image (S10.2, S10.4).
+        scenario: [start, tilt, faults, backends]
     steps:
       - name: Check out the repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -69,8 +70,8 @@ jobs:
           tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
 
-      # A checkout beside this one, as local/services.yaml expects it. The website has none
-      # here, so it runs from its released image.
+      # A checkout beside this one, as local/services.yaml expects it, so the CRM is built.
+      # The website has none here, so it runs from its released image.
       - name: Clone the CRM
         if: matrix.scenario == 'start'
         run: git clone --depth 1 https://github.com/VilnaCRM-Org/crm.git ../crm

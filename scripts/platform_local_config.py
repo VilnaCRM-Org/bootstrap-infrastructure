@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import platform_services as ps
 import platform_tree as pt
 import yaml
 
@@ -54,14 +55,12 @@ _SERVICE_KEYS = {
     "enabled",
     "host",
     "chart",
-    "fallbackChart",
     "build",
     "released",
     "needs",
     "values",
 }
-_BUILD_KEYS = {"args", "dockerfile", "target", "wrapper"}
-_ARGUMENT = re.compile(r"[A-Z][A-Z0-9_]*=[A-Za-z0-9._:/@+-]+")
+_BUILD_KEYS = {"dockerfile", "target"}
 
 
 @dataclass(frozen=True)
@@ -70,8 +69,6 @@ class Build:
 
     dockerfile: str = "Dockerfile"
     target: str = ""
-    wrapper: str = ""
-    args: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -84,7 +81,6 @@ class Service:
     enabled: bool
     host: str = ""
     chart: str = "deploy/chart"
-    fallback_chart: str = ""
     build: Build = Build()
     released: Mapping[str, str] = field(default_factory=dict)
     needs: tuple[str, ...] = ()
@@ -128,16 +124,9 @@ def _released(entry: Any) -> dict[str, str]:
 
 def _build(raw: Any) -> Build:
     entry = _known(raw, _BUILD_KEYS, "build")
-    given = _known(entry.get("args", {}), set(entry.get("args", {})), "build.args")
-    args = tuple(f"{key}={value}" for key, value in given.items())
-    for item in args:
-        if not _ARGUMENT.fullmatch(item):
-            raise pt.UsageError(f"build argument {item!r} is malformed")
     return Build(
         dockerfile=_text(entry, "dockerfile", _RELATIVE) or Build.dockerfile,
         target=_text(entry, "target", _RELATIVE),
-        wrapper=_text(entry, "wrapper", _RELATIVE),
-        args=args,
     )
 
 
@@ -159,7 +148,6 @@ def _service(name: Any, raw: Any) -> Service:
         enabled=entry["enabled"],
         host=_text(entry, "host", _HOST),
         chart=_text(entry, "chart", _RELATIVE) or Service.chart,
-        fallback_chart=_text(entry, "fallbackChart", _RELATIVE),
         build=_build(entry.get("build", {})),
         released=_released(entry.get("released", {})),
         needs=tuple(str(item) for item in entry.get("needs", [])),
@@ -272,7 +260,10 @@ def service_values(service: Service, digest: str, suffix: str) -> dict[str, Any]
     it by. The canary itself stays on, so a page reaches the pods as in test.
     """
     library: dict[str, Any] = {
-        "image": {"repository": f"{IMAGE_PREFIX}/{service.name}", "digest": digest},
+        "image": {
+            "repository": f"{IMAGE_PREFIX}/{published_name(service)}",
+            "digest": digest,
+        },
         "replicas": 1,
         "priorityClassName": "vilna-test",
         "canary": {"steps": [{"setWeight": 100}]},
@@ -361,6 +352,27 @@ def apply_overlays(
         target.write_text(text, encoding="utf-8")
 
 
+def published_name(service: Service) -> str:
+    """The name of the image and the chart, which the admission policies compare.
+
+    It is the name of the service. Pull request 910 adds ``repository`` with the one
+    exception, the gateway; until it is merged the policies know no exception.
+    """
+    repository = getattr(ps, "repository", str)
+    return repository(service.name)
+
+
+def share_class(tree: Path, name: str) -> None:
+    """Let the services of test reach the namespace ``name``, not ``name``-test.
+
+    The flag relay has one namespace on each cluster, so turning it on includes this
+    step (pull request 904).
+    """
+    target = tree / "platform/tenancy/values.yaml"
+    values = merge(pt._load_yaml_file(target), {"classes": {name: {"shared": True}}})
+    target.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+
+
 def allow_controllers(tree: Path, services: Sequence[Service]) -> None:
     """Let the policies admit the exact binding of each extra controller."""
     target = tree / pt.ADDONS_DIR / "admission-policies" / "values-local.yaml"
@@ -436,18 +448,6 @@ def _literal_images(name: str, text: str) -> list[str]:
     ]
 
 
-def _library_version(root: Path) -> list[str]:
-    """A chart of this repository uses the library beside it."""
-    library = pt._load_yaml_file(root / "charts/vilna-service/Chart.yaml")["version"]
-    found = []
-    for path in sorted((root / LOCAL_DIR / "charts").glob("*/Chart.yaml")):
-        for item in pt._load_yaml_file(path).get("dependencies", []):
-            if item["version"] != library:
-                name = path.relative_to(root)
-                found.append(f"{name}: {item['name']} must be {library}")
-    return found
-
-
 def check(root: Path) -> list[str]:
     """All findings of the committed local files; needs no network and no cluster."""
     found: list[str] = []
@@ -463,4 +463,4 @@ def check(root: Path) -> list[str]:
             found += _literal_images(name, text)
     load_services(root / SERVICES_FILE)
     images(root)
-    return found + _library_version(root)
+    return found

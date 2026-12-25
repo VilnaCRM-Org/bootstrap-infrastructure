@@ -2,9 +2,7 @@
 # this repository. `make stack-up` starts the enabled ones; SERVICES=a,b picks others.
 #
 #   chart         chart directory in the checkout
-#   fallbackChart chart of this repository, used while the checkout has none
-#   build         Docker build of the checkout; `args` are its build arguments and
-#                 `wrapper` is a Dockerfile of this repository on top of the image
+#   build         Docker build of the checkout
 #   released      used when there is no checkout; both digests are on GHCR
 #   needs         add-ons of platform/addons that the service needs
 #   values        chart values on top of the common local ones; ${HTTP_PORT_SUFFIX} is
@@ -21,8 +19,8 @@ services:
       dockerfile: Dockerfile
       target: serving
     released:
-      chart: sha256:2d22acfbe8668188cfeff4f23835b3f15df16064fbb1c76fdc858b6a49d4b539
-      image: sha256:71996128b498d2129af15654a229f1c837497e6c0ff1bc7a426320c34c71c152
+      chart: sha256:5f2ea0e1c30afdb41aeda9fdcbd7f3924cb73ee25279b7fbb29c7f728537d424
+      image: sha256:39a80510766bd8db1b52cfbf21b7fb103ee85dca312a864e3731c4a6951d975e
     needs: []
     values:
       runtimeConfig:
@@ -34,23 +32,22 @@ services:
     enabled: true
     host: crm.localhost
     chart: deploy/chart
-    fallbackChart: local/charts/crm
     build:
       dockerfile: Dockerfile
-      target: production
-      # Alpine removed the version that the Dockerfile pins (1.37.0-r32), so the build
-      # fails without this. Remove it when the CRM raises its pin.
-      args:
-        BUSYBOX_VERSION: 1.37.0-r35
-      wrapper: local/images/crm/Dockerfile
+      target: serving
+    released:
+      chart: sha256:5f706bc19f0b4a1d5e7138e77b916de9d8f9767b6c33baf31dd5da7d152cee55
+      image: sha256:912594ec40f0fb8ee8deeccd2292a9154b5963e13bede47edc2d3344eb0e833e
     needs: []
     values:
-      vilna-service:
-        config:
-          APP_CONFIG_API_BASE_URL: http://api.localhost${HTTP_PORT_SUFFIX}
-          APP_CONFIG_GRAPHQL_URL: http://api.localhost${HTTP_PORT_SUFFIX}/graphql
+      runtimeConfig:
+        apiBaseUrl: http://api.localhost${HTTP_PORT_SUFFIX}
+        graphqlUrl: http://api.localhost${HTTP_PORT_SUFFIX}/graphql
+        notificationEventsUrl: http://api.localhost${HTTP_PORT_SUFFIX}
   # Off until their images and charts are published. Turning one on also needs its entry in
   # platform/tenancy/tenants. The gateway then replaces the stand-in behind api.localhost.
+  # The scenario `backends` of tests/e2e/local_cluster_e2e.py turns each one on with a
+  # stand-in for its checkout.
   user-service:
     repository: VilnaCRM-Org/user-service
     path: ../user-service
@@ -58,7 +55,7 @@ services:
     chart: deploy/chart
     build:
       dockerfile: Dockerfile
-    needs: [databases, kafka, valkey]
+    needs: [databases, kafka, valkey, flags]
   api-gateway:
     repository: VilnaCRM-Org/api-gateway-service
     path: ../api-gateway-service
@@ -66,7 +63,7 @@ services:
     chart: deploy/chart
     build:
       dockerfile: Dockerfile
-    needs: [databases, kafka]
+    needs: [databases, kafka, valkey]
   notification-service:
     repository: VilnaCRM-Org/notification-service
     path: ../notification-service
@@ -74,7 +71,7 @@ services:
     chart: deploy/chart
     build:
       dockerfile: Dockerfile
-    needs: [databases, kafka, valkey]
+    needs: [kafka, valkey]
   core-service:
     repository: VilnaCRM-Org/core-service
     path: ../core-service
@@ -82,4 +79,4 @@ services:
     chart: deploy/chart
     build:
       dockerfile: Dockerfile
-    needs: [databases, kafka]
+    needs: [databases, kafka, valkey, flags]

@@ -21,7 +21,7 @@ make stack-up
 | Address | What answers |
 | --- | --- |
 | `http://website.localhost` | The website, from `../website`, or its released image without a checkout |
-| `http://crm.localhost` | The CRM, built from `../crm`; without that checkout it is skipped with a note |
+| `http://crm.localhost` | The CRM, from `../crm`, or its released image without a checkout |
 | `http://api.localhost` | A stand-in for the API gateway with seed data, until the image of the gateway is published |
 
 Browsers send every `*.localhost` name to your own computer. If another program does not,
@@ -38,28 +38,30 @@ add the name to `/etc/hosts`.
 | `make stack-stop` | Stops the cluster and keeps images and data; `make stack-up` continues |
 | `make stack-down` | Deletes the cluster, its registry and its data |
 
-Every command except `make stack-tilt` ends with one line of JSON. The script ends with code 1 when something did not
-work, 2 when something is missing on your computer, and 3 when a tool failed. `make` itself
-ends with 2 for each of them; its message shows the code of the script.
+Every command except `make stack-tilt` ends with one line of JSON. The script ends with code 1
+when something did not work, 2 when something is missing on your computer, and 3 when a tool
+failed. `make` itself ends with 2 for each of them; its message shows the code of the script.
 
 All ports listen on `127.0.0.1` only. The kubeconfig is
 `.artifacts/local-cluster/vilna-local/kubeconfig`; `~/.kube/config` stays as it is.
 
 ## Computer and times
 
-Measured on 2026-12-24 in a Linux container with 4 CPUs and 15 GB of memory, with the images
+Measured on 2026-12-25 in a Linux container with 4 CPUs and 15 GB of memory, with the images
 in a cache beside the cluster:
 
 | Case | Time | Memory of the cluster |
 | --- | --- | --- |
-| New cluster with the website and the CRM | 2 min 20 s: cluster 17 s, platform 94 s, API 4 s, website 8 s, CRM 16 s | 2.3 GiB |
-| The same cluster again after `make stack-stop` | 1 min 2 s | 1.7 GiB |
-| New cluster with the website, databases, Kafka, Valkey and flags | 2 min 58 s: cluster 18 s, platform 143 s, API 3 s, website 14 s | 3.2 GiB |
+| New cluster with the website and the CRM | 2 min 12 s: cluster 17 s, platform 87 s, API 4 s, website 15 s, CRM 10 s | 2.3 GiB |
+| The same cluster again after `make stack-stop` | 1 min 8 s | 1.6 GiB |
+| New cluster with all six services, without the data tier | 3 min 40 s: cluster 26 s, platform 99 s, API 4 s, services 92 s | 2.9 GiB |
+| New cluster with all six services, databases, Kafka, Valkey and flags | 4 min 13 s: cluster 15 s, platform 145 s, API 4 s, services 90 s | 3.8 GiB |
 
-With other work on the same 4 CPUs, a second cluster for example, the first case took up to
-3 min 17 s. The third row is from a copy with the open changes that add these four add-ons; until they
-are merged, the script skips them. The CRM image was in the build cache of Docker, and the
-website came from its release. A first build adds about 42 s for the CRM and 2 min 20 s for
+In the first two rows a second cluster ran beside it, and both images were in the build cache
+of Docker; in an earlier run with more work beside it the first case took 3 min 17 s. In the
+last two rows a small test service stands in for each of the four services that have no image
+yet, so the real ones need more. The last row is from a copy with the open changes that add
+the four add-ons; until they are merged, the script skips them. A first build adds about 42 s for the CRM and 2 min 20 s for
 the website, without the download of their base images. The build of the website needs up to
 2.4 GiB more memory while it runs.
 
@@ -67,7 +69,7 @@ The minimum is a computer with 4 CPUs, 8 GB of memory of which Docker gets 6 GB,
 free disk. That is the default set with a build of the website (4.7 GiB) and some room; no
 such computer was tried. With the data tier take 16 GB. A laptop with 16 GB runs everything,
 so the default set of services is not made smaller for memory. The add-ons of the data tier
-stay off by default, because no service uses them yet.
+stay off by default, because no service that is on uses them.
 
 A first start also downloads the images: about 1 GB with the data tier, and those of k3d and
 of the builds. On a slow line that decides the time.
@@ -102,16 +104,17 @@ turn a service on:
    Without it there is no namespace and no Argo CD project, and the script says so.
 3. Set `enabled: true`.
 
-The CRM has no chart yet. Until it has one, `local/charts/crm` and `local/images/crm` stand
-in: the image adds what the platform asks for, a user with a number and port 8080. Delete
-both and the two keys in `local/services.yaml` when the CRM brings its own.
+Each of the four switches is tested before its images exist: the scenario `backends` of
+`tests/e2e/local_cluster_e2e.py` turns all of them on, with a small test service in place of
+each checkout. It proves the entry, the namespace, the controller, the deployment and the way
+to the stores that the entry names under `needs`. It does not prove the service itself.
 
 Argo Rollouts has one controller per service in test and prod. A service without one gets it
 from the script, with the same chart and with exactly one entry in the admission policies of
 the snapshot.
 
-The chart of the website accepts only the hosts of test and prod. The script adds the local
-host to the schema of its copy.
+The charts of the website and the CRM accept only the hosts of test and prod. The script adds
+the local host to the schema of its copy.
 
 ## Databases, Kafka, Valkey and flags
 
@@ -125,10 +128,14 @@ turns it on by itself. The cluster remembers the choice until `make stack-down`.
 
 | Add-on | Namespace | Generated Secrets |
 | --- | --- | --- |
-| `databases` | `databases` | A sealing key, and one `<name>-login` per database; backups are off |
+| `databases` | `databases` | A sealing key, and one `<name>-login` per database; backups are off. A service whose migration needs the password gets a copy in its namespace, as soon as the add-ons may write there |
 | `kafka` | `kafka-test` | `kafka-tls`, `kafka-admin` |
 | `valkey` | `valkey-test` | `valkey-tls`, `valkey-acl` and `valkey-passwords` with the passwords in clear |
 | `flags` | `flags` | None; the flags come from the chart |
+
+A service gets into a store only when its tenant in `platform/tenancy/tenants` names the
+store under `egress`. For `flags` the script also opens the one namespace that the relay has
+on a cluster, which test does when it turns the relay on.
 
 The databases are empty. Their tables and test data come from the migrations of the services.
 
@@ -136,14 +143,15 @@ The databases are empty. Their tables and test data come from the migrations of 
 
 Every key and password is generated on your computer and goes into the cluster only. The
 script never writes one in clear to disk or to its output, except for `make stack-password`. The
-Secrets that it creates have the label `vilna.io/dev-secret: "true"`. The controller of
-Sealed Secrets makes the `<name>-login` ones, and they have no such label.
+Secrets that it creates have the label `vilna.io/dev-secret: "true"`. This includes the
+`<name>-login` ones: the script creates them without a password, and the controller of Sealed
+Secrets adds it. `make stack-test` checks the label.
 
 A chart of a checkout may hold no symlink, and its dependencies must come from
 `oci://ghcr.io/vilnacrm-org/`, so it cannot read other files of your computer.
 
-A chart of a service must not bring a Secret with data. Argo CD is refused when it tries to
-write one into the namespace of a service (`local/cluster/dev-secrets.yaml`).
+A chart of a service must not bring a Secret with data. The admission policy
+`vilna-tenancy-secrets` refuses it, as in test ([Admission policies](admission-policies.md)).
 
 `make stack-check` reads the files under `local/` and the `Tiltfile` and fails when one of
 them names an AWS host, an ARN, an AWS variable or a key. The unit tests run it for every
@@ -176,8 +184,8 @@ jobs:
 ```
 
 It runs code of the pull request, so it takes no secret, its token only reads, and it refuses
-`pull_request_target`. A hook that runs after the installation counts too. The service needs its entries in `local/services.yaml` and in the
-tenancy catalog. A service behind the edge may have no Job at all, see
+`pull_request_target`. A hook that runs after the installation counts too. The service needs
+its entries in `local/services.yaml` and in the tenancy catalog. A service behind the edge may have no Job at all, see
 [Platform tenancy](platform-tenancy.md).
 
 To run the same on your computer:
@@ -190,7 +198,8 @@ make stack-install SERVICE=crm STACK_NAME=pr HTTP_PORT=8090 REGISTRY_PORT=5113
 
 - Unit tests: `tests/unit/test_platform_local*.py`, part of `make test-platform-tree`.
 - `local-cluster.yml` runs `tests/e2e/local_cluster_e2e.py` on a clean GitHub runner: a full
-  start, Tilt with a test service, and three installs that must fail. It is informational and
+  start, Tilt with a test service, three installs that must fail, and the whole product with
+  stand-ins for the services without an image. It is informational and
   runs only when a file that it uses changes, `platform/` included.
 
 ## When something does not work

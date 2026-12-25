@@ -122,5 +122,5 @@ def test_the_local_cluster_runs_when_its_parts_change() -> None:
     assert {f".github/workflows/{path.name}" for path in (INSTALL, LOCAL)} <= paths
     jobs = load(LOCAL)["jobs"]
     scenarios = jobs["scenario"]["strategy"]["matrix"]["scenario"]
-    assert scenarios == ["start", "tilt", "faults"]
+    assert scenarios == ["start", "tilt", "faults", "backends"]
     assert jobs["service-install"]["uses"] == "./.github/workflows/service-install.yml"

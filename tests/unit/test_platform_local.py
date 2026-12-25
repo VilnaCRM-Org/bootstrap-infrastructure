@@ -33,7 +33,7 @@ PAGES = {
     "crm.localhost": "<HTML>",
     "api.localhost": '{"service": "local-api"}',
 }
-REFUSAL = "ValidatingAdmissionPolicy 'vilna-local-service-secrets' denied the request"
+REFUSAL = "ValidatingAdmissionPolicy 'vilna-tenancy-secrets' denied the request"
 CONTROLLER_YAML = (
     "kind: Deployment\nmetadata: {name: controller}\napiVersion: apps/v1\n"
 )
@@ -103,7 +103,8 @@ class World:
             rows = (f"k3d-{NAME}-server-0", f"{NAME}-registry", "other")
             return "".join(f"{row}\t1GiB / 15GiB\n" for row in rows)
         if "helm pull" in line:
-            folder = Path(argv[argv.index("--untardir") + 1]) / "website"
+            folder = Path(argv[argv.index("--untardir") + 1])
+            folder /= argv[argv.index("pull") + 1].split("@")[0].split("/")[-1]
             folder.mkdir()
             (folder / "values.yaml").write_text("{}\n", encoding="utf-8")
         if "get applications.argoproj.io -o json" in line:
@@ -190,6 +191,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
         (root / name).symlink_to(ROOT / name)
     (tmp_path / "crm").mkdir()
     (tmp_path / "crm/Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    crm_chart(tmp_path)
     monkeypatch.setattr(pl, "ROOT", root)
     monkeypatch.setattr(pt, "bootstrap", lambda *_args: print("bootstrap"))
     found = World(root)
@@ -301,34 +303,24 @@ def test_up_starts_everything_and_measures_it(
     assert "released" in err
 
 
-def test_the_crm_is_built_with_the_local_chart(
+def test_a_checkout_is_built_and_uses_its_own_chart(
     world: World, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(world, capsys, "up", "--services", "crm")[0] == 0
-    builds = [item for item in world.lines() if item.startswith("docker build")]
-    assert "--build-arg BUSYBOX_VERSION=" in builds[0] and "--target" in builds[0]
-    assert "SERVICE_IMAGE=vilna-local/crm:base" in builds[1]
+    [build] = [item for item in world.lines() if item.startswith("docker build")]
+    assert "--target serving" in build and "/vilnacrm-org/crm:local" in build
+    assert any("helm dependency build" in item for item in world.lines())
     chart = world.tree / "services/crm"
-    assert (chart / "charts/vilna-service/Chart.yaml").is_file()
+    text = (chart / "Chart.yaml").read_text("utf-8")
+    assert yaml.safe_load(text) == {"name": "crm"}
     values = yaml.safe_load((chart / "values-generated.yaml").read_text("utf-8"))
     assert values["vilna-service"]["image"]["digest"] == DIGEST
+    assert values["runtimeConfig"]["apiBaseUrl"] == "http://api.localhost"
     [text] = world.sent('"kind": "Application"')
     spec = json.loads(text)["spec"]
     assert spec["project"] == spec["destination"]["namespace"] == "crm-test"
     assert spec["source"]["repoURL"] == pl.GIT_URL
     assert spec["source"]["helm"]["valueFiles"][-1] == "values-generated.yaml"
-
-
-def test_a_checkout_with_a_chart_uses_its_own(
-    world: World, capsys: pytest.CaptureFixture[str], tmp_path: Path
-) -> None:
-    chart = tmp_path / "crm/deploy/chart"
-    chart.mkdir(parents=True)
-    (chart / "Chart.yaml").write_text("name: crm\n", encoding="utf-8")
-    assert main(world, capsys, "up", "--services", "crm")[0] == 0
-    assert any("helm dependency build" in item for item in world.lines())
-    text = (world.tree / "services/crm/Chart.yaml").read_text("utf-8")
-    assert yaml.safe_load(text) == {"name": "crm"}
 
 
 def test_a_checkout_without_a_chart_is_refused(
@@ -351,11 +343,16 @@ def test_a_push_without_a_digest_fails(
 def test_a_missing_checkout_is_reported_with_its_repository(
     world: World, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    services = yaml.safe_load((ROOT / "local/services.yaml").read_text("utf-8"))
+    del services["services"]["crm"]["released"]
+    file = tmp_path / "services.yaml"
+    file.write_text(yaml.safe_dump(services, sort_keys=False), encoding="utf-8")
     (tmp_path / "crm/Dockerfile").unlink()
-    code, last, err = main(world, capsys, "up")
+    argv = ("up", "--services-file", str(file))
+    code, last, err = main(world, capsys, *argv)
     assert code == 0 and last["skipped"] == ["crm"]
     assert "git clone https://github.com/VilnaCRM-Org/crm.git ../crm" in err
-    code, _, err = main(world, capsys, "up", "--services", "crm")
+    code, _, err = main(world, capsys, *argv, "--services", "crm")
     assert code == 2 and "no checkout of VilnaCRM-Org/crm" in err
 
 
@@ -446,8 +443,9 @@ def with_data_add_ons(world: World) -> None:
     pl.shutil.copytree(ROOT / "platform", world.root / "platform")
     values = {
         "kafka": {},
-        "databases": {"databases": {"core": {}}},
+        "databases": {"databases": {"core": {"namespace": "core-service"}}},
         "valkey": {"users": {"cache": [{"name": "a"}]}},
+        "flags": {},
     }
     for name, content in values.items():
         folder = world.root / pt.ADDONS_DIR / name
@@ -478,6 +476,7 @@ def test_the_data_tier_gets_generated_secrets_once(
     assert databases["cluster"]["enabled"] is True and len(sealed) > 100
     assert len(world.sent("kafka-admin")) == len(world.sent("valkey-acl")) == 1
     assert len(world.sent("sealing-key-bootstrap")) == 1
+    assert len(world.sent("core-login")) == 1
     # Nothing that was generated is in the repository that the cluster serves.
     grep = ["git", "-C", str(world.tree), "grep", "-q", "generated-password"]
     assert subprocess.run(grep, check=False).returncode == 1
@@ -489,6 +488,36 @@ def test_the_data_tier_gets_generated_secrets_once(
     assert not world.sent("kafka-admin") and not world.sent("sealing-key-bootstrap")
     again = yaml.safe_load((folder / "databases/values-local.yaml").read_text())
     assert again == databases
+
+
+def test_the_services_reach_the_one_namespace_of_the_flags(
+    world: World, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with_data_add_ons(world)
+    file = world.tree / "platform/tenancy/values.yaml"
+    before = yaml.safe_load((ROOT / "platform/tenancy/values.yaml").read_text("utf-8"))
+    assert main(world, capsys, "up", "--services", "website")[0] == 0
+    assert yaml.safe_load(file.read_text("utf-8")) == before
+    argv = ("up", "--services", "website", "--with", "flags")
+    assert main(world, capsys, *argv)[0] == 0
+    before["classes"]["flags"]["shared"] = True
+    assert yaml.safe_load(file.read_text("utf-8")) == before
+
+
+def test_test_checks_the_label_of_the_generated_secrets(
+    world: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_data_add_ons(world)
+    argv = ("up", "--services", "website", "--with", "kafka,databases")
+    assert main(world, capsys, *argv)[0] == 0
+    monkeypatch.setattr(pl, "check_policies", lambda _run: None)
+    world.answers["get secret"] = "true"
+    code, _, err = main(world, capsys, "test")
+    assert code == 0 and "the Secrets of databases have the label" in err
+    world.answers["get secret core-login"] = "<no value>"
+    world.answers = dict(reversed(world.answers.items()))
+    code, _, err = main(world, capsys, "test")
+    assert code == 1 and "Secret databases/core-login lacks" in err
 
 
 # -------------------------------------------------------------- other commands
@@ -779,7 +808,7 @@ def test_another_user_can_read_the_served_repository(
 
 def crm_chart(tmp_path: Path, text: str = "name: crm\n") -> Path:
     chart = tmp_path / "crm/deploy/chart"
-    (chart / "files").mkdir(parents=True)
+    (chart / "files").mkdir(parents=True, exist_ok=True)
     (chart / "Chart.yaml").write_text(text, "utf-8")
     return chart
 

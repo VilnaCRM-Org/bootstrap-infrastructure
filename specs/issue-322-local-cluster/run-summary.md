@@ -8,9 +8,9 @@ guide is `docs/local-cluster.md`; this file keeps the decisions and the evidence
 | Story | Where | Proof |
 | --- | --- | --- |
 | S10.1 | `local/k3d/cluster.yaml`, `make stack-up` | `local-cluster.yml`, job `start` |
-| S10.2 | `local/platform/`, `local/cluster/dev-secrets.yaml` | Pin test in `test_platform_local_config.py`; job `faults` |
+| S10.2 | `local/platform/`, `scripts/platform_local_data.py` | Pin test in `test_platform_local_config.py`; jobs `faults` and `backends` |
 | S10.3 | `Tiltfile`, `local/services.yaml` | Job `tilt` with a present and a missing checkout |
-| S10.4 | `local/api/`, hosts under `*.localhost` | Measurements in the guide |
+| S10.4 | `local/api/`, hosts under `*.localhost` | Measurements in the guide; job `backends` |
 | S10.5 | `make stack-check` | Unit tests; no job has a credential |
 | S36.32 | `.github/workflows/service-install.yml` | Jobs `faults` and `service-install` |
 
@@ -29,37 +29,45 @@ guide is `docs/local-cluster.md`; this file keeps the decisions and the evidence
 | The snapshot is built beside the served repository and moved there when it is complete | A service that is refused changes nothing |
 | Images keep their GHCR name and come from the local registry first | The policies about image names stay switched on |
 | `api.localhost` is a small stand-in with seed data | The image of the gateway is not published |
-| A stand-in chart and image wrapper for the CRM | The CRM has no `deploy/chart` and its image needs root |
+| The CRM uses its own chart and image | It publishes both since 2026-12-25; the stand-ins of this change are deleted |
+| The refusal of a Secret with data is the policy `vilna-tenancy-secrets` of the platform | It is on `main` now and equals the local copy, which is deleted |
+| The script creates the `<name>-login` Secrets with the label and without a password | Sealed Secrets keeps what is there when two annotations ask for it, so the add-on (pull request 905) needs no change |
+| A switch of a backend is tested with a stand-in checkout, not with a stand-in in `local/` | A developer never sees a service that is not the real one |
+| The copy of a database password for a migration is made only where both add-ons may write | The script then works before and after pull requests 905 and 910 |
 | `make stack-test` checks the running cluster | A developer keeps the cluster; the run on a cluster of its own is `tests/e2e/local_cluster_e2e.py` and `make stack-install` |
-| The data add-ons are off by default | No service uses them yet |
+| The data add-ons are off by default | No service that is on uses them |
+| With the flag relay on, the snapshot sets `shared: true` for the network class `flags` | The relay has one namespace on each cluster; test takes the same step when it turns the relay on. The first run with stand-ins showed that a service cannot reach the relay without it |
+| The name of an image comes from `repository()` of `platform_services.py`, once it exists | Pull request 910 names the image of the gateway `api-gateway-service`, and the policy then refuses the old name; the run with stand-ins showed it |
 | `service-install.yml` takes its scripts from `main`, not from the caller | A service pull request cannot change the check; a caller pins the workflow by SHA |
 | A local deployment is tried twice, not five times | A developer sees a broken hook after seconds, and a corrected deployment does not wait for the failed one |
 
 ## Limits
 
-- The `<name>-login` Secrets of the databases come from the controller of Sealed Secrets and
-  lack the label `vilna.io/dev-secret`. The template of the add-on (pull request 905) can add it.
 - The databases start empty; services bring migrations and test data.
 - A service without an entry in the tenancy catalog cannot start.
 - The stand-in for the gateway answers only the two operations that the website and the CRM send.
-- FR-55 asks for the whole product. Until the images of the four backends are published, the
-  start holds the website, the CRM and the stand-in. The task for this change set that order:
-  website and CRM first, the backends as entries that are switched off. Each backend is turned
-  on by its own epic; the stories that bring the gateway to the local cluster (S16.13) and
-  user-service replace the stand-in, and S10.4 is measured again then.
+- FR-55 asks for the whole product. Until the images of the four backends are published, a
+  default start holds the website, the CRM and the stand-in for the API. The four switches are
+  tested with stand-ins, together with the data tier. Each backend is turned on by its own
+  epic; S16.13 and user-service replace the stand-in for the API, and S10.4 is measured again
+  then, because the real services need more than the stand-ins.
+- FR-86 and FR-88 are met here only for S36.32. The previews of frontend pull requests
+  (S36.20) need the test cluster, and the other stories of both belong to other changes.
 
 ## Evidence
 
-Run on 2026-12-24 in a Linux container with 4 CPUs and 15 GB of memory. The images came
-through a cache beside the cluster, because the network of that container needs one.
+Run on 2026-12-24 and 2026-12-25 in a Linux container with 4 CPUs and 15 GB of memory. The
+images came through a cache beside the cluster, because the network of that container needs
+one. "After" is a copy with pull requests 902, 905, 910 and 924 merged in; the conflicts of
+their shared lists were resolved in that copy only.
 
 | Run | Result |
 | --- | --- |
-| `local_cluster_e2e.py start website crm` | Passed with the released website (new cluster 140 s, again after a stop 62 s) and with one built from its checkout |
+| `local_cluster_e2e.py backends` on this branch | Passed; all six services in 220 s with 2.9 GiB, the data tier skipped with a note |
+| `local_cluster_e2e.py backends`, after | Passed; all six services and the data tier in 253 s with 3.8 GiB. Every service with `needs` opened a connection to each of its stores and to the flag relay, and the login Secrets kept their label |
+| `local_cluster_e2e.py start website crm` | Passed, both built from their checkouts |
 | `local_cluster_e2e.py tilt` | Passed; the fragment of the test service was included, and a change of its hook alone was run |
-| `install` of the test service with a working hook | Passed; the cluster was deleted |
 | `local_cluster_e2e.py faults` | Passed; a hook before and one after the installation, and a Secret with data |
-| `up` with databases, Kafka, Valkey and flags, then `test` | Passed in 178 s, on a copy with the open changes that add them |
-| Website build without cache, with that cluster running | 138 s, 2.4 GiB of memory at the peak |
+| `install` of the test service with a working hook | Passed; the cluster was deleted |
 
-Not run: the workflows on GitHub before the pull request, macOS, and a computer with 8 GB.
+Not run: macOS, and a computer with 8 GB.

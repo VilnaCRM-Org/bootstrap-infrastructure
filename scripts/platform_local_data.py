@@ -26,10 +26,15 @@ DATABASES = "databases"
 KAFKA = "kafka"
 VALKEY = "valkey"
 SEALED = "sealed-secrets"
-ADDONS = (DATABASES, KAFKA, VALKEY, "flags")
+FLAGS = "flags"
+ADDONS = (DATABASES, KAFKA, VALKEY, FLAGS)
 # An add-on of the environment test writes into this namespace.
 NAMESPACES = {KAFKA: "kafka-test", VALKEY: "valkey-test"}
 DEV_LABELS = {"vilna.io/dev-secret": "true"}
+KEEP = {
+    "sealedsecrets.bitnami.com/managed": "true",
+    "sealedsecrets.bitnami.com/patch": "true",
+}
 CERTIFICATE_DAYS = 825
 
 Password = Callable[[], str]
@@ -75,17 +80,68 @@ def sealed_databases(
     """A new sealing key as a Secret, and values with one sealed password per login."""
     key, certificate = keys.new_sealing()
     values = pt._load_yaml_file(tree / pt.ADDONS_DIR / DATABASES / "values.yaml")
-    sealed = {
-        name: {
-            "encryptedPassword": sealing.seal(
-                certificate, DATABASES, f"{name}-login", password().encode()
-            )
-        }
-        for name in values["databases"]
-    }
+    sealed: dict[str, Any] = {}
+    for name, entry in values["databases"].items():
+        plain, client = password().encode(), f"{entry['namespace']}-test"
+        login = sealing.seal(certificate, DATABASES, f"{name}-login", plain)
+        sealed[name] = {"namespace": client, "encryptedPassword": login}
+        if entry.get("copy"):
+            copied = sealing.seal(certificate, client, entry["copy"]["secret"], plain)
+            sealed[name]["copy"] = {"encryptedPassword": copied}
     secret = sealing._key_object(key, certificate)
     secret["metadata"]["labels"] |= DEV_LABELS
     return secret, {"databases": sealed}
+
+
+def _writes_into(tree: Path, addon: str, space: str) -> bool:
+    """Whether the project of an add-on may write into a namespace that exists."""
+    projects = tree / pt.PROJECTS_DIR
+    if not (projects / f"{space}.yaml").is_file():
+        return False
+    project = pt._load_yaml_file(projects / f"addon-{addon}.yaml")
+    return any(item["namespace"] == space for item in project["spec"]["destinations"])
+
+
+def database_values(tree: Path, sealed: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The values of the databases and of Sealed Secrets for this snapshot.
+
+    A service may need its password before its chart is installed, so the add-on copies
+    it into the namespace of the service. Without that namespace, or without the right
+    to write there, no copy is made and the databases start all the same.
+    """
+    databases, spaces = {}, [DATABASES]
+    for name, given in sealed["databases"].items():
+        entry, space = dict(given), given["namespace"]
+        if "copy" in entry:
+            if all(_writes_into(tree, addon, space) for addon in (DATABASES, SEALED)):
+                spaces.append(space)
+            else:
+                del entry["copy"]
+        databases[name] = entry
+    controller = {"sealed-secrets": {"additionalNamespaces": spaces}}
+    return {DATABASES: {"databases": databases}, SEALED: controller}
+
+
+def _logins(tree: Path, _password: Password) -> list[dict[str, Any]]:
+    """The Secrets of the logins, with the label and without the password.
+
+    The controller of Sealed Secrets adds the password. The two annotations tell it to
+    keep what is there already, so the label stays.
+    """
+    folder = tree / pt.ADDONS_DIR / DATABASES
+    base = pt._load_yaml_file(folder / "values.yaml")
+    values = pt._merge(base, pt._load_yaml_file(folder / "values-local.yaml"))
+    made = []
+    for name, entry in values["databases"].items():
+        places = [(DATABASES, f"{name}-login")]
+        copy = entry.get("copy") or {}
+        if copy.get("encryptedPassword"):
+            places.append((entry["namespace"], copy["secret"]))
+        for space, title in places:
+            item = dev_secret(space, title, {"username": name})
+            item["metadata"]["annotations"] = dict(KEEP)
+            made.append({**item, "type": "kubernetes.io/basic-auth"})
+    return made
 
 
 def certificate(common_name: str, hosts: Sequence[str]) -> dict[str, str]:
@@ -160,13 +216,19 @@ def _valkey(tree: Path, password: Password) -> list[dict[str, Any]]:
 
 
 _MAKERS: dict[str, Callable[[Path, Password], list[dict[str, Any]]]] = {
+    DATABASES: _logins,
     KAFKA: _kafka,
     VALKEY: _valkey,
 }
 # The last Secret of each add-on; when it exists, all of them do.
 MARKS = {KAFKA: "kafka-admin", VALKEY: "valkey-acl"}
+GENERATED = tuple(_MAKERS)
 
 
 def secrets(addon: str, tree: Path, password: Password) -> list[dict[str, Any]]:
-    """The Secrets that a person creates in test and prod (docs/kafka.md)."""
+    """The Secrets that a person creates in test and prod (docs/kafka.md).
+
+    Those of the databases have no mark: they hold no password, so each start may
+    apply them again.
+    """
     return _MAKERS[addon](tree, password)

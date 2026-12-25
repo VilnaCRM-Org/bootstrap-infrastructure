@@ -41,6 +41,8 @@ def test_website_and_crm_are_on_and_the_others_wait_for_their_images() -> None:
     waiting = {"user-service", "api-gateway", "notification-service", "core-service"}
     assert {name for name, item in known.items() if not item.enabled} == waiting
     assert known["crm"].host == "crm.localhost"
+    assert all(known[name].released for name in ("website", "crm"))
+    assert all(known[name].needs for name in waiting)
     assert known["crm"].clone_hint.endswith("VilnaCRM-Org/crm.git ../crm")
 
 
@@ -55,7 +57,7 @@ def test_website_and_crm_are_on_and_the_others_wait_for_their_images() -> None:
         ({"surprise": 1}, "unknown keys"),
         ({"released": {"chart": DIGEST, "image": "latest"}}, "released.image"),
         ({"build": []}, "build must be a mapping"),
-        ({"build": {"args": {"A": "$(id)"}}}, "build argument"),
+        ({"build": {"args": {}}}, "build has unknown keys"),
     ],
 )
 def test_a_malformed_entry_is_refused(
@@ -77,14 +79,10 @@ def test_names_hosts_and_the_version_of_the_file(tmp_path: Path) -> None:
         lc.load_services(tmp_path / "old.yaml")
 
 
-def test_build_arguments_are_kept(tmp_path: Path) -> None:
-    build = {"args": {"A": "1.2-r3"}, "target": "prod"}
-    found = services(tmp_path, website={**ENTRY, "build": build})["website"].build
-    assert (found.args, found.target, found.dockerfile) == (
-        ("A=1.2-r3",),
-        "prod",
-        "Dockerfile",
-    )
+def test_the_target_of_the_build_is_kept(tmp_path: Path) -> None:
+    entry = {**ENTRY, "build": {"target": "prod"}}
+    found = services(tmp_path, website=entry)["website"].build
+    assert (found.target, found.dockerfile) == ("prod", "Dockerfile")
 
 
 def test_select_by_name(tmp_path: Path) -> None:
@@ -182,6 +180,18 @@ def test_service_values_keep_the_shape_of_test() -> None:
     assert set(library["syntheticLoad"]) == {"enabled", "continuous"}
     hidden = lc.service_values(known["user-service"], DIGEST, "")
     assert "httpRoute" not in hidden["vilna-service"]
+
+
+def test_the_published_name_follows_the_platform(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service = lc.load_services(ROOT / lc.SERVICES_FILE)["website"]
+    monkeypatch.delattr(lc.ps, "repository", raising=False)
+    assert lc.published_name(service) == "website"
+    monkeypatch.setattr(lc.ps, "repository", lambda name: f"{name}-service", False)
+    values = lc.service_values(service, DIGEST, "")
+    image = values["vilna-service"]["image"]["repository"]
+    assert image == "ghcr.io/vilnacrm-org/website-service"
 
 
 def test_allow_host_changes_only_the_list_of_hosts(tmp_path: Path) -> None:
@@ -308,19 +318,15 @@ def test_check_names_a_file_that_is_no_text(tmp_path: Path) -> None:
     assert lc.check(tmp_path) == ["local/.DS_Store: is not a text file"]
 
 
-def test_check_finds_a_literal_image_and_an_old_library(tmp_path: Path) -> None:
-    for name in ("local", "platform", "charts"):
+def test_check_finds_a_literal_image(tmp_path: Path) -> None:
+    for name in ("local", "platform"):
         shutil.copytree(ROOT / name, tmp_path / name)
     for name in ("Dockerfile", "Tiltfile"):
         shutil.copy(ROOT / name, tmp_path / name)
     base = tmp_path / "local/cluster/base.yaml"
     base.write_text(f"{base.read_text('utf-8')}\n  - image: x:1\n", encoding="utf-8")
-    chart = tmp_path / "local/charts/crm/Chart.yaml"
-    document = yaml.safe_load(chart.read_text(encoding="utf-8"))
-    document["dependencies"][0]["version"] = "0.0.1"
-    chart.write_text(yaml.safe_dump(document), encoding="utf-8")
-    first, second = lc.check(tmp_path)
-    assert "image x:1 must come from" in first and "must be " in second
+    [found] = lc.check(tmp_path)
+    assert "image x:1 must come from" in found
     base.write_text("image: ${PYTHON_IMAGE}:3.11\n", encoding="utf-8")
     assert "image ${PYTHON_IMAGE}:3.11 must come from" in lc.check(tmp_path)[0]
 

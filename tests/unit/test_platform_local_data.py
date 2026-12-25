@@ -23,11 +23,18 @@ ld = importlib.import_module("platform_local_data")
 pt = importlib.import_module("platform_tree")
 
 
+CORE = {"namespace": "core-service"}
+USERS = {
+    "namespace": "user-service",
+    "copy": {"secret": "pg-role-users", "encryptedPassword": ""},
+}
+
+
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     """The parts of the open add-ons that the module reads."""
     files: dict[str, Any] = {
-        "databases": {"databases": {"core": {}, "users": {}}},
+        "databases": {"databases": {"core": CORE, "users": USERS}},
         "valkey": {"users": {"cache": [{"name": "a"}], "history": [{"name": "b"}]}},
         "kafka": {},
     }
@@ -69,8 +76,58 @@ def test_the_passwords_of_the_databases_are_sealed(tree: Path) -> None:
     assert set(values["databases"]) == {"core", "users"}
     sealed = values["databases"]["core"]["encryptedPassword"]
     assert b"password" not in base64.b64decode(sealed)
+    assert "copy" not in values["databases"]["core"]
+    assert len(values["databases"]["users"]["copy"]["encryptedPassword"]) > 100
     assert secret["metadata"]["namespace"] == "kube-system"
     assert secret["metadata"]["labels"]["vilna.io/dev-secret"] == "true"
+
+
+def write_projects(tree: Path, **destinations: list[str]) -> None:
+    folder = tree / pt.PROJECTS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    for name, spaces in destinations.items():
+        found = [{"namespace": space} for space in spaces]
+        text = yaml.safe_dump({"spec": {"destinations": found}})
+        (folder / f"{name.replace('_', '-')}.yaml").write_text(text, "utf-8")
+
+
+def test_a_password_is_copied_only_where_the_add_ons_may_write(tree: Path) -> None:
+    _, sealed = ld.sealed_databases(tree, passwords())
+    space = "user-service-test"
+
+    def copied() -> tuple[bool, list[str]]:
+        found = ld.database_values(tree, sealed)
+        spaces = found["sealed-secrets"]["sealed-secrets"]["additionalNamespaces"]
+        return "copy" in found["databases"]["databases"]["users"], spaces
+
+    assert copied() == (False, ["databases"])
+    write_projects(tree, user_service_test=[space])
+    write_projects(tree, addon_databases=[space], addon_sealed_secrets=[])
+    assert copied() == (False, ["databases"])
+    write_projects(tree, addon_sealed_secrets=[space])
+    assert copied() == (True, ["databases", space])
+    assert "copy" in sealed["databases"]["users"]
+
+
+def test_the_logins_keep_their_label(tree: Path) -> None:
+    file = tree / pt.ADDONS_DIR / "databases/values-local.yaml"
+    file.write_text("enabled: true\n", encoding="utf-8")
+    names = [
+        (item["metadata"]["namespace"], item["metadata"]["name"], item["stringData"])
+        for item in ld.secrets("databases", tree, passwords())
+    ]
+    assert names == [
+        ("databases", "core-login", {"username": "core"}),
+        ("databases", "users-login", {"username": "users"}),
+    ]
+    given = {"namespace": "user-service-test", "copy": {"encryptedPassword": "x"}}
+    file.write_text(yaml.safe_dump({"databases": {"users": given}}), "utf-8")
+    last = ld.secrets("databases", tree, passwords())[-1]
+    assert last["metadata"]["namespace"] == "user-service-test"
+    assert last["metadata"]["name"] == "pg-role-users"
+    assert last["type"] == "kubernetes.io/basic-auth"
+    assert last["metadata"]["labels"] == {"vilna.io/dev-secret": "true"}
+    assert set(last["metadata"]["annotations"].values()) == {"true"}
 
 
 def test_kafka_gets_a_certificate_of_its_own_authority(tree: Path) -> None:
