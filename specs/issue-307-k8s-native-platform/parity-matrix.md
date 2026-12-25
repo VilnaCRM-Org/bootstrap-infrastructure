@@ -22,7 +22,7 @@ Each row has the legacy evidence (`repository:path:line`), a verdict and the sto
 - **missing, fixed by**: the first plan had nothing. The named story adds it.
 - **accepted exception**: the loss is a decision of the owner (P-D7) and not a defect. The row names the story that records it and the step that verifies it.
 
-Evidence paths start with a short name for the legacy repository or bundle that holds the file (for example GWS, GWB, ORG, INFRA). Audit ids (PLT, CRM, WEB, US, GW, TPL) are kept in the capability cell. A row that merges several audit rows lists all their ids and all their evidence.
+Evidence paths start with a short name for the legacy repository or bundle that holds the file (for example GWS, GWB, ORG, INFRA). Paths without one are in this repository, as it was before the AWS code was removed. Read them with `git show 538c3de:<path>`; the removed specs are listed in [Retired AWS platform](../retired-aws-platform/README.md). Audit ids (PLT, CRM, WEB, US, GW, TPL) are kept in the capability cell. A row that merges several audit rows lists all their ids and all their evidence.
 
 ## Summary
 

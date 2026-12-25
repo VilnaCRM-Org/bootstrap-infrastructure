@@ -329,6 +329,7 @@ artifacts in every run before it opens or merges, and names the verified commit 
 
 The service calls it with this workflow. `pull_request_target` takes the workflow from `main`, so a pull request cannot
 change the check that judges it. The job checks out only `main` of bootstrap-infrastructure and has no secret.
+First [allow this event](crm-launch.md#allow-pull_request_target) in the service, or the check never starts.
 
 ```yaml
 name: service-ci
