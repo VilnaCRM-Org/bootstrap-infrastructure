@@ -342,7 +342,7 @@ jobs:
 
       - name: Check out the caller repository
         if: steps.signing-key.outputs.key == 'present'
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
 
@@ -849,7 +849,7 @@ jobs:
 
       - name: Upload the SBOMs
         if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: sbom-${{ steps.digest.outputs.short }}
           path: ${{ runner.temp }}/sbom/

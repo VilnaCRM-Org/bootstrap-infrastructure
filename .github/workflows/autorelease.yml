@@ -23,7 +23,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Build the client bundle, the licence table and the SBOM
@@ -32,7 +32,7 @@ jobs:
           python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm
           python3 -I scripts/platform_bundle.py --helm "$RUNNER_TEMP/tools/bin/helm" build --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/bundle"
       - name: Hand the files to the release
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: release-files
           path: |
@@ -56,7 +56,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.CHANGELOG_BRANCH }}
           fetch-depth: 0
@@ -79,7 +79,7 @@ jobs:
       # Before the next step, which pushes the tag: a tag without its release is never repaired.
       - name: Get the files of the release
         if: ${{ steps.tip.outputs.same == 'true' }}
-        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-files
           path: ${{ runner.temp }}/release-files
@@ -87,7 +87,7 @@ jobs:
       - name: Conventional Changelog Action
         id: changelog
         if: ${{ steps.tip.outputs.same == 'true' }}
-        uses: TriPSs/conventional-changelog-action@8118086024a5380b05b0d54ed2181516082e090f
+        uses: TriPSs/conventional-changelog-action@469f0e5e35831fbd1962706f29f65daf0a5723f2
         with:
           github-token: ${{ env.RELEASE_TOKEN }}
           output-file: 'false'
@@ -99,7 +99,7 @@ jobs:
       - name: Check if release already exists
         id: release_check
         if: ${{ steps.changelog.outputs.skipped == 'false' }}
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           TAG_NAME: ${{ steps.changelog.outputs.tag }}
         with:
@@ -137,7 +137,7 @@ jobs:
             }
 
       - name: Create Release
-        uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
         if: ${{ steps.changelog.outputs.skipped == 'false' && steps.release_check.outputs.exists != 'true' && steps.changelog.outputs.tag != '' }}
         with:
           tag_name: ${{ steps.changelog.outputs.tag }}
