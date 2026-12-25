@@ -2,7 +2,7 @@
 
 `platform/addons/edge` runs Traefik behind the Cloudflare Tunnel: the
 `cloudflared` pods send every public host to the Service
-`traefik.edge.svc.cluster.local:80`, and HTTPRoutes send it on to the website or
+`traefik.edge.svc.cluster.local:80`, and HTTPRoutes send it on to the website, the CRM or
 the holding page. Stories: S3.1 (#407) and S4.10 (#428). The product choice is
 ADR-52 in the
 [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
@@ -273,7 +273,7 @@ node network; only a workload created by hand could.
 Step 2 is one change because each side needs the other. The holding page needs the
 CRDs of the edge. Traefik loads no route, and the Gateway is not `Programmed`, until
 every route namespace has its RoleBinding `edge-traefik`; the holding-page chart
-creates its own, the tenancy chart that of the website. Argo CD retries a failed
+creates its own, the tenancy chart those of the website and the CRM. Argo CD retries a failed
 first sync five times within 155 seconds. If an Application still fails, sync it by
 hand as shown in [Cloudflare access](cloudflare-access.md). Without kubectl, any new
 commit on `main` also starts a new sync, because Argo CD tries each revision again.
