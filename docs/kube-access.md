@@ -165,8 +165,11 @@ PATH="$HOME/.local/bin:$PATH" uv run python scripts/contabo_kube_access.py renew
 ```
 
 If it stops halfway, run it again: it puts the old key and certificate back when the new ones are not
-complete. After a hard stop, also delete a folder `tmp...` that is left in `~/.config/vilna-kube`: it can
-hold an unused key.
+complete, and the kubeconfig is never half written. After a hard stop, also delete a folder `tmp...` that
+is left in `~/.config/vilna-kube`: it can hold an unused key.
+
+Only one `renew` per person and cluster runs at a time. The empty file `test-<login>.lock` stays there and
+blocks nothing by itself, also after a crash.
 
 After it has run out, only another admin or the rescue system helps. The last day:
 `openssl x509 -noout -enddate -in ~/.config/vilna-kube/test-$ME.crt`. If you do not want to renew every month, let it run out. Then an
@@ -184,6 +187,7 @@ emergency costs one restart of a node more. A second admin does not need the res
 | `STOP: ...` | The reason is in the line, and nothing was signed, unless `Signed for 30 days` stands above it. Tell Claude before you leave the rescue system |
 | `the cluster has another fingerprint` | Check the 24 characters. If they are right, stop and tell Claude: something sits between you and the cluster |
 | `answered 404` | The tunnel leads to another node than the one of step 4, or the script did not print `Signed for 30 days` |
+| `another renew ... is running` | Wait until the other `renew` has ended, then run it again only if that one failed |
 | `kubectl create failed` in `renew` | The tunnel is closed, or the certificate has run out |
 
 ### Prod, later

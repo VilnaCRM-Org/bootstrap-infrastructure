@@ -32,6 +32,8 @@ import contabo_kube_access as access  # noqa: E402
 
 LOGIN = "octo-admin"
 SERVER = "var/lib/rancher/k3s/server"
+# Empty, and stays after every renewal; only the kernel lock on it counts.
+LOCK = "test-octo-admin.lock"
 
 
 def _run(
@@ -549,7 +551,7 @@ def test_renew_replaces_the_key_and_the_certificate(home: Path, cluster: Path) -
     assert _run(home, "renew") == 0
     assert key.read_bytes() != before
     assert stat.S_IMODE(key.stat().st_mode) == 0o600
-    assert {item.name for item in home.iterdir()} == names
+    assert {item.name for item in home.iterdir()} == names | {LOCK}
     owner = access.Identity(home, "test", LOGIN)
     access.check_certificate(owner, owner.file("crt"))
     document = yaml.safe_load((cluster / "request.yaml").read_text())
@@ -563,7 +565,7 @@ def test_renew_replaces_the_key_and_the_certificate(home: Path, cluster: Path) -
 def test_renew_changes_nothing_when_the_cluster_does_not_sign(
     home: Path, cluster: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    before = {item.name: item.read_bytes() for item in home.iterdir()}
+    before = {item.name: item.read_bytes() for item in home.iterdir()} | {LOCK: b""}
     (cluster / "stuck").touch()
     assert _run(home, "renew") == 1
     assert "signed no certificate" in capsys.readouterr().err
@@ -627,6 +629,77 @@ def test_a_restore_that_was_interrupted_goes_on(home: Path, cluster: Path) -> No
     access.restore_pair(owner)
     access.check_certificate(owner, owner.file("crt"))
     assert not owner.file("key.old").exists()
+
+
+def test_a_second_renewal_is_refused_while_one_runs(
+    home: Path,
+    cluster: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    real = access.sign_in_cluster
+    second: list[int] = []
+
+    def overlapped(*arguments: str) -> str:
+        if not second:
+            second.append(-1)
+            second[0] = _run(home, "renew")
+        return real(*arguments)
+
+    monkeypatch.setattr(access, "sign_in_cluster", overlapped)
+    assert _run(home, "renew") == 0
+    assert second == [1]
+    error = capsys.readouterr().err
+    assert "another renew for octo-admin in test is running" in error
+    assert stat.S_IMODE((home / LOCK).stat().st_mode) == 0o600
+
+
+def test_a_killed_renewal_leaves_no_lock(home: Path, cluster: Path) -> None:
+    code = f"""
+import sys, time
+from pathlib import Path
+sys.path.insert(0, {str(ROOT / "scripts")!r})
+import contabo_kube_access as access
+with access.only_renewal(access.Identity(Path({str(home)!r}), "test", {LOGIN!r})):
+    print("locked", flush=True)
+    time.sleep(60)
+"""
+    command = [sys.executable, "-c", code]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as holder:
+        try:
+            assert holder.stdout is not None
+            assert holder.stdout.readline() == "locked\n"
+            assert _run(home, "renew") == 1
+            # The lock is per identity: the other cluster is free.
+            with access.only_renewal(access.Identity(home, "prod", LOGIN)):
+                pass
+        finally:
+            holder.kill()
+    assert _run(home, "renew") == 0
+
+
+def test_an_interrupted_write_keeps_the_kubeconfig(
+    home: Path, cluster: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = home / "test-octo-admin.yaml"
+    before = target.read_bytes()
+    names = {item.name for item in home.iterdir()}
+    real = Path.write_text
+
+    def stopping(path: Path, *args: Any, **options: Any) -> int:
+        if path.suffix != ".yaml":
+            return real(path, *args, **options)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        real(path, "")
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", stopping)
+        with pytest.raises(KeyboardInterrupt):
+            _run(home, "renew")
+    assert target.read_bytes() == before
+    assert {item.name for item in home.iterdir()} == names | {LOCK}
+    assert _run(home, "renew") == 0
 
 
 def test_renew_needs_access(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
