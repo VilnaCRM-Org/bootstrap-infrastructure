@@ -1,0 +1,9 @@
+{
+  "ref": "main",
+  "inputs": {
+    "repository": "website",
+    "experiment": "website.hero",
+    "environment": "prod",
+    "reason": "The guardrail errors of website.hero is broken for 5 minutes."
+  }
+}

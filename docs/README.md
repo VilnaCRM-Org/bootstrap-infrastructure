@@ -209,6 +209,8 @@ Continuous integration runs automatically on every pull request. You can also va
   Apps and tokens behind it, synthetic tenants and the rehearsal. All of it is off.
 - [Experiments](experiments.md) has the rules for flag files, the kill of an experiment and the
   list of all experiments. All of it is off.
+- [Flag events](flag-events.md) describes the way of an evaluation into Kafka and the A/B analysis that ends a harmful
+  experiment. All of it is off.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.

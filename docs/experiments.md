@@ -221,6 +221,33 @@ prints a table with the maximum and the median, and fails above 120 seconds. Put
 
 The checks of GitHub alone can take more than a minute. If the drill fails, the owner decides what to change.
 
+### An alert that kills
+
+`alert-bridge` (S9.7) is not built. This is its contract:
+
+- It starts a kill only for an alert that is firing and has the label `flag_kill: "true"`.
+- It takes `repository`, `experiment` and `environment` from the labels with these names, and `reason` from the annotation
+  `summary`: one line, at most 500 characters.
+- It uses the App `vilna-dispatch`, like the A/B analysis. If GitHub refuses the start, it tries again and opens an issue.
+- It starts a kill once for each alert. A second start does no harm.
+
+A [rule](examples/alert-bridge/guardrail-rule.yaml) and the [call](examples/alert-bridge/dispatch.json) that it must cause are
+checked by the unit tests. The A/B analysis asks the guardrails too, but only when every variant has enough users. An alert
+is the way for a fault that cannot wait.
+
+### How often the relay asks GitHub
+
+The kill needs a relay that reads the files at least every 30 seconds. That is 120 calls in an hour for each file and
+each pod of the relay. A token of GitHub has 5000 calls in an hour, and the relay gets one of its own for each environment.
+
+| Services with a flag file | Pods of the relay | Calls in an hour | Share |
+| --- | --- | --- | --- |
+| 2 | 2 | 480 | 10 % |
+| 5 | 2 | 1200 | 24 % |
+| 8 | 2 | 1920 | 38 % |
+
+Up to 20 files times pods it stays below half. Above that, take a longer time or a second token.
+
 ## The registry
 
 `experiments-registry.yml` reads the flag files on `main` of all services in the
@@ -240,9 +267,9 @@ can see: a killed one looks the same.
 - A malformed flag file fails the run, and no part of the new list is published. **The last good list stays.** Look at
   `generatedAt` to see how old it is.
 - A failed scheduled run opens an issue through `nightly-failure-alert.yml`.
-- It runs every 30 minutes, and GitHub drops many scheduled runs. So a merge is **not** in the list within 5 minutes, as
-  S37.18 asks. For that a service would have to start the workflow after a merge, with a token of an App. A maintainer
-  can start it by hand.
+- It runs every 30 minutes, and GitHub drops many scheduled runs. After a kill
+  it runs at once. An ordinary merge is **not** in the list within 5 minutes, as S37.18 asks: for that a service would have
+  to start the workflow, with a token of an App. A maintainer can start it by hand.
 - For a moment during a replacement the address gives 404. Try again.
 
 ### Force a variant
@@ -263,9 +290,9 @@ The context that a service sends to the relay:
 | `targetingKey` | A hash of the session or the user, never the plain name |
 | `qa` | `true` only for a tester whom the server knows |
 | `qa-agents` | Only for a QA session: `<flag>=<variant>` |
-| `forced` | `true` together with `qa-agents`, so that the counting can leave the session out |
+| `gofeatureflag` | Only for a QA session: `{"exporterMetadata": {"forced": true}}`. The counting then leaves the session out. A plain field `forced` does not reach the log of the relay |
 
-**The server sets `qa`, `qa-agents` and `forced`, never the browser.** Else any visitor could choose a variant. A relay in
+**The server sets `qa`, `qa-agents` and `gofeatureflag`, never the browser.** Else any visitor could choose a variant. A relay in
 the browser cannot keep this rule, so such a page needs its server to ask.
 
 If the extension of the relay never comes, `qaContext` in test stays the only way.
@@ -277,10 +304,10 @@ If the extension of the relay never comes, `qaContext` in test stays the only wa
 | The relay in the clusters (S9.4), and the flag files of `website` and `crm` | Nothing to kill and an empty list |
 | The Apps `vilna-dispatch` and `vilna-hook-relay` ([QA hooks](qa-hooks.md)) | Only the two maintainers can start a kill |
 | `alert-bridge` (S9.7) | No alert starts a kill by itself |
-| A notice in Slack | Only the issue tells about a kill that is not merged |
+| The secret `FLAG_KILL_SLACK_WEBHOOK_URL` | Only the issue tells about a kill that is not merged. With it Slack hears of it too |
 | The availability record (S36.44) | No flag goes above 5 percent |
 | The header for a variant (OQ-VARIANT) | [`qaContext`](#force-a-variant) in test |
-| The counting without forced sessions (S37.11) | Do not trust the numbers of an experiment in test |
+| The counting ([Flag events](flag-events.md)) | Nobody counts the users of an experiment, and no guardrail ends one |
 | The poll of the relay, at most every 30 seconds (T37.13.2) | It comes with the relay. The 2 minutes depend on it |
 | The drill on a cluster | The 2 minutes are a target, not a result |
 
@@ -320,6 +347,13 @@ Do step 1 to 4 for each service, **in this order**.
    ```bash
    gh variable set EXPERIMENTS_REGISTRY_ENABLED --body true -R VilnaCRM-Org/bootstrap-infrastructure
    gh workflow run experiments-registry.yml -R VilnaCRM-Org/bootstrap-infrastructure
+   ```
+
+7. If you want the notice in Slack too: create an incoming webhook for one channel in Slack, and store it. The command asks
+   for the value:
+
+   ```bash
+   gh secret set FLAG_KILL_SLACK_WEBHOOK_URL -R VilnaCRM-Org/bootstrap-infrastructure
    ```
 
 Without step 3 the kill still opens its pull request, and a person merges it.

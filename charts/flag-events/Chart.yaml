@@ -1,0 +1,5 @@
+apiVersion: v2
+name: flag-events
+description: Ships the flag evaluations to Kafka and runs the A/B analysis (S37.11, S37.12). Prepared and not deployed; docs/flag-events.md says how to turn it on.
+type: application
+version: 0.1.0

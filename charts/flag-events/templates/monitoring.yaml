@@ -1,0 +1,33 @@
+{{- if .Values.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: flag-events
+spec:
+  selector:
+    matchLabels:
+      {{- include "flagEvents.labels" "flag-events" | nindent 6 }}
+  endpoints:
+    - port: metrics
+      # Without this Vector has over a thousand series on each node.
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: vector_(buffer_size_(bytes|events)|buffer_discarded_events_total|component_(errors|discarded_events|sent_events)_total)
+          action: keep
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: flag-events
+spec:
+  {{- .Files.Get "files/alerts.yaml" | nindent 2 }}
+{{- if .Values.analysis.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ab-analysis
+spec:
+  {{- .Files.Get "files/analysis-alerts.yaml" | nindent 2 }}
+{{- end }}
+{{- end }}

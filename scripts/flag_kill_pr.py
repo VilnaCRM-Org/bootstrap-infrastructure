@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
 import os
 import sys
 import time
@@ -32,7 +33,7 @@ from _flag_change import (
     requires_newest_main,
 )
 from _release_change import Change, ChangeError
-from _release_http import GitHub, HttpError, default_opener
+from _release_http import Call, GitHub, HttpError, default_opener, request
 from _run_plan import PlanError, unseal
 from release_pr import (
     BRANCH_RULES,
@@ -50,6 +51,7 @@ ISSUE = 739
 HERE = f"{ORG}/bootstrap-infrastructure"
 MAINTAINERS = "@Kravalg @dmytrocraft"
 NOTICE_BOT = "github-actions[bot]"
+SLACK = "https://hooks.slack.com/services/"
 # IR-24: a kill is merged at most 10 minutes after the alert. The jobs before need some.
 MERGE_WAIT = 7 * 60
 MERGE_PAUSE = 5
@@ -286,6 +288,27 @@ class Notice:
         return max(numbers, default=None)
 
 
+def slack(opener: Any, webhook: str, inputs: Mapping[str, str], run_url: str) -> None:
+    """Tell the maintainers in Slack; no error repeats the address, it is a secret."""
+    service, key, env = (inputs[name] for name in INPUTS[:3])
+    # The reason stays out: in Slack it could notify a whole channel or hide a link.
+    text = f"The kill of {key} ({service}, {env}) is not merged: {run_url}"
+    call = Call(
+        webhook,
+        "POST",
+        {"Content-Type": "application/json"},
+        json.dumps({"text": text}).encode(),
+    )
+    try:
+        if not webhook.startswith(SLACK):
+            raise ValueError
+        request(opener, call)
+    except (HttpError, ValueError):
+        raise RefusedError(
+            "Slack did not take the notice (FLAG_KILL_SLACK_WEBHOOK_URL)"
+        ) from None
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Open, merge or report a kill.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -302,7 +325,14 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Any) -> str:
     if not github.token:
         raise RefusedError("GH_TOKEN is not set")
     if args.command == "notify":
-        return Notice(github, args.run_url).send(kill_inputs(env))
+        inputs = kill_inputs(env)
+        # The issue comes first, because it is the notice that always exists.
+        done = Notice(github, args.run_url).send(inputs)
+        if webhook := env.get("SLACK_WEBHOOK_URL", ""):
+            print(done)
+            slack(opener, webhook, inputs, args.run_url)
+            return "told Slack"
+        return done
     plan = KillPlan(**unseal(args.plan.read_text(encoding="utf-8"), env, time.time()))
     return KillPublisher(github, args.bot).kill(plan)
 

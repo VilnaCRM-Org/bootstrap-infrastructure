@@ -1,0 +1,16 @@
+# A guardrail that ends an experiment (docs/experiments.md, "An alert that kills"). Only the
+# label flag_kill makes alert-bridge start flag-kill.yml.
+groups:
+  - name: website.hero
+    rules:
+      - alert: ExperimentGuardrailBroken
+        expr: sum(rate(http_errors_total[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+          flag_kill: "true"
+          repository: website
+          experiment: website.hero
+          environment: prod
+        annotations:
+          summary: The guardrail errors of website.hero is broken for 5 minutes.

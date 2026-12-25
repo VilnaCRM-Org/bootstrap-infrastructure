@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -342,6 +343,35 @@ def test_a_pending_kill_has_one_issue(capsys: Any) -> None:
     assert fp.main(argv, {**ENV, "ENVIRONMENT": "x"}, known) == 1
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_slack_hears_of_a_pending_kill_too(capsys: Any, broken: bool) -> None:
+    hook = "https://hooks.slack.com/services/T0/B0/hidden"
+    issues, told = Issues(), []
+
+    def opener(message: Any, timeout: float) -> Any:
+        if message.full_url != hook:
+            return issues(message, timeout)
+        assert "Authorization" not in message.headers
+        told.append(json.loads(message.data))
+        if broken:
+            raise error(500)
+        return io.BytesIO(b"ok")
+
+    argv = ["notify", "--run-url", "https://run"]
+    env = {**ENV, "SLACK_WEBHOOK_URL": hook}
+    assert fp.main(argv, env, opener) == int(broken)
+    # The issue is there in both cases, and Slack gets no text of the caller.
+    assert len(issues.posts) == 1
+    text = f"The kill of {HERO} (website, test) is not merged: https://run"
+    assert told == [{"text": text}]
+    output = capsys.readouterr()
+    assert "opened #9" in output.out and "hidden" not in output.out + output.err
+    env["SLACK_WEBHOOK_URL"] = "https://example.com/services/hidden"
+    assert fp.main(argv, env, opener) == 1
+    assert len(told) == 1
+    assert "hidden" not in capsys.readouterr().err
+
+
 # ------------------------------------------------------------------ drill
 
 
@@ -457,7 +487,13 @@ def test_the_app_key_is_only_in_the_job_that_merges() -> None:
     assert DOCUMENT["permissions"] == {}
     assert [name for name, job in JOBS.items() if "environment" in job] == ["open"]
     assert JOBS["open"]["environment"] == "release"
-    assert RAW.count("secrets.") == 1
+    assert set(re.findall(r"secrets\.(\w+)", RAW)) == {
+        "RELEASE_APP_PRIVATE_KEY",
+        "FLAG_KILL_SLACK_WEBHOOK_URL",
+    }
+    assert "secrets." not in json.dumps(JOBS["plan"])
+    assert "RELEASE_APP" not in json.dumps(JOBS["notify"])
+    assert json.dumps(JOBS["open"]).count("secrets.") == 1
     mint = next(step for step in JOBS["open"]["steps"] if step.get("id") == "app")
     assert mint["with"] == {
         "client-id": "${{ vars.RELEASE_APP_CLIENT_ID }}",

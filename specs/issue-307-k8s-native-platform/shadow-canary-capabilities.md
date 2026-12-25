@@ -40,12 +40,10 @@ The run used the tag `v3.8.3`, whose index has another digest.
   nothing.
 - **S37.6:** no managed route, so no `managedRoutes`, no `ignoreDifferences` for its rules and no
   `RespectIgnoreDifferences=true`. [The chart](../../docs/vilna-service-chart.md) says why that option would be harmful.
+  The Application ignores only the weights, as before. With that and self-heal on, Argo CD undid nothing (see below).
 - **S37.9:** closes as not applicable, as its story says for a missing `setMirrorRoute`.
-- **S37.14:** possible (weights, header and cookie match work), but not built. **Proposal to the owner: drop it.** The flags of draft 904 already serve
-  variants per user, and no service needs two versions of its code at the same time. Building it later needs nothing
-  that is built now.
-- **Not built on purpose:** the fallback Job of T37.4.4, because the plugin works, and the switch to the internal header
-  `x-vilna-shadow-verified` of T37.5.3, because validation before the route is not possible.
+- **Proposed to be dropped:** S37.14, S37.9, T37.4.4, T37.5.3 and T37.15.2. The reasons are in
+  [their own record](e37-proposed-drops.md). The owner decides.
 - **Relay host:** the flag relay of draft 904 has no public host yet. When it gets one, it is a host of the organisation,
   so the header rules of S37.3 hold.
 
@@ -65,11 +63,14 @@ website, and the plugin `github-verify` against a stand-in for GitHub:
 | The run on GitHub fails | `github-verify` is `Failed`, the release is aborted |
 | GitHub answers 503 | `Inconclusive`, the release pauses with `InconclusiveAnalysisRun`, visitors stay on the old version |
 | Pause younger than 60 minutes, then older (start time moved back by hand) | The reaper does nothing, then aborts |
+| Argo CD 3.6.3 delivers all three versions, self-heal on, with the settings of `platform/applicationsets/services.yaml` | One sync for each version. The weights stay at 50/50, both fixed routes stay, and an aborted release is not started again |
 | Admission policies in `Deny`, with the namespace in `smokeNamespaces` | The smoke Job of the chart is admitted, eleven altered ones are refused |
 
 Two faults of the chart were found this way and fixed: at weight 0 `matchTrafficWeight` removed the verified pod, and
 the smoke test ran before the cluster network knew the new pod.
 
-**Not covered:** the search for a token in metrics and logs, Argo CD with self-heal during a canary, Cloudflare, the real
+The table was repeated on 2026-12-25 after the merge of `main`, except for the pause and the reaper.
+
+**Not covered:** the search for a token in metrics and logs, Cloudflare, the real
 GitHub, `deployed-verify.yml`, a backend behind `api-gateway-service`, and a real sealed Secret in a cluster. The template of the sealed Secret was rendered with
 the code of Sealed Secrets v0.41.2.

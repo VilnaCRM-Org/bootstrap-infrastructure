@@ -5,7 +5,9 @@ A Rust program that watches the experiments of all services (S37.12). One run:
 1. reads the experiments from the [registry](../../docs/experiments.md#the-registry);
 2. reads the new evaluation events and adds them to its state;
 3. asks the metrics store the guardrail queries;
-4. ends an experiment when it must, and writes a report.
+4. ends an experiment when it must, and writes a report;
+5. opens one issue with the result of each experiment that is over;
+6. sends its numbers to the metrics store, so that an alert notices when it does not run.
 
 It never names a winner. The statistical method is still an open question (OQ-ABSTATS).
 
@@ -26,6 +28,8 @@ It never names a winner. The statistical method is still an open question (OQ-AB
   same file. The registry lists an experiment as long as its flag can serve a variant, also after
   the last day. So the job asks again every hour until the experiment is gone from the registry.
   From the fourth request on the run reports an error.
+- **Another start date** in the registry is a new experiment. The counts of the old one end with its result.
+- **Events that Kafka deleted before they were read** are an error with their number.
 - **The last day** needs no data. An experiment ends on time also when the events or the metrics
   are down.
 - A guardrail query returns a result only while the guardrail is broken. This is the machine form
@@ -38,6 +42,14 @@ The program starts `flag-kill.yml` in `bootstrap-infrastructure` with `repositor
 `environment` and `reason`. It uses the App `vilna-dispatch`; `--credentials` names the same
 three files as for [github-verify](../github-verify/README.md#credentials).
 
+## The result
+
+When an experiment is gone from the registry, the program opens an issue in the repository of the service, with the
+users of each variant and the broken guardrail. It opens none when the App already has an issue with this title, and none
+when nobody was counted. If GitHub refuses, it tries again in the next run. The issue names no winner.
+
+## The state
+
 The state keeps each accepted kill, so a later run does not send it again. If the program stops
 between the call and the write of the state, the kill can be sent twice. `flag-kill.yml` accepts
 that. A refused kill is tried again in the next run.
@@ -48,6 +60,16 @@ that. A refused kill is tried again in the next run.
 cargo run -- --experiments experiments.json --events events.jsonl --state state.json \
   --report report.json --metrics-url http://localhost:8428 --credentials <directory>
 ```
+
+| Option | Value |
+| --- | --- |
+| `--experiments` | A file, or an `https://` address |
+| `--events` | A file with one event in each line, or `kafka://<user>@<host>:<port>/<topic>` |
+| `--kafka-credentials` | Only with Kafka: a directory with the files `password` and `ca.crt`. The connection always uses TLS and SCRAM-SHA-512 |
+| `--credentials` | The directory of the App |
+| `--api-url` | Only for tests: a stand-in for GitHub |
+
+If Kafka does not answer within 30 seconds, the run goes on without new events and reports an error.
 
 The exit code is 1 when the report has `errors`. The state file holds the offsets and the counts
 together. After a day without a run the program goes on from there. The state contains hashes, so
@@ -92,18 +114,19 @@ It is the event envelope of the platform. The key of the record is `targetingKey
   `website.new-banner`, user `user-1`. The result is
   `1b541b2b994124e8407281afb618c6a5684eaade23db61d3ac33eb8a3637533b`.
 
-`forced` is a field of the evaluation context. The service sets it to `true` when it has
-validated the header `x-vilna-variant`. The exporter only copies it.
+The service marks a forced session in the context of the evaluation, when it has validated the
+header `x-vilna-variant` or set `qa-agents`:
+`"gofeatureflag": {"exporterMetadata": {"forced": true}}`. The shipper only copies the mark.
 
 ### Topic
 
 | Rule | Value |
 | --- | --- |
 | Write | Only the user of the relay, or of its shipper |
-| Read | Only the user of this program, with its own consumer group |
+| Read | Only the user of this program. It has no consumer group: the offsets are in its state |
 | Retention | At least 7 days, so that a job that was down can catch up. The declaration needs a size limit too |
-| Kafka is down | Evaluation goes on. The exporter retries in the background and never blocks it |
-| The buffer is full | The exporter drops the oldest events and counts them in a metric |
+| Kafka is down | Evaluation goes on. The events wait on the disk of the node ([Flag events](../../docs/flag-events.md)) |
+| The buffer is full | The shipper drops the new events and counts them in a metric. S37.11 asks to drop the oldest, which Vector cannot do |
 
 An event can arrive twice, for example after a retry. Users are counted by hash, so this does not
 change the number of users.
@@ -112,8 +135,7 @@ change the number of users.
 
 | Part | Why |
 | --- | --- |
-| Kafka as source | The topic, its users and the relay come with pull requests 902 and 904, which are not merged. The trait `EventSource` is the place for it; now there is only `JsonLines` |
-| CronJob, image and NetworkPolicy | The namespace `flags` comes with pull request 904, and nothing publishes the image |
-| Exporter | The log of the relay in pull request 904 has no `forced` and no `environment` |
+| Switch it on | It needs Kafka ([pull request 902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)), the relay ([pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924)) and the App `vilna-dispatch`. [Flag events](../../docs/flag-events.md) has the steps |
+| The image | No workflow publishes it with a signature |
 | Licence and language-policy entries (T37.12.4) | Story S4.7 brings the check that would read them. It is not built |
-| Result in the issue of the experiment | The metadata names no issue. The report has all numbers |
+| The statistical method | OQ-ABSTATS. The owner decides |

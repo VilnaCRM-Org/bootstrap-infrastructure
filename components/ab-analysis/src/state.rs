@@ -21,6 +21,9 @@ pub struct State {
     pub version: u32,
     pub offsets: Offsets,
     pub experiments: BTreeMap<String, Tracked>,
+    /// Ended experiments whose result is not in an issue yet.
+    #[serde(default)]
+    pub ended: Vec<Tracked>,
 }
 
 /// An experiment with its counts.
@@ -53,7 +56,12 @@ pub struct Kill {
 
 impl Default for State {
     fn default() -> Self {
-        Self { version: VERSION, offsets: Offsets::new(), experiments: BTreeMap::new() }
+        Self {
+            version: VERSION,
+            offsets: Offsets::new(),
+            experiments: BTreeMap::new(),
+            ended: Vec::new(),
+        }
     }
 }
 

@@ -1,0 +1,87 @@
+# Vector configuration of the shipper. `vector test` runs it with tests/vector.yaml.
+data_dir: /vector-data-dir
+secret:
+  kafka:
+    type: directory
+    path: /etc/kafka-login
+sources:
+  relay:
+    type: file
+    # Only the log of the relay. A name cannot be claimed by another program, because the
+    # namespace is part of the path.
+    include: ["/var/log/pods/flags_flags-*/relay/*.log", "/var/log/pods/flags_flags-*/relay/*.log.*"]
+    exclude: ["/var/log/pods/*/*/*.gz", "/var/log/pods/*/*/*.tmp"]
+    fingerprint:
+      strategy: checksum
+    glob_minimum_cooldown_ms: 5000
+    max_line_bytes: 65536
+  metrics:
+    type: internal_metrics
+    scrape_interval_secs: 30
+transforms:
+  # `abort` leaves out a line that is no evaluation. An error is an evaluation that breaks
+  # the contract: it is counted and never sent, so a plain user name cannot reach Kafka.
+  evaluations:
+    type: remap
+    inputs: [relay]
+    drop_on_abort: true
+    drop_on_error: true
+    source: |-
+      line = parse_regex(.message, r'^\S+ (?:stdout|stderr) [FP] (?P<text>.*)$') ?? null
+      if line == null || !contains(string!(line.text), "flag_evaluation") { abort }
+      record = object!(parse_json!(line.text))
+      found = object(parse_json(record.msg) ?? null) ?? {}
+      if found.event != "flag_evaluation" { abort }
+      # The relay failed, and the service used the default of its code. No variant was served.
+      if found.failed == true { abort }
+      flag = string!(found.flag)
+      variant = string!(found.variation)
+      user = string!(found.userKey)
+      assert!(match(flag, r'^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$') && length(flag) <= 100, "flag")
+      assert!(variant != "" && length(variant) <= 100, "variant")
+      assert!(match(user, r'^[0-9a-f]{64}$'), "the targeting key is not hashed")
+      . = {
+        "id": uuid_v7(),
+        "type": "flag.evaluated",
+        "occurredAt": format_timestamp!(from_unix_timestamp!(int!(found.creationDate)), "%Y-%m-%dT%H:%M:%SZ"),
+        "data": {
+          "flagKey": flag,
+          "variant": variant,
+          "targetingKeyHash": user,
+          "environment": "${ENVIRONMENT}",
+          "forced": bool!(found.forced)
+        }
+      }
+sinks:
+  kafka:
+    type: kafka
+    inputs: [evaluations]
+    bootstrap_servers: ${BROKER}
+    topic: ${TOPIC}
+    key_field: data.targetingKeyHash
+    encoding:
+      codec: json
+    healthcheck:
+      enabled: false
+    tls:
+      enabled: true
+      ca_file: /etc/kafka-ca/ca.crt
+    sasl:
+      enabled: true
+      mechanism: SCRAM-SHA-512
+      username: ${USERNAME}
+      password: SECRET[kafka.password]
+    # No limit. With one, Vector drops every event that waits longer for Kafka.
+    message_timeout_ms: 0
+    acknowledgements:
+      enabled: true
+    # About 700 000 events on the disk of the node. The relay never waits for it. When it is
+    # full, the new events are dropped and counted.
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: drop_newest
+  exporter:
+    type: prometheus_exporter
+    inputs: [metrics]
+    address: 0.0.0.0:9598

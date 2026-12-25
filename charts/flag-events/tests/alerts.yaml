@@ -1,0 +1,93 @@
+# `vmalert-tool unittest` cases of the alerts (make test-flag-events).
+rule_files: [../files/alerts.yaml, ../files/analysis-alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - name: all is well, and a store without events is no alert
+    interval: 1m
+    input_series:
+      - series: up{namespace="flag-events",job="flag-events",pod="v1"}
+        values: 1x120
+      - series: vector_component_discarded_events_total{namespace="flag-events",pod="v1",component_id="evaluations",intentional="true"}
+        values: 0+9x120
+      - series: vector_component_discarded_events_total{namespace="flag-events",pod="v1",component_id="evaluations",intentional="false"}
+        values: 3x120
+      - series: vector_buffer_size_events{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 4x120
+      - series: vector_component_sent_events_total{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 0+10x120
+      - series: ab_analysis_last_run_timestamp_seconds
+        values: 0 _ _ _ _ 300 _x20 1500 _x20 3000 _x20 4500 _x20 6000 _x20
+      - series: ab_analysis_errors
+        values: 0 _ _ _ _ 1 _x20 0 _x20 0 _x20 0 _x20 0 _x20
+    alert_rule_test:
+      - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsShipperDown, exp_alerts: []}
+      - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsUnreadable, exp_alerts: []}
+      - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsDropped, exp_alerts: []}
+      - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsNotDelivered, exp_alerts: []}
+      - {eval_time: 90m, groupname: ab-analysis, alertname: ABAnalysisNotRunning, exp_alerts: []}
+      - {eval_time: 90m, groupname: ab-analysis, alertname: ABAnalysisErrors, exp_alerts: []}
+  - name: Kafka is away, the buffer is full, and names are not hashed
+    interval: 1m
+    input_series:
+      - series: up{namespace="flag-events",job="flag-events",pod="v1"}
+        values: 1x120
+      - series: vector_component_discarded_events_total{namespace="flag-events",pod="v1",component_id="evaluations",intentional="false"}
+        values: 0+1x120
+      - series: vector_buffer_discarded_events_total{namespace="flag-events",pod="v1",component_id="kafka",intentional="true"}
+        values: 0+5x120
+      - series: vector_buffer_size_events{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 0+100x120
+      - series: vector_component_sent_events_total{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 7x120
+      - series: ab_analysis_errors
+        values: 1x120
+    alert_rule_test:
+      - eval_time: 90m
+        groupname: flag-events
+        alertname: FlagEventsUnreadable
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: v1}
+            exp_annotations:
+              summary: Evaluations break the contract, for example with a user name that is not hashed. They are not sent.
+      - eval_time: 90m
+        groupname: flag-events
+        alertname: FlagEventsDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: v1}
+            exp_annotations:
+              summary: The buffer for Kafka is full, and evaluations are lost. Do not trust the numbers of the running experiments.
+      - eval_time: 90m
+        groupname: flag-events
+        alertname: FlagEventsNotDelivered
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: v1}
+            exp_annotations:
+              summary: Evaluations wait on the disk of the node and do not reach Kafka.
+      - eval_time: 90m
+        groupname: ab-analysis
+        alertname: ABAnalysisNotRunning
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The A/B analysis has not run for 30 minutes. A broken guardrail ends no experiment now.
+      - eval_time: 90m
+        groupname: ab-analysis
+        alertname: ABAnalysisErrors
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The A/B analysis reports errors in every run. Read the log of its last Job.
+  - name: the shipper is gone
+    interval: 1m
+    input_series:
+      - series: other
+        values: 1x120
+    alert_rule_test:
+      - eval_time: 90m
+        groupname: flag-events
+        alertname: FlagEventsShipperDown
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: flag-events, job: flag-events}
+            exp_annotations:
+              summary: The evaluations of the flags are not shipped. The flags go on.
+              description: The shipper reads on from its last position when it is back, as long as the node still has the log.
