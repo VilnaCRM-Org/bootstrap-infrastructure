@@ -83,6 +83,15 @@ def test_every_drill_names_existing_tools_and_its_marks(drill: dict[str, Any]) -
     assert marks == ([limit["from"], limit["to"]] if limit else [])
 
 
+def test_node_loss_measures_the_deployments_after_the_taint() -> None:
+    """The other servers still answer, so a good site proves no recovery."""
+    (drill,) = [d for d in CATALOG["drills"] if d["id"] == "node-loss"]
+    runs = [step.get("run", "") for step in drill["steps"]]
+    (taint,) = [i for i, run in enumerate(runs) if run.endswith(":NoExecute")]
+    (mark,) = [i for i, s in enumerate(drill["steps"]) if s.get("mark") == "recovered"]
+    assert taint < mark and "get deployments" in runs[mark]
+
+
 def test_every_story_with_a_live_part_has_a_drill() -> None:
     """The stories of this change that only a live drill can finish."""
     covered = {story for drill in CATALOG["drills"] for story in drill["stories"]}

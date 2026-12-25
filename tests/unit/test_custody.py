@@ -197,7 +197,8 @@ def test_a_copy_that_ci_did_not_sign_is_refused(
         # In an emergency the good copy below it is still found.
         folder = tmp_path / f"out{number}"
         assert custody.main([*opened, "--to", str(folder)]) == 0
-        assert "skipped: " in capsys.readouterr().err
+        out = capsys.readouterr()
+        assert "skipped test/" in out.err and "first run it again" in out.out
         assert (folder / "test.json.gpg").read_bytes() == b"encrypted test"
         assert (folder / "passphrase").read_text("utf-8") == PASS
         assert {path.stat().st_mode & 0o777 for path in folder.iterdir()} == {0o600}

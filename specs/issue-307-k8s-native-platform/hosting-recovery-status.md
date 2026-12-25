@@ -69,9 +69,33 @@ A second round read `78f52e5` and found less: a key that works nowhere passed th
 emergency commands, one missing export stopped the copy of both stacks, and `node-loss` measured the first good answer and not the
 recovery. All are fixed, each with a test.
 
-**Checks on the final head**, in the container and without Docker Compose: see the message of the last commit. Not run: the `make` targets
-through Docker Compose, mutation tests, a real preview, and everything live. A trial with a local S3 server, real Pulumi, gpg and `age` worked;
-that server has no object lock, so **the answer of R2 for a locked object is still unknown**.
+A third look at `9146188`: **code and security pass with conditions**. Requirements: the content passes with conditions, but **the formal gate
+stays failed until the owner answers the decisions above**. The last small findings (the name of the copy that an emergency command took, and
+a test for the time of `node-loss`) are fixed in the last commit, which the reviewers did not read again.
+
+### Checks
+
+Run in the container on the last code, without Docker Compose:
+
+| Check | Result |
+| --- | --- |
+| Unit tests | 7,644 passed, 1 failed: `test_cleanup_does_not_fail_when_helm_was_never_installed` finds no `rm` in this container, and fails on `main` here too |
+| `tests/pulumi` | 60 passed |
+| Coverage of `custody`, `backup_copy`, `r2_objects`, `live_drill`, `mail_relay` | 100 %, with branches |
+| ruff, ty, actionlint, bandit, import contracts, deptry, gitleaks | no finding |
+| `helm unittest charts/backup-copy` | 7 passed |
+| Trial with a local S3 server, real Pulumi, gpg and `age` | copy, restore, custody and escrow worked |
+
+**Not run:** the `make` targets through Docker Compose, mutation tests, a real preview, and everything live. The local S3 server has no object
+lock, so **the answer of R2 for a locked object is still unknown**. If it is not HTTP 403, `backup-lock` fails and the script needs a change.
+
+### For the merge
+
+- `docs/kube-access.md` is on `main` and not here. Merge `main` before the drills `break-glass` and `rebuild`, then link the page in
+  `live-drills.json` and correct the last sentence of the [runbook inventory](../../docs/runbooks/README.md).
+- [#924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924) itself has conflicts with `main`.
+
+### Conditions
 
 Left open on purpose:
 

@@ -65,7 +65,7 @@
           "run": "uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal"
         },
         {
-          "do": "Try it. The write and the delete must be refused.",
+          "do": "Try it. The write, the read and the delete must be refused.",
           "run": "uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal --go"
         },
         {

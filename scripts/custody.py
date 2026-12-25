@@ -225,6 +225,7 @@ def newest(
     newest_first = sorted(
         bucket.items(f"{stack}/"), key=lambda item: item.key, reverse=True
     )
+    skipped = ""
     for item in newest_first:
         try:
             written = verified_time(item, stack)
@@ -233,12 +234,14 @@ def newest(
         except (CustodyError, r2.R2Error) as error:
             if not emergency:
                 raise
-            print(f"skipped: {error}", file=sys.stderr)
+            print(f"skipped {item.key[:21]}: {error}", file=sys.stderr)
+            skipped = ". A newer object was skipped: first run it again"
             continue
         if not emergency and now - written > datetime.timedelta(hours=MAX_AGE_HOURS):
             raise CustodyError(
                 f"the newest copy of {stack} is older than {MAX_AGE_HOURS} hours"
             )
+        print(f"the newest readable copy is {item.key[:21]}{skipped}")
         return item, data
     raise CustodyError(f"there is no copy of {stack}")
 
@@ -436,8 +439,7 @@ def run_state(args: argparse.Namespace) -> None:
             item, _data = newest(bucket, stack, now)
             print(f"good: {item.key}")
     elif args.command == "state-open":
-        item, data = newest(bucket, args.stack, now, emergency=True)
-        print(f"the newest copy is {item.key[:21]}")
+        _item, data = newest(bucket, args.stack, now, emergency=True)
         state_open(open_copy(data, identity(args.identity)), args.to)
     else:
         key = identity(args.identity)

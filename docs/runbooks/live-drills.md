@@ -70,7 +70,7 @@ Prove that the token of one bucket cannot reach another.
    uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal
    ```
 
-2. Try it. The write and the delete must be refused.
+2. Try it. The write, the read and the delete must be refused.
 
    ```bash
    uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal --go
