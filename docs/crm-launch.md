@@ -194,9 +194,10 @@ Nothing older exists, so the workflow cannot go back by itself.
 
 1. [Holding page back](#holding-page-back).
 2. Publish a repaired version and release it in test. The open `hold-prod` issue stops its promotion. If the holding page is back
-   in test too, first hand `app` of test to the CRM again (as in step 3, with the values of test), and merge the release right
-   after it. Without that the canary gets no load and stops, and **Promote** does not find the commit on `app`. Until the canary
-   ends, the failed version can answer in test. If it is not safe to show even there, the owner decides first.
+   in test too, `app` of test goes to the CRM again first. The failed version can then answer in test until the canary ends, so if
+   it is not safe to show even there, the owner decides before that. Hand `app` over as in step 3, with the values of test, and
+   merge the release right after it. Without that the canary gets no load and stops, and **Promote** does not find the commit on
+   `app`.
 3. Prepare one pull request that hands `app` to the CRM again: the namespace of the CRM back in the listener `app`, in
    `loadNamespaces` and in `kubernetesGateway.namespaces`, in the holding page `hostnames: []` with `parked: true`, the
    check of the uptime page, and the tests and digests of these charts. It must be green and ready to merge.
