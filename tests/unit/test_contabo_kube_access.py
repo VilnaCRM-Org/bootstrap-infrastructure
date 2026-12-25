@@ -672,7 +672,7 @@ with access.only_renewal(access.Identity(Path({str(home)!r}), "test", {LOGIN!r})
             assert _run(home, "renew") == 1
             # The lock is per identity: the other cluster is free.
             with access.only_renewal(access.Identity(home, "prod", LOGIN)):
-                pass
+                pass  # Taking it is the whole check.
         finally:
             holder.kill()
     assert _run(home, "renew") == 0
@@ -700,6 +700,33 @@ def test_an_interrupted_write_keeps_the_kubeconfig(
     assert target.read_bytes() == before
     assert {item.name for item in home.iterdir()} == names | {LOCK}
     assert _run(home, "renew") == 0
+
+
+def test_renew_first_restores_the_pair_of_an_interrupted_renewal(
+    home: Path, cluster: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kubeconfig reads the pair, so it must fit before the cluster is asked."""
+    owner = access.Identity(home, "test", LOGIN)
+    names = {item.name for item in home.iterdir()}
+    for kind in ("crt", "key"):
+        shutil.copy2(owner.file(kind), owner.file(f"{kind}.old"))
+    fresh = access.replace(owner, directory=home / "fresh")
+    fresh.directory.mkdir(mode=0o700)
+    access.request(fresh)
+    fresh.file("key").replace(owner.file("key"))
+    shutil.rmtree(fresh.directory)
+    assert not access.pair_works(owner)
+    real, asked = access.sign_in_cluster, []
+
+    def sign(*args: Any) -> str:
+        asked.append(access.pair_works(owner))
+        return real(*args)
+
+    monkeypatch.setattr(access, "sign_in_cluster", sign)
+    assert _run(home, "renew") == 0
+    assert asked == [True]
+    assert access.pair_works(owner)
+    assert {item.name for item in home.iterdir()} == names | {LOCK}
 
 
 def test_renew_needs_access(home: Path, capsys: pytest.CaptureFixture[str]) -> None:

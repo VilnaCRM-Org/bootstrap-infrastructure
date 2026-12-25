@@ -4070,12 +4070,12 @@ def test_status_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> N
     assert _zt_check(steps, _status_config())
 
 
-def test_committed_cluster_view_is_a_login_without_a_route_in_test_only() -> None:
-    """Issue 375: `serve` is the next reviewed step, and prod waits for test."""
+def test_committed_cluster_view_is_served_behind_the_login_in_test_only() -> None:
+    """Issue 375: test serves the view behind its login, and prod waits for test."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     committed = {
         "main": {"team": None, "serve": False},
-        "rehearsal": {"team": "billowing-feather-7733", "serve": False},
+        "rehearsal": {"team": "billowing-feather-7733", "serve": True},
     }
     for name, state in committed.items():
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
