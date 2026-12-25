@@ -121,13 +121,15 @@ def do_step(command: str | None, ask: Ask, run: Run, clock: Clock) -> tuple[str,
         str(Path(word).expanduser()) if word[:1] == "~" else word
         for word in shlex.split(command)
     ]
-    # An API that still starts refuses at once, so a failure may be tried again.
-    while run(argv):
-        if ask("It failed. [r = run again, anything else = stop] ").strip() != "r":
-            return "failed", clock()
-    ended = clock()
-    good = yes(ask, "Does the output show what the step says?")
-    return ("done" if good else "failed"), ended
+    # An API that still starts refuses at once, and a list may not be complete yet.
+    while True:
+        failed = run(argv) != 0
+        ended = clock()
+        question = "It failed." if failed else "Is it as the step says? [y = yes]"
+        answer = ask(f"{question} [r = run again, anything else = stop] ")
+        answer = answer.strip().lower()
+        if answer != "r":
+            return ("done" if answer == "y" and not failed else "failed"), ended
 
 
 def stamp(seconds: float) -> str:

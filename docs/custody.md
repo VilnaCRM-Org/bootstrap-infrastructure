@@ -32,7 +32,9 @@ custodians. **Off until the owner names them.**
 3. Tokens: step 2 of [Backup copy](backup-copy.md#switch-it-on). It is the same switch.
 4. Set the repository variable `STATE_COPY_ENABLED` to `true`, and start **Contabo State Backup** by hand on `main`. The first run fails with
    `commit this public key as stateKey`. Commit that key in `custodians.json` by pull request, and start it again: green.
-   The key proves that a copy comes from CI. It is derived from the passphrase, so **a new passphrase needs a new `stateKey`**.
+   The key proves that a copy comes from CI. It is derived from the passphrase, so **a new passphrase needs a new
+   `stateKey`**: start the backup right after that merge. An older copy opens only with the `custodians.json` of the commit before it. The public
+   key is safe only because the passphrase is long and random; never replace it with one that a person made up.
 5. The sealing keys: the drill [`sealing-escrow`](runbooks/live-drills.md#sealing-escrow), then the same for prod. Write the fingerprint into
    the [custody record](cluster-secrets.md#custody-record).
 

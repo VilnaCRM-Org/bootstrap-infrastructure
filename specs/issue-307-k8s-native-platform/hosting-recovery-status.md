@@ -15,7 +15,7 @@ Nothing here ran against a real server, bucket or account.
 | S1.13 (#394) Rebuild from git and R2 | Part | Both ways were tried in containers. Open: `etcd-restore`, `rebuild`; the restore of the databases (`disaster-rebuild`) needs #905; decision 3. A missing or wrong sealing key stops the first boot with exit code 3 (unit tests) |
 | S1.14 (#395) State restore drill | Part | `scripts/custody.py`: nightly signed copy, check of age and signature with an alert, restore with one custodian key. Open: custodians, tokens, then the drill `state-restore` |
 | S29.1 (#638) etcd snapshots | Part | The daily inventory was green on 22 to 25 December. Open: nobody saw the alert for a token without write access; it is a unit test, see decision 8 |
-| S29.4 (#641) Node loss in prod | Waiting for `node-loss` | Runbook, probe, time and limit of 5 minutes are in the drill. The standby needs #905. Two servers at once: see decision 8 |
+| S29.4 (#641) Node loss in prod | Part | Runbook, probe, time and limit of 5 minutes are in the drill `node-loss`. The standby needs #905. Two servers at once: see decision 8 |
 | S36.13 (#695) Locked buckets | Waiting for `backup-lock` | The locks are in the program and the guard refuses a shorter one. Cloudflare has no token that can only write; the lock protects the copies |
 | S36.14 (#696) Second copy | Part | `scripts/backup_copy.py`, a workflow for etcd and a chart for the databases. Open: tokens, #905, an own locked bucket for the databases, the cleanup of old copies, the drill `locked-restore`, decision 3 |
 | S36.21 (#703), S36.24 (#706) Accounts and human access | Part | [Account baseline](../../docs/account-baseline.md): the list and a script that compares it. Open: the first run by the owner, and eight points that only a person can see |
@@ -48,7 +48,7 @@ Nothing here ran against a real server, bucket or account.
 | 5 | S39.5: Brevo as the mail relay, about 75 mails a day? | **Yes**, Mailjet if Brevo refuses the account. Both are free. The number is assumed |
 | 6 | S38.10: is the 12-month term wanted soon? | Do the free tests first, and stay on the monthly term until all passed |
 | 7 | When is the sitting for the drills 1 to 8 on test? | One quiet half day, after the bundle is on `main` |
-| 8 | May four criteria be closed without a live proof? S1.6: a sold-out region stops the apply. S29.1: a seen alert for a token without write access. S29.4: two lost servers at once. S39.11: a run on empty accounts | **Yes.** No order is planned; the alert has a unit test; `etcd-restore` proves the same way back; empty accounts would need new paid ones |
+| 8 | May four criteria be closed without a live proof? S1.6: a sold-out region stops the apply. S29.1: a seen alert for a token without write access. S29.4: two lost servers at once. S39.11: a run on empty accounts | **Yes.** No order is planned; the alert has a unit test; `etcd-restore` proves the restore, and the rejoin of the other servers was tried in containers; empty accounts would need new paid ones |
 
 ## Reviews
 
@@ -64,6 +64,14 @@ Three independent reviews (code, requirements, security) read the first commit `
 - A key of the mail relay with a line break can no longer reach a public issue.
 - One bad stack no longer stops the copy of both. A manual run on a branch no longer closes the alert.
 - Six stories were "waiting for a drill" although more was open.
+
+A second round read `78f52e5` and found less: a key that works nowhere passed the new token test, an unreadable object still stopped the
+emergency commands, one missing export stopped the copy of both stacks, and `node-loss` measured the first good answer and not the
+recovery. All are fixed, each with a test.
+
+**Checks on the final head**, in the container and without Docker Compose: see the message of the last commit. Not run: the `make` targets
+through Docker Compose, mutation tests, a real preview, and everything live. A trial with a local S3 server, real Pulumi, gpg and `age` worked;
+that server has no object lock, so **the answer of R2 for a locked object is still unknown**.
 
 Left open on purpose:
 

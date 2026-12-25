@@ -132,7 +132,10 @@ def verified_time(item: r2.Item, stack: str) -> datetime.datetime:
     found = STATE_NAME.fullmatch(item.key)
     if found is None or found["stack"] != stack:
         raise CustodyError(f"{item.key} is not the name of a state copy")
-    return datetime.datetime.strptime(found["time"], "%Y%m%dT%H%M%S%z")
+    try:
+        return datetime.datetime.strptime(found["time"], "%Y%m%dT%H%M%S%z")
+    except ValueError:
+        raise CustodyError(f"{item.key} has an impossible time") from None
 
 
 def verify_state(name: str, data: bytes) -> None:
@@ -193,10 +196,12 @@ def state_put(
     public = private.public_key().public_bytes_raw().hex()
     if committed_keys().get("stateKey") != public:
         raise CustodyError(f"commit this public key as stateKey: {public}")
+    missing = []
     for stack in CONFIG_FILES:
         paths = list(exports.rglob(f"{stack}.json.gpg"))
         if len(paths) != 1:
-            raise CustodyError(f"{len(paths)} exports are named {stack}.json.gpg")
+            missing.append(f"{len(paths)} exports are named {stack}.json.gpg")
+            continue
         export = base64.b64encode(paths[0].read_bytes()).decode()
         data = sealed(
             {"stack": stack, "export": export, "passphrase": passphrase}, keys
@@ -205,6 +210,8 @@ def state_put(
         name = f"{body}.{private.sign(signed_text(body, data)).hex()}.age"
         store(bucket, name, data)
         print(f"stored {name}")
+    if missing:
+        raise CustodyError("; ".join(missing))
 
 
 def newest(
@@ -223,7 +230,7 @@ def newest(
             written = verified_time(item, stack)
             data = load(bucket, item)
             verify_state(item.key, data)
-        except CustodyError as error:
+        except (CustodyError, r2.R2Error) as error:
             if not emergency:
                 raise
             print(f"skipped: {error}", file=sys.stderr)
@@ -369,7 +376,7 @@ def escrow_open(
         try:
             key, cert = escrow_key(load(bucket, item), own, wanted)
             break
-        except (CustodyError, ValueError, KeyError, TypeError, AttributeError) as error:
+        except Exception as error:
             print(f"skipped {item.key}: {type(error).__name__}", file=sys.stderr)
     else:
         raise CustodyError(f"no good copy of the sealing key of {environment}")

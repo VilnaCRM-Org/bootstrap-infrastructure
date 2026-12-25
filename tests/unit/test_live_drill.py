@@ -173,10 +173,10 @@ def test_a_failed_command_can_run_again_and_a_person_judges_the_output(
 ) -> None:
     """An API that still starts is no failure; a wrong list with exit code 0 is one."""
     for last, status in (("y", 0), ("n", 1)):
-        codes = iter((1, 0))
+        codes = iter((1, 0, 0))
         command = ["run", "demo", "--go", "--set", "node=a"]
         command += ["--record", str(tmp_path / last)]
-        ask = answers("y", "y", "r", last)
+        ask = answers("y", "y", "r", "R", last)
         assert ld.main(command, ask, lambda argv, c=codes: next(c), ticks(1)) == status  # type: ignore[misc]
 
 

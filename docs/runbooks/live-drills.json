@@ -11,7 +11,7 @@
     "- **Do it:** `uv run python scripts/live_drill.py run <drill> --go --record <new file> --set kube=<your kubeconfig>`. It asks before every",
     "  command and asks afterwards if the output is right; a failed command can be run again. It writes the times. A word in braces, such as `{kube}`, is a setting.",
     "- **Afterwards:** put the record into the pull request that writes the date into the [inventory](README.md).",
-    "- Two prod servers lost at once are not stopped on purpose: `etcd-restore` on test shows the same runbook without an outage (S29.4).",
+    "- Two prod servers lost at once are not stopped on purpose: `etcd-restore` on test shows the restore; the rejoin of the other servers was tried in containers (S29.4).",
     "- **The rest of the first-week tests** has its own page: the disks of prod, one server at a time, three days of steal data and the load tests in\n  [First-week acceptance](first-week-acceptance.md) (S38.10).",
     "- **Mail** has its own page, because it needs an account first: the port check and the test mail in [Mail relay](../mail-relay.md) (S39.5, S39.14).",
     "- The WireGuard capture (S1.3) and the records of rights are steps 11 to 13 and 17 of the [closing record](../m-web-closing.md)."
@@ -62,11 +62,11 @@
       "steps": [
         {
           "do": "See what it would do.",
-          "run": "uv run python scripts/backup_copy.py scope --bucket backups-pg-rehearsal"
+          "run": "uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal"
         },
         {
           "do": "Try it. The write and the delete must be refused.",
-          "run": "uv run python scripts/backup_copy.py scope --bucket backups-pg-rehearsal --go"
+          "run": "uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal --go"
         },
         {
           "do": "Revoke the token."
@@ -486,16 +486,16 @@
         },
         {
           "do": "The site must answer. If not, run it again.",
-          "run": "make edge-tls-probe HOST=vilnacrm.com WAF=1",
-          "mark": "recovered"
+          "run": "make edge-tls-probe HOST=vilnacrm.com WAF=1"
         },
         {
           "do": "See in the panel that the server is off. Then move its pods at once. Without this they move after about 6 minutes.",
           "run": "kubectl --kubeconfig {kube} taint nodes {node} node.kubernetes.io/out-of-service=nodeshutdown:NoExecute"
         },
         {
-          "do": "Look until every Deployment is whole again, and note the time.",
-          "run": "kubectl --kubeconfig {kube} get deployments -A"
+          "do": "Every Deployment must be whole again. If not yet, run it again.",
+          "run": "kubectl --kubeconfig {kube} get deployments -A",
+          "mark": "recovered"
         },
         {
           "do": "With databases: the newest row before the stop must be on the standby."

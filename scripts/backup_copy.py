@@ -3,10 +3,10 @@
 copy     Write each object that has no copy yet to the locked bucket.
 check    Fail when an object is older than an hour and has no copy.
 restore  Write the copies of one backup bucket into an empty bucket, with their
-         first names, as they were at a given time.
+         first names; the newest copies that were made before a given time.
 fetch    The same into a new folder, for a copy outside Cloudflare.
 lock     Put one empty object into the locked bucket and prove that it stays.
-scope    Prove that the SOURCE_ key pair cannot write into another bucket.
+scope    Prove that the SOURCE_ key pair cannot read or change another bucket.
 
 A locked object cannot be overwritten, and Barman writes ``backup.info`` more than once.
 So the name of a copy is ``<bucket>/<name>@<etag>``: every version stays until the lock
@@ -123,7 +123,7 @@ def fetch(
         locked.download(item, path, sse)
 
 
-def refused(action: Callable[[], None]) -> bool:
+def refused(action: Callable[[], object]) -> bool:
     """Return True when R2 itself refuses; another error proves nothing."""
     try:
         action()
@@ -135,13 +135,16 @@ def refused(action: Callable[[], None]) -> bool:
     return False
 
 
-def prove_scope(other: r2.Bucket, now: datetime.datetime) -> None:
+def prove_scope(own: r2.Bucket, other: r2.Bucket, now: datetime.datetime) -> None:
     """Try to write into and delete from a bucket that the key pair must not reach."""
+    # A wrong or revoked key is refused everywhere, so it must first work at home.
+    print(f"the key pair works: {len(list(own.items()))} objects in {own.name}")
     name = f"scope-test/{now:%Y%m%dT%H%M%SZ}"
     with tempfile.NamedTemporaryFile() as empty:
         write = refused(lambda: other.upload(name, Path(empty.name)))
-    if not refused(lambda: other.delete(name)) or not write:
-        raise r2.R2Error(f"the key pair can change {other.name}")
+    read = refused(lambda: next(other.items(), None))
+    if not refused(lambda: other.delete(name)) or not write or not read:
+        raise r2.R2Error(f"the key pair can read or change {other.name}")
 
 
 def prove_lock(locked: r2.Bucket, now: datetime.datetime) -> None:
@@ -170,6 +173,8 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         command = commands.add_parser(name)
         if name != "lock":
             command.add_argument("--bucket", choices=SOURCES, required=True)
+        if name == "scope":
+            command.add_argument("--own", required=True, help="the bucket of the key")
         if name in ("restore", "fetch"):
             command.add_argument("--before", type=moment, default=r2.utc_now())
         if name != "check":
@@ -196,13 +201,13 @@ def open_bucket(name: str, role: str, environ: Mapping[str, str]) -> r2.Bucket:
 
 def run_proof(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     """Run ``lock`` or ``scope``."""
-    if args.command == "lock":
-        bucket, role, prove = LOCKED, "COPY", prove_lock
-    else:
-        bucket, role, prove = args.bucket, "SOURCE", prove_scope
+    scope = args.command == "scope"
+    bucket, role = (args.bucket, "SOURCE") if scope else (LOCKED, "COPY")
     opened = open_bucket(bucket, role, environ)
-    if args.go:
-        prove(opened, r2.utc_now())
+    if args.go and scope:
+        prove_scope(open_bucket(args.own, role, environ), opened, r2.utc_now())
+    elif args.go:
+        prove_lock(opened, r2.utc_now())
     word = "proved" if args.go else "would prove"
     print(f"{word} the {args.command} with {bucket}")
     return 0

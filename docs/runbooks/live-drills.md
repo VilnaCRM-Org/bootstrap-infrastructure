@@ -11,7 +11,7 @@ been done yet.** Times without a record are estimates.
 - **Do it:** `uv run python scripts/live_drill.py run <drill> --go --record <new file> --set kube=<your kubeconfig>`. It asks before every
   command and asks afterwards if the output is right; a failed command can be run again. It writes the times. A word in braces, such as `{kube}`, is a setting.
 - **Afterwards:** put the record into the pull request that writes the date into the [inventory](README.md).
-- Two prod servers lost at once are not stopped on purpose: `etcd-restore` on test shows the same runbook without an outage (S29.4).
+- Two prod servers lost at once are not stopped on purpose: `etcd-restore` on test shows the restore; the rejoin of the other servers was tried in containers (S29.4).
 - **The rest of the first-week tests** has its own page: the disks of prod, one server at a time, three days of steal data and the load tests in
   [First-week acceptance](first-week-acceptance.md) (S38.10).
 - **Mail** has its own page, because it needs an account first: the port check and the test mail in [Mail relay](../mail-relay.md) (S39.5, S39.14).
@@ -67,13 +67,13 @@ Prove that the token of one bucket cannot reach another.
 1. See what it would do.
 
    ```bash
-   uv run python scripts/backup_copy.py scope --bucket backups-pg-rehearsal
+   uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal
    ```
 
 2. Try it. The write and the delete must be refused.
 
    ```bash
-   uv run python scripts/backup_copy.py scope --bucket backups-pg-rehearsal --go
+   uv run python scripts/backup_copy.py scope --own backups-etcd-rehearsal --bucket backups-pg-rehearsal --go
    ```
 
 3. Revoke the token.
@@ -402,7 +402,7 @@ Stop one prod server.
    kubectl --kubeconfig {kube} taint nodes {node} node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
    ```
 
-6. Look until every Deployment is whole again, and note the time.
+6. Every Deployment must be whole again. If not yet, run it again.
 
    ```bash
    kubectl --kubeconfig {kube} get deployments -A

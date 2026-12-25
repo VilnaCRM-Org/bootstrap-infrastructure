@@ -6,6 +6,7 @@ import base64
 import sys
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -55,6 +56,11 @@ def test_the_copy_keeps_every_version(
     assert all(name.startswith("backups-etcd/main/a@") for name in names)
 
 
+def broken_read(*_size: int) -> bytes:
+    """Fail like a connection that breaks off."""
+    raise TimeoutError
+
+
 def test_one_bad_object_does_not_stop_the_others(
     fake: FakeR2, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -62,6 +68,8 @@ def test_one_bad_object_does_not_stop_the_others(
     fake.put("backups-etcd", "main/a", b"a")
     fake.put("backups-etcd", "main/b", b"b")
     fake.fail = lambda method, bucket, key: 500 if key == "main/a" else None
+    # The answer may also break off while its reason is read.
+    fake.body = lambda: SimpleNamespace(read=broken_read, close=lambda: None)  # type: ignore[assignment,return-value]
     assert bc.main(["copy", "--bucket", "backups-etcd", "--go"]) == 1
     assert "error: main/a: GET on backups-etcd" in capsys.readouterr().err
     assert len(fake.buckets[bc.LOCKED]) == 1
@@ -174,15 +182,19 @@ def test_the_scope_is_proved_by_a_refused_write_and_delete(
     fake: FakeR2, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """S38.4: the token of one bucket gets nothing from another."""
-    scope = ["scope", "--bucket", "backups-pg-rehearsal"]
+    scope = ["scope", "--bucket", "backups-pg-rehearsal", "--own", "home"]
+    fake.buckets["home"] = {}
     assert bc.main(scope) == 0
     assert "would prove the scope with backups-pg-rehearsal" in capsys.readouterr().out
     assert fake.requests == []
     assert bc.main([*scope, "--go"]) == 1
-    assert "can change" in capsys.readouterr().err
+    assert "can read or change" in capsys.readouterr().err
     fake.fail = lambda method, bucket, key: 403
+    assert bc.main([*scope, "--go"]) == 1
+    assert "proved" not in capsys.readouterr().out
+    fake.fail = lambda method, bucket, key: None if bucket == "home" else 403
     assert bc.main([*scope, "--go"]) == 0
-    assert capsys.readouterr().out.count("HTTP 403 (Refused)") == 2
+    assert capsys.readouterr().out.count("HTTP 403 (Refused)") == 3
 
 
 def test_a_too_large_object_is_refused_before_its_download(

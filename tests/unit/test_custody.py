@@ -135,9 +135,11 @@ def test_put_needs_the_passphrase_and_one_export_of_each_stack(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A missing input stops the job."""
-    (tmp_path / "exports/prod/prod.json.gpg").unlink()
+    (tmp_path / "exports/test/test.json.gpg").unlink()
     assert put(tmp_path) == 1
-    assert "0 exports are named prod.json.gpg" in capsys.readouterr().err
+    assert "0 exports are named test.json.gpg" in capsys.readouterr().err
+    (stored,) = fake.buckets[custody.STATE_BUCKET]
+    assert stored.startswith("prod/")
     monkeypatch.delenv("PULUMI_CONFIG_PASSPHRASE")
     assert put(tmp_path) == 1
     monkeypatch.delenv("CUSTODY_ACCESS_KEY_ID")
@@ -179,12 +181,19 @@ def test_a_copy_that_ci_did_not_sign_is_refused(
         f"{body}.{signature.hex()}.age": forged,
         f"{later}.{good.split('.')[1]}.age": stored[good][0],
         "test/zzz.age": b"junk",
+        f"test/99999999T999999Z.{'0' * 128}.age": b"junk",
+        "unreadable": b"",
     }
     opened = ["state-open", "--stack", "test", "--identity", str(tmp_path / "id")]
     for number, (name, data) in enumerate(bad.items()):
+        if name == "unreadable":
+            name = f"test/29990101T000000Z.{'0' * 128}.age"
+            fake.fail = lambda method, bucket, key, bad=name: (  # type: ignore[misc]
+                400 if key == bad else None
+            )
         fake.put(custody.STATE_BUCKET, name, data)
         assert custody.main(["state-check"]) == 1
-        assert name in capsys.readouterr().err
+        assert "error: " in capsys.readouterr().err
         # In an emergency the good copy below it is still found.
         folder = tmp_path / f"out{number}"
         assert custody.main([*opened, "--to", str(folder)]) == 0
@@ -193,6 +202,7 @@ def test_a_copy_that_ci_did_not_sign_is_refused(
         assert (folder / "passphrase").read_text("utf-8") == PASS
         assert {path.stat().st_mode & 0o777 for path in folder.iterdir()} == {0o600}
         assert folder.stat().st_mode & 0o777 == 0o700
+        del stored[name]
 
 
 def test_put_names_the_public_key_to_commit(
@@ -297,6 +307,9 @@ def test_the_sealing_key_goes_into_the_escrow_and_comes_back(
     assert "stored already" in capsys.readouterr().err
     assert custody.main([*store, "--go", "--again"], lambda _text: PASS) == 0
     assert len(fake.buckets[custody.ESCROW_BUCKET]) == 2
+    unreadable = f"sealing-test/{escrow.digest}/1.age"
+    fake.put(custody.ESCROW_BUCKET, unreadable, b"")
+    fake.fail = lambda method, bucket, key: 400 if key == unreadable else None
     assert custody.main(reopen, lambda _text: "q" * 20) == 0
     (written,) = folder.iterdir()
     assert keys.open_escrow(written, "q" * 20) == escrow.digest

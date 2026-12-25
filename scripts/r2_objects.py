@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import datetime
 import hashlib
 import http.client
@@ -219,7 +220,9 @@ class Bucket:
                 shutil.copyfileobj(response, sink)
                 return b""
         except urllib.error.HTTPError as error:
-            found = ERROR_CODE.search(error.read(4096))
+            found = None
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                found = ERROR_CODE.search(error.read(4096))
             error.close()
             reason = f" ({found[1].decode()})" if found else ""
             failure = R2Error(f"{what} failed with HTTP {error.code}{reason}")

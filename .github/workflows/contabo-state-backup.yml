@@ -267,6 +267,11 @@ jobs:
             --json number,title --limit 100 | jq -r --arg title "${title}" \
             '[.[] | select(.title == $title)] | sort_by(.number) | (.[0].number // empty)')"
 
+          if [ "${GITHUB_REF}" != refs/heads/main ] && [ "${COPY_ENABLED}" = true ] &&
+              [ "${BACKUP_RESULT}" = success ] && [ "${stale}" = false ]; then
+            echo "The copy runs only on main, so this run says nothing about it."
+            exit 0
+          fi
           copied=false
           case "${COPY_RESULT}:${COPY_ENABLED}" in
             success:*) copied=true ;;

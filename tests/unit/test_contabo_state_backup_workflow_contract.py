@@ -226,6 +226,7 @@ def _alert(
     issues: str,
     copied: str = "skipped",
     enabled: str = "",
+    ref: str = "refs/heads/main",
 ) -> set[str]:
     """Run the alert script with a fake gh and return its issue commands."""
     tool = tmp_path / "gh"
@@ -247,6 +248,7 @@ def _alert(
         "BACKUP_RESULT": result,
         "COPY_RESULT": copied,
         "COPY_ENABLED": enabled,
+        "GITHUB_REF": ref,
     }
     script = JOBS["alert"]["steps"][-1]["run"]
     subprocess.run(["bash", "-c", script], env=environment, check=True)
@@ -310,6 +312,15 @@ def test_a_failed_copy_raises_the_issue(
         _alert(tmp_path, "success", _runs(24, "success"), "[]", copied, "true")
         == expected
     )
+
+
+def test_a_good_run_on_a_branch_leaves_the_issue_alone(tmp_path: Path) -> None:
+    """It made no copy, so it can neither open nor close the alert."""
+    issue = '[{"number": 5, "title": "Contabo state backup failed or is stale"}]'
+    for issues in ("[]", issue):
+        runs = _runs(24, "success")
+        branch = (tmp_path, "success", runs, issues, "skipped", "true", "refs/heads/x")
+        assert _alert(*branch) == set()
 
 
 def test_the_copy_for_the_custodians_is_off_and_runs_only_on_main() -> None:
