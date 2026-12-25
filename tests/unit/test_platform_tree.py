@@ -2742,6 +2742,25 @@ def test_pt015_a_reviewed_object_may_go_into_another_namespace(
     assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
 
 
+def test_pt015_pins_the_rules_of_an_allowed_network_policy(
+    monkeypatch: pytest.MonkeyPatch, pinned: Path
+) -> None:
+    allowed = {"argo-rollouts": frozenset({"NetworkPolicy/website/extra"})}
+    monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
+    reviewed = {
+        **foreign("NetworkPolicy", "website"),
+        "spec": {"podSelector": {"a": 1}},
+    }
+    pins = {env: [role(["list"]), reviewed] for env in pt.ENVIRONMENTS}
+    write(pinned, RBAC_FILE, pins)
+    assert rbac_messages(pinned, role(["list"]), reviewed) == []
+    wider = {**reviewed, "spec": {"podSelector": {}}}
+    for rendered in ([wider], [reviewed, wider], []):
+        found = rbac_messages(pinned, role(["list"]), *rendered)
+        assert len(found) == len(pt.ENVIRONMENTS)
+        assert "NetworkPolicy/website/extra differs from the render" in found[0]
+
+
 def test_pt015_a_pin_cannot_allow_another_kind(pinned: Path) -> None:
     extra = foreign("NetworkPolicy", "website")
     pins = {env: [role(["list"]), extra] for env in pt.ENVIRONMENTS}

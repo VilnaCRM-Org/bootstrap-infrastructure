@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -207,7 +207,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "status-page": ("crm-test", "edge", "holding-page", "website-test"),
 }
 # The only objects besides RBAC that an add-on may write outside its own namespace
-# (PT015).
+# (PT015). platform/rbac/<dir>.yaml pins the spec of a NetworkPolicy.
 ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
     # The way of the gateway to the API server.
     "api-gateway-access": frozenset(
@@ -3052,16 +3052,32 @@ def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
     return sorted(found)
 
 
+def _foreign_policies(
+    docs: Iterable[Any], allowed: Collection[str]
+) -> dict[tuple[str, ...], Any]:
+    """Return the specs of the allowed NetworkPolicies, which are pinned like RBAC."""
+    found: dict[tuple[str, ...], list[Any]] = {}
+    for doc in _objects(docs):
+        meta = doc.get("metadata") or {}
+        key = (str(doc.get("kind")), str(meta.get("namespace")), str(meta.get("name")))
+        if doc.get("kind") == "NetworkPolicy" and "/".join(key) in allowed:
+            found.setdefault(key, []).append(doc.get("spec"))
+    return found
+
+
 def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]:
-    """Why the rendered objects of an add-on break its RBAC pins (PT015)."""
-    got, want = _rbac_objects(docs, name), _rbac_objects(reviewed or [], name)
+    """Why the rendered objects of an add-on break its pins (PT015)."""
+    allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
+    got, want = (
+        _rbac_objects(items, name) | _foreign_policies(items, allowed)
+        for items in (docs, reviewed or [])
+    )
     keys = got.keys() | want.keys()
     changed = {key for key in keys if got.get(key) != want.get(key)}
     problems = [
         f"{'/'.join(filter(None, key))} differs from the render"
         for key in sorted(changed)
     ]
-    allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
     for item in (i for i in _foreign_objects(docs, name) if i not in allowed):
         problems.append(f"{item} is not allowed outside the namespace {name}")
     return problems
