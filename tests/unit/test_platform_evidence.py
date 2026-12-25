@@ -115,3 +115,15 @@ def test_quantities() -> None:
     assert [pe.quantity(item) for item in (None, "2", "1Gi")] == [0, 2, 1024**3]
     with pytest.raises(pe.EvidenceError, match="unknown quantity"):
         pe.quantity("many")
+
+
+def test_only_the_services_of_the_environment_count(tmp_path: Path) -> None:
+    """Today every service runs in both, so the repository itself cannot show it."""
+    folder = tmp_path / "platform/tenancy/tenants"
+    folder.mkdir(parents=True)
+    sizes = "sizes: {small: {prod: {memory: 1Gi, cpu: 1}}}\n"
+    (folder.parent / "values.yaml").write_text(sizes)
+    for name, on in (("a", "true"), ("b", "false")):
+        text = f"tenant: {{team: {name}, size: small, deploy: {{prod: {on}}}}}\n"
+        (folder / f"{name}.yaml").write_text(text)
+    assert set(pe._tenant_requests(tmp_path, "prod")) == {"a"}

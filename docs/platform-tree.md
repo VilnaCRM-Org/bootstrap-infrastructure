@@ -428,7 +428,8 @@ To add a namespace, in one pull request:
 Both Applications sync at the same time. If the add-on comes first, its sync
 fails and Argo CD retries it (five times, 5 seconds doubling), by which time the
 namespace exists. Turning an entry off or removing it leaves the live namespace
-in place; delete it by hand when it is empty.
+in place; delete it by hand when it is empty, with an
+[approval](admission-policies.md#deleting-what-holds-data).
 
 An add-on that needs another namespace, such as `kube-system`, sets it in its
 chart values and lists it in `ADDON_EXTRA_NAMESPACES` and in its project.
@@ -678,7 +679,8 @@ and queries that succeed. Not covered: header routes and the features in the tab
    Application stays OutOfSync because of the kept CRDs.
 3. Leave the entry in `platform/addons/namespaces` on, or accept that the
    `namespaces` Application stays OutOfSync: the Namespace has `Prune=false`, so no
-   sync removes it. Delete it by hand when it is empty.
+   sync removes it. Delete it by hand when it is empty, with an
+   [approval](admission-policies.md#deleting-what-holds-data).
 
 ### If the first sync fails
 

@@ -401,7 +401,8 @@ _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Applicatio
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # PT012 lets four files name the API group of Argo CD and the Rollouts, and only as the
 # apiGroups of a rule; PT015 pins the resources and verbs of these rules. The fifth may
-# name the label that Argo Rollouts sets on the pods of an analysis Job.
+# name the label that Argo Rollouts sets on the pods of an analysis Job, the sixth the
+# annotation with the sync options.
 ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
 CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"

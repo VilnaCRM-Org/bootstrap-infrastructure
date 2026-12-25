@@ -5,7 +5,7 @@ The order of all steps until the CRM app answers on `https://app.vilnacrmtest.co
 [crm#417](https://github.com/VilnaCRM-Org/crm/issues/417) and was merged switched off on 2026-12-24. Tick a step only when you
 saw what the column "Must be seen" says. Otherwise stop.
 
-**Where we are, 2026-12-25, 22:30 Asia/Tbilisi.** The CRM answers on `app.vilnacrmtest.com`, and its second release waits in
+**Where we are, 2026-12-25, 23:40 Asia/Tbilisi.** The CRM answers on `app.vilnacrmtest.com`, and its second release waits in
 `deploy/prod`. Both pull requests of step 13 are merged; its checks are open. Do the open steps in the order of the numbers.
 Times without a date in this table are from 2026-12-24.
 
@@ -19,7 +19,7 @@ Times without a date in this table are from 2026-12-24.
 | 7 | Done for test | Merged on 2026-12-25 at 19:20 ([bootstrap-infrastructure#919](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/919)), after the first release |
 | 8 | Done | The first release, [crm#457](https://github.com/VilnaCRM-Org/crm/pull/457), was merged on 2026-12-25 at 19:14. `https://app.vilnacrmtest.com/version.json` names its commit `eeb5353e`, and a missing file under `/static/` gives 404 with `no-store` twice |
 | 9 | Done | [crm#458](https://github.com/VilnaCRM-Org/crm/pull/458) set `missingChunksNotCached: true`. The second release, [crm#459](https://github.com/VilnaCRM-Org/crm/pull/459), was merged on 2026-12-25 at 21:24 and promoted: `deploy/prod` names `1d6113dd` |
-| 10 | Merged, checks open | One update in the prod apply, then merged on 2026-12-25 at 22:23 ([bootstrap-infrastructure#942](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/942)). A missing file under `/static/` on `app.vilnacrm.com` gives 404 with `no-store`, never from the cache. **Look at the Applications of step 10 in the cluster view before step 13** |
+| 10 | Merged, checks open | One update in the prod apply, then merged on 2026-12-25 at 22:23 ([bootstrap-infrastructure#942](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/942)). A missing file under `/static/` on `app.vilnacrm.com` gives 404 with `no-store`, never from the cache. **Look at the Applications of step 10 in the cluster view** |
 | 11, 12 | Done | The variable is deleted, and `deploy/prod` of `crm` exists since 2026-12-25 |
 | 13 | Merged, checks open | Both pull requests are merged: `deploy.prod: true` ([bootstrap-infrastructure#944](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/944)), then the holding page off `app` ([bootstrap-infrastructure#945](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/945)) |
 
