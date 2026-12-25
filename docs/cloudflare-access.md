@@ -38,7 +38,8 @@ hostname: `kube-rehearsal-1.vilnacrmtest.com`.
   `zero-trust` check (below) also pins the contents of every such step and
   refuses any input key the program does not set. With `publicHosts` (below)
   the same check expects the public records and ingress rules the committed
-  config declares and nothing else, and so it does for the status page.
+  config declares and nothing else, and so it does for the status page, the
+  uptime page and the cluster view.
 - The policy allows only members of the GitHub team `accessGithubTeam` in the
   organization `VilnaCRM-Org`, signed in through the GitHub login method
   `accessIdentityProviderId`. No e-mail address is in git (the repository is
@@ -110,10 +111,11 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     ingress rules, a proxied CNAME on the committed zone, the committed
     account id. Any other key (destination, session or approval setting,
     comment, `tunnelSecret`, or an origin request other than the login check
-    of the status page) fails closed; snake/camel
+    of the status page and of the cluster view) fails closed; snake/camel
     twins are refused;
   - the config `tunnelId`, the DNS content and the application's policy id
-    must be the real id of the paired expected resource, or the unknown
+    must be the real id of the paired expected resource (only the record of the
+    [uptime page](#uptime-page) has a committed id instead), or the unknown
     placeholder only on a create while that resource is created in the same
     preview and the step's `propertyDependencies` entry for that input (else
     its `dependencies`) lists the target. That shows only that the value
@@ -139,7 +141,9 @@ change prod tunnels, Access objects or R2 buckets. The controls that remain:
     committed config and the actual value's type, and for references only
     "is not the id of <target>";
   - CI checks the redacted preview, so redaction keeps a secret- or
-    token-named key with the value `[redacted]` rather than dropping it.
+    token-named key with the value `[redacted]` rather than dropping it. The one
+    value it shows is `accessTokenLifetime` with a plain duration such as `15m`,
+    because the guard compares it.
   `same` steps are compared like the rest (inputs from the new state, else
   the old state; none is refused) with literal ids, so a value that differs
   from the committed config in the Pulumi state shows in the next preview.
@@ -200,8 +204,10 @@ were enabled on a cluster without that namespace, the sync fails visibly in
 Argo CD rather than creating an empty namespace without the Secret.
 
 Origin: besides DNS and the Cloudflare endpoints, the connector's NetworkPolicy
-allows one in-cluster destination: TCP 8000 on pods labelled
-`app.kubernetes.io/name: traefik` in namespace `edge`. The tunnel target is the
+allows TCP 8000 on pods labelled `app.kubernetes.io/name: traefik` in namespace
+`edge`, and TCP 8080 on the pods of the [cluster view](#cluster-view). Test also
+allows TCP 8080 on the status page and the uptime page. The tunnel target of the
+public hosts is the
 Service `traefik.edge.svc.cluster.local:80`; the policy names the pod port,
 because k3s checks a NetworkPolicy after the Service address is translated. The
 rule matches nothing until the edge add-on (S3.1) runs, and changing the policy
@@ -209,8 +215,15 @@ does not restart the connector pods.
 
 Rotation: rotate the tunnel's secret in the Cloudflare dashboard (Zero Trust,
 Networks, Tunnels, the tunnel, Refresh token), then reinstall the node (host
-tunnel) or the init node (ingress tunnel). The old connector stops when its
-token is invalid.
+tunnel) or the init node (ingress tunnel).
+
+**The refresh alone does not stop a connector that already runs.** The old token
+only opens no new connection
+([Cloudflare: tunnel tokens](https://developers.cloudflare.com/tunnel/advanced/tunnel-tokens/)).
+After a leak, disconnect all connectors of the tunnel right after the refresh: in
+the dashboard, or with the connection cleanup of the Cloudflare API without a
+connector id. Then reinstall, and check in the dashboard that the tunnel lists only
+the connectors of our nodes.
 
 ## Admin use
 
@@ -226,6 +239,8 @@ kubeconfig at `https://127.0.0.1:16443` (the k3s serving certificate covers
 `127.0.0.1`). Use another node's hostname if one node is down.
 
 ### Personal kube credentials
+
+For emergencies. The daily view of a cluster needs none: [Looking into the clusters](kube-access.md).
 
 Access opens the network path. The API server then asks for a client certificate. Each
 admin has a personal one: `CN` is the GitHub login, so the audit log names the person, and
@@ -263,47 +278,12 @@ The key never leaves it.
 6. Start `cloudflared access tcp` (above), then
    `kubectl --kubeconfig ~/.config/vilna-kube/test-<login>.yaml auth whoami`.
 
-Renew in the same way before the 30 days end. Move the old key away first.
+Before the 30 days end, `contabo_kube_access.py renew` makes a new key and lets the cluster sign it.
 
 **The first admin of a cluster** has nobody to approve the request. The owner signs it once
-through the rescue system. This is also the break-glass drill below, so record it there.
-Not tried yet: do `rehearsal-1` first. On `main` use one node and wait until it is back.
-
-1. Do step 1 above and steps 1 to 4 of the break-glass drill. The root filesystem is on
-   `/mnt`.
-2. Bring the request (`.csr`) into the rescue system. It is public data.
-3. Check it. The subject must be exactly `O=vilna:infra-admins` and the expected login,
-   because the CA signs any identity that the request names:
-   `openssl req -in admin.csr -noout -verify -subject` (OpenSSL 3.0 prints spaces around
-   `=`). Then sign it with the client CA
-   of k3s:
-
-   ```bash
-   openssl x509 -req -in admin.csr -days 30 -set_serial "0x$(openssl rand -hex 16)" -CA /mnt/var/lib/rancher/k3s/server/tls/client-ca.crt -CAkey /mnt/var/lib/rancher/k3s/server/tls/client-ca.key -extfile <(echo extendedKeyUsage=clientAuth) -out admin.crt
-   ```
-
-4. Give the group its rights. k3s applies this file at the next start:
-
-   ```bash
-   cat > /mnt/var/lib/rancher/k3s/server/manifests/vilna-infra-admins.yaml <<'YAML'
-   apiVersion: rbac.authorization.k8s.io/v1
-   kind: ClusterRoleBinding
-   metadata:
-     name: vilna-infra-admins
-   roleRef:
-     apiGroup: rbac.authorization.k8s.io
-     kind: ClusterRole
-     name: cluster-admin
-   subjects:
-     - apiGroup: rbac.authorization.k8s.io
-       kind: Group
-       name: vilna:infra-admins
-   YAML
-   ```
-
-5. Take `admin.crt` and `/mnt/var/lib/rancher/k3s/server/tls/server-ca.crt` out. Both are
-   public. Never copy a `.key` file out of the node.
-6. Unmount, leave the rescue system and continue with step 5 of the list for every admin.
+through the rescue system with a reviewed script:
+[Emergency access](kube-access.md#emergency-access). This is also the break-glass drill below,
+so record it there. Not tried yet: do `rehearsal-1` first.
 
 A reinstall that builds a new cluster has a new CA and no binding: then repeat this. A
 login with OpenID Connect instead of certificates needs new API server flags, thus a
@@ -429,7 +409,8 @@ answer with a Cloudflare tunnel error. Connector state is not drift (the
 nightly ignores a tunnel's connection outputs). The same rule means the
 nightly does not notice a rogue connector run elsewhere with a leaked tunnel
 token; that residual risk is watched only in the dashboard (the tunnel's
-connector origins) and closed by rotating the tunnel secret. Re-create the link
+connector origins) and closed by rotating the tunnel secret **and** disconnecting
+all connectors (Rotation, above). Re-create the link
 (pointing to `/etc/systemd/system/vilna-host-tunnel.service`) the same way
 to resume.
 
@@ -484,7 +465,7 @@ to resume.
    `test` or `prod` on the R2 backend (R2 S3 keys and the CI passphrase as
    environment variables, never typed on a command line), for each Zero
    Trust and DNS URN of the stack (`pulumi stack --show-urns`), DNS records
-   first (the public `zt-dns-public-*` records included), then applications, the policy, the tunnel configs and the tunnels:
+   first (the public `zt-dns-public-*` records and `zt-dns-uptime-page` included), then applications, the policy, the tunnel configs and the tunnels:
    `pulumi state unprotect <urn>`, then `pulumi state delete <urn>`. These
    change only the state; no Cloudflare API call is made and the live
    objects stay.
@@ -492,12 +473,14 @@ to resume.
    delete each object that step 3 removed from the state: the proxied CNAME
    records `kube-<node>.<zone>` and, if public hosts were enabled
    ([Public hosts](#public-hosts-s310)), the public records
-   `zt-dns-public-<key>` (apex, `www.`, `app.`; DNS), then the Access applications for those
+   `zt-dns-public-<key>` (apex, `www.`, `app.`; DNS), in the stack `main` also `zt-dns-uptime-page`
+   (`uptime.vilnacrm.com`), then the Access applications for those
    hostnames, then the reusable Access policy `<stack>-admins`, then the
    tunnels `<stack>-host-<node>` and `<stack>-ingress` (a tunnel can be
    deleted only without an active connector, hence step 2 first). Deleting
    the DNS record first means no hostname resolves while Access is being
-   removed. To keep objects, keep a dependency-closed set and record it in the
+   removed. **For `rehearsal`,** take the record `zt-dns-uptime-page` out of the stack `main` first
+   ([Turn it off](uptime-page.md#turn-it-off)), because it leads to the tunnel that goes. To keep objects, keep a dependency-closed set and record it in the
    issue: never delete an Access application while its DNS record is kept
    (the hostname would route to the tunnel without the Access gate), and keep
    a tunnel only after rotating its secret (Rotation, above), because the old
@@ -517,14 +500,14 @@ to resume.
 
 Issue #416. Design: `specs/issue-416-public-hosts/architecture.md`. The apex,
 `www`, `app`, `api`, `shadow-api` and `flags` of each zone can resolve to Cloudflare and
-reach the edge Service through the ingress tunnel. `uptime`, only in test, leads to the
-[uptime page](uptime-page.md) instead. Everything is off until the owner
+reach the edge Service through the ingress tunnel. The host of the
+[uptime page](#uptime-page) is not one of them. Everything is off until the owner
 enables it. The object is `zeroTrust.publicHosts` in the stack file:
 
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api`, `uptime` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and `api` and `shadow-api` until their services exist. `uptime` waits for its own [enable steps](uptime-page.md#enable); the program and the guard refuse it for the stack `main`. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and `api` and `shadow-api` until their services exist. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
@@ -535,9 +518,8 @@ read token (`CLOUDFLARE_R2_READ_TOKEN`, `contabo-pulumi.yml`), which by design
 has no DNS permission, so an import could not read the live record. A
 conflicting record is deleted by hand first, then Pulumi creates the record.
 
-The seven names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
-stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`. `uptime` has none, because the tunnel leads
-straight to its pod.
+The six names are fixed in code; `hosts` only selects among them. The HTTPRoutes for these hosts belong to other
+stories (S3.1, S7.8, S39.12); each one must list explicit `hostnames`.
 
 Enable order. Test was opened this way. Prod opens after the website runs there, first with
 `www` and with both switches in one apply: [Website launch](website-launch.md), steps 18 and 19.
@@ -559,8 +541,8 @@ Enable order. Test was opened this way. Prod opens after the website runs there,
    cloudflared (no rule yet). `flags.<zone>` has no record and does not
    resolve.
 5. Step two, routes: set `serve: true`, preview (expect one tunnel config
-   update only), approved `up`. Check: `app` answers from the holding-page
-   route, the apex and `www` from the website (see [edge](edge.md#enable)); an
+   update only), approved `up`. Check: `app` answers from the
+   CRM, the apex and `www` from the website (see [edge](edge.md#enable)); an
    external scan of the names finds no Argo CD,
    Grafana or kube API. With `flags` listed (S9.6): `curl -sI
    https://flags.<zone>/` gives 404 and `curl -s -o /dev/null -w
@@ -593,7 +575,7 @@ What a host answers after the apply, while it has no backend:
 | `flags`, an OFREP evaluation path | The same 404 from Traefik |
 | `flags`, any other path | 404 without a text, from the connector |
 
-The site probe (`contabo-site-probe.yml`) asks only the hosts with a page (apex, `www`, `app`, `uptime`), so
+The site probe (`contabo-site-probe.yml`) asks only the uptime page and the hosts with a page (apex, `www`, `app`), so
 the story that opens another host also adds its check.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
@@ -627,12 +609,25 @@ expected set from the committed config (`public_hosts`, `public_serve`,
 `public_edge`): the records `zt-dns-public-<key>` of the listed hosts as
 proxied CNAMEs of the zone's names that point at the ingress tunnel id, and
 the ingress tunnel config as exactly the public rules in program order
-(apex, `www`, `app`, `api`, `shadow-api`, `uptime`, then for `flags` the OFREP-path rule and a 404
+(apex, `www`, `app`, `api`, `shadow-api`, then for `flags` the OFREP-path rule and a 404
 for the rest of that host) followed by the catch-all 404. Any other record, rule,
 service, path or `originRequest` key is refused; with `publicHosts` off the
 ingress config must be the bare 404. The nightly drift edge pass already
 covers `DnsRecord` and tunnel config URNs, so the new resources are checked
 without a change to the token.
+
+## Uptime page
+
+Issue #475. `zeroTrust.uptimePage: {enabled, tunnelId}` opens `uptime.vilnacrm.com`, the public
+[uptime page](uptime-page.md). It is the only host of one zone that leads to the tunnel of the other stack:
+the page runs in test and stands under the domain of prod. The stack `rehearsal` declares only the rule of its ingress
+tunnel, the stack `main` only the proxied CNAME `zt-dns-uptime-page` to `<tunnelId>.cfargotunnel.com`. So
+each token still writes only its own zone, and prod has no route.
+
+The guard admits exactly this host, zone, stack and tunnel. It compares `tunnelId` between both files
+in every run, and with the real tunnel `rehearsal-ingress` in every preview of test. The steps, the
+expected previews, the risks of the parent domain and the way back are in
+[uptime page](uptime-page.md#the-address).
 
 ## Status page (test only)
 
@@ -655,15 +650,100 @@ the pre-apply guard refuse it for the stack `main`. While a `REPLACE_WITH_` valu
 neither the host nor the rule exists. The enable order and the way back are in
 [status page](status-page.md).
 
+## Cluster view
+
+Issue #375. `zeroTrust.clusterView` adds one host, `cluster.<zone>`, to the ingress tunnel: the read-only
+[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks have
+the tool, the login and the route. The steps below name test; [for prod](#cluster-view-in-prod) other names count.
+
+| Key | Adds |
+| --- | --- |
+| `enabled: true` | The Access application `zt-app-cluster-view` with the same policy, login method and session as the kube API hosts, and the record. Whoever passes the login gets a 404 |
+| `serve: true` | The tunnel rule to the Service of the add-on, past Traefik. **This makes the view reachable behind the login** |
+| `teamDomain` | The login check of the connector. Required as soon as `enabled` is true, so a route without the check cannot be written |
+
+The guard refuses `serve` in the same apply that makes the application, because its audience tag is not known yet. So it takes two pull
+requests:
+
+1. **Login.** `enabled: true`, `serve: false`. `/pulumi test up` before the merge, then merge. Argo CD starts the tool about 3 minutes later.
+2. **Prove the login, before the second pull request.** The page is still a 404 for everybody who passes.
+   - A member of `infra-admins` opens `https://cluster.vilnacrmtest.com`, logs in and gets a 404.
+   - **A GitHub account outside the team must be refused by Cloudflare.** If it sees the 404, stop: the login is open.
+   - `curl -sI https://cluster.vilnacrmtest.com` must answer 302 to our own team domain, or 401 with `WWW-Authenticate`. Never 200 or 404.
+     The same for `/mcp-readonly`.
+   - In the Cloudflare dashboard, in the OAuth settings of this application, **"Allow device authorization" must be off.** Git does not control
+     it: the provider has no such field, so neither the guard nor a drift check sees it. With it, somebody could get a login approved by a member and use
+     it on another computer.
+3. **Prepare the route.**
+   - Run the workflow `Contabo Drift` by hand on `main`. Test must be clean. It compares the login with the dashboard, which no preview
+     of a pull request does. It failed on 2026-12-25, after the first apply and before the merge.
+   - `https://status.vilnacrmtest.com` must show the Applications `cluster-view`, `namespaces` and `cloudflared` as Synced and Healthy. The 404
+     of the host says nothing about it. If the first sync failed because the namespace was not there yet, the next commit on `main` starts it
+     again. The [manual sync](platform-tree.md#if-the-first-sync-fails), with `application cluster-view`, needs the emergency access first.
+   - Set up the [emergency access](kube-access.md#emergency-access) for test now. A check of step 4 needs it, and setting it up takes the
+     test server away for some minutes.
+4. **Route.** Hard condition: the login is proven, all of step 2. Radar has no login of its own and warns at each start that remote clients need none.
+   That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true` in
+   `pulumi/clusters/Pulumi.rehearsal.yaml`, and `"serve": True` for `rehearsal` in the test
+   `test_committed_cluster_view_is_served_behind_the_login` (`tests/unit/test_contabo_preapply_guard.py`), which pins it.
+   `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all of them are good.**
+   When they are, merge on the same day: the nightly drift check compares the cluster with `main`. If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
+   1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as
+      `********`. If one is readable, set `serve: false`, replace that secret, and take `nodes` off the rights: the core group in
+      `platform/addons/cluster-view/templates/rbac.yaml`, the same in `platform/rbac/cluster-view.yaml` (one list for every environment), the row
+      `("", "nodes")` of `WANTED` in `tests/unit/test_cluster_view.py`, and the new digest of `cluster-view` in `platform/versions.yaml`.
+   2. Repeat the checks of step 2: the member now sees the cluster, and the others see no change.
+   3. Through the view, Kubernetes must refuse three things with `forbidden`: one harmless write (set a Deployment to the number of replicas that it
+      already has), one Secret, and the log of one pod. If Radar hides one of them itself, its answer proves nothing about the rights. Then ask
+      Kubernetes over the [emergency access](kube-access.md#emergency-access), with its tunnel open and `ME` set to your login:
+
+      ```bash
+      export KUBECONFIG=~/.config/vilna-kube/test-$ME.yaml
+      as=system:serviceaccount:cluster-view:cluster-view
+      kubectl auth can-i list pods -A --as="$as"                               # yes
+      kubectl auth can-i patch deployments --subresource=scale -A --as="$as"   # no
+      kubectl auth can-i get secrets -A --as="$as"                             # no
+      kubectl auth can-i get pods --subresource=log -A --as="$as"              # no
+      ```
+
+      The first answer must be `yes`. If it is `no`, the name or the cluster is wrong, and the other answers prove nothing. Afterwards run `unset KUBECONFIG` and stop the tunnel:
+      no agent may run beside an open admin tunnel.
+
+      In the local trial Kubernetes refused the write and the log, but Radar itself refused the Secret, so do ask for that one.
+   4. Open the pages `issues`, `helm` and `resources/services`. Each hung once in the automatic browser of the local trial, probably because of the test script.
+5. **After a day of real use** look at the memory of the pod. The numbers of the trial are in the
+   [design note](../specs/issue-375-cluster-view/architecture.md#measured).
+
+**Way back:** `serve: false` in both files of step 4, `/pulumi test up`, and merge on the same day. Keep `enabled`: the application and the record are protected, so a preview without them
+fails. Faster ways to close it are in the [design note](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
+
+The application also has **managed OAuth**, for clients that are no browser. Access then is the OAuth server: an agent opens the browser once, and
+gets a token of 15 minutes that it renews for at most 8 hours. Access asks the policy again at each renewal. A client can register itself only with
+an address on the computer of the user. The provider calls this beta, and nobody has tried it here yet.
+
+### Cluster view in prod
+
+The same steps, with these differences:
+
+| Step | In prod |
+| --- | --- |
+| All | Host `cluster.vilnacrm.com`, stack file `pulumi/clusters/Pulumi.main.yaml`, command `/pulumi prod up`. It is refused while an open issue has the label `contabo-drift-test`. Merge on the day of the apply |
+| 2, the login | Prove all four points again on this host, with `/` and `/mcp-readonly`. It is an application of its own, and git does not see its "Allow device authorization" |
+| 3, the drift check | Prod must be clean as well |
+| 3, Synced and Healthy | Prod has no status page. So look right after the route, in the view itself, at the Applications `cluster-view`, `namespaces` and `cloudflared`. If the tool does not run, a member gets an error of the connector after the login |
+| 4, the route | The row `main` of the same test. Before it, the [conditions of the design note](../specs/issue-375-cluster-view/architecture.md#order) are met. After it, before people use the view of prod: `k3s.io/node-args` on **all three** nodes, and through the view a refused write and a refused pod log. `kubectl auth can-i` is deferred, see the owner decision there. It is no reason to start a prod node in the rescue system. Agents wait for it |
+
 ## External probe
 
 `contabo-site-probe.yml` asks every published name from outside, without a secret (issue
 392). Its schedule asks for two runs an hour; GitHub can start them late or drop some, so a
 short outage can pass unseen. The list comes from the stack files, so a new host is probed
-when its switch is merged. A served public host must answer 200. A `kube-<node>` or `status`
-host must send a visitor without a login to the login page of our own Access team. Only the
-test file names it (`statusPage.teamDomain`); it counts for every stack of the same
-Cloudflare account, so give the probe both files. After three failed tries the job opens the
+when its switch is merged. A served public host must answer 200, and so must `uptime.vilnacrm.com` while the test
+stack has its route. A `kube-<node>`, `status` or `cluster`
+host must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
+managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. The
+team comes from `teamDomain` of `statusPage` or `clusterView`, and it counts for every stack of the same
+Cloudflare account. After three failed tries the job opens the
 issue "A published hostname fails the external probe" and updates its text; the next good
 run closes it.
 

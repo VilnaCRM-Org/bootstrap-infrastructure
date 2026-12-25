@@ -76,6 +76,20 @@ jobs:
       target: local
       expect-build-failure: true
 
+  critical-finding:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.service_publish == 'true') }}
+    name: A critical vulnerability stops the image before it is signed
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/service-publish.yml
+    with:
+      context: tests/fixtures/service-publish/critical-finding
+      target: local
+      expect-critical-finding: true
+
   key-missing:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.service_publish == 'true') }}
@@ -96,6 +110,7 @@ jobs:
     needs:
       - ok
       - arm64-fails
+      - critical-finding
       - key-missing
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -109,6 +124,8 @@ jobs:
           CHART: ${{ needs.ok.outputs.chart }}
           CHART_DIGEST: ${{ needs.ok.outputs.chart-digest }}
           SIGNATURES: ${{ needs.ok.outputs.signatures }}
+          CRITICAL_DIGEST: ${{ needs.critical-finding.outputs.digest }}
+          CRITICAL_SIGNATURES: ${{ needs.critical-finding.outputs.signatures }}
           MISSING_KEY: ${{ needs.key-missing.outputs.signing-key }}
           MISSING_DIGEST: ${{ needs.key-missing.outputs.digest }}
           MISSING_SIGNATURES: ${{ needs.key-missing.outputs.signatures }}
@@ -146,5 +163,6 @@ jobs:
           else
             [[ "$SIGNATURES" == key || "$SIGNATURES" == key+keyless ]] || fail "signatures output is '$SIGNATURES', expected key or key+keyless"
           fi
+          [[ -n "$CRITICAL_DIGEST" && -z "$CRITICAL_SIGNATURES" ]] || fail "critical-finding must build the image and sign nothing"
           [[ "$MISSING_KEY" == missing ]] || fail "key-missing reported signing-key '$MISSING_KEY'"
           [[ -z "$MISSING_DIGEST" && -z "$MISSING_SIGNATURES" && -z "$MISSING_CHART" ]] || fail "key-missing must not build, sign or push anything"

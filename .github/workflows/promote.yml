@@ -231,6 +231,9 @@ jobs:
     outputs:
       commit: ${{ steps.watch.outputs.commit }}
       verdict: ${{ steps.watch.outputs.verdict }}
+      first: ${{ steps.watch.outputs.first }}
+      last: ${{ steps.watch.outputs.last }}
+      gone: ${{ steps.watch.outputs.gone }}
     steps:
       - name: Check out main
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -284,7 +287,11 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           COMMIT: ${{ needs.watch.outputs.commit }}
           VERDICT: ${{ needs.watch.outputs.verdict }}
+          FIRST: ${{ needs.watch.outputs.first }}
+          LAST: ${{ needs.watch.outputs.last }}
+          GONE: ${{ needs.watch.outputs.gone }}
         run: |
           set -euo pipefail
           python3 scripts/prod_watch.py settle --service "$SERVICE" --commit "$COMMIT" \
-            --verdict "$VERDICT" | tee -a "$GITHUB_STEP_SUMMARY"
+            --verdict "$VERDICT" --first "$FIRST" --last "$LAST" --gone "$GONE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

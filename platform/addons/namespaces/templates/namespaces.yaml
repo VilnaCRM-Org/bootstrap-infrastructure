@@ -1,14 +1,18 @@
 {{- range $name, $namespace := .Values.namespaces }}
 {{- if $namespace.enabled }}
+{{- $level := $namespace.podSecurity | default "restricted" }}
+{{- if not (has $level (list "restricted" "privileged")) }}
+{{- fail (printf "namespaces.%s.podSecurity must be restricted or privileged" $name) }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ $name }}
   labels:
-    pod-security.kubernetes.io/enforce: restricted
-    pod-security.kubernetes.io/audit: restricted
-    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/enforce: {{ $level }}
+    pod-security.kubernetes.io/audit: {{ $level }}
+    pod-security.kubernetes.io/warn: {{ $level }}
   annotations:
     {{- toYaml $.Values.annotations | nindent 4 }}
 {{- end }}

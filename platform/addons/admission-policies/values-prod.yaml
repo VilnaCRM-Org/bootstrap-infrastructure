@@ -4,3 +4,9 @@ enabled: true
 mode: Deny
 images:
   mode: Deny
+# Prepared only: these two warn until the owner decides on Deny
+# (docs/admission-policies.md, "Warning mode").
+hygiene:
+  mode: Audit
+platformImages:
+  mode: Audit

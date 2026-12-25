@@ -1,0 +1,30 @@
+# Every component is off. One release turns on exactly one component and has its name and
+# namespace: `helm install edge vilna-platform -n edge -f my.yaml --set edge.enabled=true`.
+# CustomResourceDefinitions must exist before what uses them, so one release for everything
+# cannot work. The guide with the order and all switches: docs/client-install.md.
+global:
+  # Host (and path) of a mirror, such as registry.example/mirror. Set it only with the file
+  # mirror-values.yaml of the bundle, which also moves every image.
+  imageRegistry: ""
+namespaces:
+  enabled: false
+monitoring-crds:
+  enabled: false
+cert-manager:
+  enabled: false
+sealed-secrets:
+  enabled: false
+replicator:
+  enabled: false
+edge:
+  enabled: false
+cloudflared:
+  enabled: false
+observability:
+  enabled: false
+argo-rollouts:
+  enabled: false
+admission-policies:
+  enabled: false
+policy-controller:
+  enabled: false
