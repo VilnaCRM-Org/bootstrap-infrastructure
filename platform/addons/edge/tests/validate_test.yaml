@@ -128,9 +128,9 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "listeners.www needs a hostname and its namespaces"}
   - it: a namespace that Traefik does not watch fails the render
-    set: {gateway: {listeners: {app: {namespaces: [crm]}}}}
+    set: {gateway: {listeners: {app: {namespaces: [other]}}}}
     asserts:
-      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be crm, edge, holding-page, website"}
+      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be edge, holding-page, other, website"}
   - it: no environment fails the render
     set: {environment: ""}
     asserts:
@@ -188,9 +188,9 @@ tests:
       - failedTemplate: {errorPattern: "needs gateway.loadNamespaces"}
   - it: the load of a namespace without a listener fails the render
     values: [../values.yaml, ../values-prod.yaml]
-    set: {gateway: {loadNamespaces: [crm]}}
+    set: {gateway: {loadNamespaces: [other]}}
     asserts:
-      - failedTemplate: {errorPattern: "crm has no listener"}
+      - failedTemplate: {errorPattern: "other has no listener"}
   - it: an access log that keeps unknown fields fails the render
     values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
     set: {traefik.accessLog.fields.defaultMode: keep}

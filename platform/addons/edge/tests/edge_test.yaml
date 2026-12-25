@@ -52,19 +52,19 @@ tests:
                 from: Selector
                 selector:
                   matchExpressions:
-                    - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page]}
+                    - {key: kubernetes.io/metadata.name, operator: In, values: [crm, holding-page]}
   - it: with TLS the connector reaches one port more, and nobody else does
     values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
     template: templates/networkpolicy.yaml
     asserts:
       - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 8000}, {protocol: TCP, port: 8443}]}
       - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels', value: {app.kubernetes.io/name: cloudflared}}
-  - it: only the holding page may own the app host
+  - it: only the CRM and the holding page may own the app host
     template: templates/gateway.yaml
     asserts:
       - equal:
           path: "spec.listeners[?(@.name == 'app')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
-          value: [holding-page]
+          value: [crm, holding-page]
   - it: the test Gateway serves the test hosts and admits website-test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/gateway.yaml
@@ -108,6 +108,7 @@ tests:
             - to: [{ipBlock: {cidr: 10.89.0.1/32}}, {ipBlock: {cidr: 10.89.0.2/32}}, {ipBlock: {cidr: 10.89.0.3/32}}]
               ports: [{protocol: TCP, port: 6443}]
             - to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: crm}}
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: website}}
               ports: [{protocol: TCP, port: 8080}]
@@ -162,7 +163,7 @@ tests:
     asserts:
       - lengthEqual: {path: spec.listeners, count: 3}
       - notContains: {path: spec.listeners, content: {port: 8001}, any: true}
-  - it: the Gateway of the load admits only the website
+  - it: the Gateway of the load admits only the website and the CRM
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/gateway.yaml
     documentSelector: {path: metadata.name, value: edge-load}
@@ -180,8 +181,8 @@ tests:
                 from: Selector
                 selector:
                   matchExpressions:
-                    - {key: kubernetes.io/metadata.name, operator: In, values: [website]}
-  - it: only the load pods of the website reach the port of the load
+                    - {key: kubernetes.io/metadata.name, operator: In, values: [website, crm]}
+  - it: only the load pods of the website and the CRM reach the port of the load
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/networkpolicy.yaml
     asserts:
@@ -192,6 +193,8 @@ tests:
             ports: [{protocol: TCP, port: 8001}]
             from:
               - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: website}}
+                podSelector: {matchLabels: {vilna.io/egress-synthetic-load: "true"}}
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: crm}}
                 podSelector: {matchLabels: {vilna.io/egress-synthetic-load: "true"}}
 
   - it: the only cluster-wide binding does not reach Secrets

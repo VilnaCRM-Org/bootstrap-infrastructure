@@ -189,8 +189,7 @@ rule to the same ruleset (a phase has one ruleset per zone). The rule matches
 files of the CRM there) and a response code of 400 or more, with the same
 `no-store` action. Only the literal `true` counts, and only while `enabled` is
 true. The export `edgeCache.hosts` then lists `app.<zone>` too. The switch is
-on in the stack of test and off in prod, where the committed file renders one
-rule. With `app: true` the pre-apply guard requires exactly the two rules in this
+on in the stacks of test and prod. With `app: true` the pre-apply guard requires exactly the two rules in this
 order, and with `app` off exactly the one rule.
 
 The ruleset is updated in place on `up` (one new rule, no replace). Turn the

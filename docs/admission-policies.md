@@ -9,17 +9,20 @@ policy, whoever sends it.
 | `vilna-tenancy-rbac` | A RoleBinding that names a ClusterRole other than `view`. A Role that uses `*` in `apiGroups` or `resources`. A Role that may change `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`. A RoleBinding with any subject other than a ServiceAccount of the same namespace: no group (such as `system:authenticated`), no user and no foreign ServiceAccount |
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
-| `vilna-route-secrets` | Every Secret in `holding-page`, `website` and `website-test` |
+| `vilna-route-secrets` | Every Secret in `holding-page`, `website`, `website-test`, `crm` and `crm-test` |
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
+| `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
+| `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
+| `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
 | `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
 
-**Which namespaces.** The five `vilna-tenancy-*` policies apply where the label
+**Which namespaces.** The `vilna-tenancy-*` policies apply where the label
 `vilna.io/tier` is `service`. Only the tenancy chart sets it, and a service project may not
-write Namespaces. The holding page is not a service and has no such label. Its own three
+write Namespaces. The holding page is not a service and has no such label. Its own
 policies select it by `kubernetes.io/metadata.name`, a label that the API server sets and
 nobody can change.
 
@@ -70,8 +73,8 @@ catalog. The policy does not cover the namespace `edge` itself.
 **The policy checks names and digests. It checks no signature.** It stops a pod with an image
 of somebody else, and an image that is named by a tag. It does not stop an unsigned or an old
 image that lies in the package of the service. The release workflows verify the signatures
-before a digest gets into `release.yaml`; a check in the cluster needs policy-controller, the
-rest of S6.4.
+before a digest gets into `release.yaml`; the check in the cluster is prepared and off
+([image signatures](image-signatures.md)).
 
 What runs there, from the charts on 2026-12-22:
 
@@ -99,10 +102,9 @@ What runs there, from the charts on 2026-12-22:
   the other. The first service needs both. `images.mode` also switches the policies on the
   [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) and on
   [the CronJob of the load](#the-cronjob-of-the-load).
-- **The k6 image has no signature of ours.** No signature check runs in the cluster yet, so
-  there is nothing to exempt. When one comes (policy-controller, the rest of S6.4), its
-  exemption must name exactly the digests in `images.load`: no tag, no wildcard and not the
-  repository `docker.io/grafana/k6`.
+- **The k6 image has no signature of ours.** The add-on `policy-controller`, which is off,
+  exempts exactly the digests in `images.load`: no tag, no wildcard and not the repository
+  `docker.io/grafana/k6` ([image signatures](image-signatures.md)).
 - A second namespace of a tenant, such as `<service>-kafka`, has no own image. Its images need
   a reviewed entry first.
 
@@ -184,7 +186,7 @@ of the open pull requests #842, #843 and #848:
 | RoleBinding `edge-traefik` of the tenancy chart and of the holding page (#842) | Admitted by `platformBindings` |
 | Role and RoleBinding `argo-rollouts-workloads` | Admitted by `platformBindings`; the Role writes no protected kind |
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
-| Role and RoleBinding `status-page-reader` in `holding-page` and `website-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
+| Role and RoleBinding `status-page-reader` in `holding-page`, `website-test` and `crm-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
 | vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces |
 
@@ -198,7 +200,7 @@ misses in the name of Argo Rollouts. It tries the CronJob of the load with the s
 | `Audit` | Admits the object, warns the client and counts the violation in the API server metric `apiserver_validating_admission_policy_check_total` |
 | `Deny` | Refuses the object |
 
-Test and prod are in `Deny`. The disposable k3d and kind clusters run in `Deny` too, where
+Test and prod are in `Deny`, except for the policies of the next section. The disposable k3d and kind clusters run in `Deny` too, where
 the e2e tries every rule. An error inside a policy counts as a violation, so `Deny` fails
 closed.
 
@@ -206,6 +208,33 @@ closed.
 rule TN016 of `scripts/platform_tenancy.py check` renders this add-on with the values of the
 environment and refuses `deploy.test: true` or `deploy.prod: true` in the tenant catalog
 while a policy is missing, is not bound with `Deny` or does not fail closed.
+
+## Warning mode
+
+Four policies only warn in test and prod, and refuse on the disposable clusters. They have
+switches of their own, and TN016 does not ask for them:
+
+| Switch | Policies | What it could stop in `Deny` |
+| --- | --- | --- |
+| `hygiene.mode` | `vilna-tenancy-pods`, `vilna-holding-page-pods`, `vilna-tenancy-secrets` | A new pod of the website, the CRM or the holding page, or a sync |
+| `platformImages.mode` | `vilna-platform-images` | A new pod of any add-on |
+
+- **Requests.** The LimitRange of a service namespace fills in missing requests before the
+  policy looks. So there the rule fails only when the LimitRange is gone.
+- **Digest and `latest` in a service namespace.** `vilna-tenancy-images` already refuses both,
+  because it admits only digests of listed images. An image from ECR is on no list either.
+- **The one exemption.** The Redis of Argo CD still comes from `ecr-public.aws.com`. It is
+  listed by its whole reference in `platformImages.exemptions`. A unit test compares the list
+  with `platform/versions.yaml`, so it must go when the add-on moves to
+  `docker.io/library/redis`, which has the same digest.
+- **`kube-system` is left out,** because k3s starts its own images there by tag. Another
+  cluster can have such a namespace too: `platformImages.systemNamespaces` leaves it out. Only
+  the disposable clusters use it, for `local-path-storage`: kind creates each volume with a
+  helper pod there, and without the entry no volume is created.
+
+The step to `Deny` is a decision of the owner. The check below covers these policies too: it
+tries each live pod again with its own settings, and the images of every platform namespace.
+Change `hygiene.mode` or `platformImages.mode` in `values-<env>.yaml` the same way as `mode`.
 
 ## Changing an environment to Deny
 
@@ -234,6 +263,9 @@ with the real policies.
    in each namespace that the policies react to an object that breaks them. For the policy
    on Jobs it does that in the name of Argo Rollouts (`kubectl --as`), so the kubeconfig
    needs the right to impersonate it. Where Argo Rollouts may create no Job, it says so.
+   A platform namespace that is being deleted accepts no pod, so it is named and not checked.
+   Each namespace that `vilna-platform-images` leaves out is named too: read that list, because
+   nothing there was checked. In test and prod it holds only `holding-page` and `kube-system`.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
    the mode to `Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.
@@ -262,5 +294,4 @@ stop a running workload, but it can stop a sync.
   own namespace, and may still write other kinds.
 - The `vilna-tenancy-*` policies trust the namespace label. Only `platform-tenancy` may write Namespaces that
   carry it.
-- Resource requests, non-root users and Secrets with data from any service
-  repository are the other policies of S6.5. They are not built yet.
+- `vilna-tenancy-secrets` looks only at Argo CD. An administrator can still write a Secret.

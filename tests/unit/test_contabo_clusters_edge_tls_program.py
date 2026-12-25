@@ -174,15 +174,13 @@ def test_expression_for_the_committed_zones(
     assert ruleset["rules"][0]["expression"] == "true"
 
 
-@pytest.mark.parametrize(
-    ("file", "cache"),
-    [("main", {"enabled": True}), ("rehearsal", {"enabled": True, "app": True})],
-)
-def test_a_stack_that_serves_public_hosts_has_the_edge_settings_on(
-    file: str, cache: dict[str, bool]
-) -> None:
+@pytest.mark.parametrize("file", ["main", "rehearsal"])
+def test_a_stack_that_serves_public_hosts_has_the_edge_settings_on(file: str) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
     if config["contabo-clusters:zeroTrust"]["publicHosts"]["serve"]:
         assert config["contabo-clusters:edgeTls"] == {"enabled": True}
-        assert config["contabo-clusters:edgeCache"] == cache
+        assert config["contabo-clusters:edgeCache"] == {
+            "enabled": True,
+            "app": True,
+        }

@@ -59,3 +59,12 @@ Every image that a pod names, as a CEL list. The argument is the variable with t
 (has({{ . }}.spec.volumes) ?
 {{ . }}.spec.volumes.filter(v, has(v.image)).map(v, v.image.reference) : []))
 {{- end }}
+
+{{/*
+Every container of the variable `object` that keeps its settings for the whole life of
+the pod, as a CEL list. A debug container is left out: it can set no requests.
+*/}}
+{{- define "admission-policies.containers" -}}
+(object.spec.containers +
+(has(object.spec.initContainers) ? object.spec.initContainers : []))
+{{- end }}
