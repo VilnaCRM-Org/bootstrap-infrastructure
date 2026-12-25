@@ -1,0 +1,29 @@
+{{- if .Values.enabled }}
+{{- include "flags.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flags
+  labels:
+    {{- include "flags.labels" . | nindent 4 }}
+data:
+  goff-proxy.yaml: |
+    {{- include "flags.config" . | nindent 4 }}
+  refresh_metrics.py: |
+    {{- .Files.Get "files/refresh_metrics.py" | nindent 4 }}
+{{- if eq .Values.retriever.kind "configmap" }}
+---
+# A change reaches the running relay without a restart, in about two minutes.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flags-definitions
+  labels:
+    {{- include "flags.labels" . | nindent 4 }}
+data:
+  {{- range $name, $text := .Values.retriever.definitions }}
+  {{ printf "%s.yaml" $name | quote }}: |
+    {{- $text | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end }}

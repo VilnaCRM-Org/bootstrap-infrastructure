@@ -784,6 +784,11 @@ test and refused in prod (PT017). Its project allows ConfigMap, Service, Deploym
 NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
 [uptime page](uptime-page.md).
 
+`platform/addons/flags` is the fifth (issue 331): the relay for feature flags, off
+everywhere. Its project `addon-flags` allows ConfigMap, Service, Deployment,
+NetworkPolicy, ServiceMonitor and PrometheusRule in the `flags` namespace, and no route
+or RBAC; see [feature flags](feature-flags.md).
+
 ## Edge add-on
 
 `platform/addons/edge` (S3.1, S4.10) is an umbrella chart over the vendored

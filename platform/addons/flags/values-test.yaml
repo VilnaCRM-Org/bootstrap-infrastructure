@@ -1,0 +1,8 @@
+# Off. Before `enabled: true` the flag files and the Secret below must exist
+# (docs/feature-flags.md, "Switch on"); without them the pod never becomes ready.
+enabled: false
+environment: test
+retriever:
+  tokenSecret: flags-github
+  sources:
+    - {repository: VilnaCRM-Org/website, branch: main, path: deploy/flags/test.yaml}

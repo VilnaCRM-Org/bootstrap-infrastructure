@@ -384,8 +384,8 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 7
-    assert block.count("docker run --rm --network none -v ") == 3
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 8
+    assert block.count("docker run --rm --network none -v ") == 4
     assert "$(UPTIME_PROXY_IMAGE) /test/proxy_test.sh" in block
     assert "$(VMALERT_TOOL_IMAGE) \\\n\t\tunittest --files=" in block
     assert "scripts/platform_versions.py install-tools" in block

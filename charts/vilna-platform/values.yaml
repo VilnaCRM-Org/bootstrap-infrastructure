@@ -24,6 +24,8 @@ observability:
   enabled: false
 argo-rollouts:
   enabled: false
+flags:
+  enabled: false
 admission-policies:
   enabled: false
 policy-controller:
