@@ -158,6 +158,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "argo-rollouts",
         "argo-rollouts-crm",
         "cert-manager",
+        "crm",
         "crm-test",
         "edge",
         "kafka",

@@ -642,7 +642,7 @@ Features that need wider rights, each in its own review:
 
 | Feature | Would need |
 | --- | --- |
-| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and off in prod until step 10 of the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
+| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and in prod. Bump both together; a unit test compares them |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |
@@ -774,8 +774,8 @@ egress and TCP 8000 to the Traefik pods of namespace `edge`. With
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
-S39.12): a static holding page for the apex, `www` and `app` hosts, on in test
-(parked, without a host) and in prod. Its project `addon-holding-page` allows ConfigMap, Service,
+S39.12): a static holding page for the apex, `www` and `app` hosts, on and parked,
+without a host, in test and in prod. Its project `addon-holding-page` allows ConfigMap, Service,
 Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 

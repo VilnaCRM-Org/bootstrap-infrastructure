@@ -20,7 +20,7 @@ The pod runs in test since the merge of its add-on. The steps in [Enable](#enabl
 | --- | --- | --- | --- |
 | Live services | Website | `https://vilnacrm.com/` | 200, the marker of the website, under 5 seconds |
 | | Website with www | `https://www.vilnacrm.com/` | The same |
-| | App (opening soon) | `https://app.vilnacrm.com/` | 200, the text of the [holding page](holding-page.md), under 5 seconds |
+| | App | `https://app.vilnacrm.com/` | 200, the marker of the CRM app, under 5 seconds |
 | | Security certificate | `vilnacrm.com:443` | A valid certificate for more than 14 days |
 | Test environment | Website, Website with www, Security certificate | `vilnacrmtest.com` | The same |
 | | App | `https://app.vilnacrmtest.com/` | 200, the marker of the CRM app, under 5 seconds |
@@ -29,12 +29,11 @@ Each page is asked once a minute with one GET request, the certificate once an h
 certificate has its own line, because a late renewal is not an outage. An invalid
 certificate also fails the pages.
 
-**"App (opening soon)" is green when the holding page answers.** It does not say that an app
-works. When the app replaces the holding page, the check fails until the entry is changed, so
-change both together; a unit test compares them. In test the app has replaced it: `App` there
-fails until the first release of the CRM runs ([CRM launch](crm-launch.md), steps 7 and 8).
+**`App` looks for the CRM.** Until its launch the check was called "App (opening soon)" and looked for the
+holding page. When the [holding page comes back](crm-launch.md#holding-page-back), the check fails until the
+entry is changed, so change both together; a unit test compares them.
 
-`API`, `Accounts and sign-in` and the `App` of the live services are in `files/gatus.yaml` with `enabled: false`. They
+`API` and `Accounts and sign-in` are in `files/gatus.yaml` with `enabled: false`. They
 are not asked and not on the page. To open one, set its real address and a marker, and remove
 `enabled`. A new name or group starts a new history.
 
@@ -219,7 +218,7 @@ mistake.
 | Always HTTPS, TLS 1.2 or newer | Applies, and is wanted. The certificate of Cloudflare covers names of the first level |
 | Browser cache "respect the origin headers" | Keeps the `no-store` and the five minutes of the proxy |
 | Free managed WAF, on all requests | Applies. The page takes only GET and HEAD and has no form |
-| No-store for errors (`edge-cache-static-no-store`) | Does not match: it names only the apex and `www` |
+| No-store for errors (`edge-cache-static-no-store`) | Does not match: it names only the apex, `www` and `app` |
 | Holding page and website | Do not match: they are routes of the prod cluster, which never sees this host |
 
 So `noindex` and the other headers of the proxy arrive unchanged. The code does not show what

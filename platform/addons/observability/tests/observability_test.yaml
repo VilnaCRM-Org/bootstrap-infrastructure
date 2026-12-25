@@ -141,6 +141,7 @@ tests:
           content: {alert: MetricsSourceMissing, expr: 'absent(up{job="argo-rollouts-crm-metrics"} == 1)'}
   - it: without the controller of the CRM nothing asks for its metrics
     values: [../values.yaml, ../values-prod.yaml]
+    set: {targets: [{namespace: argo-rollouts, ports: [8090]}, {namespace: edge, ports: [9100]}]}
     template: templates/rules.yaml
     asserts:
       - notContains:
@@ -215,6 +216,10 @@ tests:
                       managed-by: vm-operator
                 - namespaceSelector:
                     matchLabels: {kubernetes.io/metadata.name: argo-rollouts}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: argo-rollouts}
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: argo-rollouts-crm}
                   podSelector:
                     matchLabels: {app.kubernetes.io/name: argo-rollouts}
               ports: [{protocol: TCP, port: 8428}]
@@ -292,7 +297,7 @@ tests:
       - isKind: {of: VMAlert}
       - equal: {path: spec.enforcedNamespaceLabel, value: namespace}
       - equal: {path: spec.disableAutomountServiceAccountToken, value: true}
-  - it: kube-state-metrics reads the pods of the service namespace and nothing else
+  - it: kube-state-metrics reads the pods of the service namespaces and nothing else
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/kube-state-metrics.yaml
@@ -303,13 +308,19 @@ tests:
           path: rules
           value: [{apiGroups: [""], resources: [pods], verbs: [list, watch]}]
         documentIndex: 1
+      - equal: {path: metadata.namespace, value: crm}
+        documentIndex: 3
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [pods], verbs: [list, watch]}]
+        documentIndex: 3
       - equal:
           path: spec.template.spec.containers[0].args
           value:
             - --resources=pods
-            - --namespaces=website
+            - --namespaces=website,crm
             - --metric-allowlist=kube_pod_container_status_restarts_total
-        documentIndex: 4
+        documentIndex: 6
   - it: without a service there is no exporter and no rule
     values: [../values.yaml, ../values-local.yaml]
     set: {services: []}
@@ -334,9 +345,10 @@ tests:
     set: {enabled: true}
     template: templates/rules.yaml
     asserts:
-      - equal: {path: 'spec.groups[1].name', value: storage}
-      - equal: {path: 'spec.groups[1].rules[0].expr', value: 'sum(vm_data_size_bytes{namespace="observability"}) > 8589934592'}
-      - equal: {path: 'spec.groups[1].rules[1].expr', value: 'min(vm_free_disk_space_bytes{namespace="observability"} / vm_total_disk_space_bytes{namespace="observability"}) < 0.15'}
+      - equal: {path: 'spec.groups[1].name', value: crm}
+      - equal: {path: 'spec.groups[2].name', value: storage}
+      - equal: {path: 'spec.groups[2].rules[0].expr', value: 'sum(vm_data_size_bytes{namespace="observability"}) > 8589934592'}
+      - equal: {path: 'spec.groups[2].rules[1].expr', value: 'min(vm_free_disk_space_bytes{namespace="observability"} / vm_total_disk_space_bytes{namespace="observability"}) < 0.15'}
   - it: a size in another unit does not render, because the alerts need it
     values: [../values.yaml, ../values-local.yaml]
     set: {metrics.storage: 10G}

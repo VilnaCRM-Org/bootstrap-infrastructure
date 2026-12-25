@@ -4488,13 +4488,13 @@ def test_cache_app_first_rule_is_still_judged_with_two_rules() -> None:
     assert any("cache rule must be enabled" in f for f in findings), findings
 
 
-def test_only_the_stack_of_test_turns_the_cache_app_rule_on() -> None:
+def test_both_stacks_turn_the_cache_app_rule_on() -> None:
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
-    for name, app in (("main", False), ("rehearsal", True)):
+    for name in ("main", "rehearsal"):
         config = guard.parse_stack_config(
             (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8"), name
         )
-        assert config.edge_cache_app is app
+        assert config.edge_cache_app is True
 
 
 @pytest.mark.parametrize("op", sorted(guard.DESTRUCTIVE_OPS))

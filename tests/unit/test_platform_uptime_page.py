@@ -91,7 +91,7 @@ def test_nothing_internal_can_reach_the_page() -> None:
 
 def test_services_that_do_not_exist_are_off() -> None:
     off = [item for item in CONFIG["endpoints"] if item not in CHECKS]
-    assert [item["name"] for item in off] == ["API", "Accounts and sign-in", "App"]
+    assert [item["name"] for item in off] == ["API", "Accounts and sign-in"]
     assert all(item["enabled"] is False for item in off)
 
 
