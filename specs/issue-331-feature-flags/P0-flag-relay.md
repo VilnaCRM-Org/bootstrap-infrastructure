@@ -45,7 +45,7 @@ The packages were run in small scratch programs against the relay, not in `crm`,
 | S28.1: a merged change is live within about 60 s | Yes, 17 to 30 s, with a stand-in for GitHub |
 | S28.1: GitHub cannot be reached | A running relay keeps the last flags, which is better than the story asks. A relay that never read them does not start, and services use their default |
 | S28.4: steps at 1, 5 and 25 % | Yes: 1.2, 5.0 and 24.8 % of 3000 users, and nobody drops out |
-| S28.4: progressive ramp | Yes: 0, 26, 51, 77, 100 % |
+| S28.4: progressive ramp | Yes: 0, 26, 52, 78, 100 % |
 | S28.4: exporter target down | The Kafka exporter fails this: evaluation goes on, but memory grows without a limit. Log and Vector pass it |
 | S28.3: origin that is not on the list is refused | **No, not by the relay.** It allows every origin and cannot be configured. The edge has to do it |
 
@@ -69,6 +69,13 @@ exporter).
 
 ## Risks
 
+- **The kill within 2 minutes (ADR-39) is not guaranteed.** It holds while the relay can
+  read all files. While GitHub is down or one file is broken, a running relay keeps the
+  last flags, and a merged kill waits. Turning the relay off then needs kube credentials
+  and affects all services. Who accepts this record accepts that, or asks for flag sets
+  and a second way to kill first.
+- All files share one set of names. Nothing in the relay stops a file from defining the
+  flag of another service; `flags-lint` must refuse a foreign prefix.
 - One broken flag file of any service stops the updates of all. Until `flags-lint` (S9.6)
   runs in the service repositories, nothing but the alert `FlagsStale` shows it. Flag sets
   would separate the services, but each needs its own API key.

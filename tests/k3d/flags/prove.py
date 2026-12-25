@@ -12,7 +12,6 @@ import subprocess  # nosec B404
 import sys
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -108,12 +107,48 @@ def merge(service: str, flags: dict[str, Any]) -> None:
 def client(*argv: str, namespace: str = "probe", pod: str = "client") -> dict[str, Any]:
     code = (HERE / "client.py").read_text(encoding="utf-8")
     command = ("-n", namespace, "exec", "-i", pod, "--", "python3", "-", *argv)
-    answer: dict[str, Any] = json.loads(kubectl(*command, text=code))
+    # The last line; a load prints "started" before it.
+    answer: dict[str, Any] = json.loads(kubectl(*command, text=code).splitlines()[-1])
     return answer
 
 
 def is_on(name: str) -> bool:
     return bool(client("share", name, "1")["share"] == 100)
+
+
+def is_off(name: str) -> bool:
+    """The relay answers "off"; no answer is not enough."""
+    answer = client("share", name, "1")
+    return bool(answer["share"] == answer["failed"] == 0)
+
+
+def share(name: str, users: int) -> dict[str, Any]:
+    answer = client("share", name, str(users))
+    if answer["failed"]:
+        raise SystemExit(f"FAIL {name}: {answer['failed']} users got no value")
+    return answer
+
+
+@contextmanager
+def running_load(*argv: str) -> Iterator[subprocess.Popen[str]]:
+    """A load in the pod of the service, from the moment when all connections work."""
+    command = ("kubectl", "-n", "probe", "exec", "-i", "client", "--", "python3", "-")
+    pipe = subprocess.PIPE
+    with subprocess.Popen(  # nosec B603
+        (*command, "load", *argv), stdin=pipe, stdout=pipe, text=True
+    ) as load:
+        assert load.stdin and load.stdout  # nosec B101
+        load.stdin.write((HERE / "client.py").read_text(encoding="utf-8"))
+        load.stdin.close()
+        if load.stdout.readline() != "started\n":
+            raise SystemExit("FAIL the load did not start")
+        yield load
+
+
+def result(load: subprocess.Popen[str]) -> dict[str, Any]:
+    assert load.stdout  # nosec B101
+    answer: dict[str, Any] = json.loads(load.stdout.read())
+    return answer
 
 
 def relay(path: str, port: int = 1032) -> str:
@@ -243,7 +278,7 @@ def setup() -> None:
 def change() -> None:
     """S28.1: a merged change of a flag file is served within about 60 seconds."""
     merge("website", {"website.banner": flag({"variation": "off"})})
-    wait("off", 60, lambda: not is_on("website.banner"))
+    wait("off", 60, lambda: is_off("website.banner"))
     merge("website", {"website.banner": flag({"variation": "on"})})
     seconds = wait("on", 60, lambda: is_on("website.banner"))
     seen = json.loads(client_free("/seen"))
@@ -275,7 +310,8 @@ def outage() -> None:
         kept = is_on("website.banner")
         kubectl("-n", "flags", "delete", "pods", "--all", "--wait=true")
         time.sleep(8)
-        default = client("share", "website.banner", "1")["share"] == 0
+        # No value at all: this is when a service uses the default in its code.
+        default = client("share", "website.banner", "1")["failed"] == 1
     finally:
         put("/down", "0")
     seconds = wait("recovery", 170, lambda: is_on("website.banner"))
@@ -295,7 +331,7 @@ def broken() -> None:
     time.sleep(35)
     held = is_on("website.banner") and is_on("crm.search")
     merge("website", {"website.banner": flag({"variation": "on"})})
-    seconds = wait("repair", 60, lambda: not is_on("crm.search"))
+    seconds = wait("repair", 60, lambda: is_off("crm.search"))
     show("broken", held, all_kept=held, repair_seconds=seconds)
 
 
@@ -309,18 +345,18 @@ def steps() -> None:
     merge("website", {"website.step": flag(split(0), scheduledRollout=rollout)})
     wait("loaded", 38, lambda: '"website.step"' in relay("/metrics"))
     shares, before, sticky = (
-        {0: client("share", "website.step", "3000")["share"]},
+        {0: share("website.step", 3000)["share"]},
         set(),
         True,
     )
     for date, part in plan:
         time.sleep(max(0.0, (date - datetime.now(timezone.utc)).total_seconds()) + 4)
-        answer = client("share", "website.step", "3000")
+        answer = share("website.step", 3000)
         shares[part] = answer["share"]
         sticky = sticky and before <= set(answer["on"])
         before = set(answer["on"])
     near = all(
-        abs(share - part) <= max(0.7, part * 0.12) for part, share in shares.items()
+        abs(seen - part) <= max(0.7, part * 0.12) for part, seen in shares.items()
     )
     show("steps", near and sticky, shares=shares, users_stay_in=sticky)
 
@@ -339,7 +375,7 @@ def ramp() -> None:
     for second in (-2, 10, 20, 30, 42):
         at = start + timedelta(seconds=second)
         time.sleep(max(0.0, (at - datetime.now(timezone.utc)).total_seconds()))
-        shares.append(client("share", "website.ramp", "1000")["share"])
+        shares.append(share("website.ramp", 1000)["share"])
     good = shares == sorted(shares) and shares[0] == 0 and shares[-1] == 100
     show("ramp", good and 10 < shares[1] < 50 < shares[3], shares=shares)
 
@@ -371,8 +407,8 @@ def kafka(on: bool) -> None:
         command = ("/opt/kafka/bin/kafka-topics.sh", *BROKER, *topic, TOPIC)
         kubectl("-n", "scratch", "exec", "deploy/kafka", "--", *command)
     else:
-        gone = ("wait", "--for=delete", "pod", "-l", "app=kafka", "--timeout=60s")
-        kubectl("-n", "scratch", *gone, check=False)
+        pods = ("-n", "scratch", "get", "pods", "-l", "app=kafka", "-o", "name")
+        wait("Kafka is gone", 60, lambda: not kubectl(*pods).strip())
 
 
 def events() -> list[dict[str, Any]]:
@@ -414,14 +450,14 @@ def rollout() -> None:
     merge("website", {"website.banner": flag({"variation": "on"})})
     one_pod()
     wait("on", 60, lambda: is_on("website.banner"))
-    with ThreadPoolExecutor() as pool:
-        command = ("load", "website.banner", "25")
-        new = pool.submit(client, *command, "new")
-        kept = pool.submit(client, *command)
-        time.sleep(3)
+    banner = ("website.banner", "60")
+    with running_load(*banner, "new") as new, running_load(*banner) as kept:
         kubectl("-n", "flags", "rollout", "restart", RELAY)
         kubectl("-n", "flags", "rollout", "status", RELAY, "--timeout=90s")
-        facts = {"new_connections": new.result(), "open_connections": kept.result()}
+        one_pod()
+        if new.poll() is not None or kept.poll() is not None:
+            raise SystemExit("FAIL rollout: the load ended before the old pod was gone")
+        facts = {"new_connections": result(new), "open_connections": result(kept)}
     good = all(load["answers"] > 0 == load["off"] for load in facts.values())
     good = good and facts["new_connections"]["errors"] == 0
     show("rollout", good and facts["open_connections"]["errors"] <= 10, **facts)

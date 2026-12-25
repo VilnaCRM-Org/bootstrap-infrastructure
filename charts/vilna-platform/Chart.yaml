@@ -7,7 +7,7 @@ kubeVersion: ">=1.34.0-0"
 # The components are the add-ons of platform/addons at the versions of
 # platform/versions.yaml. scripts/platform_bundle.py puts them into charts/; that folder is
 # never committed. Not in the bundle: argocd (its Redis has no open source licence),
-# holding-page, status-page and uptime-page (only for our own domains), flags (still off).
+# and the add-ons for our own domains and clusters (EXCLUDED in that script).
 dependencies:
   - {name: namespaces, version: 0.1.0, condition: namespaces.enabled}
   - {name: monitoring-crds, version: 33.0.2, condition: monitoring-crds.enabled}
@@ -18,5 +18,6 @@ dependencies:
   - {name: cloudflared, version: 0.1.0, condition: cloudflared.enabled}
   - {name: observability, version: 0.69.0, condition: observability.enabled}
   - {name: argo-rollouts, version: 2.43.12, condition: argo-rollouts.enabled}
+  - {name: flags, version: 0.1.0, condition: flags.enabled}
   - {name: admission-policies, version: 0.1.0, condition: admission-policies.enabled}
   - {name: policy-controller, version: 0.1.0, condition: policy-controller.enabled}

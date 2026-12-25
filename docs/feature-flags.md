@@ -60,24 +60,32 @@ website.new-search:
 ```
 
 - `codeDefault` is the default in the code. The relay ignores it; the linter needs it.
-- Name a flag `<service>.<flag>`. When two files have the same name, the last one wins.
+- Name a flag `<service>.<flag>`. When two files have the same name, the last one wins, and
+  the relay does not tell. A service could so change the flag of another one. Only the
+  linter can refuse a name with a foreign prefix.
 - Write dates with `T` and a zone. A date with a space is refused and stops all updates.
-- To kill a flag, remove its rollout and set the default to `off`. `disable: true` gives
-  the default in the code instead.
+- To kill a flag, remove its rollout **and every `targeting` rule**, and set the default to
+  `off`. A rule that matches wins over the default, so a flag with a rule for `on` stays on
+  for these users. `disable: true` wins over the rules; services then get no value and use
+  the default in the code. Both were tried with the pinned relay.
+- In an experiment, the default in the code must be the control. Services use it when the
+  relay is off, down or has no value, so another default would leave them on a wrong variant.
 - A user who has a flag at 1 percent keeps it at 5 and 25 percent.
 
 ## When something breaks
 
 | Event | What services get | What tells you |
 | --- | --- | --- |
-| GitHub is down | The last flags, also after a restart of the container | `FlagsStale` after 5 minutes |
+| GitHub is down | The last flags, also after a restart of the container | `FlagsStale` after about 6 minutes |
 | GitHub is down and the pod is replaced | The new pod does not become ready, so a rollout keeps the old one. If the old one is gone: the default in the code | `FlagsRelayDown` after 5 minutes |
 | One flag file is missing or broken | The last flags. **No service gets updates** until it is repaired | `FlagsStale` |
 | The relay is down | The default in the code | `FlagsRelayDown` |
 | No flag is loaded | The default in the code | `FlagsNotLoaded` |
 
-While `FlagsStale` fires, a kill of a flag has no effect. Read the log of the container
-`relay`: it names the file and the error. A restart of the container resets the age once,
+While `FlagsStale` fires, a kill of a flag has no effect, also in the 6 minutes before it
+fires. So the kill within 2 minutes (ADR-39) holds only while the relay can read every file.
+Repair the file, or [turn the relay off](#turn-off) for all services. Read the log of the
+container `relay`: it names the file and the error. A restart of the container resets the age once,
 so the alert may come up to 5 minutes later.
 
 Like all alerts, these reach nobody until Alertmanager has a receiver
@@ -91,11 +99,11 @@ sends the lines to the Kafka topic `flags.evaluations.v1`. That shipper (Vector)
 the platform yet; it comes with S37.11.
 
 **The Kafka exporter of the relay is not used.** While Kafka is down, it keeps one
-goroutine for every evaluation: 9496 evaluations left 9492 of them and 62 MiB, and
+goroutine for every evaluation: 9212 evaluations left 9208 of them and 58 MiB, and
 nothing limits it. At the memory limit the relay dies, and all flags fall back to the
 defaults. The webhook exporter behaves the same way; with it the relay stopped answering
 after about 9000 evaluations. With the log, the number of goroutines stayed the same and
-all 9517 events were in Kafka 12 seconds after it came back.
+all 9379 events were in Kafka 12 seconds after it came back.
 
 For the shipper:
 
@@ -136,8 +144,8 @@ second stayed below 100 MiB of resident memory, the program file included.
 
 | Cluster | Add-ons today, request / limit | With flags | Nodes |
 | --- | --- | --- | --- |
-| Test | 1116 / 3616 MiB | 1204 / 3792 MiB | 1 × 24 GB |
-| Prod | 1304 / 4096 MiB | 1392 / 4272 MiB | 3 × 24 GB |
+| Test | 1212 / 3872 MiB | 1300 / 4048 MiB | 1 × 24 GB |
+| Prod | 1640 / 5312 MiB | 1728 / 5488 MiB | 3 × 24 GB |
 
 The add-ons are summed from the renders on 2026-12-24, with the 48 / 192 MiB of the
 sidecars that the metrics operator adds (observability.md) and without Argo CD, which sets no
@@ -147,7 +155,7 @@ is small against the free memory of both clusters. During a rollout there are tw
 ## Switch on
 
 Test first, then prod. Each step is a reviewed pull request that is merged before the
-next one. Nobody needs `kubectl` for this.
+next one. Nobody needs `kubectl` to switch it on; to turn it off, somebody does.
 
 1. **Test only: let test services reach the relay.** A service in `<name>-test` may only
    reach the namespace `flags-test`, but the add-on runs in `flags`. Each cluster has its
@@ -159,7 +167,8 @@ next one. Nobody needs `kubectl` for this.
 2. **Flag files**, in the service repositories. Every file in `retriever.sources` must be
    on its branch. The committed values name `deploy/flags/<env>.yaml` of the website, which
    does not exist yet. Add the linter for these files first (S9.6), because one broken file
-   stops all updates.
+   stops all updates. It must also refuse a flag name without the prefix of its own
+   repository. Until every repository in `sources` has it, keep one source.
 3. **Namespace.** `namespaces.flags.enabled: true` in
    `platform/addons/namespaces/values-<env>.yaml`.
 4. **Token.** The add-on `sealed-secrets` must be on.
@@ -191,7 +200,19 @@ events of `flags`, because this namespace is not in its list. In prod the first
 proof is a service that gets a flag, until somebody has kube credentials
 ([edge](edge.md), "Without kubectl").
 
-To go back, set `enabled: false`: every service then uses the defaults in its code.
+## Turn off
+
+To take back one flag, kill it in its file. To stop the relay for all services:
+
+1. Merge `enabled: false`. **This alone stops nothing**: the chart renders no object, and
+   the automated prune of Argo CD refuses to remove all objects of an Application. The
+   relay goes on with its flags, and the Application shows a sync error.
+2. Start a manual sync with prune, as for
+   [argo-rollouts](platform-tree.md#turn-it-off), with the Application `flags`. This needs
+   kube credentials. It was not tried for this add-on.
+3. Check that no pod is left in `flags`. Every service now uses the default in its code.
+
+Do not set `allowEmpty` to avoid step 2: one bad render could then delete the relay.
 
 ## Limits
 
@@ -202,7 +223,8 @@ To go back, set `enabled: false`: every service then uses the defaults in its co
 - 120 GitHub requests per hour for each file and cluster. GitHub allows 5000 per user, and
   the render refuses more than 2400 per cluster, which is 20 files.
 - A cluster that cannot reach GitHub uses `retriever.kind: configmap` with the flag files
-  in `retriever.definitions`. There a kill can take longer than 2 minutes, because the
+  in `retriever.definitions`. Set `retriever.sources: []` and `retriever.tokenSecret: ""` in
+  the same change; with one of them left, the render fails. There a kill can take longer than 2 minutes, because the
   kubelet copies the files first.
 - 1.60.0 is from 2026-12-22 and may be adopted from 2027-01-05 (PV007). Run the proof in
   `tests/k3d/flags` again with it.

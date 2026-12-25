@@ -793,7 +793,7 @@ test and refused in prod (PT017). Its project allows ConfigMap, Service, Deploym
 NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
 [uptime page](uptime-page.md).
 
-`platform/addons/cluster-view` is the fifth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
+`platform/addons/cluster-view` is the sixth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
 Access, on in test and in prod. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
 namespace, and one ClusterRole with its binding, which PT015 pins; see [looking into the clusters](kube-access.md).
 

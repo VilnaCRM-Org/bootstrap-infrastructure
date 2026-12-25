@@ -41,6 +41,7 @@ ORDER = (
     "replicator",
     "observability",
     "argo-rollouts",
+    "flags",
     "admission-policies",
     "policy-controller",
 )

@@ -34,8 +34,8 @@ images:
   ghcr.io/skyhook-io/radar: {licence: Apache-2.0, bundle: false, reason: "Read-only view of our own clusters"}
   ghcr.io/twin/gatus: {licence: Apache-2.0, bundle: false, reason: "Uptime page of our own domains"}
   docker.io/nginxinc/nginx-unprivileged: {licence: BSD-2-Clause, bundle: false, reason: "Proxy of the uptime page of our own domains"}
-  docker.io/gofeatureflag/go-feature-flag: {licence: MIT, bundle: false, reason: "The add-on flags is not in the bundle yet"}
-  docker.io/library/python: {licence: Python-2.0, bundle: false, reason: "Status page of our own test cluster, and the metric script of the add-on flags"}
+  docker.io/gofeatureflag/go-feature-flag: {licence: MIT, bundle: true}
+  docker.io/library/python: {licence: Python-2.0, bundle: true}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}
