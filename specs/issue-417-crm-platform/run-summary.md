@@ -75,6 +75,7 @@ Runs on `697325f6`: 293 chart tests, the platform checks and the unit suite. In 
 
 2026-12-24. `deploy.test` is `true` for `crm`, and the holding page of test is parked, so Argo CD takes the first release of the
 CRM and no other route claims `app`. The uptime page (#907) looks for the CRM on `app` of test instead of the holding page. The
-vmalert test gets a case with real CRM traffic. The runbook says which steps are done. It may be merged only after steps 3 (d)
-and 4 of the runbook: the first signed image is published, the App is installed on `crm` and both packages are public. The
+vmalert test gets a case with real CRM traffic. The runbook says which steps are done. It was held back until steps 3 (d) and 4
+of the runbook were done. On 2026-12-25 the first signed image and chart are published and public. The chart was pulled by
+digest without a login and rendered with the test values, and both signature methods and all attestations were verified. The
 checks and the reviews of the final head are in the pull request.

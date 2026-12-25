@@ -5,17 +5,18 @@ The order of all steps until the CRM app answers on `https://app.vilnacrmtest.co
 [crm#417](https://github.com/VilnaCRM-Org/crm/issues/417) and was merged switched off on 2026-12-24. Tick a step only when you
 saw what the column "Must be seen" says. Otherwise stop.
 
-**Where we are, 2026-12-25, 13:50 Asia/Tbilisi.** Do the open steps in the order of the numbers.
+**Where we are, 2026-12-25, 14:25 Asia/Tbilisi.** Do the open steps in the order of the numbers.
 Times without a date in this table are from 2026-12-24.
 
 | Step | State | Seen |
 | --- | --- | --- |
 | 1 | Done | Merged at 02:16 ([bootstrap-infrastructure#901](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/901)) |
 | 2 | Done | Merged at 15:14 ([crm#452](https://github.com/VilnaCRM-Org/crm/pull/452)), with the publish switch off |
-| 3 | (a) and (c) are done. (d) is merged, but **its publish run failed, because the signing key of (b) is not readable**. The owner sets `COSIGN_PRIVATE_KEY` again: the existing shared key from its file, never a new one ([step 4](service-publish.md#4-store-the-secrets-in-the-environment), with `crm` in place of `website`) | The two rulesets are active in `crm`. The environment `publish` accepts only `main` and has both secrets. The run says `invalid pem block`. The publish switch is on since 17:12. [crm#454](https://github.com/VilnaCRM-Org/crm/pull/454) was merged at 20:49. With the right key, start the failed jobs of [its run](https://github.com/VilnaCRM-Org/crm/actions/runs/51628309119) again |
-| 4 | The five rulesets and the label exist since 15:38. **Open:** install the App on `crm`, and after (d) of step 3 make the two packages public | The three rulesets `only the release App` have `vilna-release` as their only exception |
+| 3 | Done | The two rulesets are active in `crm`. The environment `publish` accepts only `main`. The publish switch is on since 17:12, and [crm#454](https://github.com/VilnaCRM-Org/crm/pull/454) was merged at 20:49. The first two attempts of [its run](https://github.com/VilnaCRM-Org/crm/actions/runs/51628309119) did not publish, because the signing key could not be read. The third one published the image and chart `0.1.0` of `0dbe0bb2b677` on 2026-12-25 at 14:17 |
+| 4 | Done | The three rulesets `only the release App` have `vilna-release` as their only exception. Both packages are public: without a login, the chart can be pulled by digest and renders for test, and the signatures and attestations of both are valid. The App works in `crm`: it opened [crm#455](https://github.com/VilnaCRM-Org/crm/pull/455) on 2026-12-25 at 14:22 |
 | 5, 6 | Done for test | Test apply with one update, then merged at 15:12 ([bootstrap-infrastructure#911](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/911)). The status page showed every Application Synced and Healthy at 15:30 |
-| 7 | The pull request is prepared. **Do not merge it before (d) of step 3 and step 4 are done** | |
+| 7 | The pull request is ready ([bootstrap-infrastructure#919](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/919)). **Merge it after the first release of step 8** | Nothing deploys that release before step 7, and then `app` should answer 404 only for some minutes. In the other order the 404 lasts until a release can be merged |
+| 8 | **Next.** The first release, crm#455, is open, but its required check `yamlfmt` fails: Prettier in `crm` wants other quotes in `deploy/chart/release.yaml` than the App writes. A pull request in `crm` must add that file to `.prettierignore` first | |
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The website serves in prod since 2026-12-23, 23:33 Asia/Tbilisi ([Website launch](website-launch.md)). Before part 3 its
