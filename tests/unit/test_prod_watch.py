@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import sys
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,8 @@ NEW, OLD = ("2" * 40, "1" * 40)
 HEAD = "d" * 40
 REPO = "VilnaCRM-Org/website"
 DOWN: set[str] = set()
+# The wall clock of the tests: Unix seconds of 19:00 UTC, plus the time that passed.
+T0 = calendar.timegm((2026, 12, 24, 19, 0, 0))
 
 
 class Site:
@@ -30,10 +33,13 @@ class Site:
         self.time = 0.0
         self.looks: list[set[str]] = [{OLD}]
         self.seen = 0
+        self.sleeps: list[float] = []
+        self.found = pw.Watched("")
         monkeypatch.setattr(pw, "answers", self._answers)
-        self.clock = pw.Clock(lambda: self.time, self._sleep)
+        self.clock = pw.Clock(lambda: self.time, self._sleep, lambda: T0 + self.time)
 
     def _sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
         self.time += seconds
 
     def _answers(self, _opener: Any, hosts: Any) -> set[str]:
@@ -45,9 +51,10 @@ class Site:
         return look
 
     def watch(self, *looks: set[str]) -> str:
-        self.looks, self.seen, self.time = list(looks), 0, 0.0
+        self.looks, self.seen, self.time, self.sleeps = list(looks), 0, 0.0, []
         hosts = probe.SITES["website"]["prod"]
-        return pw.watch(None, hosts, NEW, self.clock)  # type: ignore[arg-type]
+        self.found = pw.watch(None, hosts, NEW, self.clock)  # type: ignore[arg-type]
+        return self.found.verdict
 
 
 @pytest.fixture
@@ -103,6 +110,109 @@ def test_a_canary_that_never_finishes_is_not_healthy(site: Site) -> None:
     # The new version alone in most looks is not enough while the old one still answers.
     assert site.watch(*([{NEW}] * 9 + [BOTH]) * ALL) == "unfinished"
     assert site.watch(*[{OLD}] * (ALL - 3), {NEW}) == "unfinished"
+
+
+def test_the_pause_depends_on_what_the_look_found(site: Site) -> None:
+    other = "3" * 40
+    # Old only, both, new only, an unclear look, two others without the new commit.
+    site.watch({OLD}, BOTH, {NEW}, DOWN, {OLD, other}, BOTH)
+    short, long = pw.PAUSE, pw.CANARY_PAUSE
+    assert site.sleeps[:6] == [short, long, short, short, short, long]
+    # The new commit with a third one is a canary too.
+    site.watch({OLD, other, NEW})
+    assert site.sleeps[0] == long
+
+
+def test_the_own_requests_stay_far_below_what_the_analysis_judges() -> None:
+    hosts = probe.SITES["website"]["prod"]
+    answers_per_look = probe.SAMPLES_PER_HOST * len(hosts)
+    assert answers_per_look / pw.CANARY_PAUSE <= 0.12
+    # At 50 % each version gets half of them; the analysis wants 0.5/s for each.
+    assert answers_per_look / pw.CANARY_PAUSE / 2 <= 0.06 < 0.5
+
+
+def test_a_canary_of_thirty_minutes_costs_few_requests(site: Site) -> None:
+    hosts = probe.SITES["website"]["prod"]
+    per_look = probe.SAMPLES_PER_HOST * len(hosts)
+    looks = 1800 // pw.CANARY_PAUSE
+    assert site.watch(*[BOTH] * looks, {NEW}) == "healthy"
+    assert site.sleeps[:looks] == [pw.CANARY_PAUSE] * looks
+    assert looks * per_look / 1800 <= 0.12
+
+
+@pytest.mark.parametrize("start", range(0, 240, 40))
+@pytest.mark.parametrize(("after", "verdict"), [(NEW, "healthy"), (OLD, "failed")])
+def test_a_late_end_of_a_canary_gets_the_verdict_of_the_short_pause(
+    site: Site, monkeypatch: pytest.MonkeyPatch, start: int, after: str, verdict: str
+) -> None:
+    def answers(_opener: Any, _hosts: Any) -> set[str]:
+        # A real look takes seconds; ten of them need more than the pauses between.
+        site.time += 10
+        if site.time <= start:
+            return {OLD}
+        return BOTH if site.time < end else {after}
+
+    monkeypatch.setattr(pw, "answers", answers)
+    # With 30 seconds between all looks, 3200 is the last end that gets a verdict.
+    for end in range(300, 3201, 10):
+        assert site.watch() == verdict, end
+
+
+def test_a_visible_canary_gets_the_same_window_but_a_slower_end(site: Site) -> None:
+    # Healthy: the same 10 full looks of the new commit alone, as before.
+    assert site.watch(BOTH, BOTH, {NEW}) == "healthy"
+    assert site.seen == 2 + pw.WINDOW
+    assert site.sleeps == [pw.CANARY_PAUSE] * 2 + [pw.PAUSE] * (pw.WINDOW - 1)
+    # Failed: the abort is seen once ten looks lack the new commit.
+    assert site.watch(BOTH, {OLD}) == "failed"
+    assert site.seen == 1 + pw.WINDOW
+    assert site.time == pw.CANARY_PAUSE + (pw.WINDOW - 1) * pw.PAUSE
+    # Unfinished: both versions for the whole hour, and short pauses near its end.
+    assert site.watch(BOTH) == "unfinished"
+    assert set(site.sleeps[:16]) == {pw.CANARY_PAUSE}
+    assert set(site.sleeps[16:]) == {pw.PAUSE} and site.time == pw.LIMIT
+
+
+def test_an_unclear_look_in_the_middle_of_a_canary_is_looked_at_soon(
+    site: Site,
+) -> None:
+    site.watch(BOTH, BOTH, DOWN, BOTH)
+    assert site.sleeps[:4] == [pw.CANARY_PAUSE] * 2 + [pw.PAUSE, pw.CANARY_PAUSE]
+
+
+def test_the_pause_never_goes_past_the_end_of_the_hour(site: Site) -> None:
+    assert site.watch(*[{OLD}] * (ALL - 3), BOTH) == "unfinished"
+    assert site.seen == ALL and site.time == pw.LIMIT
+    assert pw._pause(BOTH, NEW, pw.SLOW_UNTIL) == pw.CANARY_PAUSE
+    assert pw._pause(BOTH, NEW, pw.SLOW_UNTIL - 1) == pw.PAUSE
+    # The wait is cut, and a look that took longer than the rest waits for nothing.
+    assert pw._pause(BOTH, NEW, 10) == 10
+    assert pw._pause(BOTH, NEW, -5) == 0
+
+
+def test_the_times_of_the_new_commit_are_noted(site: Site, capsys: Any) -> None:
+    assert site.watch({OLD}, BOTH, BOTH, {OLD}, BOTH, {OLD}) == "failed"
+    # Looks end at 0, 30, 210, 390, 420 and 600 s: the reappearance resets the end.
+    assert site.found.times == pw.Times(T0 + 30, T0 + 420, T0 + 600)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == [
+        f"answering now: other {OLD[:7]}",
+        f"answering now: new {NEW[:7]}, other {OLD[:7]}",
+        f"answering now: other {OLD[:7]}",
+        f"answering now: new {NEW[:7]}, other {OLD[:7]}",
+        f"answering now: other {OLD[:7]}",
+    ]
+
+
+def test_an_unclear_look_is_not_a_proof_that_the_new_version_is_gone(
+    site: Site, capsys: Any
+) -> None:
+    assert site.watch(BOTH, DOWN) == "failed"
+    assert site.found.times == pw.Times(T0, T0, None)
+    assert "answering now: nothing" in capsys.readouterr().out
+    # Nothing answered with the new commit at all: no times.
+    assert site.watch({OLD}) == "failed"
+    assert site.found.times == pw.Times()
 
 
 def record(sha: str) -> rr.ReleaseRecord:
@@ -217,8 +327,12 @@ def test_the_head_of_the_branch_gets_a_verdict(
     # Nothing tells the watch which run deployed it, or how that run ended.
     site.looks = [{NEW}]
     assert look(site, tmp_path) == 0
-    assert (tmp_path / OUTPUT).read_text() == f"commit={HEAD}\nverdict=healthy\n"
-    assert capsys.readouterr().out == f"{NEW}: healthy\n"
+    first, last = T0, T0 + pw.WINDOW * pw.PAUSE - pw.PAUSE
+    assert (tmp_path / OUTPUT).read_text() == (
+        f"commit={HEAD}\nverdict=healthy\nfirst={first}\nlast={last}\ngone=\n"
+    )
+    out = capsys.readouterr().out
+    assert out == f"answering now: new {NEW[:7]}\n{NEW}: healthy\n"
 
 
 def test_a_watch_that_never_ended_is_started_again(
@@ -277,8 +391,9 @@ def test_an_unreadable_deployment_gets_no_verdict(
 # What follows a verdict
 
 
-def settle(verdict: str, token: str = "test") -> int:
+def settle(verdict: str, token: str = "test", *times: str) -> int:
     argv = ["settle", "--service", "website", "--commit", HEAD, "--verdict", verdict]
+    argv += list(times)
     env = {"GITHUB_REPOSITORY": "VilnaCRM-Org/x", "GITHUB_RUN_ID": "77"}
     return pw.main(argv, {"GH_TOKEN": token, **env})
 
@@ -317,6 +432,106 @@ def test_an_unhealthy_deployment_is_reported_and_replaced(
     for part in (owner, text, HEAD, NEW, image, run, "What to check", "is put back"):
         assert part in issue["body"]
     assert rollbacks == [("", HEAD)] and github.tags == {}
+
+
+TIMES = (
+    "--first",
+    str(calendar.timegm((2026, 12, 24, 19, 31, 5))),
+    "--last",
+    str(calendar.timegm((2026, 12, 24, 19, 50, 59))),
+    "--gone",
+    str(calendar.timegm((2026, 12, 24, 19, 53, 0))),
+)
+SAID = "The new version answered from 19:31 to 19:50 UTC and was gone at 19:53."
+
+
+def test_a_failed_deployment_says_when_and_where_to_look(
+    github: GitHub, rollbacks: list[Any]
+) -> None:
+    assert settle("failed", "test", *TIMES) == 1
+    (issue,) = github.issues
+    body = issue["body"]
+    assert SAID in body and body.index(SAID) < body.index("What to check")
+    for part in (
+        "when you can read the prod cluster",
+        "Namespace `website`, kind AnalysisRun",
+        "`Failed` or `Error`",
+        "`website-<pod hash>-<revision>-<step number>`",
+        "synthetic load",
+        "`status.metricResults`",
+        "`failureCondition`",
+        "`restarts` are\n  measured every minute, from minute 5 to 10",
+        "`visitor-latency` are measured once, at\n  minute 10",
+        "canary pod was ready",
+        "`creationTimestamp`",
+        "`status.message` of the run names the metric",
+        "five newest unsuccessful runs",
+    ):
+        assert part in body, part
+    assert "{service}" not in body and "<service>" not in body
+
+
+def test_the_hint_is_there_without_times_and_the_line_needs_both_ends(
+    github: GitHub, rollbacks: list[Any]
+) -> None:
+    assert settle("failed") == 1
+    assert settle("failed", "test", *TIMES[:4]) == 1
+    assert settle("failed", "test", *TIMES[:2]) == 1
+    assert settle("failed", "test", "--first", "", "--last", "", "--gone", "") == 1
+    assert settle("failed", "test", *TIMES[2:]) == 1
+    bodies = [item["body"] for item in github.issues]
+    assert len(bodies) == 5
+    assert all("when you can read the prod cluster" in body for body in bodies)
+    assert all("The new version answered" not in b for b in (bodies[0], *bodies[2:]))
+    assert "answered from 19:31 to 19:50 UTC.\n" in bodies[1]
+    assert "was gone" not in bodies[1]
+
+
+def test_other_verdicts_keep_their_text(github: GitHub, rollbacks: list[Any]) -> None:
+    assert settle("unfinished", "test", *TIMES) == 1
+    (issue,) = github.issues
+    for part in (
+        "The new version answered",
+        "Namespace `website`",
+        "when you can read",
+    ):
+        assert part not in issue["body"]
+    assert issue["body"].count("What to check") == 1
+    assert settle("healthy", "test", *TIMES) == 0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "-1",
+        "+5",
+        " 5",
+        "5 ",
+        "5.0",
+        "1e3",
+        "0x10",
+        "\u0663",
+        "12345678901",
+        "abc",
+        "5\n",
+    ],
+)
+def test_only_plain_non_negative_integers_are_times(
+    github: GitHub, capsys: Any, value: str
+) -> None:
+    for name in ("--first", "--last", "--gone"):
+        with pytest.raises(SystemExit):
+            settle("failed", "test", name, value)
+        assert "not a non-negative integer" in capsys.readouterr().err
+    assert github.issues == []
+
+
+@pytest.mark.parametrize("value", ["", "0", "1766606400", "9999999999"])
+def test_a_time_may_be_missing_or_a_plain_integer(
+    github: GitHub, rollbacks: list[Any], value: str
+) -> None:
+    assert settle("failed", "test", "--first", value, "--last", value) == 1
+    assert len(github.issues) == 1
 
 
 def test_a_verdict_about_an_older_deployment_does_not_matter(
