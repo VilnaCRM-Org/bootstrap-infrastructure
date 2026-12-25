@@ -5,8 +5,8 @@ The order of all steps until the CRM app answers on `https://app.vilnacrmtest.co
 [crm#417](https://github.com/VilnaCRM-Org/crm/issues/417) and was merged switched off on 2026-12-24. Tick a step only when you
 saw what the column "Must be seen" says. Otherwise stop.
 
-**Where we are, 2026-12-25, 20:15 Asia/Tbilisi.** The CRM answers on `app.vilnacrmtest.com`. Next are the second release of
-step 9 and, independent of it, step 10. Do the open steps in the order of the numbers.
+**Where we are, 2026-12-25, 22:30 Asia/Tbilisi.** The CRM answers on `app.vilnacrmtest.com`, and its second release waits in
+`deploy/prod`. Next is step 13. Do the open steps in the order of the numbers.
 Times without a date in this table are from 2026-12-24.
 
 | Step | State | Seen |
@@ -18,8 +18,10 @@ Times without a date in this table are from 2026-12-24.
 | 5, 6 | Done for test | Test apply with one update, then merged at 15:12 ([bootstrap-infrastructure#911](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/911)). The status page showed every Application Synced and Healthy at 15:30 |
 | 7 | Done for test | Merged on 2026-12-25 at 19:20 ([bootstrap-infrastructure#919](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/919)), after the first release |
 | 8 | Done | The first release, [crm#457](https://github.com/VilnaCRM-Org/crm/pull/457), was merged on 2026-12-25 at 19:14. `https://app.vilnacrmtest.com/version.json` names its commit `eeb5353e`, and a missing file under `/static/` gives 404 with `no-store` twice |
-| 9 | In progress | The variable is set, and the [run](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51811249084) of 20:01 says `test serves eeb5353e`. Open: [crm#458](https://github.com/VilnaCRM-Org/crm/pull/458) with `missingChunksNotCached: true` and its release. The first release cannot go to prod, because it had no canary |
-| 10 | Open until the checks of its row in part 3 are seen. First the prod apply, then the merge of the same pull request | |
+| 9 | Done | [crm#458](https://github.com/VilnaCRM-Org/crm/pull/458) set `missingChunksNotCached: true`. The second release, [crm#459](https://github.com/VilnaCRM-Org/crm/pull/459), was merged on 2026-12-25 at 21:24 and promoted: `deploy/prod` names `1d6113dd` |
+| 10 | Merged, checks open | One update in the prod apply, then merged on 2026-12-25 at 22:23 ([bootstrap-infrastructure#942](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/942)). A missing file under `/static/` on `app.vilnacrm.com` gives 404 with `no-store`, never from the cache. **Look at the Applications of step 10 in the cluster view before step 13** |
+| 11, 12 | Done | The variable is deleted, and `deploy/prod` of `crm` exists since 2026-12-25 |
+| 13 | In progress | Two pull requests: first `deploy.prod: true`, then the holding page off `app` |
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The website serves in prod since 2026-12-23, 23:33 Asia/Tbilisi ([Website launch](website-launch.md)). Before part 3 its
@@ -175,7 +177,7 @@ changes the holding page, and back again with the holding page, or it turns red
 ([Uptime page](uptime-page.md#what-it-shows)). For test this is done: the check is called `App` and looks for the CRM.
 
 In prod a gap is visible to visitors. Two pull requests avoid most of it: first only `deploy.prod: true`, and
-10 minutes later the change of the holding page. While both routes exist, the older one should win, which is the holding page. That
+at least 10 minutes later, when the pods of the CRM are Healthy, the change of the holding page. While both routes exist, the older one should win, which is the holding page. That
 rule of the Gateway API is not proven with this Traefik version. If it does not hold, the CRM only appears earlier.
 
 ### Holding page back
