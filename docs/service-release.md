@@ -115,7 +115,7 @@ What the check cannot see:
 
 `.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
 works for one service. The CRM has its own schedule, its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
-environment, and it is still off ([CRM launch](crm-launch.md)). This page describes the website. It decides
+environment ([CRM launch](crm-launch.md)). This page describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
 no key. The job `promote` starts only for a release that passes; see [How prod moves](#how-prod-moves).
 

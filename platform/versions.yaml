@@ -162,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:6c3ba1bfe73e0d5aa52dddcacc76dd4af6d23700c730f49091652b04ae28ff8b
+      digest: sha256:4b457880b6b0cf00a8b65c8b01a4700d4944bf3ca543b92e1539f4d13a5f813f
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -297,7 +297,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:7ead69b79cedff521d6dd9115f632f8e563fb2f56acbba713f671070655d12c1
+      digest: sha256:239ff055e6e02564139212678ac2f8ccee6526d687b1a41db22c789d6945c276
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -328,7 +328,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:940e2b5cb71b270c816af1921ebc42c8848c8ec1a2b8a2aa5b2e638c543eed8d
+      digest: sha256:eb04a2ffdcae1b4cc5cd1db52c257aabd0fd30baaa3a9c9dc1faa925a96359fb
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -391,7 +391,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:62a8c989874d03eb6a861818a7800aad8bf0dd28dbbdf842cfbdac993ff16b17
+      digest: sha256:72d2197745a804962c15c398a7601d2d64440bdb0bc180b76bfabbd8b056f16f
     released: 2026-12-17
     adopted: 2026-12-22
     images:

@@ -79,3 +79,10 @@ vmalert test gets a case with real CRM traffic. The runbook says which steps are
 of the runbook were done. On 2026-12-25 the first signed image and chart are published and public. The chart was pulled by
 digest without a login and rendered with the test values, and both signature methods and all attestations were verified. The
 checks and the reviews of the final head are in the pull request.
+
+## Fourth pull request: the platform side of prod
+
+2026-12-25. Step 10 of the runbook. It switches on in prod what the second pull request switched on in test: the second rollouts
+controller, the edge entries, metrics, the synthetic load of the tenant and the cache rule for `app`. `deploy.prod` stays
+`false`, and the holding page keeps `app`. Prod has no status page, but since #941 the cluster view shows its Applications, so
+the runbook names it as the check. The checks and the reviews of the final head are in the pull request.
