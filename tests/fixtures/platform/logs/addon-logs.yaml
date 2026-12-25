@@ -21,6 +21,8 @@ spec:
     - group: apps
       kind: DaemonSet
     - group: apps
+      kind: Deployment
+    - group: apps
       kind: StatefulSet
     - group: bitnami.com
       kind: SealedSecret

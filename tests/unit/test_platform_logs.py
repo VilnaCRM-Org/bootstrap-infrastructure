@@ -98,6 +98,39 @@ def test_the_collector_reads_only_fields_that_the_edge_writes() -> None:
     assert fields["defaultMode"] == fields["headers"]["defaultMode"] == "drop"
 
 
+def test_the_reader_of_the_blocks_asks_for_no_personal_data() -> None:
+    source = (CHART / "files" / "blocks.yaml").read_text(encoding="utf-8")
+    ((asked),) = re.findall(r"\}\)\{(action [A-Za-z ]+)\}", source)
+    assert set(asked.split()) == {
+        "action",
+        "clientCountryName",
+        "clientRequestHTTPHost",
+        "clientRequestHTTPMethodName",
+        "datetime",
+        "edgeResponseStatus",
+        "rayName",
+        "ruleId",
+        "rulesetId",
+        "sampleInterval",
+        "source",
+    }
+
+
+def test_the_collector_takes_every_field_that_the_reader_of_the_blocks_prints() -> None:
+    printed = _yaml(CHART / "files" / "blocks.yaml")["transforms"]["answers"]["source"]
+    fields = set(re.findall(r'^\s+"([a-z_]+)": ', printed, re.MULTILINE))
+    program = _yaml(CHART / "files" / "collect.yaml")["transforms"]["container_lines"]
+    ((names),) = re.findall(r"for_each\((\[[^]]+\])\)", program["source"])
+    assert fields == {"time", "status", "requests", *re.findall(r'"([a-z_]+)"', names)}
+
+
+def test_no_environment_reads_the_blocks_or_writes_the_archive() -> None:
+    for name in ("values", "values-local", "values-test", "values-prod"):
+        values = _yaml(CHART / f"{name}.yaml")
+        assert values.get("blocks", {}).get("enabled", False) is False
+        assert values.get("archive", {}).get("enabled", False) is False
+
+
 def test_the_audit_directory_is_the_same_on_the_node_and_in_the_chart() -> None:
     cloud_init = (REPO / "scripts" / "contabo_cloud_init.py").read_text("utf-8")
     ((directory),) = re.findall(r'AUDIT_LOG_PATH = "(.+)/audit\.log"', cloud_init)

@@ -13,6 +13,7 @@ each story and the open decisions are in
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
 | Log store and collector | `charts/platform-logs` | cluster | `enabled: false` |
+| Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Copy in the locked bucket | `archive.enabled` of that chart | collector | `false`; written lines stay |
 
 After the way back of the log chart, delete `/var/lib/vector-logs` on each node: it holds the read
@@ -24,7 +25,8 @@ about the Free plan come from the documentation of Cloudflare, not from a call w
 ## Turn on the Cloudflare rules
 
 Do it in `Pulumi.rehearsal.yaml` first, then in `Pulumi.main.yaml`, each through a reviewed
-pull request with its plan and apply. The admin tokens already have the permissions.
+pull request with its plan and apply. The admin tokens already have the rights for both keys
+(Zone WAF Write and Cache Settings Write, [Tokens](cloudflare-access.md#tokens)).
 
 ```yaml
 contabo-clusters:edgeProtection:
@@ -33,9 +35,12 @@ contabo-clusters:edgeProtection:
   rateLimit: false
 ```
 
-1. Turn on one rule at a time, and wait a day in between. All three keys must be there.
+1. Turn on one rule at a time, and wait a day in between. All three keys must be there. The
+   rules count for every host of the zone: also for the cluster view, the uptime page and the
+   access of the admins to the cluster.
 2. The Free plan has no log action for a rule, so there is no dry run. Check after each step:
-   the website and a sign-in in a browser, a webhook of another company if there is one, and
+   the website and the CRM in a browser, a sign-in once the API is served, the cluster view and
+   `kubectl` through Cloudflare Access, a webhook of another company if there is one, and
    **Security > Events** in the Cloudflare dashboard for blocked requests that should pass.
 3. Probe block: `curl -s -o /dev/null -w '%{http_code}\n' 'https://vilnacrmtest.com/?q=<script'`
    must print `403`, and the same address without the query `200`.
@@ -78,6 +83,8 @@ the key.
 | --- | --- | --- |
 | `edge` | time, host, method, status, size, duration, route, ray id, country | path, query string, client address, body, any other header |
 | `audit` | time, user, verb, object, status, program name; the change itself for RBAC, network policies, admission rules, Argo CD projects and namespaces | content of a Secret, ConfigMap or token, command line of `kubectl exec`, addresses |
+| `block` | time, host, method, status, country, ray id, action, rule id, ruleset id, source of the rule | path, query string, client address, body, user agent |
+| `gateway`, `auth` | the fields of the [contract below](#audit-lines-of-the-gateway-and-of-user-service) | everything else |
 | `app` | the line of the program, its trace id and level | see below |
 
 - The trace id of an edge line is the ray id of Cloudflare (`CF-Ray`), which a visitor sees on
@@ -95,11 +102,37 @@ the key.
 | Log store, prod | 3 days, or 8 GiB |
 | Audit files on the node | 3 days, or 250 MB |
 | Locked bucket `log-archive`, prod only | at least 400 days. A token that reads and writes objects cannot delete a line earlier; a holder of the account-wide R2 admin token can remove the lock ([R1](r2-buckets.md#accepted-risks)). No rule deletes a line later |
-| Blocked requests at Cloudflare | sampled, at most 31 days, only in the dashboard |
+| Container files on the node, unfiltered as today | until the node has rotated the file away or the pod is deleted |
+| Waiting lines in `/var/lib/vector-logs` | until they are sent; at most 256 MiB for the store and 512 MiB for the archive |
+| Blocked requests at Cloudflare | sampled; its documentation names up to 31 days, check it in the dashboard |
 
-A blocked request never reaches the cluster, so it has no line there. Cloudflare shows the
-rule, the country and the full client address of it under **Security > Events**. Sending these
-events to the bucket (Logpush) costs money and is not used.
+A blocked request never reaches the cluster. Cloudflare shows the rule, the country and the full
+client address of it under **Security > Events**. With `blocks.enabled` one pod reads the same
+events every 5 minutes, without the address, so that they have a line in the store and in the
+archive. Logpush, the push of Cloudflare to a bucket, costs money and is not used.
+
+### Audit lines of the gateway and of user-service
+
+S16.15 and S14.18 write these lines. The collector takes a JSON line with the field `audit_event`
+on the top level, from the namespaces `api-gateway` (kind `gateway`) and `user-service` (kind
+`auth`), each also with `-test`. It keeps only these fields and drops a value in another form:
+
+| Field | Form |
+| --- | --- |
+| `audit_event` | lower case, digits, `_` and `.`, for example `sign_in`; another form becomes `invalid` |
+| `outcome`, `reason` | lower case and `_`, for example `failed`, `wrong_password` |
+| `operation` | letters and `_`, the name of the operation, never a path |
+| `user_id` | UUID. No mail address and no login name |
+| `trace_id` | 32 hexadecimal digits, or the ray id |
+| `source_address` | one full address without a port; the line keeps only `203.0.0.0/16` or `2001:db8::/32` as `source_net` |
+
+The writers must keep three rules, because the container runtime cuts a line at 16 KiB and the
+collector judges each piece alone:
+
+- In these namespaces a program prints only JSON with escaped texts. A program that prints a text
+  of a client raw lets that client write an audit line of its own.
+- A value that a client chooses is shortened to 200 characters before it is logged.
+- An audit line stays below 8 KiB. A line above 16 KiB does **not** reach the archive.
 
 ## Memory and disk
 
@@ -108,6 +141,7 @@ Measured on one machine with the images and the configuration of this repository
 | Part | Idle or light load | Burst of 90000 lines | Request | Limit |
 | --- | --- | --- | --- | --- |
 | Vector, on every node | 60 MiB, about 100 with audit lines of megabytes | 171 MiB | 64 MiB | 256 MiB |
+| Reader of the blocks, one pod | 56 MiB | 64 MiB with 2000 events in each answer | 64 MiB | 128 MiB |
 | VictoriaLogs, one pod | 10 to 28 MiB | 156 MiB | 96 MiB | 256 MiB |
 | Audit log in the API server | no difference seen (420 to 465 MiB with and without) | not measured | none | none |
 | Access log in Traefik | no difference seen (18 to 20 MiB) | not measured | none | none |
@@ -132,9 +166,13 @@ in the container log, with or without the log store.
 3. On the node, `/var/log/kubernetes/audit/audit.log` must exist and grow after
    `kubectl get secrets -A`.
 
-The policy is `scripts/k3s_audit_policy.yaml`. The story asks for request level on reads of a
-Secret. The policy uses metadata level there, because request level would write the passwords
-of every changed Secret into a locked bucket.
+The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks for, on purpose:
+
+- Secrets and tokens have metadata level, because request level would write passwords into a
+  locked bucket.
+- The content of a change is logged for RBAC, network policies, admission rules, Argo CD projects
+  and namespaces. Any other change, for example of a Deployment, has who, what and when.
+- Ordinary reads by nodes and service accounts, leases, events and token reviews have no line.
 
 ## Turn on the log store
 
@@ -151,12 +189,15 @@ add-ons.
    `kustomization.yaml` there.
 4. Add the namespace `logs` to the add-on `namespaces` and to `platform/projects/addon-namespaces.yaml`.
    Its Pod Security level must be `privileged`, because the collector reads directories of the
-   node. The template of the add-on writes `restricted` for all namespaces today, so this step
-   needs a reviewed exception for `logs` in the template and in PT014.
-5. Observability: add `{namespace: logs, ports: [9428, 9598]}` to `targets` and `logs` to
-   `watch` and to `watchNamespaces` of the operator. Then follow the rules PT008 and PT015 for
-   the project of observability and `platform/rbac/observability.yaml`.
-6. Turn the namespace on, then the chart, in test. Check the alerts, then prod.
+   node. The template of the add-on knows `podSecurity: privileged`, but PT014 refuses it in our
+   own values, so this step needs a reviewed exception for `logs` in PT014.
+   Turn the namespace on in every environment where observability is on, in a pull request of its
+   own, and wait until it exists there.
+5. Observability, only after that ([a namespace must exist before it is named](observability.md)):
+   add `{namespace: logs, ports: [9428, 9598]}` to `targets` and `logs` to `watch` and to
+   `watchNamespaces` of the operator. Then follow the rules PT008 and PT015 for the project of
+   observability and `platform/rbac/observability.yaml`.
+6. Turn the chart on in test. Check the alerts, then prod.
 
 Search from an admin machine, through Cloudflare Access:
 
@@ -169,7 +210,8 @@ curl http://127.0.0.1:9428/select/logsql/query --data-urlencode 'query=_time:1h 
 ```
 
 The store also understands the push format of Loki at `/insert/loki/api/v1/push`. The network
-policy admits only the collector, so a program that wants to push needs a reviewed rule.
+policy admits only the collector, so a program that wants to push needs a reviewed rule. It also
+admits vmagent for the metrics, which could read lines on the same port.
 
 Alerts: a collector or the store does not answer for 10 minutes, lines are dropped, the audit
 log of a node grows by more than 40 MB in an hour, lines wait for the bucket and none leaves
@@ -180,9 +222,42 @@ When the collector is down, programs go on, and it reads the rest later, also fr
 file. Lines are lost when the node has compressed or deleted their file in the meantime. The
 node keeps one rotated container log uncompressed.
 
+## Turn on the reading of the blocks
+
+After the log store, and once per environment. The pod has run against a stand-in for the API of
+Cloudflare only. Not every field name of the query could be checked in its documentation, so do
+step 2 before the rest.
+
+1. The owner creates the token `edge-blocks-reader-test` or `-prod` with the one right
+   **Zone > Analytics > Read** on the zone of that environment only.
+2. The owner checks the query once, in a shell where `token` holds the value. The answer must have
+   `"errors":null`:
+
+   ```bash
+   curl -s https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "{\"query\":\"{viewer{zones(filter:{zoneTag:\\\"<zone id>\\\"}){firewallEventsAdaptive(limit:2000,orderBy:[datetime_DESC],filter:{datetime_geq:\\\"<an hour ago, like 2026-12-26T10:00:00Z>\\\"}){action clientCountryName clientRequestHTTPHost clientRequestHTTPMethodName datetime edgeResponseStatus rayName ruleId rulesetId sampleInterval source}}}}\"}"
+   ```
+
+3. Sealed Secrets must work in the namespace `logs` (step 2 of [the archive](#turn-on-the-archive)).
+   The owner seals the token with strict scope for the name `edge-blocks-token` and the namespace
+   `logs`, with the key `token`.
+4. Set `blocks.zoneId` to `zeroTrust.zoneId` of the stack file, `blocks.encryptedToken` to what
+   `kubeseal` prints, and `blocks.enabled: true`. After a change of the token restart the
+   Deployment once the Secret has the new value, and only then revoke the old token.
+5. With `probeBlock: true`, send the probe of [the Cloudflare rules](#turn-on-the-cloudflare-rules).
+   Within 10 minutes `kind:block` finds its line, and
+   `edge_blocked_requests_total` counts it by host, action and source. The source `ratelimit` is
+   the rate limit.
+
+The alert `EdgeBlocksUnread` fires when no good answer came for about an hour, also for an expired
+token. Each query covers the last hour, so a shorter outage loses nothing. After a restart of the
+pod the lines of the last hour can come twice, and the counter counts them again. Cloudflare
+samples the events; the counter uses its factor. In a flood only the newest 2000 events of each
+5 minutes arrive. A request that Cloudflare only logged or let go on is left out; a challenge
+that it showed counts as blocked, and the label `action` tells them apart.
+
 ## Turn on the archive
 
-Only prod has the bucket ([R2 buckets](r2-buckets.md)).
+Only prod has the bucket ([R2 buckets](r2-buckets.md)). Every kind but `app` goes there.
 
 1. The owner creates an R2 token `log-archive-writer` with **Object Read & Write** on the bucket
    `log-archive` only. Cloudflare has no token that can only write. The lock of the bucket keeps
@@ -262,6 +337,8 @@ and of the log chart. `make test-policy` covers the Cloudflare rules in the guar
 
 - Not proven: any rule at Cloudflare, the collector on a real node, a write to R2 (a local S3
   server was used), the audit log on a server that came up through a reinstall.
+- The lines of PostgreSQL (S36.43) have only
+  [a contract](../specs/issue-307-k8s-native-platform/postgres-logging-contract.md) yet.
 - System logs of k3s and of the node (journald) are not collected, although the architecture
   names them. They stay on the node as today.
 - A program that the synthetic load admits can send its own `Host` and `CF-Ray` to the edge.
@@ -273,3 +350,4 @@ and of the log chart. `make test-policy` covers the Cloudflare rules in the guar
   still read lines before the collector filters them.
 - The rate limit counts per data centre of Cloudflare. A client that reaches two of them has
   the limit twice.
+- The program name in an audit line is a free text of the API client.

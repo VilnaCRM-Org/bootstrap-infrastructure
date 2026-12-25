@@ -7,10 +7,12 @@ which holds its own copy. No provider, network or credential is involved.
 
 from __future__ import annotations
 
+import re
 import runpy
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote_plus, urlsplit
 
 import pytest
 import yaml
@@ -28,6 +30,7 @@ NEW_MODULES = ("_edge_guard", "_edge_cdn")
 UNSET_KEYS = ("edgeProtection", "edgeCdn", "apiAudit")
 PROTECTION = {"countryBlock": True, "probeBlock": False, "rateLimit": True}
 CDN = {"mode": "cloudflare", "enabled": True}
+PROBE = guard.PROBE_EXPRESSION
 
 
 def _run(
@@ -166,6 +169,61 @@ def test_the_free_plan_syntax_is_kept() -> None:
         assert "matches" not in text and "~" not in text
         assert len(text) < 4096
     assert guard.RATE_EXPRESSION == 'starts_with(http.request.uri.path, "/")'
+
+
+def _is_probe(target: str) -> bool:
+    """Answer the probe rule for a path with a query, as Cloudflare reads the rule."""
+    url = urlsplit(target)
+    paths = re.findall(r'starts_with\(lower\([a-z._]+path\), "([^"]+)"\)', PROBE)
+    queries = re.findall(r'query\)\) contains "([^"]+)"', PROBE)
+    assert (
+        len(paths) + len(queries) == len(re.findall(r" or (?:starts|lower)", PROBE)) + 1
+    )
+    query = unquote_plus(url.query).lower()
+    return url.path.lower().startswith(tuple(paths)) or any(q in query for q in queries)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/.env",
+        "/.ENV.production",
+        "/.git/config",
+        "/wp-login.php",
+        "/xmlrpc.php?rsd",
+        "/?q=<script",
+        "/?q=%3CScript%3Ealert(1)",
+        "/api/users?id=1+UNION+SELECT+password",
+        "/?id=%27%20or%20%271%27=%271",
+        "/?file=../../etc/passwd",
+    ],
+)
+def test_a_probe_is_blocked(target: str) -> None:
+    assert _is_probe(target)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/",
+        "/_next/static/chunks/main-0a1b2c.js",
+        "/static/js/index.0a1b2c.js",
+        "/version.json",
+        "/sign-in?redirect=%2Fcontacts%3Fpage%3D2",
+        "/sign-up?email=o%27brien%40example.test",
+        "/reset-password?token=made-up",
+        "/oauth/callback?code=4%2F0AbC-_d&state=..%2F",
+        "/api/graphql",
+        "/api/users?name=select&sort=union",
+        "/contacts?q=script+or+union",
+        "/.well-known/acme-challenge/x",
+    ],
+)
+def test_a_visitor_and_a_sign_in_are_not_blocked(target: str) -> None:
+    """The false-positive set of S36.7. The rule never reads a body, so what a person
+    types into a form cannot match."""
+    assert not _is_probe(target)
+    assert "body" not in PROBE
 
 
 def test_cdn_declares_two_rules(monkeypatch: pytest.MonkeyPatch) -> None:

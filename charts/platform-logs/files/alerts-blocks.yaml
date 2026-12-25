@@ -1,0 +1,12 @@
+# Alert of the pod edge-blocks; only with `blocks.enabled`.
+groups:
+  - name: edge-blocks
+    rules:
+      # Also when the token has expired, or Cloudflare changed a field of the query.
+      - alert: EdgeBlocksUnread
+        expr: absent(increase(edge_blocks_answers_total{namespace="logs"}[30m]) > 0)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: Blocked requests are not read from Cloudflare. The blocks themselves go on.

@@ -148,8 +148,11 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and 
 test-platform-logs: ## Run the pipeline and the alerts of the prepared log chart in Vector and vmalert-tool, without a network.
 	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
 		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
+		-v "$(CURDIR)/tests/fixtures/platform/logs/token:/etc/cloudflare:ro" \
+		$(VECTOR_IMAGE) test /logs/files/blocks.yaml /logs/tests/blocks.yaml
 	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" $(VMALERT_TOOL_IMAGE) \
-		unittest --files=/logs/tests/alerts.yaml
+		unittest --files='/logs/tests/alerts*.yaml'
 
 test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; test the proxy of the uptime page in its image; check the enabled edge render (ED001-ED010).
 	$(MAKE) test-platform-logs

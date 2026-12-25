@@ -1,10 +1,11 @@
-# The archive of S36.15: access lines of the edge and the audit log of the API server go
-# to the locked bucket, one directory per kind and day (UTC). Program logs never do.
+# The archive of S36.15: the lines of the edge, the blocked requests, the decisions of the
+# gateway, the sign-in events and the audit log of the API server go to the locked bucket,
+# one directory per kind and day (UTC). Program logs never do.
 transforms:
   archived:
     type: filter
     inputs: [container_lines, audit_lines]
-    condition: .kind == "edge" || .kind == "audit"
+    condition: includes(["edge", "block", "gateway", "auth", "audit"], .kind)
 sinks:
   archive:
     type: aws_s3

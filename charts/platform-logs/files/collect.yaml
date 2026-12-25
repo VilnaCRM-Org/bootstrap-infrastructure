@@ -64,12 +64,47 @@ transforms:
         if match(ray, r'^[0-9a-f]{16}(?:-[A-Z]{3})?$') { record.trace_id = ray }
         country = to_string(entry."request_Cf-Ipcountry") ?? ""
         if match(country, r'^[A-Z0-9]{2}$') { record.country = country }
-        record.status = entry.DownstreamStatus
-        record.origin_status = entry.OriginStatus
+        record.status = to_int(entry.DownstreamStatus) ?? null
+        record.origin_status = to_int(entry.OriginStatus) ?? null
         record.duration_ms = round((to_float(entry.Duration) ?? 0.0) / 1000000.0, 1)
-        record.bytes = entry.DownstreamContentSize
-        record.router = entry.RouterName
+        record.bytes = to_int(entry.DownstreamContentSize) ?? null
+        router = to_string(entry.RouterName) ?? ""
+        if match(router, r'^[A-Za-z0-9@._/-]{1,300}$') { record.router = router }
         record.message = "request"
+      } else if path.namespace == "logs" && path.container == "edge-blocks" && line.stream == "stdout" && exists(entry.time) {
+        # A request that Cloudflare blocked, as files/blocks.yaml prints it.
+        record.kind = "block"
+        record.timestamp = parse_timestamp(entry.time, "%+") ?? record.timestamp
+        for_each(["host", "method", "country", "trace_id", "action", "source", "rule", "ruleset"]) -> |_i, name| {
+          value = to_string(get!(entry, [name])) ?? ""
+          if match(value, r'^[A-Za-z0-9._-]{1,253}$') { record = set!(record, [name], value) }
+        }
+        record.status = to_int(entry.status) ?? null
+        record.requests = to_int(entry.requests) ?? null
+        record.message = "blocked"
+      } else if includes(["api-gateway", "api-gateway-test", "user-service", "user-service-test"], path.namespace) && exists(entry.audit_event) {
+        # A decision of the gateway or a sign-in event, by the contract in
+        # docs/edge-and-logs.md. Only these fields go on, each only in its form, so a
+        # mail address, a token or a full address does not get into the archive.
+        record.kind = "auth"
+        if starts_with(path.namespace, "api-gateway") { record.kind = "gateway" }
+        event = to_string(entry.audit_event) ?? ""
+        if !match(event, r'^[a-z][a-z0-9_.]{0,63}$') { event = "invalid" }
+        record.event = event
+        outcome = to_string(entry.outcome) ?? ""
+        if match(outcome, r'^[a-z_]{1,32}$') { record.outcome = outcome }
+        reason = to_string(entry.reason) ?? ""
+        if match(reason, r'^[a-z][a-z_]{0,63}$') { record.reason = reason }
+        operation = to_string(entry.operation) ?? ""
+        if match(operation, r'^[A-Za-z][A-Za-z_]{0,63}$') { record.operation = operation }
+        user = downcase(to_string(entry.user_id) ?? "")
+        if match(user, r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$') { record.user_id = user }
+        trace = to_string(entry.trace_id) ?? ""
+        if match(trace, r'^(?:[0-9a-f]{32}|[0-9a-f]{16}(?:-[A-Z]{3})?)$') { record.trace_id = trace }
+        address = replace(to_string(entry.source_address) ?? "", r'(?i)^::ffff:', "")
+        if is_ipv4(address) { record.source_net = ip_subnet!(address, "/16") + "/16" }
+        if is_ipv6(address) { record.source_net = ip_subnet!(address, "/32") + "/32" }
+        record.message = event
       } else {
         # Any other program: known forms of credentials and addresses are cut out. A
         # program must still not log a secret, because no pattern knows them all.
@@ -90,6 +125,8 @@ transforms:
         text = replace(text, r'(?P<scheme>[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/@"]+@', "${scheme}[login]@")
         text = replace(text, r'(?i)(?P<name>[?&](?:code|key|otp|sig)=)[^\s&"\x27]+', "${name}[secret]")
         text = replace(text, r'(?i)(?P<name>--?[a-z-]*(?:password|token|secret|api-?key)[a-z-]*)\s+[^\s=:]\S*', "${name} [secret]")
+        # SQL: CREATE ROLE x PASSWORD '...', also E'...', U&'...' and $$...$$
+        text = replace(text, r'(?i)(?P<name>\bpassword\s+)(?:E|U&|U\\u0026)?(?:\\?[\x27"$]|\\u0027).*', "${name}[secret]")
         # A header with several values, outside quotes: everything up to the end goes.
         text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:cookie|authorization)[a-z0-9_-]*\s*(?:=>|[=:])\s*)[^\s"\x27\\\[{].*', "${name}[secret]")
         # The value is a list, an object, a text in quotes, or one word. A nested
@@ -119,6 +156,8 @@ transforms:
       # path behind a proxy, which belongs to another program.
       path = split(to_string(event.requestURI) ?? "", "?")[0]
       path = replace(to_string(path), r'/proxy/.*', "/proxy")
+      # No path of the API needs an escape, and one could hide the word proxy.
+      path = replace(path, r'%.*', "%...")
       . = compact({
         "kind": "audit",
         "timestamp": parse_timestamp!(event.requestReceivedTimestamp, "%+"),

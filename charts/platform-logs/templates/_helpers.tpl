@@ -40,3 +40,39 @@ app.kubernetes.io/instance: logs
 {{- define "logs.image" -}}
 {{ required "an image needs a repository" .repository }}:{{ required "an image needs a tag" .tag }}@{{ required "an image needs a digest" .digest }}
 {{- end -}}
+
+{{- define "logs.blocksLabels" -}}
+app.kubernetes.io/name: edge-blocks
+app.kubernetes.io/instance: logs
+{{- end -}}
+
+{{/* The configuration of the pod edge-blocks with the zone. */}}
+{{- define "logs.blocksConfig" -}}
+{{- .Files.Get "files/blocks.yaml" | replace "${ZONE_ID}" .Values.blocks.zoneId -}}
+{{- end -}}
+
+{{- define "logs.dns" -}}
+- to:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kube-system
+      podSelector:
+        matchLabels:
+          k8s-app: kube-dns
+  ports:
+    - protocol: UDP
+      port: 53
+    - protocol: TCP
+      port: 53
+{{- end -}}
+
+{{- define "logs.internet" -}}
+# Cloudflare has no fixed address. Private ranges and link-local stay closed.
+- to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+  ports:
+    - protocol: TCP
+      port: 443
+{{- end -}}

@@ -33,7 +33,7 @@ collector:
     limits:
       memory: 256Mi
 
-# Copy of the edge and audit lines in the locked bucket (S36.15). The Secret comes from a
+# Copy of the edge, block, gateway, auth and audit lines in the locked bucket (S36.15). The Secret comes from a
 # SealedSecret with a token that reaches only this bucket.
 archive:
   enabled: false
@@ -44,3 +44,18 @@ archive:
   # What kubeseal prints for this name, the namespace logs and this cluster. Not secret.
   encryptedAccessKeyId: ""
   encryptedSecretAccessKey: ""
+
+# Blocked requests of the zone, read from the analytics API of Cloudflare (S36.10).
+blocks:
+  enabled: false
+  # zeroTrust.zoneId of the stack file. Not secret.
+  zoneId: ""
+  # What kubeseal prints for the Secret edge-blocks-token, the namespace logs and this
+  # cluster. Not secret.
+  encryptedToken: ""
+  resources:
+    requests:
+      cpu: 5m
+      memory: 64Mi
+    limits:
+      memory: 128Mi

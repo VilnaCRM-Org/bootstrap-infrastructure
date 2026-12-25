@@ -1,0 +1,27 @@
+# `vmalert-tool unittest` cases of files/alerts-blocks.yaml (make test-platform-logs).
+rule_files: [../files/alerts-blocks.yaml]
+evaluation_interval: 1m
+tests:
+  - name: answers arrive
+    interval: 5m
+    input_series:
+      - series: edge_blocks_answers_total{namespace="logs",pod="b"}
+        values: 1+1x36
+    alert_rule_test:
+      - {eval_time: 170m, groupname: edge-blocks, alertname: EdgeBlocksUnread, exp_alerts: []}
+  - name: the pod answers, but Cloudflare does not
+    interval: 5m
+    input_series:
+      - series: edge_blocks_answers_total{namespace="logs",pod="b"}
+        values: 1+1x6 7x30
+    alert_rule_test: &unread
+      - eval_time: 170m
+        groupname: edge-blocks
+        alertname: EdgeBlocksUnread
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: Blocked requests are not read from Cloudflare. The blocks themselves go on.}
+  - name: no pod at all
+    interval: 5m
+    input_series: []
+    alert_rule_test: *unread
