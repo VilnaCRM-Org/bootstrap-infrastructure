@@ -73,3 +73,6 @@ platformImages:
     # Redis of Argo CD. docker.io/library/redis has the same digest; the add-on changes
     # its registry in a pull request of its own.
     - ecr-public.aws.com/docker/library/redis:8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
+# The deletion of an object that Argo CD must keep (S36.27, FR-88). Own switch too.
+statefulDelete:
+  mode: Audit

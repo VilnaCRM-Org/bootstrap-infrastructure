@@ -970,3 +970,26 @@ tests:
         exp_alerts:
           - exp_labels: {service: website, severity: critical}
             exp_annotations: {summary: "website answers more than 1 percent of the requests with 5xx."}
+
+  - name: a disk that fills slowly
+    interval: 10m
+    input_series:
+      - series: 'node_filesystem_avail_bytes{namespace="observability",node="n1"}'
+        values: 31x5 29x60
+      - series: 'node_filesystem_size_bytes{namespace="observability",node="n1"}'
+        values: 100x65
+    alert_rule_test:
+      - eval_time: 6h
+        groupname: nodes
+        alertname: NodeDiskGrow
+        exp_alerts: []
+      - eval_time: 8h
+        groupname: nodes
+        alertname: NodeDiskGrow
+        exp_alerts:
+          - exp_labels: {severity: warning, node: n1}
+            exp_annotations: {summary: "The disk of the node n1 is more than 70 percent full. Free room or grow the cluster."}
+      - eval_time: 8h
+        groupname: nodes
+        alertname: NodeDiskLow
+        exp_alerts: []

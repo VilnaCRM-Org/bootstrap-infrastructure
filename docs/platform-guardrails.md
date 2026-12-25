@@ -50,7 +50,8 @@ values. To remove such an object on purpose:
 2. A maintainer reviews the removal and adds the label `approved-config-change`.
 3. Run the failed job again. It reads the labels at that moment.
 
-With both options Argo CD leaves the object in the cluster, so delete it there by hand. A
+With both options Argo CD leaves the object in the cluster, so delete it there by hand, with the
+approval of [`vilna-stateful-delete`](admission-policies.md#deleting-what-holds-data). A
 push after the label keeps the label: check the diff again before the merge.
 
 ## Pin rule

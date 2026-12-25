@@ -147,6 +147,7 @@ The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors 
 | `NodeMissing` | Fewer nodes than `nodes.count` report for 5 minutes | critical |
 | `NodeCpuSteal` | Other machines of the host take more than 10 percent of the CPU for 15 minutes | warning |
 | `NodeMemoryLow`, `NodeDiskLow` | Less than 10 percent of the memory or 15 percent of the disk is free | critical |
+| `NodeDiskGrow` | A disk is more than 70 percent full for 6 hours. Free room, or plan to [grow](runbooks/grow-rule.md) | warning |
 | `NodeOomKill` | The kernel killed a process for memory in the last 15 minutes | warning |
 | `CanaryNeedsAttention` | A Rollout is paused, aborted, invalid or failed for `rules.stuckCanaryMinutes` (15) | critical |
 
@@ -212,6 +213,9 @@ have no keep list; a metric of theirs goes into `OWN_METRICS` of the script, aft
 seen it on the `/metrics` page of the pinned version. The check cannot tell whether a name in a
 keep list exists upstream.
 
+The same command fails when a service that Argo CD deploys to an environment (`deploy` of its
+file in `platform/tenancy/tenants`) is not in `services` there, and so has no dashboard.
+
 ### When `CanaryNeedsAttention` fires
 
 Look at the Rollout and its newest AnalysisRun:
@@ -232,6 +236,8 @@ the namespace `cert-manager` (now only `local`). It needs no switch of its own.
 | `CertificateExpiresSoon` (critical) | A certificate ends in less than 14 days. Let's Encrypt certificates renew 30 days before their end, so the renewal has then failed for two weeks |
 | `CertificateNotReady` | A certificate is not ready for 1 hour |
 | `MetricsSourceMissing` with `job="cert-manager"` | Nobody would be told about the two others |
+
+What to do: [A failed certificate](runbooks/failed-certificate.md).
 
 ## Who sees an alert
 

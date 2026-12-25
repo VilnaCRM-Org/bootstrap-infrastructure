@@ -5323,6 +5323,7 @@ As a platform maintainer, I want tests in the same workflow that a denied connec
 - **Given** the installed chart, **When** the tests run, **Then** all three pass
 - **Given** the provision Job changing state on the second run, **When** the test runs, **Then** it fails
 - Amended (#607), 2026-12-23: only the denial test is there. `kafka-provision` and the flag relay wait for S27.4 and S9.6, so this story stays open
+- Amended (#607), 2026-12-25: the flag relay came with S9.6, and `platform-ci.yml` now asks it for a flag. Only `kafka-provision` is open
 
 **Verification:** CI
 

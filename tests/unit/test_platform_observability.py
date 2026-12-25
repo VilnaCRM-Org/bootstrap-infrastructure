@@ -194,13 +194,33 @@ def test_allowlists_recorded_and_own_metrics_are_known() -> None:
     assert lint(recorded, allowed, alert("X", expression)) == []
 
 
+def named_board(service: str) -> dict[str, Any]:
+    meta = {"name": f"service-{service}"}
+    spec: dict[str, Any] = {"panels": {}}
+    text = yaml.safe_dump({"kind": "Dashboard", "metadata": meta, "spec": spec})
+    return {"kind": "ConfigMap", "data": {"board.yaml": text}}
+
+
+def test_a_deployed_service_needs_a_dashboard(tmp_path: Path) -> None:
+    folder = tmp_path / po.TENANTS
+    folder.mkdir(parents=True)
+    for name, deploy in (("a", "{test: true, prod: false}"), ("b", "{test: true}")):
+        text = f"tenant: {{name: {name}, deploy: {deploy}}}"
+        (folder / f"{name}.yaml").write_text(text)
+    (folder / "c.yaml").write_text("tenant: {name: c}")
+    renders = {"test": yaml.safe_dump(named_board("a")), "prod": ""}
+    (problem,) = po.undrawn(tmp_path, renders)
+    assert problem.startswith("test: the service b has no dashboard")
+
+
 @pytest.mark.parametrize(("query", "code"), [("a{} > 0", 0), ("b{} > 0", 1)])
 def test_lint_renders_every_environment(capsys: Any, query: str, code: int) -> None:
     seen = []
+    drawn = [named_board(item["name"]) for item in po._tenants(ROOT)]
 
     def runner(argv: list[str], **_kwargs: Any) -> Any:
         seen.append(next(Path(arg).name for arg in argv if "values-" in arg))
-        text = yaml.safe_dump_all([monitor("a"), alert("X", query)])
+        text = yaml.safe_dump_all([monitor("a"), alert("X", query), *drawn])
         return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
 
     assert po.main(["lint", "--helm", "helm"], pt.Deps(runner=runner)) == code

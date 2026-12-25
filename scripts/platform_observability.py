@@ -7,7 +7,8 @@ PrometheusRule objects. The tests so run on what is deployed.
 
 ``lint`` renders every environment and fails when an alert or a dashboard asks for a
 metric that nothing collects: vmagent drops every series outside the keep lists of the
-ServiceMonitors, and a query on a dropped series is silent for ever.
+ServiceMonitors, and a query on a dropped series is silent for ever. It also fails when
+a service that Argo CD deploys has no dashboard (S36.19).
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ OWN_METRICS = frozenset(
         "vmalert_remotewrite_dropped_rows_total",
     }
 )
+# One file per service; `deploy` names the environments where Argo CD deploys it.
+TENANTS = "platform/tenancy/tenants"
 _ALLOWLIST = "--metric-allowlist="
 _STRING = re.compile(r'"(?:\\.|[^"\\])*"')
 # What may hold a word that is no metric: labels, windows, the lists of by() and on().
@@ -155,6 +158,25 @@ def lint(renders: Mapping[str, str]) -> list[str]:
     return list(problems)
 
 
+def _tenants(root: Path) -> Iterator[Mapping[str, Any]]:
+    for file in sorted((root / TENANTS).glob("*.yaml")):
+        yield pt._yaml().safe_load(file.read_text(encoding="utf-8"))["tenant"]
+
+
+def undrawn(root: Path, renders: Mapping[str, str]) -> list[str]:
+    """Return the deployed services without a dashboard; `services` makes them."""
+    boards = {
+        env: {pt._dig(board, "metadata", "name") for board in _boards(objects(text))}
+        for env, text in renders.items()
+    }
+    return [
+        f"{env}: the service {tenant['name']} has no dashboard: add it to `services`"
+        for tenant in _tenants(root)
+        for env, on in (tenant.get("deploy") or {}).items()
+        if on and f"service-{tenant['name']}" not in boards[env]
+    ]
+
+
 def _render(args: argparse.Namespace, addon: str, env: str, runner: pt.Runner) -> str:
     return pt.render_enabled_addon(args.root, addon, env, args.helm, runner)
 
@@ -175,7 +197,7 @@ def _cmd_rules(args: argparse.Namespace, runner: pt.Runner) -> int:
 def _cmd_lint(args: argparse.Namespace, runner: pt.Runner) -> int:
     addon = pt.OBSERVABILITY_ADDON
     renders = {env: _render(args, addon, env, runner) for env in pt.ENVIRONMENTS}
-    problems = lint(renders)
+    problems = [*lint(renders), *undrawn(args.root, renders)]
     for problem in problems:
         print(f"error: {problem}", file=sys.stderr)
     if not problems:

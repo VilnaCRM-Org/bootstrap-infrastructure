@@ -72,6 +72,7 @@ switches:
           mode: Deny
           images: {mode: Deny}
           hygiene: {mode: Deny}
+          statefulDelete: {mode: Deny}
   # Also judges what the client runs beside the platform, such as a network plugin.
   platform-images:
     default: Audit

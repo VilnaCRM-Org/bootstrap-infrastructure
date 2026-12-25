@@ -44,11 +44,8 @@ POD_POLICY = "vilna-tenancy-pods"
 HOLDING_POD_POLICY = "vilna-holding-page-pods"
 DATA_POLICY = "vilna-tenancy-secrets"
 PLATFORM_IMAGE_POLICY = "vilna-platform-images"
+STATEFUL_POLICY = "vilna-stateful-delete"
 CRON_POLICY = "vilna-tenancy-load-cronjobs"
-POD_POLICY = "vilna-tenancy-pods"
-HOLDING_POD_POLICY = "vilna-holding-page-pods"
-DATA_POLICY = "vilna-tenancy-secrets"
-PLATFORM_IMAGE_POLICY = "vilna-platform-images"
 POLICY_KIND = "ValidatingAdmissionPolicy"
 SERVICE_LABEL = "vilna.io/tier=service"
 SERVICE_NAMESPACES = ("get", "namespaces", "-l", SERVICE_LABEL)
@@ -129,6 +126,9 @@ CONTROLLERS = (
 # route, so vilna-route-secrets does not answer first. ``run_e2e`` lends it.
 ARGOCD = "system:serviceaccount:argocd:argocd-application-controller"
 DATA_NAMESPACE = "admission-data"
+KEPT_NAMESPACE = "admission-kept"
+KEEP = "argocd.argoproj.io/sync-options=Prune=false,Delete=false"
+APPROVED = "vilna.io/delete-approved=true"
 DIGEST = "@sha256:" + "a" * 64
 OWN_IMAGE = f"ghcr.io/vilnacrm-org/website{DIGEST}"
 FOREIGN_IMAGE = f"ghcr.io/vilnacrm-org/crm{DIGEST}"
@@ -1158,6 +1158,23 @@ def _check_debug(kube: pt.Kube) -> None:
         kube.run(*space, "delete", "pod", PROBE, "--wait=true")
 
 
+def _check_delete(kube: pt.Kube) -> None:
+    """What Argo CD must keep is deleted only after an approval (S36.27)."""
+    kube.run("create", "namespace", KEPT_NAMESPACE)
+    annotate = ("annotate", "--overwrite", "namespace", KEPT_NAMESPACE)
+    try:
+        for name, annotation, policy in (
+            ("the deletion of a kept Namespace", KEEP, STATEFUL_POLICY),
+            ("its deletion after an approval", APPROVED, ""),
+        ):
+            kube.run(*annotate, annotation)
+            argv = ["delete", "--dry-run=server", "namespace", KEPT_NAMESPACE]
+            _check_answer(Case(name, policy, {}), *_send(kube, argv, None))
+    finally:
+        kube.run(*annotate, APPROVED)
+        kube.run("delete", "namespace", KEPT_NAMESPACE)
+
+
 @contextmanager
 def _lent_namespace(kube: pt.Kube, name: str, *labels: str) -> Iterator[None]:
     """Create a namespace for the cases, unless the cluster has it already."""
@@ -1184,6 +1201,7 @@ def run_e2e(kube: pt.Kube) -> list[str]:
         _check_update(kube)
         _check_label(kube)
         _check_debug(kube)
+        _check_delete(kube)
         return review(kube)
 
 

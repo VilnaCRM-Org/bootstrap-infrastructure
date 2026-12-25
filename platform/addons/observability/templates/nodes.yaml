@@ -163,6 +163,14 @@ spec:
             severity: critical
           annotations:
             summary: {{ `The disk of the node {{ $labels.node }} has less than 15 percent free. Below 5 percent the kubelet evicts pods.` }}
+        # The grow rule (NFR-41): time to plan more room, long before NodeDiskLow.
+        - alert: NodeDiskGrow
+          expr: min by (node) (node_filesystem_avail_bytes{namespace="observability"} / node_filesystem_size_bytes{namespace="observability"}) < 0.3
+          for: 6h
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ `The disk of the node {{ $labels.node }} is more than 70 percent full. Free room or grow the cluster.` }}
         # increase() would count the first value of a new pod of node-exporter as new kills.
         - alert: NodeOomKill
           expr: sum by (node) (increase_prometheus(node_vmstat_oom_kill{namespace="observability"}[15m])) > 0

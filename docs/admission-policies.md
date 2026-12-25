@@ -15,6 +15,7 @@ policy, whoever sends it.
 | `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
+| `vilna-stateful-delete` | The deletion of a Namespace, a volume, a CRD, a StatefulSet or a database that Argo CD must keep, without an approval, see [Deleting what holds data](#deleting-what-holds-data) |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
@@ -211,13 +212,14 @@ while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Warning mode
 
-Four policies only warn in test and prod, and refuse on the disposable clusters. They have
+Five policies only warn in test and prod, and refuse on the disposable clusters. They have
 switches of their own, and TN016 does not ask for them:
 
 | Switch | Policies | What it could stop in `Deny` |
 | --- | --- | --- |
 | `hygiene.mode` | `vilna-tenancy-pods`, `vilna-holding-page-pods`, `vilna-tenancy-secrets` | A new pod of the website, the CRM or the holding page, or a sync |
 | `platformImages.mode` | `vilna-platform-images` | A new pod of any add-on |
+| `statefulDelete.mode` | `vilna-stateful-delete` | A deletion by hand. No sync, because Argo CD does not delete these objects |
 
 - **Requests.** The LimitRange of a service namespace fills in missing requests before the
   policy looks. So there the rule fails only when the LimitRange is gone.
@@ -234,7 +236,28 @@ switches of their own, and TN016 does not ask for them:
 
 The step to `Deny` is a decision of the owner. The check below covers these policies too: it
 tries each live pod again with its own settings, and the images of every platform namespace.
-Change `hygiene.mode` or `platformImages.mode` in `values-<env>.yaml` the same way as `mode`.
+For `vilna-stateful-delete` there is nothing to
+check first: it judges no object that stays.
+Change `hygiene.mode`, `platformImages.mode` or `statefulDelete.mode` in `values-<env>.yaml` the same way as `mode`.
+
+## Deleting what holds data
+
+`vilna-stateful-delete` looks at every deletion of an object that carries both options `Prune=false` and
+`Delete=false` of Argo CD, in every namespace and by everybody. In a pull request GR002 and GR003
+([guardrails](platform-guardrails.md#stateful-objects)) protect the same kinds; this is the last
+step, in the cluster. Until the owner chooses `Deny`, it only prints a warning.
+
+To delete such an object on purpose, make a backup, prove that it restores, and approve it:
+
+```bash
+kubectl -n <namespace> annotate <kind> <name> vilna.io/delete-approved=true
+```
+
+An approved Namespace takes everything in it with it: the policy lets the cleanup of Kubernetes itself
+through, because it already judged the namespace.
+
+It cannot protect an object without the two options, and an administrator can approve their
+own deletion. It is a guard against an accident, not against a person with bad intentions.
 
 ## Changing an environment to Deny
 

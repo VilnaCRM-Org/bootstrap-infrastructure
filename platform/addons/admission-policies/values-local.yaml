@@ -14,3 +14,5 @@ platformImages:
   mode: Deny
   # kind creates each volume with a helper pod there, and names its image by tag.
   systemNamespaces: [local-path-storage]
+statefulDelete:
+  mode: Deny

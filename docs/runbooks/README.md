@@ -17,6 +17,7 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | k3s upgrade | [k3s-upgrade.md](k3s-upgrade.md) | `@Kravalg` | never | 2026-12-23 |
 | Grow rule | [grow-rule.md](grow-rule.md) | `@Kravalg` | never | 2026-12-23 |
 | PostgreSQL restore | [postgresql-restore.md](postgresql-restore.md) | `@Kravalg` | never | 2026-12-23 |
+| Failed certificate | [failed-certificate.md](failed-certificate.md) | `@Kravalg` | never | never |
 | Break-glass access | [cloudflare-access.md](../cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) | `@Kravalg` | never | never |
 | Sealing key custody and rotation | [cluster-secrets.md](../cluster-secrets.md#custody-record) | `@Kravalg` | never | never |
 | First-serve rollback | [release-drills.md](../release-drills.md#drill-3-rollback-during-a-canary) | `@Kravalg` | never | never |
@@ -34,8 +35,8 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | The Kubernetes API of prod does not answer at all | [etcd restore](etcd-restore-contabo.md), its first table |
 | All of prod is gone, and Contabo has no end time | [Site loss](site-loss.md) |
 | The admin hostnames do not answer, the site does | [Break-glass access](../cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) |
+| A certificate has failed or runs out | [Failed certificate](failed-certificate.md) |
 | A release is bad | [Rollback](../release-drills.md#drill-3-rollback-during-a-canary) |
 | Data is missing in a database | [PostgreSQL restore](postgresql-restore.md) |
 
-Access to the clusters for daily work is described in `docs/kube-access.md`, which comes with another pull request. Until
-then: [Admin use](../cloudflare-access.md#admin-use).
+Access to the clusters for daily work: [Kube access](../kube-access.md).
