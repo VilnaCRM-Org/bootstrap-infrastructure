@@ -629,6 +629,33 @@ def test_a_restore_that_was_interrupted_goes_on(home: Path, cluster: Path) -> No
     assert not owner.file("key.old").exists()
 
 
+def test_renew_first_restores_the_pair_of_an_interrupted_renewal(
+    home: Path, cluster: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kubeconfig reads the pair, so it must fit before the cluster is asked."""
+    owner = access.Identity(home, "test", LOGIN)
+    names = {item.name for item in home.iterdir()}
+    for kind in ("crt", "key"):
+        shutil.copy2(owner.file(kind), owner.file(f"{kind}.old"))
+    fresh = access.replace(owner, directory=home / "fresh")
+    fresh.directory.mkdir(mode=0o700)
+    access.request(fresh)
+    fresh.file("key").replace(owner.file("key"))
+    shutil.rmtree(fresh.directory)
+    assert not access.pair_works(owner)
+    real, asked = access.sign_in_cluster, []
+
+    def sign(*args: Any) -> str:
+        asked.append(access.pair_works(owner))
+        return real(*args)
+
+    monkeypatch.setattr(access, "sign_in_cluster", sign)
+    assert _run(home, "renew") == 0
+    assert asked == [True]
+    assert access.pair_works(owner)
+    assert {item.name for item in home.iterdir()} == names
+
+
 def test_renew_needs_access(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert _run(home, "renew") == 1
     assert "there is no access to renew" in capsys.readouterr().err
