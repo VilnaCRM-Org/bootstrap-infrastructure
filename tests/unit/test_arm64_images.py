@@ -36,7 +36,8 @@ def registry(*names: str, code: int = 0, text: str | None = None) -> Any:
 
 
 def test_only_images_of_a_registry_are_asked() -> None:
-    text = f"FROM {IMAGE} AS base\nfrom base as smoke\nFROM scratch\nFROM x\n"
+    text = f"FROM {IMAGE} AS base\nfrom base as smoke\nFROM scratch\n"
+    text += "FROM --platform=$P x\n"
     assert arm.external(text) == [IMAGE, "x"]
 
 

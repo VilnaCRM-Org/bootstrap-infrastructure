@@ -543,6 +543,21 @@ def _hygiene_cases() -> Iterator[Case]:
         yield Case(f"Pod outside Pod Security with {what}", policy, item)
 
 
+def _exempt_cases() -> Iterator[Case]:
+    """The add-ons run outside the service namespaces, where the pod rules do not judge.
+
+    So each rule that platform/addon-exemptions.yaml may name has a pod that breaks it.
+    """
+    secure = pod(OWN_IMAGE)["spec"]["containers"][0]["securityContext"]
+    root = {**secure, "runAsNonRoot": False, "runAsUser": 0}
+    for rule, item in (
+        ("requests", _changed_pod("argocd", resources={})),
+        ("non-root", _changed_pod(OTHER_NAMESPACE, securityContext=root)),
+        ("read-only-root", _writable(OTHER_NAMESPACE)),
+    ):
+        yield Case(f"add-on: Pod with an exemption from {rule}", "", item)
+
+
 def _data_cases() -> Iterator[Case]:
     """Argo CD applies no Secret with data; another account and an empty one pass."""
     at = DATA_NAMESPACE
@@ -798,6 +813,7 @@ def cases() -> list[Case]:
         _image_cases,
         _load_label_cases,
         _hygiene_cases,
+        _exempt_cases,
         _data_cases,
         _platform_image_cases,
         _job_cases,

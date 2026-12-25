@@ -1,0 +1,12 @@
+# expect-error: at '/flagsConfigMap/flags/user-service.new-login/defaultRule/variation'
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  flagsConfigMap:
+    enabled: true
+    flags:
+      user-service.new-login:
+        variations: {"on": true, "off": false}
+        defaultRule: {variation: off}

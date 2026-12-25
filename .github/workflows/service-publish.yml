@@ -209,6 +209,7 @@ jobs:
             context_name="${BASH_REMATCH[1]}"
             # buildx gives `context` and `dockerfile` a meaning of their own (the main context and the Dockerfile).
             [[ "$context_name" != context && "$context_name" != dockerfile ]] || fail "build-contexts must not use the reserved name $context_name"
+            [[ "$context_name" != "$INPUT_SMOKE_TARGET" ]] || fail "build-contexts must not replace the stage of smoke-target"
             [[ "$build_context_names" != *" $context_name "* ]] || fail "build-contexts sets $context_name twice"
             build_context_names+="$context_name "
             build_contexts+=("$line")
@@ -419,7 +420,13 @@ jobs:
                   print("::error::a syntax directive must name a frontend pinned by a sha256 digest")
                   sys.exit(1)
           # The last stage is what gets published, so the smoke test must be an earlier one.
+          # Only the start of a line is compared here, so a file with lines that could hide or
+          # fake a FROM is refused.
           smoke = sys.argv[2]
+          joined = re.search(r"[\\`][ \t\r]*\n(?:[ \t]*(?:#.*)?\r?\n)*[ \t]*FROM\b", text, re.I)
+          if smoke and ("<<" in text or joined):
+              print("::error::with smoke-target a Dockerfile must have no heredoc and no FROM on a continued line")
+              sys.exit(1)
           stages = re.findall(r"^\s*FROM\s+(?:--\S+\s+)*\S+(?:\s+AS\s+(\S+))?", text, re.I | re.M)
           names = [name.lower() for name in stages]
           if smoke and (smoke not in names or names[-1] == smoke):

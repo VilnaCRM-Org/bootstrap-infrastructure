@@ -840,6 +840,12 @@ def test_confine_step_runs_right_after_checkout_and_reads_resolved_outputs() -> 
         ("FROM a AS release\nFROM release AS smoke\n", 1),
         ("FROM a AS release\nFROM release\n", 1),
         ("FROM a AS smoke\nFROM a AS SMOKE\n", 1),
+        # These lines are no stages, so the smoke stage is the last one.
+        ("FROM a AS smoke\nRUN python3 <<EOF\nfrom x import y\nEOF\n", 1),
+        ("FROM a AS smoke\nRUN echo \\\nfrom b\n", 1),
+        ("FROM a AS smoke\nRUN echo \\ \n# text\n\n  from b\n", 1),
+        ("# escape=`\nFROM a AS smoke\nRUN echo `\nfrom b\n", 1),
+        ("FROM a AS smoke\nRUN echo \\\n  b\nFROM b\n", 0),
     ],
 )
 def test_the_smoke_stage_exists_and_is_not_the_last(
@@ -1083,6 +1089,9 @@ def test_an_invalid_smoke_target_fails_before_any_output(
 ) -> None:
     code, out = run_resolve(tmp_path, INPUT_SMOKE_TARGET=name)
     assert code == 1 and out == {}
+    other = f"smoke=docker-image://docker.io/a/b@sha256:{'a' * 64}"
+    replaced = {"INPUT_SMOKE_TARGET": "smoke", "INPUT_BUILD_CONTEXTS": other}
+    assert run_resolve(tmp_path, **replaced) == (1, {})
     code, out = run_resolve(tmp_path, INPUT_SMOKE_TARGET="smoke")
     assert code == 0 and out["smoke_target"] == "smoke"
 

@@ -379,7 +379,9 @@ in [Automatic releases](automatic-releases.md).
 `flag-kill.yml` does not exist (S9.7, S19). With it, exactly this passes:
 
 - one commit that changes one file, `deploy/flags/test.yaml` or `deploy/flags/prod.yaml`;
-- each changed flag is either as before with `disable: true`, or as before with the control
+- the flag file on `main` is still the one that the commit started from;
+- each changed flag is either as before with `disable: true`, when `codeDefault` is the value of
+  the control variation, or as before with the control
   variation for everybody: in `defaultRule` and in each targeting rule, without percentages
   and without `scheduledRollout`.
 
@@ -388,7 +390,8 @@ In the test file a targeting rule with the name `qa-forced` stays as it is.
 
 The check computes the killed flag from the file on `main` and compares. So it does not matter
 who wrote the commit: such a pull request can only switch something off. No flag can be added,
-removed or switched on. A file with repeated keys, anchors or tags is refused.
+removed or switched on. The workflow that merges it must run the check again directly before the merge,
+because `main` may have moved since. A file with repeated keys, anchors or tags is refused.
 
 ### Proposed rules for `main`
 

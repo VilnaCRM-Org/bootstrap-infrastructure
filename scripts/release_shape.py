@@ -85,7 +85,7 @@ class Shape:
         change = Change(self.github, self.repo, main, head)
         record = None
         if ours and self.flag_kill and RELEASE_PATH not in change.names:
-            self._kill(change)
+            self._kill(change, main)
         elif ours:
             record = self._release(change, main)
         elif RELEASE_PATH in change.names:
@@ -99,7 +99,7 @@ class Shape:
         if not new or change.release_text() != placeholder(self.service):
             raise RefusedError(f"only {RELEASE_BOT} may change {RELEASE_PATH}")
 
-    def _kill(self, change: Change) -> None:
+    def _kill(self, change: Change, main: str) -> None:
         """Allow one commit that only switches flags off."""
         from _flag_kill import KillError, check  # Needs PyYAML, a release does not.
 
@@ -115,6 +115,10 @@ class Shape:
             if found is None or files.get(path, ("", ""))[0] != "100644":
                 raise RefusedError(f"{path} is not an ordinary file")
             texts.append(found[0])
+        # An old base may name another control variation than main does.
+        current = self.github.file(self.repo, path, main)
+        if current is None or current[0] != texts[0]:
+            raise RefusedError(f"{path} changed on main; make the kill again")
         try:
             print(f"kills {', '.join(check(path, *texts))}")
         except KillError as error:

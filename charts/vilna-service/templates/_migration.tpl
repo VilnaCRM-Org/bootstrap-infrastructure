@@ -4,7 +4,9 @@ so the old version still serves while the schema changes, and serves again after
 rollback. So a release may only add. What it adds may take the place of something old, and a
 later release removes that with the phase `contract`, when no running version needs it.
 
-A failed Job stops the sync, and the old version keeps serving. The next sync replaces it.
+A failed Job stops the sync, and the old version keeps serving. Argo CD
+tries the sync again, up to 5 times, and each time a new Job replaces the failed one. So a
+migration must be safe to run again.
 */}}
 {{- define "vilna-service.migration" -}}
 {{- $v := .v -}}

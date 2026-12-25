@@ -125,7 +125,7 @@ must name the current library version.
 | `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `migration` | object | yes | Off. `phase` is `expand` or `contract`, `command`, `removes`, `codeNeeds`, `envFromSecrets`, `egress`, `resources`. See [Migrations](#migrations). Rules VS39 to VS42. |
-| `workers` | array | yes | Default empty, at most 10. `name`, `command`, `replicas`, `resources` are required; `maxReplicas`, `egress`, `envFromSecrets`, `terminationGracePeriodSeconds` are optional. See [Workers](#workers). Rules VS36 to VS38. |
+| `workers` | array | yes | Default empty, at most 20. `name`, `command`, `replicas`, `resources` are required; `maxReplicas`, `egress`, `envFromSecrets`, `terminationGracePeriodSeconds` are optional. See [Workers](#workers). Rules VS36 to VS38. |
 | `flagsConfigMap` | object | yes | Off. `flags` becomes the file `flags.yaml`. See [Flags in a ConfigMap](#flags-in-a-configmap). |
 | `routeRegister` | object | yes | Off. `image`, `command`, `gatewayUrl`, `audience`, `routes`, `resources`. See [Route registration](#route-registration-s77). Rules VS43 to VS46. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
@@ -1065,7 +1065,10 @@ until nobody would go back to release 1.
 - The Job is a hook, so it runs before the ConfigMap and the ServiceAccount of the release exist. It gets
   the values of `config` directly and uses the ServiceAccount `default` without a token.
 - The Secrets of `envFromSecrets` must exist before the first release.
-- A failed Job is not repeated (`backoffLimit: 0`), because a migration may have stopped in the middle.
+- **A migration must be safe to run again.** The Job itself does not retry (`backoffLimit: 0`), but
+  Argo CD repeats a failed sync up to five times within about three minutes. Each time a new Job
+  replaces the failed one, and its log is gone. So use a transaction, or steps that look
+  first (`ADD COLUMN IF NOT EXISTS`).
 
 ### Workers
 
@@ -1084,7 +1087,8 @@ security settings of the service, and without a port or a Service.
 ### Flags in a ConfigMap
 
 `flagsConfigMap` writes `flags` as `flags.yaml` into the ConfigMap `<name>-flags`, in the
-format of GO Feature Flag. It is for a client cluster whose flag relay reads a ConfigMap.
+format of GO Feature Flag. Write `on` and `off` in quotes: YAML reads them as true and false
+without, and the chart then refuses `variation`. It is for a client cluster whose flag relay reads a ConfigMap.
 On our clusters the relay is planned to read `deploy/flags/` of the service from GitHub, so it stays off there.
 
 ## Route registration (S7.7)
@@ -1096,7 +1100,7 @@ has passed, and a failed Job aborts the release.
 
 The client gets `ROUTE_SERVICE`, `ROUTE_FILE`, `ROUTE_GATEWAY_URL` and `ROUTE_TOKEN_FILE`.
 The token is that of the ServiceAccount of the service, valid for 10 minutes and only for the
-audience `api-gateway`. A change of the routes alone also runs the canary, because the pods
+audience `api-gateway`, the only one that the chart accepts. A change of the routes alone also runs the canary, because the pods
 have a checksum of the file.
 
 **Not usable on our clusters yet.** Before a service switches it on:

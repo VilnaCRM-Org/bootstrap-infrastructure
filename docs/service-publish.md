@@ -249,13 +249,18 @@ So a test that fails on one platform leaves nothing to push or sign.
 
 ```dockerfile
 FROM release AS smoke
-RUN /app/server --port 8080 & sleep 2 && wget -qO- http://127.0.0.1:8080/healthz/live
+ARG TARGETARCH
+RUN case "$TARGETARCH" in arm64) port=8081 ;; *) port=8080 ;; esac; \
+    /app/server --port "$port" & \
+    case "$TARGETARCH" in arm64) port=8081 ;; *) port=8080 ;; esac; \
+    sleep 2 && wget -qO- "http://127.0.0.1:$port/healthz/live"
 
 FROM release
 ```
 
 - The published image is always the **last** stage, so the smoke test must be an earlier one. The
-  workflow refuses anything else.
+  workflow refuses anything else. It also refuses a heredoc (`<<`) in such a Dockerfile, because a line of
+  its text could look like a stage.
 - Let the test take its port from `TARGETARCH`: both platforms may run at the same time on
   one network.
 - Without the input the build is the same as before.

@@ -1638,7 +1638,28 @@
             "maxLength": 128
           },
           "additionalProperties": {
-            "type": "object"
+            "type": "object",
+            "properties": {
+              "defaultRule": {
+                "type": "object",
+                "properties": {
+                  "variation": {
+                    "type": "string"
+                  }
+                }
+              },
+              "targeting": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "variation": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -1712,13 +1733,7 @@
           "pattern": "^http://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[1-9][0-9]{0,4})?$"
         },
         "audience": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 253,
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9.:/_-]*$",
-          "not": {
-            "pattern": "kubernetes"
-          }
+          "const": "api-gateway"
         },
         "routes": {
           "type": "object"

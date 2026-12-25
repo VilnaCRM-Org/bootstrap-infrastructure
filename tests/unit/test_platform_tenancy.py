@@ -1637,8 +1637,8 @@ def test_only_the_test_project_of_a_tenant_that_asks_may_write_a_cronjob() -> No
 
 # Options of the chart that a service behind the edge cannot use: its project refuses
 # these kinds on purpose. They are off by default. The CronJob is the load all the time,
-# which a tenant may ask for in test (continuousTest). The Deployment is a worker and the
-# Job a migration (S7.5): no service has one yet, see docs/vilna-service-chart.md.
+# which a tenant may ask for in test (continuousTest). The Deployment is a worker and
+# the Job a migration (S7.5): no service has one yet, see docs/vilna-service-chart.md.
 REFUSED_BEHIND_THE_EDGE = {
     "CronJob",
     "Deployment",

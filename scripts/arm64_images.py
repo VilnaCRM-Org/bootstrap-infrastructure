@@ -21,7 +21,9 @@ from typing import Any
 FIXTURES = "tests/fixtures/arm64"
 PLATFORMS = ("linux/amd64", "linux/arm64")
 TIMEOUT = 120
-FROM = re.compile(r"^FROM\s+(\S+)(?:\s+AS\s+(\S+))?\s*$", re.IGNORECASE | re.MULTILINE)
+FROM = re.compile(
+    r"^\s*FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$", re.IGNORECASE | re.MULTILINE
+)
 PINNED = re.compile(r"[^\s@]+@sha256:[0-9a-f]{64}")
 
 Runner = Callable[..., Any]

@@ -51,7 +51,8 @@ python scripts/platform_promotion.py render
    branch means a second step for each security fix of the platform. Look again before the first
    service with data runs in prod.
 2. `deploy/prod` exists, and rulesets let only the release App move it, always forward, as in the services.
-3. A workflow writes the record from what it sees in test, not a person.
+3. A workflow writes the record from what it sees in test, not a person. It starts `since` again when a
+   service was unhealthy in between, because the record holds only the last state.
 4. `promote.yml` of the services asks the same question, or a service would not wait for the platform.
 5. `scripts/platform_tree.py` accepts the other revision; today it refuses it (PT012 and the root checks).
 6. The new root of prod is applied once by hand, because the root Application does not manage itself.

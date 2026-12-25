@@ -18,7 +18,7 @@ tests:
   - it: runs a worker with a fixed number of pods beside the service and not behind it
     values: [../values/valid/minimal.yaml]
     set: &fixed
-      vilna-service.config: {APP_ENV: prod}
+      vilna-service.config: {APP_ENV: "prod$(HOME)"}
       vilna-service.workers:
         - name: mailer
           command: [consume, mail]
@@ -32,7 +32,7 @@ tests:
       - equal: {path: spec.strategy.rollingUpdate, value: {maxUnavailable: 0, maxSurge: 1}}
       - equal: {path: spec.selector.matchLabels, value: {app.kubernetes.io/name: website-mailer, app.kubernetes.io/instance: RELEASE-NAME}}
       - isSubset: {path: spec.template.metadata.labels, content: {app.kubernetes.io/name: website-mailer, vilna.io/egress-kafka: "true", vilna.io/egress: external}}
-      - equal: {path: 'spec.template.spec.containers[0].env', value: [{name: APP_ENV, value: prod}]}
+      - equal: {path: 'spec.template.spec.containers[0].env', value: [{name: APP_ENV, value: "prod$$(HOME)"}]}
       - equal: {path: 'spec.template.spec.containers[0].envFrom', value: [{secretRef: {name: mail}}]}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
   - it: bounds the HPA of a fixed worker to that number

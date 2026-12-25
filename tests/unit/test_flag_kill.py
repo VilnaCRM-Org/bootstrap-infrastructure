@@ -66,9 +66,12 @@ def test_a_disabled_flag_is_a_kill() -> None:
     assert fk.check(PROD, LIVE, LIVE + "  disable: true\n") == ["website.banner"]
     # A text is no boolean: the relay would refuse the file and keep every old flag.
     assert "not a kill" in refused(LIVE, LIVE + '  disable: "true"\n')
-    # Disabling needs no control variation: the default in the code applies.
-    odd = OTHER.replace('"off": false', "b: false")
-    assert fk.check(PROD, odd, odd + "  disable: true\n") == ["website.search"]
+    # A disabled flag gives the default in the code, which must be the control.
+    for odd in (
+        OTHER.replace("codeDefault: false", "codeDefault: true"),
+        OTHER.replace("  codeDefault: false\n", ""),
+    ):
+        assert "codeDefault must be" in refused(odd, odd + "  disable: true\n")
     disabled = LIVE + "  disable: true\n"
     assert "not a kill" in refused(disabled, LIVE)
 

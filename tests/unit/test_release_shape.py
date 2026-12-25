@@ -462,6 +462,7 @@ FLAG = """website.banner:
   variations: {"on": true, "off": false}
   defaultRule: {variation: "on"}
 """
+MOVED = FLAG.replace('"off": false', '"off": 0')
 KILL = FLAG.replace('variation: "on"}', 'variation: "off"}')
 
 
@@ -503,6 +504,9 @@ def test_a_kill_of_the_app_passes_only_when_it_is_switched_on(
         (lambda a: a.trees[BASE].pop(FLAGS), "not an ordinary file"),
         (lambda a: a.put(FLAGS, FLAG + "website.new: {}\n"), "neither adds"),
         (lambda a: a.put(rr.RELEASE_PATH, record(NEW)), "a release changes only"),
+        # The branch starts at an old commit, and main has another flag file by now.
+        (lambda a: a.trees[MAIN].update({FLAGS: ("100644", MOVED)}), "changed on main"),
+        (lambda a: a.trees[MAIN].pop(FLAGS), "changed on main"),
         # A person pushed onto the branch of the App.
         (lambda a: a.commits.insert(0, a.commit(LATER, BASE)), "changes one file"),
     ],

@@ -60,6 +60,7 @@ class State:
     """Both files of one checkout."""
 
     pin: Version
+    start: Upgrade
     checked: date
     minors: Mapping[int, date]
     upgrades: Sequence[Upgrade]
@@ -117,13 +118,14 @@ def load(root: Path) -> State:
     except (OSError, ValueError, yaml.YAMLError) as error:
         raise RecordError(f"{type(error).__name__}: {error}") from error
     pin = _part(pin, {"version", "url", "sha256"}, PIN)
-    record = _part(record, {"checked", "minors", "upgrades"}, RECORD)
+    record = _part(record, {"start", "checked", "minors", "upgrades"}, RECORD)
     minors = record.get("minors")
     upgrades = record.get("upgrades")
     if not isinstance(minors, Mapping) or not minors or not isinstance(upgrades, list):
         raise RecordError("minors must name a version, and upgrades must be a list")
     return State(
         parse_version(pin.get("version")),
+        _upgrade({"version": record.get("start")}, "start"),
         _day(record, "checked", RECORD),
         {_minor(key): _day(minors, key, "minors") for key in minors},
         [_upgrade(item, f"upgrades[{i}]") for i, item in enumerate(upgrades)],
@@ -166,10 +168,8 @@ def _prod_gap(upgrade: Upgrade, day: date) -> str:
     return ""
 
 
-def _step_problem(previous: Upgrade | None, item: Upgrade) -> str:
+def _step_problem(previous: Upgrade, item: Upgrade) -> str:
     """Return why ``item`` may not follow ``previous``, or ``""``."""
-    if previous is None:
-        return ""
     if item.version <= previous.version:
         return f"must be newer than {previous.text}"
     if item.version[0] - previous.version[0] > 1:
@@ -177,20 +177,39 @@ def _step_problem(previous: Upgrade | None, item: Upgrade) -> str:
     return ""
 
 
+def _prod_step(before: Upgrade, item: Upgrade, day: date) -> str:
+    """Return why prod may not go from ``before`` to ``item``, or ``""``."""
+    if before.prod and day < before.prod:
+        return f"prod would get it before {before.text}"
+    step = _step_problem(before, item)
+    return f"prod {step}" if step else ""
+
+
+def _own_problems(item: Upgrade, today: date) -> list[str]:
+    """Return what is wrong with one entry, whatever stands before it."""
+    found = []
+    if any(day and day > today for day in (item.test, item.prod)):
+        found.append(f"KU004 {item.text} has a day in the future")
+    gap = _prod_gap(item, item.prod) if item.prod else ""
+    if gap:
+        found.append(f"KU005 {item.text}: {gap}")
+    return found
+
+
 def order_problems(state: State, today: date) -> list[str]:
     """Return every recorded upgrade that broke the order."""
     found = []
-    previous: Upgrade | None = None
+    previous = on_prod = state.start
     for item in state.upgrades:
-        step = _step_problem(previous, item)
-        if step:
-            found.append(f"KU004 {item.text} {step}")
-        if any(day and day > today for day in (item.test, item.prod)):
-            found.append(f"KU004 {item.text} has a day in the future")
-        gap = _prod_gap(item, item.prod) if item.prod else ""
-        if gap:
-            found.append(f"KU005 {item.text}: {gap}")
+        steps = [_step_problem(previous, item)]
+        if item.prod:
+            steps.append(_prod_step(on_prod, item, item.prod))
+            on_prod = item
+        found += [f"KU004 {item.text} {step}" for step in steps if step]
+        found += _own_problems(item, today)
         previous = item
+    if state.pin not in {item.version for item in (state.start, *state.upgrades)}:
+        found.append(f"KU004 {RECORD} has no entry for the pinned version")
     return found
 
 
@@ -210,10 +229,13 @@ def may_start(root: Path, version: str, today: date) -> str:
         wanted = parse_version(version)
     except RecordError as error:
         return str(error)
+    on_prod = state.start
     for item in state.upgrades:
         if item.version == wanted:
             broken = order_problems(state, today)
-            return broken[0] if broken else _prod_gap(item, today)
+            step = _prod_step(on_prod, item, today)
+            return broken[0] if broken else step or _prod_gap(item, today)
+        on_prod = item if item.prod else on_prod
     return f"{RECORD} has no entry for {version}"
 
 

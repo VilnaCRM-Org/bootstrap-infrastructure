@@ -33,7 +33,8 @@ def repo(
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps({"version": pin, "url": "u", "sha256": "s"})
     (tmp_path / ku.PIN).write_text(text, encoding="utf-8")
-    record = {"checked": TODAY, "minors": MINORS, "upgrades": list(upgrades), **more}
+    record = {"checked": TODAY, "minors": MINORS, "upgrades": list(upgrades)}
+    record |= {"start": "v1.34.13+k3s1" if upgrades else pin, **more}
     (tmp_path / ku.RECORD).write_text(yaml.safe_dump(record), encoding="utf-8")
     return tmp_path
 
@@ -63,7 +64,8 @@ def test_the_list_of_minors_must_be_fresh_and_name_the_pin(tmp_path: Path) -> No
     assert len(old) == 1 and "last checked on 2026-11-30" in old[0]
     future = ku.check(repo(tmp_path, checked=date(2027, 3, 2)), TODAY)
     assert future == ["KU003 checked is in the future"]
-    unknown = ku.check(repo(tmp_path, pin="v1.40.1+k3s1"), TODAY)
+    pin = "v1.40.1+k3s1"
+    unknown = ku.check(repo(tmp_path, pin=pin, start=pin), TODAY)
     assert unknown == ["KU003 minors does not name the pinned 1.40"]
 
 
@@ -79,7 +81,37 @@ def test_upgrades_go_one_minor_at_a_time(
     tmp_path: Path, second: str, message: str
 ) -> None:
     found = ku.check(repo(tmp_path, entry(), entry(second)), TODAY)
-    assert found == [f"KU004 {second} {message}"]
+    # Test and prod both ran it, so both broke the order.
+    assert found == [f"KU004 {second} {message}", f"KU004 {second} prod {message}"]
+
+
+def test_prod_runs_every_minor_too(tmp_path: Path) -> None:
+    """Prod may not jump over a minor that only test has run."""
+    second = "v1.36.4+k3s1"
+    waiting = repo(tmp_path, entry(prod={}), entry(second, prod={}))
+    message = "prod skips a minor after v1.34.13+k3s1"
+    assert ku.check(waiting, TODAY) == []
+    assert ku.may_start(waiting, second, TODAY) == message
+    jumped = repo(tmp_path, entry(prod={}), entry(second))
+    assert ku.check(jumped, TODAY) == [f"KU004 {second} {message}"]
+
+
+def test_the_first_upgrade_starts_from_what_runs(tmp_path: Path) -> None:
+    first = "v1.36.4+k3s1"
+    root = repo(tmp_path, entry(first, prod={}), pin=first)
+    message = f"KU004 {first} skips a minor after v1.34.13+k3s1"
+    assert ku.check(root, TODAY) == [message]
+    assert ku.may_start(root, first, TODAY) == message
+    unrecorded = ku.check(repo(tmp_path, start="v1.34.13+k3s1"), TODAY)
+    assert unrecorded == [f"KU004 {ku.RECORD} has no entry for the pinned version"]
+
+
+def test_prod_gets_the_versions_in_their_order(tmp_path: Path) -> None:
+    late = {"start": date(2027, 1, 28), "snapshot": SNAPSHOT}
+    root = repo(tmp_path, entry(prod=late), entry("v1.36.4+k3s1"))
+    assert ku.check(root, TODAY) == [
+        "KU004 v1.36.4+k3s1 prod would get it before v1.35.8+k3s1"
+    ]
 
 
 def test_the_next_minor_or_patch_passes(tmp_path: Path) -> None:

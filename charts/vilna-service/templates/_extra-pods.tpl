@@ -22,14 +22,15 @@ name of the service, so that no Service, PodDisruptionBudget or HPA of it select
 
 {{/*
 The variables of `config` as plain values, and whole Secrets by name. A hook runs before
-the ConfigMap of the same release exists, so it cannot read them from there.
+the ConfigMap of the same release exists, so it cannot read them from there. Kubernetes
+expands $(NAME) in a plain value and not in a ConfigMap, so each $ is doubled.
 */}}
 {{- define "vilna-service.extraenv" -}}
 {{- with .v.config -}}
 env:
   {{- range $key, $value := . }}
   - name: {{ $key | quote }}
-    value: {{ $value | quote }}
+    value: {{ $value | toString | replace "$" "$$" | quote }}
   {{- end }}
 {{- end }}
 {{- with .secrets }}

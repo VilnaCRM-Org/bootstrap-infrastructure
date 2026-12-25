@@ -108,6 +108,16 @@ def killed(name: str, flag: Mapping[str, Any], env: str) -> dict[str, Any]:
     return result
 
 
+def _disabled(name: str, flag: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the disabled flag; users then get the default in the code."""
+    control = flag["variations"][_control(name, flag)]
+    if "codeDefault" not in flag or not _same(control, flag["codeDefault"]):
+        raise KillError(
+            f"{name}: codeDefault must be the value of the control variation"
+        )
+    return {**flag, "disable": Scalar("true", True)}
+
+
 def _same(wanted: Any, found: Any) -> bool:
     # A text that ``killed`` puts in may be written with or without quotes.
     if type(wanted) is str:
@@ -133,11 +143,11 @@ def check(path: str, before: str, after: str) -> list[str]:
         raise KillError("a kill neither adds nor removes a flag")
     changed = [name for name in old if not _same(old[name], new[name])]
     for name in changed:
-        disabled = {**old[name], "disable": Scalar("true", True)}
-        if not (
-            _same(disabled, new[name])
-            or _same(killed(name, old[name], match[1]), new[name])
-        ):
+        if "disable" in new[name] and "disable" not in old[name]:
+            wanted = _disabled(name, old[name])
+        else:
+            wanted = killed(name, old[name], match[1])
+        if not _same(wanted, new[name]):
             raise KillError(f"{name}: the change is not a kill")
     if not changed:
         raise KillError("the change kills no flag")

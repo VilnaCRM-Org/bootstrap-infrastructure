@@ -206,6 +206,7 @@ migration:
   egress:
     classes: [databases]
     external: false
+  # Retries of one Job. Argo CD repeats a failed sync, and the Job with it.
   backoffLimit: 0
   activeDeadlineSeconds: 600
   resources:
