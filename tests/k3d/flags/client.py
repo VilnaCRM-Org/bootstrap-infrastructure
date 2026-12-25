@@ -1,9 +1,11 @@
 """Asks the relay from a pod of a service and prints one JSON line.
 
-share <flag> <users>   part of the users with the value true, and which users
+share <flag> <users>   part of the users with the value true, which users, and how many
+                       got no value
 load <flag> <seconds> [new]  evaluations with 10 connections: how many were on, off or
                        without an answer, and the latency;
-                       with "new" each request opens a connection
+                       with "new" each request opens a connection. The line "started"
+                       comes first, when every connection had an answer
 get <url>              status of one GET, or the kind of the failure
 post <url> [key]       the same for one POST, with an API key when given
 """
@@ -19,14 +21,15 @@ RELAY = "flags.flags.svc.cluster.local"
 
 
 def ask(connection: http.client.HTTPConnection, flag: str, user: str) -> bool | None:
-    """Return the flag, or None when nothing answers."""
+    """Return the flag, or None when no value comes: a service then uses its default."""
     body = json.dumps({"context": {"targetingKey": user}})
     path = f"/ofrep/v1/evaluate/flags/{flag}"
     try:
         connection.request("POST", path, body, {"Content-Type": "application/json"})
         answer = json.loads(connection.getresponse().read())
-        return answer.get("value") is True
-    except (OSError, http.client.HTTPException):
+        value = answer.get("value")
+        return value if isinstance(value, bool) else None
+    except (OSError, ValueError, http.client.HTTPException):
         connection.close()
         return None
 
@@ -35,6 +38,7 @@ def load(flag: str, seconds: float, new: str = "") -> dict[str, object]:
     run = f"load-{time.time():.0f}"
     times: list[float] = []
     failed: list[bool | None] = []
+    begun: set[int] = set()
 
     def work(number: int) -> None:
         connection = http.client.HTTPConnection(RELAY, 1031, timeout=5)
@@ -44,6 +48,7 @@ def load(flag: str, seconds: float, new: str = "") -> dict[str, object]:
             answer = ask(connection, flag, f"{run}-{number}-{count}")
             if answer:
                 times.append(time.time() - start)
+                begun.add(number)
             else:
                 failed.append(answer)
             count += 1
@@ -54,6 +59,10 @@ def load(flag: str, seconds: float, new: str = "") -> dict[str, object]:
     threads = [threading.Thread(target=work, args=(number,)) for number in range(10)]
     for thread in threads:
         thread.start()
+    while len(begun) < len(threads) and any(thread.is_alive() for thread in threads):
+        time.sleep(0.05)
+    if len(begun) == len(threads):
+        print("started", flush=True)
     for thread in threads:
         thread.join()
     times.sort()
@@ -80,8 +89,11 @@ command, target, *rest = sys.argv[1:]
 if command == "share":
     link = http.client.HTTPConnection(RELAY, 1031, timeout=5)
     users = [f"user-{number}" for number in range(int(rest[0]))]
-    on = [user for user in users if ask(link, target, user)]
-    print(json.dumps({"share": round(100 * len(on) / len(users), 2), "on": on}))
+    values = {user: ask(link, target, user) for user in users}
+    on = [user for user, value in values.items() if value]
+    failed = list(values.values()).count(None)
+    share = round(100 * len(on) / len(users), 2)
+    print(json.dumps({"share": share, "on": on, "failed": failed}))
 elif command == "load":
     print(json.dumps(load(target, float(rest[0]), *rest[1:])))
 elif command == "post":
