@@ -10,7 +10,7 @@ from test_platform_tree_support import ROOT, pt
 
 ADDON = ROOT / "platform/addons/uptime-page"
 LIVE, TEST = "Live services", "Test environment"
-AGENT = "VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrmtest.com)"
+AGENT = "VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrm.com)"
 
 
 def load(path: str) -> Any:
@@ -60,10 +60,17 @@ def test_a_refused_monitor_is_a_failed_check_with_a_reason() -> None:
 
 def test_the_app_is_labelled_while_its_host_shows_the_holding_page() -> None:
     page = (ROOT / "platform/addons/holding-page/files/index.html").read_text("utf-8")
+    hosts = {
+        host
+        for env in ("test", "prod")
+        for host in load(f"platform/addons/holding-page/values-{env}.yaml")["hostnames"]
+    }
     for item in PAGES:
         marker = item["conditions"][2].removeprefix("[BODY] == pat(*")[:-2]
-        assert (marker in page) is ("app." in item["url"])
-        assert (item["name"] == "App (opening soon)") is ("app." in item["url"])
+        host = item["url"].removeprefix("https://").rstrip("/")
+        assert (marker in page) is (host in hosts)
+        assert (item["name"] == "App (opening soon)") is (host in hosts)
+        assert (marker == "app-runtime-config") is (item["name"] == "App")
 
 
 def test_nothing_internal_can_reach_the_page() -> None:
@@ -116,6 +123,9 @@ def test_the_proxy_reaches_gatus_and_keeps_the_page_out_of_search_engines() -> N
     assert "limit_req zone=requests burst=" in proxy
     assert "limit_conn connections " in proxy
     assert "proxy_max_temp_file_size 0;" in proxy
+    # The parent domain is that of the website, so no cookie passes in either direction.
+    assert 'proxy_set_header Cookie "";' in proxy
+    assert "proxy_hide_header Set-Cookie;" in proxy
 
 
 def test_both_images_equal_the_pins() -> None:
@@ -169,9 +179,10 @@ def test_no_check_can_reach_a_node() -> None:
     assert values["nodeCidrs"] == tenancy["cluster"]["nodeCidrs"]
 
 
-def test_the_host_is_not_published_before_the_pod_runs() -> None:
-    """The pull request that adds the host (docs/uptime-page.md) changes this."""
+def test_the_host_is_not_in_the_public_hosts_of_a_cluster() -> None:
+    """Its address is ``uptimePage``: a record in prod, a route in test."""
     for name in ("main", "rehearsal"):
         stack = load(f"pulumi/clusters/Pulumi.{name}.yaml")["config"]
-        hosts = stack["contabo-clusters:zeroTrust"]["publicHosts"]["hosts"]
-        assert "uptime" not in hosts
+        zero_trust = stack["contabo-clusters:zeroTrust"]
+        assert "uptime" not in zero_trust["publicHosts"]["hosts"]
+        assert set(zero_trust["uptimePage"]) == {"enabled", "tunnelId"}

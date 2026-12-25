@@ -1,0 +1,41 @@
+# Licence of each pinned component (S23.3, issue 608). scripts/platform_bundle.py fails when
+# a component of platform/versions.yaml is missing here, or when something in the bundle has
+# a licence that is not on its list of licences approved by the Open Source Initiative, or
+# is under the AGPL. Read from the licence file of the pinned tag on 2026-12-23. This names
+# the licence of the program, not of every package in its image.
+#
+# bundle: true    part of vilna-platform, so a client receives it
+#         false   only on our own clusters or in CI; `reason` says why
+images:
+  quay.io/argoproj/argocd: {licence: Apache-2.0, bundle: false, reason: "A client uses Helm or its own Argo CD"}
+  ecr-public.aws.com/docker/library/redis: {licence: RSALv2 OR SSPL-1.0 OR AGPL-3.0-only, bundle: false, reason: "Cache of our own Argo CD; Redis 8 has no permissive licence"}
+  quay.io/jetstack/cert-manager-controller: {licence: Apache-2.0, bundle: true}
+  quay.io/jetstack/cert-manager-webhook: {licence: Apache-2.0, bundle: true}
+  quay.io/jetstack/cert-manager-cainjector: {licence: Apache-2.0, bundle: true}
+  quay.io/jetstack/cert-manager-acmesolver: {licence: Apache-2.0, bundle: true}
+  docker.io/bitnami/sealed-secrets-controller: {licence: Apache-2.0, bundle: true}
+  ghcr.io/sigstore/policy-controller/policy-controller: {licence: Apache-2.0, bundle: true}
+  quay.io/mittwald/kubernetes-replicator: {licence: Apache-2.0, bundle: true}
+  quay.io/argoproj/argo-rollouts: {licence: Apache-2.0, bundle: true}
+  ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi: {licence: Apache-2.0, bundle: true}
+  docker.io/victoriametrics/operator: {licence: Apache-2.0, bundle: true}
+  docker.io/victoriametrics/victoria-metrics: {licence: Apache-2.0, bundle: true}
+  docker.io/victoriametrics/vmagent: {licence: Apache-2.0, bundle: true}
+  docker.io/victoriametrics/vmalert: {licence: Apache-2.0, bundle: true}
+  docker.io/victoriametrics/vmalert-tool: {licence: Apache-2.0, bundle: false, reason: "Runs the rule tests in CI"}
+  docker.io/prom/alertmanager: {licence: Apache-2.0, bundle: true}
+  registry.k8s.io/kube-state-metrics/kube-state-metrics: {licence: Apache-2.0, bundle: true}
+  docker.io/grafana/k6: {licence: AGPL-3.0-only, bundle: false, reason: "Synthetic load of our own website, off in the chart vilna-service by default"}
+  docker.io/cloudflare/cloudflared: {licence: Apache-2.0, bundle: true}
+  docker.io/traefik: {licence: MIT, bundle: true}
+  ghcr.io/static-web-server/static-web-server: {licence: MIT OR Apache-2.0, bundle: false, reason: "Holding and status page of our own domains"}
+  docker.io/library/python: {licence: Python-2.0, bundle: false, reason: "Status page of our own test cluster"}
+  docker.io/nginxinc/nginx-unprivileged: {licence: BSD-2-Clause, bundle: false, reason: "Uptime page of our own services"}
+  ghcr.io/twin/gatus: {licence: Apache-2.0, bundle: false, reason: "Uptime page of our own services"}
+  ghcr.io/skyhook-io/radar: {licence: Apache-2.0, bundle: false, reason: "Read-only view of our own clusters"}
+  docker.io/apache/kafka: {licence: Apache-2.0, bundle: false, reason: "Event bus of our own backend services"}
+  docker.io/valkey/valkey: {licence: BSD-3-Clause, bundle: false, reason: "Cache of our own backend services"}
+# Definitions without an image.
+charts:
+  gateway-api: {licence: Apache-2.0, bundle: true}
+  prometheus-operator-crds: {licence: Apache-2.0, bundle: true}

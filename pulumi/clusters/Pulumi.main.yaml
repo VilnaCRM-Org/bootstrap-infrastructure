@@ -43,6 +43,19 @@ config:
       serve: true
       hosts: [apex, www, app]
       edgeService: http://traefik.edge.svc.cluster.local:80
+    # DNS record of the public uptime page, uptime.vilnacrm.com (issue 475). The page runs
+    # in the test cluster, and the record is all that prod has of it. tunnelId is the
+    # ingress tunnel of the stack rehearsal, the same as in its file. The record is
+    # protected: to close the page, change the rehearsal file. See docs/uptime-page.md.
+    uptimePage:
+      enabled: true
+      tunnelId: d2062c27-eef8-4a77-92e7-4e33a1d252e3
+    # Read-only cluster view behind Access (issue 375). Only the login: whoever passes it
+    # gets a 404. `serve` follows after the login is proven, see docs/cloudflare-access.md.
+    clusterView:
+      enabled: true
+      serve: false
+      teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). On before
   # the public hosts, so that the first visitor meets it; see
   # docs/cloudflare-edge-tls.md.

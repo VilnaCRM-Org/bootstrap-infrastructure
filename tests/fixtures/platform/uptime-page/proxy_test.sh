@@ -31,6 +31,15 @@ expect /js/missing.js "404 no-store"
 expect /js/broken.js "503 no-store"
 expect /api/v1/endpoints/x/health/badge.svg "200 no-store"
 
+# The page is under vilnacrm.com: no cookie of that domain reaches Gatus, and none comes back.
+cookies="$({ printf 'GET /cookie HTTP/1.0\r\nHost: test\r\nCookie: session=1\r\n\r\n'; sleep 1; } |
+  nc 127.0.0.1 8080)"
+case "${cookies}" in
+  *Set-Cookie* | *session* | *own=*) echo "FAIL /cookie: a cookie passed"; exit 1 ;;
+  *'got[]'*) echo "ok /cookie: no cookie passes" ;;
+  *) echo "FAIL /cookie: no answer"; exit 1 ;;
+esac
+
 # A flood that goes on in the background until the limit has answered.
 (while true; do wget -q -O /dev/null http://127.0.0.1:8080/ 2> /dev/null || true; done) &
 flood=$!

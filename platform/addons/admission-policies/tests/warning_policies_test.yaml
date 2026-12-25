@@ -1,0 +1,82 @@
+suite: policies that only warn in test and prod
+templates:
+  - templates/pods.yaml
+  - templates/tenancy-secrets.yaml
+  - templates/platform-images.yaml
+tests:
+  - it: renders nothing with the base values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: only warns in test
+    values: [../values-test.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Warn, Audit]}
+  - it: only warns in prod
+    values: [../values-prod.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Warn, Audit]}
+  - it: denies on the disposable clusters
+    values: [../values-local.yaml]
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+  - it: does not follow the mode of the enforced policies
+    set: {enabled: true, mode: Deny, images.mode: Deny}
+    documentSelector: {path: kind, value: ValidatingAdmissionPolicyBinding, matchMany: true}
+    asserts:
+      - equal: {path: spec.validationActions, value: [Warn, Audit]}
+  - it: judges the settings of new pods in service namespaces
+    values: [../values-local.yaml]
+    template: templates/pods.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: vilna-tenancy-pods}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].operations', value: [CREATE]}
+      - lengthEqual: {path: spec.validations, count: 3}
+  - it: judges the pods of the holding page
+    values: [../values-local.yaml]
+    template: templates/pods.yaml
+    documentIndex: 2
+    asserts:
+      - equal: {path: metadata.name, value: vilna-holding-page-pods}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
+  - it: judges only the Secrets that Argo CD applies
+    values: [../values-local.yaml]
+    template: templates/tenancy-secrets.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 1}
+      - matchRegex:
+          path: 'spec.matchConditions[0].expression'
+          pattern: argocd-application-controller
+  - it: leaves out the namespaces with their own image list
+    values: [../values-prod.yaml]
+    template: templates/platform-images.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.matchConstraints.namespaceSelector.matchExpressions
+          value:
+            - {key: vilna.io/tier, operator: NotIn, values: [service]}
+            - key: kubernetes.io/metadata.name
+              operator: NotIn
+              values: [holding-page, kube-system]
+      # A space inside the pattern would never match a host.
+      - notMatchRegex: {path: 'spec.validations[2].expression', pattern: "[|] +e"}
+  - it: leaves out the namespace where kind creates volumes, on the disposable clusters
+    values: [../values-local.yaml]
+    template: templates/platform-images.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: 'spec.matchConstraints.namespaceSelector.matchExpressions[1].values'
+          value: [holding-page, kube-system, local-path-storage]
+  - it: refuses an exemption without a digest
+    set: {enabled: true, platformImages.exemptions: ["public.ecr.aws/x/y:1"]}
+    asserts:
+      - failedTemplate: {}

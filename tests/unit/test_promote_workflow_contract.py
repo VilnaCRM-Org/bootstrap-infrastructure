@@ -345,11 +345,16 @@ def test_every_verdict_is_settled_with_the_key() -> None:
     assert job["if"] == (
         f"{GUARDED} && needs.watch.outputs.verdict != '' && {SAME_ACTOR}"
     )
-    for name in ("commit", "verdict"):
+    for name in ("commit", "verdict", "first", "last", "gone"):
         output = JOBS["watch"]["outputs"][name]
         assert output == f"${{{{ steps.watch.outputs.{name} }}}}"
         value = job["steps"][-1]["env"][name.upper()]
         assert value == f"${{{{ needs.watch.outputs.{name} }}}}"
+    # The times go through the environment too; empty is a run without times.
+    run = job["steps"][-1]["run"]
+    for name in ("first", "last", "gone"):
+        assert f'--{name} "${name.upper()}"' in run
+    assert "${{" not in run
     assert job["environment"] == "release"
     assert job["permissions"] == {"contents": "read"}
     mint = PROMOTE["steps"][3]

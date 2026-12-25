@@ -45,7 +45,7 @@ x-ui: &ui
 x-page: &page
   interval: 60s
   headers: &headers
-    User-Agent: VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrmtest.com)
+    User-Agent: VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrm.com)
   client: &client
     timeout: 10s
     ignore-redirect: true
@@ -59,7 +59,16 @@ x-website: &website
     - '[BODY] == pat(*og:site_name" content="VilnaCRM"*)'
     - "[RESPONSE_TIME] < 5000"
 
-# The app is not there yet. Its host shows the holding page, and the name says so.
+# The marker is in the start page of the CRM: its code reads the element with this id.
+x-app: &app
+  <<: *page
+  conditions:
+    - "[STATUS] == 200"
+    - "[STATUS] != any(403, 429)"
+    - "[BODY] == pat(*app-runtime-config*)"
+    - "[RESPONSE_TIME] < 5000"
+
+# In prod the app is not there yet. Its host shows the holding page, and the name says so.
 x-holding-page: &holding-page
   <<: *page
   conditions:
@@ -131,9 +140,9 @@ endpoints:
   - name: Website with www
     url: https://www.vilnacrmtest.com/
     <<: [*test, *website]
-  - name: App (opening soon)
+  - name: App
     url: https://app.vilnacrmtest.com/
-    <<: [*test, *holding-page]
+    <<: [*test, *app]
   - name: Security certificate
     url: tls://vilnacrmtest.com:443
     <<: [*test, *certificate]

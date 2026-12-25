@@ -1,0 +1,5 @@
+# Prepared only. The first step is `enabled: true` with `mode: warn`
+# (docs/image-signatures.md, "Switch-on order").
+enabled: false
+apiServer:
+  cidrs: [10.89.1.1/32]
