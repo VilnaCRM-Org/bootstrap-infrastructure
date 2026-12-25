@@ -105,8 +105,7 @@ func (s *scene) provider() *Provider {
 
 func config(changes ...string) map[string]any {
 	c := map[string]any{
-		"repository": repository, "targetHost": "vilnacrmtest.com", "shadowTokenSecret": "SHADOW_TOKEN",
-		"imageDigest": "sha256:" + strings.Repeat("a", 64), "rollout": "website", "profile": "test",
+		"repository": repository, "imageDigest": "sha256:" + strings.Repeat("a", 64), "rollout": "website", "profile": "test",
 	}
 	for i := 0; i+1 < len(changes); i += 2 {
 		c[changes[i]] = changes[i+1]
@@ -195,9 +194,8 @@ func TestTheDispatchIsTheOnlyWriteAndHasTheContract(t *testing.T) {
 	}
 	got, _ := json.Marshal(s.hub.Requests("/dispatches")[0].Body)
 	expected, _ := json.Marshal(map[string]any{"ref": "main", "inputs": map[string]string{
-		"target_host": "vilnacrmtest.com", "shadow_token_secret": "SHADOW_TOKEN",
-		"image_digest": "sha256:" + strings.Repeat("a", 64), "rollout": "website",
-		"profile": "test", "correlation_id": id(m),
+		"digest": "sha256:" + strings.Repeat("a", 64), "rollout": "website",
+		"profile": "test", "correlation-id": id(m),
 	}})
 	if string(got) != string(expected) {
 		t.Fatalf("dispatch %s", got)
@@ -518,8 +516,7 @@ func TestABadAnalysisIsInconclusiveAndSendsNothing(t *testing.T) {
 	}{
 		"foreign repository": {config("repository", "VilnaCRM-Org/bootstrap-infrastructure"), "does not allow"},
 		"path in repository": {config("repository", repository+"/../crm"), "does not allow"},
-		"host with path":     {config("targetHost", "a.com/x"), "targetHost"},
-		"secret name":        {config("shadowTokenSecret", "a b"), "shadowTokenSecret"},
+		"no host is chosen":  {config("targetHost", "vilnacrmtest.com"), "no valid configuration"},
 		"digest":             {config("imageDigest", "latest"), "imageDigest"},
 		"rollout":            {config("rollout", ""), "rollout"},
 		"profile":            {config("profile", "dev"), "profile"},

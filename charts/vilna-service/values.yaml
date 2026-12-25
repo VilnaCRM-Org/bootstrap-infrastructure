@@ -68,8 +68,6 @@ canary:
     # `host` is absent by default: the first of httpRoute.hostnames.
     verify:
       # `repository` (owner/name, with deployed-verify.yml on main) is needed.
-      # The name of the environment secret with the token; never the token itself.
-      tokenSecret: VERIFY_SHADOW_TOKEN
       deadlineMinutes: 20
     # `content` is needed: a text that every answer of `paths` must hold. `digestHeader`
     # names a header in which the service answers with VILNA_IMAGE_DIGEST.

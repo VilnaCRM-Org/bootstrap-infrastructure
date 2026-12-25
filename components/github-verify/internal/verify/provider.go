@@ -37,8 +37,6 @@ const (
 
 var (
 	repositoryName = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9._-]*$`)
-	hostName       = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$`)
-	secretName     = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
 	imageDigest    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	objectName     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 )
@@ -52,13 +50,11 @@ type GitHub interface {
 
 // Config is the part of an AnalysisTemplate under `provider.plugin`.
 type Config struct {
-	Repository        string `json:"repository"`
-	TargetHost        string `json:"targetHost"`
-	ShadowTokenSecret string `json:"shadowTokenSecret"`
-	ImageDigest       string `json:"imageDigest"`
-	Rollout           string `json:"rollout"`
-	Profile           string `json:"profile"`
-	Deadline          string `json:"deadline,omitempty"`
+	Repository  string `json:"repository"`
+	ImageDigest string `json:"imageDigest"`
+	Rollout     string `json:"rollout"`
+	Profile     string `json:"profile"`
+	Deadline    string `json:"deadline,omitempty"`
 
 	deadline time.Duration
 }
@@ -264,12 +260,10 @@ func (p *Provider) finish(m v1alpha1.Measurement, phase v1alpha1.AnalysisPhase, 
 
 func (c Config) inputs(id string) map[string]string {
 	return map[string]string{
-		contract.InputTargetHost:        c.TargetHost,
-		contract.InputShadowTokenSecret: c.ShadowTokenSecret,
-		contract.InputImageDigest:       c.ImageDigest,
-		contract.InputRollout:           c.Rollout,
-		contract.InputProfile:           c.Profile,
-		contract.InputCorrelationID:     id,
+		contract.InputDigest:        c.ImageDigest,
+		contract.InputRollout:       c.Rollout,
+		contract.InputProfile:       c.Profile,
+		contract.InputCorrelationID: id,
 	}
 }
 
@@ -291,8 +285,6 @@ func (p *Provider) config(metric v1alpha1.Metric) (Config, error) {
 		name, value string
 		pattern     *regexp.Regexp
 	}{
-		{"targetHost", c.TargetHost, hostName},
-		{"shadowTokenSecret", c.ShadowTokenSecret, secretName},
 		{"imageDigest", c.ImageDigest, imageDigest},
 		{"rollout", c.Rollout, objectName},
 	} {

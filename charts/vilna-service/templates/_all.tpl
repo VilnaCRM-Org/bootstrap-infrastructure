@@ -19,7 +19,7 @@ an alias.
 {{- $ctx := dict "root" . "v" (index .Values "vilna-service") -}}
 {{- include "vilna-service.validate" $ctx -}}
 {{- $docs := list -}}
-{{- range $component := list "vilna-service.namespaceobjects" "vilna-service.serviceaccount" "vilna-service.configmap" "vilna-service.service" "vilna-service.canaryservice" "vilna-service.httproute" "vilna-service.loadroute" "vilna-service.shadowroutes" "vilna-service.networkpolicy" "vilna-service.peerdiscovery" "vilna-service.analysistemplates" "vilna-service.shadowtemplate" "vilna-service.smokescript" "vilna-service.loadscript" "vilna-service.loadtemplate" "vilna-service.loadcronjob" "vilna-service.rollout" "vilna-service.hpa" "vilna-service.pdb" "vilna-service.servicemonitor" "vilna-service.prometheusrule" -}}
+{{- range $component := list "vilna-service.namespaceobjects" "vilna-service.serviceaccount" "vilna-service.configmap" "vilna-service.service" "vilna-service.canaryservice" "vilna-service.httproute" "vilna-service.loadroute" "vilna-service.shadowroutes" "vilna-service.networkpolicy" "vilna-service.peerdiscovery" "vilna-service.analysistemplates" "vilna-service.shadowtemplate" "vilna-service.shadowsmokescript" "vilna-service.loadscript" "vilna-service.loadtemplate" "vilna-service.loadcronjob" "vilna-service.rollout" "vilna-service.hpa" "vilna-service.pdb" "vilna-service.servicemonitor" "vilna-service.prometheusrule" -}}
 {{- $doc := trim (include $component $ctx) -}}
 {{- if $doc -}}
 {{- $docs = append $docs $doc -}}

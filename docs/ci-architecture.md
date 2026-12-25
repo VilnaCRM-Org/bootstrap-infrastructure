@@ -25,7 +25,8 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `runner-minutes.yml` | `scripts/runner_minutes.py` | Once a month: the [minutes of the GitHub runners](#runner-minutes) as information. Off by default |
 | `qa-finding.yml` | `scripts/qa_finding.py` | Turns a finding of a QA run into one issue (see [QA hooks](qa-hooks.md)). Off by default |
 | `flag-kill.yml` | `scripts/flag_kill.py`, `scripts/flag_kill_pr.py` | Kills one experiment of a service with a pull request (see [Experiments](experiments.md#kill-an-experiment)). Off by default |
-| `experiments-registry.yml` | `scripts/experiments_registry.py` | Publishes the [list of all experiments](experiments.md#the-registry) every 30 minutes. Off by default |
+| `shadow-token-rotation.yml` | `scripts/shadow_token_rotation.py` | Rotates one token of the [shadow canary](shadow-canary.md#rotate-with-the-workflow) after an approval, and fails daily when one is older than 30 days. Off by default |
+| `experiments-registry.yml` | `scripts/experiments_registry.py` | Publishes the [list of all experiments](experiments.md#the-registry) every 30 minutes and after a kill. Off by default |
 | `flags-lint.yml` | `scripts/flags_lint.py` | Reusable: a service calls it to check its [flag files](experiments.md#the-check-in-a-service) |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
@@ -98,7 +99,9 @@ public repositories (decision of the owner, 2026-12-12). So there is no cap, and
 - A repository without data is `unmeasured`, never zero.
 - A repository that is not public any more gets an issue here, because its minutes are not free. A renamed or deleted one looks the same.
 - The list of repositories is in `scripts/runner_minutes.py`.
-- The section in the cost report waits for S36.39, which does not exist yet.
+- `python3 scripts/runner_minutes.py --section` prints the same as a section for the cost report of
+  S36.39 ([pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924)). It is
+  no line of the ledger.
 
 It is off until the repository variable `RUNNER_MINUTES_ENABLED` is `true`. A maintainer can start it by hand for another month.
 

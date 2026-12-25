@@ -1,4 +1,4 @@
-# expect-error: at '/canary/shadow/verify/tokenSecret'
+# expect-error: at '/canary/shadow/verify'
 vilna-service:
   name: website
   image:
@@ -32,7 +32,7 @@ vilna-service:
       route: static
       verify:
         repository: VilnaCRM-Org/website
-        tokenSecret: 0123abcd
+        token: 0123abcd
       smoke:
         content: VilnaCRM
         digestHeader: X-Vilna-Image-Digest

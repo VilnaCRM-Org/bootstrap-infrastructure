@@ -157,7 +157,7 @@ weight 0 would remove it. After the first weight the pods follow the weight as u
 {{- concat (list $one $verify $grow) $rest | toJson -}}
 {{- end -}}
 
-{{- define "vilna-service.smokescript" -}}
+{{- define "vilna-service.shadowsmokescript" -}}
 {{- if .v.canary.shadow.enabled -}}
 apiVersion: v1
 kind: ConfigMap
@@ -254,8 +254,6 @@ spec:
         plugin:
           vilnacrm/github-verify:
             repository: {{ $shadow.verify.repository | quote }}
-            targetHost: {{ include "vilna-service.shadowhost" . | quote }}
-            shadowTokenSecret: {{ $shadow.verify.tokenSecret | quote }}
             imageDigest: {{ $v.image.digest | quote }}
             rollout: {{ $v.name | quote }}
             profile: {{ ternary "test" "prod" (hasSuffix "-test" .root.Release.Namespace) }}

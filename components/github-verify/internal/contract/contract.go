@@ -12,13 +12,12 @@ const (
 	CallerWorkflow = "deployed-verify.yml"
 	CallerRef      = "main"
 
-	InputTargetHost        = "target_host"
-	InputShadowTokenSecret = "shadow_token_secret"
-	InputImageDigest       = "image_digest"
-	InputRollout           = "rollout"
-	InputProfile           = "profile"
+	// The inputs of the caller workflow. GitHub refuses a dispatch with any other input.
+	InputDigest  = "digest"
+	InputRollout = "rollout"
+	InputProfile = "profile"
 	// InputCorrelationID must be part of `run-name` in the caller workflow.
-	InputCorrelationID = "correlation_id"
+	InputCorrelationID = "correlation-id"
 
 	ProfileTest = "test"
 	ProfileProd = "prod"
