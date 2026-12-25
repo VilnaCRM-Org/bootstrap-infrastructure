@@ -423,7 +423,7 @@ jobs:
           # Only the start of a line is compared here, so a file with lines that could hide or
           # fake a FROM is refused.
           smoke = sys.argv[2]
-          joined = re.search(r"[\\`][ \t\r]*\n(?:[ \t]*(?:#.*)?\r?\n)*[ \t]*FROM\b", text, re.I)
+          joined = re.search(r"[\\`][ \t\r]*\n(?:[ \t]*(?:#[^\r\n]*)?\r?\n)*[ \t]*FROM\b", text, re.I) if smoke else None
           if smoke and ("<<" in text or joined):
               print("::error::with smoke-target a Dockerfile must have no heredoc and no FROM on a continued line")
               sys.exit(1)

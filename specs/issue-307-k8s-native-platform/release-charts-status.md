@@ -10,7 +10,7 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 
 | Story | State | Evidence and what is open |
 | --- | --- | --- |
-| S4.5 (#423) k3s upgrades | Part | `scripts/k3s_upgrades.py` and `platform/k3s-upgrades.yaml`: two weeks between test and prod, the snapshot, one minor at a time, and the age of 90 days ([guide](../../docs/k3s-upgrades.md)). Open: the age only warns in CI, because the rule is broken today; and there are no Plans, see decision 2 |
+| S4.5 (#423) k3s upgrades | Part | `scripts/k3s_upgrades.py` and `platform/k3s-upgrades.yaml`: two weeks between test and prod, the snapshot, one minor at a time, and the age of 90 days, checked when one of its files changes ([guide](../../docs/k3s-upgrades.md)). Open: the age only warns in CI, because the rule is broken today; and there are no Plans, see decision 2 |
 | S4.6 (#424) `main` and `deploy/prod` | Part, off | `platform_promotion.py check-record` refuses a bump without a soak record, and `render` prints what prod would change ([guide](../../docs/platform-promotion.md)). Both clusters stay on `main`, see decision 3 |
 | S4.7 (#425) Licences and languages | Done | Languages in `charts/vilna-platform/licences.yaml`; PB006 refuses a language without a reason, PB010 an old [page](../../docs/platform-components.md) |
 | S4.8 (#426) Exemption register | Done | `platform/addon-exemptions.yaml` and `scripts/addon_exemptions.py`. The policy fixtures of `platform_admission.py` admit an add-on pod that breaks each rule that the register may name, and refuse the same in a service namespace; the three new ones were tried on k3s 1.34. Every rendered add-on runs as non-root with a read-only root; only Argo CD has no CPU and memory requests. An image by tag was refused before (`platform_versions.py`). Not seen: pods that an operator creates |
@@ -26,7 +26,7 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 | S24.1 (#612) arm64 of base images | Part | `arm64_images.py` names an image without arm64; `arm64-images.yml` builds and starts FrankenPHP with rdkafka, Node, Rust and static-web-server on an arm64 runner. All four started on amd64, once by hand. Open: the first run on arm64 comes with the pull request |
 | S24.2 (#613) Smoke test per platform | Part | Input `smoke-target` of `service-publish.yml`, off by default. A self-test job fails on arm64 only and proves that nothing is pushed. Open: the first run of that job comes with the pull request |
 | S24.5 (#616) Local k3d on both hosts | Waits | The local cluster is in #917. After it: the same job on `ubuntu-24.04-arm` |
-| S36.33 (#715) Runner image to GHCR | Proposed to drop | There is no controller and no runner image any more. #922 removes the last AWS material |
+| S36.33 (#715) Runner image to GHCR | Proposed to drop | There is no controller and no runner image any more. #922 removes the last AWS material. No CI check refuses a reference to ECR in general |
 | S36.41 (#723) Reviewer on prod | Proposed to drop | Against the decision of the owner, see decision 6 |
 
 ## Decisions for the owner
@@ -64,13 +64,14 @@ rendered with `values/valid/route-register.yaml`, with pauses of 3 seconds.
 
 ## Reviews
 
-Independent reviews of the commit before the last one. Every finding was fixed or is named in this file.
+Three independent reviews on 2026-12-25, in two rounds. The first round was on `623bb2c`, the second on
+`e0ad737` with the fixes. The last commit closes what the second round found.
 
-| Review | Findings | What changed |
+| Review | Round 1 | Round 2 |
 | --- | --- | --- |
-| Code | 3 blocking, 5 small | Prod could skip a minor in the k3s record; the guide promised that a failed migration never runs again; a heredoc could hide the last stage of a smoke test |
-| Security | 1 blocking, 3 small | A kill was compared with an old commit and not with `main`; `disable` could switch a feature on; the token audience is fixed to `api-gateway`; a build context cannot replace the smoke stage |
-| Requirements | 3 gaps | The k3s record (as above), the policy fixtures of S4.8 and the run of S8.11 |
+| Code | Fail: 3 blocking, 5 small | Pass with 2 small conditions, both closed in the last commit |
+| Security | Fail: 1 blocking, 3 small | Pass with 1 small condition, closed in the last commit |
+| Requirements | Fail: 3 gaps of 42 criteria | No gap: 16 pass and 26 are partial. The partial ones wait for a decision above, the first run on arm64, or what their row names |
 
 ## For the bundle
 

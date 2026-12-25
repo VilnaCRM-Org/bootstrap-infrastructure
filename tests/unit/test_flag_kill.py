@@ -64,6 +64,8 @@ def test_only_the_test_file_may_keep_the_forced_rule_of_a_tester() -> None:
 
 def test_a_disabled_flag_is_a_kill() -> None:
     assert fk.check(PROD, LIVE, LIVE + "  disable: true\n") == ["website.banner"]
+    enabled = LIVE + "  disable: false\n"
+    assert fk.check(PROD, enabled, LIVE + "  disable: true\n") == ["website.banner"]
     # A text is no boolean: the relay would refuse the file and keep every old flag.
     assert "not a kill" in refused(LIVE, LIVE + '  disable: "true"\n')
     # A disabled flag gives the default in the code, which must be the control.

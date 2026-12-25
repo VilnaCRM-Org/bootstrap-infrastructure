@@ -1088,7 +1088,7 @@ security settings of the service, and without a port or a Service.
 
 `flagsConfigMap` writes `flags` as `flags.yaml` into the ConfigMap `<name>-flags`, in the
 format of GO Feature Flag. Write `on` and `off` in quotes: YAML reads them as true and false
-without, and the chart then refuses `variation`. It is for a client cluster whose flag relay reads a ConfigMap.
+without, so the chart refuses variations with the names `true` and `false`. It is for a client cluster whose flag relay reads a ConfigMap.
 On our clusters the relay is planned to read `deploy/flags/` of the service from GitHub, so it stays off there.
 
 ## Route registration (S7.7)

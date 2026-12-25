@@ -846,6 +846,9 @@ def test_confine_step_runs_right_after_checkout_and_reads_resolved_outputs() -> 
         ("FROM a AS smoke\nRUN echo \\ \n# text\n\n  from b\n", 1),
         ("# escape=`\nFROM a AS smoke\nRUN echo `\nfrom b\n", 1),
         ("FROM a AS smoke\nRUN echo \\\n  b\nFROM b\n", 0),
+        # Many comments with Windows line ends must not take minutes.
+        ("FROM a AS smoke\r\nFROM b\r\nRUN c \\\r\n" + "# x\r\n" * 500 + "d\r\n", 0),
+        ("FROM a AS smoke\r\nRUN c \\\r\n" + "# x\r\n" * 500 + "FROM b\r\n", 1),
     ],
 )
 def test_the_smoke_stage_exists_and_is_not_the_last(

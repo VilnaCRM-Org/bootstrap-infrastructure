@@ -143,7 +143,7 @@ def check(path: str, before: str, after: str) -> list[str]:
         raise KillError("a kill neither adds nor removes a flag")
     changed = [name for name in old if not _same(old[name], new[name])]
     for name in changed:
-        if "disable" in new[name] and "disable" not in old[name]:
+        if new[name].get("disable") != old[name].get("disable"):
             wanted = _disabled(name, old[name])
         else:
             wanted = killed(name, old[name], match[1])

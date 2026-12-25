@@ -1645,6 +1645,17 @@
                 "properties": {
                   "variation": {
                     "type": "string"
+                  },
+                  "percentage": {
+                    "type": "object",
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "true",
+                          "false"
+                        ]
+                      }
+                    }
                   }
                 }
               },
@@ -1655,7 +1666,29 @@
                   "properties": {
                     "variation": {
                       "type": "string"
+                    },
+                    "percentage": {
+                      "type": "object",
+                      "propertyNames": {
+                        "not": {
+                          "enum": [
+                            "true",
+                            "false"
+                          ]
+                        }
+                      }
                     }
+                  }
+                }
+              },
+              "variations": {
+                "type": "object",
+                "propertyNames": {
+                  "not": {
+                    "enum": [
+                      "true",
+                      "false"
+                    ]
                   }
                 }
               }
