@@ -141,7 +141,8 @@ claude mcp add --transport http --scope user vilna-prod https://cluster.vilnacrm
 
    **Condition before `serve: true` in prod:** see these lines in test, and record here that the owner accepts what is missing. Cloudflare
    [keeps the Access log](https://developers.cloudflare.com/cloudflare-one/insights/logs/) for 24 hours on the Free plan and 30 days on Standard (read on
-   2026-12-25). So on Free, after one day nobody can say who logged in. **The owner accepted both limits on 2026-12-25.**
+   2026-12-25). So on Free, after one day nobody can say who logged in. **The owner accepted both limits on 2026-12-25.** The lines of Radar
+   itself were not seen on a live cluster before that: the view shows no pod log.
 
 Empty or on "Loading", on purpose: logs, Secrets, ConfigMaps, Helm releases and the charts of the metrics store, which the pod cannot reach.
 
@@ -181,4 +182,5 @@ question 6 is met.
 
 **Owner decision of 2026-12-25:** the route of prod does not wait for the proof with `kubectl auth can-i` over the emergency access of test. So nobody has asked a live
 API server yet whether it refuses Secrets to this account, because Radar refuses them before Kubernetes is asked. Until that proof, the pinned role (PT015) and
-an Application that is Synced are the evidence, and no agent is connected to either view. The memory in real use is still to be compared with the numbers above.
+an Application that is Synced are the evidence, and no agent is connected to either view.
+People may use it after the checks through the view. Whether prod gets its own `can-i` run is not decided; it would need the rescue system on a prod node. The memory in real use is still to be compared with the numbers above.

@@ -15,7 +15,7 @@ Every change still goes through git and Argo CD. Owner decision of 2026-12-24.
 
 It works after all steps of [Cloudflare Access](cloudflare-access.md#cluster-view) and their checks, not before.
 
-- **In a browser:** `https://cluster.vilnacrmtest.com`, with the GitHub login. A session lasts 8 hours. The tool is
+- **In a browser:** `https://cluster.vilnacrmtest.com` for test, `https://cluster.vilnacrm.com` for prod, with the GitHub login. A session lasts 8 hours. The tool is
   [Radar](https://github.com/skyhook-io/radar). Pages for closed kinds stay empty or on "Loading", and a button that changes something ends in an error.
 - **For Claude Code:** once per computer, then `/mcp` in a session and "Authenticate" for `vilna-test`. The browser opens for the login.
 
@@ -24,6 +24,7 @@ It works after all steps of [Cloudflare Access](cloudflare-access.md#cluster-vie
   ```
 
   The path is `/mcp-readonly`; `/mcp` answers 404. There is no token to copy and no service token.
+  No agent is connected to test or prod before the open proof in the [design note](../specs/issue-375-cluster-view/architecture.md#order) is there.
 
 ## What the view may read
 
@@ -74,7 +75,7 @@ subresource, a write verb and the closed kinds.
 
 The nodes are on the list although k3s copies its own configuration into their annotation `k3s.io/node-args`. The pinned
 k3s v1.34.13+k3s1 writes `********` there for every secret that our bootstrap sets: the cluster token and both S3 keys of the etcd
-snapshots. This is read from its source, not seen on a node yet, so a member looks at it first
+snapshots. This is read from its source. On the test node the owner saw both S3 keys hidden on 2026-12-25. A member looks at every node first
 ([step 4](cloudflare-access.md#cluster-view)). A unit test fails when the k3s version or the secrets change.
 
 **Close the view:** one switch, in one small pull request. All three files change together, or the checks of the pull request are red.

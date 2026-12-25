@@ -730,8 +730,8 @@ The same steps, with these differences:
 | All | Host `cluster.vilnacrm.com`, stack file `pulumi/clusters/Pulumi.main.yaml`, command `/pulumi prod up`. It is refused while an open issue has the label `contabo-drift-test`. Merge on the day of the apply |
 | 2, the login | Prove all four points again on this host, with `/` and `/mcp-readonly`. It is an application of its own, and git does not see its "Allow device authorization" |
 | 3, the drift check | Prod must be clean as well |
-| 3, Synced and Healthy | Prod has no status page. Ask with `kubectl -n argocd get applications` over the [emergency access of prod](kube-access.md#prod-later) |
-| 4, the route | The row `main` of the same test. Before it, the [conditions of the design note](../specs/issue-375-cluster-view/architecture.md#order) are met. After it, the checks of `k3s.io/node-args` and of the three refusals again, in prod |
+| 3, Synced and Healthy | Prod has no status page. So look right after the route, in the view itself, at the Applications `cluster-view`, `namespaces` and `cloudflared`. If the tool does not run, a member gets an error of the connector after the login |
+| 4, the route | The row `main` of the same test. Before it, the [conditions of the design note](../specs/issue-375-cluster-view/architecture.md#order) are met. After it, before people use the view of prod: `k3s.io/node-args` on **all three** nodes, and through the view a refused write and a refused pod log. `kubectl auth can-i` is deferred, see the owner decision there. It is no reason to start a prod node in the rescue system. Agents wait for it |
 
 ## External probe
 
