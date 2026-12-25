@@ -12,6 +12,9 @@
 # What runs in the clusters
 /platform/                                       @Kravalg
 
+# What clients get with each release
+/charts/vilna-platform/                          @Kravalg
+
 # Automation, gates and the image that they run in
 /scripts/                                        @Kravalg
 /.github/actions/                                @Kravalg

@@ -17,6 +17,7 @@ OWNED = (
     "/docs/contabo-provider.md",
     "/docs/state-backend.md",
     "/platform/",
+    "/charts/vilna-platform/",
     "/scripts/",
     "/.github/actions/",
     "/.github/workflows/",

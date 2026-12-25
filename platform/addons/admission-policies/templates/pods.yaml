@@ -1,0 +1,53 @@
+{{- if .Values.enabled }}
+{{- range (include "admission-policies.scopes" . | fromYamlArray) }}
+---
+# How a pod must run (S6.5). It repeats what the library chart renders, so that a pod of
+# somebody else cannot do less. Digests and registries are checked by the image policy.
+# A live pod cannot change these fields, so only new pods are judged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ .prefix }}-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      {{- toYaml .selector | nindent 6 }}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  variables:
+    - name: containers
+      expression: >-
+        {{- include "admission-policies.containers" . | nindent 8 }}
+    - name: podNonRoot
+      expression: >-
+        has(object.spec.securityContext) &&
+        has(object.spec.securityContext.runAsNonRoot) &&
+        object.spec.securityContext.runAsNonRoot
+  validations:
+    # The LimitRange of the namespace fills in missing requests before this check.
+    - expression: >-
+        variables.containers.all(c, has(c.resources) && has(c.resources.requests) &&
+        'cpu' in c.resources.requests && 'memory' in c.resources.requests)
+      message: every container must request cpu and memory
+      reason: Forbidden
+    # The field of the container wins over the one of the pod.
+    - expression: >-
+        variables.containers.all(c,
+        has(c.securityContext) && has(c.securityContext.runAsNonRoot) ?
+        c.securityContext.runAsNonRoot : variables.podNonRoot)
+      message: every container must run with runAsNonRoot set to true
+      reason: Forbidden
+    - expression: >-
+        variables.containers.all(c, has(c.securityContext) &&
+        has(c.securityContext.readOnlyRootFilesystem) &&
+        c.securityContext.readOnlyRootFilesystem)
+      message: every container must set readOnlyRootFilesystem to true
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" (printf "%s-pods" .prefix) "mode" $.Values.hygiene.mode) }}
+{{- end }}
+{{- end }}
