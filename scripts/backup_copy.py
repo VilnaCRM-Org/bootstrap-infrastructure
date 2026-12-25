@@ -6,6 +6,7 @@ restore  Write the copies of one backup bucket into an empty bucket, with their
          first names, as they were at a given time.
 fetch    The same into a new folder, for a copy outside Cloudflare.
 lock     Put one empty object into the locked bucket and prove that it stays.
+scope    Prove that the SOURCE_ key pair cannot write into another bucket.
 
 A locked object cannot be overwritten, and Barman writes ``backup.info`` more than once.
 So the name of a copy is ``<bucket>/<name>@<etag>``: every version stays until the lock
@@ -26,13 +27,14 @@ import datetime
 import os
 import sys
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 import r2_objects as r2
 
 LOCKED = "backups-copy-locked"
-SOURCES = ("backups-etcd", "backups-pg")
+SOURCES = ("backups-etcd", "backups-pg", "backups-pg-rehearsal")
+FORBIDDEN = 403
 MAX_LAG = datetime.timedelta(hours=1)
 
 
@@ -55,6 +57,8 @@ def move(
     source: r2.Bucket, item: r2.Item, target: r2.Bucket, name: str, sse: str | None
 ) -> None:
     """Copy one object through a file that only this user can read."""
+    if item.size > r2.MAX_PUT:
+        raise r2.R2Error(f"an object of {item.size} bytes needs a multipart upload")
     with tempfile.TemporaryDirectory(prefix="backup-copy-") as folder:
         path = Path(folder) / "object"
         source.download(item, path, sse)
@@ -119,17 +123,35 @@ def fetch(
         locked.download(item, path, sse)
 
 
+def refused(action: Callable[[], None]) -> bool:
+    """Return True when R2 itself refuses; another error proves nothing."""
+    try:
+        action()
+    except r2.R2Error as error:
+        if error.status != FORBIDDEN:
+            raise
+        print(f"refused, as it must be: {error}")
+        return True
+    return False
+
+
+def prove_scope(other: r2.Bucket, now: datetime.datetime) -> None:
+    """Try to write into and delete from a bucket that the key pair must not reach."""
+    name = f"scope-test/{now:%Y%m%dT%H%M%SZ}"
+    with tempfile.NamedTemporaryFile() as empty:
+        write = refused(lambda: other.upload(name, Path(empty.name)))
+    if not refused(lambda: other.delete(name)) or not write:
+        raise r2.R2Error(f"the key pair can change {other.name}")
+
+
 def prove_lock(locked: r2.Bucket, now: datetime.datetime) -> None:
     """Write one empty object; fail unless its delete is refused and it stays."""
     name = f"lock-test/{now:%Y%m%dT%H%M%SZ}"
     with tempfile.NamedTemporaryFile() as empty:
         locked.upload(name, Path(empty.name))
-    try:
-        locked.delete(name)
-    except r2.R2Error as error:
-        print(f"refused, as it must be: {error}")
-    if name not in {item.key for item in locked.items("lock-test/")}:
-        raise r2.R2Error(f"the object {name} is gone: {locked.name} has no lock")
+        overwrite = refused(lambda: locked.upload(name, Path(empty.name)))
+    if not refused(lambda: locked.delete(name)) or not overwrite:
+        raise r2.R2Error(f"{name} was changed or deleted: {locked.name} has no lock")
 
 
 def moment(text: str) -> datetime.datetime:
@@ -144,7 +166,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     """Read the command line."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("copy", "check", "restore", "fetch", "lock"):
+    for name in ("copy", "check", "restore", "fetch", "lock", "scope"):
         command = commands.add_parser(name)
         if name != "lock":
             command.add_argument("--bucket", choices=SOURCES, required=True)
@@ -170,6 +192,20 @@ def open_bucket(name: str, role: str, environ: Mapping[str, str]) -> r2.Bucket:
     if not all(pair):
         raise r2.R2Error(f"{names[0]} and {names[1]} are not set")
     return r2.Bucket(account, name, pair)
+
+
+def run_proof(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
+    """Run ``lock`` or ``scope``."""
+    if args.command == "lock":
+        bucket, role, prove = LOCKED, "COPY", prove_lock
+    else:
+        bucket, role, prove = args.bucket, "SOURCE", prove_scope
+    opened = open_bucket(bucket, role, environ)
+    if args.go:
+        prove(opened, r2.utc_now())
+    word = "proved" if args.go else "would prove"
+    print(f"{word} the {args.command} with {bucket}")
+    return 0
 
 
 def run_copies(
@@ -208,12 +244,9 @@ def run_restore(
 
 def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
     """Open the buckets and run one command."""
+    if args.command in ("lock", "scope"):
+        return run_proof(args, environ)
     locked = open_bucket(LOCKED, "COPY", environ)
-    if args.command == "lock":
-        if args.go:
-            prove_lock(locked, r2.utc_now())
-        print(f"{'proved' if args.go else 'would prove'} the lock of {LOCKED}")
-        return 0
     if args.command in ("restore", "fetch"):
         return run_restore(args, locked, environ)
     source = open_bucket(args.bucket, "SOURCE", environ)

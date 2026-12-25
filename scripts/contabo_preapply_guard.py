@@ -176,7 +176,7 @@ EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
 # values with the committed config.
 MAIL_RELAY = "brevo"
 MAIL_VERIFICATION = re.compile(r"brevo-code:[0-9a-f]{32}")
-MAIL_DKIM_TARGET = re.compile(r"[a-z0-9][a-z0-9.-]{0,200}\.brevo\.com")
+MAIL_DKIM_TARGET = re.compile(r"([a-z0-9][a-z0-9-]{0,62}\.){1,6}brevo\.com")
 MAIL_DMARC_POLICIES = ("none", "quarantine", "reject")
 MAIL_SPF = "v=spf1 include:spf.brevo.com ~all"
 MAIL_DMARC = "v=DMARC1; p={policy}; rua=mailto:rua@dmarc.brevo.com"

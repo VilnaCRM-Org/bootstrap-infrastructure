@@ -10,24 +10,24 @@ Nothing here ran against a real server, bucket or account.
 
 | Story | State | What is there, and what is open |
 | --- | --- | --- |
-| S1.6 (#387) Test server in a second region | Done, by the server that exists | `rehearsal-1` runs in the United Kingdom, prod in the EU, and the cost ledger has it with its region fee. **No new server is needed.** The snapshot of prod is not restored there on purpose: see decision 4 |
-| S1.12 (#393) Grow rule and no AWS | Waiting for `rebuild` | Join and leave of a fourth server were tried in containers ([Grow rule](../../docs/runbooks/grow-rule.md)). A new AWS resource is refused by the preview guard. The check of all files for the word is `scripts/close_out.py references` of [#922](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/922); **no pull-request check runs it yet** |
-| S1.13 (#394) Rebuild from git and R2 | Waiting for `etcd-restore`, `rebuild`, `disaster-rebuild` | Both ways were tried in containers. A missing or wrong sealing key stops the first boot with exit code 3 (unit tests) |
-| S1.14 (#395) State restore drill | Part | `scripts/custody.py`: nightly copy, check of age and checksum with an alert, restore with one custodian key. Open: custodians, tokens, then the drill `state-restore` |
-| S29.1 (#638) etcd snapshots | Part | The daily inventory was green on 22 to 25 December. Open: nobody saw the alert for a token without write access; it is a unit test. Proposed: accept |
-| S29.4 (#641) Node loss in prod | Waiting for `node-loss` | Runbook, probe, time and limit of 5 minutes are in the drill. The standby needs #905. Two servers at once: shown on test by `etcd-restore` |
+| S1.6 (#387) Test server in a second region | Part, by the server that exists | `rehearsal-1` runs in the United Kingdom, prod in the EU, and the cost ledger has it with its region fee. **No new server is needed.** Open: the criterion for a sold-out region (the server was ordered by hand and imported), see decision 8. The snapshot of prod is not restored there on purpose: see decision 4 |
+| S1.12 (#393) Grow rule and no AWS | Part | Join and leave of a fourth server were tried in containers ([Grow rule](../../docs/runbooks/grow-rule.md)); a unit test shows the one new firewall peer. A new AWS resource is refused by the preview guard. The check of all files for the word is `scripts/close_out.py references` of [#922](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/922); **no pull-request check runs it yet** |
+| S1.13 (#394) Rebuild from git and R2 | Part | Both ways were tried in containers. Open: `etcd-restore`, `rebuild`; the restore of the databases (`disaster-rebuild`) needs #905; decision 3. A missing or wrong sealing key stops the first boot with exit code 3 (unit tests) |
+| S1.14 (#395) State restore drill | Part | `scripts/custody.py`: nightly signed copy, check of age and signature with an alert, restore with one custodian key. Open: custodians, tokens, then the drill `state-restore` |
+| S29.1 (#638) etcd snapshots | Part | The daily inventory was green on 22 to 25 December. Open: nobody saw the alert for a token without write access; it is a unit test, see decision 8 |
+| S29.4 (#641) Node loss in prod | Waiting for `node-loss` | Runbook, probe, time and limit of 5 minutes are in the drill. The standby needs #905. Two servers at once: see decision 8 |
 | S36.13 (#695) Locked buckets | Waiting for `backup-lock` | The locks are in the program and the guard refuses a shorter one. Cloudflare has no token that can only write; the lock protects the copies |
-| S36.14 (#696) Second copy | Part | `scripts/backup_copy.py`, a workflow for etcd and a chart for the databases. Open: tokens, #905, the cleanup of old copies, the drill `locked-restore`, decision 3 |
+| S36.14 (#696) Second copy | Part | `scripts/backup_copy.py`, a workflow for etcd and a chart for the databases. Open: tokens, #905, an own locked bucket for the databases, the cleanup of old copies, the drill `locked-restore`, decision 3 |
 | S36.21 (#703), S36.24 (#706) Accounts and human access | Part | [Account baseline](../../docs/account-baseline.md): the list and a script that compares it. Open: the first run by the owner, and eight points that only a person can see |
-| S38.4 (#752) Layout of the backups | Part | One token for each bucket, inventory green. Open: the refused request to another bucket was never made. The alert for a missing base backup comes with #905 |
+| S38.4 (#752) Layout of the backups | Part | Each cluster has its own etcd token; the tokens of the other buckets come with their add-ons. Inventory green. Open: the drill `token-scope`. The alert for a missing base backup comes with #905 |
 | S38.7 (#755) Test first, prod later | Part, needs decision 2 | Both clusters follow `main`. A platform change goes to test first through `values-test.yaml` |
-| S38.10 (#758) First-week acceptance | Waiting for `acceptance-test`, `node-loss` | [Runbook](../../docs/runbooks/first-week-acceptance.md) and `scripts/node_acceptance.py`, which gives the verdict |
+| S38.10 (#758) First-week acceptance | Part | [Runbook](../../docs/runbooks/first-week-acceptance.md) and `scripts/node_acceptance.py`, which gives the verdict. Open: `acceptance-test`, three days of steal data, the disks of prod, load tests, `node-loss`, the restore of the databases |
 | S38.12 (#760) No AWS, price scenarios | Part | The ledger prints the three scenarios, all below 125 USD. The check for AWS names is in #922 |
 | S39.5 (#765) Mail relay | Part | [Mail relay](../../docs/mail-relay.md): comparison, choice, port check. Open: account, port check from a server, expected number of mails |
-| S39.9 (#769) Escrow of the sealing key | Waiting for `sealing-escrow`, then `rebuild` | `scripts/custody.py escrow-put` refuses a wrong key and writes nothing |
+| S39.9 (#769) Escrow of the sealing key | Part | `scripts/custody.py escrow-put` refuses a wrong key and writes nothing. Open: the custodians (decision 1), then `sealing-escrow` and `rebuild` |
 | S39.10 (#770) Idempotence and drift | Done | The gate and the nightly check run. The check opened [#918](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/918) for a changed TLS setting of prod and [#936](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/936) for a check that failed; both closed after good runs. The issue for a skipped night is a unit test |
-| S39.11 (#771) Destroy and recreate | Waiting for `rebuild` | Every resource of the stack is protected, so only the server is wiped. An empty Cloudflare or Contabo account was not tried |
-| S39.13 (#773) Disaster rebuild in 4 hours | Waiting for `disaster-rebuild` | Needs the databases of #905 and Kafka of #902 in test |
+| S39.11 (#771) Destroy and recreate | Part | Every resource of the stack is protected, so only the server is wiped. Open: `rebuild`. An empty Cloudflare or Contabo account was not tried, see decision 8 |
+| S39.13 (#773) Disaster rebuild in 4 hours | Part | The drill `disaster-rebuild` needs the databases of #905 and Kafka of #902 in test |
 | S39.14 (#774) DNS and usage of the relay | Part | Records, guard and usage alert at 80 %, all off. Open: account, keys, a test mail that passes SPF, DKIM and DMARC |
 
 ## Found on the way
@@ -47,6 +47,29 @@ Nothing here ran against a real server, bucket or account.
 | 4 | S1.6, S38.8: may test restore data of prod? | **No**, except in a site loss. Use the backups of test for the drills |
 | 5 | S39.5: Brevo as the mail relay, about 75 mails a day? | **Yes**, Mailjet if Brevo refuses the account. Both are free. The number is assumed |
 | 6 | S38.10: is the 12-month term wanted soon? | Do the free tests first, and stay on the monthly term until all passed |
-| 7 | When is the sitting for the drills 1 to 7 on test? | One quiet half day, after the bundle is on `main` |
+| 7 | When is the sitting for the drills 1 to 8 on test? | One quiet half day, after the bundle is on `main` |
+| 8 | May four criteria be closed without a live proof? S1.6: a sold-out region stops the apply. S29.1: a seen alert for a token without write access. S29.4: two lost servers at once. S39.11: a run on empty accounts | **Yes.** No order is planned; the alert has a unit test; `etcd-restore` proves the same way back; empty accounts would need new paid ones |
+
+## Reviews
+
+Three independent reviews (code, requirements, security) read the first commit `bc8a04f`. **All three failed it**; nothing was live. Fixed since:
+
+- The proofs of the lock and of the token accept only HTTP 403 of R2, and print its reason. Before, a timeout passed as a proof.
+- The copies of the state are **signed**, with the stack and the time. Before, anybody who can write the bucket could give a custodian a
+  forged or an old state. The drill gives gpg and Pulumi no key of the copies. In an emergency, age does not count and bad objects are skipped.
+- A bad object in the escrow, which can never be deleted, no longer hides the good one. `escrow-put` has a dry run.
+- The guide asks if the output is right, and a failed command can be run again.
+- `node-loss`, `break-glass`, `state-restore` and `locked-restore` are corrected; `locked-restore` uses only data of test. `token-scope` is new.
+- A check in GitHub notices when the copy of the databases stops. An object over 5 GiB no longer fills the disk of the pod.
+- A key of the mail relay with a line break can no longer reach a public issue.
+- One bad stack no longer stops the copy of both. A manual run on a branch no longer closes the alert.
+- Six stories were "waiting for a drill" although more was open.
+
+Left open on purpose:
+
+- **One locked bucket for etcd and databases.** The token of the pod could read the etcd copies. An own bucket is a condition of the switch in
+  [Backup copy](../../docs/backup-copy.md), because it changes the bucket layout of prod.
+- **SPF and DMARC** ([Mail relay](../../docs/mail-relay.md)): SPF also allows the shared senders of Brevo, and DMARC starts with `none`. S39.14 asks for SPF.
+  The change to `quarantine` is a step after two good weeks.
 
 

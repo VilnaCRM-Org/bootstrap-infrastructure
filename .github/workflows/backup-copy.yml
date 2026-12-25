@@ -63,6 +63,13 @@ jobs:
           set -euo pipefail
           python3 scripts/backup_copy.py copy --bucket backups-etcd --go
           python3 scripts/backup_copy.py check --bucket backups-etcd
+      # The databases are copied in the cluster; only this check can raise an alert.
+      - name: Check the copy of the databases
+        if: ${{ !cancelled() && vars.BACKUP_COPY_DATABASES == 'true' }}
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_R2_READ_TOKEN }}
+        run: python3 scripts/backup_copy.py check --bucket backups-pg
 
   alert:
     name: Open or close the alert issue (no credentials)

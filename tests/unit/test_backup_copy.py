@@ -159,6 +159,43 @@ def test_the_lock_is_proved_by_a_refused_delete(
     fake.now += timedelta(seconds=1)
     assert bc.main(["lock", "--go"]) == 1
     assert "has no lock" in capsys.readouterr().err
+    # An error that is not a refusal proves nothing.
+    for number, answer in enumerate((503, TimeoutError()), start=2):
+        fake.now = START + timedelta(seconds=number)
+        fake.fail = lambda method, bucket, key, a=answer: (  # type: ignore[misc]
+            a if method == "DELETE" else None
+        )
+        fake.locked = {bc.LOCKED}
+        assert bc.main(["lock", "--go"]) == 1
+        assert "proved" not in capsys.readouterr().out
+
+
+def test_the_scope_is_proved_by_a_refused_write_and_delete(
+    fake: FakeR2, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """S38.4: the token of one bucket gets nothing from another."""
+    scope = ["scope", "--bucket", "backups-pg-rehearsal"]
+    assert bc.main(scope) == 0
+    assert "would prove the scope with backups-pg-rehearsal" in capsys.readouterr().out
+    assert fake.requests == []
+    assert bc.main([*scope, "--go"]) == 1
+    assert "can change" in capsys.readouterr().err
+    fake.fail = lambda method, bucket, key: 403
+    assert bc.main([*scope, "--go"]) == 0
+    assert capsys.readouterr().out.count("HTTP 403 (Refused)") == 2
+
+
+def test_a_too_large_object_is_refused_before_its_download(
+    fake: FakeR2, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """It would fill the disk of the pod, and the others wait behind it."""
+    monkeypatch.setattr(r2, "MAX_PUT", 3)
+    fake.put("backups-pg", "base", b"four")
+    fake.put("backups-pg", "wal", b"one")
+    assert bc.main(["copy", "--bucket", "backups-pg", "--go"]) == 1
+    assert "multipart upload" in capsys.readouterr().err
+    assert len(fake.buckets[bc.LOCKED]) == 1
+    assert not any(r.full_url.endswith("backups-pg/base") for r in fake.requests)
 
 
 def test_the_chart_holds_the_scripts_and_no_reader_of_etcd() -> None:
@@ -180,8 +217,10 @@ def test_the_workflow_is_off_and_keeps_its_tokens_in_one_step() -> None:
     assert "github.ref == 'refs/heads/main'" in job["if"]
     assert job["environment"] == "backup-copy"
     assert job["permissions"] == {"contents": "read"}
-    *others, last = job["steps"]
+    *others, last, databases = job["steps"]
     assert all("secrets." not in yaml.safe_dump(step) for step in others)
+    assert databases["run"].endswith("check --bucket backups-pg")
+    assert "vars.BACKUP_COPY_DATABASES == 'true'" in databases["if"]
     assert last["run"].index(" copy ") < last["run"].index(" check ")
     alert = workflow["jobs"]["alert"]
     assert "needs.copy.result != 'skipped'" in alert["if"]

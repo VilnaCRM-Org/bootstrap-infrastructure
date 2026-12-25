@@ -1,8 +1,8 @@
 """List, read, write and delete objects of one R2 bucket (standard library only).
 
 The buckets of ``pulumi/clusters`` are in the default jurisdiction. A body goes through
-a file, so that a base backup never has to fit into memory. An error names the verb,
-the bucket and the HTTP status, never a body or a credential.
+a file, so that a base backup never has to fit into memory. An error names the verb, the
+bucket, the HTTP status and the error code of S3, never more of a body or a credential.
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ TIMEOUT = 300
 MAX_PUT = 5 * 1024**3
 ACCOUNT = re.compile(r"[0-9a-f]{32}")
 BUCKET = re.compile(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]")
+ERROR_CODE = re.compile(rb"<Code>([A-Za-z0-9]{1,60})</Code>")
 EMPTY = hashlib.sha256(b"").hexdigest()
 
 Opener = Callable[..., Any]
@@ -41,6 +42,8 @@ Opener = Callable[..., Any]
 
 class R2Error(Exception):
     """A request failed, or an answer or an input is not usable."""
+
+    status: int | None = None
 
 
 @dataclass(frozen=True)
@@ -216,8 +219,12 @@ class Bucket:
                 shutil.copyfileobj(response, sink)
                 return b""
         except urllib.error.HTTPError as error:
+            found = ERROR_CODE.search(error.read(4096))
             error.close()
-            raise R2Error(f"{what} failed with HTTP {error.code}") from None
+            reason = f" ({found[1].decode()})" if found else ""
+            failure = R2Error(f"{what} failed with HTTP {error.code}{reason}")
+            failure.status = error.code
+            raise failure from None
         except (OSError, http.client.HTTPException) as error:
             raise R2Error(f"{what} failed: {type(error).__name__}") from None
 

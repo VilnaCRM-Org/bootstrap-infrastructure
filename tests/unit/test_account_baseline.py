@@ -127,7 +127,9 @@ def test_the_token_table_is_the_state_backend_program(
     """The list and the program that makes the tokens cannot drift apart."""
     program = importlib.import_module("test_contabo_state_backend_program")
     cloudflare = LIST["cloudflare"]
-    recorder = program._run_program(monkeypatch, zone_ids=cloudflare["zones"])
+    recorder = program._run_program(
+        monkeypatch, zone_ids=cloudflare["zones"], copies=program.committed_copies()
+    )
     names = {f"id-{i}": name for i, name in enumerate(recorder.group_names)}
     names |= {f"scoped-{name}": name for name, _ in recorder.scoped_groups}
     made = {

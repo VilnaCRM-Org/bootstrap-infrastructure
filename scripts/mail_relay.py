@@ -167,9 +167,10 @@ def run(
     if args.command == "headers":
         mail = message_from_bytes(args.file.read_bytes())
         return check_headers(mail, args.server, args.domain)
-    key = os.environ.get(KEY_NAME)
-    if not key:
-        raise InputError(f"{KEY_NAME} is not set")
+    key = os.environ.get(KEY_NAME, "").strip()
+    # A bad header value would stand in the error text, and so in a public issue.
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+        raise InputError(f"{KEY_NAME} is not set or not a key")
     return check_usage(report(key), args.limit)
 
 

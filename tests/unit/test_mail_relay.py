@@ -217,6 +217,25 @@ def test_the_report_comes_from_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
         mail_relay.api_report("the-key")
 
 
+def test_a_key_with_a_line_break_never_reaches_a_message(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """http.client would repeat a bad header value, and the issue is public."""
+    seen: list[str] = []
+    args = mail_relay.parse(["usage"])
+
+    def report(key: str) -> bytes:
+        seen.append(key)
+        return b'{"requests": 1}'
+
+    monkeypatch.setenv(mail_relay.KEY_NAME, "the-key\n")
+    assert mail_relay.run(args, lambda host, port: None, report) == []
+    assert seen == ["the-key"]
+    monkeypatch.setenv(mail_relay.KEY_NAME, "the-key\nX: y")
+    assert mail_relay.main(["usage"]) == 2
+    assert "the-key" not in "".join(capsys.readouterr())
+
+
 def test_the_workflow_is_off_and_gives_the_key_to_one_step() -> None:
     text = WORKFLOW.read_text(encoding="utf-8")
     workflow: dict[Any, Any] = yaml.safe_load(text)

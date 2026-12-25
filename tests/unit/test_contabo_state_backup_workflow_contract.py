@@ -220,7 +220,12 @@ esac
 
 
 def _alert(
-    tmp_path: Path, result: str, runs: str, issues: str, copied: str = "skipped"
+    tmp_path: Path,
+    result: str,
+    runs: str,
+    issues: str,
+    copied: str = "skipped",
+    enabled: str = "",
 ) -> set[str]:
     """Run the alert script with a fake gh and return its issue commands."""
     tool = tmp_path / "gh"
@@ -241,6 +246,7 @@ def _alert(
         "MAX_GAP_HOURS": "30",
         "BACKUP_RESULT": result,
         "COPY_RESULT": copied,
+        "COPY_ENABLED": enabled,
     }
     script = JOBS["alert"]["steps"][-1]["run"]
     subprocess.run(["bash", "-c", script], env=environment, check=True)
@@ -289,13 +295,21 @@ def test_runs_for_both_stacks_via_a_matrix() -> None:
 
 @pytest.mark.parametrize(
     ("copied", "expected"),
-    [("success", set()), ("failure", {"issue create"}), ("", {"issue create"})],
+    [
+        ("success", set()),
+        ("failure", {"issue create"}),
+        ("", {"issue create"}),
+        ("skipped", {"issue create"}),
+    ],
 )
 def test_a_failed_copy_raises_the_issue(
     tmp_path: Path, copied: str, expected: set[str]
 ) -> None:
     """S1.14: a copy that is old, damaged or not written is an alert."""
-    assert _alert(tmp_path, "success", _runs(24, "success"), "[]", copied) == expected
+    assert (
+        _alert(tmp_path, "success", _runs(24, "success"), "[]", copied, "true")
+        == expected
+    )
 
 
 def test_the_copy_for_the_custodians_is_off_and_runs_only_on_main() -> None:

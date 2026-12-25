@@ -26,12 +26,13 @@ custodians. **Off until the owner names them.**
    because a swapped key gives a stranger all secrets.
 
    ```json
-   {"custodians": [{"name": "<name>", "recipient": "age1..."}, {"name": "<name>", "recipient": "age1..."}]}
+   {"custodians": [{"name": "<name>", "recipient": "age1..."}, {"name": "<name>", "recipient": "age1..."}], "stateKey": null}
    ```
 
 3. Tokens: step 2 of [Backup copy](backup-copy.md#switch-it-on). It is the same switch.
-4. Set the repository variable `STATE_COPY_ENABLED` to `true`, and start **Contabo State Backup** by hand. The job "Store the exports for the
-   custodians" must be green.
+4. Set the repository variable `STATE_COPY_ENABLED` to `true`, and start **Contabo State Backup** by hand on `main`. The first run fails with
+   `commit this public key as stateKey`. Commit that key in `custodians.json` by pull request, and start it again: green.
+   The key proves that a copy comes from CI. It is derived from the passphrase, so **a new passphrase needs a new `stateKey`**.
 5. The sealing keys: the drill [`sealing-escrow`](runbooks/live-drills.md#sealing-escrow), then the same for prod. Write the fingerprint into
    the [custody record](cluster-secrets.md#custody-record).
 
@@ -39,15 +40,19 @@ Way back: set the variable to anything else. An object in `key-escrow` can never
 
 ## Every month
 
-The drill [`state-restore`](runbooks/live-drills.md#state-restore). It fails when the newest copy is older than 24 hours or its checksum
-is wrong. The nightly job makes the same two checks and opens the issue "Contabo state backup failed or is stale".
+The drill [`state-restore`](runbooks/live-drills.md#state-restore). It fails when the newest copy is older than 24 hours, damaged or
+not signed by CI. The nightly job makes the same two checks and opens the issue "Contabo state backup failed or is stale".
 
 ## In an emergency
 
-- **The state is lost:** `state-drill` proves that the copy is good. Then restore it for real as
-  [Restore a stack](state-backend.md#restore-a-stack-from-the-daily-export) says. To get the files, open the newest object of the stack:
-  `age -d -i custodian.txt <object>` gives a JSON text with `export` (the `.json.gpg` file in base64) and `passphrase`. **Do this only
-  on a trusted computer, and never with the screen shared.**
+- **The state is lost:** `state-drill` with `--any-age` proves that the copy is good. Then write the export and its passphrase into a new
+  folder on an encrypted disk, and go on with step 1 of [Restore a stack](state-backend.md#restore-a-stack-from-the-daily-export). The
+  command checks the signature first. **Only on a trusted computer; never open an object by hand with `age`, because anyone can write one.**
+
+  ```bash
+  uv run python scripts/custody.py state-open --stack prod --identity <key file> --to <new folder>
+  ```
+
 - **The sealing key is lost:** `escrow-open` writes a new offline bundle. Then
   [store it again](cluster-secrets.md#owner-commands) for the reinstall. The new cluster opens the old sealed secrets.
 - **A custodian leaves:** a new pull request with the new key. The old copies still open with the old key, so rotate the passphrase and the
@@ -55,6 +60,6 @@ is wrong. The nightly job makes the same two checks and opens the issue "Contabo
 
 ## What is proven
 
-On 2026-12-25, in a container, with real Pulumi, gpg, `age` and an S3 server: a stack with a secret went through all steps and came back equal,
+On 2026-12-25, in a container, with real Pulumi, gpg and an S3 server: a stack with a secret went through all steps and came back equal,
 a stranger's key opened nothing, and a sealing key came back with the same fingerprint. **Only the live drills can prove** the real tokens and
 the preview without a difference.

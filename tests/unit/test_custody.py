@@ -39,6 +39,7 @@ def fixture_fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeR2:
     people = tmp_path / "custodians.json"
     write_people(people, ("a", ONE), ("b", TWO))
     monkeypatch.setattr(custody.custodians, "__defaults__", (people,))
+    monkeypatch.setattr(custody.committed_keys, "__defaults__", (people,))
     for name, value in (
         ("R2_ACCOUNT_ID", ACCOUNT),
         ("CUSTODY_ACCESS_KEY_ID", "id"),
@@ -57,7 +58,9 @@ def fixture_fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeR2:
 def write_people(path: Path, *people: tuple[str, Any]) -> None:
     """Write a file of custodians."""
     entries = [{"name": n, "recipient": str(i.to_public())} for n, i in people]
-    path.write_text(json.dumps({"custodians": entries}), encoding="utf-8")
+    public = custody.signing_key(PASS).public_key().public_bytes_raw().hex()
+    document = {"custodians": entries, "stateKey": public}
+    path.write_text(json.dumps(document), encoding="utf-8")
 
 
 def put(tmp_path: Path) -> int:
@@ -160,6 +163,52 @@ def test_an_old_a_damaged_and_a_missing_copy_fail(
     assert "is damaged" in capsys.readouterr().err
 
 
+def test_a_copy_that_ci_did_not_sign_is_refused(
+    fake: FakeR2, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Anyone can encrypt to the public keys, or store an old good copy again."""
+    put(tmp_path)
+    stored = fake.buckets[custody.STATE_BUCKET]
+    good = max(name for name in stored if name.startswith("test/"))
+    document = {"stack": "test", "passphrase": "x", "export": ""}
+    forged = custody.sealed(document, custody.custodians())
+    body = custody.copy_name("test", START + timedelta(hours=1))
+    signature = custody.signing_key("x" * 20).sign(custody.signed_text(body, forged))
+    later = custody.copy_name("test", START + timedelta(hours=2))
+    bad = {
+        f"{body}.{signature.hex()}.age": forged,
+        f"{later}.{good.split('.')[1]}.age": stored[good][0],
+        "test/zzz.age": b"junk",
+    }
+    opened = ["state-open", "--stack", "test", "--identity", str(tmp_path / "id")]
+    for number, (name, data) in enumerate(bad.items()):
+        fake.put(custody.STATE_BUCKET, name, data)
+        assert custody.main(["state-check"]) == 1
+        assert name in capsys.readouterr().err
+        # In an emergency the good copy below it is still found.
+        folder = tmp_path / f"out{number}"
+        assert custody.main([*opened, "--to", str(folder)]) == 0
+        assert "skipped: " in capsys.readouterr().err
+        assert (folder / "test.json.gpg").read_bytes() == b"encrypted test"
+        assert (folder / "passphrase").read_text("utf-8") == PASS
+        assert {path.stat().st_mode & 0o777 for path in folder.iterdir()} == {0o600}
+        assert folder.stat().st_mode & 0o777 == 0o700
+
+
+def test_put_names_the_public_key_to_commit(
+    fake: FakeR2,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The first run, and a run with a new passphrase, write nothing."""
+    monkeypatch.setenv("PULUMI_CONFIG_PASSPHRASE", "n" * 20)
+    assert put(tmp_path) == 1
+    public = custody.signing_key("n" * 20).public_key().public_bytes_raw().hex()
+    assert f"as stateKey: {public}" in capsys.readouterr().err
+    assert fake.buckets[custody.STATE_BUCKET] == {}
+
+
 def test_the_drill_restores_and_previews(
     fake: FakeR2,
     tmp_path: Path,
@@ -175,7 +224,13 @@ def test_the_drill_restores_and_previews(
     assert "The drill passed" in capsys.readouterr().out
     last, environ = tools.calls[-1]
     assert "--expect-no-changes" in last
-    assert last[last.index("--config-file") + 1].endswith("Pulumi.rehearsal.yaml")
+    used = Path(last[last.index("--config-file") + 1])
+    assert used.name == "Pulumi.rehearsal.yaml" and ROOT not in used.parents
+    assert not any(k.startswith("CUSTODY_") for _a, env in tools.calls for k in env)
+    fake.now = START + timedelta(days=9)
+    assert custody.main(drill) == 1
+    assert custody.main([*drill, "--any-age"]) == 0
+    fake.now = START
     assert environ["PULUMI_CONFIG_PASSPHRASE"] == PASS
     assert environ["PULUMI_BACKEND_URL"].startswith("file://")
     assert not Path(environ["PULUMI_BACKEND_URL"][7:]).exists()
@@ -232,11 +287,16 @@ def test_the_sealing_key_goes_into_the_escrow_and_comes_back(
     reopen = ["escrow-open", *where, "--identity", str(tmp_path / "id")]
     reopen += ["--escrow-dir", str(folder)]
     assert custody.main(reopen, lambda _text: PASS) == 1
-    assert "is not in the escrow" in capsys.readouterr().err
-    assert custody.main(["escrow-put", *where, *bundle], lambda _text: PASS) == 0
-    assert custody.main(["escrow-put", *where, *bundle], lambda _text: PASS) == 1
+    assert "no good copy" in capsys.readouterr().err
+    store = ["escrow-put", *where, *bundle]
+    assert custody.main(store, lambda _text: PASS) == 0
+    assert "would store it" in capsys.readouterr().out
+    assert fake.buckets[custody.ESCROW_BUCKET] == {}
+    fake.put(custody.ESCROW_BUCKET, f"sealing-test/{escrow.digest}/0.age", b"junk")
+    assert custody.main([*store, "--go"], lambda _text: PASS) == 1
     assert "stored already" in capsys.readouterr().err
-    assert len(fake.buckets[custody.ESCROW_BUCKET]) == 1
+    assert custody.main([*store, "--go", "--again"], lambda _text: PASS) == 0
+    assert len(fake.buckets[custody.ESCROW_BUCKET]) == 2
     assert custody.main(reopen, lambda _text: "q" * 20) == 0
     (written,) = folder.iterdir()
     assert keys.open_escrow(written, "q" * 20) == escrow.digest
@@ -277,7 +337,7 @@ def test_a_copy_with_another_key_is_refused(
     )
     document = {"key": wrong.decode(), "certificate": keys.cert_pem(escrow.cert)}
     data = custody.sealed(document, custody.custodians())
-    name = custody.copy_name(f"sealing-test/{escrow.digest}", data, START)
+    name = f"sealing-test/{escrow.digest}/1.age"
     fake.put(custody.ESCROW_BUCKET, name, data)
     (tmp_path / "usb").mkdir(mode=0o700)
     command = ["escrow-open", "--environment", "test"]
@@ -288,5 +348,6 @@ def test_a_copy_with_another_key_is_refused(
         str(tmp_path / "usb"),
     ]
     assert custody.main(command, lambda _text: PASS) == 1
-    assert "does not hold the key" in capsys.readouterr().err
+    text = capsys.readouterr().err
+    assert "skipped " in text and "no good copy" in text
     assert list((tmp_path / "usb").iterdir()) == []

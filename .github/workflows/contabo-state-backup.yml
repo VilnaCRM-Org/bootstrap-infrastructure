@@ -172,10 +172,12 @@ jobs:
           fi
           exit "${status}"
 
+  # Also after a finding in one stack: both exports are uploaded before it.
   copy:
     name: Store the exports for the custodians
     needs: [dispatch-guard, backup]
     if: >-
+      !cancelled() && needs.dispatch-guard.result == 'success' &&
       vars.STATE_COPY_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
@@ -235,7 +237,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BACKUP_RESULT: ${{ needs.backup.result }}
-          # `skipped` while the copy is switched off.
+          COPY_ENABLED: ${{ vars.STATE_COPY_ENABLED }}
           COPY_RESULT: ${{ needs.copy.result }}
         run: |
           set -euo pipefail
@@ -266,7 +268,11 @@ jobs:
             '[.[] | select(.title == $title)] | sort_by(.number) | (.[0].number // empty)')"
 
           copied=false
-          case "${COPY_RESULT}" in success | skipped) copied=true ;; esac
+          case "${COPY_RESULT}:${COPY_ENABLED}" in
+            success:*) copied=true ;;
+            skipped:true) ;; # switched on, but not on this branch
+            skipped:*) copied=true ;;
+          esac
           if [ "${BACKUP_RESULT}" = success ] && [ "${copied}" = true ] && [ "${stale}" = false ]; then
             if [ -n "${number}" ]; then
               gh issue close "${number}" --repo "${repo}" \

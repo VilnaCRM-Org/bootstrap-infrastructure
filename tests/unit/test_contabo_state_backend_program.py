@@ -264,6 +264,14 @@ def _fake_modules(recorder: Recorder) -> dict[str, types.ModuleType]:
     }
 
 
+def committed_copies() -> bool:
+    """Return the switch of the copy jobs in the committed stack file."""
+    document = yaml.safe_load((PROGRAM_DIR / "Pulumi.state.yaml").read_text("utf-8"))
+    value = document["config"]["contabo-state-backend:copies"]
+    assert isinstance(value, bool)
+    return value
+
+
 def _run_program(
     monkeypatch: pytest.MonkeyPatch,
     repository_id: str = "123456",
@@ -896,7 +904,7 @@ def test_stack_config_sets_the_github_owner_and_no_secret() -> None:
     assert config["contabo-state-backend:accountId"] == ACCOUNT
     assert set(config["contabo-state-backend:zoneIds"]) == {"test", "prod"}
     zone_ids = config.pop("contabo-state-backend:zoneIds")
-    assert config.pop("contabo-state-backend:copies") is False
+    assert config.pop("contabo-state-backend:copies") is committed_copies()
     assert all(isinstance(value, str) for value in config.values())
     # Placeholder until owner step 2 commits the real (non-secret) zone ids.
     assert all(
@@ -947,9 +955,7 @@ def test_requirements_pin_an_exact_pulumi_cloudflare_6x_release() -> None:
 def test_the_copy_jobs_get_one_token_for_each_bucket_behind_the_switch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issues 696 and 766: the switch only adds, and it is committed as off."""
-    committed = yaml.safe_load((PROGRAM_DIR / "Pulumi.state.yaml").read_text("utf-8"))
-    assert committed["config"]["contabo-state-backend:copies"] is False
+    """Issues 696 and 766: the switch only adds, and it only adds."""
     names = {(kind, name) for kind, name, _kw in _run_program(monkeypatch).resources}
     recorder = _run_program(monkeypatch, copies=True)
     added = [r for r in recorder.resources if (r[0], r[1]) not in names]

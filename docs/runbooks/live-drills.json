@@ -4,13 +4,16 @@
     "[live-drills.json](live-drills.json) with `uv run python scripts/live_drill.py page`; change the catalog, not this page. **None of them has",
     "been done yet.** Times without a record are estimates.",
     "",
-    "- **One sitting on test:** the drills 1 to 7, in about 4 hours. 8 and 9 need the databases of",
-    "  [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905). 10 and 11 touch prod and come last, at a quiet hour.",
+    "- **One sitting on test:** the drills 1 to 8, about half a day (an estimate). Make the first mark of `etcd-restore` the evening before,",
+    "  because k3s writes a snapshot only every 6 hours. 9 and 10 need the databases of",
+    "  [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905). 11 and 12 touch prod and come last, at a quiet hour.",
     "- **See a drill, nothing runs:** `uv run python scripts/live_drill.py run <drill>`",
     "- **Do it:** `uv run python scripts/live_drill.py run <drill> --go --record <new file> --set kube=<your kubeconfig>`. It asks before every",
-    "  command, stops at the first failure and writes the times. A word in braces, such as `{kube}`, is a setting.",
+    "  command and asks afterwards if the output is right; a failed command can be run again. It writes the times. A word in braces, such as `{kube}`, is a setting.",
     "- **Afterwards:** put the record into the pull request that writes the date into the [inventory](README.md).",
     "- Two prod servers lost at once are not stopped on purpose: `etcd-restore` on test shows the same runbook without an outage (S29.4).",
+    "- **The rest of the first-week tests** has its own page: the disks of prod, one server at a time, three days of steal data and the load tests in\n  [First-week acceptance](first-week-acceptance.md) (S38.10).",
+    "- **Mail** has its own page, because it needs an account first: the port check and the test mail in [Mail relay](../mail-relay.md) (S39.5, S39.14).",
     "- The WireGuard capture (S1.3) and the records of rights are steps 11 to 13 and 17 of the [closing record](../m-web-closing.md)."
   ],
   "drills": [
@@ -27,7 +30,7 @@
       "downtime": "none",
       "back": "nothing to undo: one empty object stays until its lock ends after 30 days",
       "stop": [
-        "the script says that the bucket has no lock: then a copy is not safe, and `docs/r2-buckets.md` shows the lock to repair"
+        "the script says that the bucket has no lock, or fails with another error: then nothing is proved, and [R2 buckets](../r2-buckets.md) shows the lock"
       ],
       "steps": [
         {
@@ -35,11 +38,38 @@
           "run": "uv run python scripts/backup_copy.py lock"
         },
         {
-          "do": "Write one empty object and try to delete it. The delete must be refused.",
+          "do": "Write one empty object, then try to overwrite and to delete it. Both must be refused, and the reason must name the lock and not a missing right of the token.",
           "run": "uv run python scripts/backup_copy.py lock --go"
         },
         {
           "do": "Revoke the token in the Cloudflare dashboard, unless the backup copy uses it."
+        }
+      ]
+    },
+    {
+      "id": "token-scope",
+      "title": "Prove that the token of one bucket cannot reach another",
+      "stories": [
+        "S38.4"
+      ],
+      "where": "R2",
+      "needs": "a temporary R2 token with Object Read & Write for `backups-etcd-rehearsal` only, like the one of the server; its key pair in `SOURCE_ACCESS_KEY_ID` and `SOURCE_SECRET_ACCESS_KEY`, and `R2_ACCOUNT_ID`. The value of the real token cannot be read any more; [Account baseline](../account-baseline.md) checks its rights",
+      "downtime": "none",
+      "back": "if the write worked, delete the object `scope-test/...` in `backups-pg-rehearsal`",
+      "stop": [
+        "the script says that the key pair can write"
+      ],
+      "steps": [
+        {
+          "do": "See what it would do.",
+          "run": "uv run python scripts/backup_copy.py scope --bucket backups-pg-rehearsal"
+        },
+        {
+          "do": "Try it. The write and the delete must be refused.",
+          "run": "uv run python scripts/backup_copy.py scope --bucket backups-pg-rehearsal --go"
+        },
+        {
+          "do": "Revoke the token."
         }
       ]
     },
@@ -51,14 +81,18 @@
         "S39.6"
       ],
       "where": "your computer",
-      "needs": "the copy of [Custody](../custody.md) switched on, one custodian with the private key as a file, `gpg` and Pulumi, a token that reads `pulumi-state-backup` in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and the provider credentials of the stack for the preview",
+      "needs": "the copy of [Custody](../custody.md) switched on, one custodian with the private key as a file, `gpg` and Pulumi, a token that reads `pulumi-state-backup` in `CUSTODY_ACCESS_KEY_ID` and `CUSTODY_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, and for the preview `CNTB_OAUTH2_CLIENT_ID` and the other `CNTB_OAUTH2_*` variables and `CLOUDFLARE_API_TOKEN` with a read token",
       "downtime": "none",
-      "back": "nothing to undo: the restored state is in a private folder that the script deletes",
+      "back": "nothing to undo: the restored state is in a private folder that the script deletes. `git status` must be clean",
       "stop": [
         "the script says that a copy is old or damaged: find out why the daily job did not alert",
         "the preview shows a difference: do not apply anything, compare it with the last drift check"
       ],
       "steps": [
+        {
+          "do": "Make the Contabo SDK, which git does not hold.",
+          "run": "pulumi -C pulumi/clusters install"
+        },
         {
           "do": "Check that the newest copies are younger than 24 hours and whole.",
           "run": "uv run python scripts/custody.py state-check"
@@ -92,8 +126,12 @@
           "run": "make cluster-secrets-verify-escrow ENV=test ESCROW_DIR={escrow_dir}"
         },
         {
-          "do": "Store it.",
+          "do": "See that it is the right key. Nothing is written yet.",
           "run": "uv run python scripts/custody.py escrow-put --environment test --bundle {bundle}"
+        },
+        {
+          "do": "Store it. **It can never be deleted.**",
+          "run": "uv run python scripts/custody.py escrow-put --environment test --bundle {bundle} --go"
         },
         {
           "do": "Open it with the key of one custodian. The fingerprints must match.",
@@ -111,7 +149,7 @@
         "S38.3"
       ],
       "where": "rehearsal-1",
-      "needs": "the owner account of the Contabo panel, and the page Emergency access in `docs/kube-access.md`",
+      "needs": "the owner account of the Contabo panel, a checkout of `main`, and steps 1 to 3 of Emergency access in `docs/kube-access.md` done **before** the server restarts",
       "downtime": "test is away for 10 to 15 minutes (an estimate)",
       "back": "leave the rescue system in the panel; the server starts normally",
       "stop": [
@@ -124,12 +162,21 @@
           "mark": "start"
         },
         {
-          "do": "Log in as root on the VNC console, and sign your key as steps 4 to 6 of Emergency access say.",
+          "do": "Log in as root on the VNC console. Press y when you have the shell.",
           "mark": "shell"
         },
         {
-          "do": "Leave the rescue system, and wait until the node is Ready.",
+          "do": "Type the two lines of step 3 of Emergency access, write the fingerprint down, and leave the rescue system in the panel (its step 4)."
+        },
+        {
+          "do": "Open the tunnel in a second terminal and fetch the certificate (its steps 5 and 6)."
+        },
+        {
+          "do": "The node must be Ready. If the server still starts, run it again.",
           "run": "kubectl --kubeconfig {kube} wait --for=condition=Ready node/rehearsal-1 --timeout=15m"
+        },
+        {
+          "do": "Delete the branch of the rescue script (its step 8)."
         }
       ],
       "limit": {
@@ -184,7 +231,7 @@
       ],
       "steps": [
         {
-          "do": "Make a mark that the snapshot will hold.",
+          "do": "Make a mark that the snapshot will hold. Do this and the next step up to 6 hours before the sitting.",
           "run": "kubectl --kubeconfig {kube} create configmap drill-before -n default"
         },
         {
@@ -199,11 +246,11 @@
           "mark": "start"
         },
         {
-          "do": "The server must be Ready again.",
+          "do": "The server must be Ready again. If it still starts, run it again.",
           "run": "kubectl --kubeconfig {kube} wait --for=condition=Ready node/rehearsal-1 --timeout=30m"
         },
         {
-          "do": "The site must answer.",
+          "do": "The site must answer. If not yet, run it again.",
           "run": "make edge-tls-probe HOST=vilnacrmtest.com WAF=1",
           "mark": "serve"
         },
@@ -224,7 +271,7 @@
         "from": "start",
         "to": "serve",
         "minutes": 240,
-        "rule": "NFR-40, disaster rebuild"
+        "rule": "NFR-43, disaster rebuild"
       }
     },
     {
@@ -253,7 +300,7 @@
           "do": "Comment `/pulumi test preview` on it. The plan must name one reinstall, `rehearsal-1`, with the new generation and the role `init`, and no other change."
         },
         {
-          "do": "Save a sealed secret of test, to prove that the new cluster opens it.",
+          "do": "Note the names of the sealed secrets, to compare them at the end.",
           "run": "kubectl --kubeconfig {kube} get sealedsecrets -A"
         },
         {
@@ -264,7 +311,7 @@
           "do": "Give the second approval, for the reinstall, and wait until the run is green."
         },
         {
-          "do": "The site must answer.",
+          "do": "The site must answer. If not yet, run it again.",
           "run": "make edge-tls-probe HOST=vilnacrmtest.com WAF=1",
           "mark": "serve"
         },
@@ -280,7 +327,7 @@
           "run": "kubectl --kubeconfig {kube} get sealedsecrets -A"
         },
         {
-          "do": "Fetch the weekly copy outside Cloudflare again, if it was on this server ([Backup copy](../backup-copy.md))."
+          "do": "Only if the owner chose a weekly copy on this server: make it again ([Backup copy](../backup-copy.md#a-copy-outside-cloudflare))."
         },
         {
           "do": "Write the time into `docs/time-to-first-serve.md`."
@@ -300,7 +347,7 @@
         "S36.14"
       ],
       "where": "R2 and the test cluster",
-      "needs": "the databases of #905 in test, the copy of `backups-pg` switched on, an empty scratch bucket with its own token in `RESTORE_ACCESS_KEY_ID` and `RESTORE_SECRET_ACCESS_KEY`, the read token of `backups-copy-locked`, and `BACKUP_SSE_KEY`",
+      "needs": "the databases of #905 in test. Tokens: one that reads `backups-pg-rehearsal` in `SOURCE_ACCESS_KEY_ID` and `SOURCE_SECRET_ACCESS_KEY`, one for `backups-copy-locked` in `COPY_...`, and one for an empty scratch bucket in `RESTORE_...`; `R2_ACCOUNT_ID`, and the key of the test backups in `BACKUP_SSE_KEY`. No data of prod is used",
       "downtime": "none: the restore makes a second database",
       "back": "delete the scratch database and the scratch bucket",
       "stop": [
@@ -309,12 +356,16 @@
       ],
       "steps": [
         {
-          "do": "See what it would write.",
-          "run": "uv run python scripts/backup_copy.py restore --bucket backups-pg --before {before} --to-bucket {scratch}"
+          "do": "Copy the test backups into the locked bucket.",
+          "run": "uv run python scripts/backup_copy.py copy --bucket backups-pg-rehearsal --go"
+        },
+        {
+          "do": "See what it would write. `{before}` is a time after that copy, because it counts the time of the copy.",
+          "run": "uv run python scripts/backup_copy.py restore --bucket backups-pg-rehearsal --before {before} --to-bucket {scratch}"
         },
         {
           "do": "Write it.",
-          "run": "uv run python scripts/backup_copy.py restore --bucket backups-pg --before {before} --to-bucket {scratch} --go"
+          "run": "uv run python scripts/backup_copy.py restore --bucket backups-pg-rehearsal --before {before} --to-bucket {scratch} --go"
         },
         {
           "do": "Restore the scratch bucket as [PostgreSQL restore](postgresql-restore.md) says, to a point in time after the newest base backup. Its checks must pass."
@@ -357,7 +408,7 @@
           "do": "Restore the databases ([PostgreSQL restore](postgresql-restore.md)). Kafka starts empty."
         },
         {
-          "do": "The site must answer.",
+          "do": "The site must answer. If not yet, run it again.",
           "run": "make edge-tls-probe HOST=vilnacrmtest.com WAF=1",
           "mark": "serve"
         },
@@ -369,7 +420,7 @@
         "from": "start",
         "to": "serve",
         "minutes": 240,
-        "rule": "NFR-40"
+        "rule": "NFR-43, disaster rebuild"
       }
     },
     {
@@ -434,22 +485,31 @@
           "mark": "start"
         },
         {
-          "do": "The site must answer.",
-          "run": "make edge-tls-probe HOST=vilnacrm.com WAF=1"
+          "do": "The site must answer. If not, run it again.",
+          "run": "make edge-tls-probe HOST=vilnacrm.com WAF=1",
+          "mark": "recovered"
         },
         {
-          "do": "Wait until every Deployment is whole again. Press y at that moment.",
-          "mark": "recovered"
+          "do": "See in the panel that the server is off. Then move its pods at once. Without this they move after about 6 minutes.",
+          "run": "kubectl --kubeconfig {kube} taint nodes {node} node.kubernetes.io/out-of-service=nodeshutdown:NoExecute"
+        },
+        {
+          "do": "Look until every Deployment is whole again, and note the time.",
+          "run": "kubectl --kubeconfig {kube} get deployments -A"
         },
         {
           "do": "With databases: the newest row before the stop must be on the standby."
         },
         {
-          "do": "Start the server in the panel, and wait for it.",
+          "do": "Start the server in the panel, and wait for it. If it still starts, run it again.",
           "run": "kubectl --kubeconfig {kube} wait --for=condition=Ready node/{node} --timeout=15m"
         },
         {
-          "do": "Stop the measurement, and note its longest gap."
+          "do": "Remove the taint.",
+          "run": "kubectl --kubeconfig {kube} taint nodes {node} node.kubernetes.io/out-of-service=nodeshutdown:NoExecute-"
+        },
+        {
+          "do": "Stop the measurement. Its longest gap must be below 5 minutes; write it into the record."
         }
       ],
       "limit": {

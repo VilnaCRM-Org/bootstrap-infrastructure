@@ -62,6 +62,17 @@ def test_peer_ipv4_reads_attribute_style_objects() -> None:
     assert net.peer_ipv4([[config], [other]]) == ["1.1.1.1", "8.8.8.8"]
 
 
+def test_a_fourth_server_adds_its_own_rule_source() -> None:
+    """S1.12: the preview of a fourth server shows one more peer and nothing else."""
+    three = ["8.8.8.8", "1.1.1.1", "9.9.9.9"]
+    (before,) = net.firewall_rules(net.peer_ipv4(_configs(*three)))
+    (after,) = net.firewall_rules(net.peer_ipv4(_configs(*three, "8.8.4.4")))
+    (old,), (new,) = (rule["inbounds"][0]["src_cidrs"] for rule in (before, after))
+    assert set(new["ipv4s"]) - set(old["ipv4s"]) == {"8.8.4.4/32"}
+    new["ipv4s"].remove("8.8.4.4/32")
+    assert after == before
+
+
 def test_peer_ipv4_has_no_peers_for_a_single_node_or_none() -> None:
     """A one-node cluster (rehearsal) and an empty stack have no peers."""
     assert net.peer_ipv4(_configs("8.8.8.8")) == []

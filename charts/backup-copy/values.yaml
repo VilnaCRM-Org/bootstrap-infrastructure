@@ -14,5 +14,5 @@ backupCopy:
   buckets:
     # The objects of the databases need our key, from the Secret of the database backups.
     backups-pg: {schedule: "13,43 * * * *", sseKey: {name: backup-s3, key: sse-key}}
-  # The largest object lies here for a moment.
-  scratch: 5Gi
+  # The largest object, 5 GiB, lies here for a moment.
+  scratch: 6Gi

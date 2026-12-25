@@ -29,6 +29,7 @@ class FakeR2:
             lambda method, bucket, key: None
         )
         self.requests: list[Any] = []
+        self.body = lambda: io.BytesIO(b"<Error><Code>Refused</Code>secret</Error>")
 
     def bucket(self, name: str) -> r2.Bucket:
         """Open a bucket, and make it if it is new."""
@@ -51,10 +52,13 @@ class FakeR2:
         if isinstance(answer, Exception):
             raise answer
         objects = self.buckets[bucket]
-        if answer is None and method == "DELETE" and bucket in self.locked:
-            answer = 403
+        if answer is None and bucket in self.locked:
+            if method == "DELETE" or (method == "PUT" and key in objects):
+                answer = 403
         if answer is not None:
-            raise urllib.error.HTTPError(request.full_url, answer, "no", {}, None)  # type: ignore[arg-type]
+            raise urllib.error.HTTPError(
+                request.full_url, answer, "no", {}, self.body()
+            )  # type: ignore[arg-type]
         if method == "PUT":
             data = (
                 request.data.read() if hasattr(request.data, "read") else request.data

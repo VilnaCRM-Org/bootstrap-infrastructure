@@ -73,7 +73,7 @@ def test_every_drill_names_existing_tools_and_its_marks(drill: dict[str, Any]) -
     makefile = (ROOT / "Makefile").read_text("utf-8")
     for step in drill["steps"]:
         words = shlex.split(step.get("run", "make edge-tls-probe"))
-        assert words[0] in ("uv", "make", "kubectl")
+        assert words[0] in ("uv", "make", "kubectl", "pulumi")
         if words[0] == "uv":
             assert (ROOT / words[3]).is_file()
         if words[0] == "make":
@@ -93,6 +93,7 @@ def test_every_story_with_a_live_part_has_a_drill() -> None:
         "S29.4",
         "S36.13",
         "S36.14",
+        "S38.4",
         "S38.10",
         "S39.9",
         "S39.11",
@@ -133,7 +134,7 @@ def test_the_time_is_compared_with_its_limit(
     command = ["run", "demo", "--go", "--record", str(record), "--set", "node=main-1"]
     code = ld.main(
         command,
-        answers("y", "Y"),
+        answers("y", "Y", "y"),
         lambda argv: bool(ran.append(argv)),
         ticks(minutes * 60),
     )
@@ -146,7 +147,11 @@ def test_the_time_is_compared_with_its_limit(
 
 @pytest.mark.parametrize(
     ("texts", "result"),
-    [(("n",), "STOPPED"), (("y", ""), "STOPPED"), (("y", "y"), "FAILED")],
+    [
+        (("n",), "STOPPED"),
+        (("y", ""), "STOPPED"),
+        (("y", "y", "r", ""), "FAILED"),
+    ],
 )
 def test_a_stop_and_a_failure_end_the_drill_with_the_way_back(
     demo: dict[str, Any],
@@ -163,10 +168,29 @@ def test_a_stop_and_a_failure_end_the_drill_with_the_way_back(
     assert f"**{result}**" in record.read_text("utf-8")
 
 
+def test_a_failed_command_can_run_again_and_a_person_judges_the_output(
+    demo: dict[str, Any], tmp_path: Path
+) -> None:
+    """An API that still starts is no failure; a wrong list with exit code 0 is one."""
+    for last, status in (("y", 0), ("n", 1)):
+        codes = iter((1, 0))
+        command = ["run", "demo", "--go", "--set", "node=a"]
+        command += ["--record", str(tmp_path / last)]
+        ask = answers("y", "y", "r", last)
+        assert ld.main(command, ask, lambda argv, c=codes: next(c), ticks(1)) == status  # type: ignore[misc]
+
+
 def test_a_drill_without_a_limit_just_passes() -> None:
     """Some drills prove a refusal, not a time."""
     assert ld.verdict({}, {}, "done") == "**PASSED**"
     assert ld.page({"intro": [], "drills": [{**DRILL, "steps": []}]})
+
+
+def test_a_step_without_a_mark_has_no_time(tmp_path: Path) -> None:
+    """Only the two marked steps count for the limit."""
+    drill = {**DRILL, "steps": [{"do": "Look."}], "limit": None}
+    record = tmp_path / "record.md"
+    assert ld.walk(drill, {}, record, answers("y"), pytest.fail, ticks(1))
 
 
 @pytest.mark.parametrize(
@@ -174,6 +198,7 @@ def test_a_drill_without_a_limit_just_passes() -> None:
     [
         (["run", "other"], "no drill is named other"),
         (["run", "demo", "--set", "node=a b"], "without spaces"),
+        (["run", "demo", "--set", "node=--all"], "without spaces"),
         (["run", "demo", "--go"], "--set node="),
         (["run", "demo", "--go", "--set", "node=a"], "a new file"),
         (["run", "demo", "--go", "--set", "node=a", "--record", "/"], "a new file"),

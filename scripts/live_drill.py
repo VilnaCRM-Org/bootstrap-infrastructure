@@ -6,8 +6,9 @@ run   Show every step of one drill. With ``--go``: walk through it, run the comm
 page  Print docs/runbooks/live-drills.md, which is made from the same catalog.
 
 The catalog is docs/runbooks/live-drills.json. Without ``--go`` nothing runs. A command
-runs without a shell. After a failed command or a stop condition the drill ends with its
-way back. Exit codes: 0 passed or only shown, 1 stopped or over its limit, 2 usage.
+runs without a shell, and a person says if its output is right. A failed one can be run
+again; otherwise the drill ends with its way back.
+Exit codes: 0 passed or only shown, 1 stopped or over its limit, 2 usage.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "docs/runbooks/live-drills.json"
-SETTING = re.compile(r"([a-z_]+)=([A-Za-z0-9._/~:@+-]+)")
+SETTING = re.compile(r"([a-z_]+)=([A-Za-z0-9._/~:@+][A-Za-z0-9._/~:@+-]*)")
 SLOT = re.compile(r"\{([a-z_]+)\}")
 FIELDS = (
     "id",
@@ -104,19 +105,29 @@ def system_run(argv: Sequence[str]) -> int:
         return 127
 
 
-def do_step(command: str | None, ask: Ask, run: Run) -> str:
-    """Do one step; return how it ended: done, failed or stopped."""
+def yes(ask: Ask, question: str) -> bool:
+    """Ask; anything but y is a no."""
+    return ask(f"{question} [y = yes, anything else = stop] ").strip().lower() == "y"
+
+
+def do_step(command: str | None, ask: Ask, run: Run, clock: Clock) -> tuple[str, float]:
+    """Do one step; return how it ended (done, failed or stopped) and when."""
     if command is None:
-        answer = ask("Done? [y = done, anything else = stop] ")
-        return "done" if answer.strip().lower() == "y" else "stopped"
+        return ("done" if yes(ask, "Done?") else "stopped"), clock()
     print(f"     {command}")
-    answer = ask("Run it? [y = run, anything else = stop] ").strip().lower()
-    if answer != "y":
-        return "stopped"
+    if not yes(ask, "Run it?"):
+        return "stopped", clock()
     argv = [
-        str(Path(w).expanduser()) if w[:1] == "~" else w for w in shlex.split(command)
+        str(Path(word).expanduser()) if word[:1] == "~" else word
+        for word in shlex.split(command)
     ]
-    return "failed" if run(argv) else "done"
+    # An API that still starts refuses at once, so a failure may be tried again.
+    while run(argv):
+        if ask("It failed. [r = run again, anything else = stop] ").strip() != "r":
+            return "failed", clock()
+    ended = clock()
+    good = yes(ask, "Does the output show what the step says?")
+    return ("done" if good else "failed"), ended
 
 
 def stamp(seconds: float) -> str:
@@ -153,8 +164,7 @@ def walk(
     for number, step in enumerate(drill["steps"], 1):
         print(f"\n{number}. {step['do']}")
         command = fill(step["run"], settings) if "run" in step else None
-        state = do_step(command, ask, run)
-        now = clock()
+        state, now = do_step(command, ask, run, clock)
         if "mark" in step:
             times[step["mark"]] = now
         lines.append(f"| {stamp(now)} | {number}. {step['do']} | {state} |")

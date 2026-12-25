@@ -81,7 +81,8 @@ This is the network of the server, not of a pod. If 587 fails and 2525 or 465 is
 2. Look in Cloudflare for an SPF record (`v=spf1`) on the domain and a record `_dmarc`. A domain may have only **one** of
    each. If there is one, stop: merge the values first, the program would add a second one.
 3. Put the public values of the Brevo page into `contabo-clusters:mail`: the `brevo-code:…` text, the targets of
-   `brevo1._domainkey` and `brevo2._domainkey`, and `enabled: true`. Keep `dmarc: none` at first.
+   `brevo1._domainkey` and `brevo2._domainkey`, and `enabled: true`. Keep `dmarc: none` at first. Take that stack out of the
+   unit test `test_mail_is_off_in_both_committed_stacks` in the same pull request.
 4. Compare the SPF text of the program with the Brevo page. `v=spf1 include:spf.brevo.com ~all` follows an
    [example of Brevo](https://help.brevo.com/hc/en-us/articles/4414335084434-Merge-multiple-SPF-records). Brevo says that
    mails from its shared addresses need no SPF record of the domain, because its own return path passes SPF.

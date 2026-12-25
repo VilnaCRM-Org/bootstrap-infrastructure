@@ -2,6 +2,7 @@
 
 state-put    Encrypt the daily state exports to the custodians, store them in R2.
 state-check  Fail when the newest copy of a stack is older than 24 hours or damaged.
+state-open   Write the newest copy of a stack into a new folder, for an emergency.
 state-drill  Restore the newest copy with the key of one custodian into an empty
              backend on this computer, and require a preview without a difference.
 escrow-put   Encrypt a sealing key to the custodians and store it in ``key-escrow``.
@@ -10,8 +11,11 @@ escrow-open  Open that copy with the key of one custodian and write it as a new
 
 The custodians are in ``pulumi/clusters/custodians.json``, with public age keys. A state
 copy holds the export, encrypted with the passphrase of CI, and that passphrase.
-So it also works when GitHub and the password store of the owner are gone. No command
-prints a secret, and none writes one to a disk outside a private folder.
+Anyone can encrypt to a public key, so a copy is also signed: the key of the signature
+is derived from the passphrase of CI, its public half is ``stateKey`` in the same file,
+and the signature covers the stack and the time. So it also works when GitHub and the
+password store of the owner are gone.
+No command prints a secret, and none writes one to a disk outside a private folder.
 
 Exit codes: 0 good, 1 a problem, 2 usage. docs/custody.md is the runbook.
 """
@@ -25,6 +29,8 @@ import getpass
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess  # nosec B404 - fixed argv only, no shell
 import sys
 import tempfile
@@ -53,8 +59,10 @@ from _cluster_secrets_keys import (
 )
 from contabo_state_scan import fingerprint as state_fingerprint
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 # The package has no type information.
 pyrage: Any = _pyrage
@@ -64,6 +72,10 @@ ESCROW_BUCKET = "key-escrow"
 CONFIG_FILES = {"test": "Pulumi.rehearsal.yaml", "prod": "Pulumi.main.yaml"}
 CUSTODIANS = CLUSTERS_DIR / "custodians.json"
 MAX_AGE_HOURS = 24
+STATE_NAME = re.compile(
+    r"(?P<stack>[a-z]+)/(?P<time>[0-9]{8}T[0-9]{6}Z)\.[0-9a-f]{128}\.age"
+)
+NEW_FILE = os.O_CREAT | os.O_EXCL | os.O_WRONLY
 SECRET_KEY = "AGE-SECRET-KEY-"  # nosec B105 - the prefix of a key, not a key
 SCRATCH_PROJECT = "name: contabo-clusters\nruntime: yaml\n"
 
@@ -97,6 +109,43 @@ def identity(path: Path) -> Any:
         raise CustodyError(f"{path.name} is not a private key of age") from None
 
 
+def committed_keys(path: Path = CUSTODIANS) -> dict[str, Any]:
+    """Return the content of the file of custodians."""
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def signing_key(passphrase: str) -> ed25519.Ed25519PrivateKey:
+    """Derive the key that signs the state copies from the random CI passphrase."""
+    seed = HKDF(hashes.SHA256(), 32, None, b"vilnacrm state copy v1")
+    return ed25519.Ed25519PrivateKey.from_private_bytes(
+        seed.derive(passphrase.encode())
+    )
+
+
+def signed_text(folder: str, data: bytes) -> bytes:
+    """Return what a signature covers: the stack, the time and the content."""
+    return f"{folder}\n{hashlib.sha256(data).hexdigest()}".encode()
+
+
+def verified_time(item: r2.Item, stack: str) -> datetime.datetime:
+    """Return the time in the name of a state copy; its signature covers it."""
+    found = STATE_NAME.fullmatch(item.key)
+    if found is None or found["stack"] != stack:
+        raise CustodyError(f"{item.key} is not the name of a state copy")
+    return datetime.datetime.strptime(found["time"], "%Y%m%dT%H%M%S%z")
+
+
+def verify_state(name: str, data: bytes) -> None:
+    """Fail unless the copy was signed with the passphrase of CI."""
+    body, _dot, signature = name.removesuffix(".age").rpartition(".")
+    committed = committed_keys().get("stateKey") or ""
+    try:
+        public = ed25519.Ed25519PublicKey.from_public_bytes(bytes.fromhex(committed))
+        public.verify(bytes.fromhex(signature), signed_text(body, data))
+    except (ValueError, InvalidSignature):
+        raise CustodyError(f"{name} is damaged or not signed by CI") from None
+
+
 def store(bucket: r2.Bucket, name: str, data: bytes) -> None:
     """Write bytes as an object."""
     with tempfile.TemporaryDirectory(prefix="custody-") as folder:
@@ -106,14 +155,11 @@ def store(bucket: r2.Bucket, name: str, data: bytes) -> None:
 
 
 def load(bucket: r2.Bucket, item: r2.Item) -> bytes:
-    """Read an object and compare it with the SHA-256 in its name."""
+    """Read an object."""
     with tempfile.TemporaryDirectory(prefix="custody-") as folder:
         path = Path(folder) / "object"
         bucket.download(item, path)
-        data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != item.key.rpartition("-")[2][:-4]:
-        raise CustodyError(f"{item.key} is damaged: its checksum is another one")
-    return data
+        return path.read_bytes()
 
 
 def open_copy(data: bytes, key: Any) -> dict[str, str]:
@@ -129,9 +175,9 @@ def sealed(document: Mapping[str, str], keys: Sequence[Any]) -> bytes:
     return pyrage.encrypt(json.dumps(document).encode(), keys)
 
 
-def copy_name(folder: str, data: bytes, now: datetime.datetime) -> str:
-    """Return the name of a copy: its folder, the time and its SHA-256."""
-    return f"{folder}/{now:%Y%m%dT%H%M%SZ}-{hashlib.sha256(data).hexdigest()}.age"
+def copy_name(folder: str, now: datetime.datetime) -> str:
+    """Return the first part of the name of a copy: its folder and the time."""
+    return f"{folder}/{now:%Y%m%dT%H%M%SZ}"
 
 
 # ------------------------------------------------------------------------- state
@@ -143,7 +189,10 @@ def state_put(
     """Store the encrypted export of each stack."""
     if not passphrase:
         raise CustodyError("PULUMI_CONFIG_PASSPHRASE is not set")
-    keys = custodians()
+    keys, private = custodians(), signing_key(passphrase)
+    public = private.public_key().public_bytes_raw().hex()
+    if committed_keys().get("stateKey") != public:
+        raise CustodyError(f"commit this public key as stateKey: {public}")
     for stack in CONFIG_FILES:
         paths = list(exports.rglob(f"{stack}.json.gpg"))
         if len(paths) != 1:
@@ -152,22 +201,56 @@ def state_put(
         data = sealed(
             {"stack": stack, "export": export, "passphrase": passphrase}, keys
         )
-        name = copy_name(stack, data, now)
+        body = copy_name(stack, now)
+        name = f"{body}.{private.sign(signed_text(body, data)).hex()}.age"
         store(bucket, name, data)
         print(f"stored {name}")
 
 
 def newest(
-    bucket: r2.Bucket, stack: str, hours: int, now: datetime.datetime
+    bucket: r2.Bucket, stack: str, now: datetime.datetime, emergency: bool = False
 ) -> tuple[r2.Item, bytes]:
-    """Return the newest copy of a stack; fail when it is old or damaged."""
-    items = sorted(bucket.items(f"{stack}/"), key=lambda item: item.modified)
-    if not items:
-        raise CustodyError(f"there is no copy of {stack}")
-    age = now - items[-1].modified
-    if age > datetime.timedelta(hours=hours):
-        raise CustodyError(f"the newest copy of {stack} is older than {hours} hours")
-    return items[-1], load(bucket, items[-1])
+    """Return the newest copy of a stack; fail when it is old, damaged or forged.
+
+    In an emergency the age does not count, and a bad object is skipped, so that nobody
+    can hide the good copies behind it.
+    """
+    newest_first = sorted(
+        bucket.items(f"{stack}/"), key=lambda item: item.key, reverse=True
+    )
+    for item in newest_first:
+        try:
+            written = verified_time(item, stack)
+            data = load(bucket, item)
+            verify_state(item.key, data)
+        except CustodyError as error:
+            if not emergency:
+                raise
+            print(f"skipped: {error}", file=sys.stderr)
+            continue
+        if not emergency and now - written > datetime.timedelta(hours=MAX_AGE_HOURS):
+            raise CustodyError(
+                f"the newest copy of {stack} is older than {MAX_AGE_HOURS} hours"
+            )
+        return item, data
+    raise CustodyError(f"there is no copy of {stack}")
+
+
+def child_environment() -> dict[str, str]:
+    """Return the environment for gpg and Pulumi, without the keys of the copies."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("CUSTODY_")}
+
+
+def state_open(copy: Mapping[str, str], folder: Path) -> None:
+    """Write the encrypted export and its passphrase into a new private folder."""
+    folder.mkdir(mode=0o700)
+    for name, data in (
+        (f"{copy['stack']}.json.gpg", base64.b64decode(copy["export"])),
+        ("passphrase", copy["passphrase"].encode()),
+    ):
+        with os.fdopen(os.open(folder / name, NEW_FILE, 0o600), "wb") as sink:
+            sink.write(data)
+    print(f"wrote {folder}. It opens every secret: delete it after use")
 
 
 def system_run(argv: Sequence[str], environ: Mapping[str, str]) -> None:
@@ -184,7 +267,7 @@ def decrypt_export(copy: Mapping[str, str], work: Path, run: Runner) -> Path:
     secret.write_text(copy["passphrase"], encoding="utf-8")
     argv = ["gpg", "--batch", "--yes", "--quiet", "--pinentry-mode", "loopback"]
     argv += ["--passphrase-file", str(secret), "--output", str(plain)]
-    run([*argv, "--decrypt", str(encrypted)], os.environ)
+    run([*argv, "--decrypt", str(encrypted)], child_environment())
     return plain
 
 
@@ -205,7 +288,7 @@ def state_drill(
         (work / "backend").mkdir()
         (work / "Pulumi.yaml").write_text(SCRATCH_PROJECT, encoding="utf-8")
         environ = {
-            **os.environ,
+            **child_environment(),
             "PULUMI_BACKEND_URL": f"file://{work / 'backend'}",
             "PULUMI_CONFIG_PASSPHRASE": copy["passphrase"],
         }
@@ -222,7 +305,9 @@ def state_drill(
         if not preview:
             print(f"{stack}: NO PREVIEW, so the drill is not complete")
             return
-        config = str(CLUSTERS_DIR / CONFIG_FILES[stack])
+        # A copy, because Pulumi writes its salt into the file.
+        config = str(work / CONFIG_FILES[stack])
+        shutil.copyfile(CLUSTERS_DIR / CONFIG_FILES[stack], config)
         argv = ["pulumi", "-C", str(CLUSTERS_DIR), "--non-interactive", "preview"]
         argv += ["--stack", stack, "--config-file", config, "--expect-no-changes"]
         run(argv, environ)
@@ -241,21 +326,36 @@ def committed_fingerprint(environment: str) -> str:
     return digest
 
 
-def escrow_put(
-    bucket: r2.Bucket, environment: str, bundle: Path, prompt: Prompt
-) -> None:
+def escrow_put(bucket: r2.Bucket, args: argparse.Namespace, prompt: Prompt) -> None:
     """Store the sealing key; write nothing when its fingerprint is a wrong one."""
-    keys, wanted = custodians(), committed_fingerprint(environment)
-    key, cert = read_escrow(bundle, read_passphrase(prompt, confirm=False))
+    keys, wanted = custodians(), committed_fingerprint(args.environment)
+    key, cert = read_escrow(args.bundle, read_passphrase(prompt, confirm=False))
     if fingerprint(cert) != wanted:
         raise CustodyError("the fingerprint is not sealingCertSha256; nothing written")
-    folder = f"sealing-{environment}/{wanted}"
-    if next(bucket.items(f"{folder}/"), None) is not None:
-        raise CustodyError(f"{folder} is stored already, and it can never be deleted")
+    folder = f"sealing-{args.environment}/{wanted}"
+    if next(bucket.items(f"{folder}/"), None) is not None and not args.again:
+        raise CustodyError(f"{folder} is stored already; add --again for another copy")
+    if not args.go:
+        print(f"the key is the right one; would store it for ever below {folder}")
+        return
     data = sealed({"key": key_pem(key), "certificate": cert_pem(cert)}, keys)
-    name = copy_name(folder, data, r2.utc_now())
+    name = f"{copy_name(folder, r2.utc_now())}.age"
     store(bucket, name, data)
     print(f"stored {name}")
+
+
+def escrow_key(data: bytes, key: Any, wanted: str) -> tuple[Any, x509.Certificate]:
+    """Return the sealing key of one object, when it is the committed one."""
+    copy = open_copy(data, key)
+    private = serialization.load_pem_private_key(copy["key"].encode(), None)
+    cert = x509.load_pem_x509_certificate(copy["certificate"].encode())
+    if (
+        not isinstance(private, rsa.RSAPrivateKey)
+        or fingerprint(cert) != wanted
+        or private.public_key() != cert.public_key()
+    ):
+        raise CustodyError("the copy does not hold the key of sealingCertSha256")
+    return private, cert
 
 
 def escrow_open(
@@ -263,14 +363,16 @@ def escrow_open(
 ) -> None:
     """Write the stored sealing key as a new offline bundle."""
     directory, wanted = escrow_dir(folder), committed_fingerprint(environment)
-    item = next(bucket.items(f"sealing-{environment}/{wanted}/"), None)
-    if item is None:
-        raise CustodyError(f"the sealing key of {environment} is not in the escrow")
-    copy = open_copy(load(bucket, item), identity(key_file))
-    key = serialization.load_pem_private_key(copy["key"].encode(), None)
-    cert = x509.load_pem_x509_certificate(copy["certificate"].encode())
-    if not isinstance(key, rsa.RSAPrivateKey) or fingerprint(cert) != wanted:
-        raise CustodyError("the copy does not hold the key of sealingCertSha256")
+    own = identity(key_file)
+    # Nothing can be deleted there, so a bad object must not hide a good one.
+    for item in bucket.items(f"sealing-{environment}/{wanted}/"):
+        try:
+            key, cert = escrow_key(load(bucket, item), own, wanted)
+            break
+        except (CustodyError, ValueError, KeyError, TypeError, AttributeError) as error:
+            print(f"skipped {item.key}: {type(error).__name__}", file=sys.stderr)
+    else:
+        raise CustodyError(f"no good copy of the sealing key of {environment}")
     path = escrow_path(directory, environment, wanted)
     write_escrow(path, environment, key, cert, read_passphrase(prompt, confirm=True))
     print(f"fingerprint {wanted} matches sealingCertSha256; wrote {path}")
@@ -297,7 +399,13 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     drill = commands.add_parser("state-drill")
     drill.add_argument("--stack", choices=tuple(CONFIG_FILES), required=True)
     drill.add_argument("--no-preview", action="store_true")
+    drill.add_argument("--any-age", action="store_true", help="in an emergency")
+    opened = commands.add_parser("state-open")
+    opened.add_argument("--stack", choices=tuple(CONFIG_FILES), required=True)
+    opened.add_argument("--to", type=Path, required=True, help="a new folder")
     put = commands.add_parser("escrow-put")
+    put.add_argument("--go", action="store_true", help="really store it")
+    put.add_argument("--again", action="store_true", help="although one is there")
     put.add_argument("--bundle", type=Path, required=True)
     reopen = commands.add_parser("escrow-open")
     reopen.add_argument("--escrow-dir", required=True)
@@ -305,7 +413,7 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
         command.add_argument(
             "--environment", choices=tuple(CONFIG_FILES), required=True
         )
-    for command in (drill, reopen):
+    for command in (drill, opened, reopen):
         command.add_argument("--identity", type=Path, required=True)
     return parser.parse_args(argv)
 
@@ -318,11 +426,15 @@ def run_state(args: argparse.Namespace) -> None:
         state_put(bucket, args.exports, passphrase, now)
     elif args.command == "state-check":
         for stack in CONFIG_FILES:
-            item, _data = newest(bucket, stack, MAX_AGE_HOURS, now)
+            item, _data = newest(bucket, stack, now)
             print(f"good: {item.key}")
+    elif args.command == "state-open":
+        item, data = newest(bucket, args.stack, now, emergency=True)
+        print(f"the newest copy is {item.key[:21]}")
+        state_open(open_copy(data, identity(args.identity)), args.to)
     else:
         key = identity(args.identity)
-        _item, data = newest(bucket, args.stack, MAX_AGE_HOURS, now)
+        _item, data = newest(bucket, args.stack, now, args.any_age)
         state_drill(open_copy(data, key), args.stack, not args.no_preview)
 
 
@@ -330,7 +442,7 @@ def run_escrow(args: argparse.Namespace, prompt: Prompt) -> None:
     """Run one of the escrow commands."""
     bucket = open_bucket(ESCROW_BUCKET)
     if args.command == "escrow-put":
-        escrow_put(bucket, args.environment, args.bundle, prompt)
+        escrow_put(bucket, args, prompt)
     else:
         escrow_open(bucket, args.environment, args.identity, args.escrow_dir, prompt)
 

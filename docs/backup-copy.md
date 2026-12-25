@@ -10,7 +10,7 @@ overwrite it for 30 days. **Off until the owner switches it on.**
 | Databases of prod, `backups-pg` | The chart `charts/backup-copy` in the cluster | Every 30 minutes |
 
 The databases are copied in the cluster because each object is encrypted with a key of ours, which GitHub must not have. The etcd snapshots
-are **not** copied in the cluster, because a snapshot holds every Secret, so its token must not be there. An object is copied with the same
+are **not** copied there, because a snapshot holds the whole cluster. An object is copied with the same
 encryption.
 
 A database backup changes one of its files later (`backup.info`), and a locked object cannot change. So a copy is named
@@ -25,7 +25,12 @@ A database backup changes one of its files later (`backup.info`), and a locked o
 3. Set the repository variable `BACKUP_COPY_ENABLED` to `true`, start **Backup Copy** by hand, and see that it is green.
 4. The databases: the files of `charts/backup-copy` move into the add-on `databases` after
    [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905). Its Sealed Secret `backup-copy` needs two tokens: one that
-   reads `backups-pg`, and one for `backups-copy-locked`. **Do this before prod holds real data.**
+   reads `backups-pg`, and one for the locked bucket. **Do this before prod holds real data.** Two things must be solved first:
+   - **An own locked bucket for the databases.** Cloudflare has no token that writes and cannot read. With one bucket for both, a pod
+     that is broken into could read the etcd snapshots. This is a change of the bucket layout and its guard.
+   - The cleanup below.
+5. Set the repository variable `BACKUP_COPY_DATABASES` to `true`. Only this check, and no alert in the cluster, tells us that the copy of the
+   databases stopped. It runs with the etcd job, so it can take up to 6 hours.
 
 Way back: set the variable to anything else. The copies stay until somebody deletes them after their 30 days.
 
@@ -42,14 +47,15 @@ The issue "Copy of the backups failed or is late" names the run.
 | `no copy after an hour` | Start the workflow again. It copies whatever is missing |
 | `is empty, so there is no backup to copy` | The backup itself is gone or never ran. Look at [the inventory](r2-buckets.md#backup-inventory-and-alerts) first |
 | `HTTP 403` | The token was revoked or has another bucket |
-| `needs a multipart upload` | An object is larger than 5 GiB, which the script cannot write. Tell the maintainer: the copy is **not** complete |
+| `needs a multipart upload` | An object is larger than 5 GiB, which the script cannot write. It copies the others. Tell the maintainer: the copy is **not** complete |
 
 ## Restore from the copy
 
 Without `--go` each command only says what it would do. `COPY_ACCESS_KEY_ID` and `COPY_SECRET_ACCESS_KEY` hold a key pair that reads
 `backups-copy-locked`, `R2_ACCOUNT_ID` the account. For the databases also set `BACKUP_SSE_KEY`.
 
-Into an empty bucket, as the backups were at a time. The script refuses the buckets in use:
+Into an empty bucket, with the copies that were **made** before a time. A copy is up to an hour younger than its backup, so take a time at least
+an hour after the point that you want back. The script refuses the buckets in use:
 
 ```bash
 uv run python scripts/backup_copy.py restore --bucket backups-pg --before 2026-12-25T10:00:00Z --to-bucket <scratch bucket>
