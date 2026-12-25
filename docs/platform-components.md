@@ -1,0 +1,68 @@
+<!-- Written by `python scripts/platform_bundle.py table`; do not edit. The source is charts/vilna-platform/licences.yaml. -->
+
+# Components and licences
+
+| Component | Version | Licence | In the client bundle |
+| --- | --- | --- | --- |
+| `docker.io/bitnami/sealed-secrets-controller` | 0.41.2 | Apache-2.0 | yes |
+| `docker.io/cloudflare/cloudflared` | 2026.12.0 | Apache-2.0 | yes |
+| `docker.io/grafana/k6` | 1.8.3 | AGPL-3.0-only | no: Synthetic load of our own website, off in the chart vilna-service by default |
+| `docker.io/library/python` | 3.14.10-alpine3.24 | Python-2.0 | no: Status page of our own test cluster |
+| `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Uptime page of our own services |
+| `docker.io/prom/alertmanager` | v0.34.2 | Apache-2.0 | yes |
+| `docker.io/traefik` | v3.8.3 | MIT | yes |
+| `docker.io/victoriametrics/operator` | config-reloader-v0.76.0 | Apache-2.0 | yes |
+| `docker.io/victoriametrics/operator` | v0.76.0 | Apache-2.0 | yes |
+| `docker.io/victoriametrics/victoria-metrics` | v1.157.0 | Apache-2.0 | yes |
+| `docker.io/victoriametrics/vmagent` | v1.157.0 | Apache-2.0 | yes |
+| `docker.io/victoriametrics/vmalert` | v1.157.0 | Apache-2.0 | yes |
+| `docker.io/victoriametrics/vmalert-tool` | v1.157.0 | Apache-2.0 | no: Runs the rule tests in CI |
+| `ecr-public.aws.com/docker/library/redis` | 8.6.4-alpine | RSALv2 OR SSPL-1.0 OR AGPL-3.0-only | no: Cache of our own Argo CD; Redis 8 has no permissive licence |
+| `ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi` | v0.18.0 | Apache-2.0 | yes |
+| `ghcr.io/sigstore/policy-controller/policy-controller` | v0.15.1 | Apache-2.0 | yes |
+| `ghcr.io/skyhook-io/radar` | 1.23.1 | Apache-2.0 | no: Read-only view of our own clusters |
+| `ghcr.io/static-web-server/static-web-server` | 2.44.3 | MIT OR Apache-2.0 | no: Holding and status page of our own domains |
+| `ghcr.io/twin/gatus` | v5.38.0 | Apache-2.0 | no: Uptime page of our own services |
+| `quay.io/argoproj/argo-rollouts` | v1.10.2 | Apache-2.0 | yes |
+| `quay.io/argoproj/argocd` | v3.6.3 | Apache-2.0 | no: A client uses Helm or its own Argo CD |
+| `quay.io/jetstack/cert-manager-acmesolver` | v1.21.3 | Apache-2.0 | yes |
+| `quay.io/jetstack/cert-manager-cainjector` | v1.21.3 | Apache-2.0 | yes |
+| `quay.io/jetstack/cert-manager-controller` | v1.21.3 | Apache-2.0 | yes |
+| `quay.io/jetstack/cert-manager-webhook` | v1.21.3 | Apache-2.0 | yes |
+| `quay.io/mittwald/kubernetes-replicator` | v2.12.6 | Apache-2.0 | yes |
+| `registry.k8s.io/kube-state-metrics/kube-state-metrics` | v2.20.0 | Apache-2.0 | yes |
+| gateway-api (definitions) | - | Apache-2.0 | yes |
+| prometheus-operator-crds (definitions) | - | Apache-2.0 | yes |
+
+The licence is that of the program, not of every package in its image.
+
+## Languages
+
+| Component | Language | Reason |
+| --- | --- | --- |
+| `docker.io/bitnami/sealed-secrets-controller` | Go | - |
+| `docker.io/cloudflare/cloudflared` | Go | - |
+| `docker.io/grafana/k6` | Go | - |
+| `docker.io/library/python` | Python | Runs the small status page of our own test cluster; not in the bundle |
+| `docker.io/nginxinc/nginx-unprivileged` | C | Proxy in front of the uptime page of our own services; not in the bundle |
+| `docker.io/prom/alertmanager` | Go | - |
+| `docker.io/traefik` | Go | - |
+| `docker.io/victoriametrics/operator` | Go | - |
+| `docker.io/victoriametrics/victoria-metrics` | Go | - |
+| `docker.io/victoriametrics/vmagent` | Go | - |
+| `docker.io/victoriametrics/vmalert` | Go | - |
+| `docker.io/victoriametrics/vmalert-tool` | Go | - |
+| `ecr-public.aws.com/docker/library/redis` | C | Argo CD needs a Redis and is tested with this one; only a cache on our own clusters |
+| `ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi` | Go | - |
+| `ghcr.io/sigstore/policy-controller/policy-controller` | Go | - |
+| `ghcr.io/skyhook-io/radar` | Go | - |
+| `ghcr.io/static-web-server/static-web-server` | Rust | - |
+| `ghcr.io/twin/gatus` | Go | - |
+| `quay.io/argoproj/argo-rollouts` | Go | - |
+| `quay.io/argoproj/argocd` | Go | - |
+| `quay.io/jetstack/cert-manager-acmesolver` | Go | - |
+| `quay.io/jetstack/cert-manager-cainjector` | Go | - |
+| `quay.io/jetstack/cert-manager-controller` | Go | - |
+| `quay.io/jetstack/cert-manager-webhook` | Go | - |
+| `quay.io/mittwald/kubernetes-replicator` | Go | - |
+| `registry.k8s.io/kube-state-metrics/kube-state-metrics` | Go | - |

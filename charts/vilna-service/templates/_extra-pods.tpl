@@ -1,0 +1,108 @@
+{{/*
+What the pods of the migration, the workers and the route registration share (S7.5, S7.7).
+Each runs one container without a port. Their label app.kubernetes.io/name differs from the
+name of the service, so that no Service, PodDisruptionBudget or HPA of it selects them.
+*/}}
+
+{{/* Labels of one object. Receives the context with "name" and "part". */}}
+{{- define "vilna-service.extralabels" -}}
+{{- $v := mergeOverwrite (deepCopy .v) (dict "name" .name) -}}
+{{- $labels := include "vilna-service.labels" (dict "root" .root "v" $v) | fromYaml -}}
+{{- toYaml (set $labels "app.kubernetes.io/component" .part) -}}
+{{- end -}}
+
+{{/* Labels of its pods. Also receives "egress", in the shape of the value `egress`. */}}
+{{- define "vilna-service.extrapodlabels" -}}
+{{- $v := omit .v "egress" | deepCopy -}}
+{{- $_ := set $v "name" .name -}}
+{{- $_ := set $v "egress" (.egress | default dict) -}}
+{{- $labels := include "vilna-service.podLabels" (dict "root" .root "v" $v) | fromYaml -}}
+{{- toYaml (set $labels "app.kubernetes.io/component" .part) -}}
+{{- end -}}
+
+{{/*
+The variables of `config` as plain values, and whole Secrets by name. A hook runs before
+the ConfigMap of the same release exists, so it cannot read them from there.
+*/}}
+{{- define "vilna-service.extraenv" -}}
+{{- with .v.config -}}
+env:
+  {{- range $key, $value := . }}
+  - name: {{ $key | quote }}
+    value: {{ $value | quote }}
+  {{- end }}
+{{- end }}
+{{- with .secrets }}
+envFrom:
+  {{- range . }}
+  - secretRef:
+      name: {{ . | quote }}
+  {{- end }}
+{{- end }}
+{{- end -}}
+
+{{/* The pod settings that the admission baseline asks for. */}}
+{{- define "vilna-service.extrapodspec" -}}
+{{- with .v.priorityClassName -}}
+priorityClassName: {{ . | quote }}
+{{ end -}}
+automountServiceAccountToken: false
+enableServiceLinks: false
+securityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+{{- end -}}
+
+{{/* VS36 to VS47. */}}
+{{- define "vilna-service.validateextra" -}}
+{{- $v := .v -}}
+{{- $seen := dict -}}
+{{- if and $v.platformObjects.enabled (or $v.workers $v.migration.enabled $v.routeRegister.enabled) -}}
+{{- fail "vilna-service: workers, migration and routeRegister cannot be combined with platformObjects.enabled; the network policies of the chart do not cover their pods" -}}
+{{- end -}}
+{{- range $i, $worker := $v.workers -}}
+{{- $full := printf "%s-%s" $v.name $worker.name -}}
+{{- if gt (len $full) 63 -}}
+{{- fail (printf "vilna-service: workers[%d].name gives the name %q, which is longer than 63 characters" $i $full) -}}
+{{- end -}}
+{{- if hasKey $seen $worker.name -}}
+{{- fail (printf "vilna-service: workers[%d].name %q is used more than once" $i $worker.name) -}}
+{{- end -}}
+{{- $_ := set $seen $worker.name true -}}
+{{- if lt (int (default $worker.replicas $worker.maxReplicas)) (int $worker.replicas) -}}
+{{- fail (printf "vilna-service: workers[%d].maxReplicas (%d) must be at least replicas (%d)" $i (int $worker.maxReplicas) (int $worker.replicas)) -}}
+{{- end -}}
+{{- end -}}
+{{- $migration := $v.migration -}}
+{{- if $migration.enabled -}}
+{{- if gt (len (printf "%s-migrate" $v.name)) 63 -}}
+{{- fail (printf "vilna-service: name %q is too long for the migration Job; use at most 55 characters" $v.name) -}}
+{{- end -}}
+{{- if and (eq $migration.phase "expand") $migration.removes -}}
+{{- fail (printf "vilna-service: migration.phase expand must not remove anything, and migration.removes names %s; remove it in a later release with the phase contract" (join ", " $migration.removes)) -}}
+{{- end -}}
+{{- if and (eq $migration.phase "contract") (not $migration.removes) -}}
+{{- fail "vilna-service: migration.phase contract must name in migration.removes what it takes away" -}}
+{{- end -}}
+{{- range $item := $migration.removes -}}
+{{- if has $item $migration.codeNeeds -}}
+{{- fail (printf "vilna-service: migration.removes takes %q away, which migration.codeNeeds still names; expand first, and contract only when no running release needs it" $item) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $v.routeRegister.enabled -}}
+{{- if gt (len $v.name) 48 -}}
+{{- fail (printf "vilna-service: name %q is too long for the route registration; use at most 48 characters" $v.name) -}}
+{{- end -}}
+{{- if not $v.routeRegister.routes -}}
+{{- fail "vilna-service: routeRegister.enabled needs routeRegister.routes, the content of deploy/routes/<service>.json" -}}
+{{- end -}}
+{{- if not $v.routeRegister.image.digest -}}
+{{- fail "vilna-service: routeRegister.enabled needs routeRegister.image with repository and digest" -}}
+{{- end -}}
+{{- if not (dig "create" true ($v.serviceAccount | default dict)) -}}
+{{- fail "vilna-service: routeRegister.enabled needs serviceAccount.create true; the gateway trusts the ServiceAccount of the service, never the namespace default" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

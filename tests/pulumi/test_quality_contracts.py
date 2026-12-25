@@ -122,6 +122,13 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "release_pr",
         "release_record",
         "release_shape",
+        "_component_languages",
+        "_flag_kill",
+        "addon_exemptions",
+        "arm64_images",
+        "k3s_upgrades",
+        "platform_promotion",
+        "service_render_rules",
         "_script_support",
     ]
     assert deptry["known_first_party"] == expected_first_party  # nosec B101
@@ -148,7 +155,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         assert set(contract["forbidden_modules"]) <= scripts | outside, name
     platform = contracts["Platform checks do not reach into hosting or release code"]
     checks = {name for name in scripts if name.startswith("platform_")}
-    checks |= {"_bundle_images"}
+    checks |= {"_bundle_images", "_component_languages", "addon_exemptions"}
+    checks |= {"arm64_images", "k3s_upgrades", "service_render_rules"}
     assert {f"scripts.{name}" for name in checks} == set(platform["source_modules"])
     assert data["tool"]["vulture"]["min_confidence"] == 80
     assert data["tool"]["vulture"]["paths"] == ["pulumi", "scripts"]

@@ -372,6 +372,24 @@ passed and the rules let the App skip the approvals. So the same run tries every
 fails; the pull request stays open. Without the variable a person merges. The settings, their way back and their price are
 in [Automatic releases](automatic-releases.md).
 
+### A pull request that only switches flags off
+
+`release_shape.py --flag-kill` also lets the release App open a pull request that kills flags
+(FR-45). `service-ci.yml` **does not pass that option yet**: no service has flags, and
+`flag-kill.yml` does not exist (S9.7, S19). With it, exactly this passes:
+
+- one commit that changes one file, `deploy/flags/test.yaml` or `deploy/flags/prod.yaml`;
+- each changed flag is either as before with `disable: true`, or as before with the control
+  variation for everybody: in `defaultRule` and in each targeting rule, without percentages
+  and without `scheduledRollout`.
+
+The control variation is `off`, or the one that `metadata.control` of the flag names on `main`.
+In the test file a targeting rule with the name `qa-forced` stays as it is.
+
+The check computes the killed flag from the file on `main` and compares. So it does not matter
+who wrote the commit: such a pull request can only switch something off. No flag can be added,
+removed or switched on. A file with repeated keys, anchors or tags is refused.
+
 ### Proposed rules for `main`
 
 The same for `website` and `crm`. Since 2026-12-24 both have the first two. A bypass covers all rules of a

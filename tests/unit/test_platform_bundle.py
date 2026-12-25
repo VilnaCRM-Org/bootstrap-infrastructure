@@ -401,3 +401,21 @@ def test_main_reports_problems(
 
     assert pb.main(build, missing) == 1
     assert "cannot run helm" in capsys.readouterr().err
+
+
+def test_the_page_of_the_components_is_kept_fresh(tmp_path: Path) -> None:
+    for name in (pb.CHART, "platform"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).symlink_to(ROOT / name)
+    (tmp_path / "docs").mkdir()
+    page = tmp_path / pb.cl.PAGE
+    used = pb.Bundle(tmp_path, tmp_path / "work", "helm", "", Helm())
+    assert rules(pb.page_findings(used)) == {"PB010"}
+    assert pb.main(["--root", str(tmp_path), "table"], Helm()) == 0
+    assert page.read_bytes() == (ROOT / pb.cl.PAGE).read_bytes()
+    assert pb.page_findings(used) == []
+    page.write_text("old", encoding="utf-8")
+    assert rules(pb.page_findings(used)) == {"PB010"}
+    # A component without a licence is PB006, and no page can be written.
+    used.licences["images"] = {}
+    assert pb.page_findings(used) == []

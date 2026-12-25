@@ -455,3 +455,68 @@ def test_the_rulesets_leave_the_release_refs_to_the_app() -> None:
     }
     guide = (ROOT / "docs/service-release.md").read_text(encoding="utf-8")
     assert all(f"\ncreate {name}\n" in guide for name in documents)
+
+
+FLAGS = "deploy/flags/prod.yaml"
+FLAG = """website.banner:
+  variations: {"on": true, "off": false}
+  defaultRule: {variation: "on"}
+"""
+KILL = FLAG.replace('variation: "on"}', 'variation: "off"}')
+
+
+class FlagApi(Api):
+    """The release App changes a flag file and not the release."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        for commit, text in ((MAIN, FLAG), (BASE, FLAG), (HEAD, KILL)):
+            self.trees[commit][FLAGS] = ("100644", text)
+        self.trees[HEAD][rr.RELEASE_PATH] = self.trees[BASE][rr.RELEASE_PATH]
+
+    def _answer(self, path: str) -> Any:
+        name, _, commit = path.partition("?ref=")
+        if name != f"contents/{FLAGS}":
+            return super()._answer(path)
+        if FLAGS not in self.trees[commit]:
+            raise urllib.error.HTTPError("u", 404, "x", Message(), None)
+        text = self.trees[commit][FLAGS][1]
+        return {"content": base64.b64encode(text.encode()).decode(), "sha": "blob"}
+
+
+def test_a_kill_of_the_app_passes_only_when_it_is_switched_on(
+    capsys: Any, tmp_path: Path
+) -> None:
+    code, text = run(FlagApi(), capsys, tmp_path, "--flag-kill")
+    assert (code, text) == (0, "kills website.banner\nreleases nothing\n")
+    assert "a release changes only" in run(FlagApi(), capsys, tmp_path)[1]
+    assert "--flag-kill" not in WORKFLOW.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda a: a.put("src/a.ts", "x"), "changes one file"),
+        (second_commit, "changes one file"),
+        (lambda a: a.put(FLAGS, KILL, "120000"), "not an ordinary file"),
+        (lambda a: a.trees[HEAD].pop(FLAGS), "not an ordinary file"),
+        (lambda a: a.trees[BASE].pop(FLAGS), "not an ordinary file"),
+        (lambda a: a.put(FLAGS, FLAG + "website.new: {}\n"), "neither adds"),
+        (lambda a: a.put(rr.RELEASE_PATH, record(NEW)), "a release changes only"),
+        # A person pushed onto the branch of the App.
+        (lambda a: a.commits.insert(0, a.commit(LATER, BASE)), "changes one file"),
+    ],
+)
+def test_the_app_may_do_nothing_but_one_kill(
+    capsys: Any, tmp_path: Path, change: Any, reason: str
+) -> None:
+    api = FlagApi()
+    change(api)
+    code, text = run(api, capsys, tmp_path, "--flag-kill")
+    assert code == 1 and reason in text
+
+
+def test_a_release_still_passes_with_the_switch(
+    api: Api, capsys: Any, tmp_path: Path
+) -> None:
+    assert run(api, capsys, tmp_path, "--flag-kill")[0] == 0

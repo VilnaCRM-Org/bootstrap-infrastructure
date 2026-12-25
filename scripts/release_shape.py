@@ -9,9 +9,14 @@ none of its code. A pull request passes when
   record that is newer than the one on ``main``. With ``--artifacts`` the image and the
   chart must also be the signed artifacts of the commit that the record names.
 
+With ``--flag-kill`` the App may also open a pull request that only kills flags in one
+file of ``deploy/flags`` (_flag_kill.py). ``service-ci.yml`` does not pass it yet: no
+service has flags, and nothing opens such a pull request.
+
 Everything is read at the commit of the run, and the pull request once more at the end.
 
-Standard library only: the job installs nothing but cosign.
+Standard library only: the job installs nothing but cosign. ``--flag-kill`` needs
+PyYAML.
 """
 
 from __future__ import annotations
@@ -57,6 +62,7 @@ class Shape:
 
     github: GitHub
     service: str
+    flag_kill: bool = False
 
     @property
     def repo(self) -> str:
@@ -78,7 +84,9 @@ class Shape:
         main = main_commit(self.github, self.repo)
         change = Change(self.github, self.repo, main, head)
         record = None
-        if ours:
+        if ours and self.flag_kill and RELEASE_PATH not in change.names:
+            self._kill(change)
+        elif ours:
             record = self._release(change, main)
         elif RELEASE_PATH in change.names:
             self._placeholder(change)
@@ -90,6 +98,27 @@ class Shape:
         new = RELEASE_PATH not in change.before
         if not new or change.release_text() != placeholder(self.service):
             raise RefusedError(f"only {RELEASE_BOT} may change {RELEASE_PATH}")
+
+    def _kill(self, change: Change) -> None:
+        """Allow one commit that only switches flags off."""
+        from _flag_kill import KillError, check  # Needs PyYAML, a release does not.
+
+        if change.commits != [(change.head, [change.base])] or len(change.names) != 1:
+            raise RefusedError("a kill is one commit that changes one file")
+        (path,) = change.names
+        texts = []
+        for commit, files in (
+            (change.base, change.before),
+            (change.head, change.after),
+        ):
+            found = self.github.file(self.repo, path, commit)
+            if found is None or files.get(path, ("", ""))[0] != "100644":
+                raise RefusedError(f"{path} is not an ordinary file")
+            texts.append(found[0])
+        try:
+            print(f"kills {', '.join(check(path, *texts))}")
+        except KillError as error:
+            raise RefusedError(str(error)) from error
 
     def _release(self, change: Change, main: str) -> ReleaseRecord:
         record = parse(change.one_release(), self.service)
@@ -111,6 +140,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--number", type=int, required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--artifacts", action="store_true")
+    parser.add_argument("--flag-kill", action="store_true")
     parser.add_argument("--github-output", type=Path, required=True)
     return parser
 
@@ -121,7 +151,7 @@ def _run(
     match = REPO_RE.fullmatch(args.repo)
     if match is None or not github.token:
         raise RefusedError(f"needs a repository of {ORG} and GH_TOKEN")
-    record = Shape(github, match.group(1)).check(args.number, args.head)
+    record = Shape(github, match.group(1), args.flag_kill).check(args.number, args.head)
     if record is not None and args.artifacts:
         prove(github, Verifier(args.root, runner), record)
     return record

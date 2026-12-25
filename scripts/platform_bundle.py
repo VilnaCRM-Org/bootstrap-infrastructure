@@ -11,10 +11,11 @@ S7.9, S7.10, S23.3, S23.4 and S23.5 (docs/client-install.md).
 * PB003 an image that stays outside the mirror after ``mirror-values.yaml``;
 * PB004 an object that the schemas of Kubernetes refuse;
 * PB005 a switch with a wrong shape, or one that changes nothing or cannot run;
-* PB006 a missing licence, or one that must not be in the bundle;
+* PB006 a missing licence or language, or one that needs a recorded exception;
 * PB007 a component or switch that the guide does not explain;
 * PB008 a cloud credential in the default install;
-* PB009 a bundle without a runbook, or with a Pulumi file.
+* PB009 a bundle without a runbook, or with a Pulumi file;
+* PB010 a component page that was not written again (``table`` writes it).
 
 ``build`` writes the packaged chart and the bundle, a tar archive for a release.
 """
@@ -41,6 +42,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _bundle_images as bi  # noqa: E402
+import _component_languages as cl  # noqa: E402
 import _release_signatures as rs  # noqa: E402
 import platform_versions as pv  # noqa: E402
 
@@ -430,6 +432,19 @@ def unreviewed_signers(root: Path, runner: rs.Runner = rs.run) -> list[str]:
     return [commit for commit in listed if commit not in known]
 
 
+def page_findings(bundle: Bundle) -> list[Finding]:
+    """Compare the committed page of all components with a new one (S4.7)."""
+    path = bundle.root / cl.PAGE
+    try:
+        wanted = cl.page(bundle.licences, bundle.versions)
+    except KeyError:
+        return []  # A component without an entry has its own finding, PB006.
+    if path.is_file() and path.read_text(encoding="utf-8") == wanted:
+        return []
+    message = "is old; run python scripts/platform_bundle.py table"
+    return [Finding("PB010", cl.PAGE, message)]
+
+
 def check(bundle: Bundle) -> list[Finding]:
     """Return every problem of the chart, its switches, licences and bundle."""
     shipped: set[str] = set()
@@ -437,8 +452,12 @@ def check(bundle: Bundle) -> list[Finding]:
     findings += switch_findings(bundle)
     findings += [
         Finding("PB006", "licences.yaml", problem)
-        for problem in bi.licence_problems(bundle.licences, bundle.versions, shipped)
+        for problem in (
+            *bi.licence_problems(bundle.licences, bundle.versions, shipped),
+            *cl.problems(bundle.licences),
+        )
     ]
+    findings += page_findings(bundle)
     findings += guide_findings(bundle)
     if not findings:
         with tarfile.open(build(bundle, bundle.work / "out")) as tar:
@@ -453,6 +472,7 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     test = commands.add_parser("check")
     test.add_argument("--kubeconform", required=True)
+    commands.add_parser("table", help=f"write {cl.PAGE}")
     commands.add_parser("signers", help="check the commits that may sign")
     make = commands.add_parser("build")
     make.add_argument("--out", type=Path, required=True)
@@ -475,6 +495,10 @@ def _execute(args: argparse.Namespace, work: Path, runner: Runner) -> int:
         return _signers(args.root)
     kubeconform = getattr(args, "kubeconform", "")
     bundle = Bundle(args.root, work, args.helm, kubeconform, runner)
+    if args.command == "table":
+        text = cl.page(bundle.licences, bundle.versions)
+        (args.root / cl.PAGE).write_text(text, encoding="utf-8")
+        return 0
     if args.command == "stage":
         shutil.copytree(bundle.chart, args.out)
         return 0

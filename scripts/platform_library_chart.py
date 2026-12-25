@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import platform_chart_admission as admission  # noqa: E402
 import platform_chart_admission_cases as cases  # noqa: E402
 import platform_versions as pv  # noqa: E402
+import service_render_rules as render_rules  # noqa: E402
 from platform_library_chart_crd import (  # noqa: E402
     _crd_schemas,
     _read_crd,
@@ -544,6 +545,19 @@ def _admission(ctx: Context) -> list[Finding]:
     return found
 
 
+def _budgets(ctx: Context) -> list[Finding]:
+    """Every workload with two or more pods has a PodDisruptionBudget (FR-37).
+
+    Renders that LC007 already reported as missing are skipped.
+    """
+    return [
+        Finding("LC013", f"{CONSUMER}/values/valid/{path.name}", problem)
+        for path in ctx.rendered
+        if path.is_file()
+        for problem in render_rules.problems_of_file(path)
+    ]
+
+
 def _unittest(ctx: Context) -> list[Finding]:
     result = _helm(ctx, "unittest", str(ctx.consumer))
     return _failure("LC009", CONSUMER, result, "helm unittest failed")
@@ -559,6 +573,7 @@ STEPS: tuple[tuple[str, Callable[[Context], list[Finding]]], ...] = (
     ("LC007", _kubeconform),
     ("LC011", _route_backends_check),
     ("LC012", _admission),
+    ("LC013", _budgets),
     ("LC008", _check_invalid),
     ("LC009", _unittest),
     ("LC010", _check_aliased),
@@ -582,6 +597,7 @@ CHECK_FILES = {
     "LC009": CONSUMER,
     "LC010": f"{ALIASED}/values/invalid",
     "LC012": f"{CONSUMER}/values/valid",
+    "LC013": f"{CONSUMER}/values/valid",
 }
 
 

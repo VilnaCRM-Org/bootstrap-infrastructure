@@ -1,0 +1,43 @@
+suite: route registration (S7.7)
+templates:
+  - templates/all.yaml
+tests:
+  - it: registers the routes in the last step, after all traffic goes to the new version
+    values: [../values/valid/route-register.yaml]
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - lengthEqual: {path: spec.strategy.canary.steps, count: 6}
+      - equal: {path: 'spec.strategy.canary.steps[4]', value: {setWeight: 100}}
+      - equal: {path: 'spec.strategy.canary.steps[5]', value: {analysis: {templates: [{templateName: route-register}]}}}
+      # Without this a change of the routes alone would never run the steps.
+      - matchRegex: {path: 'spec.template.metadata.annotations["checksum/routes"]', pattern: '^[0-9a-f]{64}$'}
+  - it: comes after the measured steps of a canary with analysis
+    values: [../values/valid/canary-analysis.yaml, ../values/valid/route-register.yaml]
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal: {path: 'spec.strategy.canary.steps[3].analysis.templates[0].templateName', value: error-rate}
+      - equal: {path: 'spec.strategy.canary.steps[4]', value: {setWeight: 100}}
+      - equal: {path: 'spec.strategy.canary.steps[5]', value: {analysis: {templates: [{templateName: route-register}]}}}
+  - it: runs the client of the gateway with a token for the gateway only
+    values: [../values/valid/route-register.yaml]
+    documentSelector: {path: kind, value: AnalysisTemplate}
+    asserts:
+      - equal: {path: metadata.name, value: route-register}
+      - equal: {path: 'spec.metrics[0].count', value: 1}
+      - equal: {path: 'spec.metrics[0].failureLimit', value: 0}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.template.spec.serviceAccountName', value: user-service}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.template.spec.automountServiceAccountToken', value: false}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.template.spec.volumes[1].projected.sources', value: [{serviceAccountToken: {audience: api-gateway, expirationSeconds: 600, path: token}}]}
+      - isSubset: {path: 'spec.metrics[0].provider.job.spec.template.metadata.labels', content: {app.kubernetes.io/name: user-service-route-register, vilna.io/egress-gateway-control: "true"}}
+  - it: writes the route file as JSON
+    values: [../values/valid/route-register.yaml]
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: metadata.name, value: user-service-routes}
+      - equal: {path: 'data["routes.json"]', value: '{"routes":[{"methods":["GET","POST"],"path":"/api/users"}],"service":"user-service"}'}
+  - it: adds no step and no checksum by default
+    values: [../values/valid/minimal.yaml]
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - lengthEqual: {path: spec.strategy.canary.steps, count: 4}
+      - notExists: {path: 'spec.template.metadata.annotations["checksum/routes"]'}

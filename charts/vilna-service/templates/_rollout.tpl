@@ -140,6 +140,9 @@ spec:
         {{- toYaml (list $step) | nindent 8 }}
         {{- end }}
         {{- end }}
+        {{- if $v.routeRegister.enabled }}
+        {{- include "vilna-service.routesteps" . | nindent 8 }}
+        {{- end }}
   template:
     metadata:
       labels:
@@ -148,6 +151,10 @@ spec:
         vilna.io/drain-seconds: {{ int $v.drainSeconds | quote }}
         {{- if $v.config }}
         checksum/config: {{ toJson $v.config | sha256sum | quote }}
+        {{- end }}
+        {{- if $v.routeRegister.enabled }}
+        # A change of the routes alone must also run the canary, which registers them.
+        checksum/routes: {{ toJson $v.routeRegister.routes | sha256sum | quote }}
         {{- end }}
     spec:
       {{- if dig "create" true $sa }}

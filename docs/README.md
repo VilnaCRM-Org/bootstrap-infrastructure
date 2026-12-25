@@ -215,6 +215,12 @@ Continuous integration runs automatically on every pull request. You can also va
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).
 
+- [Age and upgrades of Kubernetes](k3s-upgrades.md) describes the 90-day rule, the record of
+  upgrades and the wait between test and prod.
+- [Promotion of the platform](platform-promotion.md) describes how platform changes could wait
+  in test first. It is off, and the owner decides.
+- [Platform components](platform-components.md) lists version, licence and language of each component.
+
 ## SRE Operations
 
 Use the [SRE operations guide](sre-operations.md) for daily work, the entry to each

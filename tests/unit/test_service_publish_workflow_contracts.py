@@ -83,12 +83,13 @@ def test_workflow_is_reusable_only_with_the_documented_interface() -> None:
         "chart",
         "build-args",
         "build-contexts",
+        "smoke-target",
         "signing-key",
         "expect-signing-key-failure",
         "expect-critical-finding",
     }
     assert inputs["expect-critical-finding"]["default"] is False
-    for name in ("build-args", "build-contexts"):
+    for name in ("build-args", "build-contexts", "smoke-target"):
         assert inputs[name]["default"] == "" and inputs[name]["type"] == "string"
     assert inputs["chart"]["default"] == "" and inputs["chart"]["type"] == "string"
     assert inputs["signing-key"]["default"] == "auto"
@@ -180,6 +181,7 @@ def test_untrusted_context_reaches_the_workflow_only_through_env_or_with() -> No
         "INPUT_CHART": "${{ inputs.chart }}",
         "INPUT_BUILD_ARGS": "${{ inputs.build-args }}",
         "INPUT_BUILD_CONTEXTS": "${{ inputs.build-contexts }}",
+        "INPUT_SMOKE_TARGET": "${{ inputs.smoke-target }}",
         "INPUT_SIGNING_KEY": "${{ inputs.signing-key }}",
         "INPUT_EXPECT_KEY_FAILURE": "${{ inputs.expect-signing-key-failure }}",
         "INPUT_EXPECT_CRITICAL": "${{ inputs.expect-critical-finding }}",
@@ -316,7 +318,7 @@ def test_expect_failure_assertion_checks_arm64_error_amd64_done_and_catalog() ->
         '[[ "$BUILD_STATUS" -ne 0 ]]',
         "find_step linux/arm64",
         "find_step linux/amd64",
-        '$2 == "[" platform && $4 == "RUN"',
+        '$2 == "[" platform && ($4 == "RUN" || $5 == "RUN")',
         'grep -Eq "^#${arm_step} ERROR" "$log"',
         'grep -Eq "^#${amd_step} DONE" "$log"',
         '[[ "$arm_command" == "$amd_command" ]]',
@@ -433,7 +435,13 @@ def test_selftest_wiring() -> None:
     assert workflow["concurrency"]["cancel-in-progress"] is True
     assert "github.workflow" in workflow["concurrency"]["group"]
     jobs = workflow["jobs"]
-    tested = ["ok", "arm64-fails", "critical-finding", "key-missing"]
+    tested = [
+        "ok",
+        "arm64-fails",
+        "arm64-smoke-fails",
+        "critical-finding",
+        "key-missing",
+    ]
     assert list(jobs) == ["changes", *tested, "assert"]
     assert jobs["changes"]["name"] == "Detect changes"
     for name in tested:
@@ -459,7 +467,14 @@ def test_selftest_wiring() -> None:
             "&& 'tests/fixtures/service-publish/chart' || '' }}"
         ),
         "build-args": "COMMIT_SHA=${{ github.sha }}\n",
+        "smoke-target": "smoke",
         "build-contexts": f"predecessor={PREDECESSOR}\n",
+    }
+    assert jobs["arm64-smoke-fails"]["with"] == {
+        "context": "tests/fixtures/service-publish/arm64-smoke-fails",
+        "target": "local",
+        "smoke-target": "smoke",
+        "expect-build-failure": True,
     }
     assert jobs["arm64-fails"]["with"] == {
         "context": "tests/fixtures/service-publish/arm64-fails",
@@ -509,13 +524,17 @@ def test_fixture_chart_is_named_like_the_repository_and_has_no_templates() -> No
 def test_fixtures_pin_the_base_image_and_only_arm64_can_fail() -> None:
     ok = (FIXTURES / "ok/Dockerfile").read_text(encoding="utf-8").splitlines()
     assert ok[0] == "FROM scratch AS predecessor"
-    assert ok[2] == BASE_IMAGE and "RUN uname -m > /arch" in ok
+    assert ok[2] == f"{BASE_IMAGE} AS release" and "RUN uname -m > /arch" in ok
     assert "COPY --from=predecessor /etc/passwd /predecessor-passwd" in ok
     failing = (FIXTURES / "arm64-fails/Dockerfile").read_text(encoding="utf-8")
     assert failing.splitlines()[0] == BASE_IMAGE
     run = 'RUN if [ "$(uname -m)" = aarch64 ]; then sleep 20; exit 1; fi'
     assert run in failing.splitlines()
-    for name in ("ok", "arm64-fails", "critical-finding"):
+    smoke = (FIXTURES / "arm64-smoke-fails/Dockerfile").read_text(encoding="utf-8")
+    assert smoke.splitlines()[0] == f"{BASE_IMAGE} AS release"
+    # The only RUN step is the smoke test, or the assertion would look at another one.
+    assert [line for line in smoke.splitlines() if line.startswith("RUN")] == [run]
+    for name in ("ok", "arm64-fails", "arm64-smoke-fails", "critical-finding"):
         lines = (FIXTURES / name / "Dockerfile").read_text().splitlines()
         assert lines[-2:] == ["USER 65534", "HEALTHCHECK NONE"]
 
@@ -532,6 +551,7 @@ def run_resolve(tmp_path: Path, **overrides: str) -> tuple[int, dict[str, str]]:
         "INPUT_CHART": "",
         "INPUT_BUILD_ARGS": "",
         "INPUT_BUILD_CONTEXTS": "",
+        "INPUT_SMOKE_TARGET": "",
         "INPUT_SIGNING_KEY": "auto",
         "INPUT_EXPECT_KEY_FAILURE": "false",
         "INPUT_EXPECT_CRITICAL": "false",
@@ -770,7 +790,11 @@ def test_names_that_only_contain_a_reserved_word_are_accepted(
 
 
 def run_confine(
-    workspace: Path, context: str, dockerfile: str = "Dockerfile", chart: str = ""
+    workspace: Path,
+    context: str,
+    dockerfile: str = "Dockerfile",
+    chart: str = "",
+    smoke: str = "",
 ) -> int:
     bash = shutil.which("bash")
     assert bash is not None
@@ -782,6 +806,7 @@ def run_confine(
             "CONTEXT": context,
             "DOCKERFILE": dockerfile,
             "CHART": chart,
+            "SMOKE_TARGET": smoke,
         },
         cwd=workspace,
         capture_output=True,
@@ -802,7 +827,27 @@ def test_confine_step_runs_right_after_checkout_and_reads_resolved_outputs() -> 
         "CONTEXT": "${{ steps.resolve.outputs.context }}",
         "DOCKERFILE": "${{ steps.resolve.outputs.dockerfile }}",
         "CHART": "${{ steps.resolve.outputs.chart }}",
+        "SMOKE_TARGET": "${{ steps.resolve.outputs.smoke_target }}",
     }
+
+
+@pytest.mark.parametrize(
+    ("dockerfile", "code"),
+    [
+        ("FROM a AS release\nFROM release AS smoke\nFROM release\n", 0),
+        ("from --platform=$P a as Smoke\nFROM b AS release\n", 0),
+        # The last stage would be published, with the test in it.
+        ("FROM a AS release\nFROM release AS smoke\n", 1),
+        ("FROM a AS release\nFROM release\n", 1),
+        ("FROM a AS smoke\nFROM a AS SMOKE\n", 1),
+    ],
+)
+def test_the_smoke_stage_exists_and_is_not_the_last(
+    tmp_path: Path, dockerfile: str, code: int
+) -> None:
+    (tmp_path / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+    assert run_confine(tmp_path, ".", smoke="smoke") == code
+    assert run_confine(tmp_path, ".") == 0
 
 
 def test_confine_step_accepts_normal_paths(tmp_path: Path) -> None:
@@ -969,9 +1014,12 @@ def run_step(
 # Build arguments and named contexts
 
 
-def run_build(tmp_path: Path, build_args: str, contexts: str) -> list[str]:
+def run_build(
+    tmp_path: Path, build_args: str, contexts: str, smoke: str = "", stub: str = ""
+) -> list[str]:
     calls = tmp_path / "docker-args"
-    write_stub(tmp_path / "bin", "docker", f"printf '%s\\n' \"$@\" > '{calls}'\n")
+    body = f"printf '%s\\n' \"$@\" >> '{calls}'\n{stub}"
+    write_stub(tmp_path / "bin", "docker", body)
     result, out = run_step(
         tmp_path,
         "Build and push by digest",
@@ -982,14 +1030,15 @@ def run_build(tmp_path: Path, build_args: str, contexts: str) -> list[str]:
             "EXPECT_FAILURE": "false",
             "BUILD_ARGS": build_args,
             "BUILD_CONTEXTS": contexts,
+            "SMOKE_TARGET": smoke,
             "SYFT_SCANNER_IMAGE": "scanner",
             "GITHUB_SERVER_URL": "https://github.com",
             "GITHUB_REPOSITORY": "VilnaCRM-Org/website",
             "GITHUB_SHA": SHA,
         },
     )
-    assert result.returncode == 0, result.stderr
-    assert out["status"] == "0"
+    assert result.returncode == int(out["status"]), result.stderr
+    assert (result.returncode == 0) is not bool(stub)
     return calls.read_text(encoding="utf-8").splitlines()
 
 
@@ -1006,6 +1055,36 @@ def test_build_step_adds_nothing_without_entries(tmp_path: Path) -> None:
     calls = run_build(tmp_path, "", "")
     assert "--build-arg" not in calls and "--build-context" not in calls
     assert "" not in calls
+    assert calls.count("build") == 1 and "--target" not in calls
+
+
+def test_the_smoke_test_of_both_platforms_runs_before_the_push(tmp_path: Path) -> None:
+    calls = run_build(tmp_path, f"COMMIT_SHA={SHA}", "", "smoke")
+    second = calls.index("build", 2)
+    first, push = calls[:second], calls[second:]
+    assert calls.count("build") == 2
+    for call in (first, push):
+        assert call[call.index("--platform") + 1] == "linux/amd64,linux/arm64"
+        assert f"COMMIT_SHA={SHA}" in call
+    assert first[first.index("--target") + 1] == "smoke"
+    assert first[first.index("--output") + 1] == "type=cacheonly"
+    assert "--target" not in push and "push=true" in push[push.index("--output") + 1]
+
+
+def test_a_failed_smoke_test_pushes_nothing(tmp_path: Path) -> None:
+    calls = run_build(tmp_path, "", "", "smoke", "exit 7")
+    assert calls.count("build") == 1 and "type=cacheonly" in calls
+    assert not [item for item in calls if "push" in item]
+
+
+@pytest.mark.parametrize("name", ["Smoke", "-smoke", "a b", "smoke\nx", "$(id)"])
+def test_an_invalid_smoke_target_fails_before_any_output(
+    tmp_path: Path, name: str
+) -> None:
+    code, out = run_resolve(tmp_path, INPUT_SMOKE_TARGET=name)
+    assert code == 1 and out == {}
+    code, out = run_resolve(tmp_path, INPUT_SMOKE_TARGET="smoke")
+    assert code == 0 and out["smoke_target"] == "smoke"
 
 
 def seed_platform_check(

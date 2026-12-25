@@ -1,0 +1,16 @@
+# The routes in the API gateway as the last canary step (S7.7).
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  routeRegister:
+    enabled: true
+    image:
+      repository: ghcr.io/vilnacrm-org/api-gateway
+      digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    command: [gateway-routes, apply]
+    routes:
+      service: user-service
+      routes:
+        - {path: /api/users, methods: [GET, POST]}
