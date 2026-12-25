@@ -25,6 +25,8 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: cloudflared
     - server: https://kubernetes.default.svc
+      namespace: crm
+    - server: https://kubernetes.default.svc
       namespace: crm-test
     - server: https://kubernetes.default.svc
       namespace: edge

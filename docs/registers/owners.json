@@ -51,6 +51,7 @@
     "argocd": "platform",
     "cert-manager": "platform",
     "cloudflared": "platform",
+    "cluster-view": "platform",
     "edge": "platform",
     "flags": "platform",
     "holding-page": "platform",

@@ -22,7 +22,7 @@ tests:
         template: templates/networkpolicy.yaml
         documentSelector: {path: metadata.name, value: alertmanager}
       - equal:
-          path: 'spec.groups[2].rules[0]'
+          path: 'spec.groups[3].rules[0]'
           value:
             alert: AlertsReachNobody
             expr: vector(1)
@@ -36,7 +36,7 @@ tests:
     template: templates/rules.yaml
     asserts:
       - equal:
-          path: 'spec.groups[2].rules[1]'
+          path: 'spec.groups[3].rules[1]'
           value:
             alert: TestAlert
             expr: vector(1)
@@ -59,7 +59,7 @@ tests:
         documentIndex: 1
       - hasDocuments: {count: 2}
         template: templates/alerting.yaml
-      - notEqual: {path: 'spec.groups[2].rules[0].alert', value: AlertsReachNobody}
+      - notEqual: {path: 'spec.groups[3].rules[0].alert', value: AlertsReachNobody}
         template: templates/rules.yaml
   - it: with a receiver only HTTPS to public addresses opens
     set:
@@ -87,9 +87,9 @@ tests:
       - matchRegex: {path: spec.configRawYaml, pattern: 'url_file: /etc/vm/secrets/alertmanager-heartbeat/url'}
         template: templates/alerting.yaml
         documentIndex: 1
-      - equal: {path: 'spec.groups[2].rules[0].alert', value: AlertsReachNobody}
+      - equal: {path: 'spec.groups[3].rules[0].alert', value: AlertsReachNobody}
         template: templates/rules.yaml
-      - equal: {path: 'spec.groups[2].rules[1].alert', value: Heartbeat}
+      - equal: {path: 'spec.groups[3].rules[1].alert', value: Heartbeat}
         template: templates/rules.yaml
   - it: Slack without a channel does not render
     set: {alertmanager.receiver: slack, alertmanager.slack.channel: ""}

@@ -10,6 +10,8 @@ namespaces:
     enabled: false
   cert-manager:
     enabled: false
+  cluster-view:
+    enabled: false
   edge:
     enabled: false
   flags:

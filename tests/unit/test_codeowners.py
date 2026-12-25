@@ -28,6 +28,7 @@ OWNED = (
     "/pyproject.toml",
     "/uv.lock",
     "/tests/fixtures/contabo_guard/",
+    "/tests/unit/test_cluster_view.py",
     "/tests/unit/test_contabo_clusters_zero_trust_program.py",
     "/tests/unit/test_contabo_guard_battery.py",
     "/tests/unit/test_contabo_preapply_guard.py",

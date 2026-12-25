@@ -151,9 +151,16 @@ PUBLIC_KEYS = {
     "api": "api.",
     "shadow-api": "shadow-api.",
     "flags": "flags.",
-    "uptime": "uptime.",
 }
-# The public uptime page (issue 475), refused for the prod stack as well.
+# The public uptime page (issue 475), an independent copy as well. It runs in the test
+# cluster under a host of the prod zone: the only record that may point to the tunnel of
+# another stack, and the only rule for a host of another zone.
+ZT_UPTIME_HOST = "uptime.vilnacrm.com"
+ZT_UPTIME_DNS_STACK = "main"
+ZT_UPTIME_ROUTE_STACK = "rehearsal"
+ZT_UPTIME_SETTING_KEYS = frozenset({"enabled", "tunnelId"})
+ZT_TUNNEL_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+ZT_UPTIME_RECORD = "zt-dns-uptime-page"
 ZT_UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
 PUBLIC_SETTING_KEYS = frozenset(
     {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
@@ -161,12 +168,25 @@ PUBLIC_SETTING_KEYS = frozenset(
 # Loss of the prod site (issue 645), an independent copy as well.
 STAND_IN_ZONES = frozenset({"vilnacrm.com"})
 STAND_IN_TARGET_STACK = "main"
-TUNNEL_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # The status page of the test cluster (issue 384), an independent copy as well.
 ZT_STATUS_KEY = "status-page"
 ZT_STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
 ZT_STATUS_REFUSED_STACK = "main"
 ZT_STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
+# The cluster view (issue 375), an independent copy as well.
+ZT_VIEW_KEY = "cluster-view"
+ZT_VIEW_LABEL = "cluster"
+ZT_VIEW_SERVICE = "http://cluster-view.cluster-view.svc.cluster.local:80"
+ZT_VIEW_SETTING_KEYS = frozenset({"enabled", "serve", "teamDomain"})
+ZT_VIEW_AGENT_LOGIN = {
+    "enabled": True,
+    "dynamicClientRegistration": {
+        "enabled": True,
+        "allowAnyOnLocalhost": True,
+        "allowAnyOnLoopback": True,
+    },
+    "grant": {"accessTokenLifetime": "15m", "sessionDuration": "8h"},
+}
 ZT_TEAM_DOMAIN = re.compile(
     r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 )
@@ -954,6 +974,14 @@ class StackConfig:
     status_page: bool = False
     # Team of ``zeroTrust.statusPage.teamDomain``: the connector checks the login too.
     status_access_team: str | None = None
+    # Team of ``zeroTrust.clusterView.teamDomain`` (issue 375), None while the view is
+    # off. ``view_serve`` adds its ingress rule.
+    view_access_team: str | None = None
+    view_serve: bool = False
+    # ``zeroTrust.uptimePage`` (issue 475): the committed id of the tunnel of the test
+    # stack, also while the page is off, and whether this stack declares its part.
+    uptime_tunnel: str | None = None
+    uptime_page: bool = False
 
 
 def stack_name(path: Path) -> str:
@@ -1225,6 +1253,8 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, stack, label),
         **_parse_status_page(config, stack, label),
+        **_parse_cluster_view(config, label),
+        **_parse_uptime_page(config, stack, label),
     )
 
 
@@ -1275,7 +1305,7 @@ def _parse_stand_in(raw: Mapping[str, Any], stack: str, label: str) -> dict[str,
             f"and must be one of {sorted(STAND_IN_ZONES)}"
         )
     if tunnel_id is not None and not (
-        prod and isinstance(tunnel_id, str) and TUNNEL_ID.fullmatch(tunnel_id)
+        prod and isinstance(tunnel_id, str) and ZT_TUNNEL_ID.fullmatch(tunnel_id)
     ):
         raise GuardInputError(
             f"{label} zeroTrust.publicHosts.standInTunnel is only for the prod "
@@ -1306,10 +1336,6 @@ def _parse_public_hosts(
             )
         return {}
     keys = _public_host_keys(raw.get("hosts"), label)
-    if "uptime" in keys and stack == ZT_STATUS_REFUSED_STACK:
-        raise GuardInputError(
-            f"{label} zeroTrust.publicHosts.hosts: uptime is only for the test cluster"
-        )
     serve = raw.get("serve") is True
     edge = raw.get("edgeService")
     if serve and edge not in EDGE_SERVICES:
@@ -1367,6 +1393,100 @@ def _parse_status_page(
         )
     team = domain.partition(".")[0] if domain else None
     return {"status_page": True, "status_access_team": team}
+
+
+def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+    """Return the cluster view fields (issue 375).
+
+    Mirrors the program: ``serve`` needs ``enabled``, which needs ``teamDomain``, so a
+    route without the login check of the connector cannot be written.
+    """
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("clusterView") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return {}
+    if (
+        not isinstance(raw, Mapping)
+        or "enabled" not in raw
+        or set(raw) - ZT_VIEW_SETTING_KEYS
+    ):
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView must be an object with only enabled, "
+            "serve and teamDomain"
+        )
+    domain = raw.get("teamDomain")
+    if not _is_team_domain(domain):
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView.teamDomain must be "
+            "<team>.cloudflareaccess.com"
+        )
+    serve = raw.get("serve") is True
+    if raw["enabled"] is not True:
+        if serve:
+            raise GuardInputError(
+                f"{label} zeroTrust.clusterView.serve requires enabled: true"
+            )
+        return {}
+    if domain is None:
+        raise GuardInputError(f"{label} zeroTrust.clusterView requires teamDomain")
+    return {"view_access_team": domain.partition(".")[0], "view_serve": serve}
+
+
+def _uptime_object(config: Mapping[str, Any], label: str) -> Mapping[str, Any] | None:
+    """Return the ``uptimePage`` object after the shape checks, None if unset."""
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("uptimePage") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or set(raw) != ZT_UPTIME_SETTING_KEYS:
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage must be an object with only enabled "
+            "and tunnelId"
+        )
+    tunnel = str(raw["tunnelId"])
+    if not is_placeholder(tunnel) and not ZT_TUNNEL_ID.fullmatch(tunnel):
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage.tunnelId must be a tunnel id"
+        )
+    return raw
+
+
+def _check_uptime_stack(config: Mapping[str, Any], stack: str, label: str) -> None:
+    """Refuse the page for another stack, or a record outside the zone of the host.
+
+    Without a zone name nothing of the stack is declared, so there is no wrong zone.
+    """
+    if stack not in (ZT_UPTIME_DNS_STACK, ZT_UPTIME_ROUTE_STACK):
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage is unknown to the stack {stack}"
+        )
+    zone = _zone_value(config, "zoneName") if stack == ZT_UPTIME_DNS_STACK else None
+    if zone is not None and ZT_UPTIME_HOST != f"uptime.{zone}":
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage needs the zone of {ZT_UPTIME_HOST}"
+        )
+
+
+def _parse_uptime_page(
+    config: Mapping[str, Any], stack: str, label: str
+) -> dict[str, Any]:
+    """Return the uptime page fields (issue 475).
+
+    Mirrors the program: both keys are required, only ``enabled: true`` counts, the
+    stack that owns the record must own the zone of the host, and a placeholder id
+    declares nothing.
+    """
+    raw = _uptime_object(config, label)
+    if raw is None:
+        return {}
+    enabled = raw["enabled"] is True
+    if enabled:
+        _check_uptime_stack(config, stack, label)
+    tunnel = str(raw["tunnelId"])
+    return {
+        "uptime_tunnel": tunnel,
+        "uptime_page": enabled and not is_placeholder(tunnel),
+    }
 
 
 def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
@@ -1494,8 +1614,29 @@ def _duplicate_public_key_findings(configs: Sequence[StackConfig]) -> list[str]:
     return findings
 
 
+def _uptime_page_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Require one tunnel id in both files, and no route without its record.
+
+    The test stack may be off alone: that is the way back, and the host answers 404.
+    """
+    ids = {config.stack: config.uptime_tunnel for config in configs}
+    on = {config.stack for config in configs if config.uptime_page}
+    findings = []
+    if on and ids.get(ZT_UPTIME_DNS_STACK) != ids.get(ZT_UPTIME_ROUTE_STACK):
+        findings.append("zeroTrust.uptimePage.tunnelId differs between the stack files")
+    if on == {ZT_UPTIME_ROUTE_STACK}:
+        findings.append(
+            f"zeroTrust.uptimePage is on in stack {ZT_UPTIME_ROUTE_STACK} without its "
+            f"record in stack {ZT_UPTIME_DNS_STACK}"
+        )
+    return findings
+
+
 def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
-    """Cap the declared servers across every committed stack file."""
+    """Cap the declared servers across every committed stack file.
+
+    It is the check that sees both files, so it compares the uptime page as well.
+    """
     findings = _stack_set_findings(configs)
     total = sum(len(config.nodes) for config in configs)
     if total > MAX_NODES:
@@ -1506,6 +1647,7 @@ def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
     findings.extend(_duplicate_import_findings(configs))
     findings.extend(_duplicate_wireguard_findings(configs))
     findings.extend(_duplicate_public_key_findings(configs))
+    findings.extend(_uptime_page_findings(configs))
     return GuardResult("nodes", tuple(findings))
 
 
@@ -2057,7 +2199,8 @@ ZT_ID_OPS = frozenset({"same", "update", "import"})
 ZT_METADATA_KEYS = frozenset({"__defaults", "__meta"})
 ZT_SLOT = "<reference slot>"
 ZT_AUDIENCE_SLOT = "<audience slot>"
-ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT})
+ZT_VIEW_AUDIENCE_SLOT = "<audience slot of the cluster view>"
+ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT})
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
@@ -2122,6 +2265,20 @@ def _zt_status_expected(config: StackConfig) -> dict[Any, _Expected]:
     return _zt_access_expected(config, ZT_STATUS_KEY, host, f"{config.stack}-ingress")
 
 
+def _zt_view_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the Access application and DNS record of the cluster view, if on.
+
+    Its application has the managed OAuth of the agents, and no other one has it.
+    """
+    if config.view_access_team is None:
+        return {}
+    host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
+    found = _zt_access_expected(config, ZT_VIEW_KEY, host, f"{config.stack}-ingress")
+    application = found[(ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_VIEW_KEY}")]
+    application.inputs["oauthConfiguration"] = ZT_VIEW_AGENT_LOGIN
+    return found
+
+
 def _zt_access_expected(
     config: StackConfig, node: str, host: str, tunnel_key: str
 ) -> dict[Any, _Expected]:
@@ -2180,7 +2337,7 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
     rules: list[dict[str, Any]] = [
         {
             "hostname": f"{PUBLIC_KEYS[key]}{zone}",
-            "service": ZT_UPTIME_SERVICE if key == "uptime" else edge,
+            "service": edge,
         }
         for key in config.public_hosts
         if key != "flags"
@@ -2197,7 +2354,7 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
                 "originRequest": {"httpHostHeader": f"{PUBLIC_KEYS[key]}{zone}"},
             }
             for key in config.public_hosts
-            if key not in ("flags", "uptime")
+            if key != "flags"
         )
     return rules
 
@@ -2228,6 +2385,49 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
     }
 
 
+def _zt_uptime_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the record of the uptime page: one host, one stack, one literal tunnel."""
+    if (
+        not config.uptime_page
+        or config.stack != ZT_UPTIME_DNS_STACK
+        or not _is_committed(config.zone_id)
+    ):
+        return {}
+    record = {
+        "zoneId": config.zone_id,
+        "name": ZT_UPTIME_HOST,
+        "type": "CNAME",
+        "ttl": 1,
+        "proxied": True,
+        "content": f"{config.uptime_tunnel}{TUNNEL_CNAME_SUFFIX}",
+    }
+    return {(DNS_RECORD_TYPE, ZT_UPTIME_RECORD): _Expected(record)}
+
+
+def _zt_uptime_findings(
+    config: StackConfig,
+    expected: Mapping[tuple[str, str], _Expected],
+    index: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> list[str]:
+    """Require that the committed tunnel id is the real ingress tunnel of test.
+
+    The prod stack cannot read it, so this preview is where a wrong or old id is found,
+    before the record of prod sends visitors there. It counts also while the route is
+    off, because the record may stay. A tunnel that is created in this preview has no id
+    yet and fails too. The real id is not echoed.
+    """
+    key = (ZT_TUNNEL_TYPE, f"zt-tunnel-{ZT_UPTIME_ROUTE_STACK}-ingress")
+    if key not in expected or not _is_committed(config.uptime_tunnel):
+        return []
+    step = index.get(key)
+    if step is not None and _step_output(step, "id") == config.uptime_tunnel:
+        return []
+    return [
+        "zeroTrust.uptimePage.tunnelId is not the id of the ingress tunnel of stack "
+        f"{config.stack} in this preview"
+    ]
+
+
 def _zt_access_ready(config: StackConfig) -> bool:
     """Return True when every value that Access and DNS need is committed."""
     return all(
@@ -2242,9 +2442,18 @@ def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected
     refs: list[_Ref] = []
     if config.public_serve:
         rules.extend(_zt_public_rules(config))
+    if config.uptime_page and config.stack == ZT_UPTIME_ROUTE_STACK:
+        rules.append({"hostname": ZT_UPTIME_HOST, "service": ZT_UPTIME_SERVICE})
     if config.status_page and _zt_access_ready(config):
         rule, refs = _zt_status_rule(config)
         rules.append(rule)
+    if config.view_access_team and config.view_serve and _zt_access_ready(config):
+        host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
+        check, ref = _zt_login_check(
+            config.view_access_team, ZT_VIEW_KEY, ZT_VIEW_AUDIENCE_SLOT
+        )
+        rules.append({"hostname": host, "service": ZT_VIEW_SERVICE, **check})
+        refs.append(ref)
     rules.append(dict(ZT_CATCH_ALL))
     name = f"{config.stack}-ingress"
     return _zt_tunnel_expected(config, name, name, rules, *refs)
@@ -2258,16 +2467,18 @@ def _zt_status_rule(config: StackConfig) -> tuple[dict[str, Any], list[_Ref]]:
     }
     if config.status_access_team is None:
         return rule, []
-    rule["originRequest"] = {
-        "access": {
-            "required": True,
-            "teamName": config.status_access_team,
-            "audTags": [ZT_AUDIENCE_SLOT],
-        }
-    }
-    application = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_STATUS_KEY}")
-    ref = _Ref("config", application, slot=ZT_AUDIENCE_SLOT, output="aud")
-    return rule, [ref]
+    check, ref = _zt_login_check(
+        config.status_access_team, ZT_STATUS_KEY, ZT_AUDIENCE_SLOT
+    )
+    return {**rule, **check}, [ref]
+
+
+def _zt_login_check(team: str, key: str, slot: str) -> tuple[dict[str, Any], _Ref]:
+    """Return the login check of a tunnel rule and the slot of its audience tag."""
+    access = {"required": True, "teamName": team, "audTags": [slot]}
+    application = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{key}")
+    ref = _Ref("config", application, slot=slot, output="aud")
+    return {"originRequest": {"access": access}}, ref
 
 
 def _zt_host_expected(
@@ -2297,7 +2508,9 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     not declared. With ``publicHosts.enabled`` the declared public DNS records
     (they need only a committed ``zoneId``) are added, and with ``serve`` the
     ingress tunnel carries the public rules instead of the bare 404. With
-    ``statusPage.enabled`` and Access configured, the status host is added.
+    ``statusPage.enabled`` and Access configured, the status host is added, and with
+    ``clusterView.enabled`` the host of the cluster view. ``uptimePage.enabled`` adds
+    one ingress rule in the test stack and one DNS record in the prod stack.
     """
     if not (
         config.zero_trust_enabled
@@ -2308,6 +2521,7 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     nodes = [node.name for node in config.nodes if not node.import_unset]
     expected = _zt_ingress_expected(config)
     expected.update(_zt_public_expected(config))
+    expected.update(_zt_uptime_expected(config))
     for node in nodes:
         expected.update(_zt_host_expected(config, node))
     if _zt_access_ready(config):
@@ -2316,6 +2530,7 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
             host = f"kube-{node}.{config.zone_name}"
             expected.update(_zt_access_expected(config, node, host, f"host-{node}"))
         expected.update(_zt_status_expected(config))
+        expected.update(_zt_view_expected(config))
     return expected
 
 
@@ -2628,7 +2843,9 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     computed value (``tunnel.id.apply(lambda _: "<other id>")``) is caught by
     review of the program diff on first-enable and add-node applies, and by the
     next preview, which compares the ``same`` step with literal ids.
-    Destructive steps are refused by ``check_preview``.
+    Destructive steps are refused by ``check_preview``. The record of the uptime page
+    holds the committed id of the tunnel of the test stack; the preview of that stack
+    compares the id with the real tunnel, and ``check_nodes`` compares both files.
     """
     expected = zero_trust_expected(config)
     steps = [
@@ -2645,6 +2862,7 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     findings: list[str] = []
     for step in steps:
         findings.extend(_zt_step_findings(step, config, expected, counts, index))
+    findings.extend(_zt_uptime_findings(config, expected, index))
     return GuardResult("zero-trust", tuple(findings))
 
 

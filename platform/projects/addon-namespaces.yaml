@@ -27,6 +27,9 @@ spec:
       name: cert-manager
     - group: ''
       kind: Namespace
+      name: cluster-view
+    - group: ''
+      kind: Namespace
       name: edge
     - group: ''
       kind: Namespace

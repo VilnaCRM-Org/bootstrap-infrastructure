@@ -234,6 +234,8 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
     policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY, pa.JOB_POLICY}
+    policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
+    policies |= {pa.PLATFORM_IMAGE_POLICY}
     policies |= {pa.CRON_POLICY}
     policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
     policies |= {pa.PLATFORM_IMAGE_POLICY}

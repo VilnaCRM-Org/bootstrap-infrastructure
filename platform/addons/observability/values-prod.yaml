@@ -9,11 +9,20 @@ targets:
     ports: [8082]
   - namespace: argo-rollouts
     ports: [8090]
+  - namespace: argo-rollouts-crm
+    ports: [8090]
   - namespace: cloudflared
     ports: [2000]
   - namespace: edge
     ports: [9100]
 metrics:
+  clients:
+    - namespace: argo-rollouts
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
+    - namespace: argo-rollouts-crm
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
   retention: 7d
   storage: 10Gi
   resources:
@@ -25,6 +34,8 @@ metrics:
 services:
   - name: website
     namespace: website
+  - name: crm
+    namespace: crm
 # Nobody is notified until the owner step of docs/observability.md is done.
 alertmanager:
   receiver: none

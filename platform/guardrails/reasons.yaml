@@ -103,6 +103,12 @@ rbac:
     object: Role/cert-manager-webhook
     allow: [named-secret-read]
     reason: Reads and renews the authority of its own webhook, by name.
+  - addon: cluster-view
+    object: ClusterRole/cluster-view
+    allow: [cluster-wide]
+    reason: >-
+      The view of the owner and of the AI agents shows all namespaces (issue 375). It
+      reads only: no Secret, no ConfigMap, no log and no write.
   - addon: edge
     object: ClusterRole/edge-traefik-cluster
     allow: [cluster-wide]

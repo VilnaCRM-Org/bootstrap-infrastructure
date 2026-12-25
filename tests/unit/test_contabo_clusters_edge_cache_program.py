@@ -160,7 +160,7 @@ def test_ruleset_name_follows_the_stack_file(
 @pytest.mark.parametrize(
     ("file", "zone", "stack", "want"),
     [
-        ("main", "vilnacrm.com", "prod", {"enabled": True}),
+        ("main", "vilnacrm.com", "prod", {"enabled": True, "app": True}),
         ("rehearsal", "vilnacrmtest.com", "test", {"enabled": True, "app": True}),
     ],
 )
@@ -227,9 +227,9 @@ def test_app_alone_without_enabled_declares_nothing(
     assert "edgeCache" not in rec.exports
 
 
-@pytest.mark.parametrize(("file", "app"), [("main", False), ("rehearsal", True)])
-def test_the_rule_of_the_crm_is_on_in_test_and_off_in_prod(
-    monkeypatch: pytest.MonkeyPatch, file: str, app: bool
+@pytest.mark.parametrize("file", ["main", "rehearsal"])
+def test_the_rule_of_the_crm_is_on_in_both_stacks(
+    monkeypatch: pytest.MonkeyPatch, file: str
 ) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
@@ -237,5 +237,5 @@ def test_the_rule_of_the_crm_is_on_in_test_and_off_in_prod(
     stack = "prod" if file == "main" else "test"
     rec = _run(monkeypatch, cache, config["contabo-clusters:zeroTrust"], stack=stack)
     ((_, ruleset),) = rec.of("Ruleset").items()
-    assert len(ruleset["rules"]) == 1 + app
-    assert len(rec.exports["edgeCache"]["hosts"]) == 2 + app
+    assert len(ruleset["rules"]) == 2
+    assert len(rec.exports["edgeCache"]["hosts"]) == 3

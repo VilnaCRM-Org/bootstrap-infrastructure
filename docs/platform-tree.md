@@ -23,6 +23,7 @@ platform/
 │   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
 │   ├── observability/               # metrics, alerts, node-exporter and Perses (see observability.md)
 │   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
+│   ├── cluster-view/                # read-only cluster view for people and agents (kube-access.md)
 │   └── argo-rollouts/               # Argo Rollouts with the Gateway API plugin
 ├── projects/
 │   ├── kustomization.yaml
@@ -188,7 +189,7 @@ targets.
 | PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
 | PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` or `ADDON_EXTRA_NAMESPACES` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace or, outside its own namespace, anything but these RBAC objects. Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
-| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts` and of `status-page` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid`) also fails. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts`, `argo-rollouts-crm`, `status-page` and `cluster-view` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid`) also fails. |
 | PT017 | A part of the status page or of the uptime page is on in the merged prod values: `enabled` of `status-page` or `uptime-page`, one of their namespaces, `statusPage.enabled` or `uptimePage.enabled` of `cloudflared`, or `argo-cd.statusPageReader.enabled` of `argocd` (`TEST_ONLY_SWITCHES`). A switch that is set must be a literal `false`; `null`, `0` and `"false"` fail. |
 | PT018 | With `check --helm <helm>`: an add-on, rendered with `enabled=true` for test or prod, brings a node autoscaler (an image or an API group of one). The cluster grows only by a reviewed stack change: [Grow rule](runbooks/grow-rule.md). A HorizontalPodAutoscaler is allowed. |
 
@@ -570,7 +571,8 @@ every k3s server of that environment (`wireguardIp` in
 `pulumi/clusters/Pulumi.<stack>.yaml`, which first boot writes as
 `advertise-address`). The public node addresses in `platform/tenancy/values.yaml`
 are not API server endpoints. The render fails when the list is empty or holds a
-range wider than `/12`.
+range wider than `/12`. `cluster-view` leaves out the DNS rule: its tool finds the API
+server by address, and a name lookup would be a way out.
 
 The rule names the endpoints and not the Service address. k3s runs kube-proxy in
 iptables mode, which translates the Service address in the `nat` table before the
@@ -639,7 +641,7 @@ Features that need wider rights, each in its own review:
 
 | Feature | Would need |
 | --- | --- |
-| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and off in prod until step 10 of the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
+| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and in prod. Bump both together; a unit test compares them |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |
@@ -767,13 +769,13 @@ in the `cloudflared` namespace, which first boot creates. Its helm-unittest suit
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns, tunnel
 egress and TCP 8000 to the Traefik pods of namespace `edge`. With
 `statusPage.enabled` it also allows TCP 8080 to the pods of `status-page`, and with
-`uptimePage.enabled` to those of `uptime-page`. It admits only vmagent, to the
+`uptimePage.enabled` or `clusterView.enabled` to those of `uptime-page` or `cluster-view`. It admits only vmagent, to the
 metrics Service on TCP 2000. Kubelet
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
-S39.12): a static holding page for the apex, `www` and `app` hosts, on in test and
-in prod. Its project `addon-holding-page` allows ConfigMap, Service,
+S39.12): a static holding page for the apex, `www` and `app` hosts, on and parked,
+without a host, in test and in prod. Its project `addon-holding-page` allows ConfigMap, Service,
 Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 
@@ -790,6 +792,10 @@ or RBAC; see [feature flags](feature-flags.md).
 test and refused in prod (PT017). Its project allows ConfigMap, Service, Deployment,
 NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
 [uptime page](uptime-page.md).
+
+`platform/addons/cluster-view` is the fifth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
+Access, on in test and in prod. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
+namespace, and one ClusterRole with its binding, which PT015 pins; see [looking into the clusters](kube-access.md).
 
 ## Edge add-on
 

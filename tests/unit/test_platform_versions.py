@@ -1030,6 +1030,16 @@ def test_install_tools_rejects_an_empty_tool_entry(tmp_path: Path) -> None:
         pv.install_tools(pins, tmp_path / "dest", deps(), only=("kind",))
 
 
+def test_install_tools_needs_the_pin_of_an_optional_tool(tmp_path: Path) -> None:
+    data = real_doc()
+    assert "cloudflared" not in data["tools"]
+    pins = write_yaml(tmp_path / "pins.yaml", data)
+    with pytest.raises(
+        pv.ToolError, match=r"no pin for the tool\(s\) \['cloudflared'\]"
+    ):
+        pv.install_tools(pins, tmp_path / "dest", deps(), only=("cloudflared",))
+
+
 # --- S6.1: publish tools, build images and PV014 -------------------------------
 
 BUILD0 = ("build_images", "buildkit")

@@ -232,14 +232,16 @@ test: &test
     metadata: {name: kube-state-metrics, namespace: crm-test}
     roleRef: *pods-ref
     subjects: *kube-state-metrics
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &scrape-argo-rollouts-crm-role
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: observability-scrape, namespace: argo-rollouts-crm}
     rules:
       - apiGroups: ['']
         resources: [endpoints, pods, services]
         verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &scrape-argo-rollouts-crm-binding
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: observability-scrape, namespace: argo-rollouts-crm}
     roleRef: *targets-ref
@@ -310,5 +312,16 @@ prod:
   - *scrape-argo-rollouts-binding
   - *scrape-edge-role
   - *scrape-edge-binding
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: crm}
+    rules: *pods
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: crm}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics
+  - *scrape-argo-rollouts-crm-role
+  - *scrape-argo-rollouts-crm-binding
   - *scrape-cloudflared-role
   - *scrape-cloudflared-binding

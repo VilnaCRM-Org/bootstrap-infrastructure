@@ -35,7 +35,9 @@ class _Answer:
         return None
 
 
-def _opener(status: int, location: str | None = None) -> Any:
+def _opener(
+    status: int, location: str | None = None, challenge: str | None = None
+) -> Any:
     """Return an opener that answers like ``default_opener`` does."""
 
     def open_(call: Any, timeout: int) -> _Answer:
@@ -45,6 +47,8 @@ def _opener(status: int, location: str | None = None) -> Any:
         headers = email.message.Message()
         if location:
             headers["Location"] = location
+        if challenge:
+            headers["WWW-Authenticate"] = challenge
         raise urllib.error.HTTPError(call.full_url, status, "x", headers, None)
 
     return open_
@@ -69,8 +73,11 @@ def test_hosts_of_the_test_stack() -> None:
     config = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
     assert probe.targets(config, probe.access_teams([config])) == [
         probe.Target(f"app.{zone}", False),
+        probe.Target(f"cluster.{zone}", True, team, agents=True),
+        probe.Target(f"cluster.{zone}", True, team, agents=True, path="/mcp-readonly"),
         probe.Target(f"kube-rehearsal-1.{zone}", True, team),
         probe.Target(f"status.{zone}", True, team),
+        probe.Target("uptime.vilnacrm.com", False),
         probe.Target(zone, False),
         probe.Target(f"www.{zone}", False),
     ]
@@ -84,7 +91,17 @@ def test_prod_hosts_must_ask_for_a_login_of_the_same_team() -> None:
     logins = [target for target in probe.targets(main, teams) if target.login]
     assert logins
     assert {target.team for target in logins} == {test.status_access_team}
+
+
+def test_prod_gets_the_team_from_the_test_stack_without_its_own_view() -> None:
+    document = yaml.safe_load(_config("main"))
+    zone = document["config"]["contabo-clusters:zeroTrust"]
+    zone["clusterView"].update(enabled=False, serve=False)
+    main = probe.guard.parse_stack_config(yaml.safe_dump(document), "main")
+    test = probe.guard.parse_stack_config(_config("rehearsal"), "rehearsal")
     assert probe.access_teams([main]) == {}
+    teams = probe.access_teams([main, test])
+    assert teams == {main.account_id: test.status_access_team}
 
 
 def test_a_login_without_a_known_team_is_a_problem() -> None:
@@ -94,19 +111,28 @@ def test_a_login_without_a_known_team_is_a_problem() -> None:
 
 
 def test_public_hosts_count_only_while_they_are_served() -> None:
-    uptime = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
-    on = uptime | {"hosts": [key for key in uptime["hosts"] if key != "uptime"]}
+    on = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
     public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
     assert public == ["app.vilnacrm.com", "vilnacrm.com", "www.vilnacrm.com"]
-    rehearsal = _targets(_config("rehearsal", uptime), "rehearsal")
-    assert [t.host for t in rehearsal if not t.login] == [
-        "app.vilnacrmtest.com",
-        "uptime.vilnacrmtest.com",
-        "vilnacrmtest.com",
-        "www.vilnacrmtest.com",
-    ]
     off = on | {"serve": False}
     assert all(t.login for t in _targets(_config("main", off), "main"))
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_the_uptime_page_counts_while_test_has_its_route(enabled: bool) -> None:
+    """Its record is in the prod stack, but the test stack opens and closes it."""
+    page = {
+        "enabled": enabled,
+        "tunnelId": "0123abcd-0123-4abc-8abc-0123456789ab",
+    }
+    hosts = {}
+    for stack in ("main", "rehearsal"):
+        document = yaml.safe_load(_config(stack))
+        document["config"]["contabo-clusters:zeroTrust"]["uptimePage"] = page
+        found = _targets(yaml.safe_dump(document), stack)
+        hosts[stack] = [t for t in found if t.host.startswith("uptime.")]
+    want = [probe.Target("uptime.vilnacrm.com", False)] if enabled else []
+    assert hosts == {"main": [], "rehearsal": want}
 
 
 @pytest.mark.parametrize(
@@ -133,6 +159,56 @@ def test_the_login_of_a_foreign_team_is_a_problem() -> None:
     opener = _opener(302, LOGIN)
     assert probe.problem(opener, probe.Target("a.test", True, "team")) is None
     assert probe.problem(opener, probe.Target("a.test", True, "other")) is not None
+
+
+CHALLENGE = (
+    'Bearer realm="x", resource_metadata='
+    '"https://a.test/.well-known/oauth-protected-resource"'
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "challenge", "agents", "good"),
+    [
+        (401, CHALLENGE, True, True),
+        (401, CHALLENGE, False, False),
+        (401, None, True, False),
+        (401, 'Basic realm="https://a.test/.well-known/"', True, False),
+        (401, CHALLENGE.replace("a.test", "b.test"), True, False),
+        (200, None, True, False),
+        (403, CHALLENGE, True, False),
+    ],
+)
+def test_the_host_of_the_agents_may_ask_for_a_login_with_401(
+    status: int, challenge: str | None, agents: bool, good: bool
+) -> None:
+    target = probe.Target("a.test", True, "team", agents)
+    found = probe.problem(_opener(status, None, challenge), target)
+    assert (found is None) is good
+
+
+def test_the_path_of_the_agents_is_asked() -> None:
+    asked: list[str] = []
+
+    def open_(call: Any, timeout: int) -> _Answer:
+        asked.append(call.full_url)
+        return _Answer(200)
+
+    target = probe.Target("a.test", True, "team", True, probe.AGENT_PATH)
+    assert probe.problem(open_, target) is not None
+    assert asked == ["https://a.test/mcp-readonly"]
+
+
+def test_the_view_names_the_team_too() -> None:
+    main = probe.guard.parse_stack_config(_config("main"), "main")
+    teams = probe.access_teams([main])
+    assert teams == {main.account_id: "billowing-feather-7733"}
+    team = "billowing-feather-7733"
+    found = [t for t in probe.targets(main, teams) if t.host == "cluster.vilnacrm.com"]
+    assert found == [
+        probe.Target("cluster.vilnacrm.com", True, team, agents=True),
+        probe.Target("cluster.vilnacrm.com", True, team, True, probe.AGENT_PATH),
+    ]
 
 
 def test_a_network_error_is_a_problem() -> None:
