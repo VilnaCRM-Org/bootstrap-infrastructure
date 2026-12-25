@@ -8,7 +8,7 @@ has proven the login. Prod is prepared and off. The rule of the owner: Radar whe
 their tests (`cluster_view_test.yaml`, `test_cluster_view.py`).
 
 Claims about Cloudflare and Claude Code come from their documentation of today. In our account only the login application and
-its record exist so far; managed OAuth and the login check of the connector are not tried yet. Claims about
+its record exist so far; for this host, nobody has used managed OAuth or the login check of the connector yet. Claims about
 Radar come from the source of the pinned version.
 
 ## Differences from the first proposal
