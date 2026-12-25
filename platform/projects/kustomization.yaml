@@ -20,6 +20,8 @@ resources:
   - addon-policy-controller.yaml
   - addon-replicator.yaml
   - addon-holding-page.yaml
+  - addon-api-gateway-access.yaml
+  - addon-api-gateway-secrets.yaml
   - addon-mail-test.yaml
   - addon-status-page.yaml
   - addon-uptime-page.yaml

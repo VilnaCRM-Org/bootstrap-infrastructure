@@ -31,3 +31,9 @@ spec:
       kind: HTTPRoute
     - group: policy
       kind: PodDisruptionBudget
+    - group: batch
+      kind: Job
+    - group: monitoring.coreos.com
+      kind: PrometheusRule
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor

@@ -120,6 +120,8 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
+    # Only to ask whose token a service has sent (tokenreviews).
+    "api-gateway-access": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "policy-controller": frozenset(
         {
             CLUSTER_KIND_CRD,
@@ -155,12 +157,16 @@ ROLLOUTS_SERVICES: dict[str, str] = {
 # on purpose: Traefik reads every Secret of its namespaces (ADR-52).
 SEALED_SERVICES = ("core-service", "notification-service", "user-service")
 # Local add-ons that run no pod, so their pin has no image (PT009).
-ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
+ADDONS_WITHOUT_IMAGE = frozenset(
+    {"namespaces", "admission-policies", "api-gateway-access", "api-gateway-secrets"}
+)
 # Extra destination namespaces per add-on dir (reviewed policy). Each controller of
 # ROLLOUTS_SERVICES writes one Role and RoleBinding in the namespace whose Rollouts it
 # runs.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
+# `api-gateway-access` writes the rights of the gateway in its own namespaces and in
+# those of the services behind it.
 # `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
@@ -168,6 +174,15 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         addon: (service, f"{service}-test")
         for addon, service in ROLLOUTS_SERVICES.items()
     },
+    "api-gateway-access": (
+        "api-gateway",
+        "api-gateway-test",
+        *(
+            f"{service}{suffix}"
+            for service in SEALED_SERVICES
+            for suffix in ("", "-test")
+        ),
+    ),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
@@ -191,10 +206,23 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     ),
     "status-page": ("crm-test", "edge", "holding-page", "website-test"),
 }
+# The only objects besides RBAC that an add-on may write outside its own namespace
+# (PT015).
+ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
+    # The way of the gateway to the API server.
+    "api-gateway-access": frozenset(
+        {
+            "NetworkPolicy/api-gateway/egress-api-server",
+            "NetworkPolicy/api-gateway-test/egress-api-server",
+        }
+    ),
+}
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
     *ROLLOUTS_SERVICES,
+    "api-gateway-access",
+    "api-gateway-secrets",
     "cert-manager",
     "cluster-view",
     "edge",
@@ -3033,7 +3061,8 @@ def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]
         f"{'/'.join(filter(None, key))} differs from the render"
         for key in sorted(changed)
     ]
-    for item in _foreign_objects(docs, name):
+    allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
+    for item in (i for i in _foreign_objects(docs, name) if i not in allowed):
         problems.append(f"{item} is not allowed outside the namespace {name}")
     return problems
 

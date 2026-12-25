@@ -15,3 +15,8 @@
 | 11 | `small` for all four | The new chart of the gateway fits, its old manifests do not. Its size is provisional until S16.10 | A larger quota for numbers that nobody measured |
 | 12 | A policy refuses `metricRelabelings` in service namespaces | With `labelmap` a service could write metrics in the name of another one, and no service needs the field | A rule for each dangerous action: a new action would pass |
 | 13 | One rule `egress-services` for the gateway, by the labels of the namespace | Each service still decides with its own ingress rule. A list of names would need an edit per service | An egress class per service |
+| 14 | The rights of the gateway at the Kubernetes API are an add-on of their own | A service may not write a Role for another namespace, and its project may write none at all. PT015 pins each right | Wider rights for the project of the gateway |
+| 15 | Two add-ons for the gateway: rights, and secrets | ED009 refuses the kind SealedSecret in a project that reaches a namespace with a route. Two projects keep both rules whole | One add-on and an exception to ED009 |
+| 16 | A Role names each Secret and has only `get` | An account of the gateway reads its own Secrets. Nobody can list them | One Role for the whole namespace |
+| 17 | 8081 only in `scrapePorts`, and only for the gateway | `iam-control` has its metrics on its control port. In `ingress.ports` it would open the control API to the edge | Lift the rule for the port |
+| 18 | The metrics switch-on is a test value file, like the lines of `api` | It is rendered and compared with what runs on each pull request, so it cannot get old unseen | Lines in the documentation |

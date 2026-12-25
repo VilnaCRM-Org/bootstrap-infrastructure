@@ -67,15 +67,32 @@ platformBindings:
       - user-service
       - user-service-test
   # The metrics store reads their ServiceMonitors and alerts and scrapes their pods
-  # (`watch` and `targets` of the add-on observability).
+  # (`watch` and `targets` of the add-on observability). Neither account reads a Secret there.
   - name: observability-operator
     role: Role/observability-operator
     account: observability/victoria-metrics-operator
-    namespaces: *backends
+    namespaces: &measured
+      - api-gateway
+      - api-gateway-test
+      - core-service
+      - core-service-test
+      - notification-service
+      - notification-service-test
+      - user-service
+      - user-service-test
   - name: observability-scrape
     role: Role/observability-scrape
     account: observability/vmagent
-    namespaces: *backends
+    namespaces: *measured
+  # The gateway finds the pods of each service (platform/rbac/api-gateway-access.yaml).
+  - name: gateway-endpointslices
+    role: Role/gateway-endpointslices
+    account: api-gateway/iam-gateway
+    namespaces: [core-service, notification-service, user-service]
+  - name: gateway-endpointslices
+    role: Role/gateway-endpointslices
+    account: api-gateway-test/iam-gateway
+    namespaces: [core-service-test, notification-service-test, user-service-test]
   # kube-state-metrics lists the pods of the service (S9.2).
   - name: kube-state-metrics
     role: Role/kube-state-metrics

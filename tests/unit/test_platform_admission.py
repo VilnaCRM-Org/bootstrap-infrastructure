@@ -14,6 +14,8 @@ import pytest
 import yaml
 from test_platform_tree_support import ROOT, load, pt
 
+pe = importlib.import_module("platform_edge")
+
 pa = importlib.import_module("platform_admission")
 tpt = importlib.import_module("platform_tenancy")
 ce = importlib.import_module("platform_canary_e2e")
@@ -628,10 +630,16 @@ def test_sealed_secrets_is_bound_where_its_rbac_puts_it() -> None:
         item["account"]: item["namespaces"]
         for item in values["platformBindings"]
         if "namespaces" in item
-        and item["name"] not in ("argo-rollouts-workloads", "edge-traefik")
+        and item["name"]
+        not in ("argo-rollouts-workloads", "edge-traefik", "gateway-endpointslices")
     }
     backends = {f"{name}{end}" for name in pt.SEALED_SERVICES for end in ("", "-test")}
-    assert all(set(item) == backends for item in bindings.values())
+    measured = {*backends, "api-gateway", "api-gateway-test"}
+    assert {name: set(item) for name, item in bindings.items()} == {
+        "sealed-secrets/sealed-secrets-controller": backends,
+        "observability/victoria-metrics-operator": measured,
+        "observability/vmagent": measured,
+    }
     # Traefik reads the Secrets of the route namespaces, so none is unsealed there, and
     # it may be bound nowhere else.
     routes = values["routeSecrets"]["namespaces"]
@@ -651,6 +659,44 @@ def test_sealed_secrets_is_bound_where_its_rbac_puts_it() -> None:
         chart = load(ROOT, f"platform/addons/sealed-secrets/values-{env}.yaml")
         listed = chart.get("sealed-secrets", {}).get("additionalNamespaces", [])
         assert set(listed) & backends == found, env
+
+
+GATEWAY_ACCESS = "api-gateway-access"
+GATEWAY_SECRETS = "api-gateway-secrets"
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_gateway_finds_the_pods_of_its_own_environment(env: str) -> None:
+    end = "" if env == "prod" else "-test"
+    values = load(ROOT, f"platform/addons/{GATEWAY_ACCESS}/values-{env}.yaml")
+    behind = {
+        f"{path.stem}{end}"
+        for path in (ROOT / "platform/tenancy/tenants").glob("*.yaml")
+        if load(path.parent, path.name)["tenant"]["ingress"]["from"] == "api-gateway"
+    }
+    assert set(values["upstreams"]) == behind
+    assert values["gatewayNamespace"] == f"api-gateway{end}"
+    admitted = {
+        item["account"]: item["namespaces"]
+        for item in load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
+        if item["name"] == "gateway-endpointslices"
+    }
+    assert set(admitted[f"api-gateway{end}/iam-gateway"]) == behind
+    assert len(admitted) == 2
+
+
+def test_the_gateway_lists_no_secret_and_has_none_beside_the_edge() -> None:
+    for env in pt.ENVIRONMENTS:
+        access = load(ROOT, f"platform/rbac/{GATEWAY_ACCESS}.yaml")[env]
+        assert "secret" not in str(access).lower()
+        pins = load(ROOT, f"platform/rbac/{GATEWAY_SECRETS}.yaml")[env]
+        assert {item["metadata"]["namespace"] for item in pins} == {GATEWAY_SECRETS}
+        rules = [rule for item in pins for rule in item.get("rules", [])]
+        assert rules and all(rule["verbs"] == ["get"] for rule in rules)
+        assert all(rule["resourceNames"] for rule in rules)
+    assert GATEWAY_SECRETS not in pe.ROUTE_NAMESPACES
+    values = load(ROOT, f"platform/addons/{GATEWAY_SECRETS}/values.yaml")
+    assert not any(item["encrypted"] for item in values["secrets"].values())
 
 
 def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:

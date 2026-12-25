@@ -416,3 +416,18 @@ tests:
     template: templates/rules.yaml
     asserts:
       - failedTemplate: {errorMessage: metrics.storage must be a whole number of Gi such as 10Gi}
+  - it: has recording rules for the gateway under the name of its Rollout, once they are on
+    values: [../values.yaml, ../values-test.yaml, values/backend.yaml]
+    template: templates/rules.yaml
+    documentSelector: {path: metadata.name, value: services}
+    asserts:
+      - equal: {path: 'spec.groups[2].name', value: iam-gateway}
+      - contains:
+          path: spec.groups[2].rules
+          any: true
+          content:
+            record: service:http_error_ratio:rate5m
+            labels: {service: iam-gateway, revision: canary, source: synthetic}
+      - matchRegex:
+          path: spec.groups[2].rules[0].expr
+          pattern: api-gateway-test-iam-gateway

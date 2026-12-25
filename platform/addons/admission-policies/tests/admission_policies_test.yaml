@@ -94,6 +94,9 @@ tests:
       - matchRegex: {path: 'spec.variables[1].expression', pattern: "/sealed-secrets-controller user-service'"}
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/sealed-secrets-controller (api-gateway|crm|website|\\*)"}
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-user-service (crm|website|core-service|\\*)"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "gateway-endpointslices Role/gateway-endpointslices api-gateway-test/iam-gateway user-service-test'"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "api-gateway-test/iam-gateway [a-z-]+-service'"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "api-gateway/iam-gateway ([a-z-]+-test|crm|website|\\*)'"}
   - it: refuses a namespace that could change the expression
     set:
       enabled: true
@@ -332,9 +335,10 @@ tests:
       - equal:
           path: spec.variables[1].expression
           value: >-
+            (request.namespace in ['api-gateway', 'api-gateway-test'] ? 'iam-gateway' :
             (request.namespace.endsWith('-test') ?
             request.namespace.substring(0, size(request.namespace) - 5) :
-            request.namespace) + '-load'
+            request.namespace)) + '-load'
   - it: takes the image of the load Job from the list of the load only
     values: [../values-local.yaml]
     set:

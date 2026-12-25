@@ -62,6 +62,8 @@ EXCLUDED = {
             "user-service",
         )
     },
+    "api-gateway-access": "rights of our own API gateway",
+    "api-gateway-secrets": "sealed values of our own API gateway",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
     "holding-page": "only for our own domains",
     "mail-test": "a mail catcher only for our own test cluster",

@@ -46,7 +46,7 @@ spec:
     # The ConfigMap with the k6 script (vilna-service.loadname of the library chart).
     - name: script
       expression: >-
-        {{- include "admission-policies.serviceName" $ | nindent 8 }} + '-load'
+        {{- include "admission-policies.workload" $ | nindent 8 }} + '-load'
   validations:
     {{- if $cron }}
     - expression: request.namespace.endsWith('-test')

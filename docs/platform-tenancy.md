@@ -19,7 +19,7 @@ tenant:
   ingress:
     from: edge          # edge | api-gateway
     ports: [8080]       # 1-4 TCP ports; 8081 is reserved for the gateway control port
-  scrapePorts: []       # 0-4 TCP ports that observability may scrape
+  scrapePorts: []       # 0-4 TCP ports that observability may scrape; 8081 only with gateway: true
   egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, mail, gateway-control, external
   kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
   gateway: false        # true only for api-gateway (ingress.from must be edge)
@@ -56,9 +56,9 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `allow-dns` | egress to CoreDNS in `kube-system` on UDP and TCP 53 |
 | NetworkPolicy `allow-same-namespace` | ingress and egress inside the namespace only |
 | NetworkPolicy `ingress-edge` or `ingress-api-gateway` | from namespace `edge`, or from `api-gateway` of the same env, on `ingress.ports` |
-| NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
+| NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set). The gateway may name 8081 there, because `iam-control` has its metrics on its control port |
 | NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
-| NetworkPolicy `egress-services` | gateway only: to TCP 8080 of the namespaces with `vilna.io/tier=service` and the same `vilna.io/env`. Each service lets the gateway in with its own `ingress-api-gateway` |
+| NetworkPolicy `egress-services` | gateway only: to TCP 8080 of the namespaces with `vilna.io/tier=service` and the same `vilna.io/env`. Each service lets the gateway in with its own `ingress-api-gateway`. With `syntheticLoad` for the environment it leaves out the load pods |
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
 | NetworkPolicy `egress-synthetic-load` | only with `syntheticLoad` for the environment: pods labelled `vilna.io/egress-synthetic-load: "true"` reach Traefik in `edge` on TCP 8001. `allow-same-namespace` then leaves these pods out, so they reach that port and DNS and nothing else. It is no egress class, and it needs `ingress.from: edge` (TN001). Every cluster renders the same catalog, so `test: true` also adds it to `<name>-test` on the prod cluster, where nothing runs. |
 | RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
@@ -283,7 +283,7 @@ the catalog; the root is their only writer.
 | Project | Writes |
 | --- | --- |
 | `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, only in catalog namespaces |
-| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` only ConfigMap, Service, ServiceAccount, Rollout, AnalysisTemplate, HorizontalPodAutoscaler, PodDisruptionBudget and HTTPRoute, because Traefik can read Secrets there and many kinds create one (ADR-52) |
+| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` only ConfigMap, Service, ServiceAccount, Rollout, AnalysisTemplate, HorizontalPodAutoscaler, PodDisruptionBudget and HTTPRoute, because Traefik can read Secrets there and many kinds create one (ADR-52). The gateway (`gateway: true`) may also write Job, ServiceMonitor and PrometheusRule |
 | `<name>-kafka`, `<name>-test-kafka` (when `kafka: true`) | only Job, ConfigMap and SealedSecret in `kafka` or `kafka-test` |
 
 Through Argo CD a service therefore cannot widen its own network or quota. A

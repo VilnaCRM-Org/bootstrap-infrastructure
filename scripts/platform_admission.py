@@ -145,6 +145,21 @@ CONTROLLERS = (
             ("vmagent", "observability-scrape", "observability/vmagent"),
         )
     ),
+    # The gateway reads the services of its own environment and no others.
+    (
+        "the gateway of test",
+        "gateway-endpointslices",
+        "api-gateway-test/iam-gateway",
+        "user-service-test",
+        "user-service",
+    ),
+    (
+        "the gateway of prod",
+        "gateway-endpointslices",
+        "api-gateway/iam-gateway",
+        "user-service",
+        "user-service-test",
+    ),
     (
         "kube-state-metrics",
         "kube-state-metrics",

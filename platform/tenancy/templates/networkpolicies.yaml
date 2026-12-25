@@ -149,7 +149,15 @@ metadata:
   name: egress-services
   namespace: {{ $ns }}
 spec:
+  {{- if $load }}
+  # Not the load pods, as with allow-same-namespace.
+  podSelector:
+    matchExpressions:
+      - key: vilna.io/egress-synthetic-load
+        operator: DoesNotExist
+  {{- else }}
   podSelector: {}
+  {{- end }}
   policyTypes:
     - Egress
   egress:

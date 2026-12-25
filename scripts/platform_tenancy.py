@@ -60,6 +60,8 @@ SERVICE_PORT = 8080
 GATEWAY_NAME = ps.GATEWAY_NAME
 GATEWAY_CONTROL = "ingress-gateway-control"
 GATEWAY_SERVICES = "egress-services"
+# The policies that may open CONTROL_PORT; the second one only for the metrics.
+CONTROL_POLICIES = (GATEWAY_CONTROL, "ingress-observability")
 ARGO_API = "argoproj.io/v1alpha1"
 POLICY_API = "networking.k8s.io/v1"
 RBAC_GROUP = "rbac.authorization.k8s.io"
@@ -83,6 +85,8 @@ LOAD_KEY = "syntheticLoad"
 CONTINUOUS_KEY = "continuousTest"
 LOAD_LABEL = "vilna.io/egress-synthetic-load"
 LOAD_PORT = 8001
+# Every pod except those of the synthetic load.
+NOT_LOAD = {"matchExpressions": [{"key": LOAD_LABEL, "operator": "DoesNotExist"}]}
 SIZE_KEYS = frozenset(
     {
         "cpu",
@@ -252,6 +256,14 @@ EDGE_WHITELIST = [
 # Only the test project of a tenant with ``continuousTest`` gets it. The admission
 # policy vilna-tenancy-load-cronjobs admits no other CronJob than the synthetic load.
 CRONJOB = {"group": "batch", "kind": "CronJob"}
+# More kinds for the gateway: the Jobs of its migration and bootstrap, and its metrics
+# and alerts. None of them creates a Secret (ED009). Its Roles belong to the platform
+# (platform/addons/api-gateway-access).
+GATEWAY_KINDS = [
+    {"group": "batch", "kind": "Job"},
+    {"group": "monitoring.coreos.com", "kind": "PrometheusRule"},
+    {"group": "monitoring.coreos.com", "kind": "ServiceMonitor"},
+]
 KAFKA_WHITELIST = [
     {"group": "batch", "kind": "Job"},
     {"group": "", "kind": "ConfigMap"},
@@ -412,12 +424,22 @@ def _port_problems(path: str, ports: Any, minimum: int) -> list[tuple[str, str]]
         (not minimum <= len(ports) <= MAX_PORTS, f"needs {minimum}-{MAX_PORTS} ports"),
         (not all(_is_port(item) for item in ports), "every port must be 1-65535"),
         (len({repr(item) for item in ports}) != len(ports), "ports must be unique"),
-        (
-            CONTROL_PORT in ports,
-            f"port {CONTROL_PORT} is reserved for the control rule",
-        ),
     )
     return [(path, message) for bad, message in checks if bad]
+
+
+def _control_port_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Only the gateway may open 8081, and only for its metrics (`iam-control`)."""
+    out = []
+    checks = (
+        ("tenant.ingress.ports", _dig(tenant, "ingress", "ports"), False),
+        ("tenant.scrapePorts", tenant.get("scrapePorts"), tenant.get("gateway")),
+    )
+    for path, ports, allowed in checks:
+        if isinstance(ports, list) and CONTROL_PORT in ports and allowed is not True:
+            message = f"port {CONTROL_PORT} is reserved for the control rule"
+            out.append((path, message))
+    return out
 
 
 def _name_problems(
@@ -513,6 +535,7 @@ def tenant_problems(
     out += _team_problems(tenant.get("team"))
     out += _ingress_problems(tenant)
     out += _port_problems("tenant.scrapePorts", tenant.get("scrapePorts"), 0)
+    out += _control_port_problems(tenant)
     out += _egress_problems(tenant.get("egress"))
     out += _load_problems(tenant)
     return out + _flag_problems(tenant, sizes) + ps.deploy_problems(tenant)
@@ -647,8 +670,6 @@ def _base_policies(namespace: str, load: bool) -> list[dict[str, Any]]:
         "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
     }
     same = [{"podSelector": {}}]
-    # The load pods reach only DNS and Traefik.
-    others = {"matchExpressions": [{"key": LOAD_LABEL, "operator": "DoesNotExist"}]}
     return [
         _policy("default-deny", namespace, _spec({}, ["Ingress", "Egress"])),
         _policy(
@@ -666,7 +687,7 @@ def _base_policies(namespace: str, load: bool) -> list[dict[str, Any]]:
             "allow-same-namespace",
             namespace,
             _spec(
-                others if load else {},
+                NOT_LOAD if load else {},
                 ["Ingress", "Egress"],
                 ingress=[{"from": same}],
                 egress=[{"to": same}],
@@ -708,7 +729,9 @@ def _ingress_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any
             "to": [{"namespaceSelector": selector}],
             "ports": _ports([SERVICE_PORT]),
         }
-        spec = _spec({}, ["Egress"], egress=[to_services])
+        # The load pods reach only DNS and Traefik, as with allow-same-namespace.
+        pods = NOT_LOAD if _has_load(tenant, env) else {}
+        spec = _spec(pods, ["Egress"], egress=[to_services])
         out.append(_policy(GATEWAY_SERVICES, namespace, spec))
     return out
 
@@ -996,8 +1019,10 @@ def _ingress_rule_problems(name: str, policy: Mapping[str, Any]) -> list[str]:
         if any(isinstance(p, dict) and "ipBlock" in p for p in peers or []):
             out.append("an ingress rule may not use ipBlock")
         ports = {pair[1] for pair in _port_pairs(rule)}
-        if name != GATEWAY_CONTROL and CONTROL_PORT in ports:
-            out.append(f"port {CONTROL_PORT} is only for {GATEWAY_CONTROL}")
+        if name not in CONTROL_POLICIES and CONTROL_PORT in ports:
+            out.append(
+                f"port {CONTROL_PORT} is only for {' and '.join(CONTROL_POLICIES)}"
+            )
     return out
 
 
@@ -1487,6 +1512,8 @@ def _service_project(
     name: str, namespace: str, edge: bool, cronjob: bool
 ) -> dict[str, Any]:
     listed = [*EDGE_WHITELIST, CRONJOB] if cronjob else EDGE_WHITELIST
+    if name == GATEWAY_NAME:
+        listed = [*listed, *GATEWAY_KINDS]
     kinds = (
         {"namespaceResourceWhitelist": listed}
         if edge

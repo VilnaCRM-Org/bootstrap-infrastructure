@@ -1,0 +1,37 @@
+# The four backend services in the metrics store of the test cluster, on top of
+# values-test.yaml. Not used by any cluster: docs/backend-launch.md, "Switch on the metrics",
+# says when the lines of one service move to values-test.yaml. Lists replace those of
+# values-test.yaml, so the entries of the website and the CRM are here too (a unit test).
+targets:
+  - {namespace: argo-rollouts, ports: [8090]}
+  - {namespace: argo-rollouts-crm, ports: [8090]}
+  - {namespace: edge, ports: [9100]}
+  - {namespace: argo-rollouts-user-service, ports: [8090]}
+  - {namespace: user-service-test, ports: [9090, 9091]}
+  - {namespace: argo-rollouts-core-service, ports: [8090]}
+  - {namespace: core-service-test, ports: [9090]}
+  # Its tenant opens the port with `scrapePorts: [8080]` in the same change.
+  - {namespace: argo-rollouts-notification-service, ports: [8090]}
+  - {namespace: notification-service-test, ports: [8080]}
+  # 8081 is `iam-control`; its tenant opens it with `scrapePorts: [9092, 8081]`.
+  - {namespace: argo-rollouts-api-gateway, ports: [8090]}
+  - {namespace: api-gateway-test, ports: [9092, 8081]}
+watch: [user-service-test, core-service-test, notification-service-test, api-gateway-test]
+victoria-metrics-operator:
+  watchNamespaces: [observability, user-service-test, core-service-test, notification-service-test, api-gateway-test]
+# These services bring their own alerts about their pods.
+workloads: [user-service-test, core-service-test, notification-service-test]
+# Only a service with a route of the edge has recording rules here. The canary analysis of
+# the gateway asks for them under the name of its Rollout.
+services:
+  - {name: website, namespace: website-test}
+  - {name: crm, namespace: crm-test}
+  - {name: iam-gateway, namespace: api-gateway-test}
+metrics:
+  clients:
+    - {namespace: argo-rollouts, podLabels: &rollouts {app.kubernetes.io/name: argo-rollouts}}
+    - {namespace: argo-rollouts-crm, podLabels: *rollouts}
+    - {namespace: argo-rollouts-user-service, podLabels: *rollouts}
+    - {namespace: argo-rollouts-core-service, podLabels: *rollouts}
+    - {namespace: argo-rollouts-notification-service, podLabels: *rollouts}
+    - {namespace: argo-rollouts-api-gateway, podLabels: *rollouts}

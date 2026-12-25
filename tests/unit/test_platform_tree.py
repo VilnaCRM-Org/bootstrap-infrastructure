@@ -2731,6 +2731,17 @@ def test_pt015_other_kinds_stay_free_in_the_own_namespace(
     assert rbac_messages(pinned, role(["list"]), extra) == []
 
 
+def test_pt015_a_reviewed_object_may_go_into_another_namespace(
+    monkeypatch: pytest.MonkeyPatch, pinned: Path
+) -> None:
+    allowed = {"argo-rollouts": frozenset({"SealedSecret/website/extra"})}
+    monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
+    extra = foreign("SealedSecret", "website")
+    assert rbac_messages(pinned, role(["list"]), extra) == []
+    other = foreign("SealedSecret", "website-test")
+    assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+
+
 def test_pt015_a_pin_cannot_allow_another_kind(pinned: Path) -> None:
     extra = foreign("NetworkPolicy", "website")
     pins = {env: [role(["list"]), extra] for env in pt.ENVIRONMENTS}

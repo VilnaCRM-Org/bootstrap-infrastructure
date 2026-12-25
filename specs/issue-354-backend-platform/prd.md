@@ -19,6 +19,10 @@ capacity: `docs/backend-launch.md`.
 | R10 | The metrics that the alerts of the services read are ready behind `workloads` | helm-unittest |
 | R11 | `api.vilnacrmtest.com` is prepared, tested and not published | `test_platform_edge.py` |
 | R12 | A report whether the quotas fit both clusters | `docs/backend-launch.md`, "Does it fit" |
+| R13 | The gateway gets its rights at the Kubernetes API and the way there from the platform, and no right to a Secret | PT015, `test_platform_admission.py`, helm-unittest of `api-gateway-access` |
+| R14 | The recommended place for the secrets of the gateway is ready as an owner decision; the edge cannot read it | PT015, ED009, helm-unittest of `api-gateway-secrets` |
+| R15 | The load, the Jobs, the monitoring and the recording rules of the gateway are admitted under the name of its Rollout | `test_platform_edge.py`, `test_platform_tenancy.py`, helm-unittest, CEL library with the Job of its chart |
+| R16 | The lines that switch on the metrics of all four services are rendered and compared with what runs | `test_platform_observability.py`, helm-unittest |
 
 | ID | Quality |
 | --- | --- |

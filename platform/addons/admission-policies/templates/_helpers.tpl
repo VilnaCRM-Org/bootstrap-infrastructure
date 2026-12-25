@@ -48,6 +48,15 @@ namespace is api-gateway (GATEWAY_REPOSITORY in scripts/platform_services.py).
 {{- end }}
 
 {{/*
+The Rollout of that service that visitors reach, as CEL. The gateway has two workloads,
+and neither has the name of its namespace.
+*/}}
+{{- define "admission-policies.workload" -}}
+(request.namespace in ['api-gateway', 'api-gateway-test'] ? 'iam-gateway' :
+{{ include "admission-policies.serviceName" . }})
+{{- end }}
+
+{{/*
 Whether a pod or pod template has the label of the synthetic load, as CEL. With it the
 pod reaches the entry point `load` of the edge (platform/tenancy, platform/addons/edge).
 */}}

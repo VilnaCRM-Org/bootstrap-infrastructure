@@ -397,6 +397,49 @@ def test_tn003_identity_pair_shared_by_two_tenants() -> None:
     ]
 
 
+def gateway(**changed: Any) -> dict[str, Any]:
+    tenant = load(ROOT, "platform/tenancy/tenants/api-gateway.yaml")["tenant"]
+    return {**tenant, **changed}
+
+
+def test_only_the_gateway_may_open_8081_and_only_to_its_metrics() -> None:
+    reserved = "port 8081 is reserved for the control rule"
+    assert tpt._control_port_problems(gateway(scrapePorts=[9092, 8081])) == []
+    opened = {"from": "edge", "ports": [8080, 8081]}
+    assert tpt._control_port_problems(gateway(ingress=opened)) == [
+        ("tenant.ingress.ports", reserved)
+    ]
+    other = gateway(scrapePorts=[8081], gateway=False)
+    assert tpt._control_port_problems(other) == [("tenant.scrapePorts", reserved)]
+    policies = tpt._ingress_policies(gateway(scrapePorts=[9092, 8081]), "test")
+    for item in policies:
+        assert tpt._ingress_rule_problems(item["metadata"]["name"], item) == []
+        problems = tpt._ingress_rule_problems("ingress-edge", item)
+        assert bool(problems) is ("8081" in str(item))
+
+
+def test_the_load_pods_of_the_gateway_do_not_reach_the_services() -> None:
+    tenant = gateway(syntheticLoad={"test": True, "prod": False})
+    selected = {
+        env: next(
+            item["spec"]["podSelector"]
+            for item in tpt._ingress_policies(tenant, env)
+            if item["metadata"]["name"] == tpt.GATEWAY_SERVICES
+        )
+        for env in tpt.ENVS
+    }
+    assert selected == {"prod": {}, "test": tpt.NOT_LOAD}
+
+
+def test_only_the_gateway_may_also_write_jobs_and_its_metrics() -> None:
+    for name in ("api-gateway", "api-gateway-test"):
+        project = load(ROOT, f"platform/projects/{name}.yaml")
+        kinds = project["spec"]["namespaceResourceWhitelist"]
+        assert kinds == [*tpt.EDGE_WHITELIST, *tpt.GATEWAY_KINDS]
+        names = {item["kind"] for item in kinds}
+        assert not names & {"Secret", "SealedSecret", "Role", "RoleBinding"}
+
+
 # --------------------------------------------------------------- TN001, T14
 
 CATALOG_MESSAGES = {

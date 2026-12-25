@@ -18,6 +18,9 @@ spec:
   clusterResourceWhitelist:
     - group: ''
       kind: Namespace
+      name: api-gateway-secrets
+    - group: ''
+      kind: Namespace
       name: argo-rollouts
     - group: ''
       kind: Namespace

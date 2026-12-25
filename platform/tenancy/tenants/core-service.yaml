@@ -4,8 +4,9 @@ tenant:
   ingress:
     from: api-gateway
     ports: [8080]
-  scrapePorts: [9464]
-  egress: [databases, kafka, valkey, flags, gateway-control]
+  scrapePorts: [9090]
+  # Without Kafka: the service sends no messages to it yet (its docs/platform.md, "Messages").
+  egress: [databases, valkey]
   # True as soon as the admission controls for Kafka are there (S5.3, S6.5);
   # TN001 refuses it until then.
   kafka: false

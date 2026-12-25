@@ -297,7 +297,10 @@ def _with_crm(docs: Docs, env: str, owner: str) -> list[str]:
 
 
 def _load_owners(docs: Docs, env: str) -> list[str]:
-    return _with_crm(docs, env, WEBSITES[env])
+    """The website, and the CRM and the gateway as soon as each owns its host."""
+    owners = _with_crm(docs, env, WEBSITES[env])
+    api = _admitted(_listeners(docs).get("edge/api", {}))
+    return sorted([*owners, *({GATEWAYS[env]} & set(api))])
 
 
 def _load_ingress(docs: Docs, env: str, load: bool) -> list[dict[str, Any]]:

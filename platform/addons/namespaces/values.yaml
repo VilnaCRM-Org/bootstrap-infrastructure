@@ -3,6 +3,9 @@
 # (docs/client-install.md); a unit test refuses it in our own values. An environment turns a namespace on before or together with the add-on
 # that deploys into it. The project addon-namespaces lists the same names (PT014).
 namespaces:
+  # Only after the decision of the owner (docs/backend-launch.md).
+  api-gateway-secrets:
+    enabled: false
   argo-rollouts:
     enabled: false
   # Off until the launch of the CRM (docs/crm-launch.md).

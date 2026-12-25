@@ -113,7 +113,7 @@ objects:
                   kubernetes.io/metadata.name: observability
           ports:
             - protocol: TCP
-              port: 9464
+              port: 9090
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
@@ -136,25 +136,6 @@ objects:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
-      name: egress-kafka
-      namespace: core-service
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-kafka: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: kafka
-          ports:
-            - protocol: TCP
-              port: 9093
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
       name: egress-valkey
       namespace: core-service
     spec:
@@ -171,44 +152,6 @@ objects:
           ports:
             - protocol: TCP
               port: 6379
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-flags
-      namespace: core-service
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-flags: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: flags
-          ports:
-            - protocol: TCP
-              port: 1031
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-gateway-control
-      namespace: core-service
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-gateway-control: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: api-gateway
-          ports:
-            - protocol: TCP
-              port: 8081
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
@@ -290,7 +233,7 @@ objects:
                   kubernetes.io/metadata.name: observability
           ports:
             - protocol: TCP
-              port: 9464
+              port: 9090
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
@@ -313,25 +256,6 @@ objects:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
-      name: egress-kafka
-      namespace: core-service-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-kafka: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: kafka-test
-          ports:
-            - protocol: TCP
-              port: 9093
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
       name: egress-valkey
       namespace: core-service-test
     spec:
@@ -348,44 +272,6 @@ objects:
           ports:
             - protocol: TCP
               port: 6379
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-flags
-      namespace: core-service-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-flags: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: flags-test
-          ports:
-            - protocol: TCP
-              port: 1031
-  - apiVersion: networking.k8s.io/v1
-    kind: NetworkPolicy
-    metadata:
-      name: egress-gateway-control
-      namespace: core-service-test
-    spec:
-      podSelector:
-        matchLabels:
-          vilna.io/egress-gateway-control: 'true'
-      policyTypes:
-        - Egress
-      egress:
-        - to:
-            - namespaceSelector:
-                matchLabels:
-                  kubernetes.io/metadata.name: api-gateway-test
-          ports:
-            - protocol: TCP
-              port: 8081
   - apiVersion: v1
     kind: ResourceQuota
     metadata:

@@ -61,7 +61,7 @@ traefik:
   render fails outside the mode `tunnel` and with a hostPort.
 - A second Gateway, `edge-load`, has the only listener on this port. Only the
   namespaces of the services in `gateway.loadNamespaces` may attach to it: the website
-  and the CRM. The listener has no host, so a wrong route of one service could take
+  and the CRM, and the gateway as soon as it owns the host `api`. The listener has no host, so a wrong route of one service could take
   the load of the other; its canary would then pause. The public Gateway `edge` stays as it is, so a route that
   names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
   Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.

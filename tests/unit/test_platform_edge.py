@@ -307,6 +307,18 @@ def test_the_crm_may_use_the_load_only_after_the_handover(env: str) -> None:
     assert {"ED004", "ED008"} <= rules_of(docs, env, load=True)
 
 
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_gateway_gets_the_load_together_with_its_host(env: str) -> None:
+    owner, website = pe.GATEWAYS[env], pe.WEBSITES[env]
+    docs = documents(env)
+    assert pe._load_owners(docs, env) == [website]
+    listeners = spec(docs, "Gateway")["listeners"]
+    listeners.append(copy.deepcopy(listeners[0]))
+    listeners[-1] |= {"name": "api", "hostname": f"api.{pe.ZONES[env]}"}
+    admit(docs, "api", owner)
+    assert pe._load_owners(docs, env) == sorted([website, owner])
+
+
 @pytest.mark.parametrize("name", ["apex", "www"])
 def test_the_crm_may_not_own_a_host_of_the_website(name: str) -> None:
     docs = with_crm(documents(), "prod")

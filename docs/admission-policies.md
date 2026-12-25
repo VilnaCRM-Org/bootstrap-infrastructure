@@ -38,8 +38,9 @@ subject must all match, and the namespace too when the entry names some:
 | `argo-rollouts-workloads`, only in `website` and `website-test` | Role of the same name | `argo-rollouts/argo-rollouts` |
 | `argo-rollouts-workloads`, only in `crm` and `crm-test` | Role of the same name | `argo-rollouts-crm/argo-rollouts-crm` |
 | `argo-rollouts-workloads`, only in the two namespaces of each backend service | Role of the same name | `argo-rollouts-<service>/argo-rollouts-<service>` |
+| `gateway-endpointslices`, only in the namespaces of the three services of the same environment | Role of the same name | `api-gateway/iam-gateway` or `api-gateway-test/iam-gateway` ([rights of the gateway](backend-launch.md#rights-at-the-kubernetes-api)) |
 | `sealed-secrets-unseal`, only for user-service, notification-service and core-service | Role of the same name | `sealed-secrets/sealed-secrets-controller` |
-| `observability-operator`, `observability-scrape`, for the same three | Role of the same name | `observability/victoria-metrics-operator`, `observability/vmagent` |
+| `observability-operator`, `observability-scrape`, for the same three and the gateway | Role of the same name | `observability/victoria-metrics-operator`, `observability/vmagent` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
@@ -128,7 +129,7 @@ pods have the label of the load. It admits the Job only when:
 | Images | Listed in `images.load`. No init container |
 | `automountServiceAccountToken` | `false`, written out |
 | `serviceAccountName` | Empty or `default` |
-| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script. So no Secret, no projected token, no `hostPath` |
+| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script (for the gateway `iam-gateway-load`, the name of its Rollout, here and in the label below). So no Secret, no projected token, no `hostPath` |
 | `command`, `args` | No `command`, and exactly the arguments of the library chart. No hooks and no probes, because they could start another program |
 | Mount paths | `/load` and `/tmp`, so nothing replaces a file of the image |
 | Environment | Only the variables of the library chart, as plain values, with `K6_AUTO_EXTENSION_RESOLUTION: "false"`. So no other `K6_*`, no `valueFrom`, no `envFrom`. No pull Secret |
