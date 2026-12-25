@@ -681,7 +681,7 @@ requests:
 4. **Route.** Hard condition: the login is proven, all of step 2. Radar has no login of its own and warns at each start that remote clients need none.
    That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true` in
    `pulumi/clusters/Pulumi.rehearsal.yaml`, and `"serve": True` for `rehearsal` in the test
-   `test_committed_cluster_view_is_a_login_without_a_route_in_test_only` (`tests/unit/test_contabo_preapply_guard.py`), which pins it.
+   `test_committed_cluster_view_is_served_behind_the_login_in_test_only` (`tests/unit/test_contabo_preapply_guard.py`), which pins it.
    `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all of them are good.**
    When they are, merge on the same day: the nightly drift check compares the cluster with `main`. If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
    1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as

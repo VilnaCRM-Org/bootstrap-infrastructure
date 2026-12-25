@@ -1,7 +1,8 @@
 # Design note: the cluster view behind Cloudflare Access
 
-Status: built for test with Radar, 2026-12-24. Issue 375. **It ran in a local k3d cluster, not in ours, and nothing of it in Cloudflare yet.** Prod is prepared
-and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
+Status: built for test with Radar, 2026-12-24. Issue 375. **The measurements below come from a local k3d
+cluster, not from ours.** In test, Cloudflare has the login and the record since 2026-12-24, and the route comes with `serve: true` once the owner
+has proven the login. Prod is prepared and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
 [stays below](#measured), so Radar stays. If the tool ever changes, these change and nothing else:
 `templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, the path of the agents, and
 their tests (`cluster_view_test.yaml`, `test_cluster_view.py`).

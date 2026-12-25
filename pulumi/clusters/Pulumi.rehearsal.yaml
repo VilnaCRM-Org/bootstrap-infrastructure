@@ -62,7 +62,7 @@ config:
     # See docs/cloudflare-access.md. Way back: only `serve: false`.
     clusterView:
       enabled: true
-      serve: false
+      serve: true
       teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
   # after the public records; run the probe first and after, see
