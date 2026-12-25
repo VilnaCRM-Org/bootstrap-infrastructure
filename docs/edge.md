@@ -264,7 +264,7 @@ node network; only a workload created by hand could.
 | Step | Action | Check |
 | --- | --- | --- |
 | 1 | Set `enabled: true` for `edge` and `holding-page` in `platform/addons/namespaces/values-<env>.yaml` | Application `namespaces` is Synced and Healthy; both namespaces exist |
-| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two Traefik pods on two nodes |
+| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`, or with `parked: true`, as in test, there is no such route while its Deployment and Service run; prod has two Traefik pods on two nodes |
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
 | 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. In test no host does any more: the website and the CRM own them, and a host answers `404 page not found` until its service is released |
 | 5 | In test only, as soon as there are kube credentials: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |

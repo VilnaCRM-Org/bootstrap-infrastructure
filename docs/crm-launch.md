@@ -172,6 +172,13 @@ One new commit, never a revert of pull request B:
 1. `parked: false` and `app.<zone>` in `hostnames` of the holding page, and its check on the uptime page.
 2. In the edge values take the namespace of the CRM out of the listener `app`, out of `loadNamespaces` and out of
    `kubernetesGateway.namespaces`. Traefik restarts once.
+3. In the same commit the chart tests that compare the committed values. For test these are "the committed test page is parked, so
+   its pods run and it has no route" of the holding page, and "the test Gateway serves the test hosts and admits website-test" and
+   "the entry point of the load is on in test" of the edge.
+4. The digests of `edge`, `holding-page` and `uptime-page` in `platform/versions.yaml`, from
+   `uv run python scripts/platform_versions.py digest --chart platform/addons/<name>`.
+
+Handing `app` to the CRM again changes the same files back.
 
 The merge alone proves nothing: two Applications apply it, in any order. Ask `https://app.<zone>/` 20 times about 10 minutes
 later. Every answer must be the holding page, and `/version.json` must no longer name a commit of the CRM. If not, one
@@ -186,10 +193,13 @@ delete the DNS record ([Removing a record](cloudflare-access.md)), and `serve: f
 Nothing older exists, so the workflow cannot go back by itself.
 
 1. [Holding page back](#holding-page-back).
-2. Publish a repaired version and release it in test. The open `hold-prod` issue stops its promotion.
+2. Publish a repaired version and release it in test. The open `hold-prod` issue stops its promotion. If the holding page is back
+   in test too, first hand `app` of test to the CRM again (as in step 3, with the values of test), and merge the release right
+   after it. Without that the canary gets no load and stops, and **Promote** does not find the commit on `app`. Until the canary
+   ends, the failed version can answer in test. If it is not safe to show even there, the owner decides first.
 3. Prepare one pull request that hands `app` to the CRM again: the namespace of the CRM back in the listener `app`, in
-   `loadNamespaces` and in `kubernetesGateway.namespaces`, in the holding page `hostnames: []` with `parked: true`, and
-   the check of the uptime page. It must be green and ready to merge.
+   `loadNamespaces` and in `kubernetesGateway.namespaces`, in the holding page `hostnames: []` with `parked: true`, the
+   check of the uptime page, and the tests and digests of these charts. It must be green and ready to merge.
 4. The owner decides about the time of the canary: after step 6 the failed version can answer visitors again until the
    repaired one has replaced it. If it is not safe to show, do not go on; find another way first.
 5. Only now the owner closes the `hold-prod` issue. From here a scheduled run can promote at any time. Start **Promote**
