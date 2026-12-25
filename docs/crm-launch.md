@@ -128,8 +128,10 @@ Do not stop between 11 and 14: nobody watches the CRM in prod in that time.
 
 - **No canary of the website may run in prod, and none may start until 20 minutes after the start of the new Traefik pods**
   ([why](edge.md#restart-traefik)). So merge only when the newest run of **Promote** for `website` promoted nothing or has its
-  verdict, and merge no release of the website from two hours before until 20 minutes after. A canary of the CRM in test does not
-  matter: that is another cluster.
+  verdict, and merge no release of the website from two hours before until 20 minutes after. If a release of the website waits
+  for its promotion, an issue with the label `hold-prod` must be open in `website` before the merge, and the owner closes it only
+  20 minutes after the start of the new pods. On 2026-12-25 this is [website#608](https://github.com/VilnaCRM-Org/website/issues/608).
+  A canary of the CRM in test does not matter: that is another cluster.
 - Look at `tenancy-crm`, as in step 6: it must be Synced and Healthy **before** the merge.
 - **Prod has no status page.** A person of the team `infra-admins` sees the Applications and pods in the cluster view,
   `https://cluster.vilnacrm.com`, after its [checks for prod](cloudflare-access.md#cluster-view-in-prod). Without the view nobody
@@ -186,7 +188,7 @@ One new commit, never a revert of pull request B:
 3. In the same commit the chart tests that compare the committed values. For test these are "the committed test page is parked, so
    its pods run and it has no route" of the holding page, and "the test Gateway serves the test hosts and admits website-test" and
    "the entry point of the load is on in test" of the edge.
-   For prod these are "the committed prod page is parked, so its pods run and it has no route" of the holding page, and of the edge
+   For prod these are, after step 13, "the committed prod page is parked, so its pods run and it has no route" of the holding page, and of the edge
    the five tests that name the CRM in the listener `app` (without and with TLS), in the egress and at the load. Run
    `make test-platform-tenancy`: it names each one.
 4. The digests of `edge`, `holding-page` and `uptime-page` in `platform/versions.yaml`, from
