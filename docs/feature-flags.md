@@ -74,13 +74,13 @@ website.new-search:
 
 | Event | What services get | What tells you |
 | --- | --- | --- |
-| GitHub is down | The last flags, also after a restart of the container | `FlagsStale` after 5 minutes |
+| GitHub is down | The last flags, also after a restart of the container | `FlagsStale` after about 6 minutes |
 | GitHub is down and the pod is replaced | The new pod does not become ready, so a rollout keeps the old one. If the old one is gone: the default in the code | `FlagsRelayDown` after 5 minutes |
 | One flag file is missing or broken | The last flags. **No service gets updates** until it is repaired | `FlagsStale` |
 | The relay is down | The default in the code | `FlagsRelayDown` |
 | No flag is loaded | The default in the code | `FlagsNotLoaded` |
 
-While `FlagsStale` fires, a kill of a flag has no effect, also in the 5 minutes before it
+While `FlagsStale` fires, a kill of a flag has no effect, also in the 6 minutes before it
 fires. So the kill within 2 minutes (ADR-39) holds only while the relay can read every file.
 Repair the file, or [turn the relay off](#turn-off) for all services. Read the log of the
 container `relay`: it names the file and the error. A restart of the container resets the age once,
@@ -219,7 +219,8 @@ Do not set `allowEmpty` to avoid step 2: one bad render could then delete the re
 - 120 GitHub requests per hour for each file and cluster. GitHub allows 5000 per user, and
   the render refuses more than 2400 per cluster, which is 20 files.
 - A cluster that cannot reach GitHub uses `retriever.kind: configmap` with the flag files
-  in `retriever.definitions`. There a kill can take longer than 2 minutes, because the
+  in `retriever.definitions`. Set `retriever.sources: []` and `retriever.tokenSecret: ""` in
+  the same change; with one of them left, the render fails. There a kill can take longer than 2 minutes, because the
   kubelet copies the files first.
 - 1.60.0 is from 2026-12-22 and may be adopted from 2027-01-05 (PV007). Run the proof in
   `tests/k3d/flags` again with it.
