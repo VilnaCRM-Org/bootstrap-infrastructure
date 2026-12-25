@@ -67,7 +67,7 @@ def test_the_committed_objects_are_the_expected_ones() -> None:
     assert load(ROOT, APPSET) == tps.expected_appset()
     assert load(ROOT, WEBSITE)["tenant"]["deploy"] == {"test": True, "prod": True}
     crm = load(ROOT, "platform/tenancy/tenants/crm.yaml")["tenant"]["deploy"]
-    assert crm == {"test": True, "prod": False}
+    assert crm == {"test": True, "prod": True}
 
 
 def test_the_crm_is_deployed_only_where_its_controller_runs() -> None:
