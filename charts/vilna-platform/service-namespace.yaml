@@ -9,6 +9,8 @@ metadata:
   name: website
   labels:
     vilna.io/tier: service
+    # The value `flags.environment`: only then may its pods ask the flag relay.
+    vilna.io/env: prod
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/warn: restricted
 ---

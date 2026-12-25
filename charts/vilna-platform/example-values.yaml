@@ -7,6 +7,7 @@ namespaces:
     argo-rollouts: {enabled: true}
     cert-manager: {enabled: true}
     edge: {enabled: true}
+    flags: {enabled: true}
     observability: {enabled: true}
     replicator: {enabled: true}
     sealed-secrets: {enabled: true}
@@ -49,3 +50,14 @@ argo-rollouts:
   argo-rollouts:
     controller:
       extraArgs: [--namespaced, --namespace=website]
+
+flags:
+  environment: prod
+  # The flag files are in this file, so the relay needs no access to a repository.
+  retriever:
+    kind: configmap
+    definitions:
+      website: |
+        website.example:
+          variations: {"on": true, "off": false}
+          defaultRule: {variation: "off"}
