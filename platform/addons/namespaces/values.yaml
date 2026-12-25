@@ -1,5 +1,6 @@
-# One entry per namespace; the key is the namespace name and the only setting is
-# `enabled`. An environment turns a namespace on before or together with the add-on
+# One entry per namespace; the key is the namespace name and our settings have only
+# `enabled`. A client may set `podSecurity: privileged` for `edge` with ports of the node
+# (docs/client-install.md); a unit test refuses it in our own values. An environment turns a namespace on before or together with the add-on
 # that deploys into it. The project addon-namespaces lists the same names (PT014).
 namespaces:
   argo-rollouts:
@@ -14,6 +15,8 @@ namespaces:
   holding-page:
     enabled: false
   observability:
+    enabled: false
+  policy-controller:
     enabled: false
   replicator:
     enabled: false

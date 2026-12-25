@@ -36,6 +36,9 @@ spec:
       name: observability
     - group: ''
       kind: Namespace
+      name: policy-controller
+    - group: ''
+      kind: Namespace
       name: replicator
     - group: ''
       kind: Namespace
