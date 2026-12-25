@@ -141,20 +141,9 @@ tests:
         template: templates/service.yaml
       - hasDocuments: {count: 1}
         template: templates/edge-access.yaml
-  - it: the committed prod page is parked, so its pods run and it has no route
+  - it: the prod route keeps only the host app of the prod zone and attaches to the edge Gateway
     values: [../values.yaml, ../values-prod.yaml]
-    asserts:
-      - hasDocuments: {count: 0}
-        template: templates/httproute.yaml
-      - hasDocuments: {count: 1}
-        template: templates/deployment.yaml
-      - hasDocuments: {count: 1}
-        template: templates/service.yaml
-      - hasDocuments: {count: 1}
-        template: templates/edge-access.yaml
-  - it: the holding page takes app of prod back
-    values: [../values.yaml, ../values-prod.yaml]
-    set: {parked: false, hostnames: [app.vilnacrm.com]}
+    set: {enabled: true}
     template: templates/httproute.yaml
     asserts:
       - isKind: {of: HTTPRoute}
@@ -177,7 +166,7 @@ tests:
       - equal: {path: "spec.rules[0].backendRefs[0].name", value: holding-page}
   - it: the Gateway reference and listener come from values
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true, parked: false, hostnames: [app.vilnacrm.com], gateway: {name: public, namespace: gw, sectionName: http}}
+    set: {enabled: true, gateway: {name: public, namespace: gw, sectionName: http}}
     template: templates/httproute.yaml
     asserts:
       - equal: {path: "spec.parentRefs[0].name", value: public}
@@ -185,7 +174,7 @@ tests:
       - equal: {path: "spec.parentRefs[0].sectionName", value: http}
   - it: handing a host over removes it from the route
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true, parked: false, hostnames: [app.vilnacrm.com]}
+    set: {enabled: true, hostnames: [app.vilnacrm.com]}
     template: templates/httproute.yaml
     asserts:
       - equal: {path: spec.hostnames, value: [app.vilnacrm.com]}
@@ -244,7 +233,7 @@ tests:
 
   - it: every selector matches the pod labels and the ports line up
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true, parked: false, hostnames: [app.vilnacrm.com]}
+    set: {enabled: true}
     asserts:
       - equal:
           path: spec.selector.matchLabels
@@ -346,7 +335,7 @@ tests:
         template: templates/service.yaml
   - it: a parked page with a host does not render
     values: [../values.yaml, ../values-prod.yaml]
-    set: {parked: true, hostnames: [app.vilnacrm.com]}
+    set: {parked: true}
     template: templates/httproute.yaml
     asserts:
       - failedTemplate: {errorMessage: "parked needs an empty hostnames"}

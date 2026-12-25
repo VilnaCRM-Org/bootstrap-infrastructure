@@ -3,13 +3,12 @@ apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
 environment: prod
 gateway:
-  # crm serves `app`. The holding page stays allowed, so that it can come back
-  # (docs/crm-launch.md, "Holding page back").
+  # The holding page took `app` back (docs/crm-launch.md, "Holding page back").
   listeners:
     apex: {hostname: vilnacrm.com, namespaces: [holding-page, website]}
     www: {hostname: www.vilnacrm.com, namespaces: [holding-page, website]}
-    app: {hostname: app.vilnacrm.com, namespaces: [crm, holding-page]}
-  loadNamespaces: [website, crm]
+    app: {hostname: app.vilnacrm.com, namespaces: [holding-page]}
+  loadNamespaces: [website]
 traefik:
   # Entry point of the synthetic load. Both values are equal (ED010).
   ports:
@@ -19,7 +18,7 @@ traefik:
       load: {enabled: true}
   providers:
     kubernetesGateway:
-      namespaces: [crm, edge, holding-page, website]
+      namespaces: [edge, holding-page, website]
   deployment:
     replicas: 2
   podDisruptionBudget:

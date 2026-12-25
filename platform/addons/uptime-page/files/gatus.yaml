@@ -68,8 +68,7 @@ x-app: &app
     - "[BODY] == pat(*app-runtime-config*)"
     - "[RESPONSE_TIME] < 5000"
 
-# Unused while the CRM serves `app`. When the holding page takes the host back, its check uses this
-# and has the name "App (opening soon)" (docs/crm-launch.md, "Holding page back").
+# In prod the app is not there yet. Its host shows the holding page, and the name says so.
 x-holding-page: &holding-page
   <<: *page
   conditions:
@@ -112,9 +111,9 @@ endpoints:
   - name: Website with www
     url: https://www.vilnacrm.com/
     <<: [*live, *website]
-  - name: App
+  - name: App (opening soon)
     url: https://app.vilnacrm.com/
-    <<: [*live, *app]
+    <<: [*live, *holding-page]
   - name: Security certificate
     url: tls://vilnacrm.com:443
     <<: [*live, *certificate]
@@ -126,6 +125,12 @@ endpoints:
   - name: Accounts and sign-in
     enabled: false
     url: https://api.vilnacrm.com/
+    <<: [*live, *page]
+    conditions: ["[STATUS] == 200"]
+  # Takes the place of "App (opening soon)".
+  - name: App
+    enabled: false
+    url: https://app.vilnacrm.com/
     <<: [*live, *page]
     conditions: ["[STATUS] == 200"]
 
