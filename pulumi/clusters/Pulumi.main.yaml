@@ -50,11 +50,11 @@ config:
     uptimePage:
       enabled: true
       tunnelId: d2062c27-eef8-4a77-92e7-4e33a1d252e3
-    # Read-only cluster view behind Access (issue 375). Only the login: whoever passes it
-    # gets a 404. `serve` follows after the login is proven, see docs/cloudflare-access.md.
+    # Read-only cluster view behind Access (issue 375). The login was proven
+    # before the route. Way back: only `serve: false`, see docs/cloudflare-access.md.
     clusterView:
       enabled: true
-      serve: false
+      serve: true
       teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). On before
   # the public hosts, so that the first visitor meets it; see

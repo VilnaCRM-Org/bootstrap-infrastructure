@@ -7,7 +7,7 @@ Two ways, for two purposes:
 | For | The owner in a browser, AI agents through MCP | One admin with `kubectl` |
 | Rights | Read only, [the list](#what-the-view-may-read) | Everything (`cluster-admin`) |
 | Login | GitHub team `infra-admins` at Cloudflare Access | The same, and then a personal certificate |
-| State | In git for test, with the login and the route. Use it only after [the checks after the route](cloudflare-access.md#cluster-view) (step 4). Prod has the tool and the login, but no route yet ([design](../specs/issue-375-cluster-view/architecture.md)) | [Runbook](#emergency-access), not tried on a live cluster yet |
+| State | In git for test and prod, with the login and the route. Use it only after [the checks after the route](cloudflare-access.md#cluster-view) (step 4). The design is [here](../specs/issue-375-cluster-view/architecture.md) | [Runbook](#emergency-access), not tried on a live cluster yet |
 
 Every change still goes through git and Argo CD. Owner decision of 2026-12-24.
 

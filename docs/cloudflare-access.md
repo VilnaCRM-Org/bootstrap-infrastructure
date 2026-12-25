@@ -653,9 +653,8 @@ neither the host nor the rule exists. The enable order and the way back are in
 ## Cluster view
 
 Issue #375. `zeroTrust.clusterView` adds one host, `cluster.<zone>`, to the ingress tunnel: the read-only
-[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks may have it. Test has
-the login and the route. Prod has the tool and the login, but no route, so the host answers 404 to
-whoever passes the login. The steps below name test; [for prod](#cluster-view-in-prod) other names count.
+[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks have
+the tool, the login and the route. The steps below name test; [for prod](#cluster-view-in-prod) other names count.
 
 | Key | Adds |
 | --- | --- |
@@ -686,7 +685,7 @@ requests:
 4. **Route.** Hard condition: the login is proven, all of step 2. Radar has no login of its own and warns at each start that remote clients need none.
    That warning is expected; Cloudflare Access and the check in the connector are the only login. Then `serve: true` in
    `pulumi/clusters/Pulumi.rehearsal.yaml`, and `"serve": True` for `rehearsal` in the test
-   `test_committed_cluster_view_is_served_behind_the_login_in_test_only` (`tests/unit/test_contabo_preapply_guard.py`), which pins it.
+   `test_committed_cluster_view_is_served_behind_the_login` (`tests/unit/test_contabo_preapply_guard.py`), which pins it.
    `/pulumi test up`, and these checks in this order. **Nobody uses the view and no agent is connected before all of them are good.**
    When they are, merge on the same day: the nightly drift check compares the cluster with `main`. If one fails, set `serve: false`, or [close it faster](../specs/issue-375-cluster-view/architecture.md#closing-it-the-fastest-first).
    1. **At once, in the browser:** a member opens a node and reads its annotation `k3s.io/node-args`. The cluster token and the S3 keys must show as
@@ -732,7 +731,7 @@ The same steps, with these differences:
 | 2, the login | Prove all four points again on this host, with `/` and `/mcp-readonly`. It is an application of its own, and git does not see its "Allow device authorization" |
 | 3, the drift check | Prod must be clean as well |
 | 3, Synced and Healthy | Prod has no status page. Ask with `kubectl -n argocd get applications` over the [emergency access of prod](kube-access.md#prod-later) |
-| 4, the route | The row `main` of the same test. Before it, all checks of step 4 are good in test, and the [conditions of the design note](../specs/issue-375-cluster-view/architecture.md#order) are met. After it, the checks of `k3s.io/node-args` and of the three refusals again, in prod |
+| 4, the route | The row `main` of the same test. Before it, the [conditions of the design note](../specs/issue-375-cluster-view/architecture.md#order) are met. After it, the checks of `k3s.io/node-args` and of the three refusals again, in prod |
 
 ## External probe
 
