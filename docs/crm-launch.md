@@ -7,6 +7,8 @@ saw what the column "Must be seen" says. Otherwise stop.
 
 **Where we are, 2026-12-25, 14:25 Asia/Tbilisi.** Do the open steps in the order of the numbers,
 **except 7 and 8:** first merge the release of step 8, then do step 7, then make the checks of step 8.
+Have the pull request of step 7 green and approved before the release, and merge it within a few minutes after it: the run
+`deployed site` in `crm` waits 50 minutes for the release on `app`. If it fails because of a longer gap, start it again.
 Times without a date in this table are from 2026-12-24.
 
 | Step | State | Seen |
