@@ -1,0 +1,98 @@
+# The switches between our hosting and that of a client (S7.10, issue 453). CI renders the
+# example values with `values` of every choice and checks the result against the schemas of
+# Kubernetes. docs/client-install.md must explain every switch (S23.4, issue 609).
+#
+# default   the choice when a client sets nothing
+# choices   the other choices, each with the values that make it
+# with      values of other components that the choice needs too
+# pending   no component of the bundle has this switch yet; names the story that brings it
+switches:
+  exposure:
+    default: tunnel
+    choices:
+      hostPort:
+        component: edge
+        # The Pod Security level `restricted` forbids a port of the node.
+        with: {namespaces: {namespaces: {edge: {podSecurity: privileged}}}}
+        values:
+          edge: {mode: hostPort}
+          traefik:
+            updateStrategy: {rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+            ports: {web: {hostPort: 80}, websecure: {enabled: false}}
+      serviceLB:
+        component: edge
+        values:
+          edge: {mode: serviceLB}
+          traefik:
+            service: {spec: {type: LoadBalancer, externalTrafficPolicy: Local}}
+            ports: {websecure: {enabled: false}}
+  tunnel-connector:
+    default: "off"
+    choices:
+      cloudflare:
+        component: cloudflared
+        values: {tokenSecret: tunnel-token}
+  tls-issuer:
+    default: none
+    choices:
+      cloudflare-dns01:
+        component: cert-manager
+        values:
+          issuers:
+            cloudflareDns01:
+              enabled: true
+              zones: [client.example]
+              # Output of kubeseal for the token of the client.
+              tokenSecret: {encryptedValue: AgReplaceWithTheOutputOfKubeseal}
+      private-ca:
+        component: cert-manager
+        values: {issuers: {privateCa: {enabled: true}}}
+  storage-class:
+    default: default class of the cluster
+    choices:
+      named:
+        component: observability
+        values: {metrics: {storageClass: longhorn}}
+  signatures:
+    default: "off"
+    choices:
+      warn:
+        component: policy-controller
+        values: {mode: warn}
+      enforce:
+        component: policy-controller
+        values: {mode: enforce}
+  admission-policies:
+    default: Audit
+    choices:
+      Deny:
+        component: admission-policies
+        # Each group of policies has its own mode. `platformImages` is a switch of its own.
+        values:
+          mode: Deny
+          images: {mode: Deny}
+          hygiene: {mode: Deny}
+  # Also judges what the client runs beside the platform, such as a network plugin.
+  platform-images:
+    default: Audit
+    choices:
+      Deny:
+        component: admission-policies
+        values: {platformImages: {mode: Deny}}
+  edge-tls: {default: none, choices: {}, pending: "S3.2 (TLS at the edge)"}
+  registry:
+    default: public registries
+    choices:
+      mirror:
+        component: all
+        values: {}
+  # No component changes these: the platform sets no DNS record, needs no cloud identity
+  # and no CDN, and every NetworkPolicy is always on.
+  dns: {default: records of the client, choices: {}}
+  cdn: {default: none, choices: {}}
+  network-policy: {default: always on, choices: {}}
+  cloud-credentials: {default: none, choices: {}}
+  autoscaler: {default: none, choices: {}}
+  backup-s3: {default: none, choices: {}, pending: "S2.5 and S2.6 (databases)"}
+  messaging: {default: none, choices: {}, pending: "S7.6 (Kafka)"}
+  flags-retriever: {default: none, choices: {}, pending: "S9.6 (feature flags)"}

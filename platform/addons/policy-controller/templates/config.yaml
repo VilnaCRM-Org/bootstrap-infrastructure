@@ -1,0 +1,22 @@
+{{- if .Values.enabled }}
+# The controller fills the certificate and both collections; they stay empty in git.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: webhook-certs
+{{- range list "config-image-policies" "config-sigstore-keys" "config-leader-election" "config-logging" "config-observability" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ . }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: config-policy-controller
+data:
+  # An image that no policy names, such as one of a repository that is not listed.
+  no-match-policy: {{ if eq .Values.mode "enforce" }}deny{{ else }}warn{{ end }}
+{{- end }}

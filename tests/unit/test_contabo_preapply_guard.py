@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib.util
 import json
@@ -3695,6 +3696,193 @@ def test_public_record_is_refused_while_public_hosts_are_off() -> None:
     assert _has(findings, "is not a Zero Trust resource declared by")
 
 
+# ------------------------------------------------- uptime page (issue 475)
+
+UPTIME_TUNNEL = "0123abcd-0123-4abc-8abc-0123456789ab"
+OTHER_TUNNEL = "99999999-0123-4abc-8abc-0123456789ab"
+
+
+def _uptime_config(stack: str = "main", **page: Any) -> Any:
+    zone = {"main": "vilnacrm.com", "rehearsal": "vilnacrmtest.com"}[stack]
+    page = {"enabled": True, "tunnelId": UPTIME_TUNNEL, **page}
+    return _zt_config(stack, zoneName=zone, uptimePage=page)
+
+
+def _uptime_record_step(resource: str = "zt-dns-uptime-page", **inputs: Any) -> Any:
+    body = {
+        "zoneId": ZT_ZONE,
+        "name": "uptime.vilnacrm.com",
+        "type": "CNAME",
+        "ttl": 1,
+        "proxied": True,
+        "content": f"{UPTIME_TUNNEL}.cfargotunnel.com",
+        **inputs,
+    }
+    return _zt_content_step(guard.DNS_RECORD_TYPE, resource, body)
+
+
+def test_the_uptime_record_of_prod_is_admitted() -> None:
+    assert _public_check([_uptime_record_step()], _uptime_config()) == []
+
+
+@pytest.mark.parametrize(
+    ("inputs", "text"),
+    [
+        ({"content": f"{OTHER_TUNNEL}.cfargotunnel.com"}, "content"),
+        ({"content": f"{UPTIME_TUNNEL}.example.com"}, "content"),
+        ({"content": P}, "content"),
+        ({"name": "app.vilnacrm.com"}, "name"),
+        ({"name": "uptime.vilnacrmtest.com"}, "name"),
+        ({"zoneId": "0" * 32}, "zoneId"),
+        ({"proxied": False}, "proxied"),
+        ({"comment": "x"}, "comment is unexpected"),
+    ],
+)
+def test_any_other_uptime_record_is_refused(inputs: Any, text: str) -> None:
+    """A wrong tunnel, host or zone, and a value that is not known yet."""
+    findings = _public_check([_uptime_record_step(**inputs)], _uptime_config())
+    assert len(findings) == 1
+    assert text in findings[0]
+
+
+@pytest.mark.parametrize(
+    ("step", "config"),
+    [
+        (_uptime_record_step(), _uptime_config(enabled=False)),
+        (_uptime_record_step(), _uptime_config(tunnelId="REPLACE_WITH_X")),
+        (_uptime_record_step(), _zt_config(zoneName="vilnacrm.com")),
+        # Another host with the tunnel of test, in the same shape.
+        (
+            _uptime_record_step("zt-dns-public-api", name="api.vilnacrm.com"),
+            _uptime_config(),
+        ),
+    ],
+)
+def test_no_other_record_leads_to_the_tunnel_of_test(step: Any, config: Any) -> None:
+    findings = _public_check([step], config)
+    assert _has(findings, "is not a Zero Trust resource declared by")
+
+
+def test_a_declared_public_host_cannot_point_to_the_tunnel_of_test() -> None:
+    zone = {"zoneName": "vilnacrm.com", "publicHosts": {"enabled": True}}
+    zone["publicHosts"] |= {"hosts": ["app"]}
+    page = {"enabled": True, "tunnelId": UPTIME_TUNNEL}
+    step = _public_record_step(
+        "app", "", name="app.vilnacrm.com", content=f"{UPTIME_TUNNEL}.cfargotunnel.com"
+    )
+    findings = _public_check([step], _zt_config(uptimePage=page, **zone))
+    assert _has(findings, "content is not the unknown placeholder")
+
+
+def _rehearsal_steps(config: Any, tunnel_id: Any, op: str = "same") -> list[Any]:
+    """Return the ingress tunnel of test and its config, as a preview shows them."""
+    names = ("zt-tunnel-rehearsal-ingress", "zt-config-rehearsal-ingress")
+    types = (guard.ZT_TUNNEL_TYPE, guard.ZT_TUNNEL_CONFIG_TYPE)
+    expected = guard.zero_trust_expected(config)
+    steps = []
+    for kind, name in zip(types, names, strict=True):
+        inputs = json.loads(json.dumps(expected[(kind, name)].inputs))
+        if "tunnelId" in inputs:
+            inputs["tunnelId"] = tunnel_id
+        step = _zt_content_step(kind, name, inputs, op)
+        step["urn"] = _zt_urn(kind, name, "rehearsal")
+        steps.append(step)
+    if op == "same":
+        steps[0]["newState"]["id"] = tunnel_id
+    return steps
+
+
+def test_the_route_of_test_needs_the_committed_tunnel() -> None:
+    """The preview of test proves the id that prod cannot read."""
+    config = _uptime_config("rehearsal")
+
+    def check(tunnel_id: Any, op: str = "same") -> tuple[str, ...]:
+        steps = _rehearsal_steps(config, tunnel_id, op)
+        return guard.check_zero_trust({"steps": steps}, config).findings
+
+    message = "tunnelId is not the id of the ingress tunnel of stack rehearsal"
+    assert check(UPTIME_TUNNEL) == ()
+    found = check(OTHER_TUNNEL)
+    assert len(found) == 1
+    assert message in found[0]
+    assert OTHER_TUNNEL not in found[0]
+    assert any(message in item for item in check(P, "create"))
+    assert _has(guard.check_zero_trust({"steps": []}, config).findings, message)
+
+
+def test_the_id_is_compared_while_the_route_is_off_too() -> None:
+    """The record of prod may stay then, and must not lead to another tunnel."""
+    off = _uptime_config("rehearsal", enabled=False)
+    good, bad = (
+        guard.check_zero_trust({"steps": _rehearsal_steps(off, tunnel_id)}, off)
+        for tunnel_id in (UPTIME_TUNNEL, OTHER_TUNNEL)
+    )
+    assert good.ok
+    assert _has(bad.findings, "tunnelId is not the id of the ingress tunnel")
+    # Nothing to compare: no id, or a stack that declares no tunnel.
+    page = {"enabled": True, "tunnelId": UPTIME_TUNNEL}
+    for config in (
+        _uptime_config("rehearsal", tunnelId="REPLACE_WITH_X"),
+        _zt_config("rehearsal", enabled=False, uptimePage=page),
+    ):
+        assert guard.check_zero_trust({"steps": []}, config).ok
+
+
+def test_a_page_that_is_off_needs_no_zone_and_no_known_stack() -> None:
+    page = {"enabled": False, "tunnelId": UPTIME_TUNNEL}
+    for name in ("main", "other"):
+        config = _zt_config(name, uptimePage=page)
+        assert (config.uptime_page, config.uptime_tunnel) == (False, UPTIME_TUNNEL)
+
+
+def test_the_tunnel_of_prod_has_no_route_and_that_of_test_no_record() -> None:
+    main = guard.zero_trust_expected(_uptime_config())
+    rules = main[(guard.ZT_TUNNEL_CONFIG_TYPE, "zt-config-main-ingress")]
+    assert rules.inputs["config"]["ingresses"] == [{"service": "http_status:404"}]
+    test = _uptime_config("rehearsal")
+    assert "zt-dns-uptime-page" not in _expected_names(test)
+    steps = _rehearsal_steps(test, UPTIME_TUNNEL)
+    rules = steps[1]["newState"]["inputs"]["config"]["ingresses"]
+    assert rules[0]["hostname"] == "uptime.vilnacrm.com"
+    rules.insert(0, {**rules[0], "hostname": "app.vilnacrm.com"})
+    assert guard.check_zero_trust({"steps": steps}, test).findings
+
+
+@pytest.mark.parametrize(
+    ("main", "rehearsal", "good"),
+    [
+        ({}, {}, True),
+        ({}, {"enabled": False}, True),
+        ({"enabled": False}, {}, False),
+        ({}, {"tunnelId": OTHER_TUNNEL}, False),
+        ({}, {"tunnelId": OTHER_TUNNEL, "enabled": False}, False),
+        ({}, {"tunnelId": "REPLACE_WITH_X"}, False),
+        (
+            {"tunnelId": OTHER_TUNNEL, "enabled": False},
+            {"enabled": False},
+            True,
+        ),
+    ],
+)
+def test_both_files_name_one_tunnel(main: Any, rehearsal: Any, good: bool) -> None:
+    configs = [_uptime_config("main", **main), _uptime_config("rehearsal", **rehearsal)]
+    found = guard._uptime_page_findings(configs)
+    assert (found == []) is good
+    assert (set(found) <= set(guard.check_nodes(configs).findings)) is True
+
+
+def test_committed_uptime_page_names_one_tunnel_in_both_stacks() -> None:
+    """The record leads to the tunnel that has the route; only test may be off."""
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    main, rehearsal = (
+        guard.load_stack_config(root / f"Pulumi.{name}.yaml")
+        for name in ("main", "rehearsal")
+    )
+    assert guard._is_committed(main.uptime_tunnel)
+    assert main.uptime_tunnel == rehearsal.uptime_tunnel
+    assert main.uptime_page
+
+
 def test_committed_public_hosts_follow_enable_order_and_survive_rewrite() -> None:
     """Both stacks publish the M-WEB set (S3.10)."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
@@ -3880,6 +4068,139 @@ def test_status_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> N
     assert _zt_check(steps, _status_config())
     del rules[0]["originRequest"]
     assert _zt_check(steps, _status_config())
+
+
+def test_committed_cluster_view_is_a_login_without_a_route_in_test_only() -> None:
+    """Issue 375: `serve` is the next reviewed step, and prod waits for test."""
+    root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
+    committed = {
+        "main": {"team": None, "serve": False},
+        "rehearsal": {"team": "billowing-feather-7733", "serve": False},
+    }
+    for name, state in committed.items():
+        text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
+        parsed = guard.parse_stack_config(text, name)
+        assert {"team": parsed.view_access_team, "serve": parsed.view_serve} == state
+        view = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
+        assert set(view["clusterView"]) == guard.ZT_VIEW_SETTING_KEYS
+
+
+VIEW_AGENT_LOGIN = {
+    "enabled": True,
+    "dynamicClientRegistration": {
+        "enabled": True,
+        "allowAnyOnLocalhost": True,
+        "allowAnyOnLoopback": True,
+    },
+    "grant": {"accessTokenLifetime": "15m", "sessionDuration": "8h"},
+}
+
+
+def _both_config() -> Any:
+    """Return the status config with the cluster view on as well."""
+    team = "example-team.cloudflareaccess.com"
+    zone = {
+        "enabled": True,
+        "zoneName": "example.test",
+        "zoneId": "zone",
+        "accessIdentityProviderId": "idp",
+        "accessGithubTeam": "t",
+        "statusPage": {"enabled": True, "teamDomain": team},
+        "clusterView": {"enabled": True, "serve": True, "teamDomain": team},
+    }
+    extra = {
+        "contabo-clusters:zeroTrust": zone,
+        "contabo-clusters:cloudflareAccountId": "acc",
+    }
+    return guard.parse_stack_config(_stack_yaml(MAIN_NODES, **extra), "rehearsal")
+
+
+def _both_document(view_op: str = "same", view_tag: str = "view-tag") -> Any:
+    """Return a preview of the status page, which exists, and of the cluster view."""
+    steps = _status_document("same", "update", "tag", outputs={"aud": "tag"})
+    text = json.dumps(steps[2]).replace("status-page", "cluster-view")
+    view = json.loads(text.replace("status.example.test", "cluster.example.test"))
+    view["op"] = view_op
+    view["newState"]["inputs"]["oauthConfiguration"] = copy.deepcopy(VIEW_AGENT_LOGIN)
+    view["newState"]["outputs"] = {"aud": "view-tag"} if view_op == "same" else {}
+    login = {"required": True, "teamName": "example-team", "audTags": [view_tag]}
+    rule = {
+        "hostname": "cluster.example.test",
+        "service": guard.ZT_VIEW_SERVICE,
+        "originRequest": {"access": login},
+    }
+    config = steps[-1]["newState"]
+    config["inputs"]["config"]["ingresses"].insert(1, rule)
+    config["propertyDependencies"]["config"].append(view["urn"])
+    return [*steps[:-1], view, steps[-1]]
+
+
+def test_the_guard_accepts_its_own_expected_preview_after_the_redaction() -> None:
+    """CI checks the redacted copy, so no expected value may be hidden by its name."""
+    for view_op, tag in (("same", "view-tag"), ("create", guard.UNKNOWN_PLACEHOLDER)):
+        document = {"steps": _both_document(view_op, tag)}
+        redacted = cast("Any", stack.redact_preview(document))
+        config = _both_config()
+        found = guard.check_zero_trust(redacted, config).findings
+        assert found == guard.check_zero_trust(document, config).findings
+    document = {"steps": _both_document()}
+    assert _zt_check(cast("Any", stack.redact_preview(document))["steps"], config) == []
+    login = document["steps"][-2]["newState"]["inputs"]["oauthConfiguration"]
+    login["grant"]["accessTokenLifetime"] = "8h"
+    redacted = cast("Any", stack.redact_preview(document))
+    (finding,) = _zt_check(redacted["steps"], config)
+    assert "accessTokenLifetime" in finding
+
+
+def test_view_rule_carries_the_audience_of_its_own_application() -> None:
+    assert _zt_check(_both_document(), _both_config()) == []
+    # The tag of the status page would let in a login for another application.
+    (finding,) = _zt_check(_both_document(view_tag="tag"), _both_config())
+    assert "not the aud of zt-app-cluster-view" in finding
+
+
+def test_view_route_must_wait_for_an_application_that_exists() -> None:
+    """So `serve` is a second change, after the apply that made the login."""
+    steps = _both_document("create", guard.UNKNOWN_PLACEHOLDER)
+    findings = _zt_check(steps, _both_config())
+    assert any("created in this preview" in item for item in findings)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"required": False}, {"teamName": "other"}, {"audTags": ["view-tag", "tag"]}],
+)
+def test_view_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> None:
+    steps = _both_document()
+    rule = steps[-1]["newState"]["inputs"]["config"]["ingresses"][1]
+    rule["originRequest"]["access"].update(change)
+    assert _zt_check(steps, _both_config())
+    del rule["originRequest"]
+    assert _zt_check(steps, _both_config())
+
+
+@pytest.mark.parametrize(
+    ("part", "change"),
+    [
+        ("dynamicClientRegistration", {"allowedUris": ["https://evil.example/*"]}),
+        ("dynamicClientRegistration", {"enabled": False}),
+        ("grant", {"sessionDuration": "720h"}),
+        ("grant", {"accessTokenLifetime": "8h"}),
+    ],
+)
+def test_the_login_for_agents_is_exactly_the_reviewed_one(
+    part: str, change: dict[str, Any]
+) -> None:
+    steps = _both_document()
+    steps[3]["newState"]["inputs"]["oauthConfiguration"][part].update(change)
+    assert _zt_check(steps, _both_config())
+
+
+def test_no_other_application_may_have_the_login_for_agents() -> None:
+    steps = _both_document()
+    steps[2]["newState"]["inputs"]["oauthConfiguration"] = VIEW_AGENT_LOGIN
+    (finding,) = _zt_check(steps, _both_config())
+    assert "oauthConfiguration is unexpected" in finding
 
 
 # ------------------------------------------- cache response rule (issue 694)

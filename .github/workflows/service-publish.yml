@@ -1,8 +1,8 @@
 name: Service Publish
 
 # Reusable workflow: build linux/amd64 and linux/arm64 in one BuildKit solve,
-# attach an SBOM and SLSA provenance, push by digest and verify the result, then
-# sign the image (and an optional chart) with a cosign key and keylessly, attest
+# attach an SBOM and SLSA provenance, push by digest, verify the result and scan it for
+# critical vulnerabilities, then sign the image (and an optional chart) with a cosign key and keylessly, attest
 # the SBOMs and provenance both ways and push the chart to the OCI registry.
 # Pins below are copied from platform/versions.yaml; PV014 keeps them in sync.
 
@@ -54,6 +54,11 @@ on:
         type: boolean
         required: false
         default: false
+      expect-critical-finding:
+        description: Self-test mode; the vulnerability gate must stop the image before it is signed (local target only).
+        type: boolean
+        required: false
+        default: false
     secrets:
       COSIGN_PRIVATE_KEY:
         description: Encrypted cosign private key (PEM).
@@ -95,6 +100,8 @@ env:
   BUILDX_SHA256: 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
   COSIGN_VERSION: 3.1.6
   COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+  TRIVY_VERSION: 0.77.0
+  TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
   HELM_VERSION: 3.22.1
   HELM_SHA256: 896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
   BUILDKIT_IMAGE: moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
@@ -142,6 +149,7 @@ jobs:
           INPUT_BUILD_CONTEXTS: ${{ inputs.build-contexts }}
           INPUT_SIGNING_KEY: ${{ inputs.signing-key }}
           INPUT_EXPECT_KEY_FAILURE: ${{ inputs.expect-signing-key-failure }}
+          INPUT_EXPECT_CRITICAL: ${{ inputs.expect-critical-finding }}
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
           REPOSITORY: ${{ github.repository }}
@@ -208,6 +216,10 @@ jobs:
             true | false) ;;
             *) fail "expect-signing-key-failure must be true or false" ;;
           esac
+          case "$INPUT_EXPECT_CRITICAL" in
+            true | false) ;;
+            *) fail "expect-critical-finding must be true or false" ;;
+          esac
           case "$INPUT_EXPECT_FAILURE" in
             true | false) ;;
             *) fail "expect-build-failure must be true or false" ;;
@@ -222,6 +234,9 @@ jobs:
           fi
           if [[ "$INPUT_EXPECT_FAILURE" == true && "$INPUT_TARGET" != local ]]; then
             fail "expect-build-failure is only allowed with the local target"
+          fi
+          if [[ "$INPUT_EXPECT_CRITICAL" == true && ( "$INPUT_TARGET" != local || "$INPUT_EXPECT_FAILURE" != false ) ]]; then
+            fail "expect-critical-finding needs target local and expect-build-failure false"
           fi
           key_mode="$INPUT_SIGNING_KEY"
           if [[ "$key_mode" == auto ]]; then
@@ -261,6 +276,7 @@ jobs:
             echo "build_contexts=${build_contexts[*]}"
             echo "key_mode=$key_mode"
             echo "expect_key_failure=$INPUT_EXPECT_KEY_FAILURE"
+            echo "expect_critical=$INPUT_EXPECT_CRITICAL"
             echo "keyless_ok=$keyless_ok"
           } >> "$GITHUB_OUTPUT"
 
@@ -393,7 +409,7 @@ jobs:
                   sys.exit(1)
           PY
 
-      - name: Install buildx, syft, cosign and helm
+      - name: Install buildx, syft, cosign, trivy and helm
         if: steps.signing-key.outputs.key == 'present'
         run: |
           set -euo pipefail
@@ -416,6 +432,9 @@ jobs:
           fetch "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64" "$downloads/cosign"
           echo "${COSIGN_SHA256}  $downloads/cosign" | sha256sum --check --strict -
           install -m 0755 "$downloads/cosign" "$RUNNER_TEMP/bin/cosign"
+          fetch "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" "$downloads/trivy.tar.gz"
+          echo "${TRIVY_SHA256}  $downloads/trivy.tar.gz" | sha256sum --check --strict -
+          tar -xzf "$downloads/trivy.tar.gz" -C "$RUNNER_TEMP/bin" trivy
           fetch "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" "$downloads/helm.tar.gz"
           echo "${HELM_SHA256}  $downloads/helm.tar.gz" | sha256sum --check --strict -
           tar -xzf "$downloads/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
@@ -469,6 +488,7 @@ jobs:
           docker buildx version
           "$RUNNER_TEMP/bin/syft" version
           "$RUNNER_TEMP/bin/cosign" version
+          "$RUNNER_TEMP/bin/trivy" --version
           "$RUNNER_TEMP/bin/helm" version --short
 
       - name: Prepare the signing key
@@ -836,9 +856,103 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Refuse critical vulnerabilities
+        id: scan
+        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
+        env:
+          IMAGE: ${{ steps.resolve.outputs.image }}
+          DIGEST: ${{ steps.digest.outputs.digest }}
+          EXPECT_CRITICAL: ${{ steps.resolve.outputs.expect_critical }}
+        run: |
+          set -euo pipefail
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          # Trivy reads trivy.yaml and .trivyignore from its working directory. An empty one keeps
+          # the settings here the only ones; the reviewed exceptions are checked and passed by path.
+          scan_dir="$RUNNER_TEMP/trivy"
+          mkdir -p "$scan_dir/cwd"
+          python3 -I - "$GITHUB_WORKSPACE/.trivyignore.yaml" "$scan_dir/exceptions.yaml" <<'PY'
+          import datetime
+          import pathlib
+          import re
+          import sys
+
+          import yaml
+
+          MAX_DAYS = 90
+          source, target = map(pathlib.Path, sys.argv[1:])
+
+
+          def fail(message):
+              print(f"::error file=.trivyignore.yaml::{message}")
+              sys.exit(1)
+
+
+          entries = []
+          if source.is_symlink():
+              fail("the file must not be a symbolic link")
+          if source.exists():
+              try:
+                  document = yaml.safe_load(source.read_text(encoding="utf-8"))
+              except (OSError, ValueError, yaml.YAMLError):
+                  fail("the file is not valid YAML")
+              if not isinstance(document, dict) or set(document) != {"vulnerabilities"}:
+                  fail("the file may hold only the list `vulnerabilities`")
+              entries = document["vulnerabilities"]
+              if not isinstance(entries, list):
+                  fail("`vulnerabilities` must be a list")
+          today = datetime.datetime.now(datetime.timezone.utc).date()
+          for entry in entries:
+              if not isinstance(entry, dict) or set(entry) != {"id", "statement", "expired_at"}:
+                  fail("every exception needs exactly id, statement and expired_at")
+              if not re.fullmatch(r"(CVE-[0-9]{4}-[0-9]{4,}|GHSA(-[0-9a-z]{4}){3})", str(entry["id"])):
+                  fail("an exception must name one CVE or GHSA id")
+              if len(str(entry["statement"] or "").strip()) < 20:
+                  fail(f"{entry['id']}: the statement must say why the finding does not matter here")
+              end = entry["expired_at"]
+              if type(end) is not datetime.date:
+                  fail(f"{entry['id']}: expired_at must be a date")
+              if not today < end <= today + datetime.timedelta(days=MAX_DAYS):
+                  fail(f"{entry['id']}: expired_at must lie in the next {MAX_DAYS} days")
+          target.write_text(yaml.safe_dump({"vulnerabilities": entries}), encoding="utf-8")
+          print(f"{len(entries)} reviewed exceptions")
+          PY
+          cd "$scan_dir/cwd"
+          critical=0
+          for platform in linux/amd64 linux/arm64; do
+            report="$scan_dir/${platform//\//-}.json"
+            # A scan that cannot run, for example without its database, stops the publish.
+            for pause in 10 30 60 ""; do
+              status=0
+              trivy image --image-src remote --platform "$platform" --scanners vuln \
+                --severity CRITICAL --ignorefile "$scan_dir/exceptions.yaml" --no-progress \
+                --skip-version-check --disable-telemetry \
+                --cache-dir "$scan_dir/cache" --format json --output "$report" "$IMAGE@$DIGEST" || status=$?
+              [[ "$status" -ne 0 && -n "$pause" ]] || break
+              echo "::warning::the vulnerability scan did not run; again in $pause s"
+              retry-pause "$pause" || break
+            done
+            [[ "$status" -eq 0 ]] || fail "the vulnerability scan of $platform did not run"
+            trivy convert --format table --severity CRITICAL "$report"
+            found="$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "$report")"
+            [[ "$found" =~ ^[0-9]+$ ]] || fail "the report of $platform cannot be read"
+            critical=$((critical + found))
+          done
+          if [[ "$EXPECT_CRITICAL" == true ]]; then
+            [[ "$critical" -gt 0 ]] || fail "the image has no critical finding but this self-test expects one"
+            echo "The gate stops the image as expected: nothing is signed."
+            exit 0
+          fi
+          if [[ "$critical" -gt 0 ]]; then
+            fail "$critical critical vulnerabilities; update the package or the base image, or review an exception in .trivyignore.yaml (docs/service-publish.md)"
+          fi
+          echo "clean=true" >> "$GITHUB_OUTPUT"
+
       - name: Sign and attest the image
         id: sign
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
+        if: steps.signing-key.outputs.key == 'present' && steps.scan.outputs.clean == 'true'
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           DIGEST: ${{ steps.digest.outputs.digest }}
@@ -929,7 +1043,7 @@ jobs:
           echo "signatures=$signatures" >> "$GITHUB_OUTPUT"
 
       - name: Verify the image signatures and attestations
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true'
+        if: steps.signing-key.outputs.key == 'present' && steps.scan.outputs.clean == 'true'
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           DIGEST: ${{ steps.digest.outputs.digest }}
@@ -1036,7 +1150,7 @@ jobs:
 
       - name: Push the chart
         id: push
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        if: steps.signing-key.outputs.key == 'present' && steps.scan.outputs.clean == 'true' && steps.resolve.outputs.chart != ''
         env:
           REGISTRY: ${{ steps.resolve.outputs.registry }}
           TARGET: ${{ steps.resolve.outputs.target }}
@@ -1107,7 +1221,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Sign and verify the chart
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        if: steps.signing-key.outputs.key == 'present' && steps.scan.outputs.clean == 'true' && steps.resolve.outputs.chart != ''
         env:
           CHART: ${{ steps.push.outputs.chart }}
           CHART_DIGEST: ${{ steps.push.outputs.chart_digest }}
@@ -1192,7 +1306,7 @@ jobs:
       # tags, so they exist only after everything was signed and verified. They are hints:
       # that workflow verifies the digests behind them and trusts no tag.
       - name: Tag the image and the chart with the source commit
-        if: steps.signing-key.outputs.key == 'present' && steps.resolve.outputs.expect_failure != 'true' && steps.resolve.outputs.chart != ''
+        if: steps.signing-key.outputs.key == 'present' && steps.scan.outputs.clean == 'true' && steps.resolve.outputs.chart != ''
         env:
           IMAGE: ${{ steps.resolve.outputs.image }}
           DIGEST: ${{ steps.digest.outputs.digest }}
