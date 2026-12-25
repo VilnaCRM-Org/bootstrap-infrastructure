@@ -673,6 +673,8 @@ requests:
      it: the provider has no such field, so neither the guard nor a drift check sees it. With it, somebody could get a login approved by a member and use
      it on another computer.
 3. **Prepare the route.**
+   - Run the workflow `Contabo Drift` by hand on `main`. Test must be clean. It compares the login with the dashboard, which no preview
+     of a pull request does. It failed on 2026-12-25, after the first apply and before the merge.
    - `https://status.vilnacrmtest.com` must show the Applications `cluster-view`, `namespaces` and `cloudflared` as Synced and Healthy. The 404
      of the host says nothing about it. If the first sync failed because the namespace was not there yet, the next commit on `main` starts it
      again. The [manual sync](platform-tree.md#if-the-first-sync-fails), with `application cluster-view`, needs the emergency access first.
