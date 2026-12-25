@@ -13,6 +13,10 @@ security, code and requirements. Code also covered architecture and performance,
 | `f4031f1` | PASS, one medium finding to close before the metrics go on, two low | PASS, two medium findings in the runbook, four low | FAIL: wrong owners, missing blockers, an order that cannot be executed, no way from the gateway to the services |
 | `a205756` (only the changes since) | PASS | PASS | PASS, two medium text findings |
 | Later: the needs of api-gateway-service#71, monitoring ports of three tenants closed | in the pull request | in the pull request | PASS, two medium findings |
+| `7e29f0b` (2026-12-25, with `main`, the add-ons of the gateway) | PASS, one medium, one low | FAIL: three steps of the runbook do not work as written | FAIL: wrong log store, a CronJob that the policy refuses, missing needs |
+| `36ab950` (only the changes since) | PASS, one low: redirects of a scrape, to close before the metrics go on | PASS, two low | PASS, if the coverage is 100 % |
+
+After `36ab950` only two chart test rules, texts and one digest changed.
 
 All findings are fixed or named in `docs/backend-launch.md`, "Not proven yet".
 

@@ -233,7 +233,7 @@ it is off, a canary of a quiet site pauses.
   so the policy also refuses `relabelings`, `params`, `proxyUrl`, a foreign `namespaceSelector`, an `interval` under 15 s
   and every path but `/metrics` and `/metrics/app`. **One way stays open:** vmagent follows redirects, so a program that
   was broken into can answer a scrape with the address of another endpoint, for example the snapshots of the store. The
-  answer does not reach that program.
+  answer does not reach that program. It must be closed [before the metrics of a service are on](backend-launch.md#switch-on-the-metrics).
   The one for Traefik is in `observability`, because PT015 allows an add-on only RBAC
   in another namespace. A `namespace` label of the target becomes
   `exported_namespace`.

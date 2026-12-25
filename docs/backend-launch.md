@@ -119,6 +119,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Topics, users, ACLs and sealed Kafka passwords, declared under `kafka` of the library chart | The service, with a library version that has [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open: all four charts use 0.8.0. core-service needs none yet; its planned topics `customer.*` do not have the prefix `core.` that 902 grants |
 | ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902): the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed | open, after the [decision](#owner-decisions) where the certificates come from |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
+| `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart, then Platform makes the policy require it | open, before the [metrics](#switch-on-the-metrics) |
 | `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | open |
 | Promotion to prod: `promote.yml` and `service-rollback.yml` probe `/version.json` from outside. No backend has it, and three have no public host | Platform, before prod. The scripts already find the tenant `api-gateway` of the repository `api-gateway-service` | open, not needed for test |
 | Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | open, in no pull request. Until then the gateway has no route to a service. core-service only after its issues are closed |
@@ -266,7 +267,8 @@ Only step 4 needs this preparation: the namespace
 
 Unit tests and chart tests state that these parts are off. Each of these pull requests changes them, and the digest in
 `platform/versions.yaml`. A change of a tenant also changes its recorded render in
-`tests/fixtures/platform/tenancy/render/pass/<tenant>.yaml`, and for the gateway the tests that say where 8081 is open.
+`tests/fixtures/platform/tenancy/render/pass/<tenant>.yaml`, and for the gateway the tests that say where 8081 is open. `deploy.test: true` of the
+gateway also stops the tests that use its tenant with `kafka: true` until step 5 has lifted TN001.
 
 ### The gateway in test
 
@@ -284,7 +286,10 @@ After its [decision](#decision-secrets-of-the-gateway) and the open rows of its 
 ### Switch on the metrics
 
 `platform/addons/observability/tests/values/backend.yaml` has the lines of all four services, and the chart tests render
-them. One pull request for each service:
+them. One pull request for each service.
+
+**Before the first one**, close the redirects of a scrape ([why](observability.md#access)): the policy `vilna-tenancy-metrics`
+requires `followRedirects: false` in each endpoint, and the library chart and the four services set it.
 
 1. Copy its lines to `platform/addons/observability/values-test.yaml` and leave the file as it is, because a test compares
    both: `targets`, `watch`, `watchNamespaces`, `workloads`

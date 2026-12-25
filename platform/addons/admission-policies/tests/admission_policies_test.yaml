@@ -138,15 +138,35 @@ tests:
           value: {matchLabels: {vilna.io/tier: service}}
       - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [servicemonitors]}
       - equal: {path: "spec.matchConstraints.resourceRules[1].resources", value: ["*"]}
-      - matchRegex: {path: "spec.validations[0].expression", pattern: "!has\\(e.metricRelabelings\\)"}
+      # Whole rules: a changed operator between two parts must fail here.
+      - equal:
+          path: spec.validations[0].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            (!has(e.metricRelabelings) || size(e.metricRelabelings) == 0) &&
+            (!has(e.relabelings) || size(e.relabelings) == 0))
+      - equal:
+          path: spec.validations[1].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            (!has(e.path) || e.path in ['/metrics', '/metrics/app']) &&
+            !has(e.params) && !has(e.proxyUrl))
+      - equal:
+          path: spec.validations[2].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            !has(e.interval) || duration(e.interval) >= duration('15s'))
+      - equal:
+          path: spec.validations[3].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' ||
+            !has(object.spec.namespaceSelector) ||
+            ((!has(object.spec.namespaceSelector.any) || !object.spec.namespaceSelector.any) &&
+            (!has(object.spec.namespaceSelector.matchNames) ||
+            object.spec.namespaceSelector.matchNames.all(n, n == request.namespace)))
       - matchRegex:
           path: spec.validations[4].expression
           pattern: "system:serviceaccount:observability:victoria-metrics-operator'$"
-      - matchRegex: {path: "spec.validations[0].expression", pattern: "!has\\(e.relabelings\\)"}
-      - matchRegex: {path: "spec.validations[1].expression", pattern: "e.path in \\['/metrics', '/metrics/app'\\]"}
-      - matchRegex: {path: "spec.validations[1].expression", pattern: "!has\\(e.params\\) && !has\\(e.proxyUrl\\)"}
-      - matchRegex: {path: "spec.validations[2].expression", pattern: "duration\\('15s'\\)"}
-      - matchRegex: {path: "spec.validations[3].expression", pattern: "n == request.namespace"}
   - it: admits the binding of Traefik only where no Secret may be
     values: [../values-test.yaml]
     template: templates/tenancy-rbac.yaml
