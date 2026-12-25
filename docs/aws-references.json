@@ -1,0 +1,147 @@
+[
+  {
+    "kind": "open",
+    "paths": [
+      "AGENTS.md"
+    ],
+    "reason": "The owner replaces the AWS parts. The text is in the pull request of issue 493."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      ".github/workflows/contabo-*.yml"
+    ],
+    "lines": "AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY): \\$\\{\\{ secrets\\.R2_(ACCESS_KEY_ID|SECRET_ACCESS_KEY) \\}\\}$",
+    "reason": "Pulumi reads the keys of Cloudflare R2 under the names of its S3 interface."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "scripts/contabo_reinstall.py",
+      "scripts/contabo_stack.py",
+      "scripts/contabo_state_backend.py",
+      "scripts/contabo_state_scan.py",
+      "tests/unit/test_contabo_*.py"
+    ],
+    "lines": "(?i)AWS_\\*|\\bAWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|PROFILE|KEY|SECRET|DATE|HOST)\\b|aws4|\\baws documentation|_aws_(documentation_vector|names)\\(|\\bthe aws |ambient aws|amazonaws\\.com|terraform|awsdns|\\\"aws:",
+    "reason": "Keys and signatures of the S3 interface of R2, the Terraform bridge of the Contabo provider, and names that the guards must refuse."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "pulumi/*",
+      "scripts/contabo_drift.py",
+      "scripts/contabo_preapply_guard.py"
+    ],
+    "lines": "(?i)terraform|no AWS resource|\\\"notUsed\\\"",
+    "reason": "The Contabo provider comes through the Terraform bridge of Pulumi. The other lines say that AWS is not used."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/argocd/values.yaml",
+      "platform/versions.yaml",
+      "tests/unit/test_platform_tree_support.py",
+      "docs/platform-versions.md",
+      "charts/vilna-platform/licences.yaml"
+    ],
+    "lines": "ecr-public\\.aws\\.com",
+    "reason": "A public mirror of the Redis image of Argo CD. It needs no account."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "docs/contabo-provider.md",
+      "docs/github-actions-secrets.md",
+      "docs/state-backend.md",
+      "docs/vilna-service-chart.md"
+    ],
+    "reason": "Describes the S3 interface of R2, the Terraform bridge or the refused role annotations."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      "docs/close-out.md",
+      "docs/aws-references.json",
+      "scripts/close_out.py",
+      "tests/unit/test_close_out.py"
+    ],
+    "reason": "This list, the check that reads it, its tests and the runbook of the close-out."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      ".github/workflows/k8s-edge-spike.yml",
+      "charts/vilna-service/values.schema.json",
+      "docs/edge-spike.md",
+      "scripts/_k8s_edge_spike_runner.py",
+      "scripts/k8s_edge_spike.py",
+      "tests/charts/vendor/argo-rollouts-v1.10.2/analysis-template-crd.yaml",
+      "tests/charts/vilna-service-consumer/tests/schema_test.yaml",
+      "tests/charts/vilna-service-consumer/values/invalid/sa-identity-annotation.yaml",
+      "tests/fixtures/contabo_guard/refused-other-cloud.json",
+      "tests/k3d/edge-spike/README.md",
+      "tests/pulumi/test_delivery_contracts.py",
+      "tests/pulumi/test_edge_spike_workflow.py",
+      "tests/pulumi/test_project_structure.py",
+      "tests/unit/make_targets.bats",
+      "tests/unit/test_ci_changes.py",
+      "tests/unit/test_edge_spike_run.py",
+      "tests/unit/test_edge_spike_runner.py",
+      "tests/unit/test_platform_versions_cli.py",
+      "tests/unit/test_platform_workflow_contracts.py"
+    ],
+    "reason": "Refuses AWS names, keeps AWS variables away from a child process, or tests that. Also a vendored definition of Argo Rollouts."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      ".github/workflows/service-rules.yml",
+      "docs/template-sync.md",
+      "docs/platform-guardrails.md",
+      "scripts/cloud_sdk_gate.py",
+      "tests/unit/test_policy_parity.py",
+      "tests/unit/test_service_rules.py"
+    ],
+    "reason": "The rule for services that refuses the SDK of AWS, its page and its tests, and the test that each old AWS rule is refused or replaced."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      "docs/admission-policies.md",
+      "docs/client-install.md",
+      "platform/addons/admission-policies/*",
+      "scripts/platform_admission.py",
+      "tests/unit/test_platform_admission.py",
+      "tests/unit/test_platform_tree.py"
+    ],
+    "reason": "Refuses an image from ECR in the clusters, and tests that."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      "scripts/platform_bundle.py",
+      "tests/unit/test_platform_bundle.py"
+    ],
+    "reason": "Refuses a client bundle that needs a cloud key, and tests that."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/policy-controller/templates/crd-clusterimagepolicy.yaml"
+    ],
+    "lines": "(?i)kms",
+    "reason": "The definition of Sigstore, unchanged. It can name a key of a cloud provider; no policy here does."
+  },
+  {
+    "kind": "history",
+    "paths": [
+      "docs/ci-guardrails.md",
+      "docs/m-web-closing.md",
+      "docs/m-web-record.md",
+      "docs/observability.md",
+      "specs/*"
+    ],
+    "reason": "Decision records and evidence, and plans that say what replaces the old platform. A new plan for AWS would not be found here: a reviewer must see it."
+  }
+]

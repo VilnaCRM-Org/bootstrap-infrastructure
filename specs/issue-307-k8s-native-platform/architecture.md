@@ -113,7 +113,7 @@ External actors and interfaces:
 ## Hosting Layer (E1, E29, E30, E38)
 
 One IaC project (Pulumi, decided in ADR-49 only), `pulumi/clusters`, with a `main` stack and a `rehearsal` stack, run by the one pipeline of ADR-48 from empty accounts, (they replace the `test` and `prod` stacks of the AWS design, because test and prod now share one cluster; ADR-41, ADR-42). Providers are pinned exactly:
-Contabo through the Terraform bridge (`pulumi package add terraform-provider contabo/contabo`, 0.1.44 at planning time), `pulumi_cloudflare` and GitHub (no AWS provider, ADR-49). Existing projects: `pulumi/github-ci-bootstrap` and `pulumi/governance` (their GitHub-side resources are imported with a zero-diff check, S39.8); the empty `pulumi/` project is retired.
+Contabo through the Terraform bridge (`pulumi package add terraform-provider contabo/contabo`, 0.1.44 at planning time), `pulumi_cloudflare` and GitHub (no AWS provider, ADR-49). The projects of the time with AWS (`pulumi/github-ci-bootstrap`, `pulumi/governance` and the project in `pulumi/`) are retired and not imported (S39.8, amended 2026-12-23).
 
 | Resource group | `main` stack (EU region)                                                                                                                                                                                                                                                                                                                                                    | `rehearsal` stack (second region)                                                               |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
@@ -389,10 +389,10 @@ flowchart LR
 ```text
 bootstrap-infrastructure/
   pulumi/
-    __main__.py, infra/            existing platform project
-    github-ci-bootstrap/           existing; its AWS IAM is void (greenfield, ADR-47)
-    governance/                    existing; shrinks to the bootstrap repo only
-    seed/                          existing seed registry, re-baselined once
+    __main__.py, infra/            retired and removed (#898)
+    github-ci-bootstrap/           retired and removed (S39.8)
+    governance/                    retired and removed (#898)
+    seed/                          retired and removed (#898)
     clusters/                      NEW: test and prod stacks; imports/{test,prod}.json
     components/                    shared ComponentResources and tag contract
   policy/                          CrossGuard (merged from infrastructure-template)
@@ -415,7 +415,7 @@ bootstrap-infrastructure/
     services.yaml
   .github/workflows/
     service-publish.yml  service-ci.yml  service-promote.yml  service-rollback.yml
-    library-chart.yml  platform-ci.yml  pulumi-*.yml
+    library-chart.yml  platform-ci.yml  contabo-*.yml
   docs/{adr,runbooks}/
 ```
 
@@ -967,7 +967,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 
 ### ADR-49 IaC tool, state home, CI authentication and no AWS resource
 
-- Status: Accepted (2026-12-12, decision of the product owner). Supersedes ADR-12 in part.
+- Status: Accepted (2026-12-12, decision of the product owner). Supersedes ADR-12 in part. Amended on 2026-12-23 ([decision 10c](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738)): the projects `github-ci-bootstrap` and `governance` are retired, not imported, so the import in (2) and (7) does not happen. #898 removed their code.
 - Context: the AWS S3 and KMS state backend is gone. Contabo and Cloudflare do not federate with GitHub OIDC. The owner reconsidered whether Pulumi is needed for the Contabo layer and decided that it stays the only tool; for the state the owner wants the simplest solution, free where possible.
   Pulumi Cloud Free (pricing page checked 2026-12-12) has 1 user, state management, free managed resources, 25 secrets, 500 workflow minutes, 10K API calls and 1 delivery pipeline, and has no organization and no organization or team tokens (those start at Essentials, $40 per month base).
 - Decision: (1) Pulumi in Python, with the Contabo provider through the Terraform bridge (pinned), is the only IaC tool. (2) The state lives in Pulumi Cloud Free under the owner's personal account: `pulumi/clusters` with the `main` and `rehearsal` stacks, and the existing `github-ci-bootstrap` and `governance` projects (their GitHub-side resources imported with a zero-diff check, S39.8;

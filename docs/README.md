@@ -228,6 +228,7 @@ Continuous integration runs automatically on every pull request. You can also va
 
 Use the [SRE operations guide](sre-operations.md) for daily work, the entry to each
 runbook when something is wrong, and the local command of each CI check.
+The [close-out runbook](close-out.md) says what an owner still removes on GitHub and in the legacy repositories.
 
 ## Detailed Test Matrix
 
@@ -235,7 +236,7 @@ Use the dedicated [testing guide](testing.md) when you need to know exactly what
 
 ## Repository Synchronization
 
-This template feeds other VilnaCRM infrastructure projects through [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). For authentication guidance, see [GitHub Actions secrets](github-actions-secrets.md#organisation-github-app-key-issue-370).
+Two workflows can copy files from the old `infrastructure-template` with [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). An owner switches them off in the [close-out](close-out.md#template-sync). For authentication guidance, see [GitHub Actions secrets](github-actions-secrets.md#organisation-github-app-key-issue-370).
 
 Remember to grant least privilege, rotate secrets regularly, and monitor workflow logs.
 
