@@ -63,7 +63,7 @@ their shared lists were resolved in that copy only.
 
 | Run | Result |
 | --- | --- |
-| `local_cluster_e2e.py backends` on this branch | Passed; all six services in 220 s with 2.9 GiB, the data tier skipped with a note |
+| `local_cluster_e2e.py backends` on this branch | Passed; all six services in 220 s, and in 245 s in a second run, with 2.9 GiB, the data tier skipped with a note |
 | `local_cluster_e2e.py backends`, after | Passed; all six services and the data tier in 253 s with 3.8 GiB. Every service with `needs` opened a connection to each of its stores and to the flag relay, and the login Secrets kept their label |
 | `local_cluster_e2e.py start website crm` | Passed, both built from their checkouts |
 | `local_cluster_e2e.py tilt` | Passed; the fragment of the test service was included, and a change of its hook alone was run |

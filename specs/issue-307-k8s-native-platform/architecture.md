@@ -414,8 +414,8 @@ bootstrap-infrastructure/
     k3d/cluster.yaml
     services.yaml                  services with their sibling checkouts
     platform/                      slim values, merged into the snapshot that Argo CD reads
-    cluster/                       git server, admission rule for Secrets; applied by the script
-    api/  charts/  images/         stand-ins until a service brings its own
+    cluster/                       git server; applied by the script
+    api/                           stand-in for the gateway until its image is published
   .github/workflows/
     service-publish.yml  service-ci.yml  service-promote.yml  service-rollback.yml
     service-install.yml  local-cluster.yml
