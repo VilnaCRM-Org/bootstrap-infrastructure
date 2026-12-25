@@ -640,7 +640,7 @@ Features that need wider rights, each in its own review:
 
 | Feature | Would need |
 | --- | --- |
-| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and off in prod until step 10 of the [CRM launch](crm-launch.md). Bump both together; a unit test compares them |
+| A second service | v1.10.2 watches one namespace or all of them. The CRM has its own controller, the add-on `argo-rollouts-crm`: the same chart and Roles in other namespaces, without the CRDs, on in test and in prod. Bump both together; a unit test compares them |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
 | `spec.restartAt` | `create` on `pods/eviction` |

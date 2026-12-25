@@ -6,15 +6,16 @@ tests:
     values: [../values.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: renders the namespaces of the website platform in prod, without the two pages
+  - it: renders the enabled namespaces in prod, without the two pages
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 5}
+      - hasDocuments: {count: 6}
       - {equal: {path: metadata.name, value: argo-rollouts}, documentIndex: 0}
-      - {equal: {path: metadata.name, value: cluster-view}, documentIndex: 1}
-      - {equal: {path: metadata.name, value: edge}, documentIndex: 2}
-      - {equal: {path: metadata.name, value: holding-page}, documentIndex: 3}
-      - {equal: {path: metadata.name, value: observability}, documentIndex: 4}
+      - {equal: {path: metadata.name, value: argo-rollouts-crm}, documentIndex: 1}
+      - {equal: {path: metadata.name, value: cluster-view}, documentIndex: 2}
+      - {equal: {path: metadata.name, value: edge}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: holding-page}, documentIndex: 4}
+      - {equal: {path: metadata.name, value: observability}, documentIndex: 5}
   - it: renders the enabled namespaces in test
     values: [../values.yaml, ../values-test.yaml]
     asserts:

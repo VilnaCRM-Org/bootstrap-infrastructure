@@ -65,6 +65,8 @@ config:
   # Cache Settings Write on the admin token; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeCache:
     enabled: true
+    # The same for the CRM on app.vilnacrm.com, before it serves (issue 417).
+    app: true
   # One-time main cluster rebuild (issue 751; docs/k3s-node-bootstrap.md,
   # "Rebuilding the main cluster"). Rebuild 1 re-creates the cluster so every
   # node gets its Cloudflare host connector: main-1 inits a new cluster, then

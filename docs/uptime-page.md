@@ -219,7 +219,7 @@ mistake.
 | Always HTTPS, TLS 1.2 or newer | Applies, and is wanted. The certificate of Cloudflare covers names of the first level |
 | Browser cache "respect the origin headers" | Keeps the `no-store` and the five minutes of the proxy |
 | Free managed WAF, on all requests | Applies. The page takes only GET and HEAD and has no form |
-| No-store for errors (`edge-cache-static-no-store`) | Does not match: it names only the apex and `www` |
+| No-store for errors (`edge-cache-static-no-store`) | Does not match: it names only the apex, `www` and `app` |
 | Holding page and website | Do not match: they are routes of the prod cluster, which never sees this host |
 
 So `noindex` and the other headers of the proxy arrive unchanged. The code does not show what
