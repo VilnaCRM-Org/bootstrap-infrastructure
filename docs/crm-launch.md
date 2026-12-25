@@ -6,12 +6,13 @@ The order of all steps until the CRM app answers on `https://app.vilnacrmtest.co
 saw what the column "Must be seen" says. Otherwise stop.
 
 **Where we are, 2026-12-25, 13:50 Asia/Tbilisi.** Do the open steps in the order of the numbers.
+Times without a date in this table are from 2026-12-24.
 
 | Step | State | Seen |
 | --- | --- | --- |
-| 1 | Done | Merged on 2026-12-24 at 02:16 ([bootstrap-infrastructure#901](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/901)) |
+| 1 | Done | Merged at 02:16 ([bootstrap-infrastructure#901](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/901)) |
 | 2 | Done | Merged at 15:14 ([crm#452](https://github.com/VilnaCRM-Org/crm/pull/452)), with the publish switch off |
-| 3 | (a) to (c) are done. (d) is merged, but **its publish run failed: the owner must set the signing key again** | The two rulesets are active in `crm`. The environment `publish` accepts only `main` and has both secrets, but `COSIGN_PRIVATE_KEY` is not readable (`invalid pem block`). The publish switch is on since 17:12. [crm#454](https://github.com/VilnaCRM-Org/crm/pull/454) was merged on 2026-12-24 at 20:49. With the right key, start the failed jobs of [its run](https://github.com/VilnaCRM-Org/crm/actions/runs/51628309119) again |
+| 3 | (a) and (c) are done. (d) is merged, but **its publish run failed, because the signing key of (b) is not readable**. The owner sets `COSIGN_PRIVATE_KEY` again: the existing shared key from its file, never a new one ([step 4](service-publish.md#4-store-the-secrets-in-the-environment), with `crm` in place of `website`) | The two rulesets are active in `crm`. The environment `publish` accepts only `main` and has both secrets. The run says `invalid pem block`. The publish switch is on since 17:12. [crm#454](https://github.com/VilnaCRM-Org/crm/pull/454) was merged at 20:49. With the right key, start the failed jobs of [its run](https://github.com/VilnaCRM-Org/crm/actions/runs/51628309119) again |
 | 4 | The five rulesets and the label exist since 15:38. **Open:** install the App on `crm`, and after (d) of step 3 make the two packages public | The three rulesets `only the release App` have `vilna-release` as their only exception |
 | 5, 6 | Done for test | Test apply with one update, then merged at 15:12 ([bootstrap-infrastructure#911](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/911)). The status page showed every Application Synced and Healthy at 15:30 |
 | 7 | The pull request is prepared. **Do not merge it before (d) of step 3 and step 4 are done** | |
