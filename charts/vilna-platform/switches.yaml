@@ -94,5 +94,5 @@ switches:
   cloud-credentials: {default: none, choices: {}}
   autoscaler: {default: none, choices: {}}
   backup-s3: {default: none, choices: {}, pending: "S2.5 and S2.6 (databases)"}
-  messaging: {default: none, choices: {}, pending: "no story yet (Kafka is not in the bundle)"}
+  messaging: {default: none, choices: {}, pending: "S7.10 (Kafka is not in the bundle)"}
   flags-retriever: {default: none, choices: {}, pending: "S9.6 (feature flags)"}
