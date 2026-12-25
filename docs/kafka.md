@@ -196,11 +196,16 @@ volumes. Kafka shows the first two only through JMX. Add an exporter before prod
 | Kafka and Valkey in prod, 3 nodes | 3.55 GiB | 4.94 GiB |
 | Kafka and Valkey in test, 1 node | 1.25 GiB | 1.75 GiB |
 
-It fits. The measurements of 2026-12 put both clusters at 21.4 GB in steady use, 7.0 GB of it
-for the nodes themselves; the plan still says 17.5 and 3.1 GB. Even when both add-ons use their
-whole limits **on top of** the 21.4 GB, prod needs about 21 GB of 72 GB, or of 48 GB while one
-node is down, and test about 8 GB of 24 GB. While a node is down its broker waits; it does not
-move to another node.
+It fits. The plan for test and prod together is 21.4 GB in steady use: the 17.5 GB of the
+architecture, with 7.0 GB instead of 3.1 GB for the nodes themselves. Only those 7.0 GB were
+measured (2026-12); the rest are estimates, and they already contain Kafka and Valkey. An upper
+bound, with the whole limits of both add-ons **on top of** the plan:
+
+- prod: 21.4 + 5.3 GB, about 27 GB of 72 GB, or of 48 GB while one node is down;
+- test: 3.0 GB for the platform, 3.8 GB for data, services and extras, 2.35 GB for the node and
+  1.9 GB for the limits, about 11 GB of 24 GB.
+
+While a node is down its broker waits; it does not move to another node.
 
 In the drill, with almost no load, the brokers used 346 to 448 MiB each and every Valkey pod
 5 or 6 MiB (`memory.current` of the container, which includes the page cache).

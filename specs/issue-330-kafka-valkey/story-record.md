@@ -12,7 +12,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | Kafka 4.x and Valkey 9.x without a patch version | Kafka 4.3.2 (2026-10-20) and Valkey 9.2.2 (2026-12-09), read from the release pages on 2026-12-23. Kafka 4.4.0 (2026-10-22) exists; 4.3.2 is the bugfix release of the line before it |
 | user-service is PHP with keys `us:` | It is Rust. It uses `us:` for all keys only since its open pull request 627, and it writes the topic `notifications` without a version |
 | The id of an event is a UUID of version 7 | The schema accepts version 5 too, because user-service derives some ids from the data |
-| 17.5 GB in steady use, 3.1 GB for the nodes | 21.4 GB and 7.0 GB, measured in 2026-12 |
+| 17.5 GB in steady use, 3.1 GB for the nodes | 21.4 GB and 7.0 GB. Only the 7.0 GB were measured (2026-12) |
 | `kafka-provision` runs before the workloads (FR-31) | It is in an Application of its own, so nothing orders it before the pods of the service. Until follow-up 6 decides this, a new topic is one release and its first use the next |
 | Topic and user names begin with the service name | They do not: `user.`, `iam.`, `iam-control`. So `grants.yaml` says who owns which prefix |
 | `platform/kafka-grants.yaml` | `platform/addons/kafka/files/grants.yaml`, because Helm reads only files inside the chart |
@@ -48,7 +48,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | S5.4 | One broker with `acks=all` | Proven (drill) |
 | S5.5 | The history comes back from Kafka; read marks reset | Proven with a stand-in for the consumer (drill). It does not happen by itself: a person must reset the offsets of the group first (`docs/valkey.md`). The real service repeats it later |
 | S5.6 | A new service entry reaches nothing of others; a wildcard fails | Proven: topics, every entry of the grants against every other (unit) and three services on a real cluster (drill); keys, every user against every other (drill) |
-| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was not tested |
+| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was not tested. `service-ci.yml` does not check the declaration, see the deviation above |
 
 ## Drill results
 
@@ -76,7 +76,8 @@ The producer of the drill has no retries; `docs/kafka.md` says what a real produ
    S17.3 plans that write, so it cannot be delivered as written today. Once the counts may be
    written, record what a loss of Kafka costs, because they go through no outbox.
 6. The second Application `<service>-kafka`, its order before the pods of the service, and
-   lifting TN001.
+   lifting TN001. Then TN016 must also require `vilna-kafka-tenant` for a service with
+   `kafka: true`; today only a unit test keeps the policy on.
 7. The exception of `vilna-kafka-tenant` for observability checks only the kind and the name of the
    Role and RoleBinding `kube-state-metrics`. It should also check their rules and subject, with a
    refused case in the drill. Until then PT015 pins them.
