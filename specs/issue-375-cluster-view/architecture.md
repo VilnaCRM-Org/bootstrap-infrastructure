@@ -2,7 +2,7 @@
 
 Status: built with Radar, 2026-12-24. Issue 375. **The measurements below come from a local k3d
 cluster, not from ours.** Test has the login since 2026-12-24 and the route since 2026-12-25, after the owner
-had proven the login. Prod has the tool and the login, and no route. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
+had proven the login. Prod has the login since 2026-12-25, and the route follows with `serve: true`. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
 [stays below](#measured), so Radar stays. If the tool ever changes, these change and nothing else:
 `templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, the path of the agents, and
 their tests (`cluster_view_test.yaml`, `test_cluster_view.py`).
@@ -141,7 +141,8 @@ claude mcp add --transport http --scope user vilna-prod https://cluster.vilnacrm
 
    **Condition before `serve: true` in prod:** see these lines in test, and record here that the owner accepts what is missing. Cloudflare
    [keeps the Access log](https://developers.cloudflare.com/cloudflare-one/insights/logs/) for 24 hours on the Free plan and 30 days on Standard (read on
-   2026-12-25). So on Free, after one day nobody can say who logged in. **Not accepted yet.**
+   2026-12-25). So on Free, after one day nobody can say who logged in. **The owner accepted both limits on 2026-12-25.** The lines of Radar
+   itself were not seen on a live cluster before that: the view shows no pod log.
 
 Empty or on "Loading", on purpose: logs, Secrets, ConfigMaps, Helm releases and the charts of the metrics store, which the pod cannot reach.
 
@@ -176,5 +177,10 @@ Right after `serve: true`, before any agent is connected, a member looks at the 
 there, `nodes` leaves the rights. Then one harmless write, one Secret and one pod log through the view must be refused by Kubernetes. Only then does anybody use it.
 
 Prod follows in the same way, with [other names](../../docs/cloudflare-access.md#cluster-view-in-prod). Its first change has the rights, the tool, the switch in `cloudflared` and the login (`enabled`). Nobody can reach the tool with it, because the
-connector has no route. Before the second one, `serve: true`: all checks of step 4 are good in test, with the proof over the emergency access that Kubernetes refuses writes,
-Secrets and logs. The memory in test is compared with the numbers above, and the condition of question 6 is met.
+connector has no route. Before the second one, `serve: true`: the login of prod is proven, Kubernetes refuses a write and a log through the view of test, and the condition of
+question 6 is met.
+
+**Owner decision of 2026-12-25:** the route of prod does not wait for the proof with `kubectl auth can-i` over the emergency access of test. So nobody has asked a live
+API server yet whether it refuses Secrets to this account, because Radar refuses them before Kubernetes is asked. Until that proof, the pinned role (PT015) and
+an Application that is Synced are the evidence, and no agent is connected to either view.
+People may use it after the checks through the view. Whether prod gets its own `can-i` run is not decided; it would need the rescue system on a prod node. The memory in real use is still to be compared with the numbers above.

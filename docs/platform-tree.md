@@ -787,7 +787,7 @@ NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
 [uptime page](uptime-page.md).
 
 `platform/addons/cluster-view` is the fifth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
-Access, on in test and in prod; prod has no route to it yet. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
+Access, on in test and in prod. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
 namespace, and one ClusterRole with its binding, which PT015 pins; see [looking into the clusters](kube-access.md).
 
 ## Edge add-on
