@@ -118,6 +118,13 @@ To update, run the same commands with the new bundle, the definitions first. To 
 Do not uninstall `cert-manager`, `sealed-secrets` or `argo-rollouts` while something uses them: with
 the definitions go all their objects.
 
+With `admission-policies: Deny` the cluster refuses to delete the definitions of `edge` and `monitoring-crds`
+and the namespaces of `namespaces`, and `helm uninstall` stops halfway. Approve each of them before, for example:
+
+```bash
+kubectl annotate crd <name> vilna.io/delete-approved=true
+```
+
 ## Test that NetworkPolicy works
 
 ```bash

@@ -38,3 +38,8 @@ rows:
         unit: decimal
         queries:
           - {expr: 'service:container_restarts:increase15m{namespace="observability",service="SERVICE"}', legend: '{{pod_template_hash}}'}
+      # The time that Argo CD needs to apply a release. The canary runs after it, see the phase.
+      - title: Average duration of a deploy by Argo CD, 1 hour
+        unit: seconds
+        queries:
+          - {expr: 'sum by (name) (increase(argocd_app_sync_duration_seconds_total{namespace="observability",name=~"SERVICE-(test|prod)"}[1h])) / sum by (name) (increase(argocd_app_sync_total{namespace="observability",name=~"SERVICE-(test|prod)"}[1h]))', legend: '{{name}}'}

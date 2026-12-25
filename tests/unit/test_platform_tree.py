@@ -2559,6 +2559,13 @@ def test_pt012_the_job_policy_may_name_only_the_label_of_a_run(tree: Path) -> No
     assert pt012(tree) == [f"PT012 {pt.LOAD_JOBS_FILE} : {ARGO_MSG}"]
 
 
+def test_pt012_the_delete_policy_may_name_only_the_sync_options(tree: Path) -> None:
+    write(tree, pt.STATEFUL_FILE, "'argocd.argoproj.io/sync-options' in annotations\n")
+    assert pt012(tree) == []
+    write(tree, pt.STATEFUL_FILE, "'argocd.argoproj.io/other' in annotations\n")
+    assert pt012(tree) == [f"PT012 {pt.STATEFUL_FILE} : {ARGO_MSG}"]
+
+
 @pytest.mark.parametrize(
     "text",
     [

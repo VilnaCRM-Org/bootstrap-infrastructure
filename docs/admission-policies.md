@@ -179,8 +179,7 @@ errors of visitors. Only Argo CD writes ConfigMaps there, from reviewed commits.
 
 ### What the platform itself creates there
 
-Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant, also
-of the open pull requests #842, #843 and #848:
+Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant:
 
 | Object | Verdict |
 | --- | --- |
@@ -253,8 +252,8 @@ To delete such an object on purpose, make a backup, prove that it restores, and 
 kubectl -n <namespace> annotate <kind> <name> vilna.io/delete-approved=true
 ```
 
-An approved Namespace takes everything in it with it: the policy lets the cleanup of Kubernetes itself
-through, because it already judged the namespace.
+A deleted Namespace takes everything in it with it, also a volume claim with both options: the policy lets
+the cleanup of Kubernetes itself through. It judges only the Namespace, and that only when it has both options.
 
 It cannot protect an object without the two options, and an administrator can approve their
 own deletion. It is a guard against an accident, not against a person with bad intentions.

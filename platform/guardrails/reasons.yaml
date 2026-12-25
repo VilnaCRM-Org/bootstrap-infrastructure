@@ -176,11 +176,6 @@ rbac:
 
 # Stateful objects without `Prune=false,Delete=false`. A name may end in `*`.
 stateful:
-  - addon: argocd
-    object: CustomResourceDefinition/*
-    reason: >-
-      The chart sets only Delete=false. Argo CD creates its Applications from git
-      again, so a loss costs time, not data. Open: add Prune=false in the add-on.
   - addon: cert-manager
     object: CustomResourceDefinition/*
     reason: >-

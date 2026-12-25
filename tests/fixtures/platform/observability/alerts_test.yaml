@@ -972,12 +972,12 @@ tests:
             exp_annotations: {summary: "website answers more than 1 percent of the requests with 5xx."}
 
   - name: a disk that fills slowly
-    interval: 10m
+    interval: 1m
     input_series:
       - series: 'node_filesystem_avail_bytes{namespace="observability",node="n1"}'
-        values: 31x5 29x60
+        values: 31x60 29x480
       - series: 'node_filesystem_size_bytes{namespace="observability",node="n1"}'
-        values: 100x65
+        values: 100x540
     alert_rule_test:
       - eval_time: 6h
         groupname: nodes

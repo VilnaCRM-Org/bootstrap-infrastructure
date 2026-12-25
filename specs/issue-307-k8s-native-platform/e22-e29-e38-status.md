@@ -1,6 +1,6 @@
 # Status of the epics E22, E29 and E38
 
-State of 2026-12-24, after the pull request that adds this file. The stories are in [epics.md](epics.md). Nothing is dropped
+State of 2026-12-25, after the pull request that adds this file. The stories are in [epics.md](epics.md). Nothing is dropped
 here: each proposal is for the owner to decide ([list](#proposed-drops-and-changes)). Lab results are in the
 [drill record](../issue-332-k3s-operations/drill-record.md).
 
@@ -47,7 +47,7 @@ S38.1 (#749), S38.3 (#751) and S38.5 (#753) are closed.
 | S38.8 (#756) Weekly drill in test | Code done, off | The CronJob of S22.3. Open: the switch, a read-only token, and the decision whether test may restore the data of prod |
 | S38.9 (#757) Switch of the records, rehearsal | Code done | `standInFor` and `standInTunnel`, off, with the preview guard, and `scripts/site_loss_records.py`, which proves that no record is lost. Open: the live rehearsal with its times |
 | S38.10 (#758) Acceptance tests of the first week | Needs live or owner | `fio`, steal and load on the real servers, and the decision about the 12-month term |
-| S38.11 (#759) Capacity and grow alert | Code done | The alerts for steal, `NodeCpuSteal`, and for a disk above 70 percent, `NodeDiskGrow`, are here. The requests are checked on every pull request against the same 60 and 70 percent ([budget](../../docs/observability.md#memory)), which is stricter than each week. Proposed: accept that in place of the weekly issue. Nobody gets a message until a receiver is set |
+| S38.11 (#759) Capacity and grow alert | Mostly done | The alerts for steal, `NodeCpuSteal`, and for a disk above 70 percent, `NodeDiskGrow`, are here. The requests are checked on every pull request against the same 60 and 70 percent ([budget](../../docs/observability.md#memory)), which is stricter than each week. Proposed: accept that in place of the weekly issue. Open: the fsync latency of etcd, and requests against capacity on a dashboard. k3s serves the metrics of etcd only on the node itself, and kube-state-metrics may read only the pods of the services, so both need more rights. Nobody gets a message until a receiver is set |
 | S38.12 (#760) No AWS left, price scenarios | Mostly done | The ledger prints the three scenarios, all below 125 USD. `scripts/close_out.py references` names each file that still speaks of AWS, against `docs/aws-references.json`. Open: the lines in `AGENTS.md`, which only the owner changes. After that it can become a check of each pull request |
 
 ## Proposed drops and changes

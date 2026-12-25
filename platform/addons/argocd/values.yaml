@@ -77,7 +77,7 @@ argo-cd:
     install: true
     keep: true
     annotations:
-      argocd.argoproj.io/sync-options: Delete=false
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
   global:
     networkPolicy:
       create: true

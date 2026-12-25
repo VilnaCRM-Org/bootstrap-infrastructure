@@ -19,7 +19,7 @@ spec:
       metricRelabelings:
         - action: keep
           sourceLabels: [__name__]
-          regex: argocd_app_(info|sync_total)|process_.+
+          regex: argocd_app_(info|sync_total|sync_duration_seconds_total)|process_.+
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

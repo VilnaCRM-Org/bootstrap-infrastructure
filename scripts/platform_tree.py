@@ -309,7 +309,9 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
     ("configs", "cm", "admin.enabled"): "false",
     ("crds", "install"): True,
     ("crds", "keep"): True,
-    ("crds", "annotations", "argocd.argoproj.io/sync-options"): "Delete=false",
+    ("crds", "annotations", "argocd.argoproj.io/sync-options"): (
+        "Prune=false,Delete=false"
+    ),
 }
 PRIORITY_FILE = f"{ADDONS_DIR}/{SELF_ADDON}/templates/priorityclasses.yaml"
 PLATFORM_PRIORITY = "vilna-platform"
@@ -405,6 +407,7 @@ CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
+STATEFUL_FILE = f"{ADDONS_DIR}/admission-policies/templates/stateful-delete.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
     ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
@@ -412,6 +415,7 @@ _ARGO_EXEMPT = {
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
     LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
+    STATEFUL_FILE: re.compile(r"'argocd\.argoproj\.io/sync-options'"),
 }
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]

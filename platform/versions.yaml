@@ -143,7 +143,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:12baf7b1ec0a84772303ae5b2d6dcbc7d491339ae12d818d29b0b18578b541ca
+      digest: sha256:82a5a058266f6ac18ca27b7b66522cf3b5aff3990f563d70083a9c3476ea2f1b
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -175,7 +175,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:78ca9b75126c23aa67e182e3e9aba48ac93d163ad930fa8487206525ef23ec8e
+      digest: sha256:0e0b78bae98d4912135508955dbe0551d8d34564ceab5f5fda54f5f912bfd2df
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -328,7 +328,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:00a3c041053a91f6b1901395be73c5a913bb179d71143988fc0410fdb3f41f23
+      digest: sha256:e3847534ffe1315f885d4946bc095e4b6c6903deae0ee6d87c8f4b99fcb2a55d
     released: 2026-11-27
     adopted: 2026-12-22
     images:

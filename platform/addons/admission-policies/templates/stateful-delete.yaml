@@ -42,7 +42,8 @@ spec:
         ['Prune=false', 'Delete=false'].all(want,
         oldObject.metadata.annotations['argocd.argoproj.io/sync-options'].split(',')
         .exists(option, option.trim() == want))
-    # They clean up after a deletion that was judged already, of the namespace or the owner.
+    # They clean up after the deletion of the namespace or the owner. That one is judged, if
+    # it carries the options too.
     - name: not-the-cleanup-of-kubernetes
       expression: >-
         !(request.userInfo.username in

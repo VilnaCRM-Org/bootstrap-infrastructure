@@ -2158,6 +2158,7 @@ As a platform maintainer, I want switches for storage class, exposure mode, DNS,
 - **Given** each switch set to its non-default value, **When** rendered, **Then** the output passes `kubeconform`
 - **Given** a switch that enables cloud credentials in a default install, **When** rendered, **Then** the fixture fails
 - Amended (#453), 2026-12-23: `charts/vilna-platform/switches.yaml` has every switch, and CI renders each choice and installs three of them. The HTTP-01 issuer and TLS at the edge need more rights than the pinned RBAC gives and are not offered yet. Backup S3 (S2.5), messaging (S7.6) and the flags retriever (S9.6) have no component yet and are marked `pending`; this story is finished when they have one
+- Amended (#453), 2026-12-25: the flags retriever came with S9.6 and has its choices. Backup S3, messaging, HTTP-01 and TLS at the edge are open
 
 **Verification:** Matrix test in CI
 
