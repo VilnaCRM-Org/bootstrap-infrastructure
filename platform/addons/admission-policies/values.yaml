@@ -61,6 +61,10 @@ images:
   holdingPage:
     # platform/addons/holding-page, image.
     - ghcr.io/static-web-server/static-web-server:2.44.3@sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+# What may be written into the namespaces `kafka` and `kafka-test` (vilna-kafka-tenant). It
+# always refuses, so it is on only where they belong to our add-on kafka: in test and prod.
+kafkaTenant:
+  enabled: false
 # How pods run, and Secrets with data that Argo CD applies (S6.5). Own switch: the same
 # meaning as `mode` above.
 hygiene:

@@ -5,8 +5,16 @@ tests:
   - it: is off with the add-on
     asserts:
       - hasDocuments: {count: 0}
-  - it: always refuses, because the catalog trusts it before it admits a service to Kafka
+  - it: is off by default, because a client may run its own Kafka
     set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is on in test
+    values: [../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 2}
+  - it: always refuses, because the catalog trusts it before it admits a service to Kafka
+    values: [../values-prod.yaml]
     documentIndex: 1
     asserts:
       - equal: {path: kind, value: ValidatingAdmissionPolicyBinding}

@@ -1,4 +1,4 @@
-{{- if .Values.enabled }}
+{{- if and .Values.enabled .Values.kafkaTenant.enabled }}
 # What a service may write into the namespaces of Kafka (S5.3). Its second release in
 # Argo CD, <service>-kafka or <service>-test-kafka, brings a declaration, its sealed passwords and
 # the Job that applies them. That Job holds the password of the Kafka admin, so it may be
@@ -6,7 +6,8 @@
 # with the script of the platform. The project of Argo CD limits only the kinds.
 # Argo CD writes the tracking id itself and overwrites one from a chart. An object that
 # Argo CD writes without one counts as foreign. This policy always refuses: it has no
-# Audit mode, because `kafka: true` in the catalog depends on it (TN001).
+# Audit mode, because `kafka: true` in the catalog depends on it (TN001). A client gets it
+# switched off: it would refuse a Kafka of the client in a namespace with this name.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

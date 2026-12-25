@@ -55,7 +55,9 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 [Run 51480668220](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51480668220) on commit `f672e690`, 2026-12-24, passed every drill in one run. The
 numbers are in `docs/kafka.md` and `docs/valkey.md`, section "Drills". Later commits change
 documents, a help line of the `Makefile`, `pyproject.toml` (it names `jsonschema` and the two new
-scripts), and how the drill script collects failures, with its unit test. No drill changed.
+scripts), and how the drill script collects failures, with its unit test. Merges of main changed
+other policies of `admission-policies` and `scripts/platform_tree.py`, which the drills use. The
+policy of Kafka got a switch, which is on in test and prod. No drill changed.
 
 One broker crash: 5989 of 6000 writes acknowledged, 11 failed, none of the acknowledged lost.
 The producer of the drill has no retries; `docs/kafka.md` says what a real producer must do.
@@ -75,3 +77,9 @@ The producer of the drill has no retries; `docs/kafka.md` says what a real produ
    written, record what a loss of Kafka costs, because they go through no outbox.
 6. The second Application `<service>-kafka`, its order before the pods of the service, and
    lifting TN001.
+7. The exception of `vilna-kafka-tenant` for observability checks only the kind and the name of the
+   Role and RoleBinding `kube-state-metrics`. It should also check their rules and subject, with a
+   refused case in the drill. Until then PT015 pins them.
+8. A service behind the edge cannot have its Kafka password in its own namespace: its project
+   refuses a SealedSecret and `vilna-route-secrets` a Secret. Decide how it gets the password
+   before the first such service, without a broad exemption.

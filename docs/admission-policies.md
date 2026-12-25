@@ -15,6 +15,7 @@ policy, whoever sends it.
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
+| `vilna-kafka-tenant` | In `kafka` and `kafka-test`: every object of a service that is not its declaration, its sealed passwords or the Job of the library chart, see [kafka-provision](#kafka-provision) |
 | `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
@@ -196,7 +197,9 @@ One exception: the add-on observability may write the Role and the RoleBinding
 `kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. Objects
 without a namespace are outside the policy (`scope: Namespaced`).
 
-It **always denies**; `mode` does not change it, because TN001 depends on it. The namespaces
+It **always denies**; `mode` does not change it, because TN001 depends on it.
+`kafkaTenant.enabled` is `true` in test and prod and must stay so. It is `false` by default,
+because a [client](client-install.md) may run its own Kafka in such a namespace. The namespaces
 do not exist while Kafka is off, so today it refuses nothing. When the Job in
 `charts/vilna-service/templates/_kafka.tpl` changes, change the policy with it. When the
 image of Kafka changes, put the new digest into `images.kafka` and keep the old one until

@@ -12,9 +12,7 @@ on:
       - platform/addons/valkey/**
       - platform/addons/admission-policies/**
       - platform/versions.yaml
-      - charts/vilna-service/templates/_all.tpl
-      - charts/vilna-service/templates/_kafka.tpl
-      - charts/vilna-service/templates/_validate.tpl
+      - charts/vilna-service/templates/**
       - charts/vilna-service/values.yaml
       - charts/vilna-service/values.schema.json
       - tests/charts/vilna-service-consumer/**
