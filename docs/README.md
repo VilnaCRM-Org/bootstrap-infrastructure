@@ -201,6 +201,8 @@ Continuous integration runs automatically on every pull request. You can also va
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
+- [Phase gates](phase-gates.md) describes the state of each story, the gates of the phases and
+  the lists of issues to close.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
 - [CRM launch](crm-launch.md) is the order of all steps for the second service, `crm`, with the way back.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
