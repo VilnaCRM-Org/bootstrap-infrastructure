@@ -1,0 +1,166 @@
+suite: add-on cluster-view
+release: {namespace: cluster-view}
+templates:
+  - templates/deployment.yaml
+  - templates/networkpolicy.yaml
+  - templates/networkpolicy-tool.yaml
+  - templates/rbac.yaml
+  - templates/service.yaml
+  - templates/serviceaccount.yaml
+tests:
+  - it: keeps the closed network but no account and no right with the base values
+    values: [../values.yaml]
+    asserts:
+      - {hasDocuments: {count: 1}, template: templates/networkpolicy.yaml}
+      - {isKind: {of: NetworkPolicy}, template: templates/networkpolicy.yaml}
+      - {hasDocuments: {count: 0}, template: templates/rbac.yaml}
+      - {hasDocuments: {count: 0}, template: templates/serviceaccount.yaml}
+      - {hasDocuments: {count: 0}, template: templates/deployment.yaml}
+      - {hasDocuments: {count: 0}, template: templates/service.yaml}
+      - {hasDocuments: {count: 0}, template: templates/networkpolicy-tool.yaml}
+  - it: keeps the closed network but no account and no right in prod before the tool works in test
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - {hasDocuments: {count: 1}, template: templates/networkpolicy.yaml}
+      - {isKind: {of: NetworkPolicy}, template: templates/networkpolicy.yaml}
+      - {hasDocuments: {count: 0}, template: templates/rbac.yaml}
+      - {hasDocuments: {count: 0}, template: templates/serviceaccount.yaml}
+      - {hasDocuments: {count: 0}, template: templates/deployment.yaml}
+      - {hasDocuments: {count: 0}, template: templates/service.yaml}
+      - {hasDocuments: {count: 0}, template: templates/networkpolicy-tool.yaml}
+  - it: takes the account and the rights away in test when it is switched off
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: false}
+    asserts:
+      - {hasDocuments: {count: 1}, template: templates/networkpolicy.yaml}
+      - {isKind: {of: NetworkPolicy}, template: templates/networkpolicy.yaml}
+      - {hasDocuments: {count: 0}, template: templates/rbac.yaml}
+      - {hasDocuments: {count: 0}, template: templates/serviceaccount.yaml}
+      - {hasDocuments: {count: 0}, template: templates/deployment.yaml}
+      - {hasDocuments: {count: 0}, template: templates/service.yaml}
+      - {hasDocuments: {count: 0}, template: templates/networkpolicy-tool.yaml}
+  - it: mounts the token of the account into no pod by itself
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/serviceaccount.yaml
+    asserts:
+      - equal: {path: metadata.name, value: cluster-view}
+      - equal: {path: automountServiceAccountToken, value: false}
+  - it: closes the network of every pod in the namespace
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec, value: {podSelector: {}, policyTypes: [Ingress, Egress]}}
+  - it: gives the rights to this account alone
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - documentIndex: 1
+        equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]
+  - it: opens only the way from the connector and the way to the API server, not even DNS
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy-tool.yaml
+    asserts:
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: cluster-view}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: cloudflared}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: cloudflared}}
+              ports: [{protocol: TCP, port: 8080}]
+      - equal:
+          path: spec.egress
+          value:
+            - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+              ports: [{protocol: TCP, port: 6443}]
+  - it: fails without the addresses of the API servers
+    values: [../values.yaml]
+    set: {enabled: true, host: a.test}
+    template: templates/networkpolicy-tool.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: offers one Service for the connector
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/service.yaml
+    asserts:
+      - equal: {path: spec.type, value: ClusterIP}
+      - equal: {path: spec.selector, value: {app.kubernetes.io/name: cluster-view}}
+      - equal: {path: spec.ports, value: [{name: http, port: 80, targetPort: http}]}
+  - it: runs the pinned tool with every way to write or to call out switched off
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 1}
+      - lengthEqual: {path: spec.template.spec.containers, count: 1}
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: ghcr.io/skyhook-io/radar:1.23.1@sha256:2d32004cdf0674ba9dd0590ff904eb6e4ccc9a725f4fb605ef208de2bd428bd9
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --port=8080
+            - --listen-address=0.0.0.0
+            - --no-browser
+            - --allowed-hosts=cluster.vilnacrmtest.com
+            - --disable-exec
+            - --disable-local-terminal
+            - --disable-helm-write
+            - --disable-self-upgrade
+            - --disable-auto-port-forward
+            - --secret-access=none
+            - --mcp-read-only
+            - --timeline-storage=memory
+            - --no-version-check
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - {name: HOME, value: /tmp}
+            - {name: RADAR_POLL, value: 'off'}
+            - {name: RADAR_CLOUD_FUNNEL, value: 'off'}
+            - {name: RADAR_USAGE_REPORTING, value: 'off'}
+            - {name: RADAR_SUBSTRATE_API_ENABLED, value: 'false'}
+  - it: fails without the public host
+    values: [../values.yaml]
+    set: {enabled: true, apiServer: {cidrs: [10.89.1.1/32]}}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorMessage: host must name the public host of the view}
+  - it: hardens the pod and gives it only a token of one hour
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: cluster-view}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: spec.template.spec.enableServiceLinks, value: false}
+      - equal: {path: spec.template.spec.securityContext.seccompProfile.type, value: RuntimeDefault}
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0]
+          value: {name: token, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
+      - equal:
+          path: spec.template.spec.volumes[0].projected.sources[0].serviceAccountToken
+          value: {path: token, expirationSeconds: 3600}
+      - equal:
+          path: spec.template.spec.volumes[1].emptyDir
+          value: {medium: Memory, sizeLimit: 32Mi}
+      - exists: {path: "spec.template.spec.containers[0].resources.limits.memory"}

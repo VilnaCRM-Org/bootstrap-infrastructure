@@ -162,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:b3c04a66fb9ce68237829c1f603ecc9c975239217df7949d2ed51972ef6fdae9
+      digest: sha256:6c3ba1bfe73e0d5aa52dddcacc76dd4af6d23700c730f49091652b04ae28ff8b
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -181,6 +181,23 @@ addons:
     released: 2026-10-28
     adopted: 2026-12-22
     images: []
+  cluster-view:
+    chart:
+      name: cluster-view
+      source: local
+      path: platform/addons/cluster-view
+      upstream: false
+      version: 0.1.0
+      digest: sha256:c285f249e577729991ced71375b71648766bcc14b9c8d2e9dd52deac7a41482b
+    # Released is the date of the image. Never below 1.21.5: GHSA-h4q4-5hfg-qpqc and
+    # GHSA-w7q8-74xp-j784 are critical.
+    released: 2026-12-04
+    adopted: 2026-12-23
+    images:
+      - name: ghcr.io/skyhook-io/radar
+        # renovate: datasource=docker depName=ghcr.io/skyhook-io/radar addon=cluster-view
+        tag: 1.23.1
+        digest: sha256:2d32004cdf0674ba9dd0590ff904eb6e4ccc9a725f4fb605ef208de2bd428bd9
   cert-manager:
     chart:
       name: cert-manager
@@ -359,7 +376,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:c34cc66667b850a46897138d2e0cf84c47cc613f0a237ce0d84bb9afe8f145f3
+      digest: sha256:6b4cd5d13b1502a81226ba016be704fdb3ecfdbd530be7fbf94144258c6590f8
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -423,7 +440,7 @@ addons:
       path: platform/addons/uptime-page
       upstream: false
       version: 0.1.0
-      digest: sha256:ea9e367c1907109332ec993a8c408a81e18d5be9bd601983e0a53085925f7882
+      digest: sha256:aee2c981bef89acf68c59e0f21b63316a01fb50a033cc02b7a2529d298356b06
     released: 2026-10-28
     adopted: 2026-12-23
     images:

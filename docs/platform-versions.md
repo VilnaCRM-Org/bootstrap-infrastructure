@@ -226,10 +226,10 @@ uv run python scripts/platform_versions.py install-tools --pins platform/version
 ```
 
 `install-tools` installs `helm,kubeconform` by default; `--only` takes a comma
-list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d` and `kind` (an unknown name
+list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d`, `kind` and `cloudflared` (an unknown name
 exits 2). The `ci` subcommand and `make test-platform-versions` install only
-helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d
-and kind are plain binaries. Every download is verified against the pinned
+helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d,
+kind and cloudflared are plain binaries. Every download is verified against the pinned
 sha256 for the running architecture before it is written to `<dest>/bin` (or,
 for `helm-unittest`, `<dest>/helm-plugins/unittest/`).
 

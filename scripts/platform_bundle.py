@@ -51,6 +51,7 @@ SIGNERS = "platform/signing/workflow-commits.txt"
 # Add-ons that a client does not get.
 EXCLUDED = {
     "uptime-page": "watches the public addresses of our own services",
+    "cluster-view": "a read-only view of our own clusters behind our own login",
     "argo-rollouts-crm": "a copy of argo-rollouts for one more service of our own",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
     "holding-page": "only for our own domains",
