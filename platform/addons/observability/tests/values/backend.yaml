@@ -1,6 +1,6 @@
 # The four backend services in the metrics store of the test cluster, on top of
 # values-test.yaml. Not used by any cluster: docs/backend-launch.md, "Switch on the metrics",
-# says when the lines of one service move to values-test.yaml. Lists replace those of
+# says when the lines of one service are copied to values-test.yaml. Lists replace those of
 # values-test.yaml, so the entries of the website and the CRM are here too (a unit test).
 targets:
   - {namespace: argo-rollouts, ports: [8090]}

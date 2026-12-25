@@ -405,7 +405,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:32c5bb9e774b009b5a9665a4b1c2b44bccb33d3059db70f09a7754594394538a
+      digest: sha256:5fc433aa03b5799c6d97895725c7af81f54e4173e8da779822ef5cc67da811a3
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -468,7 +468,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:70e29eb24d45890dace30fa80548fab5eb8231bb876945a94eb53ff0c096f92b
+      digest: sha256:e2115567161b7ab513efeafa5558d869689ad3f8efa64cabe1e6f0ebe65d0d30
     released: 2026-12-17
     adopted: 2026-12-22
     images:

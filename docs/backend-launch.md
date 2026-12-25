@@ -79,10 +79,12 @@ Switch it on, after the decision, in this order:
    `scripts/platform_tree.py`, in the destinations of `platform/projects/addon-sealed-secrets.yaml` and in
    `platform/rbac/sealed-secrets.yaml`. The namespace must exist before, or the controller does not start.
 3. The owner seals each value and puts it into `secrets.<name>.encrypted` of
-   `platform/addons/api-gateway-secrets/values-test.yaml`. The command reads the value from the standard input:
+   `platform/addons/api-gateway-secrets/values-test.yaml`. `sealing-test.crt` is the public certificate of the controller
+   ([how to get it](platform-tree.md#switch-on-order)). The command reads the value from the standard input. End with Ctrl-D
+   twice and without Enter, or a line break becomes part of the password:
 
    ```bash
-   kubeseal --raw --namespace api-gateway-secrets --name iam-valkey --from-file=/dev/stdin
+   kubeseal --raw --scope strict --cert sealing-test.crt --namespace api-gateway-secrets --name iam-valkey --from-file=/dev/stdin
    ```
 
 4. The same pull request sets `enabled: true` there.
@@ -263,7 +265,8 @@ Only step 4 needs this preparation: the namespace
 | 10 | Owner | Add the OAuth client of the smoke test in the database (`docs/platform.md` of user-service), then sync again | `k6-smoke` passes | Delete the client |
 
 Unit tests and chart tests state that these parts are off. Each of these pull requests changes them, and the digest in
-`platform/versions.yaml`.
+`platform/versions.yaml`. A change of a tenant also changes its recorded render in
+`tests/fixtures/platform/tenancy/render/pass/<tenant>.yaml`, and for the gateway the tests that say where 8081 is open.
 
 ### The gateway in test
 
@@ -283,7 +286,8 @@ After its [decision](#decision-secrets-of-the-gateway) and the open rows of its 
 `platform/addons/observability/tests/values/backend.yaml` has the lines of all four services, and the chart tests render
 them. One pull request for each service:
 
-1. Move its lines to `platform/addons/observability/values-test.yaml`: `targets`, `watch`, `watchNamespaces`, `workloads`
+1. Copy its lines to `platform/addons/observability/values-test.yaml` and leave the file as it is, because a test compares
+   both: `targets`, `watch`, `watchNamespaces`, `workloads`
    and `clients`. **A list in `values-test.yaml` replaces the one of the base values. Keep the entries that are there, or
    the canary analysis of the website and the CRM is cut off.** A unit test compares the file with what runs.
 2. Add both namespaces of the service and its controller to `ADDON_EXTRA_NAMESPACES["observability"]` in
@@ -303,7 +307,7 @@ them on every pull request: only `api-gateway-test` may own the host.
 
 When the gateway runs in test:
 
-1. Move the lines of `api-host.yaml` to `platform/addons/edge/values-test.yaml`. This restarts Traefik once.
+1. Copy the lines of `api-host.yaml` to `platform/addons/edge/values-test.yaml` and keep the file: the check reads it. This restarts Traefik once.
 2. **Owner decides** who may reach the API in test, and approves the apply that adds `api` to `publicHosts.hosts` of the test
    stack ([Hosts without a backend](cloudflare-access.md#hosts-without-a-backend-api-shadow-api-and-flags-s37)).
 
