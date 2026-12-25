@@ -31,7 +31,7 @@ the images `quay.io/argoproj/argocd:v3.6.3` and
 the tree digest of the add-on directory (`digest` subcommand). See
 `docs/platform-tree.md` for the platform tree and "Refresh the tool pins" below.
 
-The optional `syft`, `buildx` and `cosign` tools and the `build_images` block
+The optional `syft`, `buildx`, `cosign` and `trivy` tools and the `build_images` block
 (adopted 2026-12-17; `cosign` 2026-12-20) feed the image-publish workflow. The
 `netpol-probe` entry (`alpine` 3.22.x) also serves the platform e2e
 network-policy probe. See "Refresh the publish pins" below.
@@ -226,10 +226,10 @@ uv run python scripts/platform_versions.py install-tools --pins platform/version
 ```
 
 `install-tools` installs `helm,kubeconform` by default; `--only` takes a comma
-list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d` and `kind` (an unknown name
+list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d`, `kind` and `cloudflared` (an unknown name
 exits 2). The `ci` subcommand and `make test-platform-versions` install only
-helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d
-and kind are plain binaries. Every download is verified against the pinned
+helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d,
+kind and cloudflared are plain binaries. Every download is verified against the pinned
 sha256 for the running architecture before it is written to `<dest>/bin` (or,
 for `helm-unittest`, `<dest>/helm-plugins/unittest/`).
 
@@ -347,11 +347,11 @@ not show `unittest`.
 
 ## Refresh the publish pins
 
-Do this for `syft`, `buildx`, `cosign` and each `build_images` entry. The
+Do this for `syft`, `buildx`, `cosign`, `trivy` and each `build_images` entry. The
 workflow also copies the `helm` version and linux-amd64 checksum.
 
 1. Pick a release that is at least 14 days old.
-2. For `syft`, `buildx` and `cosign`, take the `linux-amd64` and `linux-arm64` sha256 values
+2. For `syft`, `buildx`, `cosign` and `trivy`, take the `linux-amd64` and `linux-arm64` sha256 values
    from the official release checksum files. For an image, record the digest of the
    multi-platform index for the exact tag, and the `released` date of that digest.
 3. Record `released` and `adopted` (today, UTC).

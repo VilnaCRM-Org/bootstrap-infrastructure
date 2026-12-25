@@ -444,7 +444,8 @@ def test_fast_checks_still_run_on_every_draft_push():
     assert triggers["pull_request"] is None
     jobs = workflow["jobs"]
     assert {"unit", "ruff", "actionlint", "static", "structural"} <= set(jobs)
-    deferred = {HEAVY}
+    # Platform CI makes clusters, so it waits for ready_for_review like the heavy one.
+    deferred = {HEAVY, "platform-ci.yml"}
     per_push = []
     for path in WORKFLOWS:
         loaded = yaml.safe_load(path.read_text())

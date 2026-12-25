@@ -95,6 +95,14 @@ tools:
     sha256:
       linux-amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
       linux-arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+  trivy:
+    # Checksums from the signed checksum file of the release, verified on 2026-12-23.
+    version: 0.77.0
+    released: 2026-12-01
+    adopted: 2026-12-23
+    sha256:
+      linux-amd64: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+      linux-arm64: fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
   cloudflared:
     version: 2026.12.0
     released: 2026-12-03
@@ -154,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:9cec95093609e11195bf133b3e2372d54895c5ed040b0bfb83c98ae8cacf266d
+      digest: sha256:4b457880b6b0cf00a8b65c8b01a4700d4944bf3ca543b92e1539f4d13a5f813f
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -167,12 +175,29 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:cffd900878854d3a392e37c565e2edf857d456a9d6457226d9ab9f6f9a58e292
+      digest: sha256:74368f91f070edcec90fcc4c9e6a7748c826fff35f8db7745274508b5a082ec4
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
     adopted: 2026-12-22
     images: []
+  cluster-view:
+    chart:
+      name: cluster-view
+      source: local
+      path: platform/addons/cluster-view
+      upstream: false
+      version: 0.1.0
+      digest: sha256:3298c7c325cf9cd2c7bbc591e33bac5fb9ddcea694c1b5ca374f78b6433f1e9a
+    # Released is the date of the image. Never below 1.21.5: GHSA-h4q4-5hfg-qpqc and
+    # GHSA-w7q8-74xp-j784 are critical.
+    released: 2026-12-04
+    adopted: 2026-12-23
+    images:
+      - name: ghcr.io/skyhook-io/radar
+        # renovate: datasource=docker depName=ghcr.io/skyhook-io/radar addon=cluster-view
+        tag: 1.23.1
+        digest: sha256:2d32004cdf0674ba9dd0590ff904eb6e4ccc9a725f4fb605ef208de2bd428bd9
   cert-manager:
     chart:
       name: cert-manager
@@ -215,6 +240,21 @@ addons:
         # renovate: datasource=docker depName=docker.io/bitnami/sealed-secrets-controller addon=sealed-secrets
         tag: 0.41.2
         digest: sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b
+  policy-controller:
+    chart:
+      name: policy-controller
+      source: local
+      path: platform/addons/policy-controller
+      upstream: false
+      version: 0.1.0
+      digest: sha256:11bdd7eef3d4b8efe1ca6bb0213a84fa4848a948e69032abd6b179de5274c30b
+    released: 2026-03-26
+    adopted: 2026-12-23
+    images:
+      - name: ghcr.io/sigstore/policy-controller/policy-controller
+        # renovate: datasource=docker depName=ghcr.io/sigstore/policy-controller/policy-controller addon=policy-controller
+        tag: v0.15.1
+        digest: sha256:0492bb264fb1d9bdc8e3f343ef542cc85b7dd7c7fd8d9524b453c2bd31a1d128
   replicator:
     chart:
       name: kubernetes-replicator
@@ -257,7 +297,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:6a02f1b42b06f2eabed7ba2f50e5f414368bf81c21d4e698a37c6c6924d2edea
+      digest: sha256:07b4c44489e9d5606a5cfb2d6d5296bf22ffed98a42029d0205e1a37d2dfb332
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -288,7 +328,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:6850eb82d761fb91b4f8ee743b42affef68dd7844993d0592f99a9e39af21cbc
+      digest: sha256:245127081b0c2f1701400754c7c9384fc7c5e62bc1903f446f50e32f8a8de0b7
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -336,7 +376,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:c34cc66667b850a46897138d2e0cf84c47cc613f0a237ce0d84bb9afe8f145f3
+      digest: sha256:e8d51c78b7319bd451414c96ea28579189449b3f396f32e483a0fd036b954546
     released: 2026-12-03
     adopted: 2026-12-21
     images:
@@ -351,7 +391,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:eb6d36e83304827f53ee84e209c03fc72318087c1a093ebd7d47c17b475f0e08
+      digest: sha256:eb1d4b44d1b7477d1c8219c8b7d5548995c5708a5b77964b84fd7dc8e321913b
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -366,7 +406,7 @@ addons:
       path: platform/addons/holding-page
       upstream: false
       version: 0.1.0
-      digest: sha256:5713b341f6b81c0d78e125a9fb22a22fb287f16f143013491719c38fa98ee3e2
+      digest: sha256:a0f9ad62819c7d6ac6e40ce9eeb883e6a8dbad3a629f74326003c413c7d083fa
     released: 2026-11-15
     adopted: 2026-12-22
     images:
@@ -400,7 +440,7 @@ addons:
       path: platform/addons/uptime-page
       upstream: false
       version: 0.1.0
-      digest: sha256:ea9e367c1907109332ec993a8c408a81e18d5be9bd601983e0a53085925f7882
+      digest: sha256:a580f1bcc8517393236b42188be55e35dcf22d6ea862f97bf811ced271f7e260
     released: 2026-10-28
     adopted: 2026-12-23
     images:

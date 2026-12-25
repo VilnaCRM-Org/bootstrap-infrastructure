@@ -120,7 +120,18 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
+    "policy-controller": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+            ("policy.sigstore.dev", "ClusterImagePolicy"),
+        }
+    ),
     "replicator": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
+    "cluster-view": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "monitoring-crds": frozenset({CLUSTER_KIND_CRD}),
     "observability": frozenset({CLUSTER_KIND_CRD}),
     "admission-policies": frozenset(
@@ -146,6 +157,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "argo-rollouts",
         "argo-rollouts-crm",
         "cert-manager",
+        "crm",
         "crm-test",
         "edge",
         "website",
@@ -161,8 +173,10 @@ RBAC_PINNED = (
     "argo-rollouts",
     "argo-rollouts-crm",
     "cert-manager",
+    "cluster-view",
     "edge",
     "observability",
+    "policy-controller",
     "replicator",
     "sealed-secrets",
     "status-page",
@@ -374,12 +388,13 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# PT012 lets three files name the API group of the Rollouts CRDs, and only as the
+# PT012 lets four files name the API group of Argo CD and the Rollouts, and only as the
 # apiGroups of a rule; PT015 pins the resources and verbs of these rules. Two more may
 # name the label that Argo Rollouts sets on the pods of an analysis Job.
 ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
 CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
+VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
 _ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
@@ -388,6 +403,7 @@ _ARGO_EXEMPT = {
     ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
     CRM_RBAC_FILE: _ARGO_RBAC_GROUP,
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
+    VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
     LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
     SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
 }

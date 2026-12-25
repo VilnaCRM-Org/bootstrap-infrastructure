@@ -73,3 +73,12 @@ object.spec.template.metadata.labels['app.kubernetes.io/name'] ==
 {{ include "admission-policies.serviceName" . }} + '-smoke' &&
 !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
 {{- end }}
+
+{{/*
+Every container of the variable `object` that keeps its settings for the whole life of
+the pod, as a CEL list. A debug container is left out: it can set no requests.
+*/}}
+{{- define "admission-policies.containers" -}}
+(object.spec.containers +
+(has(object.spec.initContainers) ? object.spec.initContainers : []))
+{{- end }}

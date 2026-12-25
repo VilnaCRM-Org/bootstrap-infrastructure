@@ -1030,6 +1030,16 @@ def test_install_tools_rejects_an_empty_tool_entry(tmp_path: Path) -> None:
         pv.install_tools(pins, tmp_path / "dest", deps(), only=("kind",))
 
 
+def test_install_tools_needs_the_pin_of_an_optional_tool(tmp_path: Path) -> None:
+    data = real_doc()
+    assert "cloudflared" not in data["tools"]
+    pins = write_yaml(tmp_path / "pins.yaml", data)
+    with pytest.raises(
+        pv.ToolError, match=r"no pin for the tool\(s\) \['cloudflared'\]"
+    ):
+        pv.install_tools(pins, tmp_path / "dest", deps(), only=("cloudflared",))
+
+
 # --- S6.1: publish tools, build images and PV014 -------------------------------
 
 BUILD0 = ("build_images", "buildkit")
@@ -1063,6 +1073,7 @@ def publish_doc() -> dict[str, Any]:
     data["tools"]["syft"] = publish_tool("ef", "1.57.2")
     data["tools"]["buildx"] = publish_tool("ab", "0.39.1")
     data["tools"]["cosign"] = publish_tool("cd", "3.1.6")
+    data["tools"]["trivy"] = publish_tool("12", "0.77.0")
     data["build_images"] = {
         "buildkit": build_image("moby/buildkit", "v0.35.1", "1"),
         "buildkit-syft-scanner": build_image(
@@ -1090,7 +1101,7 @@ def test_publish_baseline_passes_and_keys_stay_optional(tmp_path: Path) -> None:
         "k3d",
         "kind",
     )
-    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign")
+    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign", "trivy")
     assert pv.HOST_TOOL_NAMES == ("cloudflared",)
 
 
@@ -1345,6 +1356,8 @@ def test_pv014_covers_every_documented_env_key() -> None:
         "BUILDX_SHA256",
         "COSIGN_VERSION",
         "COSIGN_SHA256",
+        "TRIVY_VERSION",
+        "TRIVY_SHA256",
         "HELM_VERSION",
         "HELM_SHA256",
         "BUILDKIT_IMAGE",

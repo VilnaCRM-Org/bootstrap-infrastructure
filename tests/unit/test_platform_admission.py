@@ -50,6 +50,13 @@ class Cluster:
             for case in pa.cases()
             if case.user == pa.JOB_CONTROLLER and not case.policy
         }
+        # Only Argo CD is refused with these; the same object of another account passes.
+        self.of_argocd = {
+            key(case.object) for case in pa.cases() if case.policy == pa.DATA_POLICY
+        }
+        self.verdicts |= dict.fromkeys(self.of_argocd, pa.DATA_POLICY)
+        # A service namespace has the tier label; the holding page and others do not.
+        self.tiers = {"website", "website-test"}
         self.route_namespaces = load(ROOT, f"{ADDON}/values.yaml")["routeSecrets"]
         self.secrets: dict[str, str] = {}
         for namespace in ("website", "website-test"):
@@ -61,6 +68,9 @@ class Cluster:
         self.verdicts[key(pa.opaque("holding-page"))] = pa.ROUTE_POLICY
         for policy, item in pa._tenancy_probes("holding-page"):
             self.verdicts[key(item)] = policy
+        for namespace in ("default", "argocd", "service"):
+            policy, item = pa._platform_probe(namespace)
+            self.verdicts[key(item)] = policy
         probe = {"image": f"example.invalid/{pa.PROBE}{pa.DIGEST}"}
         self.verdicts[key(pa.load_job(container=probe))] = pa.JOB_POLICY
         # Namespaces where Argo Rollouts has no Role.
@@ -68,6 +78,8 @@ class Cluster:
         self.relabel = pa.IMAGE_POLICY
         self.debug = pa.IMAGE_POLICY
         self.namespaces = ["website", "website-test"]
+        self.ending: set[str] = set()
+        self.left_out = ["holding-page", "kube-system"]
         self.live: dict[str, list[Any]] = {
             name: [] for name in (*self.namespaces, "holding-page")
         }
@@ -88,8 +100,12 @@ class Cluster:
             code, err = 1, "Unable to connect to the server"
         elif "create namespace" in joined:
             self.namespaces.append(argv[-1])
+        elif "label namespace" in joined:
+            assert argv[-1] == pa.SERVICE_LABEL
+            self.tiers.add(argv[-2])
         elif "delete namespace" in joined:
             self.namespaces.remove(argv[-1])
+            self.tiers.discard(argv[-1])
         elif " get " in joined:
             out = self.get(argv, joined)
         elif "--raw" in argv:
@@ -100,14 +116,29 @@ class Cluster:
 
     def get(self, argv: list[str], joined: str) -> str:
         if "get namespaces" in joined:
-            # The holding page has no tier label.
-            names = [
-                n for n in self.namespaces if "-l" not in argv or n != "holding-page"
+            names = [n for n in self.namespaces if "-l" not in argv or n in self.tiers]
+            stamp = {"deletionTimestamp": "2026-12-24T20:05:00Z"}
+            items = [
+                {"metadata": {"name": n, **(stamp if n in self.ending else {})}}
+                for n in names
             ]
-            return json.dumps({"items": [{"metadata": {"name": n}} for n in names]})
+            return json.dumps({"items": items})
         if "get validatingadmissionpolicies" in joined:
-            names = self.route_namespaces["namespaces"]
-            selector = {"matchExpressions": [{"values": names}]}
+            key, names = (
+                "kubernetes.io/metadata.name",
+                self.route_namespaces["namespaces"],
+            )
+            expressions = [{"key": key, "operator": "In", "values": names}]
+            if pa.PLATFORM_IMAGE_POLICY in argv:
+                expressions = [
+                    {
+                        "key": "vilna.io/tier",
+                        "operator": "NotIn",
+                        "values": ["service"],
+                    },
+                    {"key": key, "operator": "NotIn", "values": self.left_out},
+                ]
+            selector = {"matchExpressions": expressions}
             constraints = {"namespaceSelector": selector}
             return json.dumps({"spec": {"matchConstraints": constraints}})
         space = argv[argv.index("--namespace") + 1]
@@ -139,8 +170,10 @@ class Cluster:
         policy = self.verdicts.get(key(item), "")
         if user == pa.JOB_CONTROLLER and key(item) in self.of_jobs:
             policy = ""
+        if user != pa.ARGOCD and key(item) in self.of_argocd:
+            policy = ""
         controllers = (pa.JOB_CONTROLLER, pa.CRON_CONTROLLER)
-        assert user in ("", pa.ROLLOUTS_USER, *controllers)
+        assert user in ("", pa.ROLLOUTS_USER, pa.ARGOCD, *controllers)
         if (
             user == pa.ROLLOUTS_USER
             and item["metadata"]["namespace"] in self.without_role
@@ -201,6 +234,8 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
     policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY, pa.JOB_POLICY}
+    policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
+    policies |= {pa.PLATFORM_IMAGE_POLICY}
     policies |= {pa.CRON_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
@@ -243,7 +278,7 @@ def test_the_e2e_lends_the_holding_page_a_namespace_only_when_it_has_none(
     cluster.namespaces.append("holding-page")
     assert cluster.main("e2e") == 0
     assert "holding-page" in cluster.namespaces
-    assert not [call for call in cluster.calls if "te namespace" in call]
+    assert not [call for call in cluster.calls if "te namespace holding" in call]
 
 
 def test_the_lent_namespace_is_removed_after_a_failure(capsys: Any) -> None:
@@ -403,6 +438,84 @@ def test_every_environment_denies() -> None:
     for env in pt.ENVIRONMENTS:
         values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
         assert (values["mode"], values["images"]["mode"]) == ("Deny", "Deny")
+
+
+def test_what_could_block_a_running_service_only_warns_in_test_and_prod() -> None:
+    base = load(ROOT, f"{ADDON}/values.yaml")
+    for env in pt.ENVIRONMENTS:
+        values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
+        want = "Deny" if env == "local" else "Audit"
+        assert values["hygiene"]["mode"] == want
+        assert values["platformImages"]["mode"] == want
+        # Only kind needs a second namespace whose images nobody checks.
+        left_out = ["local-path-storage"] if env == "local" else []
+        assert values["platformImages"]["systemNamespaces"] == left_out
+
+
+def test_the_only_exempt_platform_image_is_the_redis_of_argocd() -> None:
+    """When the add-on leaves ECR, this fails until the exemption is gone too."""
+    values = load(ROOT, f"{ADDON}/values.yaml")["platformImages"]
+    pins = load(ROOT, "platform/versions.yaml")["addons"]
+    refs = [
+        f"{image['name']}:{image['tag']}@{image['digest']}"
+        for addon in pins.values()
+        for image in addon["images"]
+        if ".aws" in image["name"].partition("/")[0]
+    ]
+    assert values["exemptions"] == refs == [pa.ARGOCD_REDIS]
+
+
+def test_the_review_tries_the_settings_of_a_live_pod(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    live = pa._writable("website")
+    spec = live["spec"]
+    spec |= {"nodeName": "n", "priority": 1, "volumes": [{"name": "t"}]}
+    spec["containers"][0]["volumeMounts"] = [{"name": "t", "mountPath": "/t"}]
+    spec["ephemeralContainers"] = [{"name": "d", "image": pa.OWN_IMAGE}]
+    cluster.pods["website"] = [live]
+    assert cluster.main("review") == 1
+    err = capsys.readouterr().err
+    assert "violation: website/Pod/admission-probe: " in err
+    assert pa.POD_POLICY in err
+
+
+def test_the_review_covers_the_images_of_the_platform(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    cluster.namespaces += ["argocd", "kube-system", "local-path-storage"]
+    cluster.left_out.append("local-path-storage")
+    policy, bad = pa._platform_probe("argocd")
+    live = {**bad, "metadata": {"name": "redis", "namespace": "argocd"}}
+    cluster.pods["argocd"] = [live]
+    assert cluster.main("review") == 1
+    captured = capsys.readouterr()
+    assert "violation: argocd/Pod/redis: " in captured.err
+    assert policy in captured.err
+    # What the live policy leaves out is named, so a wrong entry there shows.
+    for namespace in ("kube-system", "local-path-storage"):
+        assert f"vilna-platform-images leaves out {namespace}" in captured.out
+        assert f"pods in {namespace}" not in captured.out
+
+
+def test_the_review_checks_a_namespace_with_the_name_of_the_tier(capsys: Any) -> None:
+    """`service` in the selector is the value of a label, not a namespace."""
+    cluster = Cluster("Audit")
+    cluster.namespaces.append("service")
+    _, bad = pa._platform_probe("service")
+    cluster.pods["service"] = [bad]
+    assert cluster.main("review") == 1
+    assert "violation: service/Pod/" in capsys.readouterr().err
+
+
+def test_the_review_skips_a_namespace_that_is_being_deleted(capsys: Any) -> None:
+    """Such a namespace refuses every new pod, also the probe of the review."""
+    cluster = Cluster("Audit")
+    cluster.namespaces += ["argocd", "databases-test"]
+    cluster.ending = {"databases-test"}
+    assert cluster.main("review") == 0
+    out = capsys.readouterr().out
+    assert "databases-test is being deleted; not checked" in out
+    assert "pods in databases-test" not in out
+    assert "pods in argocd" in out
 
 
 def test_the_listed_images_are_the_ones_that_run_there() -> None:

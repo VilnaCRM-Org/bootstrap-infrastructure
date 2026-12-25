@@ -3,12 +3,19 @@
 The host list comes from the committed ``Pulumi.<stack>.yaml`` files through the
 pre-apply guard, so a new host is probed without a change here:
 
-* a served public host with a page (apex, www, app, uptime) must answer 200;
+* a served public host with a page (apex, www, app) must answer 200;
+* the uptime page, which runs in test under a host of the prod zone, must answer 200 as
+  long as the test stack has its route;
 * a host behind Cloudflare Access must redirect a visitor without a login to the
-  login page of our own Access team, so a lost or foreign login is found as well.
+  login page of our own Access team, so a lost or foreign login is found as well;
+* the host with a login for agents (managed OAuth) may also refuse with 401, because
+  Access takes a client that is no browser for an agent. The answer must then point to
+  the login data below the host itself. It does not name the team. The path of the
+  agents is probed as well, because an application for one path could open it alone.
 
-An Access team belongs to a Cloudflare account. Only the test stack names it
-(``statusPage.teamDomain``), and it counts for every stack of the same account.
+An Access team belongs to a Cloudflare account. The stack that names it
+(``teamDomain`` of ``statusPage`` or ``clusterView``) counts for every stack of the
+same account.
 
 Read-only, no credentials. Exit code 0 when every host is good, 1 otherwise.
 """
@@ -34,7 +41,11 @@ TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
 # The other public hosts (api, shadow-api, flags) have no page to ask for.
-PAGE_KEYS = frozenset({"apex", "www", "app", "uptime"})
+PAGE_KEYS = frozenset({"apex", "www", "app"})
+
+
+# Radar serves its read-only tools for agents here (docs/kube-access.md).
+AGENT_PATH = "/mcp-readonly"
 
 
 @dataclass(frozen=True)
@@ -44,15 +55,25 @@ class Target:
     host: str
     login: bool
     team: str | None = None
+    agents: bool = False
+    path: str = "/"
 
 
 def access_teams(configs: Sequence[guard.StackConfig]) -> dict[str, str]:
     """Return the Access team of each Cloudflare account that a stack names."""
     return {
-        config.account_id: config.status_access_team
+        config.account_id: team
         for config in configs
-        if config.account_id and config.status_access_team
+        for team in (config.view_access_team, config.status_access_team)
+        if config.account_id and team
     }
+
+
+def _uptime_targets(rules: Sequence[Mapping[str, object]]) -> list[Target]:
+    """Return the uptime page if these rules of a tunnel lead to it."""
+    hosts = {rule.get("hostname") for rule in rules}
+    host = guard.ZT_UPTIME_HOST
+    return [Target(host, False)] if host in hosts else []
 
 
 def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]:
@@ -61,29 +82,48 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
     for (type_token, name), item in guard.zero_trust_expected(config).items():
         if type_token == guard.ZT_ACCESS_APPLICATION_TYPE:
             team = teams.get(str(config.account_id))
-            found.append(Target(item.inputs["domain"], True, team))
+            agents = "oauthConfiguration" in item.inputs
+            for path in ("/", AGENT_PATH) if agents else ("/",):
+                found.append(Target(item.inputs["domain"], True, team, agents, path))
+        elif type_token == guard.ZT_TUNNEL_CONFIG_TYPE:
+            found.extend(_uptime_targets(item.inputs["config"]["ingresses"]))
         elif name.startswith("zt-dns-public-") and config.public_serve:
             if name.removeprefix("zt-dns-public-") in PAGE_KEYS:
                 found.append(Target(item.inputs["name"], False))
-    return sorted(found, key=lambda target: target.host)
+    return sorted(found, key=lambda target: (target.host, target.path))
 
 
-def _answer(opener: Opener, host: str) -> tuple[int, str]:
-    """Return the status and the redirect host of one request."""
-    headers = {"User-Agent": "vilna-site-probe", "Cache-Control": "no-cache"}
-    call = urllib.request.Request(f"https://{host}/", headers=headers)
+def _answer(opener: Opener, address: str) -> tuple[int, str, str]:
+    """Return the status, the redirect host and the login challenge of one request."""
+    headers = {
+        "User-Agent": "vilna-site-probe",
+        "Accept": "text/html",
+        "Cache-Control": "no-cache",
+    }
+    call = urllib.request.Request(f"https://{address}", headers=headers)
     try:
         with opener(call, timeout=TIMEOUT) as got:
-            return got.status, ""
+            return got.status, "", ""
     except urllib.error.HTTPError as error:
         location = error.headers.get("Location") or ""
-        return error.code, urllib.parse.urlsplit(location).hostname or ""
+        challenge = error.headers.get("WWW-Authenticate") or ""
+        return error.code, urllib.parse.urlsplit(location).hostname or "", challenge
+
+
+def _agent_login(status: int, challenge: str, host: str) -> bool:
+    """Return whether the answer is the 401 of managed OAuth for this host."""
+    text = challenge.lower()
+    return (
+        status == 401
+        and text.startswith("bearer ")
+        and f"https://{host}/.well-known/" in text
+    )
 
 
 def problem(opener: Opener, target: Target) -> str | None:
     """Return what is wrong with one host, or None."""
     try:
-        status, location = _answer(opener, target.host)
+        status, location, challenge = _answer(opener, target.host + target.path)
     except (OSError, HTTPException, ValueError) as error:
         return type(error).__name__
     if not target.login:
@@ -91,6 +131,8 @@ def problem(opener: Opener, target: Target) -> str | None:
     if target.team is None:
         return "no stack file names the Access team of its account"
     if status == 302 and location == f"{target.team}{LOGIN_DOMAIN}":
+        return None
+    if target.agents and _agent_login(status, challenge, target.host):
         return None
     return f"status {status}, expected the redirect to the Access login"
 
@@ -123,7 +165,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         for target in found:
             result = probe(opener, target, time.sleep)
             failed = failed or result is not None
-            print(f"- {target.host}: {result or 'ok'}")
+            print(f"- {target.host}{target.path.rstrip('/')}: {result or 'ok'}")
     return 1 if failed else 0
 
 

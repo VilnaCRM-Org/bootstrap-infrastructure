@@ -134,6 +134,9 @@ grouped by trigger profile:
   ([docs/vilna-service-chart.md](vilna-service-chart.md)).
   `library-chart-publish-test.yml` runs the same helper for real on pull
   requests against a throwaway registry with no secrets and `contents: read`.
+  `platform-ci.yml` installs the client bundle on throwaway kind and k3d
+  clusters, also with `paths`, no secrets and `contents: read`; it skips drafts
+  ([docs/client-install.md](client-install.md)).
 - The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
   the dev-image action or its cache.
 
