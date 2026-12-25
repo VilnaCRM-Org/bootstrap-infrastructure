@@ -1,14 +1,14 @@
 # Design note: the cluster view behind Cloudflare Access
 
-Status: built for test with Radar, 2026-12-24. Issue 375. **The measurements below come from a local k3d
-cluster, not from ours.** In test, Cloudflare has the login and the record since 2026-12-24, and the route comes with `serve: true` once the owner
-has proven the login. Prod has the tool and the login, and no route. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
+Status: built with Radar, 2026-12-24. Issue 375. **The measurements below come from a local k3d
+cluster, not from ours.** Test has the login since 2026-12-24 and the route since 2026-12-25, after the owner
+had proven the login. Prod has the tool and the login, and no route. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
 [stays below](#measured), so Radar stays. If the tool ever changes, these change and nothing else:
 `templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, the path of the agents, and
 their tests (`cluster_view_test.yaml`, `test_cluster_view.py`).
 
-Claims about Cloudflare and Claude Code come from their documentation of today. In our account only the login application and
-its record exist so far; for this host, nobody has used managed OAuth or the login check of the connector yet. Claims about
+Claims about Cloudflare and Claude Code come from their documentation of today. What of them
+was tried in our account is in the [runbook](../../docs/cloudflare-access.md#cluster-view). Claims about
 Radar come from the source of the pinned version.
 
 ## Differences from the first proposal
@@ -175,6 +175,6 @@ outside the team and that "Allow device authorization" is off, then the route.
 Right after `serve: true`, before any agent is connected, a member looks at the annotation `k3s.io/node-args` of a node in the browser. If a secret is not masked
 there, `nodes` leaves the rights. Then one harmless write, one Secret and one pod log through the view must be refused by Kubernetes. Only then does anybody use it.
 
-Prod follows in the same way. Its first change has the rights, the tool, the switch in `cloudflared` and the login (`enabled`). Nobody can reach the tool with it, because the
+Prod follows in the same way, with [other names](../../docs/cloudflare-access.md#cluster-view-in-prod). Its first change has the rights, the tool, the switch in `cloudflared` and the login (`enabled`). Nobody can reach the tool with it, because the
 connector has no route. Before the second one, `serve: true`: all checks of step 4 are good in test, with the proof over the emergency access that Kubernetes refuses writes,
 Secrets and logs. The memory in test is compared with the numbers above, and the condition of question 6 is met.

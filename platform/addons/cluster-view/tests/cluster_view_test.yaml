@@ -84,6 +84,7 @@ tests:
               ports: [{protocol: TCP, port: 6443}]
   - it: gives prod the same rights to this account alone
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
     template: templates/rbac.yaml
     asserts:
       - hasDocuments: {count: 2}
@@ -93,6 +94,7 @@ tests:
           value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]
   - it: opens in prod only the way to its three API servers
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
     template: templates/networkpolicy-tool.yaml
     asserts:
       - equal:
@@ -105,6 +107,7 @@ tests:
               ports: [{protocol: TCP, port: 6443}]
   - it: answers in prod only the prod host, and gives out no Secret and no tool that writes
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
     template: templates/deployment.yaml
     asserts:
       - contains: {path: "spec.template.spec.containers[0].args", content: --allowed-hosts=cluster.vilnacrm.com}
