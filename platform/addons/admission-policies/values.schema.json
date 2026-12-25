@@ -173,6 +173,7 @@
       "additionalProperties": false,
       "required": [
         "mode",
+        "systemNamespaces",
         "exemptions"
       ],
       "properties": {
@@ -181,6 +182,14 @@
             "Audit",
             "Deny"
           ]
+        },
+        "systemNamespaces": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+          }
         },
         "exemptions": {
           "type": "array",

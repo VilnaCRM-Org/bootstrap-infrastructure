@@ -55,8 +55,6 @@ OTHER_NAMESPACE = "default"
 CRM_NAMESPACE = "crm-test"
 CRM_NAMESPACES = ("crm", CRM_NAMESPACE)
 HOLDING_NAMESPACE = "holding-page"
-# k3s brings the images of this namespace itself, by tag.
-SYSTEM_NAMESPACE = "kube-system"
 PROBE = "admission-probe"
 RBAC_GROUP = "rbac.authorization.k8s.io"
 PROTECTED = (
@@ -906,15 +904,22 @@ def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
         raise pt.E2EError(f"{JOB_POLICY} is not active in namespace {namespace}")
 
 
-def _route_namespaces(kube: pt.Kube) -> list[str]:
-    """Return the existing namespaces that the Secret policy selects."""
-    policy = kube.json("get", "validatingadmissionpolicies", ROUTE_POLICY)
-    selector = pt._dig(policy, "spec", "matchConstraints", "namespaceSelector")
-    names = [
+def _selected_names(kube: pt.Kube, policy: str) -> list[str]:
+    """Return the namespaces that the selector of a policy in the cluster names."""
+    live = kube.json("get", "validatingadmissionpolicies", policy)
+    selector = pt._dig(live, "spec", "matchConstraints", "namespaceSelector")
+    return [
         name
         for item in pt._dig(selector, "matchExpressions") or []
+        # Another key holds other values, such as the tier `service`.
+        if item.get("key") == "kubernetes.io/metadata.name"
         for name in item.get("values") or []
     ]
+
+
+def _route_namespaces(kube: pt.Kube) -> list[str]:
+    """Return the existing namespaces that the Secret policy selects."""
+    names = _selected_names(kube, ROUTE_POLICY)
     existing = _existing_namespaces(kube)
     return [name for name in names if name in existing]
 
@@ -1006,9 +1011,21 @@ def _service_namespaces(kube: pt.Kube) -> list[str]:
 
 def _review_platform(kube: pt.Kube) -> list[str]:
     """Return one line per pod of the platform with an image that is not admitted."""
-    others = {*_service_namespaces(kube), HOLDING_NAMESPACE, SYSTEM_NAMESPACE}
+    # The policy names the namespaces that it leaves out, such as kube-system.
+    left_out = _selected_names(kube, PLATFORM_IMAGE_POLICY)
+    services = _service_namespaces(kube)
     found = []
-    for namespace in sorted(_existing_namespaces(kube) - others):
+    # One list for all: a namespace can begin to end at any time.
+    for item in kube.json("get", "namespaces").get("items") or []:
+        namespace = str(pt._dig(item, "metadata", "name"))
+        if namespace in services:
+            continue
+        if namespace in left_out:
+            print(f"admission: {PLATFORM_IMAGE_POLICY} leaves out {namespace}")
+            continue
+        if pt._dig(item, "metadata", "deletionTimestamp"):
+            print(f"admission: {namespace} is being deleted; not checked")
+            continue
         _require_active(kube, namespace, [_platform_probe(namespace)])
         found += _review_pods(kube, namespace, settings=False)
     return found

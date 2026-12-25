@@ -2,7 +2,8 @@
 {{- $exempt := .Values.platformImages.exemptions | toJson | replace "\"" "'" }}
 # The images of everything that is no service (S6.7, FR-37): by digest, no tag `latest`
 # and never from ECR. The service namespaces and the holding page have the stricter lists
-# of images.yaml. kube-system is left out, because k3s brings its own images by tag.
+# of images.yaml. kube-system is left out, because k3s brings its own images by tag, and
+# so are the namespaces of `platformImages.systemNamespaces`.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -17,7 +18,7 @@ spec:
           values: [service]
         - key: kubernetes.io/metadata.name
           operator: NotIn
-          values: [holding-page, kube-system]
+          values: {{ concat (list "holding-page" "kube-system") .Values.platformImages.systemNamespaces | toJson }}
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]

@@ -55,7 +55,7 @@ tests:
           path: 'spec.matchConditions[0].expression'
           pattern: argocd-application-controller
   - it: leaves out the namespaces with their own image list
-    values: [../values-local.yaml]
+    values: [../values-prod.yaml]
     template: templates/platform-images.yaml
     documentIndex: 0
     asserts:
@@ -68,6 +68,14 @@ tests:
               values: [holding-page, kube-system]
       # A space inside the pattern would never match a host.
       - notMatchRegex: {path: 'spec.validations[2].expression', pattern: "[|] +e"}
+  - it: leaves out the namespace where kind creates volumes, on the disposable clusters
+    values: [../values-local.yaml]
+    template: templates/platform-images.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: 'spec.matchConstraints.namespaceSelector.matchExpressions[1].values'
+          value: [holding-page, kube-system, local-path-storage]
   - it: refuses an exemption without a digest
     set: {enabled: true, platformImages.exemptions: ["public.ecr.aws/x/y:1"]}
     asserts:

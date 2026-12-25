@@ -50,6 +50,7 @@ GUIDE = "docs/client-install.md"
 SIGNERS = "platform/signing/workflow-commits.txt"
 # Add-ons that a client does not get.
 EXCLUDED = {
+    "uptime-page": "watches the public addresses of our own services",
     "argo-rollouts-crm": "a copy of argo-rollouts for one more service of our own",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
     "flags": "off everywhere; its switch for clients is an open part of S7.10",

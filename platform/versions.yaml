@@ -175,7 +175,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:ed5b8a8094a5ad89a68cb5c9d42082f88ad673fe81642bfc5ac9038e9e608dc4
+      digest: sha256:97dad7280010e2f6742110fcd3d7a5a5fb5a0f75cfacfeb5730eac104567e670
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28

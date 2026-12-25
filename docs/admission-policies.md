@@ -15,7 +15,7 @@ policy, whoever sends it.
 | `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
-| `vilna-platform-images` | Outside the service namespaces, `holding-page` and `kube-system`: an image without a digest, with the tag `latest`, or from ECR |
+| `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -227,7 +227,10 @@ switches of their own, and TN016 does not ask for them:
   listed by its whole reference in `platformImages.exemptions`. A unit test compares the list
   with `platform/versions.yaml`, so it must go when the add-on moves to
   `docker.io/library/redis`, which has the same digest.
-- **`kube-system` is left out,** because k3s starts its own images there by tag.
+- **`kube-system` is left out,** because k3s starts its own images there by tag. Another
+  cluster can have such a namespace too: `platformImages.systemNamespaces` leaves it out. Only
+  the disposable clusters use it, for `local-path-storage`: kind creates each volume with a
+  helper pod there, and without the entry no volume is created.
 
 The step to `Deny` is a decision of the owner. The check below covers these policies too: it
 tries each live pod again with its own settings, and the images of every platform namespace.
@@ -260,6 +263,9 @@ with the real policies.
    in each namespace that the policies react to an object that breaks them. For the policy
    on Jobs it does that in the name of Argo Rollouts (`kubectl --as`), so the kubeconfig
    needs the right to impersonate it. Where Argo Rollouts may create no Job, it says so.
+   A platform namespace that is being deleted accepts no pod, so it is named and not checked.
+   Each namespace that `vilna-platform-images` leaves out is named too: read that list, because
+   nothing there was checked. In test and prod it holds only `holding-page` and `kube-system`.
 3. Exit code 0 and `no object breaks a policy`: open a pull request that sets
    the mode to `Deny` in `values-<env>.yaml` and updates the chart digest in
    `platform/versions.yaml`. Put the output of the check into the pull request.

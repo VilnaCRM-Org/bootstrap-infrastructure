@@ -61,9 +61,13 @@ images:
 # meaning as `mode` above.
 hygiene:
   mode: Audit
-# The images of every other namespace except kube-system (S6.7, FR-37). Own switch too.
+# The images of every other namespace except kube-system and `systemNamespaces` (S6.7,
+# FR-37). Own switch too.
 platformImages:
   mode: Audit
+  # More namespaces like kube-system, where the cluster itself starts images by tag. The
+  # policy does not look there at all, so test and prod have none (a unit test checks it).
+  systemNamespaces: []
   # Reviewed exceptions: the whole reference, as the pod names it.
   exemptions:
     # Redis of Argo CD. docker.io/library/redis has the same digest; the add-on changes

@@ -238,6 +238,7 @@ forbidden_modules = [
 name = "Platform checks do not reach into hosting or release code"
 type = "forbidden"
 source_modules = [
+    "scripts._bundle_images",
     "scripts.platform_admission",
     "scripts.platform_budget",
     "scripts.platform_bundle",
