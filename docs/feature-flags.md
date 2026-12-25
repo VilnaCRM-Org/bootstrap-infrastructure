@@ -68,6 +68,8 @@ website.new-search:
   `off`. A rule that matches wins over the default, so a flag with a rule for `on` stays on
   for these users. `disable: true` wins over the rules; services then get no value and use
   the default in the code. Both were tried with the pinned relay.
+- In an experiment, the default in the code must be the control. Services use it when the
+  relay is off, down or has no value, so another default would leave them on a wrong variant.
 - A user who has a flag at 1 percent keeps it at 5 and 25 percent.
 
 ## When something breaks

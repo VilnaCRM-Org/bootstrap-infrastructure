@@ -38,8 +38,13 @@ edge:
 
 observability:
   apiServer: *api
+  # Alerts and metrics of `flags`. Without its namespace, remove it from all three lists.
+  watch: [flags]
+  victoria-metrics-operator:
+    watchNamespaces: [observability, flags]
   targets:
     - {namespace: cert-manager, ports: [9402]}
+    - {namespace: flags, ports: [1032, 9102]}
   alertmanager:
     receiver: none
 

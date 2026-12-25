@@ -55,7 +55,7 @@ refuses anything else. Install them in this order:
 | `cloudflared` | Connector of a Cloudflare Tunnel | only with that tunnel |
 | `observability` | VictoriaMetrics and Alertmanager | recommended |
 | `argo-rollouts` | Canary releases | only if a service uses them |
-| `flags` | GO Feature Flag relay: answers which features are on. Only pods with the label `vilna.io/egress-flags: "true"` in a namespace with `vilna.io/tier: service` and `vilna.io/env` equal to `flags.environment` reach it | only if a service uses flags |
+| `flags` | GO Feature Flag relay: answers which features are on. Only pods with the label `vilna.io/egress-flags: "true"` in a namespace with `vilna.io/tier: service` and `vilna.io/env` equal to `flags.environment` reach it | only if a service uses flags. Without it, also remove `flags` from the lists of `observability` in the values |
 | `admission-policies` | Refuses pods that break the rules of the platform | recommended |
 | `policy-controller` | Checks the signature of the images of the services | optional |
 
