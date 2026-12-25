@@ -17,10 +17,13 @@ resources:
   - addon-edge.yaml
   - addon-sealed-secrets.yaml
   - addon-cert-manager.yaml
+  - addon-policy-controller.yaml
   - addon-replicator.yaml
   - addon-holding-page.yaml
   - addon-mail-test.yaml
   - addon-status-page.yaml
+  - addon-uptime-page.yaml
+  - addon-cluster-view.yaml
   - platform-tenancy.yaml
   - api-gateway.yaml
   - api-gateway-test.yaml

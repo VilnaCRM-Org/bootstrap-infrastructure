@@ -191,16 +191,24 @@ tests:
     template: charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
     asserts:
       - equal: {path: spec.minAvailable, value: 1}
-  - it: is off in every environment until the launch of the CRM
+  - it: is on in test, with a right only in the namespace of the CRM
     template: templates/rbac.yaml
     values: [../values.yaml, ../values-test.yaml]
     asserts:
-      - hasDocuments: {count: 0}
-  - it: is off in prod until the launch of the CRM
+      - hasDocuments: {count: 4}
+      - {equal: {path: metadata.namespace, value: crm-test}, documentIndex: 0}
+      - {equal: {path: metadata.namespace, value: crm-test}, documentIndex: 1}
+      - {equal: {path: metadata.name, value: argo-rollouts-controller}, documentIndex: 2}
+      - {equal: {path: metadata.name, value: argo-rollouts-controller}, documentIndex: 3}
+  - it: is on in prod, with a right only in the namespace of the CRM
     template: templates/rbac.yaml
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 4}
+      - {equal: {path: metadata.namespace, value: crm}, documentIndex: 0}
+      - {equal: {path: metadata.namespace, value: crm}, documentIndex: 1}
+      - {equal: {path: metadata.name, value: argo-rollouts-controller}, documentIndex: 2}
+      - {equal: {path: metadata.name, value: argo-rollouts-controller}, documentIndex: 3}
   - it: binds only its own account in the namespace of the CRM
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}

@@ -14,3 +14,9 @@ environmentBindings:
   - name: status-page-reader
     role: Role/status-page-reader
     account: status-page/status-page
+# Prepared only: these two warn until the owner decides on Deny
+# (docs/admission-policies.md, "Warning mode").
+hygiene:
+  mode: Audit
+platformImages:
+  mode: Audit

@@ -1,0 +1,17 @@
+{{- if .Values.enabled }}
+# The origin of the tunnel rule for the uptime host (zeroTrust.uptimePage).
+apiVersion: v1
+kind: Service
+metadata:
+  name: uptime-page
+  labels:
+    {{- include "uptime-page.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "uptime-page.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}

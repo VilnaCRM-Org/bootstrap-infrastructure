@@ -14,7 +14,7 @@ It answers the pending checks of the [edge](edge.md) steps 1 and 2:
 | --- | --- |
 | The Applications `namespaces`, `edge` and `holding-page` are Synced and Healthy | `== Applications` |
 | The Gateway is `Programmed=True` | `== edge`, line `Gateway edge` |
-| The HTTPRoute is `Accepted=True` and `ResolvedRefs=True` | `== holding-page`, line `HTTPRoute holding-page` |
+| The HTTPRoute is `Accepted=True` and `ResolvedRefs=True` | `== website-test` and `== crm-test`, the lines `HTTPRoute`. The holding page has no route while it is parked |
 | The step and the weight of a canary, and why it waits | `== website-test`, line `Rollout website` |
 | The alerts that fire | `== Alerts`, the last part |
 | The cause, when one of them is not true | The lines below it, the Deployments, the pods (state, restarts, last exit) and the newest 30 events |
@@ -23,8 +23,8 @@ Under an Application it lists only the resources with a problem. A finished hook
 has no sync status, because Argo CD compares no hook with Git, so it is listed only when it
 is unhealthy.
 
-It lists all Applications, and the namespaces `argocd`, `edge`, `holding-page` and
-`website-test`. The part
+It lists all Applications, and the namespaces `argocd`, `crm-test`, `edge`,
+`holding-page` and `website-test`. The part
 of `argocd` has no Gateways and HTTPRoutes, because the page does not ask for them there, and
 only the namespaces in `serviceNamespaces` have Rollouts.
 It shows no logs. It cannot replace the hostPort check of the edge.
@@ -76,14 +76,14 @@ Only `list`, and only by a Role in each namespace. There is no ClusterRole.
 | --- | --- |
 | `argocd` | applications, deployments, pods, events |
 | `edge`, `holding-page` | deployments, pods, events, gateways, httproutes |
-| `website-test` | the same, and rollouts |
+| `crm-test`, `website-test` | the same, and rollouts |
 
 There is no right on Secrets, ConfigMaps or logs, no exec, no port-forward and no write.
 
 `platform/rbac/status-page.yaml` pins the Roles (PT015). The Role in `argocd` is an extra
 object of the add-on `argocd` (`argo-cd.statusPageReader`), because no other add-on may
 write to that namespace; its helm unit test pins it. A unit test compares the requests of
-the script with these rights. The RoleBindings in `holding-page` and `website-test` need an entry in the
+the script with these rights. The RoleBindings in `crm-test`, `holding-page` and `website-test` need an entry in the
 [admission policies](admission-policies.md), which only test has.
 
 ## What protects the page
@@ -117,7 +117,7 @@ API server and vmalert (`alerts.enabled`). The pod runs with the Pod Security pr
 ## Cost
 
 One replica: 48 MiB and 20m CPU requested, at most 192 MiB, the report included. That is
-less than one percent of the 24 GB of a node. A report sends 21 requests.
+less than one percent of the 24 GB of a node. A report sends 27 requests.
 
 ## Prod
 
@@ -137,7 +137,7 @@ right by itself. Remove it when the page is given up.
 ## Enable
 
 Only in test, after steps 1 and 2 of the [edge](edge.md): the Roles need the namespaces
-`edge`, `holding-page` and `website-test`.
+`crm-test`, `edge`, `holding-page` and `website-test`.
 
 1. One pull request sets these switches, the first four in the `values-test.yaml` files,
    and updates the digests in `platform/versions.yaml`:

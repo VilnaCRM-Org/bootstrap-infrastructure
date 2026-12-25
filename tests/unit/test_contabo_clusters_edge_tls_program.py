@@ -180,4 +180,7 @@ def test_a_stack_that_serves_public_hosts_has_the_edge_settings_on(file: str) ->
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
     if config["contabo-clusters:zeroTrust"]["publicHosts"]["serve"]:
         assert config["contabo-clusters:edgeTls"] == {"enabled": True}
-        assert config["contabo-clusters:edgeCache"] == {"enabled": True}
+        assert config["contabo-clusters:edgeCache"] == {
+            "enabled": True,
+            "app": True,
+        }

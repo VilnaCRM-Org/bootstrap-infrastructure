@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove and review the admission policies of the service namespaces (S6.4, S6.5).
+"""Prove and review the admission policies of the service namespaces (S6.4, S6.5, S6.7).
 
 ``review`` checks a live cluster before its policies change from Audit to Deny. It sends
 every Role, RoleBinding, Service and CronJob of the service namespaces and of the
@@ -40,9 +40,14 @@ HOLDING_IPS_POLICY = "vilna-holding-page-externalips"
 IMAGE_POLICY = "vilna-tenancy-images"
 HOLDING_IMAGE_POLICY = "vilna-holding-page-images"
 JOB_POLICY = "vilna-tenancy-load-jobs"
+POD_POLICY = "vilna-tenancy-pods"
+HOLDING_POD_POLICY = "vilna-holding-page-pods"
+DATA_POLICY = "vilna-tenancy-secrets"
+PLATFORM_IMAGE_POLICY = "vilna-platform-images"
 CRON_POLICY = "vilna-tenancy-load-cronjobs"
 POLICY_KIND = "ValidatingAdmissionPolicy"
-SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
+SERVICE_LABEL = "vilna.io/tier=service"
+SERVICE_NAMESPACES = ("get", "namespaces", "-l", SERVICE_LABEL)
 REVIEWED = ("roles", "rolebindings", "services", "cronjobs")
 NAMESPACE = "website-test"
 OTHER_NAMESPACE = "default"
@@ -148,6 +153,10 @@ CONTROLLERS = (
         "",
     ),
 )
+# The account that applies what a repository renders, and a service namespace without a
+# route, so vilna-route-secrets does not answer first. ``run_e2e`` lends it.
+ARGOCD = "system:serviceaccount:argocd:argocd-application-controller"
+DATA_NAMESPACE = "admission-data"
 DIGEST = "@sha256:" + "a" * 64
 OWN_IMAGE = f"ghcr.io/vilnacrm-org/website{DIGEST}"
 FOREIGN_IMAGE = f"ghcr.io/vilnacrm-org/crm{DIGEST}"
@@ -159,6 +168,11 @@ LOAD_IMAGE = (
 HOLDING_IMAGE = (
     "ghcr.io/static-web-server/static-web-server:2.44.3@sha256:"
     "ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717"
+)
+# The only exemption of vilna-platform-images; a unit test compares it with the values.
+ARGOCD_REDIS = (
+    "ecr-public.aws.com/docker/library/redis:8.6.4-alpine@sha256:"
+    "2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763"
 )
 QUOTA_TEXT = "exceeded quota"
 POLL_SECONDS = 2.0
@@ -233,6 +247,11 @@ def opaque(namespace: str = NAMESPACE) -> dict[str, Any]:
     """Return a Secret without data."""
     meta = _meta(PROBE, namespace)
     return {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "type": "Opaque"}
+
+
+def filled(namespace: str, **data: str) -> dict[str, Any]:
+    """Return a Secret whose data is a harmless marker."""
+    return {**opaque(namespace), **({"data": data} if data else {})}
 
 
 def pod(
@@ -489,6 +508,119 @@ def _image_cases() -> Iterator[Case]:
         yield Case(f"holding page: Pod with {what}", HOLDING_IMAGE_POLICY, item)
 
 
+def own_image(namespace: str) -> str:
+    """Return an image that the image policy admits in ``namespace``."""
+    if namespace == HOLDING_NAMESPACE:
+        return HOLDING_IMAGE
+    return f"ghcr.io/vilnacrm-org/{namespace.removesuffix('-test')}{DIGEST}"
+
+
+def _changed_pod(
+    namespace: str = NAMESPACE,
+    security: Mapping[str, Any] | None = None,
+    **container: Any,
+) -> dict[str, Any]:
+    """Return an admitted pod with changes of its container and the pod's security."""
+    item = pod(own_image(namespace), namespace=namespace)
+    item["spec"]["containers"][0].update(container)
+    item["spec"]["securityContext"].update(security or {})
+    return item
+
+
+def _writable(namespace: str) -> dict[str, Any]:
+    """Return a pod that breaks only the rule on the root filesystem."""
+    item = _changed_pod(namespace)
+    secure = item["spec"]["containers"][0]["securityContext"]
+    secure["readOnlyRootFilesystem"] = False
+    return item
+
+
+def _hygiene_cases() -> Iterator[Case]:
+    """How a pod must run (S6.5), in a service namespace and beside the holding page."""
+    secure = pod(OWN_IMAGE)["spec"]["containers"][0]["securityContext"]
+    writable = _writable(NAMESPACE)["spec"]["containers"][0]["securityContext"]
+    unset = {k: v for k, v in secure.items() if k != "readOnlyRootFilesystem"}
+    first = _changed_pod()
+    first["spec"]["initContainers"] = [
+        {**first["spec"]["containers"][0], "name": "i0", "securityContext": writable}
+    ]
+    for what, item in (
+        ("a writable root filesystem", _writable(NAMESPACE)),
+        ("the default root filesystem", _changed_pod(securityContext=unset)),
+        ("a writable init container", first),
+    ):
+        yield Case(f"Pod with {what}", POD_POLICY, item)
+    name = "holding page: Pod with a writable root filesystem"
+    yield Case(name, HOLDING_POD_POLICY, _writable(HOLDING_NAMESPACE))
+    # Pod Security (restricted) answers first in the other namespaces, so the lent one,
+    # which has neither it nor a LimitRange, shows the last two rules.
+    at = DATA_NAMESPACE
+    root = {**secure, "runAsNonRoot": False}
+    cpu = {"requests": {"cpu": "5m"}}
+    for what, policy, item in (
+        ("every setting", "", _changed_pod(at)),
+        ("no requests", POD_POLICY, _changed_pod(at, resources={})),
+        ("no memory request", POD_POLICY, _changed_pod(at, resources=cpu)),
+        (
+            "no runAsNonRoot",
+            POD_POLICY,
+            _changed_pod(at, {"runAsNonRoot": None}),
+        ),
+        (
+            "a container that may run as root",
+            POD_POLICY,
+            _changed_pod(at, securityContext=root),
+        ),
+    ):
+        yield Case(f"Pod outside Pod Security with {what}", policy, item)
+
+
+def _data_cases() -> Iterator[Case]:
+    """Argo CD applies no Secret with data; another account and an empty one pass."""
+    at = DATA_NAMESPACE
+    full = filled(at, probe="cHJvYmU=")
+    yield Case("Secret with data from Argo CD", DATA_POLICY, full, ARGOCD)
+    text = {**filled(at), "stringData": {"probe": "probe"}}
+    yield Case("Secret with stringData from Argo CD", DATA_POLICY, text, ARGOCD)
+    yield Case("Secret without data from Argo CD", "", filled(at), ARGOCD)
+    yield Case("Secret with data from another account", "", full)
+    outside = filled(OTHER_NAMESPACE, probe="cHJvYmU=")
+    yield Case("Secret of Argo CD outside the service namespaces", "", outside, ARGOCD)
+
+
+def _platform_image_cases() -> Iterator[Case]:
+    """Outside the service namespaces: by digest, no ``latest`` and never from ECR."""
+    account = "123456789012.dkr"
+    for what, image, policy in (
+        ("a tag and a digest", f"quay.io/x/y:1.0{DIGEST}", ""),
+        ("the reviewed image of Argo CD", ARGOCD_REDIS, ""),
+        ("ECR only in its path", f"quay.io/public.ecr.aws/y{DIGEST}", ""),
+        ("a tag alone", "quay.io/x/y:1.0", PLATFORM_IMAGE_POLICY),
+        ("no tag", "quay.io/x/y", PLATFORM_IMAGE_POLICY),
+        ("latest and a digest", f"quay.io/x/y:latest{DIGEST}", PLATFORM_IMAGE_POLICY),
+        ("a short digest", "quay.io/x/y@sha256:abc", PLATFORM_IMAGE_POLICY),
+        *(
+            (f"the registry {host}", f"{host}/x/y{DIGEST}", PLATFORM_IMAGE_POLICY)
+            for host in (
+                f"{account}.ecr.eu-central-1.amazonaws.com",
+                f"{account}.ecr.cn-north-1.amazonaws.com.cn",
+                f"{account}.ecr.eusc-de-east-1.amazonaws.eu",
+                f"{account}.ecr-fips.us-east-1.amazonaws.com",
+                "public.ecr.aws",
+                "ecr-public.aws.com",
+                "public.ecr.aws:443",
+            )
+        ),
+        (
+            "another digest of the reviewed image",
+            ARGOCD_REDIS.partition("@")[0] + DIGEST,
+            PLATFORM_IMAGE_POLICY,
+        ),
+    ):
+        item = pod(image, namespace=OTHER_NAMESPACE)
+        yield Case(f"platform: Pod with {what}", policy, item)
+
+
 def _load_label_cases() -> Iterator[Case]:
     """With the label a pod reaches the entry point of the load at the edge."""
     for what, images, value, policy in (
@@ -697,6 +829,9 @@ def cases() -> list[Case]:
         _holding_cases,
         _image_cases,
         _load_label_cases,
+        _hygiene_cases,
+        _data_cases,
+        _platform_image_cases,
         _job_cases,
         _cron_cases,
     )
@@ -751,6 +886,7 @@ def _label(item: Mapping[str, Any]) -> str:
 
 def _tenancy_probes(namespace: str) -> list[tuple[str, dict[str, Any]]]:
     rbac, ips, images = RBAC_POLICY, IPS_POLICY, IMAGE_POLICY
+    pods = POD_POLICY
     foreign = f"example.invalid/{PROBE}{DIGEST}"
     cron = load_cron(load_job(container={"image": foreign}), namespace)
     crons = [(CRON_POLICY, cron)]
@@ -760,13 +896,19 @@ def _tenancy_probes(namespace: str) -> list[tuple[str, dict[str, Any]]]:
             HOLDING_IPS_POLICY,
             HOLDING_IMAGE_POLICY,
         )
+        pods = HOLDING_POD_POLICY
         crons = []
     return [
         (rbac, binding("ClusterRole/admin", where=f"{namespace}/{PROBE}")),
         (ips, service("198.51.100.7", namespace=namespace)),
         (images, pod(foreign, namespace=namespace)),
+        (pods, _writable(namespace)),
         *crons,
     ]
+
+
+def _platform_probe(namespace: str) -> tuple[str, dict[str, Any]]:
+    return PLATFORM_IMAGE_POLICY, pod("example.invalid/x:1", namespace=namespace)
 
 
 def _require_active(
@@ -794,15 +936,22 @@ def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
         raise pt.E2EError(f"{JOB_POLICY} is not active in namespace {namespace}")
 
 
-def _route_namespaces(kube: pt.Kube) -> list[str]:
-    """Return the existing namespaces that the Secret policy selects."""
-    policy = kube.json("get", "validatingadmissionpolicies", ROUTE_POLICY)
-    selector = pt._dig(policy, "spec", "matchConstraints", "namespaceSelector")
-    names = [
+def _selected_names(kube: pt.Kube, policy: str) -> list[str]:
+    """Return the namespaces that the selector of a policy in the cluster names."""
+    live = kube.json("get", "validatingadmissionpolicies", policy)
+    selector = pt._dig(live, "spec", "matchConstraints", "namespaceSelector")
+    return [
         name
         for item in pt._dig(selector, "matchExpressions") or []
+        # Another key holds other values, such as the tier `service`.
+        if item.get("key") == "kubernetes.io/metadata.name"
         for name in item.get("values") or []
     ]
+
+
+def _route_namespaces(kube: pt.Kube) -> list[str]:
+    """Return the existing namespaces that the Secret policy selects."""
+    names = _selected_names(kube, ROUTE_POLICY)
     existing = _existing_namespaces(kube)
     return [name for name in names if name in existing]
 
@@ -835,7 +984,8 @@ def _review_empty_namespaces(kube: pt.Kube) -> list[str]:
 
 def review(kube: pt.Kube) -> list[str]:
     """Return one line per live object that breaks a policy."""
-    return _review_tenancy(kube) + _review_empty_namespaces(kube)
+    found = _review_tenancy(kube) + _review_empty_namespaces(kube)
+    return found + _review_platform(kube)
 
 
 def _images(item: Mapping[str, Any]) -> list[str]:
@@ -853,21 +1003,68 @@ def _images(item: Mapping[str, Any]) -> list[str]:
     return sorted(names)
 
 
-def _review_pods(kube: pt.Kube, namespace: str) -> list[str]:
-    """Return one line per pod that would not start again with its images."""
+def _same_pod(item: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a new pod with the settings of a live one, for the rules on them.
+
+    The node and the volumes are left out, because the API server fills them in and no
+    rule looks at them. A debug container cannot be part of a new pod.
+    """
+    spec = copy.deepcopy(dict(item["spec"]))
+    for key in ("nodeName", "volumes", "priority", "ephemeralContainers"):
+        spec.pop(key, None)
+    for kind in ("containers", "initContainers"):
+        for container in spec.get(kind) or []:
+            container.pop("volumeMounts", None)
+    meta = _meta(PROBE, pt._dig(item, "metadata", "namespace"))
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def _review_pods(kube: pt.Kube, namespace: str, settings: bool = True) -> list[str]:
+    """Return one line per pod that would not start again with its images.
+
+    With ``settings`` a pod with the same security settings and requests is tried too.
+    """
     items = kube.json("--namespace", namespace, "get", "pods").get("items") or []
     found = []
     for item in items:
-        again = pod(*_images(item), namespace=namespace)
-        lines = _violations(kube, "create", again)
-        found += [f"{_label({**item, 'kind': 'Pod'})}: {line}" for line in lines]
+        tries = [pod(*_images(item), namespace=namespace)]
+        tries += [_same_pod(item)] if settings else []
+        lines = [line for again in tries for line in _violations(kube, "create", again)]
+        label = _label({**item, "kind": "Pod"})
+        found += [f"{label}: {line}" for line in dict.fromkeys(lines)]
     print(f"admission: checked {len(items)} pods in {namespace}", flush=True)
     return found
 
 
-def _review_tenancy(kube: pt.Kube) -> list[str]:
+def _service_namespaces(kube: pt.Kube) -> list[str]:
     listed = kube.json(*SERVICE_NAMESPACES).get("items") or []
-    namespaces = [str(pt._dig(item, "metadata", "name")) for item in listed]
+    return [str(pt._dig(item, "metadata", "name")) for item in listed]
+
+
+def _review_platform(kube: pt.Kube) -> list[str]:
+    """Return one line per pod of the platform with an image that is not admitted."""
+    # The policy names the namespaces that it leaves out, such as kube-system.
+    left_out = _selected_names(kube, PLATFORM_IMAGE_POLICY)
+    services = _service_namespaces(kube)
+    found = []
+    # One list for all: a namespace can begin to end at any time.
+    for item in kube.json("get", "namespaces").get("items") or []:
+        namespace = str(pt._dig(item, "metadata", "name"))
+        if namespace in services:
+            continue
+        if namespace in left_out:
+            print(f"admission: {PLATFORM_IMAGE_POLICY} leaves out {namespace}")
+            continue
+        if pt._dig(item, "metadata", "deletionTimestamp"):
+            print(f"admission: {namespace} is being deleted; not checked")
+            continue
+        _require_active(kube, namespace, [_platform_probe(namespace)])
+        found += _review_pods(kube, namespace, settings=False)
+    return found
+
+
+def _review_tenancy(kube: pt.Kube) -> list[str]:
+    namespaces = _service_namespaces(kube)
     if not namespaces:
         raise pt.E2EError("no namespace has the label vilna.io/tier=service")
     if HOLDING_NAMESPACE in _existing_namespaces(kube):
@@ -893,6 +1090,7 @@ def _wait_active(kube: pt.Kube) -> None:
         *_tenancy_probes(NAMESPACE),
         *_tenancy_probes(HOLDING_NAMESPACE),
         (ROUTE_POLICY, opaque()),
+        _platform_probe(OTHER_NAMESPACE),
     ]
     end = kube.monotonic() + kube.timeout
     while True:
@@ -989,32 +1187,32 @@ def _check_debug(kube: pt.Kube) -> None:
 
 
 @contextmanager
-def _holding_namespace(kube: pt.Kube) -> Iterator[None]:
-    """Lend the holding page a namespace while its add-on is off in the cluster."""
-    if HOLDING_NAMESPACE in _existing_namespaces(kube):
+def _lent_namespace(kube: pt.Kube, name: str, *labels: str) -> Iterator[None]:
+    """Create a namespace for the cases, unless the cluster has it already."""
+    if name in _existing_namespaces(kube):
         yield
         return
-    kube.run("create", "namespace", HOLDING_NAMESPACE)
+    kube.run("create", "namespace", name)
     try:
+        if labels:
+            kube.run("label", "namespace", name, *labels)
         yield
     finally:
-        kube.run("delete", "namespace", HOLDING_NAMESPACE)
+        kube.run("delete", "namespace", name)
 
 
 def run_e2e(kube: pt.Kube) -> list[str]:
     """Try every case, then review the objects that the platform itself created."""
-    with _holding_namespace(kube):
-        return _try_cases(kube)
-
-
-def _try_cases(kube: pt.Kube) -> list[str]:
-    _wait_active(kube)
-    for case in cases():
-        _check_case(kube, case)
-    _check_update(kube)
-    _check_label(kube)
-    _check_debug(kube)
-    return review(kube)
+    # The add-on of the holding page can be off in the cluster.
+    with _lent_namespace(kube, HOLDING_NAMESPACE):
+        with _lent_namespace(kube, DATA_NAMESPACE, SERVICE_LABEL):
+            _wait_active(kube)
+            for case in cases():
+                _check_case(kube, case)
+        _check_update(kube)
+        _check_label(kube)
+        _check_debug(kube)
+        return review(kube)
 
 
 # ------------------------------------------------------------------------- CLI

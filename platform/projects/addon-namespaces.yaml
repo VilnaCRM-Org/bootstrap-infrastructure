@@ -39,6 +39,9 @@ spec:
       name: cert-manager
     - group: ''
       kind: Namespace
+      name: cluster-view
+    - group: ''
+      kind: Namespace
       name: edge
     - group: ''
       kind: Namespace
@@ -51,6 +54,9 @@ spec:
       name: observability
     - group: ''
       kind: Namespace
+      name: policy-controller
+    - group: ''
+      kind: Namespace
       name: replicator
     - group: ''
       kind: Namespace
@@ -58,6 +64,9 @@ spec:
     - group: ''
       kind: Namespace
       name: status-page
+    - group: ''
+      kind: Namespace
+      name: uptime-page
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

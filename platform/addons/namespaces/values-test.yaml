@@ -1,6 +1,10 @@
 namespaces:
   argo-rollouts:
     enabled: true
+  argo-rollouts-crm:
+    enabled: true
+  cluster-view:
+    enabled: true
   edge:
     enabled: true
   holding-page:
@@ -8,4 +12,6 @@ namespaces:
   observability:
     enabled: true
   status-page:
+    enabled: true
+  uptime-page:
     enabled: true

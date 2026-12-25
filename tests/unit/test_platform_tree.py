@@ -2509,11 +2509,12 @@ def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
     assert len(rbac_messages(pinned, role(["list"]))) == 1
 
 
-def test_pt012_only_the_rollouts_rbac_may_name_the_api_group(tree: Path) -> None:
+def test_pt012_only_reviewed_rbac_files_may_name_the_api_group(tree: Path) -> None:
     rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
     for addon in pt.ROLLOUTS_SERVICES:
         write(tree, f"platform/addons/{addon}/templates/rbac.yaml", rule)
     write(tree, pt.STATUS_RBAC_FILE, rule)
+    write(tree, pt.VIEW_RBAC_FILE, rule)
     write(tree, f"{ROLLOUTS}/templates/other.yaml", rule)
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
 
@@ -2569,8 +2570,10 @@ def test_the_controller_of_a_service_is_a_copy_of_the_first(
     for env in pt.ENVIRONMENTS:
         want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"), service)
         got = load(ROOT, f"{copy}/values-{env}.yaml")
-        # Off until the launch of the service.
-        assert got == {**want, "enabled": False}, env
+        # The CRM is on in both live environments (docs/crm-launch.md, steps 6 and 10),
+        # a backend service is off until its launch (docs/backend-launch.md).
+        on = service == "crm" and env != "local"
+        assert got == {**want, "enabled": on}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
         # The namespace may come first, never the add-on.
         space = spaces["namespaces"].get(addon, {"enabled": False})

@@ -15,6 +15,14 @@ the stack, so no API token enters Pulumi state.
   With ``statusPage.teamDomain`` the connector also checks the Access login itself:
   the rule carries ``origin_request.access`` with the audience tag that the provider
   returns for the application, so nobody copies the tag by hand.
+* ``clusterView.enabled`` true (issue 375): one more Access application, with managed
+  OAuth for the AI agents, and CNAME for ``cluster.<zone>``. No route yet, so a login
+  that passes gets a 404. ``clusterView.serve`` true adds the tunnel rule, always with
+  the login check of the connector.
+* ``uptimePage.enabled`` true (issue 475): the public uptime page of the test cluster
+  under the prod domain, ``uptime.vilnacrm.com``. The stacks share it, because each
+  token writes only its own zone: ``rehearsal`` adds the rule of its ingress tunnel,
+  ``main`` only the proxied CNAME to that tunnel. Both files name its id, ``tunnelId``.
 
 Tunnels are remotely managed (``config_src = "cloudflare"``). ``tunnel_secret``
 is never set; Cloudflare generates it and the reinstall helper fetches the
@@ -37,6 +45,10 @@ API names checked against ``pulumi-cloudflare==6.15.0`` on 2026-12-21
   session_duration, policies=[{"id", "precedence"}])``.
 * ``origin_request={"access": {"required", "team_name", "aud_tags"}}`` of an ingress
   rule, and the output ``aud`` of ``ZeroTrustAccessApplication`` (2026-12-23).
+* ``oauth_configuration={"enabled", "dynamic_client_registration": {"enabled",
+  "allow_any_on_localhost", "allow_any_on_loopback"}, "grant": {"access_token_lifetime",
+  "session_duration"}}`` of ``ZeroTrustAccessApplication`` (2026-12-24); the provider
+  calls it beta.
 * ``DnsRecord(zone_id, name, type, ttl, proxied, content)``. ``Record`` is
   deprecated in 6.15.0 in favour of ``DnsRecord``, so ``DnsRecord`` is used.
 """
@@ -82,6 +94,37 @@ STATUS_LABEL = "status"
 STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
 STATUS_REFUSED_STACK = "main"
 STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
+# The view of the cluster for the admins and their AI agents (issue 375), in both
+# clusters. Fixed host and origin, and also past Traefik.
+VIEW_KEY = "cluster-view"
+VIEW_SERVICE = "http://cluster-view.cluster-view.svc.cluster.local:80"
+VIEW_SETTING_KEYS = frozenset({"enabled", "serve", "teamDomain"})
+AGENT_LOGIN_LIFETIME = "15m"
+# The public uptime page (issue 475). It runs in the test cluster and measures prod, and
+# its address is in the zone of prod. Fixed host and origin, past Traefik. No other host
+# of one zone leads to the tunnel of the other stack.
+UPTIME_HOST = "uptime.vilnacrm.com"
+UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
+UPTIME_DNS_STACK = "main"
+UPTIME_ROUTE_STACK = "rehearsal"
+UPTIME_SETTING_KEYS = frozenset({"enabled", "tunnelId"})
+TUNNEL_ID = r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+# Access is the OAuth server for clients that are no browser. A client may register
+# itself only with a redirect to the computer of the user, and there is no other secret.
+VIEW_AGENT_LOGIN = {
+    "enabled": True,
+    "dynamic_client_registration": {
+        "enabled": True,
+        "allow_any_on_localhost": True,
+        "allow_any_on_loopback": True,
+    },
+    "grant": {
+        "access_token_lifetime": AGENT_LOGIN_LIFETIME,
+        "session_duration": SESSION_DURATION,
+    },
+}
+# First label of the hosts that belong to no node.
+LABELS = {STATUS_KEY: STATUS_LABEL, VIEW_KEY: "cluster"}
 # The public host of the Access login page; its first label is the team name.
 TEAM_DOMAIN = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 # OFREP bulk and single-flag evaluation; the first key character excludes
@@ -168,6 +211,7 @@ def _access_app(
         app_launcher_visible=False,
         session_duration=SESSION_DURATION,
         policies=[{"id": policy.id, "precedence": 1}],
+        **({"oauth_configuration": VIEW_AGENT_LOGIN} if node == VIEW_KEY else {}),
         opts=_protected(provider, depends_on=[policy]),
     )
 
@@ -189,8 +233,8 @@ def _access_record(
 
 
 def _hostname(node: str, settings: dict[str, Any]) -> str:
-    """Return the first-level hostname of a node, or of the status page."""
-    label = STATUS_LABEL if node == STATUS_KEY else f"kube-{node}"
+    """Return the first-level hostname of a node, the status page or the view."""
+    label = LABELS.get(node, f"kube-{node}")
     return f"{label}.{settings['zoneName']}"
 
 
@@ -218,18 +262,120 @@ def _status_enabled(settings: dict[str, Any], stack: str) -> bool:
         raise ValueError(
             "zeroTrust.statusPage must be an object with only enabled and teamDomain"
         )
-    domain = raw.get("teamDomain")
-    if domain is not None and not (
-        isinstance(domain, str) and re.fullmatch(TEAM_DOMAIN, domain)
-    ):
-        raise ValueError(
-            "zeroTrust.statusPage.teamDomain must be <team>.cloudflareaccess.com"
-        )
+    _check_team_domain("statusPage", raw)
     if raw["enabled"] is not True:
         return False
     if stack == STATUS_REFUSED_STACK:
         raise ValueError("zeroTrust.statusPage is only for the test cluster")
     return _access_ready(settings)
+
+
+def _check_team_domain(name: str, raw: dict[str, Any]) -> None:
+    """Refuse a ``teamDomain`` that is set and is no host of a login page."""
+    domain = raw.get("teamDomain")
+    if domain is not None and not (
+        isinstance(domain, str) and re.fullmatch(TEAM_DOMAIN, domain)
+    ):
+        raise ValueError(
+            f"zeroTrust.{name}.teamDomain must be <team>.cloudflareaccess.com"
+        )
+
+
+def _view_enabled(settings: dict[str, Any]) -> bool:
+    """Return whether the cluster view is declared; it needs the team of the login."""
+    raw = settings.get("clusterView")
+    if raw is None:
+        return False
+    if (
+        not isinstance(raw, dict)
+        or "enabled" not in raw
+        or set(raw) - VIEW_SETTING_KEYS
+    ):
+        raise ValueError(
+            "zeroTrust.clusterView must be an object with only enabled, serve "
+            "and teamDomain"
+        )
+    _check_team_domain("clusterView", raw)
+    enabled = raw["enabled"] is True
+    if raw.get("serve") is True and not enabled:
+        raise ValueError("zeroTrust.clusterView.serve requires enabled: true")
+    if enabled and raw.get("teamDomain") is None:
+        raise ValueError("zeroTrust.clusterView requires teamDomain")
+    return enabled and _access_ready(settings)
+
+
+def _view_app(
+    settings: dict[str, Any], policy: Any, account_id: str, provider: Any
+) -> Any:
+    """Declare the Access application of the cluster view, or return None if off."""
+    if not _view_enabled(settings):
+        return None
+    return _access_app(VIEW_KEY, policy, account_id, settings, provider)
+
+
+def _uptime_object(settings: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the ``uptimePage`` object after the shape checks, None if unset."""
+    raw = settings.get("uptimePage")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) != UPTIME_SETTING_KEYS:
+        raise ValueError(
+            "zeroTrust.uptimePage must be an object with only enabled and tunnelId"
+        )
+    tunnel_id = str(raw["tunnelId"])
+    if not (
+        tunnel_id.startswith(PLACEHOLDER_PREFIX) or re.fullmatch(TUNNEL_ID, tunnel_id)
+    ):
+        raise ValueError("zeroTrust.uptimePage.tunnelId must be a tunnel id")
+    return raw
+
+
+def _uptime_tunnel(settings: dict[str, Any], stack: str) -> str | None:
+    """Return the committed tunnel id of the uptime page, None while it is off.
+
+    The id is a value of the test stack that the prod stack cannot read. The pre-apply
+    guard compares it with the real tunnel in every preview of the test stack.
+    """
+    raw = _uptime_object(settings)
+    if raw is None or raw["enabled"] is not True:
+        return None
+    if stack not in (UPTIME_DNS_STACK, UPTIME_ROUTE_STACK):
+        raise ValueError(f"zeroTrust.uptimePage is unknown to the stack {stack}")
+    if stack == UPTIME_DNS_STACK and UPTIME_HOST != f"uptime.{settings['zoneName']}":
+        raise ValueError(f"zeroTrust.uptimePage needs the zone of {UPTIME_HOST}")
+    if not _is_set(raw["tunnelId"]):
+        pulumi.log.warn(
+            "zeroTrust.uptimePage is enabled but tunnelId is still a REPLACE_WITH_ "
+            "placeholder; neither its route nor its DNS record is declared"
+        )
+        return None
+    return str(raw["tunnelId"])
+
+
+def _uptime_rules(stack: str, tunnel_id: str | None) -> list[dict[str, str]]:
+    """Return the ingress rule of the uptime page, only in the stack that runs it."""
+    if tunnel_id is None or stack != UPTIME_ROUTE_STACK:
+        return []
+    return [{"hostname": UPTIME_HOST, "service": UPTIME_SERVICE}]
+
+
+def _uptime_record(
+    settings: dict[str, Any], stack: str, tunnel_id: str | None, provider: Any
+) -> None:
+    """Declare the record of the uptime page: the prod zone, the tunnel of test."""
+    zone_id = settings.get("zoneId")
+    if tunnel_id is None or stack != UPTIME_DNS_STACK or not _is_set(zone_id):
+        return
+    cloudflare.DnsRecord(
+        "zt-dns-uptime-page",
+        zone_id=zone_id,
+        name=UPTIME_HOST,
+        type="CNAME",
+        ttl=1,
+        proxied=True,
+        content=f"{tunnel_id}.{TUNNEL_DOMAIN}",
+        opts=_protected(provider),
+    )
 
 
 def _public_object(settings: dict[str, Any]) -> dict[str, Any] | None:
@@ -297,7 +443,10 @@ def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]
     edge = public["edgeService"]
     keys = _public_keys(public)
     rules: list[dict[str, str]] = [
-        {"hostname": _public_fqdn(key, settings), "service": edge}
+        {
+            "hostname": _public_fqdn(key, settings),
+            "service": edge,
+        }
         for key in keys
         if key != "flags"
     ]
@@ -317,35 +466,59 @@ def _status_rule(settings: dict[str, Any], app: Any) -> dict[str, Any]:
     """
     rule = {"hostname": _hostname(STATUS_KEY, settings), "service": STATUS_SERVICE}
     domain = settings["statusPage"].get("teamDomain")
-    if domain is None:
-        return rule
+    return rule if domain is None else {**rule, **_login_check(domain, app)}
+
+
+def _login_check(domain: str, app: Any) -> dict[str, Any]:
+    """Return the part of a rule that makes the connector check the Access login."""
     team = domain.partition(".")[0]
     login = {"required": True, "team_name": team, "aud_tags": [app.aud]}
-    return {**rule, "origin_request": {"access": login}}
+    return {"origin_request": {"access": login}}
+
+
+def _view_rules(settings: dict[str, Any], app: Any) -> list[dict[str, Any]]:
+    """Return the ingress rule of the cluster view, only with ``serve``.
+
+    The login check is not optional here: without it, an application removed by hand
+    would show the cluster to everybody.
+    """
+    if app is None or settings["clusterView"].get("serve") is not True:
+        return []
+    rule = {"hostname": _hostname(VIEW_KEY, settings), "service": VIEW_SERVICE}
+    return [{**rule, **_login_check(settings["clusterView"]["teamDomain"], app)}]
 
 
 def _ingress_rules(
-    settings: dict[str, Any], public: dict[str, Any] | None, app: Any
+    settings: dict[str, Any],
+    public: dict[str, Any] | None,
+    uptime: list[dict[str, str]],
+    app: Any,
+    view_app: Any,
 ) -> list[Any]:
-    """Return the ingress tunnel rules: public hosts, the status page, then 404.
+    """Return the rules: public hosts, uptime page, status page, view, then 404.
 
-    ``app`` is the Access application of the status page, None while it is off.
+    ``uptime`` is the rule of the uptime page, empty where it does not run. ``app`` and
+    ``view_app`` are the Access applications of the status page and of the cluster view,
+    None while they are off.
     """
     rules: list[dict[str, Any]] = []
     if public is not None and public.get("serve") is True:
         rules += _public_rules(public, settings)
+    rules += uptime
     if app is not None:
         rules.append(_status_rule(settings, app))
-    return [*rules, CATCH_ALL]
+    return [*rules, *_view_rules(settings, view_app), CATCH_ALL]
 
 
 def _public_records(
     tunnel: Any,
-    public: dict[str, Any],
+    public: dict[str, Any] | None,
     settings: dict[str, Any],
     provider: Any,
 ) -> list[str]:
-    """Declare one proxied CNAME per public host; return the names."""
+    """Declare one proxied CNAME per public host, if any; return the names."""
+    if public is None:
+        return []
     if not _is_set(settings.get("zoneId")):
         pulumi.log.warn(
             "zeroTrust.publicHosts is enabled but zoneId is still a "
@@ -400,6 +573,8 @@ def declare(
         _warn_ignored_public_hosts(settings)
         return None
     public = _public_settings(settings)
+    uptime = _uptime_tunnel(settings, stack)
+    uptime_rules = _uptime_rules(stack, uptime)
     status = _status_enabled(settings, stack)
     ready = _access_ready(settings)
     policy = _access(stack, account_id, settings, provider) if ready else None
@@ -408,11 +583,12 @@ def declare(
         if status
         else None
     )
+    view_app = _view_app(settings, policy, account_id, provider)
     ingress = _tunnel(
         f"{stack}-ingress",
         f"{stack}-ingress",
         account_id,
-        _ingress_rules(settings, public, status_app),
+        _ingress_rules(settings, public, uptime_rules, status_app, view_app),
         provider,
     )
     tunnels = {"ingress": ingress.id}
@@ -429,11 +605,8 @@ def declare(
             provider,
         )
         tunnels[f"host-{node}"] = hosts[node].id
-    names = (
-        _public_records(ingress, public, settings, provider)
-        if public is not None
-        else []
-    )
+    names = _public_records(ingress, public, settings, provider)
+    _uptime_record(settings, stack, uptime, provider)
     if not ready:
         pulumi.log.warn(
             "zeroTrust is enabled but zoneId, accessIdentityProviderId or "
@@ -447,4 +620,6 @@ def declare(
         _access_record(node, tunnel, node_app, settings, provider)
     if status:
         _access_record(STATUS_KEY, ingress, status_app, settings, provider)
+    if view_app is not None:
+        _access_record(VIEW_KEY, ingress, view_app, settings, provider)
     return tunnels, names

@@ -1885,6 +1885,7 @@ As a security reviewer, I want policy-controller with a policy verifying the cer
 - Amended (#439), 2026-12-22: a list of image names comes first, as a part of the add-on `admission-policies`. In a service namespace it admits only the image of that service by digest and a short reviewed list. It checks no signature, so it does not replace this story: both criteria above stay open until policy-controller is there. It starts in `[Warn, Audit]` in test and prod, and TN016 refuses the first service until it is in `Deny` (`docs/admission-policies.md`).
 - Amended (#439), 2026-12-23, after the security review of #872: **Given** Argo Rollouts, which may create Jobs in the namespace of the website for the synthetic load (S9.9), **When** it creates a Job there, **Then** the policy `vilna-tenancy-load-jobs` admits it only with the pinned k6 image, `automountServiceAccountToken: false`, the default ServiceAccount, no Secret, no volume except `emptyDir` and the ConfigMap of the load, the arguments, mount paths and variables of the library chart, no `command`, hook or probe, the class `vilna-test`, no choice of a node, and the label of the load as the only label `vilna.io/egress*`; **When** a pod with that label runs another image, **Then** `vilna-tenancy-images` rejects it. Both have the mode of the image list
 - **Given** the k6 image, which has no signature of ours, **When** policy-controller checks signatures, **Then** its exemption names exactly the digests in `images.load`, and no tag, wildcard or repository
+- Amended (#439), 2026-12-23: the add-on `policy-controller` is prepared and off everywhere. The namespace is `policy-controller`, not `cosign-system`. It selects the service namespaces, no label `policy.sigstore.dev/include`. A policy demands the SLSA provenance of `service-publish.yml` for the right repository, branch and trigger, because v0.15.1 cannot check a signature in the new bundle format. The workflow may be at `main` or at a reviewed commit of `platform/signing/workflow-commits.txt`, since services pin a commit. The owner turns it on: `warn`, then `enforce` (`docs/image-signatures.md`)
 
 **Verification:** k3d admission fixtures; P1 test cluster
 
@@ -1905,6 +1906,7 @@ As a security reviewer, I want VAPs for `@sha256` references, no `:latest`, reso
 - Amended by S4.4 (#422), 2026-12-20: **Given** a namespace labelled `vilna.io/tier=service`, **When** a RoleBinding is admitted, **Then** the ValidatingAdmissionPolicy `vilna-tenancy-rbac` admits it only if its `roleRef` is a namespaced Role or the ClusterRole `view`; **When** a Role is admitted, **Then** it is rejected if any rule grants a write verb (`create`, `update`, `patch`, `delete`, `deletecollection`, `bind`, `escalate` or `*`) on `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`, or uses `*` in `resources` or `apiGroups`. Unlike the rest of S6.5, which warns until S6.6, `vilna-tenancy-rbac` is bound with `validationActions: [Deny]` from the day S6.5 ships, and S6.5 must ship before S8.1 deploys the first service. It closes the runtime RBAC path around the S4.4 rule that service AppProjects cannot write NetworkPolicy, ResourceQuota or LimitRange through Argo CD.
 - Amended by S4.4 (#422), 2026-12-20: **Given** a namespace labelled `vilna.io/tier=service`, **When** a Service with a non-empty `spec.externalIPs` is created or updated, **Then** the sibling policy `vilna-tenancy-externalips` rejects it (`validationActions: [Deny]` from the day S6.5 ships, like `vilna-tenancy-rbac`), closing CVE-2020-8554 traffic interception
 - Amended by S6.5 (#440), 2026-12-22: `vilna-tenancy-rbac` and `vilna-tenancy-externalips` ship first, as the add-on `admission-policies`. They start with `[Warn, Audit]` in test and prod instead of Deny from the first day, because the live objects are checked before a policy may refuse them (`docs/admission-policies.md`). Each environment must be in `Deny` before S8.1 deploys the first service there. `vilna-tenancy-rbac` admits only ServiceAccounts of the same namespace as subjects, plus the exact RoleBindings that the platform writes for Traefik, Argo Rollouts and kube-state-metrics. The same two policies exist for the namespace of the holding page, selected by its name. The other policies of this story are not built yet. Owner decision of 2026-12-22: a third policy, `vilna-route-secrets`, refuses every Secret in the namespaces of the website and the holding page, because Traefik may list Secrets there.
+- Amended (#440), 2026-12-23: the policies for pods, holding page, Secrets and platform images are prepared in `[Warn, Audit]` in test and prod, and in `Deny` in the local e2e. The switch to `Deny` is a decision of the owner (`docs/admission-policies.md`)
 
 **Verification:** k3d fixtures; warn mode in P1, except `vilna-tenancy-rbac` (Deny)
 
@@ -1939,6 +1941,7 @@ As a security reviewer, I want Trivy blocking critical findings, dependency upda
 
 - **Given** a critical finding, **When** CI runs, **Then** the build fails
 - **Given** an image from an ECR host, **When** admitted, **Then** it is rejected
+- Amended (#442), 2026-12-23: Trivy stops a publish with a critical vulnerability, also without a fixed version. The rule about ECR became the list of platform images: nothing comes from a registry of ours at AWS (ADR-41). The cache of Argo CD, `ecr-public.aws.com/docker/library/redis`, is the one reviewed exception until its chart takes another registry
 
 **Verification:** CI fixtures
 
@@ -1956,6 +1959,7 @@ As a security reviewer, I want a documented key authority and custom trust root 
 
 - **Given** a client with no Rekor access, **When** it verifies with the key authority, **Then** verification succeeds
 - **Given** an expired Fulcio certificate with a valid Rekor entry, **When** verified online, **Then** the case is documented and the key authority is the fallback
+- Amended (#443), 2026-12-23: `scripts/offline_signatures.py` mirrors an image with its signatures, checks it without internet access and proves it with a drill (`docs/offline-signatures.md`)
 
 **Verification:** Offline verification test
 
@@ -2135,6 +2139,7 @@ As a platform maintainer, I want the umbrella chart that installs on any conform
 
 - **Given** default values, **When** rendered, **Then** every sub-chart image is a digest from `versions.yaml` under the configured registry
 - **Given** a floating image, **When** rendered, **Then** CI fails
+- Amended (#452), 2026-12-23: each component is one Helm release in its own namespace, because the components have their own namespaces and Helm has one per release; the chart refuses two. The definitions of custom resources lie beside the chart, as Helm cannot create a definition and an object of it together. Argo CD is not in it: its Redis 8 has no OSI licence. Our own clusters stay on the ApplicationSet
 
 **Verification:** helm template plus kubeconform
 
@@ -2152,6 +2157,7 @@ As a platform maintainer, I want switches for storage class, exposure mode, DNS,
 
 - **Given** each switch set to its non-default value, **When** rendered, **Then** the output passes `kubeconform`
 - **Given** a switch that enables cloud credentials in a default install, **When** rendered, **Then** the fixture fails
+- Amended (#453), 2026-12-23: `charts/vilna-platform/switches.yaml` has every switch, and CI renders each choice and installs three of them. The HTTP-01 issuer and TLS at the edge need more rights than the pinned RBAC gives and are not offered yet. Backup S3 (S2.5), messaging (S7.6) and the flags retriever (S9.6) have no component yet and are marked `pending`; this story is finished when they have one
 
 **Verification:** Matrix test in CI
 
@@ -2186,6 +2192,7 @@ As an SRE, I want a k6 harness that restarts a service under load and counts los
 
 - **Given** a service at steady load, **When** a rolling restart runs, **Then** no accepted request is lost and the error ratio stays under max(0.5 percent, 2 times baseline)
 - **Given** a build with `maxUnavailable` above 0, **When** the harness runs, **Then** it fails
+- Amended (#455), 2026-12-23: `scripts/platform_rolling_restart.py` measures one service; a self-test proves that it finds two bad ones. The first run against a real Rollout in test is open (`docs/rolling-restart.md`)
 
 **Verification:** k6 in test
 
@@ -2203,6 +2210,7 @@ As a platform maintainer, I want `.templatesyncignore` covering `values-*.yaml`,
 
 - **Given** a template chart update, **When** template-sync runs on a sandbox repository, **Then** chart files update and values files are untouched
 - **Given** a sync that touches `release.yaml`, **When** the check runs, **Then** it fails
+- Amended (#456), 2026-12-23: `.templatesyncignore` uses `:(glob)**/`, because the action reads git pathspecs: the plain names of this story protect only the root. `service-rules.yml` refuses a sync that changes a protected file. The run on GitHub is S12.6
 
 **Verification:** Sandbox sync run
 
@@ -5296,6 +5304,7 @@ As a platform maintainer, I want a CI workflow that installs the umbrella chart 
 
 - **Given** a platform PR, **When** the workflow runs, **Then** the umbrella chart installs on both clusters
 - **Given** a CNI that does not enforce NetworkPolicy, **When** the workflow runs, **Then** the denial test fails and tells clients to use Calico or Cilium
+- Amended (#606), 2026-12-23: `platform-ci.yml` installs ten components on kind and k3d. CloudNativePG is not in the bundle yet; its story adds it here
 
 **Verification:** CI
 
@@ -5313,6 +5322,7 @@ As a platform maintainer, I want tests in the same workflow that a denied connec
 
 - **Given** the installed chart, **When** the tests run, **Then** all three pass
 - **Given** the provision Job changing state on the second run, **When** the test runs, **Then** it fails
+- Amended (#607), 2026-12-23: only the denial test is there. `kafka-provision` and the flag relay wait for S27.4 and S9.6, so this story stays open
 
 **Verification:** CI
 
@@ -5330,6 +5340,7 @@ As a security reviewer, I want a licence table generated with each release toget
 
 - **Given** a release, **When** it is cut, **Then** the licence table and SBOM are attached
 - **Given** an AGPL component in the default bundle, **When** CI runs, **Then** it fails
+- Amended (#608), 2026-12-23: `autorelease.yml` attaches the bundle, `licences.md`, `sbom.spdx.json` and `SHA256SUMS` to each release. The bundle has no signature of its own yet. The SBOM lists the images; the packages inside each image are not listed. The approval of the licence table by a person is open
 
 **Verification:** Generator tests
 
@@ -5347,6 +5358,7 @@ As a tech writer, I want a values guide with the on-prem checklist, SeaweedFS as
 
 - **Given** a clean cluster, **When** the guide is followed, **Then** the platform installs
 - **Given** a switch missing from the guide, **When** the doc check runs, **Then** it fails
+- Amended (#609), 2026-12-23: `docs/client-install.md`. CI installs with the example values of the guide. SeaweedFS is named as the default backup store; its values come with S2.5
 
 **Verification:** Doc lint; guided install on k3d
 
@@ -5364,6 +5376,7 @@ As a security reviewer, I want the client bundle with the etcd restore and seali
 
 - **Given** the bundle, **When** listed, **Then** both runbooks are present and no Pulumi file is
 - **Given** an AWS SDK in a service dependency list, **When** the gate runs, **Then** it fails
+- Amended (#610), 2026-12-23: both runbooks are in the bundle. The etcd restore has not been exercised; that is S29.2
 
 **Verification:** Bundle listing test; grep gate
 
@@ -5381,6 +5394,7 @@ As a security reviewer, I want a guide and a test for offline verification with 
 
 - **Given** a mirror registry, **When** verification runs offline, **Then** it passes
 - **Given** a tampered image, **When** verified, **Then** it fails
+- Amended (#611), 2026-12-23: done together with S6.8
 
 **Verification:** Offline test
 

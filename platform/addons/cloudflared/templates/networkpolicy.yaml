@@ -68,4 +68,30 @@ spec:
         - protocol: TCP
           port: 8080
     {{- end }}
+    {{- if .Values.uptimePage.enabled }}
+    # The uptime page, for the same reason.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: uptime-page
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: uptime-page
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
+    {{- if .Values.clusterView.enabled }}
+    # The cluster view, not through Traefik for the same reason.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cluster-view
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cluster-view
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
 {{- end }}
