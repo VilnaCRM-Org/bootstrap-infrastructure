@@ -772,8 +772,8 @@ egress and TCP 8000 to the Traefik pods of namespace `edge`. With
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
-S39.12): a static holding page for the apex, `www` and `app` hosts, on in test and
-in prod. Its project `addon-holding-page` allows ConfigMap, Service,
+S39.12): a static holding page for the apex, `www` and `app` hosts, on in test
+(parked, without a host) and in prod. Its project `addon-holding-page` allows ConfigMap, Service,
 Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 `HTTPRoute` in the `holding-page` namespace; see [holding page](holding-page.md).
 

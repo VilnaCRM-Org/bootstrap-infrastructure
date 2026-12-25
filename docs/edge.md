@@ -264,9 +264,9 @@ node network; only a workload created by hand could.
 | Step | Action | Check |
 | --- | --- | --- |
 | 1 | Set `enabled: true` for `edge` and `holding-page` in `platform/addons/namespaces/values-<env>.yaml` | Application `namespaces` is Synced and Healthy; both namespaces exist |
-| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`; prod has two Traefik pods on two nodes |
+| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`, or with `parked: true`, as in test, there is no such route while its Deployment and Service run; prod has two Traefik pods on two nodes |
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
-| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. In test only `app` does; the apex and `www` answer `404 page not found` until the website is released |
+| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. In test no host does any more: the website and the CRM own them, and a host answers `404 page not found` until its service is released |
 | 5 | In test only, as soon as there are kube credentials: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
 | 6 | In test, under load from outside: a canary of the website, which changes the weights, and at another time a [restart of Traefik](#restart-traefik) | The number of 404, 502 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
@@ -299,9 +299,9 @@ public host after `serve: true` in step 4:
 In test the [status page](status-page.md) shows the Applications, the Gateway, the
 HTTPRoutes, the pods and the events, so look there first. Where it is off or not enough, a
 404 of Traefik, a 502 or a 503 needs kube credentials to find the cause. Set
-`serve: false` again until then. One exception: in test the apex and `www` answer
-`404 page not found` until the first release of the website runs. That is expected, so
-leave `serve` on.
+`serve: false` again until then. One exception: in test a host answers
+`404 page not found` until the first release of its service runs, the website for the apex
+and `www`, the CRM for `app`. That is expected, so leave `serve` on.
 
 After a 200 the kubectl checks of steps 1 and 2 stay **pending** in test: the state of the
 Applications, the Gateway and the HTTPRoute. Read them on the status page once it runs, and

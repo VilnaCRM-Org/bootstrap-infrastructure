@@ -60,10 +60,17 @@ def test_a_refused_monitor_is_a_failed_check_with_a_reason() -> None:
 
 def test_the_app_is_labelled_while_its_host_shows_the_holding_page() -> None:
     page = (ROOT / "platform/addons/holding-page/files/index.html").read_text("utf-8")
+    hosts = {
+        host
+        for env in ("test", "prod")
+        for host in load(f"platform/addons/holding-page/values-{env}.yaml")["hostnames"]
+    }
     for item in PAGES:
         marker = item["conditions"][2].removeprefix("[BODY] == pat(*")[:-2]
-        assert (marker in page) is ("app." in item["url"])
-        assert (item["name"] == "App (opening soon)") is ("app." in item["url"])
+        host = item["url"].removeprefix("https://").rstrip("/")
+        assert (marker in page) is (host in hosts)
+        assert (item["name"] == "App (opening soon)") is (host in hosts)
+        assert (marker == "app-runtime-config") is (item["name"] == "App")
 
 
 def test_nothing_internal_can_reach_the_page() -> None:
