@@ -63,7 +63,7 @@ WANTED = {
 SWITCHES = {
     "local": {"tool": False, "way": False, "login": False},
     "test": {"tool": True, "way": True, "login": True},
-    "prod": {"tool": False, "way": False, "login": False},
+    "prod": {"tool": True, "way": True, "login": True},
 }
 
 
@@ -136,7 +136,7 @@ def test_the_tool_has_the_fixes_of_both_critical_advisories() -> None:
 
 
 @pytest.mark.parametrize("env", pt.ENVIRONMENTS)
-def test_test_goes_first(env: str) -> None:
+def test_the_committed_switches_and_the_namespace(env: str) -> None:
     def merged(addon: str) -> Any:
         base = load(f"platform/addons/{addon}/values.yaml")
         return pt._merge(base, load(f"platform/addons/{addon}/values-{env}.yaml"))

@@ -204,8 +204,10 @@ were enabled on a cluster without that namespace, the sync fails visibly in
 Argo CD rather than creating an empty namespace without the Secret.
 
 Origin: besides DNS and the Cloudflare endpoints, the connector's NetworkPolicy
-allows one in-cluster destination: TCP 8000 on pods labelled
-`app.kubernetes.io/name: traefik` in namespace `edge`. The tunnel target is the
+allows TCP 8000 on pods labelled `app.kubernetes.io/name: traefik` in namespace
+`edge`, and TCP 8080 on the pods of the [cluster view](#cluster-view). Test also
+allows TCP 8080 on the status page and the uptime page. The tunnel target of the
+public hosts is the
 Service `traefik.edge.svc.cluster.local:80`; the policy names the pod port,
 because k3s checks a NetworkPolicy after the Service address is translated. The
 rule matches nothing until the edge add-on (S3.1) runs, and changing the policy
@@ -651,8 +653,9 @@ neither the host nor the rule exists. The enable order and the way back are in
 ## Cluster view
 
 Issue #375. `zeroTrust.clusterView` adds one host, `cluster.<zone>`, to the ingress tunnel: the read-only
-[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks may have it. It is on in
-test and off in prod.
+[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks may have it. Test has
+the login and the route. Prod has the tool and the login, but no route, so the host answers 404 to
+whoever passes the login. The steps below name test; [for prod](#cluster-view-in-prod) other names count.
 
 | Key | Adds |
 | --- | --- |
@@ -719,6 +722,18 @@ The application also has **managed OAuth**, for clients that are no browser. Acc
 gets a token of 15 minutes that it renews for at most 8 hours. Access asks the policy again at each renewal. A client can register itself only with
 an address on the computer of the user. The provider calls this beta, and nobody has tried it here yet.
 
+### Cluster view in prod
+
+The same steps, with these differences:
+
+| Step | In prod |
+| --- | --- |
+| All | Host `cluster.vilnacrm.com`, stack file `pulumi/clusters/Pulumi.main.yaml`, command `/pulumi prod up`. It is refused while an open issue has the label `contabo-drift-test`. Merge on the day of the apply |
+| 2, the login | Prove all four points again on this host, with `/` and `/mcp-readonly`. It is an application of its own, and git does not see its "Allow device authorization" |
+| 3, the drift check | Prod must be clean as well |
+| 3, Synced and Healthy | Prod has no status page. Ask with `kubectl -n argocd get applications` over the [emergency access of prod](kube-access.md#prod-later) |
+| 4, the route | The row `main` of the same test. Before it, all checks of step 4 are good in test, and the [conditions of the design note](../specs/issue-375-cluster-view/architecture.md#order) are met. After it, the checks of `k3s.io/node-args` and of the three refusals again, in prod |
+
 ## External probe
 
 `contabo-site-probe.yml` asks every published name from outside, without a secret (issue
@@ -727,9 +742,9 @@ short outage can pass unseen. The list comes from the stack files, so a new host
 when its switch is merged. A served public host must answer 200, and so must `uptime.vilnacrm.com` while the test
 stack has its route. A `kube-<node>`, `status` or `cluster`
 host must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
-managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. Only the
-test file names the team (`teamDomain` of `statusPage` or `clusterView`); it counts for every stack of the same
-Cloudflare account, so give the probe both files. After three failed tries the job opens the
+managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. The
+team comes from `teamDomain` of `statusPage` or `clusterView`, and it counts for every stack of the same
+Cloudflare account. After three failed tries the job opens the
 issue "A published hostname fails the external probe" and updates its text; the next good
 run closes it.
 

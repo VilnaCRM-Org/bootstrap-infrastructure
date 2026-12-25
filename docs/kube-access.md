@@ -7,7 +7,7 @@ Two ways, for two purposes:
 | For | The owner in a browser, AI agents through MCP | One admin with `kubectl` |
 | Rights | Read only, [the list](#what-the-view-may-read) | Everything (`cluster-admin`) |
 | Login | GitHub team `infra-admins` at Cloudflare Access | The same, and then a personal certificate |
-| State | In git for test, with the login and the route. Use it only after [the checks after the route](cloudflare-access.md#cluster-view) (step 4). Prod is off ([design](../specs/issue-375-cluster-view/architecture.md)) | [Runbook](#emergency-access), not tried on a live cluster yet |
+| State | In git for test, with the login and the route. Use it only after [the checks after the route](cloudflare-access.md#cluster-view) (step 4). Prod has the tool and the login, but no route yet ([design](../specs/issue-375-cluster-view/architecture.md)) | [Runbook](#emergency-access), not tried on a live cluster yet |
 
 Every change still goes through git and Argo CD. Owner decision of 2026-12-24.
 
@@ -30,7 +30,7 @@ It works after all steps of [Cloudflare Access](cloudflare-access.md#cluster-vie
 The add-on `platform/addons/cluster-view` holds a ServiceAccount, one ClusterRole, the tool and its network in the namespace
 `cluster-view`. The rights do not depend on the tool, and are the same for people and for agents.
 **Kubernetes enforces the list,** not the tool. The verbs are `get`, `list` and `watch`. Prod has
-only the empty namespace, and gets the rights with the tool, after it works in test.
+the same list.
 
 | For | Kinds, in all namespaces | API group |
 | --- | --- | --- |
