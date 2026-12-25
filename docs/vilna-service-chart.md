@@ -816,6 +816,11 @@ the Gateway `edge`, without a `sectionName`, and never attaches to `edge-load`.
 | `visitor-errors` | visitors, in any number: it fails when more than `maxVisitorErrors` of them got a 5xx in 15 minutes and their share is above the limit of `error-rate` | no failure, but no success either: `error-rate` still needs the load |
 | `visitor-latency` | visitors, once they reach `minRequestRate` | the same |
 
+Our own probes are visitors by design: no header or user agent exempts a client, so none
+of them can be used to hide errors. They must therefore stay far below `minRequestRate`.
+Today the release watch asks the website about 0.11 times per second while both versions
+answer (20 answers every 180 seconds; in the last 13 minutes of its hour every 30), and the uptime page sends one request a minute per host.
+
 The two visitor metrics are 0 without visitors only while the recording rules
 `service:http_requests:rate5m` and `service:http_errors:increase15m` have a value.
 Those rules are 0 without visitors, and absent when a scrape target of Traefik is down.

@@ -1,12 +1,14 @@
 # Design note: the cluster view behind Cloudflare Access
 
-Status: built for test with Radar, 2026-12-24. Issue 375. **It ran in a local k3d cluster, not in ours, and nothing of it in Cloudflare yet.** Prod is prepared
-and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
+Status: built for test with Radar, 2026-12-24. Issue 375. **The measurements below come from a local k3d
+cluster, not from ours.** In test, Cloudflare has the login and the record since 2026-12-24, and the route comes with `serve: true` once the owner
+has proven the login. Prod is prepared and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
 [stays below](#measured), so Radar stays. If the tool ever changes, these change and nothing else:
 `templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, the path of the agents, and
 their tests (`cluster_view_test.yaml`, `test_cluster_view.py`).
 
-Claims about Cloudflare and Claude Code come from their documentation of today. None was tried in our account. Claims about
+Claims about Cloudflare and Claude Code come from their documentation of today. In our account only the login application and
+its record exist so far; for this host, nobody has used managed OAuth or the login check of the connector yet. Claims about
 Radar come from the source of the pinned version.
 
 ## Differences from the first proposal
@@ -72,7 +74,8 @@ The setting `zeroTrust.clusterView: {enabled, serve, teamDomain}` in both stack 
 2. Without git, the owner does two things in the Cloudflare dashboard, on the Access application `cluster.<zone>`, in this order. **Both are
    needed.** First remove its policy, so nobody gets a new login. Then use "Revoke existing tokens", which ends the
    sessions that exist. Only the first leaves an open session valid for up to 8 hours. Only the second lets the same
-   person log in again at once. The next Pulumi preview shows the missing policy.
+   person log in again at once. The nightly drift check shows the missing policy; a preview or an
+   `up` of a pull request does not, because it does not refresh.
 3. `enabled: false` in `cluster-view` removes the account, the rights and the tool. The same place lists its files. The closed NetworkPolicy always stays, because Argo CD does not
    empty an Application by itself. The tool must keep this: every object of it hangs on the switch, and `default-deny` never does.
 

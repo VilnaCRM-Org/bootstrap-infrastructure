@@ -10,6 +10,12 @@ The cluster aborts a bad canary by itself, and then only the old commit answers.
 * ``unfinished``: old and new commit still answer in turn after an hour. A canary whose
   analysis gets no metrics or no load pauses for ever, and nothing else would tell.
 
+A look is 10 answers of every host. While the new commit and another one answer
+together, a canary is in progress, and the watch waits longer between looks, so that its
+own requests stay far below what the analysis judges. A verdict needs as many looks.
+``watch`` also notes when the new commit answered and was gone, for the issue that
+``settle`` writes.
+
 ``settle`` acts on the verdict with the App token. ``healthy`` is recorded, and the next
 promotion is possible. The others write a ``hold-prod`` issue, put the release before
 back, and fail the run, so that somebody sees them. A rollback gets a verdict too, but
@@ -22,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from collections import deque
@@ -47,11 +54,20 @@ from release_record import RecordError
 
 UNFINISHED = "unfinished"
 PAUSE = 30
+# While the new commit and another one answer in the same look, a canary is visibly in
+# progress, and the cluster counts our own requests as visitors. A look at the website
+# is 20 answers, so 180 s between looks is about 0.11 requests/s for both versions
+# together. The analysis judges visitors when each version gets 0.5/s. After every other
+# look the pause stays short.
+CANARY_PAUSE = 180
 # The planned time of a rollout: sync, canary steps and analysis take about 20 minutes.
 # The rest is the margin.
 LIMIT = 60 * 60
 # A canary with 5 % of the traffic hides from 200 answers once in 28000 times.
 WINDOW = 10
+# The slow pause ends this long before the end of the watch. A canary that ends later
+# still gets its full window of looks, which can take twice their pauses.
+SLOW_UNTIL = CANARY_PAUSE + 2 * WINDOW * PAUSE
 TEXTS = {
     FAILED: "Prod does not serve the new version, or not without errors.",
     UNFINISHED: "The canary did not finish in an hour: prod serves the old and the new"
@@ -69,6 +85,31 @@ CHECKS = """What to check:
 - the Job of the synthetic load, if the service uses one;
 - `/version.json` on every host of prod.
 """
+# Argo Rollouts v1.10.2 names a run `<rollout>-<pod hash>-<revision>[-<step index>]`
+# (rollout/analysis.go, newAnalysisRunFromRollout). The Rollout has the service name.
+FAILED_CHECKS = """
+Which AnalysisRun to open, when you can read the prod cluster:
+
+- Namespace `{service}`, kind AnalysisRun. Take the run of this deployment whose
+  phase is `Failed` or `Error`. Runs of older releases stay too, so compare
+  `creationTimestamp` with the time of this deployment. The name is
+  `{service}-<pod hash>-<revision>-<step number>`; the canary steps count from 0. The
+  run without a step number is only the synthetic load.
+- `status.message` of the run names the metric. Find that metric in
+  `status.metricResults`. If it is `Failed`, compare the `value` of its last
+  measurement with its `failureCondition` in `spec.metrics`. If it is `Error`, read
+  its `message`.
+- The metrics `error-rate`, `stable-errors`, `visitor-errors` and `restarts` are
+  measured every minute, from minute 5 to 10 of an analysis step. The metrics
+  `latency-p95`, `stable-latency` and `visitor-latency` are measured once, at
+  minute 10.
+- No such run of this deployment: look whether the canary pod was ready. Without a ready
+  canary pod, Argo Rollouts gives all requests to the old version too, so it looks
+  the same from outside.
+- Argo Rollouts keeps only the five newest unsuccessful runs, and only while their
+  ReplicaSet exists.
+"""
+MAX_DIGITS = 10
 
 
 @dataclass(frozen=True)
@@ -77,6 +118,59 @@ class Clock:
 
     now: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    wall: Callable[[], float] = time.time
+
+
+@dataclass(frozen=True)
+class Times:
+    """Unix seconds at which the new commit answered first and last, and was gone."""
+
+    first: int | None = None
+    last: int | None = None
+    gone: int | None = None
+
+
+@dataclass(frozen=True)
+class Watched:
+    """What a watch found out: the verdict and the times."""
+
+    verdict: str
+    times: Times = Times()
+
+
+@dataclass
+class _Trace:
+    """Remember the answering commits and when the new one came and went."""
+
+    commit: str
+    shown: frozenset[str] | None = None
+    first: int | None = None
+    last: int | None = None
+    gone: int | None = None
+
+    def note(self, seen: set[str], moment: int) -> None:
+        """Record one finished look; print a line when the answering set changed."""
+        if self.shown != seen:
+            names = [("new " if c == self.commit else "other ") + c[:7] for c in seen]
+            print(f"answering now: {', '.join(sorted(names)) or 'nothing'}")
+            self.shown = frozenset(seen)
+        if self.commit in seen:
+            self.first = moment if self.first is None else self.first
+            self.last, self.gone = moment, None
+        elif seen and self.last is not None and self.gone is None:
+            # An unclear look is no proof that the new version is gone.
+            self.gone = moment
+
+    def times(self) -> Times:
+        """Return what was seen so far."""
+        return Times(self.first, self.last, self.gone)
+
+
+def _pause(seen: set[str], commit: str, remaining: float) -> float:
+    """Return how long to wait after a look; never past the end of the watch."""
+    canary = commit in seen and len(seen) > 1
+    slow = canary and remaining >= SLOW_UNTIL
+    return max(0.0, min(CANARY_PAUSE if slow else PAUSE, remaining))
 
 
 def _verdict(window: Sequence[set[str]], commit: str, appeared: bool) -> str:
@@ -91,10 +185,10 @@ def _verdict(window: Sequence[set[str]], commit: str, appeared: bool) -> str:
     return FAILED if gone and appeared else ""
 
 
-def watch(opener: Opener, hosts: Sequence[str], commit: str, clock: Clock) -> str:
-    """Return the verdict about the rollout of ``commit``."""
+def watch(opener: Opener, hosts: Sequence[str], commit: str, clock: Clock) -> Watched:
+    """Return the verdict about the rollout of ``commit`` and when it answered."""
     window: deque[set[str]] = deque(maxlen=WINDOW)
-    appeared = False
+    trace = _Trace(commit)
     end = clock.now() + LIMIT
     while clock.now() < end:
         try:
@@ -102,27 +196,53 @@ def watch(opener: Opener, hosts: Sequence[str], commit: str, clock: Clock) -> st
         except StateError as error:
             print(f"prod is not healthy: {error}")
             window.append(set())
-        appeared = appeared or commit in window[-1]
+        trace.note(window[-1], int(clock.wall()))
+        appeared = trace.first is not None
         verdict = _verdict(window, commit, appeared) if len(window) == WINDOW else ""
         if verdict:
-            return verdict
-        clock.sleep(PAUSE)
-    return UNFINISHED if any(commit in seen for seen in window) else FAILED
+            return Watched(verdict, trace.times())
+        clock.sleep(_pause(window[-1], commit, end - clock.now()))
+    verdict = UNFINISHED if any(commit in seen for seen in window) else FAILED
+    return Watched(verdict, trace.times())
+
+
+def _utc(moment: int) -> str:
+    return time.strftime("%H:%M", time.gmtime(moment))
+
+
+def _notes(verdict: str, service: str, times: Times) -> tuple[str, str]:
+    """Return the line about the times and the hint which object to open."""
+    if verdict != FAILED:
+        return "", ""
+    hint = FAILED_CHECKS.format(service=service)
+    if times.first is None or times.last is None:
+        return "", hint
+    line = (
+        f"The new version answered from {_utc(times.first)} to {_utc(times.last)} UTC"
+    )
+    line += "." if times.gone is None else f" and was gone at {_utc(times.gone)}."
+    return f"{line}\n\n", hint
 
 
 def _hold(
-    branch: ProdBranch, commit: str, verdict: str, run: str, rollback: bool
+    branch: ProdBranch,
+    commit: str,
+    verdict: str,
+    run: str,
+    rollback: bool,
+    times: Times,
 ) -> str:
     """Write the issue that stops every promotion; an active one gets a comment."""
     github, repo = branch.github, branch.releases.repo
     record = branch.releases.record(commit)
     if record is None:
         raise RefusedError(f"{commit} holds no release")
+    when, hint = _notes(verdict, branch.service, times)
     body = (
         f"@{OWNER_LOGIN} {TEXTS[verdict]} {AFTER[rollback]}\n\n"
         f"- Version: {record.source_sha}, image {record.image_digest}\n"
         f"- Commit of `{PROD_BRANCH}`: {commit}\n"
-        f"- Run: {run}\n\n{CHECKS}\n"
+        f"- Run: {run}\n\n{when}{CHECKS}{hint}\n"
         f"Nothing is promoted until @{OWNER_LOGIN} closes this issue. Close it when"
         " prod is healthy. A release that was replaced never returns; the next newer"
         " one can.\n"
@@ -164,7 +284,14 @@ def _go_back(
         return f"{branch.mark(commit, FAILED)}: {error}"
 
 
-def settle(branch: ProdBranch, commit: str, verdict: str, day: str, run: str) -> bool:
+def settle(
+    branch: ProdBranch,
+    commit: str,
+    verdict: str,
+    day: str,
+    run: str,
+    times: Times = Times(),
+) -> bool:
     """Act on a verdict; return whether prod is healthy and everything worked."""
     if branch.head() != commit:
         print(f"{PROD_BRANCH} moved on; the verdict about {commit} does not matter")
@@ -173,7 +300,7 @@ def settle(branch: ProdBranch, commit: str, verdict: str, day: str, run: str) ->
         return _tried(lambda: branch.mark(commit, HEALTHY))
     print(f"::error::the deployment {commit} is {verdict}", file=sys.stderr)
     rollback = branch.is_rollback(commit)
-    held = _tried(lambda: _hold(branch, commit, verdict, run, rollback))
+    held = _tried(lambda: _hold(branch, commit, verdict, run, rollback, times))
     _tried(lambda: _go_back(branch, commit, day, held, rollback))
     return False
 
@@ -202,10 +329,25 @@ def _watch(
     if record is None:
         raise RefusedError(f"{head} holds no release")
     hosts = SITES[branch.service]["prod"]
-    verdict = watch(opener, hosts, record.source_sha, clock)
-    print(f"{record.source_sha}: {verdict}")
+    found = watch(opener, hosts, record.source_sha, clock)
+    print(f"{record.source_sha}: {found.verdict}")
+    seen = found.times
+    first, last, gone = (
+        "" if value is None else str(value)
+        for value in (seen.first, seen.last, seen.gone)
+    )
     with args.github_output.open("a", encoding="utf-8") as handle:
-        handle.write(f"commit={head}\nverdict={verdict}\n")
+        handle.write(f"commit={head}\nverdict={found.verdict}\n")
+        handle.write(f"first={first}\nlast={last}\ngone={gone}\n")
+
+
+def _seconds(text: str) -> int | None:
+    """Parse a Unix time; only plain digits count, the text goes into an issue."""
+    if text == "":
+        return None
+    if not re.fullmatch(f"[0-9]{{1,{MAX_DIGITS}}}", text):
+        raise argparse.ArgumentTypeError(f"not a non-negative integer: {text[:20]!r}")
+    return int(text)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -216,6 +358,8 @@ def _parser() -> argparse.ArgumentParser:
     look.add_argument("--github-output", type=Path, required=True)
     act.add_argument("--commit", required=True)
     act.add_argument("--verdict", choices=(HEALTHY, FAILED, UNFINISHED), required=True)
+    for name in ("first", "last", "gone"):
+        act.add_argument(f"--{name}", type=_seconds, default=None)
     for command in (look, act):
         command.add_argument("--service", choices=sorted(SITES), required=True)
     return parser
@@ -243,7 +387,8 @@ def main(
                 f"https://github.com/{env.get('GITHUB_REPOSITORY', '')}"
                 f"/actions/runs/{env.get('GITHUB_RUN_ID', '')}"
             )
-            done = settle(branch, args.commit, args.verdict, day, run)
+            times = Times(args.first, args.last, args.gone)
+            done = settle(branch, args.commit, args.verdict, day, run, times)
     except (RefusedError, RecordError, HttpError) as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1
