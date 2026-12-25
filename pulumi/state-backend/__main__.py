@@ -94,6 +94,9 @@ Confirm the behaviours at the first operator ``make state-backend-preview``:
     The two drift environments, their branch policies, the two
     ``contabo-clusters-<env>-edge-read`` tokens and the two
     ``CLOUDFLARE_EDGE_READ_TOKEN`` environment secrets appear only as creates.
+16. (Issues 696, 766) With ``copies: true`` the preview adds only creates: the
+    environments ``backup-copy`` and ``state-copy`` with their branch policies,
+    three tokens for one bucket each and six environment secrets.
 """
 
 from __future__ import annotations
@@ -453,14 +456,13 @@ def edge_read_token(environment_key: str) -> Any:
     )
 
 
-def drift_environment(environment: str) -> list[Any]:
-    """Return the protected drift environment and its default-branch policy.
+def unattended_environment(name: str) -> list[Any]:
+    """Return a protected environment and its default-branch policy.
 
-    It has no required reviewer, so the nightly drift job runs unattended,
+    It has no required reviewer, so a scheduled job runs unattended,
     and its only deployment branch policy is the default branch, so no PR
     branch and no dispatch of another ref can read its secret.
     """
-    name = f"{environment}-drift"
     created = github.RepositoryEnvironment(
         f"env-{name}",
         repository=REPOSITORY,
@@ -504,7 +506,7 @@ edge_read_secrets = [
         f"{environment}-drift",
         EDGE_READ_ENV_NAME,
         edge_read_token(key).value,
-        depends_on=drift_environment(environment),
+        depends_on=unattended_environment(f"{environment}-drift"),
     )
     for environment, key in (
         (TEST_ENVIRONMENT, "test"),
@@ -522,6 +524,42 @@ etcd_secrets = [
         ("K3S_ETCD_S3_SECRET_ACCESS_KEY", token.value.apply(sha256_hex)),
     )
 ]
+
+# Issues 696 and 766, off until `copies: true` is committed: the tokens of the two
+# copy jobs, each for one bucket, in environments that only the default branch reads.
+# Cloudflare has no token that writes and cannot read; the bucket lock keeps the copies.
+COPY_TOKENS = (
+    ("backup-copy", "SOURCE", "backup-copy-etcd-read", "backups-etcd"),
+    ("backup-copy", "COPY", "backup-copy-locked", "backups-copy-locked"),
+    ("state-copy", "CUSTODY", "state-copy", "pulumi-state-backup"),
+)
+
+
+def copy_secrets(tokens: tuple[tuple[str, str, str, str], ...]) -> list[Any]:
+    """Return the environment secrets of the copy jobs, with their tokens."""
+    names = sorted({environment for environment, *_rest in tokens})
+    environments = {name: unattended_environment(name) for name in names}
+    created = []
+    for environment, role, name, bucket_name in tokens:
+        groups = (ITEM_READ_GROUP,) if role == "SOURCE" else R2_GROUP_NAMES
+        key = r2_bucket_resource_key(account_id, bucket_name, DEFAULT_JURISDICTION)
+        token = account_token(name, groups, key)
+        for suffix, value in (
+            ("ACCESS_KEY_ID", token.id),
+            ("SECRET_ACCESS_KEY", token.value.apply(sha256_hex)),
+        ):
+            created.append(
+                environment_secret(
+                    environment,
+                    f"{role}_{suffix}",
+                    value,
+                    depends_on=environments[environment],
+                )
+            )
+    return created
+
+
+copy_job_secrets = copy_secrets(COPY_TOKENS if config.get_bool("copies") else ())
 
 
 def main() -> None:

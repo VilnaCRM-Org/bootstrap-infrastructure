@@ -22,6 +22,7 @@
       "workflows": [
         "contabo-drift.yml",
         "contabo-state-backup.yml",
+        "backup-copy.yml",
         "r2-backup-inventory.yml",
         "canary-e2e.yml"
       ]
@@ -30,7 +31,8 @@
       "owner": "platform",
       "workflows": [
         "contabo-site-probe.yml",
-        "k8s-edge-spike.yml"
+        "k8s-edge-spike.yml",
+        "mail-relay-usage.yml"
       ]
     },
     "databases": {

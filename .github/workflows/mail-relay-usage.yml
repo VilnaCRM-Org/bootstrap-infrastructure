@@ -1,0 +1,98 @@
+name: Mail Relay Usage
+
+# Issue 774 (S39.14). Compares the mails of today with the free daily limit of the
+# relay and keeps one issue open from 80 percent on. Off until the owner sets the
+# repository variable MAIL_RELAY_USAGE_ENABLED to `true`; the environment
+# `mail-relay` must exist with its key before that (docs/mail-relay.md). An
+# unreadable answer counts as a problem. No mail is sent and no address is read.
+
+on:
+  schedule:
+    - cron: '23 6,10,14,18,22 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  usage:
+    name: Compare the mails of today with the daily limit
+    needs: dispatch-guard
+    if: >-
+      vars.MAIL_RELAY_USAGE_ENABLED == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: mail-relay
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      # Standard-library Python only, so no installed package can read the key.
+      - name: Read the use of today
+        id: usage
+        env:
+          MAIL_RELAY_API_KEY: ${{ secrets.MAIL_RELAY_API_KEY }}
+        run: |
+          good=false
+          if python3 -I scripts/mail_relay.py usage > "${RUNNER_TEMP}/usage.md" 2>&1; then
+            good=true
+          fi
+          cat "${RUNNER_TEMP}/usage.md"
+          echo "good=${good}" >> "${GITHUB_OUTPUT}"
+      - name: Open, update or close the issue
+        # Also after a failed step: a check that cannot run is a problem.
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOOD: ${{ steps.usage.outputs.good }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          run_url="${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}"
+          title="The mail relay is near its daily limit or cannot be checked"
+          label="mail-relay-usage"
+          body="${RUNNER_TEMP}/usage.md"
+          printf '\nRun: %s\nRunbook: docs/mail-relay.md, "When the alert opens".\n' \
+            "${run_url}" >> "${body}"
+
+          gh label create "${label}" --repo "${repo}" --force --color B60205 \
+            --description "The mail relay is near its daily limit" > /dev/null
+          number="$(gh issue list --repo "${repo}" --state open --label "${label}" \
+            --json number,title --limit 100 | jq -r --arg title "${title}" \
+            '[.[] | select(.title == $title)] | sort_by(.number) | (.[0].number // empty)')"
+
+          if [ "${GOOD}" = true ]; then
+            if [ -n "${number}" ]; then
+              gh issue close "${number}" --repo "${repo}" \
+                --comment "The mail relay is below the alert again: ${run_url}"
+            fi
+            exit 0
+          fi
+          if [ -n "${number}" ]; then
+            gh issue edit "${number}" --repo "${repo}" --body-file "${body}"
+          else
+            gh issue create --repo "${repo}" --title "${title}" \
+              --body-file "${body}" --label "${label}"
+          fi
+          exit 1

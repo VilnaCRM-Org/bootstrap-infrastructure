@@ -20,6 +20,10 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | Break-glass access | [cloudflare-access.md](../cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) | `@Kravalg` | never | never |
 | Sealing key custody and rotation | [cluster-secrets.md](../cluster-secrets.md#custody-record) | `@Kravalg` | never | never |
 | First-serve rollback | [release-drills.md](../release-drills.md#drill-3-rollback-during-a-canary) | `@Kravalg` | never | never |
+| First-week acceptance | [first-week-acceptance.md](first-week-acceptance.md) | `@Kravalg` | never | never |
+| All live drills, in order | [live-drills.md](live-drills.md) | `@Kravalg` | never | never |
+| Custody of state and sealing keys | [custody.md](../custody.md) | `@Kravalg` | never | 2026-12-25 |
+| Locked copy of the backups | [backup-copy.md](../backup-copy.md) | `@Kravalg` | never | 2026-12-25 |
 | Close-out | [m-web-closing.md](../m-web-closing.md) | `@Kravalg` | never | never |
 | Kafka restore | not written: comes with `docs/kafka.md` of #902 | `@Kravalg` | never | never |
 | Client install | [client-install.md](../client-install.md) | `@Kravalg` | never | 2026-12-23 |

@@ -441,8 +441,8 @@ files.
 4. Delete the decrypted file: `shred -u "$dir/<stack>.json"`.
 
 The export depends on one passphrase. The owner keeps it outside GitHub (section 4).
-A copy in the bucket `pulumi-state-backup`, encrypted to the custodian keys, needs an
-R2 token for that bucket and the keys of H7 first; it is an owner step.
+A copy in the bucket `pulumi-state-backup` that opens with the key of one of two custodians is
+written and off: [Custody](custody.md).
 
 ## 7. What this stack is not
 

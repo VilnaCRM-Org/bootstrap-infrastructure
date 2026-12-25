@@ -1,0 +1,234 @@
+"""Keep a second copy of the backups in the locked bucket (S36.14, S36.13).
+
+copy     Write each object that has no copy yet to the locked bucket.
+check    Fail when an object is older than an hour and has no copy.
+restore  Write the copies of one backup bucket into an empty bucket, with their
+         first names, as they were at a given time.
+fetch    The same into a new folder, for a copy outside Cloudflare.
+lock     Put one empty object into the locked bucket and prove that it stays.
+
+A locked object cannot be overwritten, and Barman writes ``backup.info`` more than once.
+So the name of a copy is ``<bucket>/<name>@<etag>``: every version stays until the lock
+ends. ``docs/backup-copy.md`` is the runbook. Objects of the databases are encrypted
+with a key of ours; with BACKUP_SSE_KEY they are read and written with it.
+
+It uses only the standard library, because it runs in the cluster (charts/backup-copy).
+Each bucket has its own key pair: SOURCE_, COPY_ and RESTORE_ before ACCESS_KEY_ID and
+SECRET_ACCESS_KEY. ``check`` also takes the read token of CI. Without
+``--go``, ``copy``, ``restore``, ``fetch`` and ``lock`` print what they would do.
+Exit codes: 0 good, 1 a problem, 2 usage.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import sys
+import tempfile
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+
+import r2_objects as r2
+
+LOCKED = "backups-copy-locked"
+SOURCES = ("backups-etcd", "backups-pg")
+MAX_LAG = datetime.timedelta(hours=1)
+
+
+def copy_name(bucket: str, item: r2.Item) -> str:
+    """Return the name of the copy of one version of an object."""
+    return f"{bucket}/{item.key}@{item.etag}"
+
+
+def missing(source: r2.Bucket, locked: r2.Bucket) -> list[r2.Item]:
+    """Return the objects without a copy, the oldest first."""
+    items = list(source.items())
+    if not items:
+        raise r2.R2Error(f"{source.name} is empty, so there is no backup to copy")
+    copies = {item.key for item in locked.items(f"{source.name}/")}
+    left = [item for item in items if copy_name(source.name, item) not in copies]
+    return sorted(left, key=lambda item: (item.modified, item.key))
+
+
+def move(
+    source: r2.Bucket, item: r2.Item, target: r2.Bucket, name: str, sse: str | None
+) -> None:
+    """Copy one object through a file that only this user can read."""
+    with tempfile.TemporaryDirectory(prefix="backup-copy-") as folder:
+        path = Path(folder) / "object"
+        source.download(item, path, sse)
+        target.upload(name, path, sse)
+
+
+def copy(
+    source: r2.Bucket, locked: r2.Bucket, sse: str | None, go: bool
+) -> tuple[int, int]:
+    """Copy what is missing; one bad object does not stop the others."""
+    left = missing(source, locked)
+    failed = 0
+    for item in left if go else ():
+        try:
+            move(source, item, locked, copy_name(source.name, item), sse)
+        except r2.R2Error as error:
+            failed += 1
+            print(f"error: {item.key}: {error}", file=sys.stderr)
+    return len(left), failed
+
+
+def late(items: Iterable[r2.Item], now: datetime.datetime) -> list[r2.Item]:
+    """Return the objects that should have a copy by now."""
+    return [item for item in items if now - item.modified > MAX_LAG]
+
+
+def versions(
+    locked: r2.Bucket, bucket: str, before: datetime.datetime
+) -> dict[str, r2.Item]:
+    """Return the newest copy of each object that was written before a time."""
+    chosen: dict[str, r2.Item] = {}
+    prefix = f"{bucket}/"
+    for item in sorted(locked.items(prefix), key=lambda item: item.modified):
+        name, mark, _etag = item.key.removeprefix(prefix).rpartition("@")
+        if mark and item.modified <= before:
+            chosen[name] = item
+    if not chosen:
+        raise r2.R2Error(f"no copy of {bucket} from before {before.isoformat()}")
+    return chosen
+
+
+def restore(
+    locked: r2.Bucket, chosen: Mapping[str, r2.Item], target: r2.Bucket, sse: str | None
+) -> None:
+    """Write the chosen copies into an empty bucket."""
+    if next(iter(target.items()), None) is not None:
+        raise r2.R2Error(f"{target.name} is not empty")
+    for name, item in chosen.items():
+        move(locked, item, target, name, sse)
+
+
+def fetch(
+    locked: r2.Bucket, chosen: Mapping[str, r2.Item], folder: Path, sse: str | None
+) -> None:
+    """Write the chosen copies into a new folder."""
+    if any(PurePosixPath(name).is_absolute() or ".." in name for name in chosen):
+        raise r2.R2Error("a copy has a name that leads out of the folder")
+    folder.mkdir(mode=0o700)
+    for name, item in chosen.items():
+        path = folder / name
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        locked.download(item, path, sse)
+
+
+def prove_lock(locked: r2.Bucket, now: datetime.datetime) -> None:
+    """Write one empty object; fail unless its delete is refused and it stays."""
+    name = f"lock-test/{now:%Y%m%dT%H%M%SZ}"
+    with tempfile.NamedTemporaryFile() as empty:
+        locked.upload(name, Path(empty.name))
+    try:
+        locked.delete(name)
+    except r2.R2Error as error:
+        print(f"refused, as it must be: {error}")
+    if name not in {item.key for item in locked.items("lock-test/")}:
+        raise r2.R2Error(f"the object {name} is gone: {locked.name} has no lock")
+
+
+def moment(text: str) -> datetime.datetime:
+    """Read a time with its zone."""
+    value = datetime.datetime.fromisoformat(text)
+    if value.tzinfo is None:
+        raise argparse.ArgumentTypeError("write the time with its zone, as in 10:00Z")
+    return value
+
+
+def parse(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Read the command line."""
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("copy", "check", "restore", "fetch", "lock"):
+        command = commands.add_parser(name)
+        if name != "lock":
+            command.add_argument("--bucket", choices=SOURCES, required=True)
+        if name in ("restore", "fetch"):
+            command.add_argument("--before", type=moment, default=r2.utc_now())
+        if name != "check":
+            command.add_argument("--go", action="store_true", help="really do it")
+        if name == "restore":
+            command.add_argument("--to-bucket", required=True)
+        if name == "fetch":
+            command.add_argument("--to", type=Path, required=True)
+    return parser.parse_args(argv)
+
+
+def open_bucket(name: str, role: str, environ: Mapping[str, str]) -> r2.Bucket:
+    """Open a bucket with the key pair of its role."""
+    account = environ.get("R2_ACCOUNT_ID", "")
+    names = f"{role}_ACCESS_KEY_ID", f"{role}_SECRET_ACCESS_KEY"
+    pair = environ.get(names[0], ""), environ.get(names[1], "")
+    token = environ.get("CLOUDFLARE_API_TOKEN")
+    if token and not any(pair):
+        pair = r2.pair_of_token(account, token)
+    if not all(pair):
+        raise r2.R2Error(f"{names[0]} and {names[1]} are not set")
+    return r2.Bucket(account, name, pair)
+
+
+def run_copies(
+    args: argparse.Namespace, source: r2.Bucket, locked: r2.Bucket, sse: str | None
+) -> int:
+    """Run ``copy`` or ``check``."""
+    if args.command == "check":
+        left = late(missing(source, locked), r2.utc_now())
+        for item in left:
+            print(f"error: no copy after an hour: {item.key}", file=sys.stderr)
+        print(f"{len(left)} objects of {source.name} are late")
+        return 1 if left else 0
+    count, failed = copy(source, locked, sse, args.go)
+    print(f"{count} objects of {source.name} without a copy, {failed} failed")
+    return 1 if failed else 0
+
+
+def run_restore(
+    args: argparse.Namespace, locked: r2.Bucket, environ: Mapping[str, str]
+) -> int:
+    """Run ``restore`` or ``fetch``."""
+    sse = environ.get("BACKUP_SSE_KEY")
+    chosen = versions(locked, args.bucket, args.before)
+    size = sum(item.size for item in chosen.values())
+    print(f"{len(chosen)} objects of {args.bucket}, {size} bytes")
+    if not args.go:
+        return 0
+    if args.command == "fetch":
+        fetch(locked, chosen, args.to, sse)
+        return 0
+    if args.to_bucket in (*SOURCES, LOCKED):
+        raise r2.R2Error("restore into a scratch bucket, never into a bucket in use")
+    restore(locked, chosen, open_bucket(args.to_bucket, "RESTORE", environ), sse)
+    return 0
+
+
+def run(args: argparse.Namespace, environ: Mapping[str, str]) -> int:
+    """Open the buckets and run one command."""
+    locked = open_bucket(LOCKED, "COPY", environ)
+    if args.command == "lock":
+        if args.go:
+            prove_lock(locked, r2.utc_now())
+        print(f"{'proved' if args.go else 'would prove'} the lock of {LOCKED}")
+        return 0
+    if args.command in ("restore", "fetch"):
+        return run_restore(args, locked, environ)
+    source = open_bucket(args.bucket, "SOURCE", environ)
+    return run_copies(args, source, locked, environ.get("BACKUP_SSE_KEY"))
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Command line entry point."""
+    args = parse(argv)
+    try:
+        return run(args, os.environ)
+    except r2.R2Error as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

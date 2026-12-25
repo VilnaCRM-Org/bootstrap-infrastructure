@@ -35,6 +35,8 @@ def _state(outputs: dict[str, Any], **resource: Any) -> dict[str, Any]:
         # A number is the id of a secret that Contabo stores.
         {"rootPassword": 1234, "sshKeys": ["77"], "secretId": "77", "token": ""},
         {"nested": [{"apiKey": None}]},
+        # The Access application of the cluster view (issue 937).
+        {"oauthConfiguration": {"grant": {"accessTokenLifetime": "1h30m"}}},
     ],
 )
 def test_encrypted_values_and_ids_are_clean(outputs: dict[str, Any]) -> None:
@@ -53,6 +55,8 @@ def test_encrypted_values_and_ids_are_clean(outputs: dict[str, Any]) -> None:
         ({"password": _encrypted(plaintext='"plain"')}, "plain value under a secret"),
         ({"secret": {"ciphertext": "plain"}}, "plain value under a secret name"),
         ({"password": {"4" * 32: "plain", "ciphertext": "x"}}, "plain value under a"),
+        ({"accessTokenLifetime": "plain"}, "plain value under a secret name"),
+        ({"accessToken": "15m"}, "plain value under a secret name"),
         ({"oauth2Pass": "plain"}, "plain value under a secret name"),
         ({"a job-pass key": 1}, "value of PULUMI_CONFIG_PASSPHRASE"),
         ({"job-pass": {"note": PEM}}, "private key block"),

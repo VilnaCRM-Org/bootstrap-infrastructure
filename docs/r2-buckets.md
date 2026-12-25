@@ -36,6 +36,7 @@ tokens do not exist yet (issue 803).
 Lock check after the first prod `up`, with a token that can write objects in the
 bucket: put one empty object in `backups-copy-locked`, then delete it. The delete must
 fail. The object expires from the lock after 30 days. Do not test in `key-escrow`.
+The script and its order are the drill [`backup-lock`](runbooks/live-drills.md#backup-lock).
 
 ## State bucket lifecycle
 
@@ -59,6 +60,15 @@ Names only. No value is ever written down, printed or committed.
 | `contabo-clusters-prod-admin` (issue 751) | same, the four zone grants on the prod zone only | same name | `contabo-prod` |
 | `k3s-etcd-main` | Item Read/Write on `backups-etcd` | env `K3S_ETCD_S3_ACCESS_KEY_ID`, `K3S_ETCD_S3_SECRET_ACCESS_KEY` | `contabo-prod` |
 | `k3s-etcd-rehearsal` | Item Read/Write on `backups-etcd-rehearsal` | same names | `contabo-test` |
+
+With `copies: true` in `Pulumi.state.yaml` there are three more ([Backup copy](backup-copy.md), [Custody](custody.md)). Cloudflare has no
+permission that writes and cannot read, so "write only" is not possible; the lock protects the copies instead.
+
+| Token | Grant | GitHub secret | Scope |
+| --- | --- | --- | --- |
+| `backup-copy-etcd-read` | Item Read on `backups-etcd` | env `SOURCE_ACCESS_KEY_ID`, `SOURCE_SECRET_ACCESS_KEY` | `backup-copy` |
+| `backup-copy-locked` | Item Read/Write on `backups-copy-locked` | env `COPY_ACCESS_KEY_ID`, `COPY_SECRET_ACCESS_KEY` | `backup-copy` |
+| `state-copy` | Item Read/Write on `pulumi-state-backup` | env `CUSTODY_ACCESS_KEY_ID`, `CUSTODY_SECRET_ACCESS_KEY` | `state-copy` |
 
 In `contabo-pulumi.yml` the token reaches Pulumi as `CLOUDFLARE_API_TOKEN`:
 

@@ -1,0 +1,18 @@
+# Copy of the backups into the locked bucket `backups-copy-locked` (docs/backup-copy.md).
+backupCopy:
+  enabled: false
+  # The interpreter of the script; repository, tag and digest are set when it moves.
+  pythonImage: {repository: "", tag: "", digest: ""}
+  # Cloudflare account; not secret.
+  accountId: ""
+  # Sealed Secret of the namespace with SOURCE_ACCESS_KEY_ID, SOURCE_SECRET_ACCESS_KEY,
+  # COPY_ACCESS_KEY_ID and COPY_SECRET_ACCESS_KEY.
+  secretName: backup-copy
+  # One CronJob for each bucket. Twice an hour keeps every copy younger than an hour.
+  # The snapshots of etcd are copied by .github/workflows/backup-copy.yml: a token that
+  # reads them must not be in the cluster, because they hold every Secret.
+  buckets:
+    # The objects of the databases need our key, from the Secret of the database backups.
+    backups-pg: {schedule: "13,43 * * * *", sseKey: {name: backup-s3, key: sse-key}}
+  # The largest object lies here for a moment.
+  scratch: 5Gi

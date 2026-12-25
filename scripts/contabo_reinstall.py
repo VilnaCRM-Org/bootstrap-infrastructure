@@ -55,6 +55,7 @@ import contabo_cloud_init as cloud_init
 import contabo_preapply_guard as guard
 import contabo_stack as stack_helpers
 import yaml
+from _sigv4 import canonical_path, canonical_query, sigv4_signature
 from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
@@ -158,74 +159,6 @@ class LedgerConflict(ReinstallError):
 
 
 # ------------------------------------------------------------------------ SigV4
-
-
-def _hmac(key: bytes, text: str) -> bytes:
-    """Return the HMAC-SHA256 of a text."""
-    return hmac.new(key, text.encode("utf-8"), hashlib.sha256).digest()
-
-
-def signing_key(secret: str, date: str, region: str, service: str) -> bytes:
-    """Derive the AWS Signature Version 4 signing key."""
-    key = _hmac(f"AWS4{secret}".encode(), date)
-    return _hmac(_hmac(_hmac(key, region), service), "aws4_request")
-
-
-def _quote(text: str) -> str:
-    """Percent-encode with the SigV4 unreserved set."""
-    return urllib.parse.quote(text, safe="-_.~")
-
-
-def canonical_query(params: Mapping[str, str]) -> str:
-    """Return the sorted, percent-encoded query string of SigV4."""
-    return "&".join(
-        f"{_quote(name)}={_quote(value)}" for name, value in sorted(params.items())
-    )
-
-
-def canonical_path(path: str) -> str:
-    """Return the S3 canonical URI: each segment encoded once."""
-    return urllib.parse.quote(path, safe="/-_.~")
-
-
-def sigv4_signature(
-    *,
-    method: str,
-    path: str,
-    query: Mapping[str, str],
-    headers: Mapping[str, str],
-    payload_hash: str,
-    secret: str,
-    amz_date: str,
-    region: str,
-    service: str,
-) -> tuple[str, str]:
-    """Return ``(signed header names, hex signature)`` of one SigV4 request."""
-    lowered = {name.lower(): " ".join(value.split()) for name, value in headers.items()}
-    names = sorted(lowered)
-    canonical = "\n".join(
-        [
-            method,
-            canonical_path(path),
-            canonical_query(query),
-            "".join(f"{name}:{lowered[name]}\n" for name in names),
-            ";".join(names),
-            payload_hash,
-        ]
-    )
-    date = amz_date[:8]
-    scope = f"{date}/{region}/{service}/aws4_request"
-    to_sign = "\n".join(
-        [
-            "AWS4-HMAC-SHA256",
-            amz_date,
-            scope,
-            hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
-        ]
-    )
-    key = signing_key(secret, date, region, service)
-    signature = hmac.new(key, to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
-    return ";".join(names), signature
 
 
 def presign_url(

@@ -163,7 +163,7 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) charts/restore-drill
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) charts/restore-drill charts/backup-copy
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/rules.yaml \
 		--tests $(OBSERVABILITY_TESTS:%=tests/fixtures/platform/observability/%)

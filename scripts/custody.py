@@ -1,0 +1,353 @@
+"""Copies that only the two custodians can open (S1.14, S39.6, S39.9).
+
+state-put    Encrypt the daily state exports to the custodians, store them in R2.
+state-check  Fail when the newest copy of a stack is older than 24 hours or damaged.
+state-drill  Restore the newest copy with the key of one custodian into an empty
+             backend on this computer, and require a preview without a difference.
+escrow-put   Encrypt a sealing key to the custodians and store it in ``key-escrow``.
+escrow-open  Open that copy with the key of one custodian and write it as a new
+             offline bundle, like the one of ``make cluster-secrets-generate``.
+
+The custodians are in ``pulumi/clusters/custodians.json``, with public age keys. A state
+copy holds the export, encrypted with the passphrase of CI, and that passphrase.
+So it also works when GitHub and the password store of the owner are gone. No command
+prints a secret, and none writes one to a disk outside a private folder.
+
+Exit codes: 0 good, 1 a problem, 2 usage. docs/custody.md is the runbook.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime
+import getpass
+import hashlib
+import json
+import os
+import subprocess  # nosec B404 - fixed argv only, no shell
+import sys
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pyrage as _pyrage
+import r2_objects as r2
+from _cluster_secrets_contract import (
+    CLUSTERS_DIR,
+    load_contract,
+    stack_config,
+    stack_fingerprint,
+)
+from _cluster_secrets_errors import ClusterSecretsError, Prompt
+from _cluster_secrets_keys import (
+    cert_pem,
+    escrow_dir,
+    escrow_path,
+    fingerprint,
+    key_pem,
+    read_escrow,
+    read_passphrase,
+    write_escrow,
+)
+from contabo_state_scan import fingerprint as state_fingerprint
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+# The package has no type information.
+pyrage: Any = _pyrage
+
+STATE_BUCKET = "pulumi-state-backup"
+ESCROW_BUCKET = "key-escrow"
+CONFIG_FILES = {"test": "Pulumi.rehearsal.yaml", "prod": "Pulumi.main.yaml"}
+CUSTODIANS = CLUSTERS_DIR / "custodians.json"
+MAX_AGE_HOURS = 24
+SECRET_KEY = "AGE-SECRET-KEY-"  # nosec B105 - the prefix of a key, not a key
+SCRATCH_PROJECT = "name: contabo-clusters\nruntime: yaml\n"
+
+Runner = Callable[[Sequence[str], Mapping[str, str]], None]
+
+
+class CustodyError(Exception):
+    """A failure with a one-line reason that holds no secret."""
+
+
+def custodians(path: Path = CUSTODIANS) -> list[Any]:
+    """Return the public keys; two different persons are required."""
+    entries = json.loads(path.read_text(encoding="utf-8"))["custodians"]
+    if len({item["recipient"] for item in entries}) < 2 or len(
+        {item["name"] for item in entries}
+    ) < len(entries):
+        raise CustodyError(f"{path.name} needs two custodians, each with an own key")
+    try:
+        return [pyrage.x25519.Recipient.from_str(item["recipient"]) for item in entries]
+    except pyrage.RecipientError as error:
+        raise CustodyError(f"{path.name} holds a wrong public key: {error}") from None
+
+
+def identity(path: Path) -> Any:
+    """Return the private key of a custodian from a file of ``age-keygen``."""
+    try:
+        lines = path.read_text(encoding="utf-8").split()
+        found = [word for word in lines if word.startswith(SECRET_KEY)]
+        return pyrage.x25519.Identity.from_str(found[0])
+    except (OSError, UnicodeError, IndexError, pyrage.IdentityError):
+        raise CustodyError(f"{path.name} is not a private key of age") from None
+
+
+def store(bucket: r2.Bucket, name: str, data: bytes) -> None:
+    """Write bytes as an object."""
+    with tempfile.TemporaryDirectory(prefix="custody-") as folder:
+        path = Path(folder) / "object"
+        path.write_bytes(data)
+        bucket.upload(name, path)
+
+
+def load(bucket: r2.Bucket, item: r2.Item) -> bytes:
+    """Read an object and compare it with the SHA-256 in its name."""
+    with tempfile.TemporaryDirectory(prefix="custody-") as folder:
+        path = Path(folder) / "object"
+        bucket.download(item, path)
+        data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != item.key.rpartition("-")[2][:-4]:
+        raise CustodyError(f"{item.key} is damaged: its checksum is another one")
+    return data
+
+
+def open_copy(data: bytes, key: Any) -> dict[str, str]:
+    """Decrypt a copy with the key of one custodian."""
+    try:
+        return json.loads(pyrage.decrypt(data, [key]))
+    except pyrage.DecryptError:
+        raise CustodyError("this key does not open the copy") from None
+
+
+def sealed(document: Mapping[str, str], keys: Sequence[Any]) -> bytes:
+    """Encrypt a document to every custodian."""
+    return pyrage.encrypt(json.dumps(document).encode(), keys)
+
+
+def copy_name(folder: str, data: bytes, now: datetime.datetime) -> str:
+    """Return the name of a copy: its folder, the time and its SHA-256."""
+    return f"{folder}/{now:%Y%m%dT%H%M%SZ}-{hashlib.sha256(data).hexdigest()}.age"
+
+
+# ------------------------------------------------------------------------- state
+
+
+def state_put(
+    bucket: r2.Bucket, exports: Path, passphrase: str, now: datetime.datetime
+) -> None:
+    """Store the encrypted export of each stack."""
+    if not passphrase:
+        raise CustodyError("PULUMI_CONFIG_PASSPHRASE is not set")
+    keys = custodians()
+    for stack in CONFIG_FILES:
+        paths = list(exports.rglob(f"{stack}.json.gpg"))
+        if len(paths) != 1:
+            raise CustodyError(f"{len(paths)} exports are named {stack}.json.gpg")
+        export = base64.b64encode(paths[0].read_bytes()).decode()
+        data = sealed(
+            {"stack": stack, "export": export, "passphrase": passphrase}, keys
+        )
+        name = copy_name(stack, data, now)
+        store(bucket, name, data)
+        print(f"stored {name}")
+
+
+def newest(
+    bucket: r2.Bucket, stack: str, hours: int, now: datetime.datetime
+) -> tuple[r2.Item, bytes]:
+    """Return the newest copy of a stack; fail when it is old or damaged."""
+    items = sorted(bucket.items(f"{stack}/"), key=lambda item: item.modified)
+    if not items:
+        raise CustodyError(f"there is no copy of {stack}")
+    age = now - items[-1].modified
+    if age > datetime.timedelta(hours=hours):
+        raise CustodyError(f"the newest copy of {stack} is older than {hours} hours")
+    return items[-1], load(bucket, items[-1])
+
+
+def system_run(argv: Sequence[str], environ: Mapping[str, str]) -> None:
+    """Run one command without a shell; its output goes to the terminal."""
+    done = subprocess.run(argv, env=dict(environ), check=False)  # nosec B603
+    if done.returncode:
+        raise CustodyError(f"{' '.join(argv[:1])} failed; see its message above")
+
+
+def decrypt_export(copy: Mapping[str, str], work: Path, run: Runner) -> Path:
+    """Decrypt the export inside a copy with the passphrase inside it."""
+    encrypted, plain, secret = (work / n for n in ("export.gpg", "export.json", "pass"))
+    encrypted.write_bytes(base64.b64decode(copy["export"]))
+    secret.write_text(copy["passphrase"], encoding="utf-8")
+    argv = ["gpg", "--batch", "--yes", "--quiet", "--pinentry-mode", "loopback"]
+    argv += ["--passphrase-file", str(secret), "--output", str(plain)]
+    run([*argv, "--decrypt", str(encrypted)], os.environ)
+    return plain
+
+
+def resources(path: Path) -> object:
+    """Return the resources of an export."""
+    return json.loads(path.read_text(encoding="utf-8"))["deployment"]["resources"]
+
+
+def state_drill(
+    copy: Mapping[str, str], stack: str, preview: bool, run: Runner = system_run
+) -> None:
+    """Restore one copy into an empty backend and compare it with the code."""
+    if copy["stack"] != stack:
+        raise CustodyError(f"the copy is of {copy['stack']}, not of {stack}")
+    with tempfile.TemporaryDirectory(prefix="custody-") as folder:
+        work = Path(folder)
+        plain = decrypt_export(copy, work, run)
+        (work / "backend").mkdir()
+        (work / "Pulumi.yaml").write_text(SCRATCH_PROJECT, encoding="utf-8")
+        environ = {
+            **os.environ,
+            "PULUMI_BACKEND_URL": f"file://{work / 'backend'}",
+            "PULUMI_CONFIG_PASSPHRASE": copy["passphrase"],
+        }
+        pulumi = ["pulumi", "-C", folder, "--non-interactive", "stack"]
+        restored = work / "restored.json"
+        run([*pulumi, "init", stack, "--secrets-provider", "passphrase"], environ)
+        run([*pulumi, "import", "--stack", stack, "--file", str(plain)], environ)
+        run([*pulumi, "export", "--stack", stack, "--file", str(restored)], environ)
+        if state_fingerprint(resources(restored)) != state_fingerprint(
+            resources(plain)
+        ):
+            raise CustodyError("the restored state differs from the copy")
+        print(f"{stack}: the state is restored and every secret decrypts")
+        if not preview:
+            print(f"{stack}: NO PREVIEW, so the drill is not complete")
+            return
+        config = str(CLUSTERS_DIR / CONFIG_FILES[stack])
+        argv = ["pulumi", "-C", str(CLUSTERS_DIR), "--non-interactive", "preview"]
+        argv += ["--stack", stack, "--config-file", config, "--expect-no-changes"]
+        run(argv, environ)
+        print(f"{stack}: the preview shows no difference. The drill passed")
+
+
+# ------------------------------------------------------------------------ escrow
+
+
+def committed_fingerprint(environment: str) -> str:
+    """Return the fingerprint of the sealing certificate in the stack file."""
+    config = stack_config(CLUSTERS_DIR, load_contract(CLUSTERS_DIR), environment)
+    digest = stack_fingerprint(config)
+    if digest is None:
+        raise CustodyError("sealingCertSha256 is not committed yet")
+    return digest
+
+
+def escrow_put(
+    bucket: r2.Bucket, environment: str, bundle: Path, prompt: Prompt
+) -> None:
+    """Store the sealing key; write nothing when its fingerprint is a wrong one."""
+    keys, wanted = custodians(), committed_fingerprint(environment)
+    key, cert = read_escrow(bundle, read_passphrase(prompt, confirm=False))
+    if fingerprint(cert) != wanted:
+        raise CustodyError("the fingerprint is not sealingCertSha256; nothing written")
+    folder = f"sealing-{environment}/{wanted}"
+    if next(bucket.items(f"{folder}/"), None) is not None:
+        raise CustodyError(f"{folder} is stored already, and it can never be deleted")
+    data = sealed({"key": key_pem(key), "certificate": cert_pem(cert)}, keys)
+    name = copy_name(folder, data, r2.utc_now())
+    store(bucket, name, data)
+    print(f"stored {name}")
+
+
+def escrow_open(
+    bucket: r2.Bucket, environment: str, key_file: Path, folder: str, prompt: Prompt
+) -> None:
+    """Write the stored sealing key as a new offline bundle."""
+    directory, wanted = escrow_dir(folder), committed_fingerprint(environment)
+    item = next(bucket.items(f"sealing-{environment}/{wanted}/"), None)
+    if item is None:
+        raise CustodyError(f"the sealing key of {environment} is not in the escrow")
+    copy = open_copy(load(bucket, item), identity(key_file))
+    key = serialization.load_pem_private_key(copy["key"].encode(), None)
+    cert = x509.load_pem_x509_certificate(copy["certificate"].encode())
+    if not isinstance(key, rsa.RSAPrivateKey) or fingerprint(cert) != wanted:
+        raise CustodyError("the copy does not hold the key of sealingCertSha256")
+    path = escrow_path(directory, environment, wanted)
+    write_escrow(path, environment, key, cert, read_passphrase(prompt, confirm=True))
+    print(f"fingerprint {wanted} matches sealingCertSha256; wrote {path}")
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def open_bucket(name: str) -> r2.Bucket:
+    """Open a bucket with the key pair of the environment."""
+    names = ("CUSTODY_ACCESS_KEY_ID", "CUSTODY_SECRET_ACCESS_KEY", "R2_ACCOUNT_ID")
+    access, secret, account = (os.environ.get(name, "") for name in names)
+    if not (access and secret):
+        raise CustodyError(f"{names[0]} and {names[1]} are not set")
+    return r2.Bucket(account, name, (access, secret))
+
+
+def parse(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Read the command line."""
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("state-put").add_argument("--exports", type=Path, required=True)
+    commands.add_parser("state-check")
+    drill = commands.add_parser("state-drill")
+    drill.add_argument("--stack", choices=tuple(CONFIG_FILES), required=True)
+    drill.add_argument("--no-preview", action="store_true")
+    put = commands.add_parser("escrow-put")
+    put.add_argument("--bundle", type=Path, required=True)
+    reopen = commands.add_parser("escrow-open")
+    reopen.add_argument("--escrow-dir", required=True)
+    for command in (put, reopen):
+        command.add_argument(
+            "--environment", choices=tuple(CONFIG_FILES), required=True
+        )
+    for command in (drill, reopen):
+        command.add_argument("--identity", type=Path, required=True)
+    return parser.parse_args(argv)
+
+
+def run_state(args: argparse.Namespace) -> None:
+    """Run one of the state commands."""
+    bucket, now = open_bucket(STATE_BUCKET), r2.utc_now()
+    if args.command == "state-put":
+        passphrase = os.environ.get("PULUMI_CONFIG_PASSPHRASE", "")
+        state_put(bucket, args.exports, passphrase, now)
+    elif args.command == "state-check":
+        for stack in CONFIG_FILES:
+            item, _data = newest(bucket, stack, MAX_AGE_HOURS, now)
+            print(f"good: {item.key}")
+    else:
+        key = identity(args.identity)
+        _item, data = newest(bucket, args.stack, MAX_AGE_HOURS, now)
+        state_drill(open_copy(data, key), args.stack, not args.no_preview)
+
+
+def run_escrow(args: argparse.Namespace, prompt: Prompt) -> None:
+    """Run one of the escrow commands."""
+    bucket = open_bucket(ESCROW_BUCKET)
+    if args.command == "escrow-put":
+        escrow_put(bucket, args.environment, args.bundle, prompt)
+    else:
+        escrow_open(bucket, args.environment, args.identity, args.escrow_dir, prompt)
+
+
+def main(argv: Sequence[str] | None = None, prompt: Prompt = getpass.getpass) -> int:
+    """Command line entry point."""
+    args = parse(argv)
+    try:
+        if args.command.startswith("state"):
+            run_state(args)
+        else:
+            run_escrow(args, prompt)
+    except (CustodyError, ClusterSecretsError, r2.R2Error) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

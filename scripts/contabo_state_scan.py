@@ -33,6 +33,8 @@ SECRET_NAMES = (
     "userdata",
     "oauth2pass",
 )
+# The settings of an OAuth login name a token, but hold only how long it lives.
+LIFETIME = re.compile(r"(\d+(ms|[smh]))+")
 HEX_32 = re.compile(r"[0-9a-f]{32}")
 
 
@@ -81,7 +83,10 @@ def _reasons(
     if "PRIVATE KEY-----" in text:
         yield "private key block"
     # A number under such a name is the id of a stored secret, not its value.
-    if text and not text.isdigit() and _secret_name(path):
+    harmless = text.isdigit() or (
+        path[-1].endswith("Lifetime") and LIFETIME.fullmatch(text)
+    )
+    if text and not harmless and _secret_name(path):
         yield "plain value under a secret name"
 
 

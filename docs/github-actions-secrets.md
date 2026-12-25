@@ -51,6 +51,10 @@ one consumer is the edge pass of the nightly `drift` job of
 `contabo-drift.yml`, which checks that branch policy before reading it. See
 `docs/cloudflare-access.md`, "Tokens".
 
+The environments `backup-copy` (`SOURCE_*`, `COPY_*`), `state-copy` (`CUSTODY_*`) and `mail-relay` (`MAIL_RELAY_API_KEY`) admit only `main` and have no
+reviewer, because their jobs run on a schedule. They do not exist yet. Each job is off until its repository variable is `true`:
+`BACKUP_COPY_ENABLED`, `STATE_COPY_ENABLED`, `MAIL_RELAY_USAGE_ENABLED` ([Backup copy](backup-copy.md), [Custody](custody.md), [Mail relay](mail-relay.md)).
+
 Issue 438 adds the environment `release` (`main` only, no reviewer) with one secret,
 `RELEASE_APP_PRIVATE_KEY`, the key of the App `vilna-release`. Its consumers are
 the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.yml` and the job

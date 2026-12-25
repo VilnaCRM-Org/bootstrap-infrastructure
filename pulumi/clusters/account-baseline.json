@@ -1,0 +1,243 @@
+{
+  "note": "The checked list of the provider accounts (S36.21, S36.24). Names, scopes and dates only, never a secret value. See docs/account-baseline.md.",
+  "notUsed": {
+    "Pulumi Cloud": "The state is in Cloudflare R2 (owner, 2026-12-17), so no account and no token exists",
+    "AWS": "No resource is used; only the registration of the domains is still there (manual item registrar). PM-199 to PM-201 (GuardDuty, Security Hub, AWS Config) are accepted exceptions of the parity matrix; only the owner's signature of S0.13 closes them"
+  },
+  "github": {
+    "organization": "VilnaCRM-Org",
+    "repository": "VilnaCRM-Org/bootstrap-infrastructure",
+    "environments": [
+      "contabo-prod",
+      "contabo-test"
+    ],
+    "ruleset": {
+      "name": "main",
+      "ref": "~DEFAULT_BRANCH",
+      "rules": [
+        "code_scanning",
+        "deletion",
+        "non_fast_forward",
+        "pull_request",
+        "required_status_checks"
+      ],
+      "minApprovals": 2,
+      "bypassUsers": [
+        9444106
+      ]
+    }
+  },
+  "cloudflare": {
+    "accountId": "fb15399f7f93bedd6ccff4e5b0f27f43",
+    "zones": {
+      "test": "d8065539a4e1bf7bbeae51f9af365e3f",
+      "prod": "ab691b1703ae35c31088fc45151b08fb"
+    },
+    "tokens": {
+      "vilnacrm-pulumi-state-r2": [
+        {
+          "groups": [
+            "Workers R2 Storage Bucket Item Read",
+            "Workers R2 Storage Bucket Item Write"
+          ],
+          "on": "bucket:eu:vilnacrm-pulumi-state"
+        }
+      ],
+      "contabo-clusters-r2-read": [
+        {
+          "groups": [
+            "Workers R2 Storage Read"
+          ],
+          "on": "account"
+        }
+      ],
+      "contabo-clusters-r2-admin": [
+        {
+          "groups": [
+            "Workers R2 Storage Write"
+          ],
+          "on": "account"
+        }
+      ],
+      "contabo-clusters-test-admin": [
+        {
+          "groups": [
+            "Access: Apps and Policies Write",
+            "Cloudflare Tunnel Write",
+            "Workers R2 Storage Write"
+          ],
+          "on": "account"
+        },
+        {
+          "groups": [
+            "Cache Settings Write",
+            "DNS Write",
+            "Zone Settings Write",
+            "Zone WAF Write"
+          ],
+          "on": "zone:test"
+        }
+      ],
+      "contabo-clusters-prod-admin": [
+        {
+          "groups": [
+            "Access: Apps and Policies Write",
+            "Cloudflare Tunnel Write",
+            "Workers R2 Storage Write"
+          ],
+          "on": "account"
+        },
+        {
+          "groups": [
+            "Cache Settings Write",
+            "DNS Write",
+            "Zone Settings Write",
+            "Zone WAF Write"
+          ],
+          "on": "zone:prod"
+        }
+      ],
+      "contabo-clusters-test-edge-read": [
+        {
+          "groups": [
+            "Access: Apps and Policies Read",
+            "Cloudflare Tunnel Read"
+          ],
+          "on": "account"
+        },
+        {
+          "groups": [
+            "Cache Settings Read",
+            "DNS Read",
+            "Zone Read",
+            "Zone Settings Read",
+            "Zone WAF Read"
+          ],
+          "on": "zone:test"
+        }
+      ],
+      "contabo-clusters-prod-edge-read": [
+        {
+          "groups": [
+            "Access: Apps and Policies Read",
+            "Cloudflare Tunnel Read"
+          ],
+          "on": "account"
+        },
+        {
+          "groups": [
+            "Cache Settings Read",
+            "DNS Read",
+            "Zone Read",
+            "Zone Settings Read",
+            "Zone WAF Read"
+          ],
+          "on": "zone:prod"
+        }
+      ],
+      "k3s-etcd-main": [
+        {
+          "groups": [
+            "Workers R2 Storage Bucket Item Read",
+            "Workers R2 Storage Bucket Item Write"
+          ],
+          "on": "bucket:default:backups-etcd"
+        }
+      ],
+      "k3s-etcd-rehearsal": [
+        {
+          "groups": [
+            "Workers R2 Storage Bucket Item Read",
+            "Workers R2 Storage Bucket Item Write"
+          ],
+          "on": "bucket:default:backups-etcd-rehearsal"
+        }
+      ]
+    },
+    "temporaryTokens": {
+      "vilnacrm-account-baseline": [
+        {
+          "groups": [
+            "Account API Tokens Read",
+            "Account Settings Read"
+          ],
+          "on": "account"
+        }
+      ]
+    }
+  },
+  "manual": [
+    {
+      "id": "github-tokens",
+      "provider": "GitHub",
+      "what": "Organization settings, Personal access tokens: every token has an end date, a known owner and only the repositories it needs. Classic tokens are not allowed",
+      "why": "The API shows them only to a GitHub App",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    },
+    {
+      "id": "github-sign-in",
+      "provider": "GitHub",
+      "what": "A sign-in without the second factor is refused, and each owner has their recovery codes offline",
+      "why": "Only a person can sign in",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    },
+    {
+      "id": "cloudflare-user-tokens",
+      "provider": "Cloudflare",
+      "what": "My Profile, API Tokens, for each member: no user token, and the global API key is not used anywhere",
+      "why": "No account token can read what belongs to a user",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    },
+    {
+      "id": "cloudflare-sign-in",
+      "provider": "Cloudflare",
+      "what": "A sign-in without the second factor is refused, and each member has their recovery codes offline",
+      "why": "Only a person can sign in",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    },
+    {
+      "id": "cloudflare-audit-log",
+      "provider": "Cloudflare",
+      "what": "Manage Account, Audit Log: no change that nobody knows since the last review",
+      "why": "A machine cannot know what was meant",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    },
+    {
+      "id": "contabo-sign-in",
+      "provider": "Contabo",
+      "what": "Two-factor login is on, a sign-in without it is refused, and no other user exists",
+      "why": "The API of Contabo has no answer for it",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    },
+    {
+      "id": "contabo-api",
+      "provider": "Contabo",
+      "what": "Customer panel, API: one API user, used only by the four organization secrets CONTABO_*",
+      "why": "The API of Contabo has no answer for it",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    },
+    {
+      "id": "registrar",
+      "provider": "Registrar of the domains",
+      "what": "The account that holds vilnacrm.com and vilnacrmtest.com has a second factor, a known owner and automatic renewal. Until a move that is AWS Route53 Domains",
+      "why": "It is outside the code",
+      "owner": "@Kravalg",
+      "maxAgeDays": 90,
+      "checked": null
+    }
+  ]
+}

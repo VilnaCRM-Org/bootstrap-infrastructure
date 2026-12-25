@@ -60,6 +60,14 @@ config:
     enabled: true
     # The same for the CRM on app.vilnacrmtest.com, before it serves (issue 417).
     app: true
+  # Public DNS records of the mail relay (issue 774), off. The two DKIM targets and
+  # the code come from the relay account; steps in docs/mail-relay.md. No key here.
+  contabo-clusters:mail:
+    enabled: false
+    relay: brevo
+    verification: REPLACE_WITH_BREVO_CODE
+    dkim: [REPLACE_WITH_DKIM_1_TARGET, REPLACE_WITH_DKIM_2_TARGET]
+    dmarc: none
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,

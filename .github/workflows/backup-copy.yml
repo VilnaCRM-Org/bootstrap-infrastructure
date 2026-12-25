@@ -1,0 +1,108 @@
+name: Backup Copy
+
+# Issue 696 (S36.14). Copies the etcd snapshots of prod into the locked bucket
+# `backups-copy-locked`, and fails when a snapshot is older than an hour and has no
+# copy. k3s writes them at 0, 6, 12 and 18 o'clock UTC, so the job runs twice after
+# each. The databases are copied in the cluster (charts/backup-copy), because their
+# objects need a key that GitHub does not have. Runbook: docs/backup-copy.md.
+#
+# Off until the repository variable BACKUP_COPY_ENABLED is `true`. The environment
+# `backup-copy` holds one token for each bucket and accepts only the branch `main`.
+
+on:
+  schedule:
+    - cron: '14,44 0,6,12,18 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: backup-copy
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  copy:
+    name: Copy the etcd snapshots
+    needs: dispatch-guard
+    if: >-
+      vars.BACKUP_COPY_ENABLED == 'true' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: backup-copy
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      # The script needs only the standard library.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Copy what is missing, then check
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          SOURCE_ACCESS_KEY_ID: ${{ secrets.SOURCE_ACCESS_KEY_ID }}
+          SOURCE_SECRET_ACCESS_KEY: ${{ secrets.SOURCE_SECRET_ACCESS_KEY }}
+          COPY_ACCESS_KEY_ID: ${{ secrets.COPY_ACCESS_KEY_ID }}
+          COPY_SECRET_ACCESS_KEY: ${{ secrets.COPY_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          python3 scripts/backup_copy.py copy --bucket backups-etcd --go
+          python3 scripts/backup_copy.py check --bucket backups-etcd
+
+  alert:
+    name: Open or close the alert issue (no credentials)
+    needs: [dispatch-guard, copy]
+    if: >-
+      always() &&
+      needs.dispatch-guard.result == 'success' &&
+      needs.copy.result != 'skipped' &&
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Raise the issue on a failed copy, else close it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COPY_RESULT: ${{ needs.copy.result }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          run_url="${GITHUB_SERVER_URL}/${repo}/actions/runs/${GITHUB_RUN_ID}"
+          title="Copy of the backups failed or is late"
+          label="backup-copy"
+          gh label create "${label}" --repo "${repo}" --force --color B60205 \
+            --description "The locked copy of the backups failed or is late" > /dev/null
+          number="$(gh issue list --repo "${repo}" --state open --label "${label}" \
+            --json number,title --limit 100 | jq -r --arg title "${title}" \
+            '[.[] | select(.title == $title)] | sort_by(.number) | (.[0].number // empty)')"
+          if [ "${COPY_RESULT}" = success ]; then
+            if [ -n "${number}" ]; then
+              gh issue close "${number}" --repo "${repo}" \
+                --comment "The copy is good again: ${run_url}"
+            fi
+            exit 0
+          fi
+          body="Copy of this run: ${COPY_RESULT}. Run: ${run_url}. Runbook: docs/backup-copy.md."
+          if [ -n "${number}" ]; then
+            gh issue comment "${number}" --repo "${repo}" --body "${body}"
+          else
+            gh issue create --repo "${repo}" --title "${title}" --body "${body}" \
+              --label "${label}"
+          fi

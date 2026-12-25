@@ -126,6 +126,10 @@ only `pulumi/clusters`. See [Contabo provider](contabo-provider.md). The R2 buck
 and the scoped Cloudflare tokens are described in the
 [R2 buckets runbook](r2-buckets.md).
 
+Recovery: [Locked copy of the backups](backup-copy.md), [Custody of state and sealing keys](custody.md) and the ordered list of
+[Live drills](runbooks/live-drills.md). Accounts: [Account baseline](account-baseline.md) and [First-week acceptance](runbooks/first-week-acceptance.md)
+of the servers. Mail: [Mail relay](mail-relay.md).
+
 Cluster bootstrap secrets (k3s token, WireGuard and sealing keys, Argo CD GitHub App), their owner commands and the custody record are in [Cluster secrets](cluster-secrets.md).
 
 The Cloudflare Tunnel, the Access policies for admin `kubectl`, the in-cluster

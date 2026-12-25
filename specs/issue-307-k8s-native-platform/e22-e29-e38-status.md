@@ -10,6 +10,8 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 - **Needs live or owner**: only a live cluster or a person can go on.
 - **Waits**: for the pull request or story that is named.
 
+The later state of S29.1, S29.4, S38.4, S38.7, S38.10 and S38.12 is in [hosting-recovery-status.md](hosting-recovery-status.md).
+
 ## E22 Database operations (#325)
 
 | Story | State | Reason or next step |

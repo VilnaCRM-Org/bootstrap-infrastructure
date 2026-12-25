@@ -190,7 +190,7 @@ def test_an_unencrypted_secret_fails_the_job_after_the_upload() -> None:
 def test_alert_job_reports_failures_and_missed_runs_without_a_secret() -> None:
     """S39.6: a failed or stale backup opens an issue; a good run closes it."""
     job = JOBS["alert"]
-    assert job["needs"] == ["dispatch-guard", "backup"]
+    assert job["needs"] == ["dispatch-guard", "backup", "copy"]
     assert job["if"].startswith("always()")
     assert job["permissions"] == {
         "actions": "read",
@@ -219,7 +219,9 @@ esac
 """
 
 
-def _alert(tmp_path: Path, result: str, runs: str, issues: str) -> set[str]:
+def _alert(
+    tmp_path: Path, result: str, runs: str, issues: str, copied: str = "skipped"
+) -> set[str]:
     """Run the alert script with a fake gh and return its issue commands."""
     tool = tmp_path / "gh"
     tool.write_text(FAKE_GH, "utf-8")
@@ -238,6 +240,7 @@ def _alert(tmp_path: Path, result: str, runs: str, issues: str) -> set[str]:
         "GITHUB_RUN_ID": "9",
         "MAX_GAP_HOURS": "30",
         "BACKUP_RESULT": result,
+        "COPY_RESULT": copied,
     }
     script = JOBS["alert"]["steps"][-1]["run"]
     subprocess.run(["bash", "-c", script], env=environment, check=True)
@@ -282,3 +285,28 @@ def test_runs_for_both_stacks_via_a_matrix() -> None:
     """Both the test and prod stacks are backed up."""
     assert JOBS["backup"]["strategy"]["matrix"]["stack"] == ["test", "prod"]
     assert JOBS["backup"]["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.parametrize(
+    ("copied", "expected"),
+    [("success", set()), ("failure", {"issue create"}), ("", {"issue create"})],
+)
+def test_a_failed_copy_raises_the_issue(
+    tmp_path: Path, copied: str, expected: set[str]
+) -> None:
+    """S1.14: a copy that is old, damaged or not written is an alert."""
+    assert _alert(tmp_path, "success", _runs(24, "success"), "[]", copied) == expected
+
+
+def test_the_copy_for_the_custodians_is_off_and_runs_only_on_main() -> None:
+    """S39.6: a switch, one environment, and its secrets in one step only."""
+    job = JOBS["copy"]
+    assert "vars.STATE_COPY_ENABLED == 'true'" in job["if"]
+    assert "github.ref == 'refs/heads/main'" in job["if"]
+    assert job["environment"] == "state-copy"
+    assert job["permissions"] == {"contents": "read"}
+    *others, last = job["steps"]
+    assert all("secrets." not in yaml.safe_dump(step) for step in others)
+    assert last["run"].index("state-put") < last["run"].index("state-check")
+    for step in others:
+        assert "uses" not in step or "@" in step["uses"]

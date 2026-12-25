@@ -4250,3 +4250,156 @@ def test_preview_command_checks_the_r2_account(tmp_path: Path) -> None:
         preview = _write(tmp_path, "p.json", {"steps": [step]})
         argv = ["preview", "--input", str(preview), "--stack-config", str(path)]
         assert guard.main(argv) == code
+
+
+# ----------------------------------------------- mail relay records (issue 774)
+
+MAIL = {
+    "enabled": True,
+    "relay": "brevo",
+    "verification": "brevo-code:" + "ab" * 16,
+    "dkim": ["b1.example.dkim.brevo.com", "b2.example.dkim.brevo.com"],
+    "dmarc": "none",
+}
+MAIL_ZONE = {"zoneId": ZT_ZONE, "zoneName": ZT_ZONE_NAME}
+
+
+def _mail_config(zone: Any = None, **mail: Any) -> Any:
+    extra = {
+        "contabo-clusters:zeroTrust": MAIL_ZONE if zone is None else zone,
+        "contabo-clusters:mail": MAIL | mail,
+    }
+    return guard.parse_stack_config(_stack_yaml(MAIN_NODES, **extra), "main")
+
+
+def _mail_steps(op: str = "create") -> list[Any]:
+    dmarc = '"v=DMARC1; p=none; rua=mailto:rua@dmarc.brevo.com"'
+    records = {
+        "spf": ("", "TXT", '"v=spf1 include:spf.brevo.com ~all"'),
+        "verification": ("", "TXT", f'"{MAIL["verification"]}"'),
+        "dkim-1": ("brevo1._domainkey.", "CNAME", "b1.example.dkim.brevo.com"),
+        "dkim-2": ("brevo2._domainkey.", "CNAME", "b2.example.dkim.brevo.com"),
+        "dmarc": ("_dmarc.", "TXT", dmarc),
+    }
+    return [
+        _zt_content_step(
+            guard.DNS_RECORD_TYPE,
+            f"mail-dns-{key}",
+            {
+                "zoneId": ZT_ZONE,
+                "name": f"{prefix}{ZT_ZONE_NAME}",
+                "type": kind,
+                "ttl": 1,
+                "proxied": False,
+                "content": content,
+            },
+            op,
+        )
+        for key, (prefix, kind, content) in records.items()
+    ]
+
+
+def _mail_findings(steps: list[Any], config: Any = None) -> list[str]:
+    document = {"steps": steps}
+    return [
+        *guard.check_preview(document).findings,
+        *guard.check_zero_trust(document, config or _mail_config()).findings,
+    ]
+
+
+@pytest.mark.parametrize("op", ["create", "update", "same"])
+def test_the_declared_mail_records_pass(op: str) -> None:
+    assert _mail_findings(_mail_steps(op)) == []
+
+
+def test_mail_records_pass_beside_the_tunnel_records() -> None:
+    settings = MAIL_ZONE | {
+        "enabled": True,
+        "accessGithubTeam": ZT_TEAM,
+        "accessIdentityProviderId": ZT_IDP,
+    }
+    extra = {
+        "contabo-clusters:cloudflareAccountId": ZT_ACCOUNT,
+        "contabo-clusters:zeroTrust": settings,
+        "contabo-clusters:mail": MAIL,
+    }
+    config = guard.parse_stack_config(_stack_yaml(MAIN_NODES, **extra), "main")
+    steps = [*_zt_context(), *_good_zt_steps(), *_mail_steps()]
+    assert _mail_findings(steps, config) == []
+
+
+@pytest.mark.parametrize(
+    ("index", "change", "reason"),
+    [
+        (0, {"content": '"v=spf1 +all"'}, "content"),
+        (0, {"name": f"other.{ZT_ZONE_NAME}"}, "name"),
+        (0, {"zoneId": "other"}, "zoneId"),
+        (1, {"content": '"google-site-verification=x"'}, "content"),
+        (2, {"content": "b1.evil.test"}, "content"),
+        (2, {"proxied": True}, "with proxied false"),
+        (2, {"type": "A"}, "must be a CNAME"),
+        (4, {"content": '"v=DMARC1; p=reject"'}, "content"),
+        (4, {"comment": "x"}, "comment"),
+    ],
+)
+def test_a_changed_mail_record_is_refused(
+    index: int, change: dict[str, Any], reason: str
+) -> None:
+    steps = _mail_steps()
+    steps[index]["newState"]["inputs"] |= change
+    assert any(reason in finding for finding in _mail_findings(steps))
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        _mail_config(enabled=False),
+        _mail_config(enabled="true"),
+        _mail_config(verification="REPLACE_WITH_BREVO_CODE"),
+        _mail_config(dkim=["b1.example.dkim.brevo.com"]),
+        _mail_config(dkim="b1.example.dkim.brevo.com"),
+        _mail_config(zone={"zoneName": ZT_ZONE_NAME}),
+        _mail_config(zone={"zoneId": ZT_ZONE}),
+    ],
+)
+def test_no_mail_record_passes_while_it_is_off_or_not_complete(config: Any) -> None:
+    assert guard.mail_expected(config) == {}
+    findings = _mail_findings(_mail_steps(), config)
+    assert len([f for f in findings if "declared by the committed" in f]) == 5
+
+
+def test_another_text_record_is_still_refused_with_mail_on() -> None:
+    step = _mail_steps()[0]
+    step["urn"] = _zt_urn(guard.DNS_RECORD_TYPE, "mail-dns-other")
+    findings = _mail_findings([step])
+    assert any("it must be CNAME" in finding for finding in findings)
+    assert any("proxied must be true" in finding for finding in findings)
+    assert any("declared by the committed" in finding for finding in findings)
+
+
+@pytest.mark.parametrize(
+    "mail",
+    [
+        {"key": "x"},
+        {"relay": "other"},
+        {"dmarc": "off"},
+        {"verification": "v=spf1 +all"},
+        {"dkim": ["b1.example.dkim.brevo.com", "evil.test"]},
+        {"dkim": ["b1.example.dkim.brevo.com.evil.test", "b2.brevo.com"]},
+    ],
+)
+def test_a_wrong_mail_config_is_refused(mail: dict[str, Any]) -> None:
+    with pytest.raises(guard.GuardInputError, match="mail"):
+        _mail_config(**mail)
+
+
+def test_mail_must_be_an_object() -> None:
+    text = _stack_yaml(MAIN_NODES, **{"contabo-clusters:mail": True})
+    with pytest.raises(guard.GuardInputError, match="must be an object"):
+        guard.parse_stack_config(text, "main")
+
+
+@pytest.mark.parametrize("stack", ["main", "rehearsal"])
+def test_mail_is_off_in_both_committed_stacks(stack: str) -> None:
+    path = ROOT / "pulumi" / "clusters" / f"Pulumi.{stack}.yaml"
+    assert guard.load_stack_config(path).mail is None

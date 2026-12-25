@@ -12,6 +12,8 @@ config:
   github:owner: VilnaCRM-Org
   contabo-state-backend:accountId: fb15399f7f93bedd6ccff4e5b0f27f43
   contabo-state-backend:repositoryId: "1098568429"
+  # Tokens of the copy jobs (docs/backup-copy.md, docs/custody.md). Off.
+  contabo-state-backend:copies: false
   # Cloudflare zone ids (issues 751, 691) for the zone policy (DNS, Zone
   # Settings and Zone WAF Write) of the per-environment clusters admin tokens.
   # While a value is a placeholder, the token is declared without its zone

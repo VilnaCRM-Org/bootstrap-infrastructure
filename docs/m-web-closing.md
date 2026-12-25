@@ -113,12 +113,12 @@ To differ, name the number and your answer. Claude then changes the text of the 
 14. Custody and restore:
     - Name two custodians, run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
       [Cluster secrets](cluster-secrets.md) (S1.9).
-    - Give Claude the two **public** keys. Make an R2 token with "Object Read & Write" for the bucket `pulumi-state-backup` only.
-      Claude then adds the copy to the daily job (S39.6).
-    - Then once a month: import the newest copy with a custodian key into an empty file backend, and run `pulumi preview` with
-      the Contabo credentials. It must show no difference (S39.6).
+    - Switch the copy for the custodians on: [Custody](custody.md#switch-it-on) (S39.6).
+    - Then once a month the drill [`state-restore`](runbooks/live-drills.md#state-restore) (S39.6).
 
 ### Drills
+
+[Live drills](runbooks/live-drills.md) has these and all others in one order, with the downtime, the way back and the stop conditions.
 
 Steps 16 to 18 need kube access, and nobody has it yet. Make it first, beginning with test:
 [Personal kube credentials](cloudflare-access.md#personal-kube-credentials).
@@ -142,6 +142,8 @@ Steps 16 to 18 need kube access, and nobody has it yet. Make it first, beginning
     same secret in another namespace must not. Use `cert-manager` and `observability` for the two, because the controller works
     only there (S1.9).
 19. Make an R2 token with "Object Read & Write" for the bucket `backups-copy-locked` only. Put an empty object there and delete it:
-    the lock must refuse. Revoke the token. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
+    the lock must refuse. Revoke the token. The drill [`backup-lock`](runbooks/live-drills.md#backup-lock) does it. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
 20. Start `contabo-state-backup.yml` by hand and cancel the run while the export works. The issue "Contabo state backup failed
-    or is stale" must open. Start it again: the issue must close. Record both runs (S39.6).
+    or is stale" must open. Start it again: the issue must close. Record both runs (S39.6). The first half was seen on 2026-12-25: run
+    [51759920593](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51759920593) failed and opened
+    [#937](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/937).

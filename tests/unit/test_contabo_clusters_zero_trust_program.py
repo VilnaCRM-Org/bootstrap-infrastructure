@@ -1436,6 +1436,9 @@ def test_program_second_output_format_is_refused() -> None:
     )
 
 
+# The mail records (issue 774) are the one other site of a DNS record, exactly once. The
+# guard compares each of them with the committed config, like every other record.
+MAIL_SITE = {"_mail.py": ["DnsRecord is declared outside _zero_trust.py"]}
 CLUSTER_MODULES = sorted(
     path for path in CLUSTERS_DIR.glob("*.py") if path.name != "_zero_trust.py"
 )
@@ -1446,7 +1449,8 @@ def test_no_other_cluster_module_declares_zero_trust_or_dns_resources(
     path: Path,
 ) -> None:
     """Existing sites are pinned by count: none outside ``_zero_trust.py``."""
-    assert sibling_module_problems(path.read_text(encoding="utf-8")) == []
+    problems = sibling_module_problems(path.read_text(encoding="utf-8"))
+    assert problems == MAIL_SITE.get(path.name, [])
 
 
 @pytest.mark.parametrize(

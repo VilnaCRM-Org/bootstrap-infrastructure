@@ -160,7 +160,7 @@ class FakeRunError(Exception):
 class Recorder:
     """Everything the program declared through the fake modules."""
 
-    config: dict[str, str]
+    config: dict[str, Any]
     dry_run: bool
     resources: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
     exports: dict[str, Any] = field(default_factory=dict)
@@ -205,6 +205,9 @@ def _fake_modules(recorder: Recorder) -> dict[str, types.ModuleType]:
             return recorder.config[key]
 
         require_object = require
+
+        def get_bool(self, key: str) -> bool | None:
+            return recorder.config.get(key)
 
     pulumi.Config = Config  # type: ignore[attr-defined]
     pulumi.RunError = FakeRunError  # type: ignore[attr-defined]
@@ -269,6 +272,7 @@ def _run_program(
     group_names: tuple[str, ...] | None = None,
     scoped_groups: tuple[tuple[str, list[str]], ...] | None = None,
     zone_ids: dict[str, str] | None = None,
+    copies: bool = False,
 ) -> Recorder:
     """Execute the program from its real path against the fake modules."""
     recorder = Recorder(
@@ -276,6 +280,7 @@ def _run_program(
             "accountId": ACCOUNT,
             "repositoryId": repository_id,
             "zoneIds": ZONES if zone_ids is None else zone_ids,
+            "copies": copies,
         },
         dry_run=dry_run,
     )
@@ -891,6 +896,7 @@ def test_stack_config_sets_the_github_owner_and_no_secret() -> None:
     assert config["contabo-state-backend:accountId"] == ACCOUNT
     assert set(config["contabo-state-backend:zoneIds"]) == {"test", "prod"}
     zone_ids = config.pop("contabo-state-backend:zoneIds")
+    assert config.pop("contabo-state-backend:copies") is False
     assert all(isinstance(value, str) for value in config.values())
     # Placeholder until owner step 2 commits the real (non-secret) zone ids.
     assert all(
@@ -936,3 +942,51 @@ def test_requirements_pin_an_exact_pulumi_cloudflare_6x_release() -> None:
     major, _minor, _patch = pins["pulumi-cloudflare"].split(".")
     assert major == "6"
     assert pins["pulumi"] == "3.223.0"
+
+
+def test_the_copy_jobs_get_one_token_for_each_bucket_behind_the_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issues 696 and 766: the switch only adds, and it is committed as off."""
+    committed = yaml.safe_load((PROGRAM_DIR / "Pulumi.state.yaml").read_text("utf-8"))
+    assert committed["config"]["contabo-state-backend:copies"] is False
+    names = {(kind, name) for kind, name, _kw in _run_program(monkeypatch).resources}
+    recorder = _run_program(monkeypatch, copies=True)
+    added = [r for r in recorder.resources if (r[0], r[1]) not in names]
+    assert len(added) == len(recorder.resources) - len(names) == 13
+    assert all(kw["opts"]["protect"] is True for _kind, _name, kw in added)
+    for name, bucket, groups in (
+        ("backup-copy-etcd-read", "backups-etcd", ["id-0"]),
+        ("backup-copy-locked", "backups-copy-locked", ["id-0", "id-1"]),
+        ("state-copy", "pulumi-state-backup", ["id-0", "id-1"]),
+    ):
+        (policy,) = _token(recorder, name)["policies"]
+        assert policy["permission_groups"] == [{"id": group} for group in groups]
+        assert policy["resources"] == _resources(
+            f"com.cloudflare.edge.r2.bucket.{ACCOUNT}_default_{bucket}"
+        )
+    secrets = {
+        key: value.value
+        for key, value in _env_secrets(recorder).items()
+        if key[0] in ("backup-copy", "state-copy") and value.secret
+    }
+    assert secrets == {
+        (environment, f"{role}_{suffix}"): value
+        for environment, role, name in (
+            ("backup-copy", "SOURCE", "backup-copy-etcd-read"),
+            ("backup-copy", "COPY", "backup-copy-locked"),
+            ("state-copy", "CUSTODY", "state-copy"),
+        )
+        for suffix, value in (
+            ("ACCESS_KEY_ID", f"{name}-id"),
+            (
+                "SECRET_ACCESS_KEY",
+                hashlib.sha256(f"fake-value-{name}".encode()).hexdigest(),
+            ),
+        )
+    }
+    branches = {
+        kw["environment"]: kw["branch_pattern"]
+        for kw in recorder.of_kind("BranchPolicy")
+    }
+    assert branches["backup-copy"] == branches["state-copy"] == "main"

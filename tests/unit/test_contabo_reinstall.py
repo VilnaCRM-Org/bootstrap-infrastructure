@@ -34,6 +34,7 @@ from cryptography.x509.oid import NameOID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
+import _sigv4  # noqa: E402
 import contabo_reinstall as ri  # noqa: E402
 import contabo_stack as stack  # noqa: E402
 
@@ -726,7 +727,7 @@ def test_header_signature_matches_the_aws_documentation_vector() -> None:
 
 def test_signing_key_and_canonical_forms() -> None:
     """Keys and queries are encoded the SigV4 way."""
-    assert len(ri.signing_key("s", "20130524", "auto", "s3")) == 32
+    assert len(_sigv4.signing_key("s", "20130524", "auto", "s3")) == 32
     assert ri.canonical_query({"b": "a b", "a": "x/y~"}) == "a=x%2Fy~&b=a%20b"
     assert ri.canonical_path("/b/k e/y.json") == "/b/k%20e/y.json"
 

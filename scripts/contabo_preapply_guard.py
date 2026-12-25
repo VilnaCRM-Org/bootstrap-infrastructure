@@ -171,6 +171,23 @@ ZT_TEAM_DOMAIN = re.compile(
     r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 )
 EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
+# Issue 774: the public mail records of ``pulumi/clusters/_mail.py``. They are the only
+# records that are not a proxied CNAME to a tunnel; ``check_zero_trust`` compares the
+# values with the committed config.
+MAIL_RELAY = "brevo"
+MAIL_VERIFICATION = re.compile(r"brevo-code:[0-9a-f]{32}")
+MAIL_DKIM_TARGET = re.compile(r"[a-z0-9][a-z0-9.-]{0,200}\.brevo\.com")
+MAIL_DMARC_POLICIES = ("none", "quarantine", "reject")
+MAIL_SPF = "v=spf1 include:spf.brevo.com ~all"
+MAIL_DMARC = "v=DMARC1; p={policy}; rua=mailto:rua@dmarc.brevo.com"
+MAIL_SETTING_KEYS = frozenset({"enabled", "relay", "verification", "dkim", "dmarc"})
+MAIL_RECORD_TYPES = {
+    "mail-dns-spf": "TXT",
+    "mail-dns-verification": "TXT",
+    "mail-dns-dkim-1": "CNAME",
+    "mail-dns-dkim-2": "CNAME",
+    "mail-dns-dmarc": "TXT",
+}
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
 UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
@@ -238,6 +255,7 @@ ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
 EDGE_TLS_KEY = f"{CONFIG_NAMESPACE}:edgeTls"
 EDGE_CACHE_KEY = f"{CONFIG_NAMESPACE}:edgeCache"
+MAIL_KEY = f"{CONFIG_NAMESPACE}:mail"
 ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -917,6 +935,15 @@ class StackNode:
 
 
 @dataclass(frozen=True)
+class MailConfig:
+    """The public DNS values of the mail relay in one committed stack file."""
+
+    verification: str
+    dkim: tuple[str, str]
+    dmarc: str
+
+
+@dataclass(frozen=True)
 class StackConfig:
     """The non-secret config of one committed ``Pulumi.<stack>.yaml`` file."""
 
@@ -939,6 +966,8 @@ class StackConfig:
     edge_tls_enabled: bool = False
     edge_cache_enabled: bool = False
     edge_cache_app: bool = False
+    # ``mail`` (issue 774); None while its switch is off or a value is a placeholder.
+    mail: MailConfig | None = None
     cluster_rebuild: int | None = None
     # Declared public host keys (issue 416) in the program's fixed order; empty
     # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
@@ -1222,6 +1251,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_tls_enabled=_edge_tls_enabled(config),
         edge_cache_enabled=_edge_cache_enabled(config),
         edge_cache_app=_edge_cache_app(config),
+        mail=_parse_mail(config, label),
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, stack, label),
         **_parse_status_page(config, stack, label),
@@ -1395,6 +1425,56 @@ def _edge_cache_app(config: Mapping[str, Any]) -> bool:
         and isinstance(edge_cache, Mapping)
         and edge_cache.get("app") is True
     )
+
+
+def _mail_values(raw: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the verification code and both DKIM targets, or none if not a pair."""
+    dkim = raw.get("dkim")
+    if not isinstance(dkim, list) or len(dkim) != 2:
+        return ()
+    return (raw.get("verification"), *dkim)
+
+
+def _mail_ready(raw: Mapping[str, Any]) -> bool:
+    """Return True when the switch is on and every value is committed."""
+    values = _mail_values(raw)
+    return (
+        raw.get("enabled") is True
+        and bool(values)
+        and all(_is_committed(item) for item in values)
+    )
+
+
+def _parse_mail(config: Mapping[str, Any], label: str) -> MailConfig | None:
+    """Return the mail records of the stack (issue 774), or None while it is off.
+
+    Mirrors the program: only ``enabled: true`` counts, and a missing or a
+    placeholder value declares nothing. Any other value must have its exact form.
+    """
+    raw = config.get(MAIL_KEY)
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or set(raw) - MAIL_SETTING_KEYS:
+        raise GuardInputError(
+            f"{label} mail must be an object with only {sorted(MAIL_SETTING_KEYS)}"
+        )
+    if not _mail_ready(raw):
+        return None
+    policy = raw.get("dmarc")
+    if raw.get("relay") != MAIL_RELAY or policy not in MAIL_DMARC_POLICIES:
+        raise GuardInputError(
+            f"{label} mail.relay must be {MAIL_RELAY} and mail.dmarc one of "
+            f"{', '.join(MAIL_DMARC_POLICIES)}"
+        )
+    code, *targets = _mail_values(raw)
+    if not MAIL_VERIFICATION.fullmatch(code) or not all(
+        MAIL_DKIM_TARGET.fullmatch(target) for target in targets
+    ):
+        raise GuardInputError(
+            f"{label} mail.verification must be brevo-code:<32 hex digits> and "
+            "each mail.dkim target a name below brevo.com"
+        )
+    return MailConfig(code, (targets[0], targets[1]), str(policy))
 
 
 def _optional_string(value: object) -> str | None:
@@ -1741,10 +1821,24 @@ def canonical_rules(rules: object) -> str:
     return json.dumps(_normalized(rules), sort_keys=True, default=str)
 
 
+def _mail_shape_findings(urn: str, values: Mapping[str, Any]) -> list[str]:
+    """Require the fixed type of a mail record, and that it is not proxied."""
+    kind = MAIL_RECORD_TYPES[resource_name(urn)]
+    if values.get("type") == kind and values.get("proxied") is False:
+        return []
+    return [f"{urn} mail record must be a {kind} with proxied false"]
+
+
 def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host."""
+    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host.
+
+    A mail record (issue 774) has a fixed name and type instead and is never proxied;
+    ``check_zero_trust`` compares its values with the committed config.
+    """
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
+    if resource_name(urn) in MAIL_RECORD_TYPES:
+        return _mail_shape_findings(urn, values)
     findings = []
     if values.get("type") != "CNAME":
         findings.append(
@@ -2061,8 +2155,8 @@ ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT})
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
-    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, accessGithubTeam "
-    "and the declared nodes)"
+    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, "
+    "accessGithubTeam, mail and the declared nodes)"
 )
 
 
@@ -2317,6 +2411,36 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
             expected.update(_zt_access_expected(config, node, host, f"host-{node}"))
         expected.update(_zt_status_expected(config))
     return expected
+
+
+def mail_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
+    """Return the DNS records that the committed ``mail`` object declares."""
+    if config.mail is None or not (
+        _is_committed(config.zone_id) and _is_committed(config.zone_name)
+    ):
+        return {}
+    zone, mail = config.zone_name, config.mail
+    dmarc = MAIL_DMARC.format(policy=mail.dmarc)
+    records = {
+        "mail-dns-spf": (zone, f'"{MAIL_SPF}"'),
+        "mail-dns-verification": (zone, f'"{mail.verification}"'),
+        "mail-dns-dkim-1": (f"brevo1._domainkey.{zone}", mail.dkim[0]),
+        "mail-dns-dkim-2": (f"brevo2._domainkey.{zone}", mail.dkim[1]),
+        "mail-dns-dmarc": (f"_dmarc.{zone}", f'"{dmarc}"'),
+    }
+    return {
+        (DNS_RECORD_TYPE, key): _Expected(
+            {
+                "zoneId": config.zone_id,
+                "name": name,
+                "type": MAIL_RECORD_TYPES[key],
+                "ttl": 1,
+                "proxied": False,
+                "content": content,
+            }
+        )
+        for key, (name, content) in records.items()
+    }
 
 
 def _normalized(value: object) -> Any:
@@ -2628,9 +2752,10 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     computed value (``tunnel.id.apply(lambda _: "<other id>")``) is caught by
     review of the program diff on first-enable and add-node applies, and by the
     next preview, which compares the ``same`` step with literal ids.
-    Destructive steps are refused by ``check_preview``.
+    Destructive steps are refused by ``check_preview``. The mail records of
+    ``mail_expected`` (issue 774) are part of the same exact set.
     """
-    expected = zero_trust_expected(config)
+    expected = {**zero_trust_expected(config), **mail_expected(config)}
     steps = [
         step
         for step in preview_steps(document)
