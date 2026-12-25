@@ -19,7 +19,7 @@ Times without a date in this table are from 2026-12-24.
 | 7 | Done for test | Merged on 2026-12-25 at 19:20 ([bootstrap-infrastructure#919](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/919)), after the first release |
 | 8 | Done | The first release, [crm#457](https://github.com/VilnaCRM-Org/crm/pull/457), was merged on 2026-12-25 at 19:14. `https://app.vilnacrmtest.com/version.json` names its commit `eeb5353e`, and a missing file under `/static/` gives 404 with `no-store` twice |
 | 9 | In progress | The variable is set, and the [run](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51811249084) of 20:01 says `test serves eeb5353e`. Open: [crm#458](https://github.com/VilnaCRM-Org/crm/pull/458) with `missingChunksNotCached: true` and its release. The first release cannot go to prod, because it had no canary |
-| 10 | The pull request is prepared, the prod apply is open | |
+| 10 | Open until the checks of its row in part 3 are seen. First the prod apply, then the merge of the same pull request | |
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The website serves in prod since 2026-12-23, 23:33 Asia/Tbilisi ([Website launch](website-launch.md)). Before part 3 its
@@ -117,12 +117,23 @@ Do not stop between 11 and 14: nobody watches the CRM in prod in that time.
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
-| 10 | Claude, owner approves | Steps 5 and 6 for prod, one pull request: `/pulumi prod up`, then the merge on the same day. The apply is refused while an open issue has the label `contabo-drift-test`. Look at `tenancy-crm` before the merge, as in step 6. **Prod has no status page.** A person of the team sees the Applications in the [cluster view](cloudflare-access.md#cluster-view-in-prod), `https://cluster.vilnacrm.com` | The preview has 1 update, `edge-cache-static-no-store`, and nothing else. After the merge the website answers during the restart of Traefik, and `app` still shows the holding page. In the cluster view `namespaces`, `tenancy-crm`, `argo-rollouts-crm`, `edge` and `observability` are Synced and Healthy after about 10 minutes, and `argo-rollouts-crm` has two running pods on two nodes. The commit of step 13 starts a failed sync again | As there |
+| 10 | Claude, owner approves | Steps 5 and 6 for prod, one pull request: `/pulumi prod up`, then the merge on the same day. The apply is refused while an open issue has the label `contabo-drift-test`. The merge restarts Traefik in prod, so read [Before the merge of step 10](#before-the-merge-of-step-10) | The preview has 1 update, `edge-cache-static-no-store`, and nothing else. After the merge the website answers during the restart of Traefik, and `app` still shows the holding page. In the cluster view `namespaces`, `tenancy-crm`, `argo-rollouts-crm`, `edge` and `observability` are Synced and Healthy after about 10 minutes, and `argo-rollouts-crm` has two running pods on two nodes. Do not go on to step 11 before that. The next commit on `main`, of any content, starts a failed sync again | As there |
 | 11 | Owner | `gh variable delete CRM_PROMOTION_AUTOMATION_ENABLED -R VilnaCRM-Org/bootstrap-infrastructure` while no CRM run is in progress. The text `false` is not enough. The website keeps its own switch | `gh variable list -R VilnaCRM-Org/bootstrap-infrastructure` does not show it | Set it again, but not before 14 |
 | 12 | Claude | `git ls-remote https://github.com/VilnaCRM-Org/crm deploy/prod` | One line. **Without it do not go on** | Nothing changes |
 | 13 | Claude, owner merges | Only when the cache rule of step 10 is applied: pull request B for prod. DNS and the tunnel already lead `app` to the cluster since the launch of the website | The checks of step 8 on `app.vilnacrm.com`. **Use [two pull requests](#pull-request-b-serve)**: the second one 10 minutes after the first. The pods show only in the cluster view, so prepare the commit of the way back before the second one, and merge it at once when a check fails | [Holding page back](#holding-page-back) |
 | 14 | Owner | Set the variable again and start **Promote** with `service=crm` | The tag `prod/healthy-<commit>` in `crm` after about five minutes | [After a failed first release](#after-a-failed-first-release) |
 | 15 | Claude | Start **Contabo Site Probe**. Add an `uptime-check.yml` to `crm` for `https://app.vilnacrm.com`, like the one of `website` | Green | Remove the workflow |
+
+### Before the merge of step 10
+
+- **No canary of the website may run in prod, and none may start until 20 minutes after the start of the new Traefik pods**
+  ([why](edge.md#restart-traefik)). So merge only when the newest run of **Promote** for `website` promoted nothing or has its
+  verdict, and merge no release of the website from two hours before until 20 minutes after. A canary of the CRM in test does not
+  matter: that is another cluster.
+- Look at `tenancy-crm`, as in step 6: it must be Synced and Healthy **before** the merge.
+- **Prod has no status page.** A person of the team `infra-admins` sees the Applications and pods in the cluster view,
+  `https://cluster.vilnacrm.com`, after its [checks for prod](cloudflare-access.md#cluster-view-in-prod). Without the view nobody
+  can see from outside whether the controller runs.
 
 ### What `crm` must bring
 
@@ -175,6 +186,9 @@ One new commit, never a revert of pull request B:
 3. In the same commit the chart tests that compare the committed values. For test these are "the committed test page is parked, so
    its pods run and it has no route" of the holding page, and "the test Gateway serves the test hosts and admits website-test" and
    "the entry point of the load is on in test" of the edge.
+   For prod these are "the committed prod page is parked, so its pods run and it has no route" of the holding page, and of the edge
+   the five tests that name the CRM in the listener `app` (without and with TLS), in the egress and at the load. Run
+   `make test-platform-tenancy`: it names each one.
 4. The digests of `edge`, `holding-page` and `uptime-page` in `platform/versions.yaml`, from
    `uv run python scripts/platform_versions.py digest --chart platform/addons/<name>`.
 
