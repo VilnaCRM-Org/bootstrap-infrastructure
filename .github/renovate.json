@@ -64,6 +64,11 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon policy-controller",
+      "matchDepTypes": ["policy-controller"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon replicator",
       "matchDepTypes": ["replicator"],
       "matchFileNames": ["platform/versions.yaml"]
