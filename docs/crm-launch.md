@@ -172,7 +172,7 @@ under `edgeCache` in the stack of the environment.
 `deploy.<env>: true` in `platform/tenancy/tenants/crm.yaml`, and in the holding page `hostnames: []` with `parked: true`
 ([why](holding-page.md#when-no-host-is-left-for-the-page)).
 
-The uptime page looks for the holding page on `app`. Change its check "App (opening soon)" in the pull request that
+While the holding page serves `app`, the uptime page looks for it there. Change its check "App (opening soon)" in the pull request that
 changes the holding page, and back again with the holding page, or it turns red
 ([Uptime page](uptime-page.md#what-it-shows)). Both environments have this now: the check is called `App` and looks for the CRM.
 

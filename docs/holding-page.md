@@ -80,7 +80,7 @@ of [cloudflare-access.md](cloudflare-access.md), whose step 2 needs this route.
 Check after sync, before opening the hosts: the `holding-page` Application is
 Healthy and the HTTPRoute is `Accepted` and `ResolvedRefs`. After the hosts are
 open, each host that the page lists answers 200 with this page through the tunnel.
-In test it lists none any more: the apex and `www` belong to the website and `app` to the CRM
+In test and in prod it lists none any more: the apex and `www` belong to the website and `app` to the CRM
 ([When no host is left for the page](#when-no-host-is-left-for-the-page)). Record
 the result in [time to first serve](time-to-first-serve.md). In prod the hosts open only
 after the website runs ([Website launch](website-launch.md)).
