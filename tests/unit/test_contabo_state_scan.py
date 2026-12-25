@@ -68,6 +68,64 @@ def test_each_kind_of_plain_secret_is_found_without_its_value(
         assert value not in text
 
 
+def _lifetime(value: Any) -> dict[str, Any]:
+    return {"oauthConfiguration": {"grant": {"accessTokenLifetime": value}}}
+
+
+@pytest.mark.parametrize("bag", ["inputs", "outputs"])
+@pytest.mark.parametrize("duration", ["15m", "24h", "900s"])
+def test_the_lifetime_of_a_login_is_no_secret(bag: str, duration: str) -> None:
+    state = {"deployment": {"resources": [{bag: _lifetime(duration)}]}}
+    assert scan.findings(state, ENVIRON) == []
+
+
+@pytest.mark.parametrize(
+    "outputs",
+    [
+        # Any other text at that place.
+        *(
+            _lifetime(value)
+            for value in (
+                "plain",
+                "0m",
+                "-15m",
+                "15d",
+                "15 m",
+                "15m ",
+                "15m\n",
+                "x15m",
+                "12345h",
+                "\u0661\u0665m",
+                "24h0m0s",
+                {"value": "15m"},
+                ["15m"],
+            )
+        ),
+        # A duration at any other place whose name says that it is a secret.
+        {"accessTokenLifetime": "15m"},
+        {"grant": {"accessTokenLifetime": "15m"}},
+        {"oauthConfiguration": {"accessTokenLifetime": "15m"}},
+        {"oauthConfiguration": {"grant": {"accessToken": "15m"}}},
+        {"oauthConfiguration": {"grant": {"refreshTokenLifetime": "15m"}}},
+        {"oauth_configuration": {"grant": {"access_token_lifetime": "15m"}}},
+        {"tunnelSecret": _lifetime("15m")},
+        {"nested": _lifetime("15m")},
+        {"oauthConfiguration": {"grant": {"accessTokenLifetime": {"grant": "15m"}}}},
+    ],
+)
+def test_every_other_value_under_the_name_token_is_found(
+    outputs: dict[str, Any],
+) -> None:
+    found = scan.findings(_state(outputs), ENVIRON)
+    assert found
+    assert all(line.startswith("plain value under a secret name: ") for line in found)
+
+
+def test_the_lifetime_still_counts_when_it_holds_a_secret_of_the_job() -> None:
+    found = scan.findings(_state(_lifetime("15m")), {"AWS_SECRET_ACCESS_KEY": "15m"})
+    assert [line.split(":")[0] for line in found] == ["value of AWS_SECRET_ACCESS_KEY"]
+
+
 def test_the_fingerprint_ignores_only_the_ciphertext(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
