@@ -365,7 +365,7 @@ tests:
     asserts:
       - contains:
           path: spec.template.spec.containers[0].args
-          content: --namespaces=website,kafka,valkey
+          content: --namespaces=website,crm,kafka,valkey
         template: templates/kube-state-metrics.yaml
         documentSelector: {path: kind, value: Deployment}
       - contains:
