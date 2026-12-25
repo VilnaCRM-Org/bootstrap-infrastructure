@@ -2,7 +2,7 @@
 
 Status: built for test with Radar, 2026-12-24. Issue 375. **The measurements below come from a local k3d
 cluster, not from ours.** In test, Cloudflare has the login and the record since 2026-12-24, and the route comes with `serve: true` once the owner
-has proven the login. Prod is prepared and off. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
+has proven the login. Prod has the tool and the login, and no route. The rule of the owner: Radar when it stays below 200 MB in normal use, else Headlamp plus kubernetes-mcp-server. It
 [stays below](#measured), so Radar stays. If the tool ever changes, these change and nothing else:
 `templates/deployment.yaml`, `image`, `resources` and `Chart.yaml` of the add-on, its pin, the path of the agents, and
 their tests (`cluster_view_test.yaml`, `test_cluster_view.py`).
@@ -139,8 +139,9 @@ claude mcp add --transport http --scope user vilna-prod https://cluster.vilnacrm
    namespace, but not the name of the object) to its output. **The person is missing:** the API server sees one account for all, and Radar sees only the connector. The lines
    end with the pod. The Access log of Cloudflare names who logged in, and when, but not what was read.
 
-   **Condition before prod:** see these lines in test, check how long Cloudflare keeps the Access login log, and record here that the owner accepts what is
-   missing.
+   **Condition before `serve: true` in prod:** see these lines in test, and record here that the owner accepts what is missing. Cloudflare
+   [keeps the Access log](https://developers.cloudflare.com/cloudflare-one/insights/logs/) for 24 hours on the Free plan and 30 days on Standard (read on
+   2026-12-25). So on Free, after one day nobody can say who logged in. **Not accepted yet.**
 
 Empty or on "Loading", on purpose: logs, Secrets, ConfigMaps, Helm releases and the charts of the metrics store, which the pod cannot reach.
 
@@ -174,7 +175,6 @@ outside the team and that "Allow device authorization" is off, then the route.
 Right after `serve: true`, before any agent is connected, a member looks at the annotation `k3s.io/node-args` of a node in the browser. If a secret is not masked
 there, `nodes` leaves the rights. Then one harmless write, one Secret and one pod log through the view must be refused by Kubernetes. Only then does anybody use it.
 
-Prod follows in the same way, with the rights (`values-prod.yaml`), the switch in `cloudflared` and `enabled` in one change. With it go both digests, the row `prod` of `SWITCHES`,
-the row `main` in the test of the guard that pins the committed view, the prod hosts in `test_contabo_site_probe.py`, and the prod cases of
-`cluster_view_test.yaml` and `cloudflared_test.yaml`.
-Before prod, compare the memory in test with the numbers above, and meet the condition of question 6.
+Prod follows in the same way. Its first change has the rights, the tool, the switch in `cloudflared` and the login (`enabled`). Nobody can reach the tool with it, because the
+connector has no route. Before the second one, `serve: true`: all checks of step 4 are good in test, with the proof over the emergency access that Kubernetes refuses writes,
+Secrets and logs. The memory in test is compared with the numbers above, and the condition of question 6 is met.

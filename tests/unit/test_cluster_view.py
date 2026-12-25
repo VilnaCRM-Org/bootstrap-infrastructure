@@ -63,7 +63,7 @@ WANTED = {
 SWITCHES = {
     "local": {"tool": False, "way": False, "login": False},
     "test": {"tool": True, "way": True, "login": True},
-    "prod": {"tool": False, "way": False, "login": False},
+    "prod": {"tool": True, "way": True, "login": True},
 }
 
 

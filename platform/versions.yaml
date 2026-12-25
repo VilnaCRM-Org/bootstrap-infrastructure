@@ -188,7 +188,7 @@ addons:
       path: platform/addons/cluster-view
       upstream: false
       version: 0.1.0
-      digest: sha256:c285f249e577729991ced71375b71648766bcc14b9c8d2e9dd52deac7a41482b
+      digest: sha256:81c35701ae4954f744fca358873f34ee5600f3562a50d660f63423886137706f
     # Released is the date of the image. Never below 1.21.5: GHSA-h4q4-5hfg-qpqc and
     # GHSA-w7q8-74xp-j784 are critical.
     released: 2026-12-04
@@ -376,7 +376,7 @@ addons:
       path: platform/addons/cloudflared
       upstream: false
       version: 0.1.0
-      digest: sha256:6b4cd5d13b1502a81226ba016be704fdb3ecfdbd530be7fbf94144258c6590f8
+      digest: sha256:dfca912d227ad1119be5eb0d667a549152d8d37309a1bad45e26c0c48e2bb905
     released: 2026-12-03
     adopted: 2026-12-21
     images:

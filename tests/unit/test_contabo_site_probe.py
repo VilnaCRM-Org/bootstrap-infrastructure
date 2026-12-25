@@ -91,7 +91,7 @@ def test_prod_hosts_must_ask_for_a_login_of_the_same_team() -> None:
     logins = [target for target in probe.targets(main, teams) if target.login]
     assert logins
     assert {target.team for target in logins} == {test.status_access_team}
-    assert probe.access_teams([main]) == {}
+    assert probe.access_teams([main]) == teams
 
 
 def test_a_login_without_a_known_team_is_a_problem() -> None:
@@ -190,10 +190,7 @@ def test_the_path_of_the_agents_is_asked() -> None:
 
 
 def test_the_view_names_the_team_too() -> None:
-    document = yaml.safe_load(_config("main"))
-    zone = document["config"]["contabo-clusters:zeroTrust"]
-    zone["clusterView"]["enabled"] = True
-    main = probe.guard.parse_stack_config(yaml.safe_dump(document), "main")
+    main = probe.guard.parse_stack_config(_config("main"), "main")
     teams = probe.access_teams([main])
     assert teams == {main.account_id: "billowing-feather-7733"}
     assert probe.Target(

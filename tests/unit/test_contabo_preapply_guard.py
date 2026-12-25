@@ -4071,10 +4071,10 @@ def test_status_rule_login_check_cannot_be_weakened(change: dict[str, Any]) -> N
 
 
 def test_committed_cluster_view_is_served_behind_the_login_in_test_only() -> None:
-    """Issue 375: test serves the view behind its login, and prod waits for test."""
+    """Issue 375: test serves the view behind its login, and prod has only the login."""
     root = Path(__file__).resolve().parents[2] / "pulumi" / "clusters"
     committed = {
-        "main": {"team": None, "serve": False},
+        "main": {"team": "billowing-feather-7733", "serve": False},
         "rehearsal": {"team": "billowing-feather-7733", "serve": True},
     }
     for name, state in committed.items():

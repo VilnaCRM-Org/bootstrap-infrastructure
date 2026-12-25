@@ -651,8 +651,8 @@ neither the host nor the rule exists. The enable order and the way back are in
 ## Cluster view
 
 Issue #375. `zeroTrust.clusterView` adds one host, `cluster.<zone>`, to the ingress tunnel: the read-only
-[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks may have it. It is on in
-test and off in prod.
+[view of the cluster](kube-access.md) for the GitHub team `infra-admins` and its AI agents. Both stacks may have it. Test has
+the login and the route. Prod has only the login (steps 1 and 2 below), so the host answers 404 to whoever passes it.
 
 | Key | Adds |
 | --- | --- |
@@ -727,9 +727,9 @@ short outage can pass unseen. The list comes from the stack files, so a new host
 when its switch is merged. A served public host must answer 200, and so must `uptime.vilnacrm.com` while the test
 stack has its route. A `kube-<node>`, `status` or `cluster`
 host must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
-managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. Only the
-test file names the team (`teamDomain` of `statusPage` or `clusterView`); it counts for every stack of the same
-Cloudflare account, so give the probe both files. After three failed tries the job opens the
+managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. The
+team comes from `teamDomain` of `statusPage` or `clusterView`, and it counts for every stack of the same
+Cloudflare account. After three failed tries the job opens the
 issue "A published hostname fails the external probe" and updates its text; the next good
 run closes it.
 

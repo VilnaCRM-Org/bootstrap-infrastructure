@@ -18,8 +18,9 @@ tests:
       - {hasDocuments: {count: 0}, template: templates/deployment.yaml}
       - {hasDocuments: {count: 0}, template: templates/service.yaml}
       - {hasDocuments: {count: 0}, template: templates/networkpolicy-tool.yaml}
-  - it: keeps the closed network but no account and no right in prod before the tool works in test
+  - it: takes the account and the rights away in prod when it is switched off
     values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: false}
     asserts:
       - {hasDocuments: {count: 1}, template: templates/networkpolicy.yaml}
       - {isKind: {of: NetworkPolicy}, template: templates/networkpolicy.yaml}
@@ -81,6 +82,34 @@ tests:
           value:
             - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
               ports: [{protocol: TCP, port: 6443}]
+  - it: gives prod the same rights to this account alone
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - documentIndex: 1
+        equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: cluster-view, namespace: cluster-view}]
+  - it: opens in prod only the way to its three API servers
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/networkpolicy-tool.yaml
+    asserts:
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - {ipBlock: {cidr: 10.89.0.1/32}}
+                - {ipBlock: {cidr: 10.89.0.2/32}}
+                - {ipBlock: {cidr: 10.89.0.3/32}}
+              ports: [{protocol: TCP, port: 6443}]
+  - it: answers in prod only the prod host, and gives out no Secret and no tool that writes
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/deployment.yaml
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --allowed-hosts=cluster.vilnacrm.com}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --secret-access=none}
+      - contains: {path: "spec.template.spec.containers[0].args", content: --mcp-read-only}
   - it: fails without the addresses of the API servers
     values: [../values.yaml]
     set: {enabled: true, host: a.test}
