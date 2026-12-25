@@ -3,7 +3,8 @@ apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
 environment: prod
 gateway:
-  # The holding page serves `app` until step 13 of docs/crm-launch.md.
+  # crm serves `app`. The holding page stays allowed, so that it can come back
+  # (docs/crm-launch.md, "Holding page back").
   listeners:
     apex: {hostname: vilnacrm.com, namespaces: [holding-page, website]}
     www: {hostname: www.vilnacrm.com, namespaces: [holding-page, website]}

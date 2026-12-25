@@ -20,8 +20,8 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
 | `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` and the namespace of the CRM |
 
-The website namespace is `website-test` in test and `website` in prod, that of the CRM `crm-test` and `crm`. In prod the
-holding page serves `app` until step 13 of the [CRM launch](crm-launch.md).
+The website namespace is `website-test` in test and `website` in prod, that of the CRM `crm-test` and `crm`. The CRM
+serves `app` in both. The holding page may take it back ([CRM launch](crm-launch.md#holding-page-back)).
 
 - Only `HTTPRoute` may attach. Leave `sectionName` out: the route then attaches
   to each listener whose host is in its `hostnames`.
@@ -264,9 +264,9 @@ node network; only a workload created by hand could.
 | Step | Action | Check |
 | --- | --- | --- |
 | 1 | Set `enabled: true` for `edge` and `holding-page` in `platform/addons/namespaces/values-<env>.yaml` | Application `namespaces` is Synced and Healthy; both namespaces exist |
-| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`, or with `parked: true`, as in test, there is no such route while its Deployment and Service run; prod has two Traefik pods on two nodes |
+| 2 | In a second change, set `enabled: true` in `values-<env>.yaml` of the edge **and** of the holding page | Both Applications are Synced and Healthy; `kubectl -n edge get gateway edge` shows `Programmed=True`; the holding-page HTTPRoute reports `Accepted=True` and `ResolvedRefs=True`, or with `parked: true`, as in test and prod, there is no such route while its Deployment and Service run; prod has two Traefik pods on two nodes |
 | 3 | From outside, request ports 80 and 443 of each node address | No answer |
-| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. In test no host does any more: the website and the CRM own them, and a host answers `404 page not found` until its service is released |
+| 4 | Open the public hosts on the tunnel: [Cloudflare access](cloudflare-access.md), "Public hosts (S3.10)" | Each host answers 200 over HTTPS with the holding page. No host does any more: the website and the CRM own them, and in a new environment a host answers `404 page not found` until its service is released |
 | 5 | In test only, as soon as there are kube credentials: check the client address, see below | The backend sees the real address and no forged one, and the echo backend is deleted |
 | 6 | In test, under load from outside: a canary of the website, which changes the weights, and at another time a [restart of Traefik](#restart-traefik) | The number of 404, 502 and 503 answers and of answers from the old version is recorded and accepted. ADR-52 requires this in test before prod |
 
