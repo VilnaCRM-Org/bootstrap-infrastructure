@@ -110,6 +110,11 @@ def test_the_lifetime_of_a_login_is_no_secret(bag: str, duration: str) -> None:
         {"oauth_configuration": {"grant": {"access_token_lifetime": "15m"}}},
         {"tunnelSecret": _lifetime("15m")},
         {"nested": _lifetime("15m")},
+        {"inputs": _lifetime("15m")},
+        {"tunnelSecret": {"inputs": _lifetime("15m")}},
+        {"oauthConfiguration.grant.accessTokenLifetime": "15m"},
+        {"OAuthConfiguration": {"grant": {"accessTokenLifetime": "15m"}}},
+        _lifetime(_encrypted(plaintext='"15m"')),
         {"oauthConfiguration": {"grant": {"accessTokenLifetime": {"grant": "15m"}}}},
     ],
 )
@@ -119,6 +124,22 @@ def test_every_other_value_under_the_name_token_is_found(
     found = scan.findings(_state(outputs), ENVIRON)
     assert found
     assert all(line.startswith("plain value under a secret name: ") for line in found)
+
+
+@pytest.mark.parametrize(
+    "deployment",
+    [
+        {"x": {"inputs": _lifetime("15m")}},
+        {"x": [{"inputs": _lifetime("15m")}]},
+        {"resources": [{"token": {"inputs": _lifetime("15m")}}]},
+        {"resources": [{"x": {"inputs": _lifetime("15m")}}]},
+        {"pending_operations": [{"resource": {"inputs": _lifetime("15m")}}]},
+    ],
+)
+def test_the_lifetime_is_accepted_only_directly_in_a_resource(
+    deployment: dict[str, Any],
+) -> None:
+    assert len(scan.findings({"deployment": deployment}, ENVIRON)) == 1
 
 
 def test_the_lifetime_still_counts_when_it_holds_a_secret_of_the_job() -> None:

@@ -32,7 +32,8 @@ serves `app` in both. The holding page may take it back ([CRM launch](crm-launch
 - **Remaining overlap.** The holding page and the website may both claim the apex
   and `www`. For equal matches Gateway API lets the older route win, so the
   holding page keeps a host until it is removed from its `hostnames`
-  ([holding page](holding-page.md), "Hand over to the website"). A more specific
+  ([holding page](holding-page.md), "Hand over to the website"). The same holds for the
+  holding page and the CRM on `app`. A more specific
   path of either route wins at once. When the hand-over is done for good, remove
   `holding-page` from the two listeners.
 - A new route namespace needs its name in the listener's `namespaces` and in
@@ -313,13 +314,13 @@ A higher number in `traefik.deployment.podAnnotations` of `values-test.yaml` cha
 template, so Argo CD rolls the Deployment as it does for an upgrade. It needs a pull request with
 the new chart digest in `platform/versions.yaml`, and no kubectl.
 
-1. **Merge only when no canary of the website runs. Start none until 20 minutes after the start of
+1. **Merge only when no canary of the website or of the CRM runs. Start none until 20 minutes after the start of
    the new Traefik pod,** which the [status page](status-page.md) shows. Do not count from the
    merge, because the sync can be late. The
    analysis accepts no gap in the metrics of Traefik, and no more than one 5xx in 300 requests
    while the stable version has none. A restart in the middle can abort a good release, or pause
    it, and only a newer release ends a pause without kubectl.
-   Do not merge while a release waits for its promotion either, or accept the delay: one bad
+   Do not merge while a release of one of them waits for its promotion either, or accept the delay: one bad
    answer that `promote.yml` sees starts its two hours again.
 2. Start the measurement from outside before the merge. Argo CD sees the commit within about 3
    minutes:

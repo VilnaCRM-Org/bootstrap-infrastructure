@@ -35,6 +35,7 @@ SECRET_NAMES = (
 )
 HEX_32 = re.compile(r"[0-9a-f]{32}")
 # How long a login of the cluster view lasts: a duration, although its name has "token".
+RESOURCES = ("deployment", "resources")
 LIFETIME_PLACE = ("oauthConfiguration", "grant", "accessTokenLifetime")
 DURATION = re.compile(r"[1-9][0-9]{0,3}[smh]")
 
@@ -77,9 +78,13 @@ def _secret_name(path: tuple[str, ...]) -> bool:
 
 
 def _login_lifetime(path: tuple[str, ...], text: str) -> bool:
-    """Return True for a plain duration such as ``15m`` at that one place."""
-    bags = [index for index, key in enumerate(path) if key in PROPERTY_BAGS]
-    return path[bags[0] + 1 :] == LIFETIME_PLACE and bool(DURATION.fullmatch(text))
+    """Return True for a plain duration such as ``15m`` at that place of a resource."""
+    return (
+        path[:2] == RESOURCES
+        and path[4:] == LIFETIME_PLACE
+        and path[3] in PROPERTY_BAGS
+        and bool(DURATION.fullmatch(text))
+    )
 
 
 def _reasons(

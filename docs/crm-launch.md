@@ -187,7 +187,8 @@ One new commit, never a revert of pull request B:
 
 1. `parked: false` and `app.<zone>` in `hostnames` of the holding page, and its check on the uptime page.
 2. In the edge values take the namespace of the CRM out of the listener `app`, out of `loadNamespaces` and out of
-   `kubernetesGateway.namespaces`. Traefik restarts once.
+   `kubernetesGateway.namespaces`. Traefik restarts once, which can abort a canary of the website:
+   [Restart Traefik](edge.md#restart-traefik).
 3. In the same commit the chart tests that compare the committed values. For test these are "the committed test page is parked, so
    its pods run and it has no route" of the holding page, and "the test Gateway serves the test hosts and admits website-test" and
    "the entry point of the load is on in test" of the edge.
