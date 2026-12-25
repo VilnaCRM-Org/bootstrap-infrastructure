@@ -250,7 +250,7 @@ and k3s are not in the sums.
 | | Test, 1 server | Prod, 3 servers |
 | --- | --- | --- |
 | Servers | 8 vCPU, 24 GB | 24 vCPU, 72 GB; 16 vCPU, 48 GB with one server down |
-| Add-ons today | 355m, 836 MiB | 545m, 1160 MiB |
+| Add-ons today | 405m, 1084 MiB | 590m, 1384 MiB |
 | Second controller, not in the line above | 50m, 128 MiB | 100m, 256 MiB |
 | CRM pods | 1 × 25m, 64 MiB | 2 × 25m, 64 MiB |
 | More during a canary | up to 75m, 128 MiB (one pod and the load) | up to 100m, 192 MiB (two pods and the load) |

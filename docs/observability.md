@@ -131,6 +131,8 @@ days in prod and 3 in test, so that hour is already gone. It uses every day the 
 the bounds 0.1 and 0.25. Between them the p95 is a guess: a site where 6 percent of the answers
 take 0.11 seconds would show more than 0.2. For 0.2, add that bound in the edge first.
 
+The owner accepted both, and that `ServerErrors` counts 5 minutes from 5 errors on, on 2026-12-24.
+
 ### Alerts of the platform
 
 | Alert | Fires when | Severity |
@@ -386,8 +388,8 @@ environment is enough:
    `argo-rollouts-crm`, with its own alert. `{namespace: argocd, ports: [8082]}` and
    `{namespace: cloudflared, ports: [2000]}` bring the alerts of Argo CD and of the tunnel. Each
    also changes `platform/rbac/observability.yaml` when it is not in it for the environment; the
-   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test has all of them, prod
-   all but the CRM. When a service chart ships a ServiceMonitor, add its namespace to `watch` and to
+   Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test and prod have
+   all of them. When a service chart ships a ServiceMonitor, add its namespace to `watch` and to
    `victoria-metrics-operator.watchNamespaces`, and to `targets`. A namespace must
    exist before it is named. The project `addon-observability`
    and `ADDON_EXTRA_NAMESPACES` list the allowed ones.

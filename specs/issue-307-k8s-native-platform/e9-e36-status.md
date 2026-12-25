@@ -1,7 +1,7 @@
 # Status of the epics E9 and E36
 
-State of 2026-12-24, after the pull request that adds this file ("this pull request"). The website is the only live
-service. The stories are in [epics.md](epics.md). Nothing is dropped here: each "Proposed drop"
+State of 2026-12-25, after the pull request that adds this file ("this pull request"). The website and the CRM are
+live in test and in prod. The stories are in [epics.md](epics.md). Nothing is dropped here: each "Proposed drop"
 is a proposal, and the owner decides ([list](#proposed-drops)).
 
 - **Done**: the code is in this repository. "Not live" says what a person still has to do.
@@ -20,8 +20,8 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Partly done | This pull request: the relay as the add-on `flags`, off ([guide](../../docs/feature-flags.md)). Open: the switch-on, and `flags-lint` in the service repositories |
 | S9.7 (#474) Guardrails and `flag-kill` | Waits | S9.4 and S9.6 |
-| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. The [uptime page](../../docs/uptime-page.md) (#907) asks the hosts each minute from the test cluster; it sends no message yet. Open: a check from outside of Contabo (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
-| S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. The load all the time in test is allowed since #898 ([how](../../docs/platform-tenancy.md#the-load-all-the-time)). Open: a service that switches it on, and the proof in the off-peak window |
+| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. The [uptime page](../../docs/uptime-page.md) (pull request 907) asks prod each minute, but from the test cluster at the same provider; it sends no message. Open: a check each minute from outside Contabo (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
+| S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. Since pull request 898 the platform allows the load all the time in test. Open: the `website` repository must switch it on, then the proof that the rules show it and the proof in the off-peak window |
 | S9.10 (#477) Exposure ladder | Waits | S9.6 |
 | S9.11 (#478) Restore-drill reports | Waits | S9.4 and the databases |
 | S9.12 (#479) Saturation of the monitoring | Done for the metrics | This pull request: memory, lost data, failing rules and notifications; disk and volume existed. The logs follow with S9.3 |
@@ -30,17 +30,17 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 
 | Story | State | Reason or next step |
 | --- | --- | --- |
-| S36.1 (#683) Quality target before publish | Waits | Release workflows, near pull request 900. Not a monitoring change |
+| S36.1 (#683) Quality target before publish | Waits | Release workflows. Not a monitoring change |
 | S36.2 (#684) Verification before promotion | Waits | S37.3 and S37.4 |
 | S36.3 (#685) Cross-service e2e | Waits | The backends |
-| S36.4 (#686) Prod smoke and content probe | Partly done | `scripts/prod_watch.py` checks the commit that prod serves after a release. A marker text needs a change in `scripts/contabo_site_probe.py`, which changed on 2026-12-23 |
+| S36.4 (#686) Prod smoke and content probe | Partly done | `scripts/prod_watch.py` checks the commit that prod serves after a release. The [uptime page](../../docs/uptime-page.md) asks prod each minute for a marker text, but it aborts no canary and sends no message. Open: the smoke Job, and a probe that rolls a canary back |
 | S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
 | S36.6 (#688) Canary signal at low traffic | Partly done | The canary reads the edge and the synthetic load. Without data it pauses, never passes, and fires `CanaryNeedsAttention`. In prod the release workflow ends a canary that is still paused after about an hour: it puts the release before back and holds the next ones, unless the release is itself a rollback or nothing older exists. In test it only pauses. Open: the abort inside the cluster, by the reaper of S37.4; see the decisions |
 | S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
 | S36.8 (#690) Rate limit and country block | Needed now, needs a decision | Tried in Traefik, measured and withdrawn: its limit forgets a visitor after about 3 seconds of rest and lets the full burst through again, so it cannot hold the 10000 requests in 5 minutes of the story. Both belong to Cloudflare, see below. Until then `TrafficFlood` reports a flood and stops nothing |
 | S36.9 (#691) HTTPS and TLS floor | Closed | |
 | S36.10 (#692) Edge logs and metrics | Metrics done | Requests, 4xx and 5xx per route, on the dashboard Edge. Limited requests wait for S36.8. The logs wait for S9.3, the blocked counters for S36.7 |
-| S36.11 (#693) Alert parity | Partly done | This pull request: 5xx, latency, flood, drop, availability. Three differ from the story: the drop compares with the days before and not with a week ago, the latency is judged at 0.25 and not 0.2 seconds, and 5xx count over 5 minutes and from 5 errors on, not over 1 minute (decisions below). Each old alarm is mapped in the [parity matrix](parity-matrix.md). The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
+| S36.11 (#693) Alert parity | Partly done | This pull request: 5xx, latency, flood, drop, availability. Three differ from the story: the drop compares with the days before and not with a week ago, the latency is judged at 0.25 and not 0.2 seconds, and 5xx count over 5 minutes and from 5 errors on, not over 1 minute (accepted by the owner on 2026-12-24). Each old alarm is mapped in the [parity matrix](parity-matrix.md). The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
 | S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest is a change of `pulumi/clusters` of its own, which needs a gated run on the live zone |
 | S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. Open: tokens that can only write, a plan that shows their scope, and a recorded attempt to delete. See the proposed drops |
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
@@ -48,11 +48,11 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
 | S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Then a reviewed change of the checks lets the sealed address in ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
 | S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |
-| S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, rendered by the add-on for each entry of `services` and not by the library chart (proposed amendment of ADR-31). Open: the deploy durations, and a check that fails for a service without a dashboard |
+| S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, and one for the CRM, rendered by the add-on for each entry of `services` and not by the library chart (amendment of ADR-31, accepted on 2026-12-24). Open: the deploy durations, and a check that fails for a service without a dashboard |
 | S36.20 (#702) Previews | Waits | The frontends |
 | S36.21 (#703) Account baseline | Waits | S36.16; the AWS part is a proposed drop |
 | S36.22 (#704) Control-plane alerts | Waits | A receiver (S36.17). The Cloudflare notifications are a change of `pulumi/clusters` of its own |
-| S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. The sealed address needs the same change of the checks as S36.17. Owner: an account at a monitor, and an uptime check on the website |
+| S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. The sealed address needs the same change of the checks as S36.17. Owner: an account at a monitor, and an uptime check on the website. The [uptime page](../../docs/uptime-page.md) asks prod from the test cluster, but it sends no message now, and an outage of Contabo takes it too |
 | S36.24 (#706) MFA and no static keys | Waits | The owner checks the accounts |
 | S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
 | S36.26 (#708) Policy pack for the new stack | Mostly done | `scripts/contabo_preapply_guard.py` refuses every type outside its list. This pull request: a test for all eight old AWS rules and IAM ([map](../../docs/platform-guardrails.md#policy-parity)). A new Pulumi policy pack and the tag rule are proposed drops |
@@ -91,7 +91,7 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 | S36.21, the AWS part (PM-199 to PM-201, "the empty AWS accounts") | There is no AWS account left to list |
 | S36.26, the IAM pins, the access analyzer, the tag rule and a new Pulumi policy pack | The first two are recorded as void in the story. Contabo and Cloudflare resources have no such tags, and the pre-apply guard already refuses what is not on its list |
 | S36.39, the cost-center label | One owner pays for everything. The register of owners names who is responsible |
-| S36.37, the AWS evidence | Its accounts are gone. The workflow `Well-Architected Data Validation` only checks evidence files that are in the repository; it collects nothing |
+| S36.37, the AWS evidence | Its accounts are gone. Pull request 898 removed the last workflow about it |
 | S9.8, the removal of CloudWatch EMF, Synthetics, dashboards and alarms | The AWS side is gone. Only a search in the PHP code is left, which belongs to those repositories |
 | S36.13, a bucket of its own with 365 days for access and WAF logs | One bucket with 400 days keeps them longer |
 
@@ -108,10 +108,9 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 4. **Coraza WAF:** may it wait for the first backend, as proposed above?
 5. **Dashboards:** is `kubectl port-forward` enough, or should they get a host behind Cloudflare
    Access? The second needs a filter in front of Perses first.
-6. **ADR-31:** accept the amendment that the add-on renders the dashboard of each service?
-7. **Alert values:** accept the drop against the days before, 0.25 seconds for the latency, and 5xx
-   over 5 minutes from 5 errors on? The first would need a store of 8 days or more, the second a new
-   bound in Traefik and a restart. The third keeps one error on a quiet site from raising an alarm.
+6. **ADR-31:** the add-on renders the dashboard of each service. **Accepted on 2026-12-24.**
+7. **Alert values:** the drop against the days before, 0.25 seconds for the latency, and 5xx over
+   5 minutes from 5 errors on. **Accepted on 2026-12-24.**
 8. **Path for the sealed address:** agree to the narrow change of the checks that the receiver needs
    ([list](../../docs/observability.md#turn-on-a-receiver))?
 9. **Canary without data (S36.6):** in prod the release workflow rolls it back after about an hour. Is
