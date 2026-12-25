@@ -30,6 +30,10 @@ artifacts.
 
 - `push` on `main` runs the normal production autorelease flow.
 - The workflow does not update `pyproject.toml` or `CHANGELOG.md` in Git.
+- A first job builds the client bundle (`docs/client-install.md`). The release carries the bundle,
+  its licence table, the SBOM and `SHA256SUMS`. The name of the bundle has the commit.
+- If `main` has moved on since the run started, the run makes no release. The run of the newer
+  commit does.
 - The workflow pushes only tags and then creates the GitHub release body from
   the generated changelog text.
 

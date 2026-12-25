@@ -45,7 +45,7 @@ x-ui: &ui
 x-page: &page
   interval: 60s
   headers: &headers
-    User-Agent: VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrmtest.com)
+    User-Agent: VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrm.com)
   client: &client
     timeout: 10s
     ignore-redirect: true

@@ -16,3 +16,47 @@ updates:
       - "Kravalg"
     versioning-strategy: increase-if-necessary
     open-pull-requests-limit: 5
+    # The age rule of platform/versions.yaml. Security updates do not wait.
+    cooldown:
+      default-days: 14
+  # The locked Python tools of the repository. Actions, images and tools of the platform
+  # charts are in platform/versions.yaml, which .github/renovate.json covers.
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(uv)"
+    labels:
+      - "dependencies"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(actions)"
+    labels:
+      - "dependencies"
+    # One pull request for all actions, because each run of the CI uses shared runners.
+    groups:
+      actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(docker)"
+    labels:
+      - "dependencies"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14

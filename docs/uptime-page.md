@@ -1,6 +1,6 @@
 # Uptime page
 
-`platform/addons/uptime-page` (issue 475) is the public page `https://uptime.vilnacrmtest.com`.
+`platform/addons/uptime-page` (issue 475) is the public page `https://uptime.vilnacrm.com`.
 It shows whether the public hosts answer. [Gatus](https://github.com/TwiN/gatus) (Apache-2.0)
 runs in the **test** cluster and asks prod through the internet, the way a visitor does. The
 page needs no login, and everything on it is public.
@@ -8,8 +8,11 @@ page needs no login, and everything on it is public.
 It is not the [status page](status-page.md): that one shows the inside of the test cluster,
 behind a login.
 
-**Now:** the merge of this change starts the pod. The host does not exist before the steps in
-[Enable](#enable).
+**The address is in the zone of prod, the page is in the test cluster.** Prod has one DNS record
+for it and nothing else: no pod, no route and no rule. [The address](#the-address) has the reasons
+and the risks.
+
+The pod runs in test since the merge of its add-on. The steps in [Enable](#enable) make the host.
 
 ## What it shows
 
@@ -59,7 +62,7 @@ and Cloudflare adds its bot script (`/cdn-cgi/challenge-platform/`) to the holdi
 prod, but not to that of test. The address of the test server is in a data centre, like those
 of GitHub, so **a 403 is possible there, and only the first run can show it.**
 
-The monitor says who it is: `VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrmtest.com)`. It does
+The monitor says who it is: `VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrm.com)`. It does
 not pretend to be a browser. A refusal is shown as a failed check, never as healthy.
 
 If it happens, do not switch off a protection of Cloudflare for it. Look in the Cloudflare
@@ -173,9 +176,81 @@ of test is broken.
 - The pod has no ServiceAccount token, no right in the cluster, no root user and a read-only
   root file system. It runs with the Pod Security profile `restricted`.
 - Access logs are off, so no address of a visitor is stored.
+- No cookie passes the proxy, in either direction (see [The address](#the-address)).
 
-Prod never has the page. PT017 refuses its three switches there, and the Pulumi program and the
-pre-apply guard refuse the host `uptime` for the stack `main`.
+The prod cluster never has the page: PT017 refuses its three switches there.
+
+## The address
+
+`zeroTrust.uptimePage` is in both stack files, because each Cloudflare token may write only the
+zone of its own stack:
+
+| Stack | Declares | Does not have |
+| --- | --- | --- |
+| `rehearsal` (test) | The rule `uptime.vilnacrm.com` in its ingress tunnel, to the Service of the page | A record in the zone `vilnacrmtest.com` |
+| `main` (prod) | The proxied CNAME `zt-dns-uptime-page` in the zone `vilnacrm.com`, to the tunnel of test | A rule in the prod tunnel |
+
+| Key | Meaning |
+| --- | --- |
+| `enabled` | Only the boolean `true` counts |
+| `tunnelId` | The id of the tunnel `rehearsal-ingress`. It is not secret. Both files must name the same one |
+
+The prod stack cannot read a value of the test stack, so the id is committed. It is `tunnelIds.ingress`
+in the outputs at the end of the log of a `/pulumi test up`. The guard compares both files in every run,
+and in every preview of test it compares the id with the real tunnel, also while the route is off.
+**Prod cannot make this second check, and nothing enforces the order.** So always run the preview of test
+at the same commit before prod.
+
+If the tunnel of test must be made again, use one pull request, and merge it only at the end. First write a
+value that starts with `REPLACE_WITH_` in both files, which declares nothing, and run only
+`/pulumi test up`. Then commit the new id in both files and follow [Enable](#enable) with two differences: **leave the record
+`uptime` in the dashboard**, because Pulumi manages it, and prod shows one update of it instead of a create. Between the two commits the unit tests are red, because they require
+a real id.
+
+The host, the origin and the two stacks are fixed in the program and in the guard. The guard refuses
+every other record that names the tunnel of another stack, and every rule of a tunnel that the
+file of its stack does not declare. `publicHosts.hosts` does not know `uptime`, so `uptime.vilnacrmtest.com` cannot be opened by
+mistake.
+
+### What the zone of prod does to the page
+
+| Rule of the zone, from `pulumi/clusters` | Effect on this host |
+| --- | --- |
+| Always HTTPS, TLS 1.2 or newer | Applies, and is wanted. The certificate of Cloudflare covers names of the first level |
+| Browser cache "respect the origin headers" | Keeps the `no-store` and the five minutes of the proxy |
+| Free managed WAF, on all requests | Applies. The page takes only GET and HEAD and has no form |
+| No-store for errors (`edge-cache-static-no-store`) | Does not match: it names only the apex and `www` |
+| Holding page and website | Do not match: they are routes of the prod cluster, which never sees this host |
+
+So `noindex` and the other headers of the proxy arrive unchanged. The code does not show what
+somebody set in the dashboard by hand (Cache Rules, Redirect Rules, Page Rules, Workers Routes), so
+the owner looks there once, in the steps below. Bot Fight Mode counts for the whole zone. It can add
+its script to the page, and it can refuse the site probe on GitHub with a 403.
+
+### The risk of the parent domain
+
+A page of the test cluster now stands under `vilnacrm.com`. Who takes over the test cluster can show
+anything at `https://uptime.vilnacrm.com`, with a valid certificate and a name that people trust. That
+page can also:
+
+- read each cookie that a site sets for the whole domain (`Domain=vilnacrm.com`), when a visitor
+  opens it;
+- set cookies for the whole domain, which `vilnacrm.com` and `app.vilnacrm.com` then receive;
+- send requests to `app.vilnacrm.com` that count as same-site, so `SameSite` does not stop them.
+
+What limits it:
+
+- The tunnel of test gets only this one name of the prod zone. The website, the app and the servers of
+  prod do not depend on it, and it gives no access to them.
+- While the test cluster is healthy, the proxy drops every cookie in both directions, and the policy
+  of the page admits no script of another host and no frame. This does not help against somebody who
+  owns the cluster.
+- The owner can take the name away from the test cluster by deleting its record. **Only that helps
+  after a break-in**, see [After a break-in](#after-a-break-in-into-the-test-cluster).
+
+**A rule for the sites of prod follows from it.** The login of the CRM must use cookies for its own host
+only, best with the prefix `__Host-`, a CSRF check that does not rely on `SameSite`, and no
+`*.vilnacrm.com` in a list of allowed origins. Nothing in this repository can check that.
 
 ## Cost and speed
 
@@ -196,57 +271,49 @@ Requested are 40 MiB and 15m CPU, with limits of 128 and 32 MiB.
 
 ## Enable
 
-Needs: the ingress connector of test, which runs.
+The add-on is merged and Argo CD runs the pod. The address comes in one pull request for both stacks,
+because the record and the route belong together.
 
-1. **Merge the pull request of this add-on** (owner). Argo CD creates the namespace, the volume
-   and the pod. Nothing is public. No `/pulumi` command belongs to this step. Two Applications
-   sync at the same time, so the first sync of `uptime-page` can fail because the namespace is
-   not there yet. Argo CD then tries again five times, for about 155 seconds in all.
-2. Look at [status.vilnacrmtest.com](https://status.vilnacrmtest.com): the Applications
+1. Look at [status.vilnacrmtest.com](https://status.vilnacrmtest.com): the Applications
    `uptime-page`, `namespaces` and `cloudflared` are Synced and Healthy. `Healthy` includes that
-   Gatus answers through the proxy. **Do not go on before that.** If `uptime-page` still fails
-   after about three minutes, Argo CD does not try this commit again. The next commit on `main`
-   starts it, or a manual sync: see
+   Gatus answers through the proxy. **Do not go on before that.** If `uptime-page` fails, see
    [If the first sync fails](platform-tree.md#if-the-first-sync-fails), with
    `application uptime-page`.
-3. Add `uptime` to the **next pull request that runs `/pulumi test up` anyway**. It needs no pull
-   request of its own, but it cannot be in the one of step 1 (see below). The change is `uptime`
-   in `publicHosts.hosts` of `pulumi/clusters/Pulumi.rehearsal.yaml`, and three tests that pin
-   the list:
-   `test_the_host_is_not_published_before_the_pod_runs`,
-   `test_committed_public_hosts_follow_enable_order_and_survive_rewrite` and
-   `test_hosts_of_the_test_stack`.
-4. Run `/pulumi test preview` on it. For this page it must show exactly one create
-   (`zt-dns-public-uptime`) and one update (`zt-config-rehearsal-ingress`).
-5. Run `/pulumi test up` while the pull request is open; the **owner approves** the run in the
-   environment `contabo-test`. For some seconds the host can answer 404, until the connector has
-   the new rule.
-6. Check the page as below, then **merge** on the same day (owner). A nightly drift check between
-   the apply and the merge fails, because `main` does not know the protected record yet.
+2. In the dashboard of the zone `vilnacrm.com` (owner): there is no record with the name `uptime`
+   (delete one that Pulumi does not manage by hand first, else the create fails), and no Cache Rule, Redirect Rule, Page Rule or Workers Route covers `*.vilnacrm.com`.
+3. `/pulumi test preview`. For this page it shows exactly one update, `zt-config-rehearsal-ingress`.
+   The guard fails here when the id is wrong. The first pull request also switches on the login of the
+   [cluster view](cloudflare-access.md#cluster-view), so there the whole preview is this update and two
+   creates, `zt-app-cluster-view` and `zt-dns-cluster-view`. No replace, no delete.
+4. `/pulumi test up`; the **owner approves** the run in the environment `contabo-test`. Nothing is
+   public yet: the route waits for a name.
+5. `/pulumi prod preview`. It shows exactly one create, `zt-dns-uptime-page`, and no update, delete or
+   replace.
+6. `/pulumi prod up`; the **owner approves** it in `contabo-prod`. **From here the page is public.**
+7. Check the page as below, then **merge** on the same day (owner). Between the apply and the merge
+   the nightly drift check fails, because `main` does not know the record and the route yet. Do steps 4 to
+   7 without a night (01:43 UTC) in between: an open drift issue of test also blocks `/pulumi prod up`.
+8. Until the merge, the pod still has the proxy of `main`, which lets cookies through. Gatus has no login
+   and does not use them. After the merge, wait until `uptime-page` is Synced and check the page again.
 
-There is no step for prod.
-
-**Why the host is not in the first pull request.** Argo CD deploys only what is on `main`, and
-`/pulumi test up` runs only while its pull request is open (`Refuse a stale PR head` in
-`contabo-pulumi.yml`).
-
-- Apply first, then merge: the host is public while no pod runs, and answers 502.
-- Merge first: the pull request is closed, so its apply is refused. Until another pull request
-  applies the change, the site probe asks `uptime.vilnacrmtest.com` every half hour, because it
-  reads `main`, and opens an issue. The nightly drift check is red as well (`pending`).
+**The order matters.** Prod first would send visitors to a tunnel without a route, which answers 404.
+A merge first closes the pull request, and `/pulumi` refuses a closed one (`Refuse a stale PR head` in
+`contabo-pulumi.yml`). Until another pull request applies the change, the site probe would ask the host
+every half hour, because it reads `main`, and open an issue.
 
 ### Check after the first deployment
 
-1. `curl -sI https://uptime.vilnacrmtest.com/` gives 200 and
+1. `curl -sI https://uptime.vilnacrm.com/` gives 200 and
    `x-robots-tag: noindex, nofollow`.
-2. `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://uptime.vilnacrmtest.com/` gives
+2. `curl -s -o /dev/null -w '%{http_code}\n' -X POST https://uptime.vilnacrm.com/` gives
    405.
+   Then `dig +short uptime.vilnacrmtest.com` gives nothing.
 3. **Does Cloudflare let the monitor in?** This lists the last status of each check. It must be
    200; a 403 means [the monitor was refused](#when-cloudflare-refuses-the-monitor). A
    certificate has no status (`null`):
 
    ```bash
-   curl -s https://uptime.vilnacrmtest.com/api/v1/endpoints/statuses |
+   curl -s https://uptime.vilnacrm.com/api/v1/endpoints/statuses |
      jq -r '.[] | "\(.group), \(.name): \(.results[-1].status) \(.results[-1].success)"'
    ```
 
@@ -257,12 +324,23 @@ There is no step for prod.
 | 503 with a text | The proxy runs, Gatus does not |
 | 502 | The connector does not reach the pod |
 | 404 without a text | The tunnel has no rule for the host |
+| 530 with the error 1033 or 1016 | The tunnel of the record is not there or has no connector. Compare `tunnelId` |
 
 ## Turn it off
 
-1. Take the host away first, as in "Removing a record" in
-   [Cloudflare Access](cloudflare-access.md#public-hosts-s310), with the URN
-   `zt-dns-public-uptime`.
+1. **Close the address:** set `uptimePage.enabled: false` in `pulumi/clusters/Pulumi.rehearsal.yaml`,
+   and nothing in the file of prod. `/pulumi test preview` shows one update
+   (`zt-config-rehearsal-ingress`), then `/pulumi test up` and the merge. The host answers 404, and
+   the site probe stops asking it. One test pins the open host:
+   take its line out of `test_hosts_of_the_test_stack` (`tests/unit/test_contabo_site_probe.py`). The
+   record stays, because it is protected. **This is enough only while the test cluster is trusted.**
+   With `enabled: false` in the file of prod too, also change
+   `test_committed_uptime_page_names_one_tunnel_in_both_stacks`
+   (`tests/unit/test_contabo_preapply_guard.py`).
+
+   To take the record away as well, use "Removing a record" in
+   [Cloudflare Access](cloudflare-access.md#public-hosts-s310) on the stack `main`, with the URN
+   `zt-dns-uptime-page`, and set `enabled: false` in both files.
 2. Set `enabled: false` in `platform/addons/uptime-page/values-test.yaml` and leave `keep: true`.
    After the merge Argo CD removes the Deployment, the Service, the ConfigMap and the policy
    `uptime-page` by itself. The closed network (`default-deny`) and the history stay. They are
@@ -290,8 +368,29 @@ changes these files, and nothing else:
 
 To cut only the way from the connector, set `uptimePage.enabled: false` in
 `platform/addons/cloudflared/values-test.yaml` instead. That needs the digest of `cloudflared` in
-`platform/versions.yaml`, the egress rule and the count in "test adds only the status page and the
-uptime page as origins" (`cloudflared_test.yaml`), and the same unit test.
+`platform/versions.yaml`, the egress rule and the counts in "test adds only the status page, the uptime
+page and the cluster view as origins" and "one switch closes the way to the cluster view"
+(`cloudflared_test.yaml`), and the same unit test.
+
+### After a break-in into the test cluster
+
+The switches above do not help then. The connector in the cluster applies the rules of the tunnel, and
+whoever has its token can run a connector of their own that ignores them. The record keeps sending the
+visitors of `uptime.vilnacrm.com` there. So take the name away first (owner):
+
+1. **At once:** delete the record `uptime` in the Cloudflare dashboard, zone `vilnacrm.com`, DNS. Prod
+   needs nothing else, and the website and the app do not notice it.
+2. Do not run `/pulumi prod up` before step 3 is done: it can make the record again.
+3. Take the record out of the state of the stack `main` and set `enabled: false` in both files, as in
+   step 1 of [Turn it off](#turn-it-off).
+4. Refresh the token of the tunnel, **then disconnect all its connectors**, then rebuild the test cluster
+   ("Rotation" in [Cloudflare Access](cloudflare-access.md#tokens)). The refresh alone leaves a foreign
+   connector running.
+5. To bring the address back, set `uptimePage.enabled: true` in both files again, with the two tests of
+   [Turn it off](#turn-it-off), and follow [Enable](#enable). Do it only when the dashboard lists no
+   connector of the tunnel except ours. The tunnel id stays the same, so the guard cannot see this.
+
+### Remove everything
 
 **To remove everything, with the history:** after step 2 set `keep: false` and turn off
 `uptime-page` in the add-on `namespaces`, in one pull request. Argo CD deletes neither the

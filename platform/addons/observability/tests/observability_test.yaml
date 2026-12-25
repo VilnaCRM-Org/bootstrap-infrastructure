@@ -40,6 +40,15 @@ tests:
       - isKind: {of: VMSingle}
       - equal: {path: spec.retentionPeriod, value: 3d}
       - equal: {path: spec.storage.resources.requests.storage, value: 2Gi}
+      - notExists: {path: spec.storage.storageClassName}
+
+  - it: a client can name the StorageClass (S7.10)
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/metrics.yaml
+    documentIndex: 0
+    set: {metrics.storageClass: longhorn}
+    asserts:
+      - equal: {path: spec.storage.storageClassName, value: longhorn}
   - it: prod keeps metrics for 7 days on a 10 GB volume (FR-50)
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}

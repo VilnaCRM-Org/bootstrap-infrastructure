@@ -33,8 +33,7 @@ config:
     # `enabled` (records; every host still answers 404), check, then `serve`
     # (routes; the holding page answers); see docs/cloudflare-access.md.
     # `hosts` is required once enabled and picks from apex, www, app, flags,
-    # api, shadow-api, uptime; the last four wait for their services (flags: S9.6).
-    # uptime (issue 475): first docs/uptime-page.md, "Enable".
+    # api, shadow-api; the last three wait for their services (flags: S9.6).
     # Unknown keys are refused. Existing records are never imported: delete a
     # conflicting record by hand first.
     publicHosts:
@@ -48,6 +47,22 @@ config:
     # check the login too.
     statusPage:
       enabled: true
+      teamDomain: billowing-feather-7733.cloudflareaccess.com
+    # Public uptime page (issue 475) under uptime.vilnacrm.com. This stack has only the
+    # route of its ingress tunnel, the stack main only the DNS record. tunnelId is the id
+    # of the tunnel rehearsal-ingress (not secret), the same in both files. The guard
+    # compares it with the real tunnel. Way back: `enabled: false` here. See
+    # docs/uptime-page.md.
+    uptimePage:
+      enabled: true
+      tunnelId: d2062c27-eef8-4a77-92e7-4e33a1d252e3
+    # Read-only cluster view for the admins and their AI agents behind Access (issue
+    # 375). Two reviewed steps: `enabled` (login and record; every page is a 404),
+    # prove that the login refuses a person outside the team, then `serve` (route).
+    # See docs/cloudflare-access.md. Way back: only `serve: false`.
+    clusterView:
+      enabled: true
+      serve: false
       teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
   # after the public records; run the probe first and after, see

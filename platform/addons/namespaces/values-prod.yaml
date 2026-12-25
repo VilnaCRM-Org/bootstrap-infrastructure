@@ -1,6 +1,8 @@
 namespaces:
   argo-rollouts:
     enabled: true
+  cluster-view:
+    enabled: true
   edge:
     enabled: true
   holding-page:

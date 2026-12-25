@@ -1,0 +1,17 @@
+{{- if .Values.enabled }}
+# The origin of the tunnel rule for the view (zeroTrust.clusterView).
+apiVersion: v1
+kind: Service
+metadata:
+  name: cluster-view
+  labels:
+    app.kubernetes.io/name: cluster-view
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: cluster-view
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}
