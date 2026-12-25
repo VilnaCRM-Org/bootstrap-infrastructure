@@ -158,16 +158,19 @@ def test_ruleset_name_follows_the_stack_file(
 
 
 @pytest.mark.parametrize(
-    ("file", "zone", "stack"),
-    [("main", "vilnacrm.com", "prod"), ("rehearsal", "vilnacrmtest.com", "test")],
+    ("file", "zone", "stack", "want"),
+    [
+        ("main", "vilnacrm.com", "prod", {"enabled": True, "app": True}),
+        ("rehearsal", "vilnacrmtest.com", "test", {"enabled": True, "app": True}),
+    ],
 )
 def test_stack_files_turn_it_on_for_the_committed_zone(
-    monkeypatch: pytest.MonkeyPatch, file: str, zone: str, stack: str
+    monkeypatch: pytest.MonkeyPatch, file: str, zone: str, stack: str, want: Any
 ) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
     config = yaml.safe_load(path.read_text(encoding="utf-8"))["config"]
     cache = config["contabo-clusters:edgeCache"]
-    assert cache == {"enabled": True}
+    assert cache == want
     zero_trust = config["contabo-clusters:zeroTrust"]
     assert zero_trust["zoneName"] == zone
     off = _run(monkeypatch, {"enabled": False}, zero_trust, stack=stack)
@@ -225,7 +228,7 @@ def test_app_alone_without_enabled_declares_nothing(
 
 
 @pytest.mark.parametrize("file", ["main", "rehearsal"])
-def test_committed_stack_files_render_exactly_one_rule_today(
+def test_the_rule_of_the_crm_is_on_in_both_stacks(
     monkeypatch: pytest.MonkeyPatch, file: str
 ) -> None:
     path = CLUSTERS_DIR / f"Pulumi.{file}.yaml"
@@ -234,5 +237,5 @@ def test_committed_stack_files_render_exactly_one_rule_today(
     stack = "prod" if file == "main" else "test"
     rec = _run(monkeypatch, cache, config["contabo-clusters:zeroTrust"], stack=stack)
     ((_, ruleset),) = rec.of("Ruleset").items()
-    assert len(ruleset["rules"]) == 1
-    assert len(rec.exports["edgeCache"]["hosts"]) == 2
+    assert len(ruleset["rules"]) == 2
+    assert len(rec.exports["edgeCache"]["hosts"]) == 3

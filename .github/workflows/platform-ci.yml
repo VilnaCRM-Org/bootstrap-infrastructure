@@ -1,0 +1,150 @@
+name: Platform CI
+
+# S23.1 and S23.2 (#606, #607). Installs the client bundle as docs/client-install.md says, on
+# throwaway kind and k3d clusters, and proves that the denial test finds a cluster whose
+# network plugin enforces nothing. No secret and no write permission. Skipped on a draft,
+# like the Argo CD e2e; `ready_for_review` runs it on the same head.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - charts/vilna-platform/**
+      - platform/addons/**
+      - platform/versions.yaml
+      - platform/signing/**
+      - docs/client-install.md
+      - docs/runbooks/**
+      - scripts/_bundle_images.py
+      # SIGNER_FLOOR: a raised floor must also fail on an old commit in platform/signing.
+      - scripts/_release_signatures.py
+      - scripts/platform_bundle.py
+      - scripts/platform_portability.py
+      - scripts/platform_rolling_restart.py
+      - scripts/platform_versions.py
+      - .github/workflows/platform-ci.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bundle:
+    name: Client bundle
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          # The check of the signing commits reads the history of main.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned tools
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm,helm-unittest,kubeconform
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Check that only reviewed commits of the publishing workflow may sign
+        run: python3 -I scripts/platform_bundle.py signers
+      - name: Check the chart, the switches, the licences and the guide
+        run: python3 -I scripts/platform_bundle.py check --kubeconform "$RUNNER_TEMP/tools/bin/kubeconform"
+      - name: Test that the chart refuses a wrong release
+        env:
+          HELM_PLUGINS: ${{ runner.temp }}/tools/helm-plugins
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_bundle.py stage --out "$RUNNER_TEMP/chart"
+          helm unittest "$RUNNER_TEMP/chart"
+      - name: Build the bundle
+        run: python3 -I scripts/platform_bundle.py build --out "$RUNNER_TEMP/bundle"
+      - name: Keep the bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vilna-platform-bundle
+          path: ${{ runner.temp }}/bundle/
+          if-no-files-found: error
+          retention-days: 7
+
+  install:
+    name: Install on ${{ matrix.cluster }}
+    needs: bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        cluster: [kind, k3d, k3d-unenforced]
+    env:
+      CLUSTER: ${{ matrix.cluster }}
+      KUBECONFIG_FILE: ${{ github.workspace }}/.artifacts/platform-ci/kubeconfig
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Install the pinned tools
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm,kubectl,k3d,kind
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Create the cluster
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$KUBECONFIG_FILE")"
+          tool="${CLUSTER%-unenforced}"
+          image="$(python3 -I scripts/platform_portability.py node-image --cluster "$tool")"
+          if [[ "$tool" == kind ]]; then
+            kind create cluster --name platform-ci --image "$image" --kubeconfig "$KUBECONFIG_FILE" --wait 180s
+            exit 0
+          fi
+          flags=(--k3s-arg "--disable=traefik@server:0")
+          if [[ "$CLUSTER" == k3d-unenforced ]]; then
+            flags+=(--k3s-arg "--disable-network-policy@server:0")
+          fi
+          k3d cluster create platform-ci --image "$image" "${flags[@]}" --kubeconfig-update-default=false --wait --timeout 180s
+          k3d kubeconfig write platform-ci --output "$KUBECONFIG_FILE"
+      - name: Prove that a denied connection fails
+        if: matrix.cluster != 'k3d-unenforced'
+        run: python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" denial
+      - name: Prove that the test finds a plugin that enforces nothing
+        if: matrix.cluster == 'k3d-unenforced'
+        run: python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" denial --expect-unenforced
+      - name: Get the bundle
+        if: matrix.cluster != 'k3d-unenforced'
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: vilna-platform-bundle
+          path: ${{ runner.temp }}/bundle
+      - name: Install every component as the guide says
+        if: matrix.cluster != 'k3d-unenforced'
+        run: |
+          set -euo pipefail
+          tar --extract --gzip --strip-components 1 --file "$RUNNER_TEMP"/bundle/vilna-platform-bundle-*.tar.gz --directory "$RUNNER_TEMP/bundle"
+          chart=("$RUNNER_TEMP"/bundle/vilna-platform-*.tgz)
+          # kind runs the defaults, k3d three switches that need more than a render.
+          flags=()
+          if [[ "$CLUSTER" == k3d ]]; then
+            flags=(--switch exposure=hostPort --switch admission-policies=Deny --switch platform-images=Deny)
+          fi
+          python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" install \
+            --chart "${chart[0]}" --values "$RUNNER_TEMP/bundle/example-values.yaml" "${flags[@]}"
+      - name: Prove that the restart harness finds lost requests
+        if: matrix.cluster == 'k3d'
+        run: python3 -I scripts/platform_rolling_restart.py --kubeconfig "$KUBECONFIG_FILE" self-test
+      - name: Show what does not run
+        if: failure()
+        run: |
+          kubectl --kubeconfig "$KUBECONFIG_FILE" get pods --all-namespaces --output wide || true
+          kubectl --kubeconfig "$KUBECONFIG_FILE" get events --all-namespaces --sort-by .lastTimestamp | tail -n 60 || true

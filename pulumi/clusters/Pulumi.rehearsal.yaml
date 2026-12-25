@@ -48,6 +48,22 @@ config:
     statusPage:
       enabled: true
       teamDomain: billowing-feather-7733.cloudflareaccess.com
+    # Public uptime page (issue 475) under uptime.vilnacrm.com. This stack has only the
+    # route of its ingress tunnel, the stack main only the DNS record. tunnelId is the id
+    # of the tunnel rehearsal-ingress (not secret), the same in both files. The guard
+    # compares it with the real tunnel. Way back: `enabled: false` here. See
+    # docs/uptime-page.md.
+    uptimePage:
+      enabled: true
+      tunnelId: d2062c27-eef8-4a77-92e7-4e33a1d252e3
+    # Read-only cluster view for the admins and their AI agents behind Access (issue
+    # 375). Two reviewed steps: `enabled` (login and record; every page is a 404),
+    # prove that the login refuses a person outside the team, then `serve` (route).
+    # See docs/cloudflare-access.md. Way back: only `serve: false`.
+    clusterView:
+      enabled: true
+      serve: true
+      teamDomain: billowing-feather-7733.cloudflareaccess.com
   # Cloudflare edge TLS and managed WAF (issue 691, S36.9). Enabled for test
   # after the public records; run the probe first and after, see
   # docs/cloudflare-edge-tls.md.
@@ -57,6 +73,8 @@ config:
   # Cache Settings Write on the admin token; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeCache:
     enabled: true
+    # The same for the CRM on app.vilnacrmtest.com, before it serves (issue 417).
+    app: true
   contabo-clusters:nodes:
     - name: rehearsal-1
       # The owner ordered this UK VPS by hand (monthly term). It is imported,
