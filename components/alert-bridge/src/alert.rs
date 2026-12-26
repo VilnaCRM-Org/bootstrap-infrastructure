@@ -144,8 +144,9 @@ impl Alert {
             .map(|(name, value)| (value, format!("[{name}]")))
             .collect();
         // The longest first, because one value can be a part of another.
+        // Also inside a word: a word that is hidden for nothing does less harm than a name.
         hidden.sort_by_key(|(value, _)| std::cmp::Reverse(value.len()));
-        hidden.iter().fold(text.to_owned(), |text, (value, name)| replace_word(&text, value, name))
+        hidden.iter().fold(text.to_owned(), |text, (value, name)| text.replace(*value, name))
     }
 
     pub fn wants_kill(&self) -> bool {
@@ -153,36 +154,34 @@ impl Alert {
     }
 }
 
-/// Replaces `value` where no letter or digit touches it, so `node-7` stays in `node-70`.
-fn replace_word(text: &str, value: &str, with: &str) -> String {
-    let mut out = String::new();
-    let mut place = 0;
-    for (start, _) in text.match_indices(value) {
-        let end = start + value.len();
-        let touches = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
-        if !touches(text[..start].chars().next_back()) && !touches(text[end..].chars().next()) {
-            out += &text[place..start];
-            out += with;
-            place = end;
-        }
-    }
-    out + &text[place..]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn replaces_whole_words_only() {
+    fn hides_private_values_wherever_they_stand() {
+        let labels = [
+            ("node", "node-7"),
+            ("mountpoint", "/var/lib/private"),
+            ("device", "1-1"),
+            ("alertgroup", "nodes"),
+            ("target", "kill"),
+        ];
+        let alert = Alert {
+            status: Status::Firing,
+            labels: labels.map(|(name, value)| (name.to_owned(), value.to_owned())).into(),
+            annotations: BTreeMap::new(),
+            starts_at: Timestamp::UNIX_EPOCH,
+            generator_url: String::new(),
+        };
         for (text, shown) in [
-            ("node-7 is full", "[node] is full"),
-            ("disk_node-7, node-7_data", "disk_[node], [node]_data"),
-            ("node-7 node-7", "[node] [node]"),
-            ("\u{432}node-7\u{432}", "\u{432}[node]\u{432}"),
-            ("node-70 anode-7", "node-70 anode-7"),
+            ("node-7/var/lib/private is full", "[node][mountpoint] is full"),
+            ("disk_node-7, node-7_data, node-7s", "disk_[node], [node]_data, [node]s"),
+            ("\u{432}node-7\u{432}node-7", "\u{432}[node]\u{432}[node]"),
+            ("port 01-1-1", "port 0[device]-1"),
+            ("the nodes, kill", "the nodes, kill"),
         ] {
-            assert_eq!(replace_word(text, "node-7", "[node]"), shown);
+            assert_eq!(alert.without_private(text), shown);
         }
     }
 }

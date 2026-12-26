@@ -33,8 +33,9 @@ an issue**: a person does that, with the cause. After that the next alert opens 
 
 **The repository is public, so everybody reads these issues.** The program therefore
 
-- shows only the labels of a fixed list (`PUBLIC_LABELS` in `src/evidence.rs`), and hides the value of every other label in the
-  summary too, unless a letter or a digit touches it. So an issue about a full disk says `[node]`; which one it is stands in Alertmanager and on the dashboard;
+- shows only the labels of a fixed list (`PUBLIC_LABELS` in `src/evidence.rs`), and hides the values of the others in the
+  summary too. It does not do that for values of 1 or 2 letters, and for `namespace`, `alertgroup` and `action`. So an issue about
+  a full disk says `[node]`; which one it is stands in Alertmanager and on the dashboard;
 - hides tokens, keys, e-mail addresses, IP addresses and host names of the cluster, with the rules of the
   [status page](status-page.md). Both programs must pass the same cases, `tests/fixtures/redaction/cases.json`, and this one
   more in `bridge.json`. **This finds only patterns that it knows.** A new kind of name in a summary can still pass;

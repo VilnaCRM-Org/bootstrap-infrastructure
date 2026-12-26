@@ -142,13 +142,13 @@ Decisions of the alert bridge and the parts that came with it, all of them off u
 ## Reviews of the alert bridge
 
 Independent reviews on 2026-12-26 of the change that starts at `9461a42`. Numbers only, because this page is public; every
-finding was corrected with a test or in the text before the next round, and nothing of it was ever switched on.
+finding was corrected, except the one accepted below, and nothing of it was ever switched on.
 
 | Round | Head | Security | Code | Requirements |
 | --- | --- | --- | --- | --- |
 | 1 | `860b327` | 11 findings, 3 blocking | 14 findings, 4 blocking | No gap in 25 criteria, 6 findings in the text, 3 blocking |
 | 2 | `6bb45bc` | 3 findings, 1 blocking | 7 findings, 1 blocking | Read together with the code: 1 finding open |
 | 3 | `00e2383` | 3 findings, all low | With the security review | - |
+| 4 | `f241d39` | With the code review | 3 findings, 1 blocking | - |
 
-The corrections of round 3 are in the commit after `00e2383`. The author tested them; no further reviewer read them. Known and
-accepted for now: many different alerts of one service can use up the rate limit of the App for the others.
+Round 4 read only the corrections of round 3. Known and accepted for now: many different alerts of one service can use up the rate limit of the App for the others.
