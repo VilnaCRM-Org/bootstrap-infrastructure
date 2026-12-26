@@ -3,7 +3,7 @@
 # Replace <COMMIT> by a full commit of main of bootstrap-infrastructure; a promotion that
 # requires the suites refuses a branch or a tag. docs/test-gates.md explains the rest.
 name: deployed verify
-run-name: ${{ inputs.correlation-id || format('deployed verify, {0}', github.event_name) }}
+run-name: ${{ inputs.correlation_id || format('deployed verify, {0}', github.event_name) }}
 
 on:
   # A release. The promotion to prod counts only this run.
@@ -13,9 +13,11 @@ on:
   # The nightly run (S36.5).
   schedule:
     - cron: '23 2 * * *'
+  # By hand, or by the plugin github-verify of a shadow canary. The names are its contract
+  # (components/github-verify/internal/contract/contract.go).
   workflow_dispatch:
     inputs:
-      correlation-id:
+      correlation_id:
         description: Unique name of this run, so that the caller finds it again
         type: string
         default: ''
@@ -24,10 +26,19 @@ on:
         type: choice
         options: [test, prod]
         default: test
-      digest:
+      image_digest:
         description: Image digest that the site must serve
         type: string
         default: ''
+      target_host:
+        description: Host to test; one of this service, empty for its first
+        type: string
+        default: ''
+      shadow_token_secret:
+        description: VERIFY_SHADOW_TOKEN tests the canary that no visitor reaches
+        type: choice
+        options: [none, VERIFY_SHADOW_TOKEN]
+        default: none
       rollout:
         description: Rollout that waits for this run
         type: string
@@ -46,7 +57,7 @@ jobs:
     permissions: {}
     uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/dispatch-guard.yml@<COMMIT>
     with:
-      allowlist: Kravalg,dmytrocraft
+      allowlist: Kravalg,dmytrocraft,vilna-dispatch[bot]
 
   verify:
     needs: guard
@@ -61,9 +72,12 @@ jobs:
         ["check-deployed-content", "test-deployed-e2e", "test-deployed-lighthouse-desktop",
         "test-deployed-lighthouse-mobile", "test-deployed-memory-leak", "test-deployed-load"]
       profile: ${{ inputs.profile || 'test' }}
-      digest: ${{ inputs.digest || '' }}
+      digest: ${{ inputs.image_digest || '' }}
+      target-host: ${{ inputs.target_host || '' }}
+      # Never a lookup by the name of the caller: only this one secret exists here.
+      shadow: ${{ inputs.shadow_token_secret == 'VERIFY_SHADOW_TOKEN' }}
       wait-minutes: ${{ github.event_name == 'push' && 75 || 0 }}
-      correlation-id: ${{ inputs.correlation-id || '' }}
+      correlation-id: ${{ inputs.correlation_id || '' }}
       rollout: ${{ inputs.rollout || '' }}
       reports: |
         playwright-report
@@ -71,10 +85,10 @@ jobs:
         lhci-reports-mobile
         .lighthouseci
         src/test/load/results
-    # Only read with `shadow: true` in `with`. Without this block the token would arrive empty.
+    # Only read for a shadow canary. Without this block the token would arrive empty.
     # The value lives only in the environment `deployed-verify`, never in the repository.
     secrets:
-      SHADOW_TOKEN: ${{ secrets.SHADOW_TOKEN }}
+      VERIFY_SHADOW_TOKEN: ${{ secrets.VERIFY_SHADOW_TOKEN }}
 
   # Leave this job out where a workflow like ci-health-alerts.yml of the website already
   # opens an issue for a failed run, and add `deployed verify` to its list instead.

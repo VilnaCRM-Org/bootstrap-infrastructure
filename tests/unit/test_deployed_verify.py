@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import sys
+import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -117,6 +118,51 @@ def test_prod_follows_its_own_branch(tmp_path: Path, served: list[Any]) -> None:
     served[:] = [B]
     want = f'suites=["one-prod-safe"]\ncommit={B}\nurl=https://vilnacrm.com\n'
     assert plan(tmp_path, profile="prod") == (0, want)
+
+
+@pytest.mark.usefixtures("github", "served")
+def test_the_target_host_must_be_one_of_the_service(tmp_path: Path) -> None:
+    assert plan(tmp_path, "--target-host", "www.vilnacrmtest.com")[0] == 0
+    assert plan(tmp_path, "--target-host", "example.com") == (1, "")
+
+
+def test_the_token_goes_with_every_question_to_the_site_only() -> None:
+    seen = []
+
+    def site(request: Any, timeout: int) -> str:
+        seen.append((request.get_header("X-vilna-shadow"), timeout))
+        return "answer"
+
+    assert dv.shadowed(site, "") is site
+    request = urllib.request.Request("https://vilnacrmtest.com/version.json")
+    assert dv.shadowed(site, TOKEN)(request, timeout=3) == "answer"
+    assert seen == [(TOKEN, 3)]
+
+
+@pytest.mark.usefixtures("github")
+def test_github_never_gets_the_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    openers: dict[str, Any] = {}
+
+    def opener(*_args: Any, **_options: Any) -> None:
+        return None
+
+    class Mine(dv.GitHub):
+        def __init__(self, token: str, used: Any) -> None:
+            super().__init__(token, used)
+            openers["github"] = used
+
+    def observe(used: Any, _hosts: Any) -> str:
+        openers["site"] = used
+        return A
+
+    monkeypatch.setattr(dv, "GitHub", Mine)
+    monkeypatch.setattr(dv, "observe", observe)
+    argv = ["plan", "--service", "website", "--profile", "test", "--commit", HEAD]
+    argv += ["--suites", '["one"]', "--github-output", str(tmp_path / "output")]
+    assert dv.main(argv, env={"SHADOW_TOKEN": TOKEN}, opener=opener) == 0
+    assert openers["github"] is opener and openers["site"] is not opener
 
 
 @pytest.mark.usefixtures("github", "served")

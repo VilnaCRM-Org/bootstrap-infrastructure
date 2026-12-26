@@ -40,7 +40,9 @@ only says so, and the publish goes on.
 
 1. waits until the site serves the commit of `release.yaml` (or fails at once, when
    `wait-minutes` is 0). The site reports a commit and no digest, and `release.yaml` ties the
-   two together, so a `digest` from the caller is compared with that file;
+   two together, so a `digest` from the caller is compared with that file. With `shadow: true`
+   every question to the site carries the shadow token, so the canary answers and not the
+   version of the visitors;
 2. runs each make target of `suites` in a job of its own, with the address in `SITE_URL`;
 3. refuses to publish a report that holds the shadow token, or that shows the header
    `x-vilna-shadow`, `x-vilna-synthetic` or `x-vilna-variant` on a foreign host. It reads HAR
@@ -62,8 +64,9 @@ without the tag `@prod-safe`. `flags.` of the same environment is the only relay
    that workflow. In the CRM it replaces `deployed-site.yml`, which waits for the same release;
    its only check for a deployed site today is `check-deployed-site`. The output of Memlab is in
    the log of its job, unless the target writes it to a file.
-3. Only for a caller with `shadow: true`: first create the environment `deployed-verify`, which the
-   website has already, with the branch rule `main` and the secret `SHADOW_TOKEN`. Without the rule GitHub would give the token
+3. Only for a [shadow canary](shadow-canary.md), whose plugin starts the caller with
+   `shadow_token_secret: VERIFY_SHADOW_TOKEN`: first create the environment `deployed-verify`, which the
+   website has already, with the branch rule `main` and the secret `VERIFY_SHADOW_TOKEN`. Without the rule GitHub would give the token
    to the code of any branch, and so would a secret of the repository. Keep the block
    `secrets:` of the example, or the token arrives empty.
 4. Set `DEPLOYED_VERIFY_ENABLED` and start it once by hand.

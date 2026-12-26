@@ -4,8 +4,8 @@ A new version first runs as one pod that no visitor reaches. Only requests with 
 browser and API tests of the service run against this pod through the public host. Only when they pass does the canary
 get its first visitors (S37.4 to S37.7).
 
-**Everything here is off.** No token exists, no plugin image is published, and `deployed-verify.yml` (S37.3) is built
-elsewhere. [Switch it on](#switch-it-on) has the order. What was tried in a cluster is in the
+**Everything here is off.** No token exists, no plugin image is published, and no service has
+the caller of `deployed-verify.yml` yet ([Test gates](test-gates.md#suites-against-the-deployed-site-s373-s362-s365)). [Switch it on](#switch-it-on) has the order. What was tried in a cluster is in the
 [capability record](../specs/issue-307-k8s-native-platform/shadow-canary-capabilities.md).
 
 ## How a release runs
@@ -150,8 +150,8 @@ Three things go into the same pull request, or CI is red:
   `test_only_the_disposable_clusters_admit_the_images_of_the_e2e` in `tests/unit/test_platform_admission.py`.
 - **The RBAC and the projects**, where a step names them.
 
-1. **Before the start.** `deployed-verify.yml` runs in the service repository, its `run-name` contains the
-   `correlation_id`, and the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
+1. **Before the start.** The [caller](examples/deployed-verify.yml) of `deployed-verify.yml` runs in the service
+   repository, `DEPLOYED_VERIFY_ENABLED` is `true` there, and the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
    signed. Version 0.10.0 of the library chart is published ([how](service-publish.md)).
 2. **Sealed Secrets for `edge`.** Do step 1 of the [switch-on order](platform-tree.md#switch-on-order) first, if it is
    off. Then add `edge` in one pull request to

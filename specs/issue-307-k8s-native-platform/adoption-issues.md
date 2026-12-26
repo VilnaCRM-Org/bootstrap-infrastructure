@@ -43,7 +43,7 @@ Each issue starts with its own text below and ends with this block:
 > Scope: only this repository. The logic of the QA agents belongs to the team-lead plugin. The platform provides only the hooks:
 > `docs/qa-hooks.md`, `docs/shadow-canary.md` and `docs/experiments.md` of `VilnaCRM-Org/bootstrap-infrastructure`.
 >
-> `deployed-verify.yml` (S37.3) does not exist yet. Prepare the declaration and the tags now, and add the caller when it exists.
+> `deployed-verify.yml` (S37.3) exists, switched off. Copy the caller from `docs/examples/deployed-verify.yml`.
 >
 > Done when the bundle of this repository records which story delivers each point, or why a point does not apply.
 >

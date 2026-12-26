@@ -13,7 +13,7 @@ State on 2026-12-24, for S36.1 to S36.6, S36.20 and S37.3. "Before" is what the 
 | S36.5 (issue 687) | Partly: the website has all suites but the visual one, by hand only | Nightly run in the caller, one issue for repeated failures | Cloudflare answers GitHub's runners with 403; a visual suite for a deployed site; the CRM has no browser or load suite for a deployed site |
 | S36.6 (issue 688) | Met, except for the abort after 60 minutes: synthetic load, no data pauses, failing requests abort | Nothing | The reaper of S37.4 |
 | S36.20 (issue 702) | Open | Nothing | See below; a drop is proposed |
-| S37.3 (issue 729) | Partly: the suites of the website, and `deployed-site.yml` of the CRM, which waits for the released commit and checks it | Reusable workflow, checks of commit, digest and reports, caller | The callers in the service repositories, `@prod-safe` specs, header injection in the suites; the API suites and Schemathesis of the backends, which do not run in test yet; T37.3.8 below. The zizmor lint of the website and the CRM refuses a caller without a commit, and so does the gate |
+| S37.3 (issue 729) | Partly: the suites of the website, and `deployed-site.yml` of the CRM, which waits for the released commit and checks it | Reusable workflow, checks of commit, digest and reports, caller with the inputs of the plugin `github-verify` (S37.4), check of the canary behind the shadow token | The callers in the service repositories, `@prod-safe` specs, header injection in the suites; the API suites and Schemathesis of the backends, which do not run in test yet; T37.3.8 below. The zizmor lint of the website and the CRM refuses a caller without a commit, and so does the gate |
 
 ## Proposed drops
 

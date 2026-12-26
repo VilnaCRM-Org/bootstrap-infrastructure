@@ -71,6 +71,8 @@ updates:
     reviewers:
       - "Kravalg"
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
   - package-ecosystem: "docker"
     directory: "/components/github-verify"
     schedule:
@@ -82,6 +84,8 @@ updates:
     reviewers:
       - "Kravalg"
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
   - package-ecosystem: "cargo"
     directory: "/components/ab-analysis"
     schedule:
@@ -93,3 +97,5 @@ updates:
     reviewers:
       - "Kravalg"
     open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14

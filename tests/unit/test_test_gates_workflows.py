@@ -119,14 +119,22 @@ def test_no_job_gets_more_than_it_needs() -> None:
                 assert item["with"]["persist-credentials"] is False
 
 
-def test_only_the_suites_can_see_the_token() -> None:
-    suite = VERIFY["jobs"]["suite"]
-    assert suite["environment"] == "${{ inputs.shadow && 'deployed-verify' || '' }}"
-    for name in ("plan", "result"):
-        job = VERIFY["jobs"][name]
-        assert "secrets." not in str(job) and "environment" not in job
-    users = [n for n, item in steps(suite).items() if "secrets." in str(item)]
-    assert users == ["Run the suite", "Refuse a report with a token or a leaked header"]
+def test_only_these_steps_can_see_the_token_and_only_on_demand() -> None:
+    users = []
+    for job in VERIFY["jobs"].values():
+        assert job["environment"] == "${{ inputs.shadow && 'deployed-verify' || '' }}"
+        for name, item in steps(job).items():
+            if "secrets." in str(item):
+                users.append(name)
+                assert item["env"]["SHADOW_TOKEN"] == (
+                    "${{ inputs.shadow && secrets.VERIFY_SHADOW_TOKEN || '' }}"
+                )
+    assert users == [
+        "Check the suites, the digest and the site",
+        "Run the suite",
+        "Refuse a report with a token or a leaked header",
+        "Ask the site again and conclude",
+    ]
 
 
 def test_a_report_is_published_only_after_the_scan() -> None:
@@ -194,6 +202,9 @@ def test_a_suite_without_its_token_does_not_start(tmp_path: Path) -> None:
     env = {"TARGET": "a", "SHADOW_TOKEN": ""}
     assert bash(run, tmp_path, SHADOW_REQUIRED="true", **env).returncode == 1
     assert bash(run, tmp_path, SHADOW_REQUIRED="false", **env).stdout == "ran\n"
+    ask = steps(VERIFY["jobs"]["plan"])["Check the suites, the digest and the site"]
+    found = bash(ask["run"], tmp_path, SHADOW_REQUIRED="true", SHADOW_TOKEN="")
+    assert found.returncode == 1 and "holds no VERIFY_SHADOW_TOKEN" in found.stdout
 
 
 # The caller of a service repository
@@ -210,7 +221,9 @@ def test_the_caller_fits_the_reusable_workflow() -> None:
     assert set(job["with"]) <= set(VERIFY[True]["workflow_call"]["inputs"])
     assert dv.suites(job["with"]["suites"], "test")
     assert job["permissions"] == {"contents": "read"}
-    assert job["secrets"] == {"SHADOW_TOKEN": "${{ secrets.SHADOW_TOKEN }}"}
+    assert job["secrets"] == {
+        "VERIFY_SHADOW_TOKEN": "${{ secrets.VERIFY_SHADOW_TOKEN }}"
+    }
     assert document["permissions"] == {}
     push = document[True]["push"]
     assert push == {"branches": ["main"], "paths": ["deploy/chart/release.yaml"]}
@@ -221,11 +234,25 @@ def test_the_caller_fits_the_reusable_workflow() -> None:
     }
 
 
+def test_the_caller_takes_what_the_plugin_of_the_canary_sends() -> None:
+    contract = "components/github-verify/internal/contract/contract.go"
+    names = re.findall(r'Input\w+\s+= "(\w+)"', (ROOT / contract).read_text())
+    inputs = caller()[True]["workflow_dispatch"]["inputs"]
+    assert len(names) == 6 and set(names) == set(inputs)
+    values = (ROOT / "charts/vilna-service/values.yaml").read_text()
+    token = yaml.safe_load(values)["canary"]["shadow"]["verify"]
+    assert inputs["shadow_token_secret"]["options"] == ["none", token["tokenSecret"]]
+    job = caller()["jobs"]
+    wanted = "${{ inputs.shadow_token_secret == 'VERIFY_SHADOW_TOKEN' }}"
+    assert job["verify"]["with"]["shadow"] == wanted
+    assert "vilna-dispatch[bot]" in job["guard"]["with"]["allowlist"].split(",")
+
+
 def test_the_caller_is_off_by_default_and_found_by_its_correlation_id() -> None:
     document = caller()
     assert document["jobs"]["guard"]["if"] == "vars.DEPLOYED_VERIFY_ENABLED == 'true'"
     assert document["jobs"]["verify"]["needs"] == "guard"
-    assert document["run-name"].startswith("${{ inputs.correlation-id ||")
+    assert document["run-name"].startswith("${{ inputs.correlation_id ||")
     group = document["concurrency"]["group"]
     # Two runs by hand never share a group, so neither stops the other.
     assert "github.event_name == 'push' && 'push' || github.run_id" in group

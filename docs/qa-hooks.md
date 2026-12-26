@@ -21,7 +21,7 @@ Nothing here is switched on.
 | The three Apps | Do not exist | The owner decides that they are created, and [creates them](#create-the-apps) |
 | QA tokens | Do not exist | S37.5: the owner creates and seals them |
 | No rate limit for synthetic traffic | Not proven | S36.8 has to build the rate limit first |
-| `deployed-verify.yml`, profile `prod`, list of untested services | Does not exist | S37.3 |
+| `deployed-verify.yml`, profile `prod` | Built, off. It has no list of untested services | The callers in the service repositories ([Test gates](test-gates.md)) |
 | Synthetic tenants and the refusal in the gateway | Contract only | user-service (S14.14) and api-gateway-service (S16.14) |
 
 ## Who may do what

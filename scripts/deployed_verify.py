@@ -2,7 +2,8 @@
 
 * ``plan`` turns the declared suites into the matrix and waits until the site serves the
   release that is expected. The site names only a commit; ``release.yaml`` says which
-  image digest belongs to it.
+  image digest belongs to it. With the shadow token it asks the canary instead of the
+  version of the visitors (docs/shadow-canary.md).
 * ``check`` asks the site once more after the suites, so that a result never mixes two
   releases.
 * ``scan`` refuses a report that holds the shadow token, or a request with one of our
@@ -45,7 +46,8 @@ PROD_SUFFIX = "-prod-safe"
 PAUSE = 60
 # The relay of the flags is an own host of the same environment (epic E37).
 RELAYS = {"test": "flags.vilnacrmtest.com", "prod": "flags.vilnacrm.com"}
-HEADERS = frozenset({"x-vilna-shadow", "x-vilna-synthetic", "x-vilna-variant"})
+SHADOW = "x-vilna-shadow"
+HEADERS = frozenset({SHADOW, "x-vilna-synthetic", "x-vilna-variant"})
 MAX_FILE = 256 * 1024 * 1024
 MAX_DEPTH = 3
 UNREADABLE = (
@@ -100,6 +102,18 @@ def expected(
     return releases.record(commit)
 
 
+def shadowed(opener: Opener, token: str) -> Opener:
+    """Return an opener for the site that sends the shadow token, if there is one."""
+    if not token:
+        return opener
+
+    def call(request: Any, **options: Any) -> Any:
+        request.add_header(SHADOW, token)
+        return opener(request, **options)
+
+    return call
+
+
 def await_commit(
     opener: Opener,
     hosts: Sequence[str],
@@ -130,7 +144,7 @@ def await_commit(
         left -= PAUSE
 
 
-def _plan(args: argparse.Namespace, github: GitHub, opener: Opener) -> None:
+def _plan(args: argparse.Namespace, github: GitHub, site: Opener) -> None:
     names = suites(args.suites, args.profile)
     record = expected(github, args.service, args.profile, args.commit)
     if record is None and not args.digest:
@@ -140,7 +154,9 @@ def _plan(args: argparse.Namespace, github: GitHub, opener: Opener) -> None:
     if record is None or args.digest not in {"", record.image_digest}:
         raise RefusedError(f"{args.profile} should not serve the digest of this run")
     hosts = SITES[args.service][args.profile]
-    await_commit(opener, hosts, record.source_sha, args.wait * 60, time.sleep)
+    if args.target_host not in {"", *hosts}:
+        raise RefusedError(f"the target host is no host of {args.service}")
+    await_commit(site, hosts, record.source_sha, args.wait * 60, time.sleep)
     print(f"{hosts[0]} serves {record.source_sha}, image {record.image_digest}")
     values = {"suites": json.dumps(names), "commit": record.source_sha}
     _output(args.github_output, {**values, "url": f"https://{hosts[0]}"})
@@ -295,6 +311,7 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument("--commit", required=True)
     plan.add_argument("--suites", required=True)
     plan.add_argument("--digest", default="")
+    plan.add_argument("--target-host", default="")
     plan.add_argument("--wait", type=int, choices=range(0, 121), default=0)
     plan.add_argument("--github-output", type=Path, required=True)
     look.add_argument("--base", type=Path, required=True)
@@ -304,14 +321,17 @@ def _parser() -> argparse.ArgumentParser:
 
 def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Opener) -> None:
     hosts = SITES[args.service][args.profile]
+    token = env.get("SHADOW_TOKEN", "")
+    # GitHub is asked without the token of the site.
+    site = shadowed(opener, token)
     if args.command == "plan":
-        _plan(args, GitHub(env.get("GH_TOKEN", ""), opener), opener)
+        _plan(args, GitHub(env.get("GH_TOKEN", ""), opener), site)
     elif args.command == "check":
-        await_commit(opener, hosts, args.commit, 120, time.sleep, strict=True)
+        await_commit(site, hosts, args.commit, 120, time.sleep, strict=True)
     else:
         allowed = {*hosts, RELAYS[args.profile]}
         paths = report_paths(args.reports, args.base)
-        count = scan(paths, env.get("SHADOW_TOKEN", ""), allowed)
+        count = scan(paths, token, allowed)
         print(f"{count} report files hold no token and no leaked header")
 
 

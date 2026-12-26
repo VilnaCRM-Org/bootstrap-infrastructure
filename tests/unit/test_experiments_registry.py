@@ -41,7 +41,12 @@ def generate(
 ) -> tuple[int, Any]:
     output = tmp / "experiments.json"
     output.unlink(missing_ok=True)
-    code = er.main(["--output", str(output)], {"GH_TOKEN": token}, api, now)
+    tenants = tmp / rp.TENANTS_DIR
+    tenants.mkdir(parents=True, exist_ok=True)
+    for name in ("crm", "website"):
+        (tenants / f"{name}.yaml").touch()
+    argv = ["--root", str(tmp), "--output", str(output)]
+    code = er.main(argv, {"GH_TOKEN": token}, api, now)
     return code, json.loads(output.read_text()) if output.exists() else None
 
 

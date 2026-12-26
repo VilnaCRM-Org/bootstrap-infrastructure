@@ -16,6 +16,11 @@ on:
         description: JSON list of make targets. Each one is a job and reads SITE_URL.
         type: string
         required: true
+      target-host:
+        description: Host that the caller wants to test; it must be one of the service. Empty means its first host.
+        type: string
+        required: false
+        default: ""
       profile:
         description: test, or prod. With prod every target gets the end -prod-safe, which runs only the read-only specs.
         type: string
@@ -47,12 +52,12 @@ on:
         required: false
         default: ""
       shadow:
-        description: Read SHADOW_TOKEN from the environment deployed-verify of the caller.
+        description: Read VERIFY_SHADOW_TOKEN from the environment deployed-verify of the caller, and test the canary behind it.
         type: boolean
         required: false
         default: false
     secrets:
-      SHADOW_TOKEN:
+      VERIFY_SHADOW_TOKEN:
         description: Shadow token, held only by the environment deployed-verify of the caller.
         required: false
     outputs:
@@ -77,10 +82,12 @@ env:
   PROFILE: ${{ inputs.profile }}
 
 jobs:
+  # In every job: only a run that asks for the token enters the environment that holds it.
   plan:
     name: Wait for the expected release
     runs-on: ubuntu-24.04
     timeout-minutes: 130
+    environment: ${{ inputs.shadow && 'deployed-verify' || '' }}
     permissions:
       contents: read
     outputs:
@@ -104,8 +111,15 @@ jobs:
           WAIT: ${{ inputs.wait-minutes }}
           CORRELATION: ${{ inputs.correlation-id }}
           ROLLOUT: ${{ inputs.rollout }}
+          TARGET_HOST: ${{ inputs.target-host }}
+          SHADOW_TOKEN: ${{ inputs.shadow && secrets.VERIFY_SHADOW_TOKEN || '' }}
+          SHADOW_REQUIRED: ${{ inputs.shadow }}
         run: |
           set -euo pipefail
+          if [[ "$SHADOW_REQUIRED" == true && -z "$SHADOW_TOKEN" ]]; then
+            echo "::error::the environment deployed-verify holds no VERIFY_SHADOW_TOKEN, or the caller does not pass it in secrets"
+            exit 1
+          fi
           for value in "$CORRELATION" "$ROLLOUT"; do
             [[ "$value" =~ ^[A-Za-z0-9._-]{0,100}$ ]] || {
               echo "::error::correlation-id and rollout may hold only [A-Za-z0-9._-]"
@@ -115,6 +129,7 @@ jobs:
           echo "Correlation id: ${CORRELATION:-none}, Rollout: ${ROLLOUT:-none}" >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/deployed_verify.py plan --service "$SERVICE" --profile "$PROFILE" \
             --commit "$GITHUB_SHA" --suites "$SUITES" --digest "$DIGEST" --wait "$WAIT" \
+            --target-host "$TARGET_HOST" \
             --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
   suite:
@@ -123,7 +138,6 @@ jobs:
     if: needs.plan.outputs.suites != '[]'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # Only a run that asks for the token enters the environment that holds it.
     environment: ${{ inputs.shadow && 'deployed-verify' || '' }}
     permissions:
       contents: read
@@ -145,12 +159,12 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           SITE_URL: ${{ needs.plan.outputs.url }}
-          SHADOW_TOKEN: ${{ inputs.shadow && secrets.SHADOW_TOKEN || '' }}
+          SHADOW_TOKEN: ${{ inputs.shadow && secrets.VERIFY_SHADOW_TOKEN || '' }}
           SHADOW_REQUIRED: ${{ inputs.shadow }}
         run: |
           set -euo pipefail
           if [[ "$SHADOW_REQUIRED" == true && -z "$SHADOW_TOKEN" ]]; then
-            echo "::error::the environment deployed-verify holds no SHADOW_TOKEN, or the caller does not pass it in secrets"
+            echo "::error::the environment deployed-verify holds no VERIFY_SHADOW_TOKEN, or the caller does not pass it in secrets"
             exit 1
           fi
           make "$TARGET"
@@ -167,7 +181,7 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           REPORTS: ${{ inputs.reports }}
-          SHADOW_TOKEN: ${{ inputs.shadow && secrets.SHADOW_TOKEN || '' }}
+          SHADOW_TOKEN: ${{ inputs.shadow && secrets.VERIFY_SHADOW_TOKEN || '' }}
         run: |
           set -euo pipefail
           python3 -E .bootstrap-infrastructure/scripts/deployed_verify.py scan \
@@ -191,6 +205,7 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    environment: ${{ inputs.shadow && 'deployed-verify' || '' }}
     permissions:
       contents: read
     outputs:
@@ -210,6 +225,7 @@ jobs:
           SUITES: ${{ needs.plan.outputs.suites }}
           SUITE: ${{ needs.suite.result }}
           COMMIT: ${{ needs.plan.outputs.commit }}
+          SHADOW_TOKEN: ${{ inputs.shadow && secrets.VERIFY_SHADOW_TOKEN || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
