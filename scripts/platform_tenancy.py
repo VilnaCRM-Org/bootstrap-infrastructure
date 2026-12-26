@@ -80,7 +80,8 @@ KINDS = (
 )
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
-SHARED_NAMESPACES = frozenset({"edge", "observability", "kube-system"})
+# `logs` holds the one log store of a cluster (owner decision of 2026-12-26).
+SHARED_NAMESPACES = frozenset({"edge", "observability", "logs", "kube-system"})
 PEER_KEYS = frozenset({"podSelector", "namespaceSelector", "ipBlock"})
 TENANT_KEYS = frozenset(
     {"name", "team", "ingress", "scrapePorts", "egress", "kafka", "gateway", "size"}
@@ -2160,6 +2161,7 @@ PODS: dict[str, Pod] = {
         ("valkey", "valkey-test", "valkey", {}, (6379, 16379)),
         ("db", "databases-test", "db", {}, (5432,)),
         ("mail", "mail-test", "mail", {}, (1025, 8025)),
+        ("logs", "logs", "logs", {}, (9428,)),
         ("gw-t", "api-gateway-test", "gw", {}, (8080, 8081)),
         ("gw-p", "api-gateway", "gw", {}, (8080, 8081)),
         ("none", "probe-svc-test", "none", {}, (8080,)),
@@ -2188,6 +2190,7 @@ STANDIN_NAMESPACES = (
     "valkey-test",
     "databases-test",
     "mail-test",
+    "logs",
 )
 EXTERNAL_KEY = "ext"
 LINK_LOCAL_KEY = "ll"
@@ -2337,6 +2340,7 @@ MATRIX = tuple(
         ("T9", "multi", "db", 5432, OPEN),
         ("T9", "multi", "mail", 1025, OPEN),
         ("T9", "multi", "mail", 8025, OPEN),
+        ("T9", "multi", "logs", 9428, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 587, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 443, OPEN),
         ("T9", "route", "gw-t", 8081, OPEN),
@@ -2346,6 +2350,7 @@ MATRIX = tuple(
         ("T2", "none", "valkey", 6379, BLOCKED),
         ("T2", "none", "db", 5432, BLOCKED),
         ("T2", "none", "mail", 8025, BLOCKED),
+        ("T2", "none", "logs", 9428, BLOCKED),
         ("T2", "none", "gw-t", 8081, BLOCKED),
         ("T2,T4", "none", EXTERNAL_KEY, 443, BLOCKED),
         ("T4", "none", EXTERNAL_KEY, 587, BLOCKED),

@@ -97,10 +97,10 @@ tests:
     asserts:
       - hasDocuments: {count: 3}
       - notMatchRegexRaw: {pattern: gateway}
-  - it: with its switch only the two programs of the gateway reach the store
+  - it: with its switch only iam-control in test reaches the store
     template: templates/networkpolicy.yaml
     documentSelector: {path: metadata.name, value: victoria-logs-gateway}
-    set: {gateway: {enabled: true, namespace: api-gateway-test}}
+    set: {gateway: {enabled: true}}
     asserts:
       - equal:
           path: spec
@@ -113,14 +113,8 @@ tests:
                   - namespaceSelector:
                       matchLabels: {kubernetes.io/metadata.name: api-gateway-test}
                     podSelector:
-                      matchExpressions:
-                        - {key: app.kubernetes.io/name, operator: In, values: [iam-gateway, iam-control]}
+                      matchLabels: {app.kubernetes.io/name: iam-control}
                 ports: [{protocol: TCP, port: 9428}]
-  - it: the gateway needs a known namespace
-    template: templates/networkpolicy.yaml
-    set: {gateway: {enabled: true, namespace: api-gateway-prod}}
-    asserts:
-      - failedTemplate: {errorPattern: "gateway.namespace must be api-gateway or api-gateway-test"}
   - it: without its switch there is no pod that asks Cloudflare
     template: templates/edge-blocks.yaml
     asserts:

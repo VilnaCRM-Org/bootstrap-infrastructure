@@ -352,6 +352,34 @@ def load_cron(
     }
 
 
+def reaper(
+    namespace: str = "user-service-test",
+    name: str = "user-service-reap",
+    **changes: Any,
+) -> dict[str, Any]:
+    """Return the CronJob of user-service that the policy of the load excepts."""
+    spec = {
+        "schedule": "*/5 * * * *",
+        "concurrencyPolicy": "Forbid",
+        "jobTemplate": {
+            "spec": {
+                "template": {
+                    "spec": {
+                        **pod(own_image(namespace), namespace=namespace)["spec"],
+                        "restartPolicy": "Never",
+                    }
+                }
+            }
+        },
+    }
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": _meta(name, namespace),
+        "spec": {**spec, **changes},
+    }
+
+
 def _role_cases() -> Iterator[Case]:
     read = ("get", "list", "watch")
     endpoints = role("discovery.k8s.io", "endpointslices", *read)
@@ -855,7 +883,7 @@ def _job_of_cron() -> dict[str, Any]:
 
 
 def _cron_cases() -> Iterator[Case]:
-    """The load all the time in test, and near misses. Nothing else may be a CronJob."""
+    """The load all the time in test, the reaper of user-service, and near misses."""
     yield Case("CronJob of the synthetic load", "", load_cron())
     yield Case("Job of that CronJob", "", _job_of_cron(), CRON_CONTROLLER)
     most = load_cron(successfulJobsHistoryLimit=3, failedJobsHistoryLimit=3)
@@ -875,6 +903,18 @@ def _cron_cases() -> Iterator[Case]:
     for kind in kinds:
         for what, job in kind():
             yield Case(f"CronJob with {what}", CRON_POLICY, load_cron(job))
+
+
+def _reaper_cases() -> Iterator[Case]:
+    """The one excepted CronJob, and near misses."""
+    yield Case("CronJob user-service-reap", "", reaper())
+    for what, item in (
+        ("of another service", reaper(NAMESPACE)),
+        ("with another name", reaper(name="user-service-reap-2")),
+        ("every minute", reaper(schedule="* * * * *")),
+        ("that overlaps", reaper(concurrencyPolicy="Allow")),
+    ):
+        yield Case(f"CronJob user-service-reap {what}", CRON_POLICY, item)
 
 
 def cases() -> list[Case]:
@@ -897,6 +937,7 @@ def cases() -> list[Case]:
         _job_cases,
         _route_cases,
         _cron_cases,
+        _reaper_cases,
     )
     return [case for kind in kinds for case in kind()]
 

@@ -78,7 +78,7 @@ no such key for prod: every other key under `syntheticLoad` fails TN001, and so 
 `continuousTest: true` without `test: true`. TN011 compares both generated projects with the
 catalog, so nobody can add the kind by hand. The admission policy
 [`vilna-tenancy-load-cronjobs`](admission-policies.md#the-cronjob-of-the-load) admits no other
-CronJob than the load. The website has it on.
+CronJob than the load, and [one of user-service](admission-policies.md#the-cronjob-of-user-service). The website has it on.
 
 The size `small` holds it in test without a change. This is the fullest moment for the website:
 a canary, its load Job, and the two minutes in which two hourly Jobs overlap.
@@ -222,7 +222,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
 | `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
 | `mail` | `vilna.io/egress-mail: "true"` | `mail-test` 1025, 8025: the [mail catcher](backend-launch.md#the-mail-catcher). In prod `mail`, which does not exist |
-| `logs` | `vilna.io/egress-logs: "true"` | `logs` 9428, the [log store](backend-launch.md#the-log-store) of the cluster. No tenant has it yet: TN009 must first know that both environments share `logs` |
+| `logs` | `vilna.io/egress-logs: "true"` | `logs` 9428, the [log store](backend-launch.md#the-log-store) of the cluster, shared by both environments as `observability` is. Only `api-gateway` has it |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
 | `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
 

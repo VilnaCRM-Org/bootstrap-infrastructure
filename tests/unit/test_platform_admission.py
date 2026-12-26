@@ -809,8 +809,16 @@ def test_both_policies_of_the_load_check_the_same_pod() -> None:
     text = text.replace(str(pa.MAX_LOAD_SECONDS), str(pa.HOURLY_SECONDS))
     # The CronJob policy has two more, about the namespace and the CronJob itself.
     assert [crons["variables"], crons["validations"][2:]] == json.loads(text)
-    # It judges every CronJob, not only those of one account or with the label.
-    assert "matchConditions" in jobs and "matchConditions" not in crons
+    # It judges every CronJob but one, not only those of one account or with the label.
+    (excepted,) = crons["matchConditions"]
+    assert excepted["name"] == "not-the-reaper-of-user-service"
+    text = excepted["expression"]
+    reaper = pa.reaper()
+    for value in (*reaper["metadata"].values(), "user-service"):
+        assert f"'{value}'" in text
+    for key in ("schedule", "concurrencyPolicy"):
+        assert f"object.spec.{key} == '{reaper['spec'][key]}'" in text
+    assert "request.userInfo" not in text
 
 
 def test_the_policy_names_the_arguments_and_variables_of_the_job() -> None:

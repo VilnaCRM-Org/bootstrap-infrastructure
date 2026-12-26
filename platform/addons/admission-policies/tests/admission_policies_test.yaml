@@ -465,10 +465,23 @@ tests:
                 apiVersions: [v1]
                 operations: [CREATE, UPDATE]
                 resources: [cronjobs]
-      - notExists: {path: spec.matchConditions}
       - equal:
           path: spec.variables[0].expression
           value: object.spec.jobTemplate.spec.template.spec
+  - it: excepts exactly the reaper of user-service from the rules of the load
+    values: [../values-test.yaml]
+    template: templates/load-jobs.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: not-the-reaper-of-user-service
+              expression: >-
+                !(request.namespace in ['user-service', 'user-service-test'] &&
+                object.metadata.name == 'user-service-reap' &&
+                object.spec.schedule == '*/5 * * * *' &&
+                has(object.spec.concurrencyPolicy) && object.spec.concurrencyPolicy == 'Forbid')
   - it: admits only the hourly load of a test namespace as a CronJob
     values: [../values-test.yaml]
     template: templates/load-jobs.yaml

@@ -17,8 +17,9 @@ security, code and requirements. Code also covered architecture and performance,
 | `36ab950` (only the changes since) | PASS, one low: redirects of a scrape, to close before the metrics go on | PASS, two low | PASS, if the coverage is 100 % |
 | `5ab46ad` (only the changes since: spacing, texts, the class `logs`) | PASS, two medium text findings | PASS, one low | FAIL: the decision about the log store left out that pull request 925 admits no push |
 | `623f19a` (only the changes since) | PASS | PASS | PASS, one medium and two low text findings |
+| `f02dd14` (the two exceptions that the owner approved on 2026-12-26) | PASS, one low | PASS | FAIL: the page did not say which decisions the owner confirmed here and which were passed on |
 
-After `623f19a` only texts changed.
+After `f02dd14` only texts and one test changed.
 
 All findings are fixed or named in `docs/backend-launch.md`, "Not proven yet".
 

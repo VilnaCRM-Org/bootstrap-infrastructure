@@ -1763,3 +1763,11 @@ def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
     allowed = {item["kind"] for item in tpt.EDGE_WHITELIST}
     assert rendered - allowed == REFUSED_BEHIND_THE_EDGE
     assert allowed <= rendered
+
+
+def test_only_the_gateway_may_go_to_the_log_store() -> None:
+    """The store has no login, so another tenant needs a decision of the owner."""
+    folder = ROOT / "platform/tenancy/tenants"
+    tenants = [yaml.safe_load(path.read_text())["tenant"] for path in folder.iterdir()]
+    names = [item["name"] for item in tenants if "logs" in item["egress"]]
+    assert names == ["api-gateway"]
