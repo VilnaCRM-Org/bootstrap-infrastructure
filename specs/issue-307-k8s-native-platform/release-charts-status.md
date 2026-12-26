@@ -26,7 +26,7 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 | S24.1 (#612) arm64 of base images | Part | `arm64_images.py` names an image without arm64; `arm64-images.yml` builds and starts FrankenPHP with rdkafka, Node, Rust and static-web-server on an arm64 runner. All four started on amd64, once by hand. Open: the first run on arm64 comes with the pull request |
 | S24.2 (#613) Smoke test per platform | Part | Input `smoke-target` of `service-publish.yml`, off by default. A self-test job fails on arm64 only and proves that nothing is pushed. Open: the first run of that job comes with the pull request |
 | S24.5 (#616) Local k3d on both hosts | Part | The local cluster is there ([guide](../../docs/local-cluster.md)). Open: the same job on `ubuntu-24.04-arm` |
-| S36.33 (#715) Runner image to GHCR | Proposed to drop | There is no controller and no runner image any more. #922 removes the last AWS material. No CI check refuses a reference to ECR in general |
+| S36.33 (#715) Runner image to GHCR | Proposed to drop | There is no controller and no runner image any more. The last AWS material is gone since #924. No CI check refuses a reference to ECR in general |
 | S36.41 (#723) Reviewer on prod | Proposed to drop | Against the decision of the owner, see decision 6 |
 
 ## Decisions for the owner

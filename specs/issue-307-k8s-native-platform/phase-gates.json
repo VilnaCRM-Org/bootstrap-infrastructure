@@ -612,7 +612,7 @@
             "S11.2",
             "S11.4"
           ],
-          "fact": "Pull request 922 lists what is left and the steps of the owner.",
+          "fact": "docs/close-out.md lists what is left and the steps of the owner.",
           "record": null
         },
         {
@@ -621,7 +621,7 @@
           "stories": [
             "S11.9"
           ],
-          "fact": "Pull request 922 removes the last ones of this repository.",
+          "fact": "The last ones of this repository are gone since #924.",
           "record": null
         },
         {

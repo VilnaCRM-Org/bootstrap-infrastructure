@@ -125,9 +125,9 @@ Signature: to be recorded by the owner
 
 | Item | Criterion | Stories | Fact | Record | Result |
 | --- | --- | --- | --- | --- | --- |
-| P5-X1 | The five old repositories are archived. | [S11.8](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/492) in an open pull request | None is archived. 9 open items are left in them. | missing | open |
-| P5-X2 | No workflow names an AWS secret or ECR. | [S11.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/486) in an open pull request<br>[S11.4](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/488) in an open pull request | Pull request 922 lists what is left and the steps of the owner. | the stories | open |
-| P5-X3 | No active reference to AWS or a Terraform state is left. | [S11.9](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/493) merged, with a rest | Pull request 922 removes the last ones of this repository. | the stories | open |
+| P5-X1 | The five old repositories are archived. | [S11.8](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/492) merged, with a rest | None is archived. 9 open items are left in them. | missing | open |
+| P5-X2 | No workflow names an AWS secret or ECR. | [S11.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/486) merged, with a rest<br>[S11.4](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/488) merged, with a rest | docs/close-out.md lists what is left and the steps of the owner. | the stories | open |
+| P5-X3 | No active reference to AWS or a Terraform state is left. | [S11.9](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/493) merged, with a rest | The last ones of this repository are gone since #924. | the stories | open |
 | P5-X4 | The owner has signed the parity matrix. | [S36.44](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/726) in an open pull request | See the parity section of this page. | missing | open |
 
 Other stories that must finish first (1): [S36.44](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/726)

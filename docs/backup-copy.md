@@ -23,8 +23,8 @@ A database backup changes one of its files later (`backup.info`), and a locked o
    `pulumi/clusters/account-baseline.json` ([Account baseline](account-baseline.md)). After the merge run
    `make state-backend-up` ([State backend](state-backend.md)). The preview must show 13 creates and nothing else.
 3. Set the repository variable `BACKUP_COPY_ENABLED` to `true`, start **Backup Copy** by hand, and see that it is green.
-4. The databases: the files of `charts/backup-copy` move into the add-on `databases` after
-   [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905). Its Sealed Secret `backup-copy` needs two tokens: one that
+4. The databases: the files of `charts/backup-copy` move into the add-on
+   [`databases`](databases.md). Its Sealed Secret `backup-copy` needs two tokens: one that
    reads `backups-pg`, and one for the locked bucket. **Do this before prod holds real data.** Two things must be solved first:
    - **An own locked bucket for the databases.** Cloudflare has no token that writes and cannot read. With one bucket for both, a pod
      that is broken into could read the etcd snapshots. This is a change of the bucket layout and its guard.

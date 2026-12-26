@@ -207,7 +207,7 @@
       {"number": 337, "pull": false, "title": "Supply chain: GHCR images and charts by digest, cosign signing, SBOM and provenance, policy-controller admission, image scan", "rule": "KEEP", "note": "", "question": ""},
       {"number": 336, "pull": false, "title": "Secrets baseline: Sealed Secrets with a bring-your-own key, OIDC-only CI, secret scanning and push protection, gitleaks governance", "rule": "KEEP", "note": "", "question": ""},
       {"number": 335, "pull": false, "title": "Governance as code: CODEOWNERS, rulesets, required checks, signed commits, GitHub App merges, git-only writes to test and prod", "rule": "KEEP", "note": "", "question": ""},
-      {"number": 292, "pull": false, "title": "Docs still say Governance Promotion gates merges of governance PRs", "rule": "CLOSE-OBSOLETE", "note": "Close it after the owner has put the AGENTS.md text of pull request 922 in place.", "question": ""},
+      {"number": 292, "pull": false, "title": "Docs still say Governance Promotion gates merges of governance PRs", "rule": "CLOSE-OBSOLETE", "note": "AGENTS.md on main says it since #924, so it can be closed.", "question": ""},
       {"number": 282, "pull": false, "title": "Refactor seed-policy registry test helper complexity", "rule": "CLOSE-OBSOLETE", "note": "Its code went away with pull request 898.", "question": ""},
       {"number": 272, "pull": false, "title": "Deduplicate reviewed-source ASCII validation patterns", "rule": "CLOSE-OBSOLETE", "note": "Its code went away with pull request 898.", "question": ""},
       {"number": 270, "pull": false, "title": "Enforce AI plus code-owner approvals with a trusted review status", "rule": "KEEP", "note": "", "question": ""},

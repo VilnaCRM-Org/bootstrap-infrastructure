@@ -1,6 +1,7 @@
 # Status of the epics E9 and E36
 
-State of 2026-12-25, after the pull request that adds this file ("this pull request"). The website and the CRM are
+State of 2026-12-25, after the pull request that adds this file ("this pull request"). Rows with "Code done, off" are of
+2026-12-26. The later state of S36.13, S36.14, S36.21 and S36.24 is in the [hosting and recovery stories](hosting-recovery-status.md). The website and the CRM are
 live in test and in prod. The stories are in [epics.md](epics.md). Nothing is dropped here: each "Proposed drop"
 is a proposal, and the owner decides ([list](#proposed-drops)).
 
