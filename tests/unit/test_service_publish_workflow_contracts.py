@@ -430,7 +430,9 @@ def test_selftest_wiring() -> None:
     assert set(workflow[True]) == {"pull_request", "push"}
     assert workflow[True]["push"] == {"branches": ["main"]}
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["concurrency"]["cancel-in-progress"] is True
+    assert workflow["concurrency"]["cancel-in-progress"] == (
+        "${{ github.event_name == 'pull_request' }}"
+    )
     assert "github.workflow" in workflow["concurrency"]["group"]
     jobs = workflow["jobs"]
     tested = ["ok", "arm64-fails", "critical-finding", "key-missing"]

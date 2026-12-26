@@ -50,6 +50,6 @@ GitHub Actions now includes dedicated Python quality jobs in `pr-checks.yml` tha
 - `make test-dependency-hygiene`
 - `make test-coverage`
 
-Each quality gate is its own required job in `pr-checks.yml`; `make ci-pr`
+Each quality gate is its own step of a required job in `pr-checks.yml`; `make ci-pr`
 runs the same non-mutation structural, quality, unit, and CLI
 checks locally, and mutation runs only locally through `make ci`.

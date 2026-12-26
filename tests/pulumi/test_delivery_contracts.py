@@ -20,21 +20,10 @@ TEMPLATE_SYNC_WORKFLOWS = ("template-sync-app.yml", "template-sync-pat.yml")
 PULL_REQUEST_WORKFLOW_TIMEOUTS = {
     "pr-checks.yml": {
         "bats_tests": 15,
-        "policy": 15,
-        "structural": 15,
-        "unit": 45,
-        "ruff": 15,
-        "ty": 15,
-        "maintainability": 15,
-        "architecture": 15,
-        "dependency_hygiene": 15,
-        "coverage": 15,
-        "secrets": 10,
-        "dependency_audit": 15,
-        "bandit": 10,
-        "actionlint": 10,
-        "yamllint": 10,
-        "hadolint": 10,
+        "python_tests": 60,
+        "python_static": 45,
+        "security": 35,
+        "file_lint": 30,
     },
     "pr-heavy.yml": {
         "local_battery": 20,
@@ -458,7 +447,7 @@ def test_local_battery_workflow_runs_only_the_guardrails() -> None:
     step_names = [step.get("name") for step in steps]
     run_lines = _run_lines(steps)
 
-    assert triggers["push"]["branches"] == ["main"]
+    assert "push" not in triggers
     assert "pull_request" in triggers
     assert workflow["jobs"]["local_battery"]["timeout-minutes"] == 20
     assert "Start development environment" in step_names
@@ -489,21 +478,30 @@ def test_ci_workflows_keep_make_entrypoints_in_sync() -> None:
     expected_runs = {
         "pr-checks.yml": {
             "bats_tests": ["make test-cli"],
-            "policy": ["make test-policy"],
-            "structural": ["make test-pulumi"],
-            "unit": ["make test-unit"],
-            "ruff": ["make test-ruff"],
-            "ty": ["make test-ty"],
-            "maintainability": ["make test-maintainability"],
-            "architecture": ["make test-architecture"],
-            "dependency_hygiene": ["make test-dependency-hygiene"],
-            "coverage": ["make test-coverage"],
-            "secrets": ["make test-secrets"],
-            "dependency_audit": ["make test-deps-security"],
-            "bandit": ["make test-bandit"],
-            "actionlint": ["make test-actionlint"],
-            "yamllint": ["make test-yaml"],
-            "hadolint": ["make test-dockerfile"],
+            "python_tests": [
+                "make test-unit",
+                "make test-policy",
+                "make test-coverage",
+            ],
+            "python_static": [
+                "make test-pulumi",
+                "make test-dispatch-guards",
+                "make test-ruff",
+                "make test-ty",
+                "make test-maintainability",
+                "make test-architecture",
+                "make test-dependency-hygiene",
+            ],
+            "security": [
+                "make test-secrets",
+                "make test-deps-security",
+                "make test-bandit",
+            ],
+            "file_lint": [
+                "make test-actionlint",
+                "make test-yaml",
+                "make test-dockerfile",
+            ],
         },
         "pr-heavy.yml": {
             "local_battery": ["make ci-guardrails"],
@@ -534,7 +532,7 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
         )
         triggers = _triggers(workflow)
 
-        assert triggers["push"]["branches"] == ["main"]
+        assert "push" not in triggers
         assert "pull_request" in triggers
         # actions: read lets the dev image restore check the PR cache scope
         # in the consolidated PR workflows (#257 security review F1).
@@ -543,10 +541,13 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
             expected = {"contents": "read", "actions": "read"}
         assert workflow["permissions"] == expected
         assert workflow["defaults"]["run"]["shell"] == "bash"
-        assert workflow["concurrency"]["cancel-in-progress"] is True
+        assert (
+            workflow["concurrency"]["cancel-in-progress"]
+            == "${{ github.event_name == 'pull_request' }}"
+        )
         assert "${{ github.workflow }}" in workflow["concurrency"]["group"]
         assert (
-            "${{ github.event.pull_request.number || github.ref }}"
+            "${{ github.event.pull_request.number || github.sha }}"
             in workflow["concurrency"]["group"]
         )
 
@@ -638,77 +639,52 @@ def test_template_sync_workflows_keep_guardrails() -> None:
     )
 
 
-def test_bats_workflow_runs_on_push_and_pull_request() -> None:
+def test_bats_workflow_runs_on_pull_requests() -> None:
     """Keep the CLI regression suite aligned with other local-only checks."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
 
-    assert triggers["push"]["branches"] == ["main"]
     assert "pull_request" in triggers
 
 
-def test_quality_workflow_runs_quality_gates_on_push_and_pull_request() -> None:
+def test_quality_workflow_runs_quality_gates_on_pull_requests() -> None:
     """Keep the blocking Python quality gates wired into CI."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
-    jobs = workflow.get("jobs", {})
+    jobs = workflow["jobs"]
 
-    assert "ruff" in jobs, "pr-checks.yml missing 'ruff' job"
-    assert "ty" in jobs, "pr-checks.yml missing 'ty' job"
-    assert "maintainability" in jobs
-    assert "architecture" in jobs
-    assert "dependency_hygiene" in jobs
-    assert "coverage" in jobs
     assert (
-        jobs["coverage"]["env"]["PULUMI_BACKEND_URL"]
+        jobs["python_tests"]["env"]["PULUMI_BACKEND_URL"]
         == "file:///workspace/.pulumi-backend"
     )
+    static_runs = _run_lines(jobs["python_static"]["steps"])
 
-    ruff_runs = [step.get("run") for step in jobs.get("ruff", {}).get("steps", [])]
-    ty_runs = [step.get("run") for step in jobs.get("ty", {}).get("steps", [])]
-    maintainability_runs = [
-        step.get("run") for step in jobs.get("maintainability", {}).get("steps", [])
-    ]
-    architecture_runs = [
-        step.get("run") for step in jobs.get("architecture", {}).get("steps", [])
-    ]
-    dependency_hygiene_runs = [
-        step.get("run") for step in jobs.get("dependency_hygiene", {}).get("steps", [])
-    ]
-    coverage_runs = [
-        step.get("run") for step in jobs.get("coverage", {}).get("steps", [])
-    ]
-
-    assert triggers["push"]["branches"] == ["main"]
     assert "pull_request" in triggers
-    assert any(run and "make test-ruff" in run for run in ruff_runs)
-    assert any(run and "make test-ty" in run for run in ty_runs)
-    assert any(
-        run and "make test-maintainability" in run for run in maintainability_runs
-    )
-    assert any(run and "make test-architecture" in run for run in architecture_runs)
-    assert any(
-        run and "make test-dependency-hygiene" in run for run in dependency_hygiene_runs
-    )
-    assert any(run and "make test-coverage" in run for run in coverage_runs)
+    for target in (
+        "make test-ruff",
+        "make test-ty",
+        "make test-maintainability",
+        "make test-architecture",
+        "make test-dependency-hygiene",
+    ):
+        assert target in static_runs
+    assert "make test-coverage" in _run_lines(jobs["python_tests"]["steps"])
 
 
-def test_policy_workflow_runs_on_push_and_pull_request() -> None:
+def test_policy_workflow_runs_on_pull_requests() -> None:
     """Keep the tests of the pre-apply guard wired into the PR check surface."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
-    steps = workflow["jobs"]["policy"]["steps"]
-    runs = [step.get("run") for step in steps if step.get("run")]
+    steps = workflow["jobs"]["python_tests"]["steps"]
 
-    assert triggers["push"]["branches"] == ["main"]
     assert "pull_request" in triggers
-    assert any(run and "make test-policy" in run for run in runs)
+    assert "make test-policy" in _run_lines(steps)
 
 
 def test_operator_docs_are_present_and_indexed() -> None:
@@ -765,15 +741,14 @@ def test_sre_docs_map_blocking_ci_checks_back_to_local_commands() -> None:
         encoding="utf-8"
     )
 
-    assert "`Maintainability` -> `make test-maintainability`" in operations_doc
-    assert "`Architecture` -> `make test-architecture`" in operations_doc
-    assert "`Dependency Hygiene` -> `make test-dependency-hygiene`" in operations_doc
-    assert (
-        "`Coverage` -> `make test-unit && make test-policy && make test-coverage`"
-        in operations_doc
-    )
-    assert "`Policy` -> `make test-policy`" in operations_doc
-    assert "`Local Battery` -> `make ci-guardrails`" in operations_doc
-    assert "`Bandit` -> `make test-bandit`" in operations_doc
-    assert "`Yamllint` -> `make test-yaml`" in operations_doc
-    assert "`Hadolint` -> `make test-dockerfile`" in operations_doc
+    for line in (
+        "`Unit, policy and coverage` -> "
+        "`make test-unit && make test-policy && make test-coverage`",
+        "`Python static checks` -> `make test-pulumi && make test-dispatch-guards "
+        "&& make test-quality`",
+        "`Security scans` -> `make test-security`",
+        "`Workflow and file lint` -> "
+        "`make test-actionlint && make test-yaml && make test-dockerfile`",
+        "`Local Battery` -> `make ci-guardrails`",
+    ):
+        assert line in operations_doc

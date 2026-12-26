@@ -32,7 +32,7 @@ Know before the first run:
 ## Self-test
 
 On a throwaway cluster. It measures one good service and two bad ones, and fails unless it finds both.
-`platform-ci.yml` runs it on k3d.
+`platform-ci.yml` runs it on k3d for a pull request.
 
 ```bash
 python scripts/platform_rolling_restart.py --kubeconfig <file> self-test
