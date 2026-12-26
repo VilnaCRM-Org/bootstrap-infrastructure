@@ -43,7 +43,7 @@ PUBLISH_TOOL_NAMES = ("syft", "buildx", "cosign", "trivy")
 HOST_TOOL_NAMES = ("cloudflared",)
 # Only `make stack-tilt` installs it; no other check needs the pin.
 LOCAL_TOOL_NAMES = ("tilt",)
-INSTALLABLE_TOOLS = (*TOOL_NAMES, *HOST_TOOL_NAMES, *LOCAL_TOOL_NAMES)
+INSTALLABLE_TOOLS = (*TOOL_NAMES, "trivy", *HOST_TOOL_NAMES, *LOCAL_TOOL_NAMES)
 SOURCES = ("local", "helm", "oci")
 FLOATING_TAGS = frozenset(
     {"latest", "stable", "main", "master", "edge", "nightly", "dev"}
@@ -130,12 +130,19 @@ _TOOL_URLS: dict[str, tuple[str, tuple[_ToolFile, ...]]] = {
         "v{version}/tilt.{version}.{os}.{machine}.tar.gz",
         (("tilt", "bin/tilt", 0o755),),
     ),
+    "trivy": (
+        "https://github.com/aquasecurity/trivy/releases/download/"
+        "v{version}/trivy_{version}_Linux-{bits}.tar.gz",
+        (("trivy", "bin/trivy", 0o755),),
+    ),
     "cloudflared": (
         "https://github.com/cloudflare/cloudflared/releases/download/"
         "{version}/cloudflared-{os}-{arch}",
         ((None, "bin/cloudflared", 0o755),),
     ),
 }
+# Trivy names its archives by its own architecture words.
+_TRIVY_BITS = {"amd64": "64bit", "arm64": "ARM64"}
 _PLUGIN_MANIFEST = "helm-plugins/unittest/plugin.yaml"
 _MACHINE_ARCH = {
     "x86_64": "linux-amd64",
@@ -1403,7 +1410,12 @@ def _download_verified(
 ) -> bytes:
     """Download one tool archive and verify its pinned sha256."""
     os_name, cpu = arch.split("-", 1)
-    names = {"os": os_name, "arch": cpu, "machine": _RELEASE_MACHINE.get(cpu, cpu)}
+    names = {
+        "os": os_name,
+        "arch": cpu,
+        "machine": _RELEASE_MACHINE.get(cpu, cpu),
+        "bits": _TRIVY_BITS[cpu],
+    }
     url = _TOOL_URLS[name][0].format(version=pin["version"], **names)
     archive = deps.opener(url, DOWNLOAD_TIMEOUT_SECONDS)
     actual = hashlib.sha256(archive).hexdigest()

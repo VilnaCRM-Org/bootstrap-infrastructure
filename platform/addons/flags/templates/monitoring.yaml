@@ -1,0 +1,66 @@
+{{- if and .Values.enabled .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: flags
+  labels:
+    {{- include "flags.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "flags.selector" . | nindent 6 }}
+  endpoints:
+    # The request metrics are dropped: their label `host` is what the client sends.
+    - port: monitoring
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: gofeatureflag_flag_(evaluations_total|loaded)|go_goroutines|process_.+
+    - port: refresh
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: flags
+  labels:
+    {{- include "flags.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: flags
+      rules:
+        - alert: FlagsRelayDown
+          expr: absent(up{namespace="flags",job="flags",endpoint="monitoring"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: No flag relay answers for 5 minutes; every service uses the defaults in its code.
+        - alert: FlagsNotLoaded
+          expr: >-
+            (up{namespace="flags",job="flags",endpoint="monitoring"} == 1)
+            unless on (pod) gofeatureflag_flag_loaded{namespace="flags"}
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: The flag relay runs without any flag; every service uses the defaults in its code.
+        # The relay keeps the old flags while GitHub or one flag file is broken, so
+        # nothing else shows it. A kill of a flag does not work in this time.
+        - alert: FlagsStale
+          expr: >-
+            time() - min(flags_last_refresh_timestamp_seconds{namespace="flags"})
+            > {{ .Values.monitoring.staleSeconds }}
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: The flag relay has read no flag file for {{ div (int .Values.monitoring.staleSeconds) 60 }} minutes; changes and kills of flags have no effect.
+        - alert: MetricsSourceMissing
+          expr: absent(flags_last_refresh_timestamp_seconds{namespace="flags"})
+          for: 10m
+          labels:
+            job: flags
+            severity: warning
+          annotations:
+            summary: No refresh date from the flag relay; nobody is told about stale flags.
+{{- end }}

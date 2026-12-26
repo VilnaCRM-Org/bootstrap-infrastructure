@@ -8,10 +8,13 @@
 | `docker.io/axllent/mailpit` | v1.34.1 | MIT | no: Mail catcher of our own test cluster |
 | `docker.io/bitnami/sealed-secrets-controller` | 0.41.2 | Apache-2.0 | yes |
 | `docker.io/cloudflare/cloudflared` | 2026.12.0 | Apache-2.0 | yes |
+| `docker.io/gofeatureflag/go-feature-flag` | v1.59.1 | MIT | yes |
 | `docker.io/grafana/k6` | 1.8.3 | AGPL-3.0-only | no: Synthetic load of our own website, off in the chart vilna-service by default |
-| `docker.io/library/python` | 3.14.10-alpine3.24 | Python-2.0 | no: Status page of our own test cluster |
-| `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Uptime page of our own services |
+| `docker.io/library/python` | 3.14.10-alpine3.24 | Python-2.0 | yes |
+| `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Proxy of the uptime page of our own domains |
+| `docker.io/persesdev/perses` | v0.55.1-distroless | Apache-2.0 | yes |
 | `docker.io/prom/alertmanager` | v0.34.2 | Apache-2.0 | yes |
+| `docker.io/prom/node-exporter` | v1.13.1-distroless | Apache-2.0 | yes |
 | `docker.io/traefik` | v3.8.3 | MIT | yes |
 | `docker.io/valkey/valkey` | 9.2.2-alpine3.25 | BSD-3-Clause | no: Cache of our own backend services |
 | `docker.io/victoriametrics/operator` | config-reloader-v0.76.0 | Apache-2.0 | yes |
@@ -30,7 +33,7 @@
 | `ghcr.io/sigstore/policy-controller/policy-controller` | v0.15.1 | Apache-2.0 | yes |
 | `ghcr.io/skyhook-io/radar` | 1.23.1 | Apache-2.0 | no: Read-only view of our own clusters |
 | `ghcr.io/static-web-server/static-web-server` | 2.44.3 | MIT OR Apache-2.0 | no: Holding and status page of our own domains |
-| `ghcr.io/twin/gatus` | v5.38.0 | Apache-2.0 | no: Uptime page of our own services |
+| `ghcr.io/twin/gatus` | v5.38.0 | Apache-2.0 | no: Uptime page of our own domains |
 | `quay.io/argoproj/argo-rollouts` | v1.10.2 | Apache-2.0 | yes |
 | `quay.io/argoproj/argocd` | v3.6.3 | Apache-2.0 | no: A client uses Helm or its own Argo CD |
 | `quay.io/jetstack/cert-manager-acmesolver` | v1.21.3 | Apache-2.0 | yes |
@@ -52,10 +55,13 @@ The licence is that of the program, not of every package in its image.
 | `docker.io/axllent/mailpit` | Go | - |
 | `docker.io/bitnami/sealed-secrets-controller` | Go | - |
 | `docker.io/cloudflare/cloudflared` | Go | - |
+| `docker.io/gofeatureflag/go-feature-flag` | Go | - |
 | `docker.io/grafana/k6` | Go | - |
-| `docker.io/library/python` | Python | Runs the small status page of our own test cluster; not in the bundle |
+| `docker.io/library/python` | Python | Runs the small status page of our own test cluster and the refresher of the feature flags |
 | `docker.io/nginxinc/nginx-unprivileged` | C | Proxy in front of the uptime page of our own services; not in the bundle |
+| `docker.io/persesdev/perses` | Go | - |
 | `docker.io/prom/alertmanager` | Go | - |
+| `docker.io/prom/node-exporter` | Go | - |
 | `docker.io/traefik` | Go | - |
 | `docker.io/valkey/valkey` | C | - |
 | `docker.io/victoriametrics/operator` | Go | - |

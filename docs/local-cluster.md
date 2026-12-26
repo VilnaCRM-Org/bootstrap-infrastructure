@@ -197,10 +197,11 @@ make stack-install SERVICE=crm STACK_NAME=pr HTTP_PORT=8090 REGISTRY_PORT=5113
 ## Tests
 
 - Unit tests: `tests/unit/test_platform_local*.py`, part of `make test-platform-tree`.
-- `local-cluster.yml` runs `tests/e2e/local_cluster_e2e.py` on a clean GitHub runner: a full
+- `Nightly Clusters` runs `tests/e2e/local_cluster_e2e.py` on clean GitHub runners: a full
   start, Tilt with a test service, three installs that must fail, and the whole product with
-  stand-ins for the services without an image. It is informational and
-  runs only when a file that it uses changes, `platform/` included.
+  stand-ins for the services without an image. A failure opens an issue. It runs only when `main` changed.
+- `local-cluster.yml` runs the full start on a pull request that changes a file of the local
+  cluster itself. It is informational. A change of `platform/` is tested at night.
 
 ## When something does not work
 

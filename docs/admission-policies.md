@@ -14,8 +14,10 @@ policy, whoever sends it.
 | `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. One that chooses the address or the request of the scrape: `relabelings`, `params`, `proxyUrl`, another namespace, a path other than `/metrics` and `/metrics/app`, or an interval under 15 s. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 | `vilna-tenancy-route-jobs`, only with an entry in `images.routes`; test and prod have none | A Job with the component label `route-register` that is not the [route registration](route-registration.md#what-the-policy-checks) of the library chart |
+| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
+| `vilna-stateful-delete` | The deletion of a Namespace, a volume, a CRD, a StatefulSet or a database that Argo CD must keep, without an approval, see [Deleting what holds data](#deleting-what-holds-data) |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
 | `vilna-tenancy-smoke-jobs` | Exists only while `images.smokeNamespaces` is not empty. A Job with the name of the smoke test that is not that test, see [The smoke Job](#the-smoke-job-of-the-shadow-canary) |
 | `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load), and [one of user-service](#the-cronjob-of-user-service) |
@@ -244,8 +246,7 @@ every service has the new library.
 
 ### What the platform itself creates there
 
-Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant, also
-of the open pull requests #842, #843 and #848:
+Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant:
 
 | Object | Verdict |
 | --- | --- |
@@ -277,13 +278,14 @@ while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Warning mode
 
-Four policies only warn in test and prod, and refuse on the disposable clusters. They have
+Five policies only warn in test and prod, and refuse on the disposable clusters. They have
 switches of their own, and TN016 does not ask for them:
 
 | Switch | Policies | What it could stop in `Deny` |
 | --- | --- | --- |
 | `hygiene.mode` | `vilna-tenancy-pods`, `vilna-holding-page-pods`, `vilna-tenancy-secrets` | A new pod of the website, the CRM or the holding page, or a sync |
 | `platformImages.mode` | `vilna-platform-images` | A new pod of any add-on |
+| `statefulDelete.mode` | `vilna-stateful-delete` | A deletion by hand. No sync, because Argo CD does not delete these objects |
 
 - **Requests.** The LimitRange of a service namespace fills in missing requests before the
   policy looks. So there the rule fails only when the LimitRange is gone.
@@ -300,7 +302,28 @@ switches of their own, and TN016 does not ask for them:
 
 The step to `Deny` is a decision of the owner. The check below covers these policies too: it
 tries each live pod again with its own settings, and the images of every platform namespace.
-Change `hygiene.mode` or `platformImages.mode` in `values-<env>.yaml` the same way as `mode`.
+For `vilna-stateful-delete` there is nothing to
+check first: it judges no object that stays.
+Change `hygiene.mode`, `platformImages.mode` or `statefulDelete.mode` in `values-<env>.yaml` the same way as `mode`.
+
+## Deleting what holds data
+
+`vilna-stateful-delete` looks at every deletion of an object that carries both options `Prune=false` and
+`Delete=false` of Argo CD, in every namespace and by everybody. In a pull request GR002 and GR003
+([guardrails](platform-guardrails.md#stateful-objects)) protect the same kinds; this is the last
+step, in the cluster. Until the owner chooses `Deny`, it only prints a warning.
+
+To delete such an object on purpose, make a backup, prove that it restores, and approve it:
+
+```bash
+kubectl -n <namespace> annotate <kind> <name> vilna.io/delete-approved=true
+```
+
+A deleted Namespace takes everything in it with it, also a volume claim with both options: the policy lets
+the cleanup of Kubernetes itself through. It judges only the Namespace, and that only when it has both options.
+
+It cannot protect an object without the two options, and an administrator can approve their
+own deletion. It is a guard against an accident, not against a person with bad intentions.
 
 ## Changing an environment to Deny
 

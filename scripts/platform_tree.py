@@ -173,7 +173,7 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # ROLLOUTS_SERVICES writes one Role and RoleBinding in the namespace whose Rollouts it
 # runs.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
-# those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
+# those that it reports on (their Roles in `argocd` are part of the add-on `argocd`).
 # `api-gateway-access` writes the rights of the gateway in its own namespaces and in
 # those of the services behind it.
 # `databases` puts one sealed password into those of user-service
@@ -202,6 +202,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "argo-rollouts",
         "argo-rollouts-crm",
         "cert-manager",
+        "cloudflared",
         "crm",
         "crm-test",
         "databases",
@@ -283,6 +284,11 @@ TEST_ONLY_SWITCHES = (
 )
 # FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
 MONITORING_CRDS_ADDON = "monitoring-crds"
+# A HorizontalPodAutoscaler (autoscaling/v2) adds pods, not nodes, and is allowed.
+NODE_AUTOSCALER = re.compile(
+    r"(?im)^(?:[^#\n]*\bimage:|apiVersion:)\s*[\"']?"
+    r"(\S*(?:autoscaler|karpenter|autoscaling\.k8s\.io)[^\s\"']*)"
+)
 MONITORING_GROUP = "monitoring.coreos.com"
 MONITORING_PLURALS = ("prometheusrules", "servicemonitors")
 OBSERVABILITY_ADDON = "observability"
@@ -293,6 +299,9 @@ SCRAPE_EXPRESSION = (
     'count(up{job="victoria-metrics-operator"} == 1)'
     ' and count(up{job="kube-state-metrics"} == 1)'
     ' and count(up{job="argo-rollouts-metrics"} == 1)'
+    ' and count(up{job="argocd-application-controller-metrics"} == 1)'
+    ' and count(argocd_app_info{namespace="observability"})'
+    ' and count(up{job="node-exporter"} == 1)'
     ' and count(ALERTS{alertname="AlertsReachNobody"} == 1)'
 )
 SCRAPE_QUERY = (
@@ -387,7 +396,9 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
     ("configs", "cm", "admin.enabled"): "false",
     ("crds", "install"): True,
     ("crds", "keep"): True,
-    ("crds", "annotations", "argocd.argoproj.io/sync-options"): "Delete=false",
+    ("crds", "annotations", "argocd.argoproj.io/sync-options"): (
+        "Prune=false,Delete=false"
+    ),
 }
 PRIORITY_FILE = f"{ADDONS_DIR}/{SELF_ADDON}/templates/priorityclasses.yaml"
 PLATFORM_PRIORITY = "vilna-platform"
@@ -478,14 +489,16 @@ _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # PT012 lets the files with the Roles of the controllers and of the two readers name the
 # API group of the Rollouts CRDs, and only as the apiGroups of a rule; PT015 pins the
 # resources and verbs of these rules. The three Job policies may name the label that
-# Argo Rollouts sets on the pods of an analysis Job, and the policy of Kafka the
-# annotation by which it tells who writes into its namespaces.
+# Argo Rollouts sets on the pods of an analysis Job, the policy of the
+# data the annotation with the sync options, and the policy of Kafka the annotation by
+# which it tells who writes into its namespaces.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
 ROUTE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/route-jobs.yaml"
 _ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
+STATEFUL_FILE = f"{ADDONS_DIR}/admission-policies/templates/stateful-delete.yaml"
 KAFKA_TENANT_FILE = f"{ADDONS_DIR}/admission-policies/templates/kafka-tenant.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
@@ -498,6 +511,7 @@ _ARGO_EXEMPT = {
     LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
     SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
     ROUTE_JOBS_FILE: _ARGO_RUN_LABEL,
+    STATEFUL_FILE: re.compile(r"'argocd\.argoproj\.io/sync-options'"),
     KAFKA_TENANT_FILE: re.compile(r"'argocd\.argoproj\.io/tracking-id'"),
 }
 
@@ -1643,6 +1657,14 @@ def monitoring_crd_problem(addon: str, rendered: str) -> str | None:
     if got == want:
         return None
     return f"{MONITORING_GROUP} CRDs must be exactly {want}, got {got}"
+
+
+def node_autoscaler_problem(rendered: str) -> str | None:
+    """Why one render brings a node autoscaler: a grown cluster is a stack change."""
+    found = NODE_AUTOSCALER.search(rendered)
+    if not found:
+        return None
+    return f"node autoscaler {found[1]}: docs/runbooks/grow-rule.md is the only way"
 
 
 def _check_root(ck: Checker) -> None:
@@ -3049,18 +3071,26 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
-def _monitoring_crd_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
-    """PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two."""
+def _addon_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT016 and PT018 on every add-on, rendered as test and prod.
+
+    PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two.
+    PT018: no add-on brings a node autoscaler.
+    """
     findings = []
     for name in _addon_dirs(root):
         for env in ("test", "prod"):
             rendered = render_enabled_addon(root, name, env, helm, runner)
-            message = monitoring_crd_problem(name, rendered)
-            if message:
-                where = f"render[{env}]"
-                findings.append(
-                    Finding("PT016", f"{ADDONS_DIR}/{name}", where, message)
-                )
+            problems = {
+                "PT016": monitoring_crd_problem(name, rendered),
+                "PT018": node_autoscaler_problem(rendered),
+            }
+            where = f"render[{env}]"
+            findings += [
+                Finding(rule, f"{ADDONS_DIR}/{name}", where, message)
+                for rule, message in problems.items()
+                if message
+            ]
     return findings
 
 
@@ -3171,7 +3201,7 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
         findings += _rbac_findings(Path(args.root), args.helm, deps.runner)
-        findings += _monitoring_crd_findings(Path(args.root), args.helm, deps.runner)
+        findings += _addon_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0

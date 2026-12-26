@@ -113,14 +113,16 @@ def test_the_guard(change: dict[str, str], code: int) -> None:
     assert result.returncode == code
 
 
-def test_the_local_cluster_runs_when_its_parts_change() -> None:
+def test_the_local_cluster_runs_when_its_own_files_change_and_at_night() -> None:
     on = triggers(LOCAL)
     assert set(on) == {"pull_request"}
     paths = set(on["pull_request"]["paths"])
-    assert {"local/**", "Tiltfile", "scripts/platform_*.py", "platform/**"} <= paths
-    assert {"Dockerfile", "pyproject.toml", "uv.lock"} <= paths
+    assert {"local/**", "Tiltfile", "scripts/platform_local*.py"} <= paths
+    assert {"tests/fixtures/local/**", "tests/e2e/local_cluster_e2e.py"} <= paths
     assert {f".github/workflows/{path.name}" for path in (INSTALL, LOCAL)} <= paths
     jobs = load(LOCAL)["jobs"]
-    scenarios = jobs["scenario"]["strategy"]["matrix"]["scenario"]
-    assert scenarios == ["start", "tilt", "faults", "backends"]
+    assert jobs["scenario"]["strategy"]["matrix"] == {"scenario": ["start"]}
+    night = load(WORKFLOWS / "nightly-clusters.yml")["jobs"]["local"]
+    scenarios = ["start", "tilt", "faults", "backends"]
+    assert night["strategy"]["matrix"] == {"scenario": scenarios}
     assert jobs["service-install"]["uses"] == "./.github/workflows/service-install.yml"

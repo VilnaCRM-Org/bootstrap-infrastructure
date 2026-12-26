@@ -25,15 +25,18 @@ images:
   docker.io/victoriametrics/vmalert-tool: {licence: Apache-2.0, bundle: false, reason: "Runs the rule tests in CI"}
   docker.io/prom/alertmanager: {licence: Apache-2.0, bundle: true}
   registry.k8s.io/kube-state-metrics/kube-state-metrics: {licence: Apache-2.0, bundle: true}
+  docker.io/prom/node-exporter: {licence: Apache-2.0, bundle: true}
+  docker.io/persesdev/perses: {licence: Apache-2.0, bundle: true}
   docker.io/grafana/k6: {licence: AGPL-3.0-only, bundle: false, reason: "Synthetic load of our own website, off in the chart vilna-service by default"}
   docker.io/cloudflare/cloudflared: {licence: Apache-2.0, bundle: true}
   docker.io/traefik: {licence: MIT, bundle: true}
   ghcr.io/static-web-server/static-web-server: {licence: MIT OR Apache-2.0, bundle: false, reason: "Holding and status page of our own domains"}
   docker.io/axllent/mailpit: {licence: MIT, bundle: false, reason: "Mail catcher of our own test cluster"}
-  docker.io/library/python: {licence: Python-2.0, bundle: false, reason: "Status page of our own test cluster"}
-  docker.io/nginxinc/nginx-unprivileged: {licence: BSD-2-Clause, bundle: false, reason: "Uptime page of our own services"}
-  ghcr.io/twin/gatus: {licence: Apache-2.0, bundle: false, reason: "Uptime page of our own services"}
   ghcr.io/skyhook-io/radar: {licence: Apache-2.0, bundle: false, reason: "Read-only view of our own clusters"}
+  ghcr.io/twin/gatus: {licence: Apache-2.0, bundle: false, reason: "Uptime page of our own domains"}
+  docker.io/nginxinc/nginx-unprivileged: {licence: BSD-2-Clause, bundle: false, reason: "Proxy of the uptime page of our own domains"}
+  docker.io/gofeatureflag/go-feature-flag: {licence: MIT, bundle: true}
+  docker.io/library/python: {licence: Python-2.0, bundle: true}
   docker.io/apache/kafka: {licence: Apache-2.0, bundle: false, reason: "Event bus of our own backend services"}
   docker.io/valkey/valkey: {licence: BSD-3-Clause, bundle: false, reason: "Cache of our own backend services"}
   ghcr.io/cloudnative-pg/cloudnative-pg: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
@@ -61,8 +64,11 @@ languages:
     - docker.io/bitnami/sealed-secrets-controller
     - docker.io/axllent/mailpit
     - docker.io/cloudflare/cloudflared
+    - docker.io/gofeatureflag/go-feature-flag
     - docker.io/grafana/k6
+    - docker.io/persesdev/perses
     - docker.io/prom/alertmanager
+    - docker.io/prom/node-exporter
     - docker.io/traefik
     - docker.io/victoriametrics/operator
     - docker.io/victoriametrics/victoria-metrics
@@ -92,4 +98,4 @@ languages:
 language_exceptions:
   ecr-public.aws.com/docker/library/redis: Argo CD needs a Redis and is tested with this one; only a cache on our own clusters
   docker.io/nginxinc/nginx-unprivileged: Proxy in front of the uptime page of our own services; not in the bundle
-  docker.io/library/python: Runs the small status page of our own test cluster; not in the bundle
+  docker.io/library/python: Runs the small status page of our own test cluster and the refresher of the feature flags

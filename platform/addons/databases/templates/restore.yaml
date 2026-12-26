@@ -12,6 +12,25 @@
 {{- end }}
 {{- $script := .Files.Get "files/restore-check.sh" }}
 {{- $run := list $script .Values.restore $image (keys .Values.databases | sortAlpha) | toJson | sha256sum | trunc 8 }}
+{{- with .Values.restore.encryptedSseKey }}
+# The key from the escrow, not the installed one, so that the drill proves it. The store has no
+# `retentionPolicy`: nothing of the drill may delete a backup.
+{{ include "databases.sealedSecret" (dict
+  "name" "backup-s3-restore"
+  "type" "Opaque"
+  "kept" $.Values.annotations.restoreKey
+  "encrypted" (dict "sse-key" .)) }}
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: pg-restore
+  annotations:
+    {{- toYaml $.Values.annotations.restoreKey | nindent 4 }}
+spec:
+  {{- include "databases.objectStore" (dict "backup" $.Values.backup "keySecret" "backup-s3-restore") | nindent 2 }}
+---
+{{- end }}
 # A copy from the archive (docs/runbooks/postgres-restore.md). It has no plugin of its own, so
 # it writes nothing to the archive, and Argo CD deletes it when the switch goes off. For another
 # time turn it off first: a restore happens only when the cluster is created.
@@ -38,7 +57,7 @@ spec:
       plugin:
         name: barman-cloud.cloudnative-pg.io
         parameters:
-          barmanObjectName: pg
+          barmanObjectName: {{ ternary "pg-restore" "pg" (not (empty .Values.restore.encryptedSseKey)) }}
           serverName: pg-{{ regexFind "^[0-9]+" $image.tag }}
   # A copy of a time before a change of a password has the old one. The check, and a person who
   # copies rows back, use the present ones.

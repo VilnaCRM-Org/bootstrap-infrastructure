@@ -1,0 +1,56 @@
+{{- if and .Values.enabled (include "observability.hasTarget" (dict "root" . "namespace" "cloudflared")) }}
+# The only way from the internet to the cluster. A request that cloudflared cannot hand
+# to Traefik is counted here and nowhere else.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: cloudflared
+spec:
+  namespaceSelector:
+    matchNames: [cloudflared]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cloudflared
+  endpoints:
+    - port: metrics
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: cloudflared_tunnel_(ha_connections|total_requests|request_errors|response_by_code)|process_.+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: tunnel
+spec:
+  groups:
+    - name: tunnel
+      rules:
+        # Absent metrics of the tunnel count as down: without a connector there are none.
+        # When nothing at all is scraped, only NothingMeasured fires.
+        - alert: TunnelDown
+          expr: (sum(cloudflared_tunnel_ha_connections{namespace="observability"}) or vector(0)) == 0 and on () (count(up{namespace="observability"} == 1) > 0)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: No connection of the tunnel is seen, so every public host is probably down.
+        - alert: TunnelConnectorMissing
+          expr: (count(cloudflared_tunnel_ha_connections{namespace="observability"} > 0) or vector(0)) < {{ int .Values.tunnel.connectors }} and on () (count(up{namespace="observability"} == 1) > 0)
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Fewer than {{ int .Values.tunnel.connectors }} connectors of the tunnel are connected.
+        # A visitor who leaves early is an error here as well, hence the higher share.
+        - alert: TunnelOriginErrors
+          expr: >-
+            sum(increase(cloudflared_tunnel_request_errors{namespace="observability"}[5m]))
+            > 0.05 * sum(increase(cloudflared_tunnel_total_requests{namespace="observability"}[5m]))
+            and sum(increase(cloudflared_tunnel_request_errors{namespace="observability"}[5m])) >= 10
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: The tunnel cannot hand over more than 5 percent of the requests; Traefik may be down.
+{{- end }}

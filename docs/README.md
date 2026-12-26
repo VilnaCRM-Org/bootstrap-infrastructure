@@ -136,7 +136,7 @@ What the owner and AI agents may read in a cluster, and the emergency access wit
 The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it. [Automatic releases](automatic-releases.md) has the settings for releases without a person, and [Test gates](test-gates.md) the gates that are still off.
 
 The signature check of images in the cluster (prepared, off) is in [Image signatures](image-signatures.md), the check without internet access in [Offline signatures](offline-signatures.md).
-The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). The runbooks for PostgreSQL are [restore](runbooks/postgres-restore.md) and [upgrade](runbooks/postgres-upgrade.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).
+The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). The runbooks for PostgreSQL are [restore](runbooks/postgres-restore.md), [weekly drill](runbooks/postgres-restore-drill.md) and [upgrade](runbooks/postgres-upgrade.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).
 
 The zone settings (Always Use HTTPS, TLS 1.2 floor), the Free managed WAF
 ruleset and the read-only probe are in
@@ -203,7 +203,11 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Valkey](valkey.md) describes the cache and the notification history. It is
   off in test and prod.
 - [Observability](observability.md) describes the metrics store, where request
-  metrics come from and how to enable it.
+  metrics come from, every alert, the dashboards, the memory budget and how to enable it.
+- [Platform guardrails](platform-guardrails.md) describes the gates for RBAC, stateful objects,
+  manifests, secret dates, owners and cost, and the reasons they accept.
+- [Platform security baseline](platform-security-baseline.md) has the threats, the controls and the
+  checklist for a new add-on.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
@@ -230,6 +234,9 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.
+- [Feature flags](feature-flags.md) describes the `flags` add-on (issue 331), the GO
+  Feature Flag relay: flag files, rollouts, alerts, limits and the switch-on order. It
+  is off.
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
   enable order. It is on in test, and prod refuses it.
@@ -238,6 +245,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).
+- [Runbooks](runbooks/README.md) is the inventory of what to do after a loss, before an upgrade
+  or to grow the cluster, with owners and drill dates; `make test-runbooks` checks it.
 
 - [Age and upgrades of Kubernetes](k3s-upgrades.md) describes the 90-day rule, the record of
   upgrades and the wait between test and prod.
@@ -251,6 +260,7 @@ Continuous integration runs automatically on every pull request. You can also va
 
 Use the [SRE operations guide](sre-operations.md) for daily work, the entry to each
 runbook when something is wrong, and the local command of each CI check.
+The [close-out runbook](close-out.md) says what an owner still removes on GitHub and in the legacy repositories.
 
 ## Detailed Test Matrix
 
@@ -258,7 +268,7 @@ Use the dedicated [testing guide](testing.md) when you need to know exactly what
 
 ## Repository Synchronization
 
-This template feeds other VilnaCRM infrastructure projects through [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). For authentication guidance, see [GitHub Actions secrets](github-actions-secrets.md#organisation-github-app-key-issue-370).
+Two workflows can copy files from the old `infrastructure-template` with [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). An owner switches them off in the [close-out](close-out.md#template-sync). For authentication guidance, see [GitHub Actions secrets](github-actions-secrets.md#organisation-github-app-key-issue-370).
 
 Remember to grant least privilege, rotate secrets regularly, and monitor workflow logs.
 

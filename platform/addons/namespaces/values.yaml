@@ -28,6 +28,8 @@ namespaces:
     enabled: false
   edge:
     enabled: false
+  flags:
+    enabled: false
   holding-page:
     enabled: false
   # Only in test: PT017 refuses it in prod (docs/backend-launch.md).

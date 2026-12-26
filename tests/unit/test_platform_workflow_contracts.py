@@ -172,6 +172,29 @@ def test_c51_renovate_contract() -> None:
     }
 
 
+def test_c51_a_tag_with_a_build_time_is_compared_by_it() -> None:
+    # semver-coerced reads 19.0-202612070809-minimal-trixie as 19.0.0.
+    config = json.loads(RENOVATE.read_text(encoding="utf-8"))
+    rules = {
+        name: rule["versioning"].removeprefix("regex:").replace("(?<", "(?P<")
+        for rule in config["packageRules"]
+        if "versioning" in rule
+        for name in rule["matchPackageNames"]
+    }
+    pins = yaml.safe_load((ROOT / "platform/versions.yaml").read_text(encoding="utf-8"))
+    tags = {
+        image["name"]: image["tag"]
+        for addon in pins["addons"].values()
+        for image in addon["images"]
+        if re.search(r"-\d{12}-", image["tag"])
+    }
+    assert rules.keys() == tags.keys()
+    for name, tag in tags.items():
+        match = re.fullmatch(rules[name], tag)
+        assert match and f"-{match['build']}-" in tag
+        assert not re.fullmatch(rules[name], re.sub(r"-\d{12}", "", tag))
+
+
 def test_c51_renovate_files_do_not_diverge() -> None:
     assert not (ROOT / "renovate.json").exists()
 
@@ -385,7 +408,8 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
         "scripts/platform_admission.py,"
         "scripts/platform_observability.py,"
         "scripts/platform_local.py,scripts/platform_local_config.py,"
-        "scripts/platform_local_data.py,scripts/platform_databases.py,"
+        "scripts/platform_local_data.py,scripts/platform_budget.py,"
+        "scripts/platform_databases.py,"
         "scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py'"
     )
     assert f"{include} --fail-under=100" in block
@@ -408,10 +432,13 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 9
-    assert block.count("docker run --rm --network none -v ") == 5
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 14
+    assert block.count("docker run --rm --network none -v ") == 7
     assert "$(UPTIME_PROXY_IMAGE) /test/proxy_test.sh" in block
     assert "$(VMALERT_TOOL_IMAGE) \\\n\t\tunittest --files=" in block
+    assert "unittest $(OBSERVABILITY_TESTS:%=--files=/rules/%)" in block
+    assert "platform_observability.py lint \\\n\t\t--helm" in block
+    assert "platform_budget.py check \\\n\t\t--helm" in block
     assert "scripts/platform_versions.py install-tools" in block
     tree = "platform_tree.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
     assert block.count(tree) == 1
@@ -477,7 +504,8 @@ def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() ->
     assert job["needs"] == "changes"
     assert job["if"] == (
         "${{ !cancelled() && (needs.changes.result != 'success' "
-        "|| needs.changes.outputs.platform == 'true') }}"
+        "|| needs.changes.outputs.platform == 'true' "
+        "|| needs.changes.outputs.components == 'true') }}"
     )
     assert job["name"] == "Lint and test library chart"
     assert job["runs-on"] == "ubuntu-latest"

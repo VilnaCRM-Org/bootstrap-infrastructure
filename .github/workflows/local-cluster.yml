@@ -1,9 +1,10 @@
 name: Local Cluster
 
-# E10 (issue 322). Starts the local development cluster on a clean runner, runs Tilt with
-# test services and proves the throwaway cluster of service pull requests (S36.32). It is
-# informational and intentionally NOT a required check, and it runs only when a file of the
-# local cluster changes. It uses no cloud account, no variable and no secret. See
+# E10 (issue 322). Starts the local development cluster on a clean runner and proves the
+# throwaway cluster of service pull requests (S36.32). It is informational and
+# intentionally NOT a required check, and it runs only when a file of the local cluster
+# itself changes. `Nightly Clusters` runs every scenario on `main`, which covers a change of
+# platform/ too. It uses no cloud account, no variable and no secret. See
 # docs/local-cluster.md.
 
 on:
@@ -11,16 +12,9 @@ on:
     paths:
       - local/**
       - Tiltfile
-      - scripts/platform_*.py
-      - scripts/_cluster_secrets_*.py
+      - scripts/platform_local*.py
       - tests/fixtures/local/**
       - tests/e2e/local_cluster_e2e.py
-      - platform/**
-      # The pins of uv, of the image of the API and of the Python packages.
-      - Dockerfile
-      - pyproject.toml
-      - uv.lock
-      - charts/vilna-service/**
       - .github/workflows/local-cluster.yml
       - .github/workflows/service-install.yml
 
@@ -44,10 +38,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # start: a clean computer (S10.1, S10.4, S10.5); tilt: S10.3; faults: a broken
-        # hook Job and a Secret with data (S36.32, S10.2); backends: the whole product
-        # with stand-ins for the services without an image (S10.2, S10.4).
-        scenario: [start, tilt, faults, backends]
+        # The other scenarios run at night (nightly-clusters.yml, job `local`).
+        scenario: [start]
     steps:
       - name: Check out the repository
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5

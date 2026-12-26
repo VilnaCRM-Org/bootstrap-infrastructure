@@ -136,19 +136,25 @@ def test_nightly_workflows_cover_current_local_targets() -> None:
     assert "pull_request:" in codeql  # nosec B101
 
 
-def test_completion_audit_avoids_self_stale_exact_head_metadata() -> None:
-    """Keep the tracked audit from invalidating itself on every commit."""
-    audit_doc = (
-        ROOT
-        / "specs"
-        / "issue-17-well-architected-5-of-5"
-        / "completion-audit-2026-05-10.md"
-    ).read_text()
+def test_the_aws_specs_stay_removed_and_their_decisions_stay_readable() -> None:
+    """The old specs are gone (issue 493) and must not come back by a merge."""
+    page = (ROOT / "specs" / "retired-aws-platform" / "README.md").read_text()
 
-    assert "Current collector state" in audit_doc  # nosec B101
-    assert "Latest audited collector head" not in audit_doc  # nosec B101
-    assert "Latest audited collector timestamp" not in audit_doc  # nosec B101
-    assert re.search(r"\b[0-9a-f]{40}\b", audit_doc) is None  # nosec B101
+    removed = re.findall(r"^\| `([\w-]+)` \|", page, re.MULTILINE)
+    assert len(removed) == len(set(removed)) == 13  # nosec B101
+    assert [name for name in removed if (ROOT / "specs" / name).exists()] == []  # nosec B101
+
+    commits = set(re.findall(r"\b[0-9a-f]{40}\b", page))
+    assert len(commits) == 1  # nosec B101
+    assert f"git show {commits.pop()}:specs/" in page  # nosec B101
+
+    records = page.split("## Decision records", 1)[1]
+    sources = set(re.findall(r"^From `([\w-]+)/", records, re.MULTILINE))
+    assert sources <= set(removed)  # nosec B101
+    for decision in [f"ADR-{n}: " for n in range(1, 7)] + [
+        f"| D{n} | " for n in range(1, 8)
+    ]:
+        assert records.count(decision) == 1, decision  # nosec B101
 
 
 def test_repository_tracks_current_guardrail_support_files() -> None:
@@ -172,11 +178,21 @@ def test_bmad_bmalph_planning_uses_specs_directory() -> None:
         "epics.md",
         "implementation-readiness-report.md",
         "prd.md",
-        "well-architected-review.md",
     }
 
     assert specs_dir.is_dir()  # nosec B101
     assert planning_doc_names <= {path.name for path in specs_dir.rglob("*.md")}  # nosec B101
+    tracked = subprocess.run(
+        ["git", "ls-files", "*.md"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    outside = [path for path in tracked if not path.startswith("specs/")]
+    # The name of a review that only the removed AWS specs had stays reserved, too.
+    reserved = planning_doc_names | {"well-architected-review.md"}
+    assert [path for path in outside if Path(path).name in reserved] == []  # nosec B101
 
     for phrase in (
         "Keep BMAD and BMALPH planning artifacts under `specs/`.",
@@ -226,45 +242,6 @@ def test_removed_legacy_scaffold_paths_stay_absent() -> None:
 def test_qlty_cloud_uses_committed_repository_config() -> None:
     assert (ROOT / ".qlty" / "qlty.toml").is_file()  # nosec B101
     assert (ROOT / ".qlty" / ".gitignore").is_file()  # nosec B101
-
-
-def test_issue20_closeout_evidence_tracks_external_manual_steps() -> None:
-    """Keep current issue 20 closeout evidence explicit and secret-safe."""
-    closeout = (
-        ROOT
-        / "specs"
-        / "issue-20-pulumi-esc-ci-config"
-        / "current-closeout-evidence-2026-05-25.md"
-    ).read_text()
-
-    for phrase in (
-        "AWS Secrets Manager remains the source of truth",
-        "Pulumi Cloud and Pulumi ESC are not used",
-        "AWS-only setup removes that Pulumi Cloud token exchange path",
-        "1470d28",
-        "`pulumi up` is disabled whenever `GITHUB_ACTIONS=true`",
-        "removes the silent pull-request fallback",
-        "PR config-read role variable is missing",
-        "invalid organization vilnacrm-org",
-        "access_key: env",
-        "config-role-arn must be an AWS IAM role ARN",
-        "Not authorized to perform sts:AssumeRoleWithWebIdentity",
-        "No test-account profile is configured locally yet",
-        "ResourceNotFoundException",
-        "NoSuchEntityException",
-        "canonical fingerprinted issue",
-        "SRE confirms",
-        "sre_confirmation_reference",
-        "Manual secure setup required",
-        "Generated BMAD/BMALPH/Ralph framework state remains intentionally uncommitted",
-    ):
-        assert phrase in closeout  # nosec B101
-
-    for issue in ("#20", "#49", "#50", "#52", "#53", "#54", "#55", "#56", "#58"):
-        assert issue in closeout  # nosec B101
-
-    assert "No secret values" in closeout  # nosec B101
-    assert "SecretAccessKey" not in closeout  # nosec B101
 
 
 def test_dependabot_watches_the_pulumi_projects() -> None:

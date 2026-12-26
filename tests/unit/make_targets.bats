@@ -499,3 +499,28 @@ assert_help_target() {
   run make -n stack-logs SERVICE=api
   [[ "$output" == *"$script logs \"api\""* ]]
 }
+
+@test "make test-platform-guardrails installs trivy and passes the approval" {
+  run make -n test-platform-guardrails
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"--only trivy"* ]]
+  [[ "$output" == *"platform_guardrails.py check"* ]]
+  [[ "$output" == *'--approved "false"'* ]]
+  run make -n test-platform-guardrails PLATFORM_REMOVAL_APPROVED=true
+  [[ "$output" == *'--approved "true"'* ]]
+}
+
+@test "make test-platform-upkeep checks the Kubernetes version and the exemptions" {
+  run make -n test-platform-upkeep
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"k3s_upgrades.py check --warn"* ]]
+  [[ "$output" == *"--only helm"* ]]
+  [[ "$output" == *"addon_exemptions.py"* ]]
+}
+
+@test "make report-owners renders the add-ons and writes the report" {
+  run make -n report-owners
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"platform_versions.py render"* ]]
+  [[ "$output" == *"platform_evidence.py owners"* ]]
+}

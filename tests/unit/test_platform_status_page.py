@@ -62,7 +62,13 @@ def granted(rules: list[dict[str, Any]]) -> set[tuple[str, str]]:
 
 def rights() -> dict[str, set[tuple[str, str]]]:
     """The rights per namespace, from the pins and the values of the add-on argocd."""
-    (text,) = load("platform/addons/argocd/values.yaml")["argo-cd"]["extraObjects"]
+    texts = load("platform/addons/argocd/values.yaml")["argo-cd"]["extraObjects"]
+    switch = "{{- if .Values.statusPageReader.enabled }}"
+    (text,) = [text for text in texts if text.startswith(switch)]
+    # The only other object is for vmagent (tests/metricsreader_test.yaml there).
+    (other,) = [item for item in texts if item != text]
+    assert other.startswith("{{- if .Values.metricsReader.enabled }}")
+    assert "status-page" not in other
     lines = [line for line in text.splitlines() if not line.startswith("{{")]
     role, binding = yaml.safe_load_all("\n".join(lines))
     assert binding["roleRef"]["name"] == role["metadata"]["name"]

@@ -224,7 +224,7 @@ def test_report_maintainability_trends_main_handles_git_and_wily_paths(
             return subprocess.CompletedProcess(command, 1)
         if command[:4] == ["uv", "run", "radon", "mi"]:
             return subprocess.CompletedProcess(
-                command, 0, stdout="pulumi/app.py - A (100.00)\n"
+                command, 0, stdout="pulumi/clusters.py - A (100.00)\n"
             )
         return subprocess.CompletedProcess(command, 0)
 
@@ -234,7 +234,7 @@ def test_report_maintainability_trends_main_handles_git_and_wily_paths(
     skip_report_text = skip_report.read_text(encoding="utf-8")
     assert "Wily maintainability report skipped" in skip_report_text
     assert "Current maintainability snapshot from radon" in skip_report_text
-    assert "pulumi/app.py - A (100.00)" in skip_report_text
+    assert "pulumi/clusters.py - A (100.00)" in skip_report_text
     assert any(command[:4] == ["uv", "run", "radon", "mi"] for command in skip_calls)
 
     calls: list[list[str]] = []
@@ -340,7 +340,7 @@ def test_run_mutation_tests_main_uses_configurable_paths_and_runner(
     (repo_dir / ".coverage-dir").mkdir()
     monkeypatch.setattr(module, "repo_root", lambda _: repo_dir)
     monkeypatch.setattr(module, "find_uv_binary", lambda: "uv")
-    monkeypatch.setenv("MUTATION_PATHS", "pulumi/app,scripts")
+    monkeypatch.setenv("MUTATION_PATHS", "pulumi/clusters,scripts")
     monkeypatch.setenv(
         "MUTATION_TEST_TARGETS",
         "tests/unit/test_environment_component.py tests/unit/test_guardrails.py",
@@ -369,7 +369,7 @@ def test_run_mutation_tests_main_uses_configurable_paths_and_runner(
         "run",
         "pytest",
         "-q",
-        "--cov=pulumi/app",
+        "--cov=pulumi/clusters",
         "--cov=scripts",
         "--cov-branch",
         "--cov-report=",
@@ -381,7 +381,7 @@ def test_run_mutation_tests_main_uses_configurable_paths_and_runner(
         "mutmut",
         "run",
         "--paths-to-mutate",
-        "pulumi/app,scripts",
+        "pulumi/clusters,scripts",
         "--runner",
         "uv run pytest -q tests/unit/test_guardrails.py",
         "--tests-dir",

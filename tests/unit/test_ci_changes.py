@@ -187,7 +187,7 @@ def test_bats_docker_yaml_and_specs_groups():
     assert _only(ci_changes.classify([".hadolint.yaml"]), "docker", "yaml")
     assert _only(ci_changes.classify([".yamllint.yml"]), "yaml")
     assert _only(
-        ci_changes.classify(["specs/issue-17-well-architected-5-of-5/q.json"]),
+        ci_changes.classify(["specs/retired-aws-platform/q.json"]),
         "python",
     )
 
@@ -368,15 +368,18 @@ def test_service_publish_fixture_group():
     )
 
 
-def test_components_job_runs_only_for_a_pull_request_that_changes_them():
-    job = _workflow("pr-checks.yml")["jobs"]["components"]
-    assert job["if"] == (
-        "${{ !cancelled() && github.event_name == 'pull_request' && "
-        "(needs.changes.result != 'success' || "
-        "needs.changes.outputs.components == 'true') }}"
-    )
-    runs = [step["run"] for step in job["steps"] if "run" in step]
-    assert runs == ["make test-github-verify", "make test-ab-analysis"]
+def test_component_steps_run_only_for_a_pull_request_that_changes_them():
+    steps = _workflow("pr-checks.yml")["jobs"]["lint-and-test"]["steps"]
+    gate = "needs.changes.result != 'success' || needs.changes.outputs.{} == 'true'"
+    gates = {step["run"]: step["if"] for step in steps if "run" in step}
+    platform = f"${{{{ ({gate.format('platform')}) }}}}"
+    components = f"${{{{ !cancelled() && ({gate.format('components')}) }}}}"
+    assert gates == {
+        "make start": platform,
+        "make test-library-chart": platform,
+        "make test-github-verify": components,
+        "make test-ab-analysis": components,
+    }
 
 
 def test_never_skipped_security_jobs_are_not_gated():

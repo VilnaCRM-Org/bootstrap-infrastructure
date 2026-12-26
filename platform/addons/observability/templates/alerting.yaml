@@ -35,13 +35,46 @@ spec:
     {{- toYaml .Values.alertmanager.image | nindent 4 }}
   replicaCount: 1
   serviceAccountName: vmalertmanager
-  # The receiver has no target: nobody is notified (alertmanager.receiver: none).
+  {{- $slack := eq .Values.alertmanager.receiver "slack" }}
+  {{- $heartbeat := .Values.alertmanager.heartbeat }}
+  {{- with fromJsonArray (include "observability.receiverSecrets" .) }}
+  # Mounted at /etc/vm/secrets/<name>.
+  secrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  # Readable in Git: an address belongs in a Secret, never here. The receiver `none` has
+  # no target, so nobody is notified.
   configRawYaml: |
     route:
-      receiver: none
+      receiver: {{ .Values.alertmanager.receiver }}
       group_by: [alertname, service]
+      {{- if $slack }}
+      repeat_interval: 12h
+      {{- end }}
+      {{- if $heartbeat.enabled }}
+      routes:
+        - matchers: [alertname="Heartbeat"]
+          receiver: heartbeat
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 2m
+      {{- end }}
     receivers:
-      - name: none
+      - name: {{ .Values.alertmanager.receiver }}
+        {{- if $slack }}
+        slack_configs:
+          - api_url_file: /etc/vm/secrets/{{ .Values.alertmanager.slack.secretName }}/url
+            channel: {{ .Values.alertmanager.slack.channel | quote }}
+            send_resolved: true
+            title: {{ `"[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }}"` }}
+            text: {{ `"{{ range .Alerts }}{{ .Labels.severity }}: {{ .Annotations.summary }}\n{{ end }}"` }}
+        {{- end }}
+      {{- if $heartbeat.enabled }}
+      - name: heartbeat
+        webhook_configs:
+          - url_file: /etc/vm/secrets/{{ $heartbeat.secretName }}/url
+            send_resolved: false
+      {{- end }}
   resources:
     {{- toYaml .Values.alertmanager.resources | nindent 4 }}
   configReloaderResources:

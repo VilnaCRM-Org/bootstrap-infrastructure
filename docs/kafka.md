@@ -179,6 +179,12 @@ of the owner. The order matters.
    sees no deletions. Test this case with a real Argo CD first.
 8. Run the drills again, watch test for a week, and repeat the steps for prod.
 
+**To turn it off again**, set `enabled: false`. The pull request takes stateful objects away, so its
+`Platform checks` need the label `approved-config-change` of a maintainer
+([GR003](platform-guardrails.md#stateful-objects)). Argo CD then removes everything except the StatefulSet
+`kafka`, which it never deletes. Its network policies are gone too, so delete it at once, with an
+[approval](admission-policies.md#deleting-what-holds-data). The same holds for `valkey-history`. The volumes stay.
+
 ## Alerts
 
 The rules are in the add-on observability and need no exporter: they use the state of the

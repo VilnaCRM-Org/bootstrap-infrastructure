@@ -1,0 +1,17 @@
+# Images and databases as the add-on databases will give them.
+restoreDrill:
+  enabled: true
+  pythonImage:
+    repository: docker.io/library/python
+    tag: 3.14.10-alpine3.24
+    digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+cluster:
+  image:
+    repository: ghcr.io/cloudnative-pg/postgresql
+    tag: 19.0-202612070809-minimal-trixie
+    digest: sha256:e0e62f175db53e4aa6b019b83c3999bb3db6ff04feb9325b7e311b59873c0c23
+  parameters:
+    max_connections: "150"
+databases:
+  core: {}
+  users: {}

@@ -5,9 +5,9 @@ The clusters must run a Kubernetes minor version within 90 days after a newer on
 
 **The rule is broken today.** `pulumi/clusters/k3s-pin.json` pins 1.34. Its support ended on
 2026-10-27, and 1.37 has been out since 2026-08-26. The way to 1.37 is three upgrades: 1.35, 1.36, 1.37.
-The check therefore only warns in CI. When the owner has decided the date, take `--warn` out of
-`.github/workflows/platform-upkeep.yml` and give that workflow a weekly schedule: today it runs only when one
-of its files changes.
+The check therefore only warns in CI (`make test-platform-upkeep`, a step of `Platform checks`).
+When the owner has decided the date, take `--warn` out of that target. How to upgrade the servers is in
+[k3s upgrade](runbooks/k3s-upgrade.md).
 
 ## The record
 
@@ -41,8 +41,8 @@ With `--warn` only KU002 and KU003 are warnings; the others fail.
 
 6. Upgrade prod one server after the other.
 
-The script reads and changes no cluster. The commands for a server are in the k3s upgrade
-runbook that comes with #924.
+The script reads and changes no cluster. The commands for a server are in
+[Upgrade k3s](runbooks/k3s-upgrade.md).
 
 ## Why no upgrade controller
 

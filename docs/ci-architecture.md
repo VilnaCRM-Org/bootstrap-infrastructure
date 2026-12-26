@@ -20,12 +20,12 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `dev-image-cache.yml` | `make build`, `make test-secrets` | On a push to `main`, primes the dev image cache ([Dev image cache](#dev-image-cache)) and scans every commit of the push with Gitleaks |
 | `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e, with the draft semantics below; also runs on `ready_for_review`. On a pull request the e2e runs on k3d, and only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`); `nightly-clusters.yml` runs it on kind |
 | `platform-ci.yml` | `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Installs the client bundle on throwaway clusters ([client install](client-install.md)): k3d and k3d without network policy, on pull requests |
-| `nightly-clusters.yml` | `make test-platform-cluster`, `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Nightly Clusters: the Argo CD e2e and the client install on kind, see [Nightly runs](#nightly-runs) |
+| `nightly-clusters.yml` | `make test-platform-cluster`, `scripts/platform_bundle.py`, `scripts/platform_portability.py`, `tests/e2e/local_cluster_e2e.py` | Nightly Clusters: the Argo CD e2e and the client install on kind, and every scenario of the [local cluster](local-cluster.md), see [Nightly runs](#nightly-runs) |
 | `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
 | `canary-e2e.yml` | `make test-platform-cluster CLUSTER=canary` | Canary E2E (k3d), about an hour, nightly and by `workflow_dispatch` only. Run it by hand on the branch before a merge that changes the analysis, the Rollout templates or the load (see [Canary run](platform-tree.md#canary-run)) |
-| `local-cluster.yml` | `tests/e2e/local_cluster_e2e.py` | Informational: starts the [local cluster](local-cluster.md) on a clean runner, runs Tilt, three installs that must fail, and the whole product with stand-ins for the services without an image; only when a file that it uses changes, also on drafts |
+| `local-cluster.yml` | `tests/e2e/local_cluster_e2e.py` | Informational: starts the [local cluster](local-cluster.md) on a clean runner; only when one of its own files changes, also on drafts. `nightly-clusters.yml` runs the other scenarios |
 | `service-install.yml` | `scripts/platform_local.py install` | Reusable: installs the chart of a service pull request into a throwaway k3d cluster ([Service pull requests](local-cluster.md#service-pull-requests)) |
-| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 Backup Inventory`, `Nightly Clusters`, `Cross-service E2E`, `Deploy Status`, `Runner Minutes`, `Experiments Registry` or `Shadow Token Rotation` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out. A later green run of the same title closes the issue |
+| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 Backup Inventory`, `Platform Registers`, `Nightly Clusters`, `Cross-service E2E`, `Deploy Status`, `Runner Minutes`, `Experiments Registry` or `Shadow Token Rotation` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out. A later green run of the same title closes the issue |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `runner-minutes.yml` | `scripts/runner_minutes.py` | Once a month: the [minutes of the GitHub runners](#runner-minutes) as information. Off by default |
@@ -38,7 +38,6 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `deploy-status.yml` | `scripts/deploy_status.py` | Writes the [statuses](test-gates.md#commit-statuses) of a released commit once an hour. Off by default |
 | `cross-service-e2e.yml` | `scripts/cross_service_e2e.py` | The [suite across the services](test-gates.md#cross-service-suite-s363) in test. Off by default |
 | `arm64-images.yml` | `scripts/arm64_images.py` | Starts the base images on arm64, only when their fixtures change |
-| `platform-upkeep.yml` | `scripts/k3s_upgrades.py`, `scripts/addon_exemptions.py` | Age of Kubernetes (a warning) and the [register of exemptions](../platform/addon-exemptions.yaml), only when the platform changes |
 | `messaging-e2e.yml` | `make test-platform-messaging` | Messaging drills (k3d), the drills of [Kafka](kafka.md#drills) and Valkey, about half an hour. Runs on pull requests that change the two add-ons and by `workflow_dispatch`. Not a required check |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `service-publish.yml`, `service-ci.yml`, `service-rules.yml`, `release-pr.yml`, `promote.yml`, `service-rollback.yml` | the scripts that each names | The release of a service ([Service release](service-release.md), [Service publish](service-publish.md)) |
@@ -76,7 +75,11 @@ also after an earlier check failed, so one run shows every failure.
 | `Python static checks` | `make test-pulumi`, `make test-dispatch-guards`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene` |
 | `Security scans` | `make test-secrets` (always), `make test-deps-security`, `make test-bandit` |
 | `Workflow and file lint` | `make test-actionlint`, `make test-yaml`, `make test-dockerfile` |
-| `Platform checks` (not required) | `make test-platform-tree`, `make test-platform-tenancy`, `make test-platform-versions` |
+| `Platform checks` (not required) | `make test-platform-tree`, `make test-platform-tenancy`, `make test-platform-versions`, `make test-platform-guardrails`, `make test-platform-upkeep` |
+| `Lint and test library chart` (not required) | `make test-library-chart`; for a change of `components/`, on the host: `make test-github-verify`, `make test-ab-analysis` |
+
+`Cost delta and controls` (not required) runs beside them without Docker: the [cost delta and the
+registers](platform-guardrails.md#cost-delta) need only the standard library.
 
 ## Shared Controls
 
@@ -267,16 +270,16 @@ on the same head SHA. To get the full run, mark the PR ready for review.
 ### Nightly runs
 
 `nightly-clusters.yml` ("Nightly Clusters") runs at 00:50 UTC (04:50 in Tbilisi) on
-`main`, with `kind` only (issue #951): the Argo CD e2e, the client bundle and the
-install on kind. Its `Nightly gate` job lets a scheduled run go on only when `main`
+`main` (issue #951): the Argo CD e2e, the client bundle and the install, all on
+`kind`, and the four scenarios of the [local cluster](local-cluster.md) on k3d. Its `Nightly gate` job lets a scheduled run go on only when `main`
 changed since the last green scheduled run of this workflow; a failed API call lets
 it go on. A run by hand (`gh workflow run nightly-clusters.yml`) always goes on, and
-is limited to the [dispatch allowlist](dispatch-guards.md). `kind` faults are
+is limited to the [dispatch allowlist](dispatch-guards.md). These faults are
 therefore found the next morning, through the issue of `nightly-failure-alert.yml`,
 not before a merge.
 
-The nightly jobs repeat the steps of the jobs of `pr-heavy.yml` and
-`platform-ci.yml`; a contract test fails when they differ, so change both.
+The nightly jobs repeat the steps of the jobs of `pr-heavy.yml`,
+`platform-ci.yml` and `local-cluster.yml`; a contract test fails when they differ, so change both.
 
 The nightly run is a separate file on purpose. A `schedule` or `workflow_dispatch`
 trigger must never report a required job as skipped, because GitHub counts a skipped
