@@ -149,6 +149,7 @@ RESERVED_NAMES = frozenset(
         "databases-test",
         "mail",
         "mail-test",
+        "logs",
         "tenancy-open",
     }
 )
@@ -229,6 +230,7 @@ CLASSES: dict[str, dict[str, Any]] = {
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
     "databases": {"namespace": "databases", "ports": [5432]},
     "mail": {"namespace": "mail", "ports": [1025, 8025]},
+    "logs": {"namespace": "logs", "shared": True, "ports": [9428]},
     "gateway-control": {"namespace": GATEWAY_NAME, "ports": [CONTROL_PORT]},
     "external": {
         "ports": [443, 587],

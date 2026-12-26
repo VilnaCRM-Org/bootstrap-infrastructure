@@ -14,7 +14,7 @@ version is 0.10.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
 PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
 absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.10.0 adds the egress
-class `mail` ([Backend launch](backend-launch.md#the-mail-catcher)), `contentSmoke`
+classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)), `contentSmoke`
 (S36.2, S36.4) and the shadow canary (S37.7), the last two off by default. 0.9.0 is kept for
 the Kafka declaration of pull request 902.
 
@@ -132,7 +132,7 @@ must name the current library version.
 | `resources` | object | yes | `requests` and `limits` are required. |
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
-| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `mail`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
+| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `mail`, `logs`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
