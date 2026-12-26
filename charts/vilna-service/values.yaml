@@ -191,3 +191,39 @@ platformObjects:
 # read-only Role and mounts its ServiceAccount token (S7.3).
 peerDiscovery:
   enabled: false
+# Topics, users and ACLs in Kafka (S7.6, docs/kafka.md). A second Application installs the
+# same chart in the namespace `kafka` or `kafka-test`, and only there the library renders
+# the Job `provision-<name>`. Nothing else of the service is rendered there.
+kafka:
+  enabled: false
+  # The image of the add-on platform/addons/kafka: the policy vilna-kafka-tenant admits
+  # only this one.
+  image:
+    repository: docker.io/apache/kafka
+    # 4.3.2
+    digest: sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+  # Beginnings of the topic names. Empty means the name without `-service` and a dot. The
+  # Job compares every name with platform/addons/kafka/files/grants.yaml.
+  topicPrefixes: []
+  # Topics from before the naming rule, by their full name.
+  legacyTopics: []
+  # - name: user.events.v1
+  #   partitions: 3
+  #   config: {retention.ms: "1209600000"}
+  topics: []
+  # - {name: user-service, producerByteRate: 10485760, consumerByteRate: 10485760}
+  users: []
+  # - user: user-service
+  #   type: topic            # topic, group, transactional-id or cluster
+  #   name: user.events.v1
+  #   pattern: literal       # or prefixed
+  #   operations: [Write, Describe]
+  acls: []
+  # Only for a check before a release: the key `grants` of the file above. With it the
+  # render refuses a foreign topic that is not granted, as the Job does.
+  grants: []
+  # Output of kubeseal, one key per user: the same password sealed for the namespace of
+  # Kafka and for that of the service (docs/kafka.md, "Secrets").
+  sealedUsers:
+    platform: {}
+    service: {}

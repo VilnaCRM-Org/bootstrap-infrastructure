@@ -1,7 +1,7 @@
 # Project of the tenancy Applications (ApplicationSet tenancy). It writes only
-# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange and the
-# RoleBinding of the edge, and only in the namespaces of catalog tenants
-# (platform/tenancy/tenants).
+# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange, the
+# RoleBinding of the edge and the ConfigMaps with the public certificates of the
+# stores, and only in the namespaces of catalog tenants (platform/tenancy/tenants).
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -32,3 +32,5 @@ spec:
       kind: LimitRange
     - group: rbac.authorization.k8s.io
       kind: RoleBinding
+    - group: ''
+      kind: ConfigMap

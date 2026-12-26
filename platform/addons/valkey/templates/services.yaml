@@ -1,0 +1,64 @@
+{{- if .Values.enabled }}
+{{- range $workload := include "valkey.workloads" . | fromYamlArray }}
+{{- $context := dict "root" $ "name" $workload.name }}
+{{- $ports := list (dict "name" "tls" "port" $workload.port) }}
+{{- if eq $workload.script "history" }}
+{{- $ports = append $ports (dict "name" "bus" "port" 16379) }}
+{{- end }}
+{{- range $i := until (int $workload.replicas) }}
+---
+# One address per pod that outlives the pod, for replication, Sentinel and the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $workload.name }}-{{ $i }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- include "valkey.labels" $context | nindent 4 }}
+spec:
+  type: ClusterIP
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "valkey.selector" $context | nindent 4 }}
+    statefulset.kubernetes.io/pod-name: {{ $workload.name }}-{{ $i }}
+  ports:
+    {{- toYaml $ports | nindent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $workload.name }}-headless
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- include "valkey.labels" $context | nindent 4 }}
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    {{- include "valkey.selector" $context | nindent 4 }}
+  ports:
+    - name: tls
+      port: {{ $workload.port }}
+{{- /* With a replica only Sentinel knows the primary, so the cache then has no address
+of its own: a client that ignored Sentinel would write to the replica half of the time. */}}
+{{- if or (ne $workload.script "cache") (eq (int $workload.replicas) 1) }}
+---
+# The address for the clients.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $workload.name }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- include "valkey.labels" $context | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "valkey.selector" $context | nindent 4 }}
+  ports:
+    - name: tls
+      port: {{ $workload.port }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,18 @@
+# The namespace of the service: nothing of the Kafka Job may render here. No sealed value,
+# because kubeconform has no schema of a SealedSecret.
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  kafka:
+    enabled: true
+    topics:
+      - {name: user.events.v1, partitions: 3, config: {retention.ms: "1209600000"}}
+    users:
+      - {name: user-service, producerByteRate: 10485760, consumerByteRate: 10485760}
+    acls:
+      - {user: user-service, type: topic, name: user.events.v1, pattern: literal, operations: [Write, Describe]}
+    sealedUsers:
+      platform: {user-service: AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA}
+      service: {}

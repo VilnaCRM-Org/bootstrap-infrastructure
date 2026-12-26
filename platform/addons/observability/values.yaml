@@ -61,6 +61,12 @@ agent:
 # and every request rule stays without data.
 services: []
 
+# StatefulSets of the add-ons kafka and valkey with alerts about their pods, for example
+# {namespace: kafka, name: kafka, replicas: 3, minReady: 2}. Below `minReady` ready pods
+# it refuses writes. kube-state-metrics gets a Role in each namespace. Turn an entry on
+# together with its add-on (docs/kafka.md, "Turn it on"). It needs an entry in `services`.
+messaging: []
+
 rules:
   # NFR-1: 99.5 percent availability, so 0.5 percent of the requests may fail.
   errorBudget: 0.005

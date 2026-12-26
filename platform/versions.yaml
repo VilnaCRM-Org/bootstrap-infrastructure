@@ -162,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:4b457880b6b0cf00a8b65c8b01a4700d4944bf3ca543b92e1539f4d13a5f813f
+      digest: sha256:c8d4bcd1fae06b63020eee9af1886c3eeea595cefa56d579e4ccea07a959ea58
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -175,7 +175,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:97dad7280010e2f6742110fcd3d7a5a5fb5a0f75cfacfeb5730eac104567e670
+      digest: sha256:1c1a7c5f553d48bfa725124f45b424eb7d26766865455b9bf5a0e21fdcd15841
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -328,7 +328,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:eb04a2ffdcae1b4cc5cd1db52c257aabd0fd30baaa3a9c9dc1faa925a96359fb
+      digest: sha256:e8ed38dbd0c131bcc1c2237447ed30326a0bdafead2996061556f830ab0a6d40
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -433,6 +433,36 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=status-page
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  kafka:
+    chart:
+      name: kafka
+      source: local
+      path: platform/addons/kafka
+      upstream: false
+      version: 0.1.0
+      digest: sha256:9212f679b3a766d31f456f028eb9e550a5de4e5b4007bb39205006af3c7c0239
+    released: 2026-10-20
+    adopted: 2026-12-23
+    images:
+      - name: docker.io/apache/kafka
+        # renovate: datasource=docker depName=docker.io/apache/kafka addon=kafka
+        tag: 4.3.2
+        digest: sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+  valkey:
+    chart:
+      name: valkey
+      source: local
+      path: platform/addons/valkey
+      upstream: false
+      version: 0.1.0
+      digest: sha256:96a79963f4d15fdcf9d37143c457d756ad37037dc377784dda3f4318687fb76e
+    released: 2026-12-09
+    adopted: 2026-12-23
+    images:
+      - name: docker.io/valkey/valkey
+        # renovate: datasource=docker depName=docker.io/valkey/valkey addon=valkey
+        tag: 9.2.2-alpine3.25
+        digest: sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
   uptime-page:
     chart:
       name: uptime-page

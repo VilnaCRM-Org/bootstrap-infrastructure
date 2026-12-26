@@ -1,0 +1,156 @@
+{{- if and .Values.enabled .Values.kafkaTenant.enabled }}
+# What a service may write into the namespaces of Kafka (S5.3). Its second release in
+# Argo CD, <service>-kafka or <service>-test-kafka, brings a declaration, its sealed passwords and
+# the Job that applies them. That Job holds the password of the Kafka admin, so it may be
+# nothing but the Job of the library chart (charts/vilna-service, templates/_kafka.tpl)
+# with the script of the platform. The project of Argo CD limits only the kinds.
+# Argo CD writes the tracking id itself and overwrites one from a chart. An object that
+# Argo CD writes without one counts as foreign. This policy always refuses: it has no
+# Audit mode, because `kafka: true` in the catalog depends on it (TN001). A client gets it
+# switched off: it would refuse a Kafka of the client in a namespace with this name.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-kafka-tenant
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [kafka, kafka-test]
+    resourceRules:
+      - apiGroups: ['*']
+        apiVersions: ['*']
+        operations: [CREATE, UPDATE]
+        resources: ['*']
+        # Without it the rule also covers every cluster-scoped object of every release,
+        # because a namespaceSelector never skips those.
+        scope: Namespaced
+  matchConditions:
+    - name: not-the-add-on
+      expression: >-
+        has(object.metadata.annotations) &&
+        'argocd.argoproj.io/tracking-id' in object.metadata.annotations ?
+        !object.metadata.annotations['argocd.argoproj.io/tracking-id'].startsWith('kafka:') :
+        request.userInfo.username ==
+        'system:serviceaccount:argocd:argocd-application-controller'
+  variables:
+    - name: application
+      expression: >-
+        has(object.metadata.annotations) &&
+        'argocd.argoproj.io/tracking-id' in object.metadata.annotations ?
+        object.metadata.annotations['argocd.argoproj.io/tracking-id'].split(':')[0] : ''
+    # The service, or nothing when the release does not fit the namespace.
+    - name: service
+      expression: >-
+        request.namespace == 'kafka-test' ?
+        (variables.application.matches('^[a-z][a-z0-9-]*-test-kafka$') ?
+        variables.application.substring(0, size(variables.application) - 11) : '') :
+        (variables.application.matches('^[a-z][a-z0-9-]*-kafka$') &&
+        !variables.application.endsWith('-test-kafka') ?
+        variables.application.substring(0, size(variables.application) - 6) : '')
+    - name: provision
+      expression: "'provision-' + variables.service"
+    - name: kind
+      expression: request.resource.group + '/' + request.resource.resource
+    - name: pods
+      expression: "variables.kind == 'batch/jobs' ? [object.spec.template] : []"
+  validations:
+    - expression: >-
+        (variables.application == 'observability' &&
+        variables.kind in ['rbac.authorization.k8s.io/roles',
+        'rbac.authorization.k8s.io/rolebindings'] &&
+        object.metadata.name == 'kube-state-metrics') ||
+        variables.service != '' && (
+        (variables.kind in ['/configmaps', 'batch/jobs'] &&
+        object.metadata.name == variables.provision) ||
+        (variables.kind == 'bitnami.com/sealedsecrets' &&
+        object.metadata.name == 'kafka-user-' + variables.service))
+      message: >-
+        a release other than kafka may write only the ConfigMap and the Job
+        provision-<service> and the SealedSecret kafka-user-<service> of its own service here
+      reason: Forbidden
+    - expression: >-
+        variables.kind != 'batch/jobs' || (
+        (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
+        (!has(object.spec.completions) || object.spec.completions <= 1) &&
+        has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= 900)
+      message: >-
+        the Job provision-<service> may run only one pod, once, and needs
+        activeDeadlineSeconds of at most 900
+      reason: Forbidden
+    - expression: >-
+        variables.pods.all(p, has(p.metadata.labels) &&
+        'app.kubernetes.io/name' in p.metadata.labels &&
+        p.metadata.labels['app.kubernetes.io/name'] == 'kafka-provision' &&
+        p.metadata.labels.all(k, k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of',
+        'batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name',
+        'controller-uid', 'job-name']))
+      message: >-
+        the pods of the Job provision-<service> need the label app.kubernetes.io/name with
+        the value kafka-provision and may have no label that the library chart does not set
+      reason: Forbidden
+    - expression: >-
+        variables.pods.all(p, has(p.spec.serviceAccountName) &&
+        p.spec.serviceAccountName == 'kafka-provision' &&
+        has(p.spec.automountServiceAccountToken) && !p.spec.automountServiceAccountToken &&
+        !has(p.spec.initContainers) && !has(p.spec.imagePullSecrets) &&
+        !has(p.spec.nodeName) && !has(p.spec.nodeSelector) && !has(p.spec.tolerations) &&
+        !has(p.spec.affinity) && !has(p.spec.runtimeClassName) &&
+        !has(p.spec.hostAliases) && !has(p.spec.dnsConfig) &&
+        (!has(p.spec.dnsPolicy) || p.spec.dnsPolicy == 'ClusterFirst') &&
+        (!has(p.spec.shareProcessNamespace) || !p.spec.shareProcessNamespace) &&
+        (!has(p.spec.priorityClassName) || p.spec.priorityClassName == ''))
+      message: >-
+        the Job provision-<service> must use the ServiceAccount kafka-provision without a
+        token, and may have no init container, pull Secret, own name resolution or choice of
+        node and priority
+      reason: Forbidden
+    - expression: >-
+        variables.pods.all(p, size(p.spec.containers) == 1 && p.spec.containers.all(c,
+        c.image in {{ .Values.images.kafka | toJson | replace "\"" "'" }} &&
+        has(c.command) && c.command == ['/bin/bash', '/provision/bin/provision.sh'] &&
+        !has(c.args) && !has(c.workingDir) &&
+        (!has(c.terminationMessagePath) || c.terminationMessagePath == '/dev/termination-log') &&
+        !has(c.envFrom) && !has(c.lifecycle) &&
+        !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe) &&
+        has(c.env) && size(c.env) == 1 && c.env.all(e, e.name == 'SERVICE' &&
+        !has(e.valueFrom) && has(e.value) && e.value == variables.service)))
+      message: >-
+        the Job provision-<service> may run only the script of the add-on kafka in its image,
+        listed in platform/addons/admission-policies, with only the variable SERVICE
+      reason: Forbidden
+    - expression: >-
+        variables.pods.all(p, has(p.spec.volumes) && size(p.spec.volumes) == 7 &&
+        p.spec.volumes.all(v,
+        v.name == 'bin' ? has(v.configMap) && v.configMap.name == 'kafka-provision' &&
+        !has(v.configMap.items) :
+        v.name == 'grants' ? has(v.configMap) && v.configMap.name == 'kafka-grants' &&
+        !has(v.configMap.items) :
+        v.name == 'declaration' ? has(v.configMap) &&
+        v.configMap.name == variables.provision :
+        v.name == 'users' ? has(v.secret) &&
+        v.secret.secretName == 'kafka-user-' + variables.service :
+        v.name == 'admin' ? has(v.secret) && v.secret.secretName == 'kafka-admin' :
+        v.name == 'tls' ? has(v.secret) && v.secret.secretName == 'kafka-tls' &&
+        has(v.secret.items) && v.secret.items.all(i, i.key == 'ca.crt') :
+        v.name == 'tmp' && has(v.emptyDir) && has(v.emptyDir.medium) &&
+        v.emptyDir.medium == 'Memory'))
+      message: >-
+        the Job provision-<service> may mount only the script and the grants of the add-on
+        kafka, its own declaration and passwords, the admin password, the certificate of the
+        CA and one emptyDir
+      reason: Forbidden
+    - expression: >-
+        variables.pods.all(p, p.spec.containers.all(c, has(c.volumeMounts) &&
+        !has(c.volumeDevices) && size(c.volumeMounts) == 7 && c.volumeMounts.all(m,
+        !has(m.subPath) && !has(m.subPathExpr) && m.mountPath ==
+        (m.name == 'tmp' ? '/tmp' : '/provision/' + m.name))))
+      message: >-
+        the Job provision-<service> must mount every volume at the path of the library chart
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-kafka-tenant" "mode" "Deny") }}
+{{- end }}

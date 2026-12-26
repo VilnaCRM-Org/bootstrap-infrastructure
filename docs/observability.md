@@ -142,6 +142,30 @@ Look at the Rollout and its newest AnalysisRun:
 | Aborted, and another bad canary ran less than 20 minutes before its start | The abort can be wrong: the errors of the other one were [still counted](vilna-service-chart.md#the-next-version-after-a-bad-one) | Release again, after the 20 minutes |
 | Paused | Metrics or load are missing, so nobody knows if the version is good | Bring them back (`MetricsSourceMissing`), then release again. Promote by hand only after a check of your own |
 
+### Kafka and Valkey
+
+`messaging` in the values lists the StatefulSets of [Kafka](kafka.md) and
+[Valkey](valkey.md) that must run: `namespace`, `name`, `replicas` and `minReady`, the number
+that a write needs. It is empty everywhere, because both add-ons are off. An entry adds three
+alerts:
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `MessagingUnavailable` | Fewer than `minReady` pods are ready for 1 minute | critical |
+| `MessagingPodNotReady` | Fewer than `replicas` pods are ready for 10 minutes | warning |
+| `MessagingPodRestarts` | A pod restarted more than 3 times in an hour | warning |
+
+kube-state-metrics needs a Role in the namespace of each entry. Add it to
+`platform/rbac/observability.yaml` in the same change. For prod the entries are:
+
+```yaml
+messaging:
+  - {namespace: kafka, name: kafka, replicas: 3, minReady: 2}
+  - {namespace: valkey, name: valkey, replicas: 2, minReady: 1}
+  - {namespace: valkey, name: valkey-sentinel, replicas: 3, minReady: 2}
+  - {namespace: valkey, name: valkey-history, replicas: 2, minReady: 1}
+```
+
 ### Certificates
 
 The group `certificates` and the ServiceMonitor of cert-manager exist only while `targets` has

@@ -1,0 +1,41 @@
+{{- if .Values.enabled }}
+# Bootstrap address of the clients: kafka.<namespace>.svc:9093. A client then talks to
+# every broker by the name of its pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "kafka.selector" . | nindent 4 }}
+  ports:
+    - name: client
+      port: 9093
+      targetPort: client
+---
+# The names of the pods. The brokers must find each other before they are ready.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-headless
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "kafka.selector" . | nindent 4 }}
+  ports:
+    - name: client
+      port: 9093
+    - name: replication
+      port: 9094
+    - name: controller
+      port: 9095
+{{- end }}
