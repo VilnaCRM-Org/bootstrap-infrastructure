@@ -290,7 +290,7 @@ become ready. The address is `http://victoria-logs.logs.svc:9428`, from [#925](h
 cluster has its own store with this name. The class `logs` of the tenancy and of the library chart leads there.
 
 **The store has no login.** Who reaches 9428 can read each line of the cluster, the audit lines too, and write lines in the
-name of another service. A pushed line also passes by the collector of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), which keeps only the
+name of another service. A pushed line also bypasses the collector of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), which keeps only the
 listed fields, shortens client addresses and feeds the archive. So #925 admits no push from a program. The proposal, one of
 the [owner decisions](#owner-decisions):
 
@@ -303,7 +303,8 @@ What is missing for test:
 1. TN009 refuses a policy of a test namespace that leads to `logs`, as it does for every namespace that is not in
    `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`. The exception is part of the decision. It mixes no data, because
    test and prod are two clusters. The change is in the text of pull request 910: `logs` in that list, and `logs` instead of
-   `observability` in the tenant `api-gateway`. **`egress` of a tenant knows no environment**, so prod gets the way out too,
+   `observability` in the tenant `api-gateway`. The same change removes the fixture
+   `TN009-test-selects-log-store.yaml`, which states the refusal. **`egress` of a tenant knows no environment**, so prod gets the way out too,
    and there only the policy of the store is in between.
 2. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) is merged and its store is on, by its own runbook. The runbook needs an exception of its
    own: PT014 must accept the Pod Security level `privileged` for the namespace `logs`.
@@ -320,7 +321,10 @@ What is missing for test:
 
 4. In api-gateway-service: the access log goes to the output instead of `accessLog.pushUrl`, `accessLog.queryUrl` gets the
    new address, and `logs` replaces `observability` in the classes of `iam-control` (`_helpers.tpl`). `iam-gateway` needs
-   neither of the two (`values.yaml`). It needs library chart 0.10.0.
+   neither of the two (`values.yaml`). It needs library chart 0.10.0. **The lines then
+   have the form of the collector.** Only a JSON line with `audit_event` on the top level counts as a line of the gateway
+   and goes to the archive, and only with the listed fields. So the output must follow that contract, and the query of
+   `iam-control` must match it, or it finds nothing.
 
 ### Switch on the metrics
 

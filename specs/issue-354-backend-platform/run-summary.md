@@ -16,8 +16,9 @@ security, code and requirements. Code also covered architecture and performance,
 | `7e29f0b` (2026-12-25, with `main`, the add-ons of the gateway) | PASS, one medium, one low | FAIL: three steps of the runbook do not work as written | FAIL: wrong log store, a CronJob that the policy refuses, missing needs |
 | `36ab950` (only the changes since) | PASS, one low: redirects of a scrape, to close before the metrics go on | PASS, two low | PASS, if the coverage is 100 % |
 | `5ab46ad` (only the changes since: spacing, texts, the class `logs`) | PASS, two medium text findings | PASS, one low | FAIL: the decision about the log store left out that pull request 925 admits no push |
+| `623f19a` (only the changes since) | PASS | PASS | PASS, one medium and two low text findings |
 
-After `5ab46ad` only texts and one fixture changed.
+After `623f19a` only texts changed.
 
 All findings are fixed or named in `docs/backend-launch.md`, "Not proven yet".
 
