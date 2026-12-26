@@ -45,7 +45,7 @@ summary() { # host database
   while read -r table; do
     [ -n "$table" ] || continue
     line=$(ask "$1" "$2" "select count(*) || ' ' ||
-      coalesce(sum(('x' || left(md5(t::text), 15))::bit(60)::bigint), 0) from $table t") || return 1
+      coalesce(sum(('x' || left(md5((t.*)::text), 15))::bit(60)::bigint), 0) from $table t") || return 1
     echo "$table $line"
   done <<<"$list"
 }

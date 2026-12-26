@@ -57,6 +57,9 @@ REDACTED = "<redacted>"
 RENOVATE_GROUP_PREFIX = "platform addon "
 
 _CHART_VERSION = re.compile(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
+# PostgreSQL 18 and 19 run side by side during an upgrade, and a restore of a time
+# before it needs the old one (docs/databases.md).
+PER_MAJOR_IMAGES = frozenset({"ghcr.io/cloudnative-pg/postgresql"})
 # MAJOR.MINOR.PATCH, or the MAJOR.MINOR of PostgreSQL with the time of its build.
 _IMAGE_TAG = re.compile(
     r"(v?\d+\.\d+\.\d+|\d+\.\d+-\d{12})(-[0-9A-Za-z][0-9A-Za-z.-]*)?", re.ASCII
@@ -937,6 +940,14 @@ def _image_tag_findings(ctx: Context, path: str, tag: Any) -> list[Finding]:
     return [_finding(ctx, "PV004", path, message)]
 
 
+def _image_key(image: Mapping[Any, Any]) -> str:
+    """Name of a pin; an image of PER_MAJOR_IMAGES has one pin per major version."""
+    name = str(image.get("name"))
+    if name not in PER_MAJOR_IMAGES:
+        return name
+    return f"{name} {str(image.get('tag')).split('.', 1)[0]}"
+
+
 def _image_findings(ctx: Context, path: str, addon: Mapping[Any, Any]) -> list[Finding]:
     findings = []
     names: list[str] = []
@@ -950,7 +961,7 @@ def _image_findings(ctx: Context, path: str, addon: Mapping[Any, Any]) -> list[F
             )
         findings.extend(_digest_findings(ctx, image_path, image))
         if isinstance(image.get("name"), str):
-            names.append(image["name"])
+            names.append(_image_key(image))
     findings.extend(
         _finding(ctx, "PV011", _join(path, "images"), f"duplicate image name {name!r}")
         for name in sorted({name for name in names if names.count(name) > 1})
@@ -960,7 +971,7 @@ def _image_findings(ctx: Context, path: str, addon: Mapping[Any, Any]) -> list[F
 
 def _image_index(addon: Mapping[Any, Any]) -> dict[str, Mapping[Any, Any]]:
     return {
-        image["name"]: image
+        _image_key(image): image
         for image in _as_list(addon.get("images"))
         if isinstance(image, dict) and isinstance(image.get("name"), str)
     }
@@ -1822,8 +1833,8 @@ def _flatten_addon(addon: Any) -> dict[str, str]:
         "adopted": entry.get("adopted"),
     }
     for image in map(_as_map, _as_list(entry.get("images"))):
-        flat[f"image {image.get('name')} tag"] = image.get("tag")
-        flat[f"image {image.get('name')} digest"] = image.get("digest")
+        flat[f"image {_image_key(image)} tag"] = image.get("tag")
+        flat[f"image {_image_key(image)} digest"] = image.get("digest")
     return {name: str(value) for name, value in flat.items() if value is not None}
 
 

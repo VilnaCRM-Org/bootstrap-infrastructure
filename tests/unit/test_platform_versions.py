@@ -478,6 +478,26 @@ def test_u26_duplicate_image_name_fails_pv011(tmp_path: Path) -> None:
     assert rules_of(run_data(tmp_path, data)) == ["PV011"]
 
 
+@pytest.mark.parametrize(
+    ("tag", "rules"),
+    [("18.7-202612070809-trixie", []), ("19.1-202612070809-trixie", ["PV011"])],
+)
+def test_postgresql_has_one_pin_per_major_version(
+    tmp_path: Path, tag: str, rules: list[str]
+) -> None:
+    """An upgrade and a restore of a time before it need both versions."""
+    data = real_doc()
+    new = {
+        "name": "ghcr.io/cloudnative-pg/postgresql",
+        "tag": "19.0-202612070809-trixie",
+        "digest": IMAGE_DIGEST,
+    }
+    _walk(data, ADDON)["images"] = [new, {**new, "tag": tag}]
+    assert rules_of(run_data(tmp_path, data)) == rules
+    flat = pv._flatten_addon(_walk(data, ADDON))
+    assert flat["image ghcr.io/cloudnative-pg/postgresql 19 digest"] == IMAGE_DIGEST
+
+
 @pytest.mark.parametrize("key", ["Cert_Manager", "x" * 64, "-bad", "bad-", "", 7])
 def test_u27_invalid_add_on_keys_fail_pv002(tmp_path: Path, key: Any) -> None:
     data = real_doc()

@@ -26,7 +26,8 @@ One pull request with:
 
 - `cluster.image` (`tag`, `digest`) of 19 in `values-<env>.yaml`;
 - `backup.schedule` about one hour after the merge, because version 19 has no backup until then;
-- the digest in `platform/versions.yaml`.
+- in `platform/versions.yaml` the pin of 19 next to the one of 18, and the digest of the chart. The
+  pin of 18 stays, because the way back needs it.
 
 After the merge the operator stops the instances, upgrades the primary and makes the standbys new.
 
@@ -38,7 +39,8 @@ After the merge the operator stops the instances, upgrades the primary and makes
 3. A restore drill of the newest state passes. `kubectl get backup` does not list the backups of
    18 any more; their files are still in `pg-18`.
 4. Put `backup.schedule` back.
-5. Delete the archive `pg-18` by hand after the retention time; nothing expires it.
+5. Delete the archive `pg-18` by hand after the retention time; nothing expires it. Then remove the
+   pin of 18.
 
 ## Way back
 

@@ -186,7 +186,7 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV008 | A local chart's tree digest does not match its pinned digest. |
 | PV009 | A version or tag changed against the base revision without a new digest or checksum, `released` and `adopted` (add-ons, every tool, `k3d` and `kind` node images, and `build_images`). |
 | PV010 | Fixture marker misuse, or a local path that escapes the repository or does not exist. |
-| PV011 | Duplicate add-on, image or YAML key. |
+| PV011 | Duplicate add-on, image or YAML key. PostgreSQL may have one pin per major version, for the time of an upgrade. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
 | PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `COSIGN_VERSION`, `COSIGN_SHA256`, `HELM_VERSION`, `HELM_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |

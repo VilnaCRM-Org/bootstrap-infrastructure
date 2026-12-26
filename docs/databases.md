@@ -202,7 +202,9 @@ stable. On 2026-12-24 the second is true and the first is not: 19.0 is the only 
 chart enforces it: a tag `X.0-...` renders only with `cluster.allowFirstRelease: true`, which
 test and local have and prod does not.
 
-If prod data must move before 19.1, set in `values-prod.yaml`:
+If prod data must move before 19.1, add 18.7 to the `images` of the add-on in
+`platform/versions.yaml`, next to 19 (one pin per major version is allowed), and set in
+`values-prod.yaml`:
 
 ```yaml
 cluster:
@@ -214,17 +216,19 @@ cluster:
 A later change of the tag to 19 makes the operator run `pg_upgrade` in place; the services are
 down meanwhile ([Upgrade PostgreSQL](runbooks/postgres-upgrade.md)). The chart then writes to a new archive, `pg-19`, and `pg-18` stays as it is:
 
-1. In the same pull request set `backup.schedule` to about an hour after the merge. Until that
+1. The services stop writing two minutes before the merge
+   ([step 6](runbooks/postgres-upgrade.md#before)), because `pg-18` misses the last seconds.
+2. In the same pull request set `backup.schedule` to about an hour after the merge. Until that
    base backup is completed, version 19 has nothing to restore from.
-2. A point in time before the upgrade needs the image of 18 and `serverName: pg-18`. No restore
-   crosses the upgrade.
-3. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
-
-4. `kubectl get backup` no longer lists the backups of 18. The plugin deletes the `Backup` objects
+3. A point in time before the upgrade needs the image of 18, whose pin therefore stays in
+   `platform/versions.yaml` as long as `pg-18`. No restore crosses the upgrade.
+4. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
+5. `kubectl get backup` no longer lists the backups of 18. The plugin deletes the `Backup` objects
    that are not in the new archive. The files in `pg-18` stay, and a restore reads them.
 
-The [drill](../specs/issue-328-databases-spike/drill-record.md) did this with one instance,
-restored from both archives, and lost no row.
+The [drill](../specs/issue-328-databases-spike/drill-record.md) did this with one instance.
+The upgrade lost no row, and both archives could be restored. The newest state of `pg-18` missed
+the one row of the last seconds before the upgrade.
 
 ## Scale-out path
 

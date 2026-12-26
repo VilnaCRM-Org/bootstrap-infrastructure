@@ -280,12 +280,18 @@ tests:
       - equal: {path: spec.bootstrap.recovery, value: {source: pg}}
   - it: a time before an upgrade needs the image and the archive of the old version
     values: [../values.yaml, ../values-test.yaml, on.yaml]
-    set: {restore: {enabled: true, image: {tag: 18.7-202612070809-minimal-trixie}}}
+    set: {restore: {enabled: true, image: {tag: 18.7-202612070809-minimal-trixie, digest: "sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9"}}}
     template: templates/restore.yaml
     documentSelector: {path: kind, value: Cluster}
     asserts:
-      - matchRegex: {path: spec.imageName, pattern: "postgresql:18[.]7-"}
+      - matchRegex: {path: spec.imageName, pattern: "postgresql:18[.]7-.*@sha256:549fb90b"}
       - equal: {path: "spec.externalClusters[0].plugin.parameters.serverName", value: pg-18}
+  - it: a tag without its digest does not render, because the digest of the other version would stay
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {restore: {enabled: true, image: {tag: 18.7-202612070809-minimal-trixie}}}
+    template: templates/restore.yaml
+    asserts:
+      - failedTemplate: {errorPattern: needs tag and digest}
   - it: a time without its zone does not render
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     set: {restore: {enabled: true, targetTime: "2026-12-23 21:41"}}

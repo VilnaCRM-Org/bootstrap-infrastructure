@@ -129,7 +129,7 @@ restore:
   targetTime: ""
   # The Job fails when a table differs from `pg`. Set it to false for a time in the past.
   compare: true
-  # Other fields than those of cluster.image, for a time before an upgrade.
+  # `tag` and `digest` of the old version, for a time before an upgrade.
   image: {}
 
 # Order of the sync, after the operator and its webhook (wave 0). What holds data is never

@@ -2,13 +2,16 @@
 {{- if not .Values.backup.enabled }}
 {{- fail "restore.enabled needs backup.enabled" }}
 {{- end }}
+{{- if ne (empty .Values.restore.image.tag) (empty .Values.restore.image.digest) }}
+{{- fail "restore.image needs tag and digest, or neither" }}
+{{- end }}
 {{- $image := merge (deepCopy .Values.restore.image) .Values.cluster.image }}
 {{- $target := .Values.restore.targetTime }}
 {{- if and $target (not (regexMatch "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}[+]00$" $target)) }}
 {{- fail "restore.targetTime must be a time in UTC like 2026-12-23 21:41:53+00" }}
 {{- end }}
 {{- $script := .Files.Get "files/restore-check.sh" }}
-{{- $run := printf "%s %s %t" $script (toJson .Values.restore) .Values.restore.compare | sha256sum | trunc 8 }}
+{{- $run := list $script .Values.restore $image (keys .Values.databases | sortAlpha) | toJson | sha256sum | trunc 8 }}
 # A copy from the archive (docs/runbooks/postgres-restore.md). It has no plugin of its own, so
 # it writes nothing to the archive, and Argo CD deletes it when the switch goes off. For another
 # time turn it off first: a restore happens only when the cluster is created.

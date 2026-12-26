@@ -277,7 +277,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:bcb2be8d290426584c3b3b1d1ca578f1d428e772c663a0973d588f229a79c7bf
+      digest: sha256:93047c17d3a9c0a612a668d2da0ceb922dcc6fe7304eca3a08bad70cb40ea53d
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -286,7 +286,7 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/cloudnative-pg addon=databases
         tag: 1.31.0
         digest: sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
-      # One pin for every environment (docs/databases.md, "PostgreSQL 19 in prod").
+      # One pin per major version (docs/databases.md, "PostgreSQL 19 in prod").
       - name: ghcr.io/cloudnative-pg/postgresql
         # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql addon=databases
         tag: 19.0-202612070809-minimal-trixie

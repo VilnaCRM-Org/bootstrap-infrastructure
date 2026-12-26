@@ -44,7 +44,8 @@ number of rows and a checksum. It never prints a row.
    first: a restore happens only when the cluster is created.
 
 A time before an upgrade of the major version needs the image of that version in `restore.image`
-(`tag` and `digest`). The archive follows from the tag.
+(`tag` and `digest`, both), and its pin in `platform/versions.yaml`. The archive follows from the
+tag.
 
 The copy gets the present passwords of the services, also for a time before a change of them.
 
