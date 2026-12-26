@@ -215,7 +215,7 @@ def test_every_push_to_main_is_still_scanned_for_secrets() -> None:
     job = _load(WORKFLOWS / "dev-image-cache.yml")["jobs"]["secrets"]
     assert job["name"] == "Main secrets scan"
     assert job["needs"] == "dev_image"
-    assert "if" not in job
+    assert job["if"] == "${{ !cancelled() }}"
     assert job["permissions"] == {"contents": "read"}
     assert job["steps"][0]["with"] == {
         "persist-credentials": False,
@@ -224,7 +224,13 @@ def test_every_push_to_main_is_still_scanned_for_secrets() -> None:
     assert job["steps"][1]["with"] == {"mode": "restore"}
     scan = job["steps"][-1]
     assert scan["run"] == "make test-secrets"
-    assert scan["env"] == {"GITLEAKS_LOG_OPTS": "-1"}
+    assert scan["env"] == {
+        "GITLEAKS_LOG_OPTS": (
+            "${{ github.event.before != '0000000000000000000000000000000000000000'"
+            " && format('--diff-merges=separate {0}..{1}', github.event.before,"
+            " github.sha) || '' }}"
+        )
+    }
     assert all("if" not in step for step in job["steps"])
 
 

@@ -68,7 +68,7 @@ green run, when a scheduled run of `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 B
 
 FR7: nothing reads the `PR Checks` results on `main` (no release, deployment or script), so it runs on
 pull requests only. A push to `main` runs `dev-image-cache.yml` ("Main Push"): it primes the dev image
-cache, which pull requests read, and runs Gitleaks on the new commit, so that a direct push by the
+cache, which pull requests read, and runs Gitleaks on every commit of the push, so that a direct push by the
 ruleset bypass actor is still scanned. Two other workflows keep their push trigger, each for a reader:
 CodeQL, because code scanning compares every pull request with the latest analysis of `main`, and
 `service-publish-selftest.yml`, because only a push to `main` signs keylessly with the `refs/heads/main`

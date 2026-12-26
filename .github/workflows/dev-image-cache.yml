@@ -40,7 +40,10 @@ jobs:
 
   secrets:
     name: Main secrets scan
+    # Waits for the cache so that it can load the image, but runs whatever the
+    # result of the cache job is.
     needs: dev_image
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -59,7 +62,9 @@ jobs:
       - name: Start development environment
         run: make start
 
+      # Scans every commit of the push, merge diffs included. A push with no
+      # earlier commit (all-zero before) scans the whole history.
       - name: Run Gitleaks
         env:
-          GITLEAKS_LOG_OPTS: "-1"
+          GITLEAKS_LOG_OPTS: "${{ github.event.before != '0000000000000000000000000000000000000000' && format('--diff-merges=separate {0}..{1}', github.event.before, github.sha) || '' }}"
         run: make test-secrets

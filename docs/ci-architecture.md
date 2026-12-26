@@ -17,7 +17,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
 | `pr-checks.yml` | The targets of [Joined jobs](#joined-jobs), `make test-cli`, `make test-library-chart` | The fast per-push jobs (unit, policy and coverage, Python static checks, security scans, file lint, Bats, platform checks) behind one shared `Detect changes` job. Pull requests only |
-| `dev-image-cache.yml` | `make build`, `make test-secrets` | On a push to `main`, primes the dev image cache ([Dev image cache](#dev-image-cache)) and scans the commit with Gitleaks |
+| `dev-image-cache.yml` | `make build`, `make test-secrets` | On a push to `main`, primes the dev image cache ([Dev image cache](#dev-image-cache)) and scans every commit of the push with Gitleaks |
 | `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e, with the draft semantics below; also runs on `ready_for_review`. On a pull request the e2e runs on k3d, and only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`); `nightly-clusters.yml` runs it on kind |
 | `platform-ci.yml` | `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Installs the client bundle on throwaway clusters ([client install](client-install.md)): k3d and k3d without network policy, on pull requests |
 | `nightly-clusters.yml` | `make test-platform-cluster`, `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Nightly Clusters: the Argo CD e2e and the client install on kind, see [Nightly runs](#nightly-runs) |
