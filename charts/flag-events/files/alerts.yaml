@@ -1,0 +1,36 @@
+# Alerts of the shipper and of the analysis; tests/alerts.yaml runs them.
+groups:
+  - name: flag-events
+    rules:
+      - alert: FlagEventsShipperDown
+        expr: up{namespace="flag-events",job="flag-events"} == 0 or absent(up{namespace="flag-events",job="flag-events"})
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: The evaluations of the flags are not shipped. The flags go on.
+          description: The shipper reads on from its last position when it is back, as long as the node still has the log.
+      - alert: FlagEventsUnreadable
+        expr: sum by (pod) (increase(vector_component_discarded_events_total{namespace="flag-events",component_id="evaluations",intentional="false"}[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Evaluations break the contract, for example with a user name that is not hashed. They are not sent.
+      - alert: FlagEventsDropped
+        # Vector 0.63 has no counter for what a full disk buffer drops. So: the buffer is full, or it
+        # took fewer events than the step before it sent. The buffer takes 256 MiB.
+        expr: sum by (pod) (vector_buffer_size_bytes{namespace="flag-events",component_id="kafka"}) > 255000000 or sum by (pod) (increase(vector_component_sent_events_total{namespace="flag-events",component_id="evaluations"}[15m])) - sum by (pod) (increase(vector_buffer_received_events_total{namespace="flag-events",component_id="kafka"}[15m])) > 100
+        # Vector updates the two numbers at different moments, so a burst differs for a minute.
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: The buffer for Kafka is full, and evaluations are lost. Do not trust the numbers of the running experiments.
+      - alert: FlagEventsNotDelivered
+        expr: sum by (pod) (vector_buffer_size_events{namespace="flag-events",component_id="kafka"}) > 0 unless sum by (pod) (increase(vector_component_sent_events_total{namespace="flag-events",component_id="kafka"}[15m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Evaluations wait on the disk of the node and do not reach Kafka.

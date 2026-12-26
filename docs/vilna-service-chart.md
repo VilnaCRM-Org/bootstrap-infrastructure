@@ -98,7 +98,7 @@ must name the current library version.
 | `canary.shadow.enabled` | boolean | yes | Default `false`. See [Shadow canary](#shadow-canary-s377). Rules VS43 to VS47. |
 | `canary.shadow.route` | string | with `enabled` | Only `static`. No default, so that nobody gets a route by mistake. |
 | `canary.shadow.host` | string | no | The public host that is verified. Default: the first of `httpRoute.hostnames`. |
-| `canary.shadow.verify` | object | with `enabled` | `repository` (`owner/name`, no default), `tokenSecret` (name of the GitHub secret, default `VERIFY_SHADOW_TOKEN`) and `deadlineMinutes` (default 20). |
+| `canary.shadow.verify` | object | with `enabled` | `repository` (`owner/name`, no default) and `deadlineMinutes` (default 20). |
 | `canary.shadow.smoke` | object | with `enabled` | `paths` (default `/`), `content` (a text that every answer holds, no default), `headers` (exact values that every answer has) and `digestHeader` (optional: a header in which the service answers with `VILNA_IMAGE_DIGEST`). |
 | `canary.steps[].analysis` | object | no | Analysis step. Same shape as `canary.analysis`. |
 | analysis shape | object | no | `templates` is required: 1 to 8 items of `{templateName}` (DNS-1123 label). `args` is optional: up to 16 items of `{name, value}`, with `name` `^[A-Za-z0-9_-]{1,63}$` and a string `value`. |

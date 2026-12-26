@@ -115,7 +115,7 @@ def test_the_report_lists_repositories_and_workflows_and_the_decision() -> None:
     ]
     for part in ("Decision of the owner, 2026-12-12", "$0 on public", "no cap"):
         assert part in text
-    assert "S36.39, which does not exist yet" in text
+    assert text.startswith("# ")
 
 
 @pytest.mark.parametrize("answer", [{"private": True}, rm.HttpError(404, "x")])
@@ -147,7 +147,9 @@ def test_main_takes_the_last_full_month_and_alerts_on_request(
     monkeypatch.setattr(rm, "GitHub", lambda _token, _opener: api)
     now = datetime(2027, 1, 3, tzinfo=UTC)
     assert rm.main(["--month", ""], now) == 0
-    assert "# Runner minutes of 2026-12" in capsys.readouterr().out
+    assert capsys.readouterr().out.startswith("# Runner minutes of 2026-12\n")
+    assert rm.main(["--section"], now) == 0
+    assert capsys.readouterr().out.startswith("## Runner minutes of 2026-12\n")
     assert any("created=2026-12-01..2026-12-31&" in path for path in api.asked)
     assert api.sent == []
     assert rm.main(["--month", "2028-02", "--alert-repo", "o/r"], now) == 0

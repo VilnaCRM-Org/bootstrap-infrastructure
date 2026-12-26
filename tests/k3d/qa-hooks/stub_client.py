@@ -25,6 +25,7 @@ FORBIDDEN = ("promote.yml", "service-rollback.yml")
 ZONES = ("vilnacrmtest.com", "vilnacrm.com")
 # A dispatch on this ref starts nothing, not even for an identity that may dispatch.
 NO_REF = "qa-hooks-refusal-test"
+MAX_PAGE = 5 * 1024 * 1024
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -42,8 +43,8 @@ def dispatch(repo: str, workflow: str, ref: str, inputs: dict[str, str]) -> list
     return command + [part for field in fields for part in ("-f", field)]
 
 
-def variant(url: str, choice: str, live: bool) -> int:
-    """Ask one own host for a forced variant and print the status."""
+def variant(url: str, choice: str, expect: str, live: bool) -> int:
+    """Ask one own host for a forced variant and look for its text."""
     parts = urllib.parse.urlsplit(url)
     host = parts.hostname or ""
     own = any(host == zone or host.endswith(f".{zone}") for zone in ZONES)
@@ -60,8 +61,9 @@ def variant(url: str, choice: str, live: bool) -> int:
     request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.build_opener(_NoRedirect).open(request, timeout=30) as got:
-            print(f"HTTP {got.status}")
-            return 0
+            served = expect in got.read(MAX_PAGE).decode("utf-8", "replace")
+            print(f"HTTP {got.status}, the text is {'' if served else 'NOT '}there")
+            return 0 if served else 1
     except urllib.error.HTTPError as error:
         print(f"HTTP {error.code}")
         return 1
@@ -93,10 +95,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     forced = hooks.add_parser("variant")
     forced.add_argument("url")
     forced.add_argument("choice", help="<experiment>=<variant>")
+    forced.add_argument("--expect", required=True, help="text of this variant only")
     hooks.add_parser("denied").add_argument("workflow", choices=FORBIDDEN)
     args = parser.parse_args(argv)
     if args.hook == "variant":
-        return variant(args.url, args.choice, args.live)
+        return variant(args.url, args.choice, args.expect, args.live)
     if args.hook == "denied":
         return send(dispatch(PLATFORM, args.workflow, NO_REF, {}), args.live, True)
     if args.hook == "finding":

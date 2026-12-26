@@ -45,8 +45,7 @@ NOTES = """\
 Decision of the owner, 2026-12-12: the minutes cost $0 on public repositories. So there
 is no cap and no line in the cost ledger, and this report stops no run.
 
-The minutes are an estimate from up to {sample} runs of each workflow. The section in
-the cost report waits for S36.39, which does not exist yet."""
+The minutes are an estimate from up to {sample} runs of each workflow."""
 
 
 @dataclass(frozen=True)
@@ -162,10 +161,10 @@ def _rows(reading: Reading) -> list[str]:
     ]
 
 
-def render(month: str, readings: Sequence[Reading]) -> str:
-    """Return the report as Markdown."""
+def render(month: str, readings: Sequence[Reading], level: int = 1) -> str:
+    """Return the report as Markdown, with ``level`` 2 as a section of another one."""
     lines = [
-        f"# Runner minutes of {month}",
+        f"{'#' * level} Runner minutes of {month}",
         "",
         NOTES.format(sample=SAMPLE),
         "",
@@ -204,6 +203,9 @@ def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--month", default="")
     parser.add_argument("--alert-repo", default="", help="owner/name for the issues")
+    parser.add_argument(
+        "--section", action="store_true", help="for the cost report of S36.39"
+    )
     args = parser.parse_args(argv)
     last = (now or datetime.now(UTC)).replace(day=1) - timedelta(days=1)
     month = args.month or f"{last:%Y-%m}"
@@ -211,7 +213,7 @@ def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
         days = month_days(month)
         github = GitHub(os.environ["GH_TOKEN"], default_opener())
         readings = [read(github, name, days) for name in REPOSITORIES]
-        print(render(month, readings))
+        print(render(month, readings, 2 if args.section else 1))
         if args.alert_repo:
             for title in alert(github, args.alert_repo, readings):
                 print(f"\nNew issue: {title}")

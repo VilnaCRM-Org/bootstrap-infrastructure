@@ -187,6 +187,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # Without this secret there is only the issue.
+          SLACK_WEBHOOK_URL: ${{ secrets.FLAG_KILL_SLACK_WEBHOOK_URL }}
         run: |
           set -euo pipefail
           python3 scripts/flag_kill_pr.py notify --run-url "$RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY"

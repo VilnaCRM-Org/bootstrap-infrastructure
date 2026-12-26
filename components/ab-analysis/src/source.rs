@@ -1,4 +1,4 @@
-//! Where the events come from. Kafka is still open (README.md, "Open").
+//! Where the events come from: a file, or Kafka (`kafka.rs`).
 
 use std::{
     collections::BTreeMap,
@@ -17,6 +17,9 @@ pub struct Batch {
     pub payloads: Vec<Vec<u8>>,
     /// Where the next read starts. The job saves it together with the counts.
     pub next: Offsets,
+    /// Records that were deleted before anybody read them. The next batch does not repeat
+    /// the number, because `next` is behind them.
+    pub lost: u64,
 }
 
 pub trait EventSource {

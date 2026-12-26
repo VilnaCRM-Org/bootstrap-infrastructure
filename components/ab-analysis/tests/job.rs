@@ -7,20 +7,23 @@ use std::{
     path::PathBuf,
     sync::mpsc,
     thread,
+    time::Duration,
 };
 
 use ab_analysis::{
     Result,
     analysis::{self, Outcome, Report},
     event, experiment,
-    github::{GitHub, KillRequest, Killer},
+    github::{GitHub, KillRequest, Platform, Post},
     http_agent,
+    kafka::{Address, Kafka},
     metrics::{Metrics, Prometheus},
     source::{Batch, EventSource, JsonLines, Offsets},
 };
 use aws_lc_rs::{encoding::AsDer, rsa, signature::KeyPair};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use jiff::Timestamp;
+use rskafka::client::ClientBuilder;
 use serde_json::{Value, json};
 
 const EXAMPLE_HASH: &str = "1b541b2b994124e8407281afb618c6a5684eaade23db61d3ac33eb8a3637533b";
@@ -80,12 +83,13 @@ impl Metrics for FakeMetrics {
 }
 
 #[derive(Default)]
-struct FakeKiller {
+struct FakePlatform {
     refuse: Cell<bool>,
     calls: RefCell<Vec<KillRequest>>,
+    posts: RefCell<Vec<Post>>,
 }
 
-impl Killer for FakeKiller {
+impl Platform for FakePlatform {
     fn kill(&self, request: &KillRequest) -> Result<()> {
         if self.refuse.get() {
             return Err("GitHub refused the dispatch (HTTP 403)".to_owned());
@@ -93,18 +97,26 @@ impl Killer for FakeKiller {
         self.calls.borrow_mut().push(request.clone());
         Ok(())
     }
+
+    fn post(&self, post: &Post) -> Result<()> {
+        if self.refuse.get() {
+            return Err("GitHub refused the issue (HTTP 403)".to_owned());
+        }
+        self.posts.borrow_mut().push(post.clone());
+        Ok(())
+    }
 }
 
 struct Job {
     folder: PathBuf,
     metrics: FakeMetrics,
-    killer: FakeKiller,
+    platform: FakePlatform,
 }
 
 impl Job {
     fn new(name: &str) -> Self {
         let folder = directory(name);
-        Self { folder, metrics: FakeMetrics(Cell::new(0)), killer: FakeKiller::default() }
+        Self { folder, metrics: FakeMetrics(Cell::new(0)), platform: FakePlatform::default() }
     }
 
     fn add(&self, lines: &[String]) {
@@ -125,7 +137,7 @@ impl Job {
         source: &mut dyn EventSource,
     ) -> Result<Report> {
         let state = self.folder.join("state.json");
-        analysis::run(now.parse().unwrap(), registry, &state, source, &self.metrics, &self.killer)
+        analysis::run(now.parse().unwrap(), registry, &state, source, &self.metrics, &self.platform)
     }
 
     fn run(&self, now: &str, registry: Vec<experiment::Experiment>) -> Report {
@@ -133,7 +145,7 @@ impl Job {
     }
 
     fn kills(&self) -> usize {
-        self.killer.calls.borrow().len()
+        self.platform.calls.borrow().len()
     }
 }
 
@@ -161,7 +173,7 @@ fn a_broken_guardrail_kills_the_experiment_once() {
     assert_eq!(outcome(&report), (Outcome::KillRequested, "Broken guardrail: guard-1."));
     assert_eq!(report.experiments[0].kill.as_ref().unwrap().requested_at, DAY_2.parse().unwrap());
     assert_eq!(
-        *job.killer.calls.borrow(),
+        *job.platform.calls.borrow(),
         [KillRequest {
             repository: "website".to_owned(),
             experiment: "website.new-banner".to_owned(),
@@ -186,6 +198,10 @@ fn a_kill_without_effect_is_requested_again_until_the_registry_shows_it() {
         assert_eq!(outcome(&report).0, Outcome::KillRequested);
         assert_eq!((job.kills(), report.errors.len()), (kills, errors), "{hour}");
     }
+    // Between two requests the error stays, or no alert would ever see it.
+    let report = job.run("2027-01-12T15:05:00Z", rules());
+    assert_eq!((job.kills(), report.errors.len()), (4, 1));
+    assert!(report.errors[0].contains("still in the registry after 3 kills"));
     assert!(job.run("2027-01-12T16:00:00Z", Vec::new()).experiments.is_empty());
     assert_eq!(job.kills(), 4);
 }
@@ -227,7 +243,7 @@ fn the_maximum_duration_ends_the_experiment() {
     let report = job.run("2027-01-25T00:00:00Z", registry(|_| {}));
     let reason = "The maximum duration of the experiment ended on 2027-01-25.";
     assert_eq!(outcome(&report), (Outcome::KillRequested, reason));
-    assert_eq!(job.killer.calls.borrow()[0].reason, reason);
+    assert_eq!(job.platform.calls.borrow()[0].reason, reason);
     job.run("2027-01-25T01:00:00Z", registry(|_| {}));
     assert_eq!(job.kills(), 2);
     assert!(job.run("2027-01-25T01:05:00Z", Vec::new()).experiments.is_empty());
@@ -259,6 +275,71 @@ fn an_experiment_that_somebody_ended_is_forgotten() {
     assert!(job.run("2027-01-13T00:00:00Z", Vec::new()).experiments.is_empty());
     assert!(job.run("2027-01-26T00:00:00Z", Vec::new()).experiments.is_empty());
     assert_eq!(job.kills(), 0);
+}
+
+#[test]
+fn the_result_of_an_ended_experiment_is_posted_once() {
+    let job = Job::new("result");
+    job.add(&users(3));
+    job.add(&[event(9, "blue", |e| e["data"]["forced"] = json!(true))]);
+    job.run(DAY_2, registry(guardrails(&[BROKEN])));
+    // GitHub is down when it ends, so the result waits.
+    job.platform.refuse.set(true);
+    let report = job.run("2027-01-12T13:00:00Z", Vec::new());
+    let id = "prod/website.new-banner@2027-01-11";
+    assert_eq!(report.errors, [format!("result of {id}: GitHub refused the issue (HTTP 403)")]);
+    job.platform.refuse.set(false);
+    assert!(job.run("2027-01-12T13:05:00Z", Vec::new()).errors.is_empty());
+    job.run("2027-01-12T13:10:00Z", Vec::new());
+    let posts = job.platform.posts.borrow();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].repository, "website");
+    assert_eq!(
+        posts[0].title,
+        "Result of the experiment website.new-banner (prod, started 2027-01-11)"
+    );
+    for part in [
+        "has ended. Broken guardrail: guard-0.",
+        "Every variant had enough users. The minimum is 3",
+        "| `off` (control) | 3 | 3 |\n| `blue` | 3 | 3 |\n",
+        "not counted above: 1. This job names no winner: @Kravalg decides",
+    ] {
+        assert!(posts[0].body.contains(part), "{part}: {}", posts[0].body);
+    }
+}
+
+#[test]
+fn an_ended_experiment_with_few_users_is_inconclusive_and_one_without_any_is_silent() {
+    let job = Job::new("result-few");
+    job.add(&users(1));
+    job.run(DAY_2, registry(|_| {}));
+    job.run("2027-01-13T00:00:00Z", Vec::new());
+    let body = job.platform.posts.borrow()[0].body.clone();
+    assert!(body.contains("Somebody else ended it"), "{body}");
+    assert!(body.contains("**Inconclusive:**"), "{body}");
+    let job = Job::new("result-none");
+    job.run(DAY_2, registry(|_| {}));
+    // Also when its last day ended it.
+    job.run("2027-01-25T00:00:00Z", registry(|_| {}));
+    assert_eq!(job.kills(), 1);
+    job.run("2027-01-25T01:00:00Z", Vec::new());
+    assert!(job.platform.posts.borrow().is_empty());
+}
+
+#[test]
+fn events_that_were_deleted_unread_are_an_error() {
+    struct Short(bool);
+    impl EventSource for Short {
+        fn read(&mut self, _: &Offsets, _: usize) -> Result<Batch> {
+            let lost = if std::mem::replace(&mut self.0, false) { 7 } else { 0 };
+            Ok(Batch { next: [(0, 9)].into(), lost, ..Batch::default() })
+        }
+    }
+    let job = Job::new("lost");
+    let report = job.run_from(DAY_2, registry(|_| {}), &mut Short(true)).unwrap();
+    assert_eq!(report.errors, ["7 events were deleted before they were read"]);
+    let state = fs::read_to_string(job.folder.join("state.json")).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&state).unwrap()["offsets"], json!({"0": 9}));
 }
 
 #[test]
@@ -316,6 +397,21 @@ fn without_a_number_in_the_registry_a_variant_needs_100_users() {
 }
 
 #[test]
+fn invented_users_do_not_fill_the_memory() {
+    let job = Job::new("many_users");
+    let count = u32::try_from(experiment::MAX_USERS).unwrap() + 5;
+    let lines = (0..count).map(|user| event(user, "blue", |_| {})).collect::<Vec<_>>();
+    job.add(&lines);
+    job.run("2027-01-13T10:00:00Z", registry(|_| {}));
+    let state = ab_analysis::state::State::load(&job.folder.join("state.json")).unwrap();
+    let blue = &state.experiments.values().next().unwrap().variants["blue"];
+    assert_eq!(blue.users.len(), experiment::MAX_USERS);
+    assert_eq!(blue.evaluations, u64::from(count));
+    job.run("2027-01-14T10:00:00Z", Vec::new());
+    assert!(job.platform.posts.borrow()[0].body.contains("| 50005 | 50000 or more |"));
+}
+
+#[test]
 fn an_experiment_before_its_start_is_left_alone() {
     let job = Job::new("planned");
     job.add(&users(3));
@@ -346,12 +442,12 @@ fn a_failed_kill_is_reported_and_tried_again() {
     let job = Job::new("retry");
     job.add(&users(3));
     let rules = || registry(guardrails(&[BROKEN]));
-    job.killer.refuse.set(true);
+    job.platform.refuse.set(true);
     let report = job.run(DAY_2, rules());
     assert_eq!(outcome(&report).0, Outcome::Inconclusive);
     assert!(report.experiments[0].kill.is_none());
     assert!(report.errors[0].contains("HTTP 403"), "{:?}", report.errors);
-    job.killer.refuse.set(false);
+    job.platform.refuse.set(false);
     assert_eq!(outcome(&job.run(DAY_2, rules())).0, Outcome::KillRequested);
     assert_eq!(job.kills(), 1);
 }
@@ -372,7 +468,8 @@ fn forced_and_foreign_events_do_not_count() {
         event(1, "blue", |_| {}),
     ]);
     let report = job.run(DAY_2, registry(guardrails(&[BROKEN])));
-    let expected = analysis::Events { read: 58, counted: 1, forced: 50, invalid: 2, ignored: 5 };
+    let expected =
+        analysis::Events { read: 58, counted: 1, forced: 50, invalid: 2, ignored: 5, lost: 0 };
     assert_eq!(report.events, expected);
     assert_eq!(report.experiments[0].forced, 50);
     assert_eq!(report.experiments[0].variants[1].users, 1);
@@ -498,7 +595,8 @@ fn server(answers: Vec<(u16, String)>) -> (String, mpsc::Receiver<Request>) {
             let length = headers.get("content-length").map_or(0, |n| n.parse().unwrap());
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            let body = serde_json::from_slice(&body)
+                .unwrap_or_else(|_| json!(String::from_utf8_lossy(&body)));
             sender.send((lines[0].clone(), headers, body)).unwrap();
             let head =
                 format!("HTTP/1.1 {code} X\r\nConnection: close\r\nContent-Length: {}", text.len());
@@ -570,6 +668,35 @@ fn the_kill_is_a_dispatch_of_flag_kill() {
 }
 
 #[test]
+fn an_issue_is_opened_only_when_the_app_has_none_with_the_title() {
+    let post = Post {
+        repository: "website".to_owned(),
+        title: "Result of x".to_owned(),
+        body: "text".to_owned(),
+    };
+    let token = || (201, r#"{"token":"ghs_stub"}"#.to_owned());
+    let (api, requests) = server(vec![
+        token(),
+        (200, r#"[{"title":"Result of y"}]"#.to_owned()),
+        (201, "{}".to_owned()),
+        token(),
+        (200, r#"[{"title":"Result of x"}]"#.to_owned()),
+    ]);
+    let (github, _) = github("issue", api);
+    github.post(&post).unwrap();
+    github.post(&post).unwrap();
+    let seen: Vec<_> = requests.iter().take(5).collect();
+    let rights = json!({"repositories": ["website"], "permissions": {"issues": "write"}});
+    assert_eq!((&seen[0].2, &seen[3].2), (&rights, &rights));
+    let list = "/repos/VilnaCRM-Org/website/issues";
+    let query = "?state=all&creator=vilna-dispatch%5Bbot%5D&per_page=100";
+    assert_eq!(seen[1].0, format!("GET {list}{query} HTTP/1.1"));
+    assert_eq!(seen[2].0, format!("POST {list} HTTP/1.1"));
+    assert_eq!(seen[2].2, json!({"title": "Result of x", "body": "text"}));
+    assert_eq!(seen[4].0, seen[1].0);
+}
+
+#[test]
 fn an_error_of_github_holds_no_secret() {
     let token = r#"{"token":"ghs_stub"}"#.to_owned();
     for (name, answers, message) in [
@@ -610,6 +737,29 @@ fn the_guardrail_query_goes_to_the_metrics_store() {
 }
 
 #[test]
+fn the_numbers_of_a_run_go_to_the_metrics_store() {
+    let job = Job::new("push");
+    job.add(&users(3));
+    let report = job.run(DAY_2, registry(|_| {}));
+    let (address, requests) = server(vec![(204, String::new()), (400, String::new())]);
+    let metrics = Prometheus { address, agent: http_agent() };
+    metrics.push(&report).unwrap();
+    let (line, _, body) = requests.recv().unwrap();
+    assert_eq!(line, "POST /api/v1/import/prometheus HTTP/1.1");
+    let second = DAY_2.parse::<Timestamp>().unwrap().as_second();
+    let labels = r#"experiment="website.new-banner",environment="prod""#;
+    let expected = format!(
+        "ab_analysis_last_run_timestamp_seconds {second}\nab_analysis_errors 0\n\
+         ab_analysis_events_invalid 0\nab_analysis_events_lost 0\n\
+         ab_experiment_users{{{labels},variant=\"off\"}} 3\n\
+         ab_experiment_users{{{labels},variant=\"blue\"}} 3\n"
+    );
+    assert_eq!(body, json!(expected));
+    assert!(metrics.push(&report).unwrap_err().contains("HTTP 400"));
+    assert!(metrics.push(&report).unwrap_err().contains("unreachable"));
+}
+
+#[test]
 fn the_program_writes_its_report() {
     let job = Job::new("program");
     job.add(&users(1));
@@ -629,7 +779,10 @@ fn the_program_writes_its_report() {
     };
     let (experiments, events) = (path("experiments.json"), path("events"));
     let (state, report) = (path("state.json"), path("report.json"));
+    let (store, _requests) = server(vec![(204, String::new())]);
     let arguments = [
+        "--environment",
+        "prod",
         "--experiments",
         &experiments,
         "--events",
@@ -639,7 +792,7 @@ fn the_program_writes_its_report() {
         "--report",
         &report,
         "--metrics-url",
-        "http://127.0.0.1:1",
+        &store,
         "--credentials",
         "/does/not/exist",
     ];
@@ -647,7 +800,58 @@ fn the_program_writes_its_report() {
     assert!(output.status.success(), "{output:?}");
     let written: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
     assert_eq!(written["experiments"][0]["outcome"], "inconclusive");
-    assert_eq!(run(&arguments[..11]).status.code(), Some(1));
-    assert_eq!(run(&arguments[..10]).status.code(), Some(1));
+    // The store has gone away since.
+    assert_eq!(run(&arguments).status.code(), Some(1));
+    // Kafka that cannot be reached is an error of the run, but the run goes on.
+    let folder = job.folder.display().to_string();
+    let mut kafka = arguments.to_vec();
+    kafka[5] = "kafka://reader@127.0.0.1:1/flags.evaluations.v1";
+    assert_eq!(run(&kafka).status.code(), Some(1));
+    kafka.extend(["--kafka-credentials", folder.as_str()]);
+    fs::remove_file(&report).unwrap();
+    assert_eq!(run(&kafka).status.code(), Some(1));
+    let written: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
+    assert_eq!(written["errors"][0], "the credential file password of Kafka is missing");
+    let mut other = arguments.to_vec();
+    other[1] = "test";
+    fs::remove_file(&state).unwrap();
+    run(&other);
+    let written: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
+    assert_eq!(written["experiments"], json!([]));
+    other[1] = "local";
+    let output = String::from_utf8(run(&other).stderr).unwrap();
+    assert!(output.contains("--environment must be test or prod"));
+    assert_eq!(run(&arguments[..13]).status.code(), Some(1));
+    assert_eq!(run(&arguments[..12]).status.code(), Some(1));
     assert_eq!(run(&["--odd"]).status.code(), Some(1));
+}
+
+#[test]
+fn the_address_and_the_credentials_of_kafka_are_checked() {
+    let address = Address::parse("kafka://reader@kafka.kafka.svc:9093/flags.v1").unwrap();
+    assert_eq!(
+        (address.user.as_str(), address.broker.as_str(), address.topic.as_str()),
+        ("reader", "kafka.kafka.svc:9093", "flags.v1")
+    );
+    for bad in ["http://a@b/c", "kafka://b/c", "kafka://a@b", "kafka://a@b/", "kafka://a@b/c/d"] {
+        assert!(Address::parse(bad).is_err(), "{bad}");
+    }
+    let folder = directory("kafka");
+    let connect = || Kafka::connect(&address, &folder).err().unwrap();
+    assert!(connect().contains("password of Kafka is missing"));
+    fs::write(folder.join("password"), "secret-text").unwrap();
+    assert!(connect().contains("ca.crt of Kafka is missing"));
+    for text in ["", "secret-text", "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"]
+    {
+        fs::write(folder.join("ca.crt"), text).unwrap();
+        assert!(connect().contains("ca.crt of Kafka is not a certificate"), "{text}");
+    }
+}
+
+#[test]
+fn a_broker_that_does_not_answer_ends_the_wait() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let builder = ClientBuilder::new(vec![listener.local_addr().unwrap().to_string()]);
+    let error = Kafka::open(builder, "flags.v1", Duration::from_millis(200)).err().unwrap();
+    assert_eq!(error, "Kafka did not answer in time");
 }

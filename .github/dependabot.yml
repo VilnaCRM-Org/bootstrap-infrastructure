@@ -74,7 +74,9 @@ updates:
     cooldown:
       default-days: 14
   - package-ecosystem: "docker"
-    directory: "/components/github-verify"
+    directories:
+      - "/components/ab-analysis"
+      - "/components/github-verify"
     schedule:
       interval: "weekly"
     commit-message:

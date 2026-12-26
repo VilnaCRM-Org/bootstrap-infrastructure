@@ -1,8 +1,9 @@
 //! The guardrail queries, asked from VictoriaMetrics (the Prometheus API).
 
 use serde::Deserialize;
+use serde_json::json;
 
-use crate::Result;
+use crate::{Result, analysis::Report};
 
 pub trait Metrics {
     /// Returns whether the query has a result now.
@@ -65,6 +66,47 @@ fn parse(text: &str) -> Result<bool> {
         }
     }
     Ok(!answer.data.result.is_empty())
+}
+
+impl Prometheus {
+    /// Sends the numbers of a run, so that an alert notices when there is no run.
+    pub fn push(&self, report: &Report) -> Result<()> {
+        let failed = |_| "the metrics store is unreachable for the numbers of the run".to_owned();
+        let response = self
+            .agent
+            .post(format!("{}/api/v1/import/prometheus", self.address.trim_end_matches('/')))
+            .send(exposition(report))
+            .map_err(failed)?;
+        if response.status().is_success() {
+            return Ok(());
+        }
+        let code = response.status().as_u16();
+        Err(format!("the metrics store refused the numbers of the run (HTTP {code})"))
+    }
+}
+
+/// The text format of Prometheus. The quotes of JSON are the ones of a label value.
+fn exposition(report: &Report) -> String {
+    let mut text = format!(
+        "ab_analysis_last_run_timestamp_seconds {}\nab_analysis_errors {}\n\
+         ab_analysis_events_invalid {}\nab_analysis_events_lost {}\n",
+        report.generated_at.as_second(),
+        report.errors.len(),
+        report.events.invalid,
+        report.events.lost
+    );
+    for finding in &report.experiments {
+        for variant in &finding.variants {
+            text += &format!(
+                "ab_experiment_users{{experiment={},environment={},variant={}}} {}\n",
+                json!(finding.key),
+                json!(finding.environment),
+                json!(variant.name),
+                variant.users
+            );
+        }
+    }
+    text
 }
 
 #[cfg(test)]

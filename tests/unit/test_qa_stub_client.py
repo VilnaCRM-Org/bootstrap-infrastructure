@@ -46,7 +46,10 @@ def test_nothing_is_sent_without_live(
     assert stub.main(["finding", str(payload)]) == 0
     assert stub.main(["kill", "website", "hero", "test", "drill"]) == 0
     assert stub.main(["denied", "promote.yml"]) == 0
-    assert stub.main(["variant", "https://vilnacrmtest.com/", "hero=b"]) == 0
+    assert (
+        stub.main(["variant", "https://vilnacrmtest.com/", "hero=b", "--expect", "New"])
+        == 0
+    )
     assert calls == []
     finding, kill, denied, _ = capsys.readouterr().out.splitlines()
     hooks = "repos/VilnaCRM-Org/qa-hooks/actions/workflows/"
@@ -87,4 +90,4 @@ def test_only_a_403_counts_as_denied(
 )
 def test_the_token_goes_only_to_own_hosts(url: str) -> None:
     # Without the refusal this would fail for the missing QA_SHADOW_TOKEN.
-    assert stub.main(["--live", "variant", url, "hero=b"]) == 1
+    assert stub.main(["--live", "variant", url, "hero=b", "--expect", "New"]) == 1

@@ -76,9 +76,9 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: must allow no references}
   - it: refuses a namespace without a listener
-    set: {shadow.namespaces: [core-service], traefik.providers.kubernetesCRD.namespaces: [core-service]}
+    set: {shadow.namespaces: [nobody], traefik.providers.kubernetesCRD.namespaces: [nobody]}
     asserts:
-      - failedTemplate: {errorMessage: "shadow.namespaces: core-service has no listener in gateway.listeners"}
+      - failedTemplate: {errorMessage: "shadow.namespaces: nobody has no listener in gateway.listeners"}
   - it: refuses an unknown token
     set: {shadow.tokens.other: {current: AgA}}
     asserts:

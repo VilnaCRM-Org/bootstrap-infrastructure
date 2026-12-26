@@ -244,7 +244,13 @@ JOBS: dict[str, dict[str, Any]] = WORKFLOW["jobs"]
 
 
 def test_the_workflow_is_off_and_guarded() -> None:
-    assert set(WORKFLOW[True]) == {"schedule", "workflow_dispatch"}
+    assert set(WORKFLOW[True]) == {"schedule", "workflow_run", "workflow_dispatch"}
+    kill = yaml.safe_load((ROOT / ".github/workflows/flag-kill.yml").read_text())
+    assert WORKFLOW[True]["workflow_run"] == {
+        "workflows": [kill["name"]],
+        "types": ["completed"],
+    }
+    assert "github.event.workflow_run" not in RAW
     assert WORKFLOW["permissions"] == {}
     assert JOBS["dispatch-guard"]["with"] == {"allowlist": "Kravalg,dmytrocraft"}
     condition = (

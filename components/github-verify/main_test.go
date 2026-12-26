@@ -61,8 +61,7 @@ func TestThePluginProcess(t *testing.T) {
 		t.Fatal(failure)
 	}
 	metric := v1alpha1.Metric{Provider: v1alpha1.MetricProvider{Plugin: map[string]json.RawMessage{
-		contract.PluginName: json.RawMessage(`{"repository":"VilnaCRM-Org/website","targetHost":"vilnacrmtest.com",
-			"shadowTokenSecret":"SHADOW_TOKEN","imageDigest":"sha256:` + strings.Repeat("a", 64) + `",
+		contract.PluginName: json.RawMessage(`{"repository":"VilnaCRM-Org/website","imageDigest":"sha256:` + strings.Repeat("a", 64) + `",
 			"rollout":"website","profile":"test"}`),
 	}}}
 	run := &v1alpha1.AnalysisRun{}

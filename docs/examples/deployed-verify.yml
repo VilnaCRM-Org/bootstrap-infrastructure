@@ -3,7 +3,7 @@
 # Replace <COMMIT> by a full commit of main of bootstrap-infrastructure; a promotion that
 # requires the suites refuses a branch or a tag. docs/test-gates.md explains the rest.
 name: deployed verify
-run-name: ${{ inputs.correlation_id || format('deployed verify, {0}', github.event_name) }}
+run-name: ${{ inputs.correlation-id || format('deployed verify, {0}', github.event_name) }}
 
 on:
   # A release. The promotion to prod counts only this run.
@@ -17,7 +17,7 @@ on:
   # (components/github-verify/internal/contract/contract.go).
   workflow_dispatch:
     inputs:
-      correlation_id:
+      correlation-id:
         description: Unique name of this run, so that the caller finds it again
         type: string
         default: ''
@@ -26,21 +26,12 @@ on:
         type: choice
         options: [test, prod]
         default: test
-      image_digest:
+      digest:
         description: Image digest that the site must serve
         type: string
         default: ''
-      target_host:
-        description: Host to test; one of this service, empty for its first
-        type: string
-        default: ''
-      shadow_token_secret:
-        description: VERIFY_SHADOW_TOKEN tests the canary that no visitor reaches
-        type: choice
-        options: [none, VERIFY_SHADOW_TOKEN]
-        default: none
       rollout:
-        description: Rollout that waits for this run
+        description: Rollout that waits for this run; its canary is tested
         type: string
         default: ''
 
@@ -76,12 +67,11 @@ jobs:
         ["check-deployed-content", "test-deployed-e2e", "test-deployed-lighthouse-desktop",
         "test-deployed-lighthouse-mobile", "test-deployed-memory-leak", "test-deployed-load"]
       profile: ${{ inputs.profile || 'test' }}
-      digest: ${{ inputs.image_digest || '' }}
-      target-host: ${{ inputs.target_host || '' }}
-      # Never a lookup by the name of the caller: only this one secret exists here.
-      shadow: ${{ inputs.shadow_token_secret == 'VERIFY_SHADOW_TOKEN' }}
+      digest: ${{ inputs.digest || '' }}
+      # A run for a Rollout tests its canary, which no visitor reaches.
+      shadow: ${{ inputs.rollout != '' }}
       wait-minutes: ${{ github.event_name == 'push' && 75 || 0 }}
-      correlation-id: ${{ inputs.correlation_id || '' }}
+      correlation-id: ${{ inputs.correlation-id || '' }}
       rollout: ${{ inputs.rollout || '' }}
       reports: |
         playwright-report

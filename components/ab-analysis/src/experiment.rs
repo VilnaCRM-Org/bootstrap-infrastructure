@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 
 pub const ORGANISATION: &str = "VilnaCRM-Org";
+/// So many users of a variant are remembered. Whoever may ask the relay can invent users,
+/// and without a limit the state would grow until the job does not fit into its memory.
+pub const MAX_USERS: usize = 50_000;
+
 /// Distinct users that every variant needs when the registry names no number.
 const DEFAULT_SAMPLE: usize = 100;
 
@@ -74,6 +78,8 @@ impl Experiment {
             "control and variants"
         } else if end.ok() != Some(self.end_date) {
             "end date"
+        } else if self.sample() > MAX_USERS {
+            "minimum sample size"
         } else if !self.guardrails.iter().all(|guardrail| is_slug(&guardrail.name)) {
             "guardrails"
         } else {

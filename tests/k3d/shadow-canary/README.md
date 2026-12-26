@@ -34,6 +34,9 @@ uv run --frozen python tests/k3d/shadow-canary/release.py --context <context> --
 `release.py` takes about four minutes, most of it for the kubelet to renew the mounted tokens. `--tags-only` (`prove.py`)
 drops the digests of images, for a registry mirror that does not have them.
 
+With `--self-heal` Argo CD delivers every version from a small Git server in the cluster, with the settings of our
+Applications.
+
 With `--github` the analysis keeps the metric of the plugin `github-verify`. Install the add-on `argo-rollouts` with
 `verify.enabled` first, and give the plugin a stand-in for GitHub with `--api-url`
 ([component](../../../components/github-verify/README.md)).

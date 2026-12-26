@@ -20,8 +20,9 @@ Nothing here is switched on.
 | Repository `qa-hooks` | It exists with the ruleset and the environments ([record of S37.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/728)). It has no hook workflow | The owner merges the [hook files](#the-hook-files) |
 | The three Apps | Do not exist | The owner decides that they are created, and [creates them](#create-the-apps) |
 | QA tokens | Do not exist | S37.5: the owner creates and seals them |
-| No rate limit for synthetic traffic | Not possible with the prepared rule: a rule of the Free plan sees only the path, no token | The [decision](../specs/issue-307-k8s-native-platform/edge-logs-status.md#proposals-for-the-owner) 15 of the owner |
-| `deployed-verify.yml`, profile `prod` | Built, off. It has no list of untested services | The callers in the service repositories ([Test gates](test-gates.md)) |
+| No rate limit for synthetic traffic | Not possible with the prepared rule | See [Rate limit](#rate-limit), and [decision](../specs/issue-307-k8s-native-platform/edge-logs-status.md#proposals-for-the-owner) 15 of the owner |
+| `deployed-verify.yml` with the profile `prod` | Built, off | The callers in the service repositories ([Test gates](test-gates.md)) |
+| The list of untested services (T37.17.4) | Not built. A service without tests for prod fails the run | S37.17 |
 | Synthetic tenants and the refusal in the gateway | Contract only | user-service (S14.14) and api-gateway-service (S16.14) |
 
 ## Who may do what
@@ -54,7 +55,7 @@ One token for each holder and class. Each can be changed or revoked alone ([Shad
 | --- | --- | --- | --- |
 | `verify` | shadow | `x-vilna-shadow` | Reaches the canary. It lives in the environments `deployed-verify` and `deployed-verify-prod` of each caller repository, never in `qa-hooks` |
 | `qa-agents` | shadow | `x-vilna-shadow` | Reaches the canary, and forces a variant together with `x-vilna-variant` |
-| `qa-agents` | synthetic | `x-vilna-synthetic` | Reaches the stable release. Not in the error budget. No rate limit while the rule is off; with it 333 requests in 10 seconds from one address, as for everybody. It never reaches the canary |
+| `qa-agents` | synthetic | `x-vilna-synthetic` | Reaches the stable release. Not in the error budget. It never reaches the canary |
 
 The environment `qa-agents` of `qa-hooks` holds only the two QA tokens and the synthetic accounts. No cluster credential
 and no cloud credential belongs there.
@@ -71,6 +72,29 @@ Rules for every client:
 The browser of a QA run sets the first-party cookie `vilna_synthetic=qa-agent` before the first page. Under this cookie a
 frontend loads no analytics and tags its Sentry events as synthetic. The cookie gives no exemption at the edge: without
 a valid synthetic token the request counts as a user.
+
+The contract for `website` and `crm`:
+
+- Read the cookie before any other script starts. It is set when its value is exactly `qa-agent`.
+- With the cookie: load no analytics, no tag manager and no other script of a third party that counts visitors.
+- With the cookie: every Sentry event has the tag `synthetic` with the value `qa-agent`.
+- Without the cookie nothing changes.
+
+`scripts/synthetic_check.py page` proves it from a HAR file that a browser wrote with this cookie. It needs no list of
+analytics services: **every** host that is not ours and not Sentry fails, until `--allow-host` names it.
+
+```bash
+python3 scripts/synthetic_check.py page --service website --environment test page.har
+```
+
+The caller of `deployed-verify.yml` runs it in one of its suites, for example `make test-synthetic`. `deployed-verify.yml` itself checks in every
+report that no header of ours went to another host.
+
+### Rate limit
+
+There is no exemption for test traffic, by address or by token. A rate limit will run at Cloudflare, before the guard:
+it is prepared and off ([Edge and logs](edge-and-logs.md#turn-on-the-cloudflare-rules)), with 333 requests
+in 10 seconds from one address. The rules of the Free plan can match only the path. So a test client stays below 300. The story S37.15 asks for an exemption by token (T37.15.2). It is [proposed to be dropped](../specs/issue-307-k8s-native-platform/e37-proposed-drops.md).
 
 ## Report a finding
 
@@ -150,7 +174,16 @@ request: **delete an id that does not exist, in a tenant that is not synthetic.*
 3. **403 passes. Everything else fails**, also 404: it means that the request came through the gateway to the service.
 4. Look for the log line of the refusal in the gateway.
 
-Never use an update, a create or a delete with a filter for this test. The test itself is written with the gateway policy (S16.14).
+Never use an update, a create or a delete with a filter for this test.
+
+Steps 1 to 3 are a script. No gateway has the policy yet, so it ran only against stand-ins:
+
+```bash
+python3 scripts/gateway_conformance.py tenant --environment test --path '/api/users/{id}' \
+  --bearer-file account.token --token-file qa-synthetic.token
+```
+
+`--path` is a resource of a tenant that is **not** synthetic. Keep both files outside the repository and delete them afterwards.
 
 ## Set up
 
@@ -179,55 +212,15 @@ Afterwards write the exported permissions and the list of repositories of each A
 
 ### The hook files
 
-Three files for `.github/workflows/` of `qa-hooks`, by pull request. Replace `<sha>` with a full commit of `main` of this
-repository. Each has only `workflow_dispatch`, `permissions: {}` and `defaults: {run: {shell: bash}}` at the top.
+Three files for `.github/workflows/` of `qa-hooks`, by pull request. Copy them from
+[docs/examples/qa-hooks](examples/qa-hooks), and replace `REPLACE_WITH_SHA` with a full commit of `main` of this repository.
+Tests here compare their inputs and guards with the workflows that they start.
 
-`qa-finding.yml` is what `vilna-qa` starts. It passes the finding on as `vilna-hook-relay`:
-
-```yaml
-jobs:
-  dispatch-guard:
-    permissions: {}
-    uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/dispatch-guard.yml@<sha>
-    with:
-      allowlist: vilna-qa[bot],Kravalg,dmytrocraft
-  relay:
-    needs: dispatch-guard
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    environment: hook-relay
-    steps:
-      - id: app
-        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
-        with:
-          client-id: ${{ vars.HOOK_RELAY_APP_CLIENT_ID }}
-          private-key: ${{ secrets.HOOK_RELAY_APP_PRIVATE_KEY }}
-          owner: VilnaCRM-Org
-          repositories: qa-hooks
-          permission-actions: write
-      - env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          PAYLOAD: ${{ inputs.payload }}
-        run: gh workflow run qa-finding-open.yml --repo VilnaCRM-Org/qa-hooks --ref main -f payload="$PAYLOAD"
-```
-
-`qa-finding-open.yml` calls the workflow of this repository. Its guard admits only `vilna-hook-relay[bot]` and the maintainers, so
-a direct start by `vilna-qa` ends there:
-
-```yaml
-jobs:
-  finding:
-    permissions:
-      contents: read
-    uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/qa-finding.yml@<sha>
-    secrets: inherit
-    with:
-      payload: ${{ inputs.payload }}
-```
-
-`flag-kill.yml` is like the first file. Its token has `repositories: bootstrap-infrastructure`, and it starts `flag-kill.yml` there. Its inputs are in
-[Experiments](experiments.md).
+| File | Started by | What it does |
+| --- | --- | --- |
+| `qa-finding.yml` | `vilna-qa` | Passes the finding on as `vilna-hook-relay` |
+| `qa-finding-open.yml` | `vilna-hook-relay` | Calls `qa-finding.yml` of this repository, which opens the issue. Its guard admits only `vilna-hook-relay[bot]` and the maintainers, so a direct start by `vilna-qa` ends there |
+| `flag-kill.yml` | `vilna-qa` | Starts `flag-kill.yml` of this repository as `vilna-hook-relay` |
 
 Then switch the findings on: `gh variable set QA_FINDING_ENABLED --repo VilnaCRM-Org/qa-hooks --body true`. Any other value switches them off.
 
@@ -277,9 +270,9 @@ For `--live`, `gh` uses a token of `vilna-qa`, never your own login. `variant` a
 | 5 | Start `qa-finding-open.yml` as `vilna-qa` | The guard fails, nothing opens |
 | 6 | `--live denied promote.yml`, then `service-rollback.yml` | 403 for both. The client uses a branch that does not exist, so a mistake starts nothing |
 | 7 | Start `promote.yml` with a token of `vilna-dispatch` | The guard fails, no later job starts |
-| 8 | `--live variant <url> <experiment>=<variant>` | The forced variant is served. Without the token the normal one is |
+| 8 | `--live variant <url> <experiment>=<variant> --expect "<text of the variant>"` | The text is there. Without the token it is not. **Waits** for OQ-VARIANT. Until then, in test: open the page in a session of `qa-agents` ([how](experiments.md#force-a-variant)) |
 | 9 | `--live kill <repository> <experiment> test <reason>` | The flag serves the control variant within 2 minutes |
-| 10 | Release a bad build | The canary stops before any user gets it, and `hold-prod` opens in prod |
+| 10 | Release a bad build | The canary stops before any user gets it. In prod `hold-prod` opens, `deploy/prod` goes back to the release before, the commit gets the tag `prod/failed-<commit>`, and the next promotion does not take it |
 | 11 | Block GitHub with a NetworkPolicy during the analysis | The Rollout pauses and is not promoted |
 | 12 | Send a header without a valid token to a canary host | 403, or the stable release. Never the canary |
 | 13 | Ask the normal host twice through Cloudflare, with the shadow header | `Cache-Control: no-store`, no cache hit |

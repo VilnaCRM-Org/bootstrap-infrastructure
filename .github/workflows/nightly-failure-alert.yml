@@ -22,6 +22,7 @@ on:
       - Deploy Status
       - Runner Minutes
       - Experiments Registry
+      - Shadow Token Rotation
     types: [completed]
 
 concurrency:

@@ -1,0 +1,27 @@
+name: QA Finding Open
+
+# Opens the issue of a finding. Its guard refuses a direct start by vilna-qa (S37.19).
+# A copy for `.github/workflows/` of the repository qa-hooks (docs/qa-hooks.md, "The hook
+# files"). Replace REPLACE_WITH_SHA with one full commit of main of bootstrap-infrastructure.
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: The finding as JSON, see docs/qa-hooks.md. The run log shows it.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  finding:
+    name: Finding
+    permissions:
+      contents: read
+    # The called workflow begins with the guard, for vilna-hook-relay and the maintainers.
+    uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/qa-finding.yml@REPLACE_WITH_SHA
+    # The key of the App in the environment hook-relay reaches the called job only so.
+    secrets: inherit
+    with:
+      payload: ${{ inputs.payload }}

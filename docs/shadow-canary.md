@@ -26,6 +26,10 @@ The two checks:
 
 An abort leaves all visitors on the old version, because they never left it.
 
+In prod the [promotion](service-release.md) does the rest (FR-47): the new commit never answers on the public host, so
+after an hour the promotion counts as failed. It opens the `hold-prod` issue, puts the release before back into `deploy/prod`,
+and does not promote this commit again. In test nothing is put back: fix the code and release again.
+
 The time of the verification counts for the limit of 40 minutes that the
 [promotion to prod](service-release.md) sets. The chart adds up to 20 minutes, so the other steps need at most 20.
 
@@ -63,8 +67,8 @@ request -> Traefik -> route <name>-shadow -> Middleware shadow-guard    -> canar
 | Name in `shadow.tokens` | Holder | Class | Where the holder keeps it |
 | --- | --- | --- | --- |
 | `verify-shadow` | The verification workflow | shadow | Secret `VERIFY_SHADOW_TOKEN` of the environments `deployed-verify` (test) and `deployed-verify-prod` in each service repository |
-| `qa-agents-shadow` | The QA agents | shadow | Environment `qa-agents` of the repository `qa-hooks` |
-| `qa-agents-synthetic` | The QA agents | synthetic | Environment `qa-agents` of the repository `qa-hooks` |
+| `qa-agents-shadow` | The QA agents | shadow | Secret `QA_SHADOW_TOKEN` (prod: `QA_SHADOW_TOKEN_PROD`) of the environment `qa-agents` in `qa-hooks` |
+| `qa-agents-synthetic` | The QA agents | synthetic | Secret `QA_SYNTHETIC_TOKEN` (prod: `QA_SYNTHETIC_TOKEN_PROD`) of the environment `qa-agents` in `qa-hooks` |
 
 A token is 64 lowercase hexadecimal characters. Test and prod have different tokens. Each has the fields `current` and
 `previous`; both are accepted. The sealed template refuses a value of another form, so the guard never gets a broken
@@ -72,7 +76,7 @@ file.
 
 ### Create
 
-A maintainer with access to the cluster does this on their own computer. No session and no workflow does it. The value
+The first token comes from a maintainer with access to the cluster, on their own computer. No session does it. The value
 appears in no command line, no chat and no file in Git.
 
 1. Create a value and keep it in a file that only you can read:
@@ -111,9 +115,43 @@ At least every 30 days. The alert `ShadowTokenAging` fires after 23 days, `Shado
 
 No release, route or chart of a service changes. The rehearsal showed this without a restart of any pod.
 
-A workflow for this is **not** built. It would have to write secrets into the environments of other repositories. The
-existing Apps do not have that right, and a new App is the decision of the owner. The environment
-`shadow-token-rotation` of this repository stays reserved for it.
+### Rotate with the workflow
+
+`shadow-token-rotation.yml` does the steps above. **It is off**, because the App that it needs does not exist.
+
+1. Start it with the mode `rotate`, one token and one environment. A reviewer approves the run.
+2. It opens a pull request with the ciphertext, the date and the digests. **Merge it within 35 minutes.** The run waits.
+3. When the guard accepts the new value, the run gives it to the holder. Before that the holder keeps the old one, which
+   stays valid. So a run that stops breaks nothing.
+4. On the second day after start the mode `retire`. It opens the pull request that empties `previous`.
+
+If the run fails after the merge, start the mode `repeat`, **and only then**, because it ends the newest value: the lost value is replaced, and the one of the holder stays valid.
+With several holders (`verify-shadow` can have `website` and `crm`) the run may stop between them. Then the first one has the new
+value, which `repeat` ends: its checks get 403 until this run gives it the next value. So start it at once, and not
+during a release.
+Every day at 06:41 UTC the workflow also fails when a token is older than 30 days, and an issue opens.
+
+The value is only in the memory of the run. GitHub hides it in the log. It is in no file, no summary and no pull request.
+
+**Before it can work:**
+
+- Each token stands on one line of `values-<env>.yaml`: `verify-shadow: {current: "...", previous: "..."}`.
+- GitHub runners get an answer from the site. Cloudflare answers them with 403 today
+  ([issue 549 of the website](https://github.com/VilnaCRM-Org/website/issues/549)). Then the run waits for the guard
+  until it gives up, and the holder gets nothing. Until this is solved, rotate by hand.
+- An owner of the organisation creates the App, as [QA hooks](qa-hooks.md#create-the-apps) shows for the others:
+
+  | What | Value |
+  | --- | --- |
+  | Permissions | Contents write, pull requests write, environments write |
+  | Installed on | This repository, `website`, `crm` and `qa-hooks` |
+  | Client ID | Variable `TOKEN_ROTATION_APP_CLIENT_ID` of this repository |
+  | Private key | Secret `TOKEN_ROTATION_APP_PRIVATE_KEY` of the environment `shadow-token-rotation`, nowhere else |
+
+- The variables `SEALING_CERT_PEM_TEST` and `SEALING_CERT_PEM_PROD` hold the public certificates. The run compares each
+  with the fingerprint in the repository. Then set `SHADOW_TOKEN_ROTATION_ENABLED` to `true`.
+
+The App can write the secrets of every environment of these repositories. So its key is worth as much as they are.
 
 ### Revoke
 
@@ -151,8 +189,16 @@ Three things go into the same pull request, or CI is red:
 - **The RBAC and the projects**, where a step names them.
 
 1. **Before the start.** The [caller](examples/deployed-verify.yml) of `deployed-verify.yml` runs in the service
-   repository, `DEPLOYED_VERIFY_ENABLED` is `true` there, each of its suites has a target with the end `-shadow` that
-   sends the token ([why](test-gates.md#suites-against-the-deployed-site-s373-s362-s365)), and the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
+   repository. **A red run aborts the release**, so all of this must be true first:
+   - `DEPLOYED_VERIFY_ENABLED` is `true` there, and the caller is a copy of the example: its `run-name`, its guard with
+     `vilna-dispatch[bot]` and its `shadow` belong to the contract;
+   - each of its suites has a target with the end `-shadow` that sends the token
+     ([why](test-gates.md#suites-against-the-deployed-site-s373-s362-s365));
+   - Cloudflare lets the runners of GitHub reach the site. Today they get 403, and every run would be red;
+   - the environments `deployed-verify` and `deployed-verify-prod` each hold the token of their own cluster. The other
+     one gets 403.
+
+   And the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
    signed. Version 0.12.0 of the library chart is published ([how](service-publish.md)).
 2. **Sealed Secrets for `edge`.** Do step 1 of the [switch-on order](platform-tree.md#switch-on-order) first, if it is
    off. Then add `edge` in one pull request to
@@ -193,8 +239,15 @@ Three things go into the same pull request, or CI is red:
 5. **Metrics.** `shadow: true` for the service in the add-on `observability`. Tests are then counted apart from visitors.
 6. **Cloudflare.** Add a cache rule that bypasses the cache for every request with one of the two headers. The routes
    answer `no-store`, but only the rule stops an answer that is **already** in the cache. Without it a test could see the
-   old version. This is a new Pulumi change. Put the rule into the ruleset of `pulumi/clusters/_edge_cdn.py`, because a zone has
-   one ruleset for each phase, and add it to the pre-apply guard, which allows only the exact rules.
+   old version. A zone has only one ruleset for the cache of requests: `edgeCdn` in `pulumi/clusters/_edge_cdn.py`. So this
+   is one more rule there, the last one, never a second ruleset:
+
+   ```text
+   any(http.request.headers["x-vilna-shadow"][*] ne "") or any(http.request.headers["x-vilna-synthetic"][*] ne "")
+   ```
+
+   with `cache: false`. The rule has not run at Cloudflare. Add it to the pre-apply guard too, which allows only the exact
+   rules.
 7. **Admission.** Add the namespace to `images.smokeNamespaces` in `platform/addons/admission-policies/values-<env>.yaml`,
    for example `smokeNamespaces: [website-test]`. Else the cluster refuses the smoke Job and the release is aborted
    ([Admission policies](admission-policies.md#the-smoke-job-of-the-shadow-canary)).
@@ -223,13 +276,14 @@ answers with an error, for the tests only.
 ## Search for a leaked token
 
 After the first verification, and after every change of a report or a trace. A maintainer runs it with the value in a
-file, never in the command line. It prints only the names of files:
+file, never in the command line. It also looks into zip and gzip files and for the value in base64. It prints only the
+names of files:
 
 ```bash
-grep -rlFf verify-shadow.token <folder with logs, HAR files, traces and reports>
+python3 scripts/synthetic_check.py leaks --token-file verify-shadow.token <folder with logs, HAR files, traces and reports>
 ```
 
-Expected: no output. Collect the logs of Traefik, of the guard and of the service, the artifacts of the run and the
+Expected: `nothing found`. Collect the logs of Traefik, of the guard and of the service, the artifacts of the run and the
 texts of the issues of `qa-finding`. A hit is a leak: revoke the token first, then find the cause.
 
 Traefik keeps no access log and sends no traces today. The access log that [Edge and logs](edge-and-logs.md) prepares drops every
@@ -250,6 +304,14 @@ backend:
 - Every answer to a request with a token has `Cache-Control: no-store`.
 - `shadow-api` is a proxied record of the tunnel with a cache rule for "bypass". It comes with the records of S3.7.
 
+When the gateway has it, check it from outside. Until now this ran only against stand-ins:
+
+```bash
+python3 scripts/gateway_conformance.py shadow --environment test --path /health --token-file verify-shadow.token
+```
+
+It does not see which version answers: compare the digest that the health page reports.
+
 Until this exists, a service behind the gateway cannot switch the shadow canary on: VS22 asks for a route of its own at
 the edge.
 
@@ -264,14 +326,17 @@ the edge.
 - The smoke Job runs once, before the first visitor, and not again at the later weights. There the usual analysis of
   the real traffic judges the version. This departs from S37.6 and ADR-38.
 - The weights after the verification are those of `canary.steps` of the service, not the 5, 25 and 50 of S37.6.
-- The age of a token is an alert after 23 and 30 days. The failing check and the entry in the register of S36.36, which
-  S37.5 asks for, wait for that register. The dashboard panel of S37.16 is not built: the series exist, and a query shows them.
+- The age of a token is an alert after 23 and 30 days, and the daily check of the workflow fails after 30. The register
+  of S36.36 comes with [pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924). The entries for
+  these tokens are still to be added there.
 - The traffic of the tests is **not** part of the canary analysis: a few test requests must not hide or cause a wrong
   error rate of visitors. The result of the tests counts through `github-verify`. This departs from S37.16.
 - `promote.yml` refuses a release that has the shadow canary on in prod and not in test.
+- An abort in test sets no status on the commit: S8.8 dropped it. The alert `CanaryNeedsAttention` fires after 15 minutes,
+  and nobody receives alerts yet.
 - S37.6 also wants the status `deploy/verify` from test. It is built and off: `DEPLOY_STATUS_ENABLED`, and
   `DEPLOYED_VERIFY_REQUIRED` as the gate ([Test gates](test-gates.md)). Until they are on, this rule and the canary that a
   person saw in test are the gate.
 - The guard is always asked, also while no canary runs. S37.5 wants the header removed then. A wrong token gets 403 at
   any time, and visitors send none.
-- Not tried: Cloudflare in front of the guard, the plugin against the real GitHub, a sync of Argo CD during a canary.
+- Not tried: Cloudflare in front of the guard, and the plugin against the real GitHub.

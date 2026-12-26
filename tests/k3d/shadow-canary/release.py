@@ -5,7 +5,8 @@ It installs the charts of this repository with the switches of docs/shadow-canar
 the edge with its guard, the namespaces of the tenants with their NetworkPolicies, and
 the chart of the website from a checkout. README.md has the preparation. Two differences
 from a real environment: a rendered Secret replaces the SealedSecret, and without
---github the analysis has no metric `github-verify`, which needs the plugin.
+--github the analysis has no metric `github-verify`, which needs the plugin. With
+--self-heal Argo CD delivers every version from Git, set up like our Applications.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -204,12 +206,135 @@ def expect(
     )
 
 
+def deliver(args: argparse.Namespace, version: str, **options: str) -> None:
+    """Bring a version into the cluster: by hand, or by a commit that Argo CD syncs."""
+    items = website(args, version, **options)
+    if not args.self_heal:
+        apply(items)
+        return
+    commit = (
+        "cat > app.yaml && git add -A && git commit -qm release && git rev-parse HEAD"
+    )
+    pod = (
+        "exec",
+        "-i",
+        "-n",
+        "argocd",
+        "git",
+        "--",
+        "sh",
+        "-ec",
+        f"cd /tmp/git/site; {commit}",
+    )
+    revision = kubectl(*pod, stdin=yaml.safe_dump_all(items)).split()[-1]
+    note = "argocd.argoproj.io/refresh=normal"
+    kubectl("annotate", "application", "website", "-n", "argocd", "--overwrite", note)
+
+    def synced() -> bool:
+        status = get("application", "website", "argocd").get("status", {})
+        return (
+            status.get("operationState", {}).get("syncResult", {}).get("revision")
+            == revision
+        )
+
+    if not until(synced, 180):
+        sys.exit("Argo CD does not sync the version")
+
+
+def argocd() -> None:
+    """Argo CD with a small Git server beside it, and the Application of the website."""
+    kubectl("create", "namespace", "argocd", check=False)
+    chart = PLATFORM / "addons/argocd"
+    items = helm("argocd", chart, "argocd", chart / "values-local.yaml")
+    items = [i for i in items if i["kind"] != "NetworkPolicy"]
+    # The images are imported by their tag.
+    items = yaml.safe_load(
+        re.sub(r"(image: \S+)@sha256:[0-9a-f]{64}", r"\1", yaml.safe_dump(items))
+    )
+    apply([i for i in items if i["kind"] == "CustomResourceDefinition"])
+    kubectl("wait", "--for=condition=Established", "crd", "--all", "--timeout=60s")
+    apply(items)
+    image = next(
+        i["spec"]["template"]["spec"]["containers"][0]["image"]
+        for i in items
+        if i["kind"] == "StatefulSet"
+    )
+    serve = (
+        "export HOME=/tmp; git config --global user.name lab; "
+        "git config --global user.email lab@example.test; "
+        "git init -qb main /tmp/git/site; "
+        "exec git daemon --base-path=/tmp/git --export-all --reuseaddr"
+    )
+    labels = {"app": "git"}
+    meta = {"name": "git", "namespace": "argocd"}
+    pod = {
+        "apiVersion": "v1", "kind": "Pod", "metadata": {**meta, "labels": labels},
+        "spec": {"containers": [{
+            "name": "git", "image": image, "command": ["sh", "-c", serve],
+            "env": [{"name": "HOME", "value": "/tmp"}],
+        }]},
+    }  # fmt: skip
+    service = {
+        "apiVersion": "v1", "kind": "Service", "metadata": meta,
+        "spec": {"selector": labels, "ports": [{"port": 9418}]},
+    }  # fmt: skip
+    apply([pod, service])
+    kubectl(
+        "wait", "--for=condition=Ready", "pod/git", "-n", "argocd", "--timeout=120s"
+    )
+    for part in ("deploy/argocd-repo-server", "sts/argocd-application-controller"):
+        kubectl("rollout", "status", part, "-n", "argocd", "--timeout=120s")
+    # The settings that our Applications have.
+    text = (PLATFORM / "applicationsets/services.yaml").read_text("utf-8")
+    ours = yaml.safe_load(text)["spec"]["template"]["spec"]
+    # Without its web server Argo CD makes no project `default`.
+    project = {
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject",
+        "metadata": {"name": "lab", "namespace": "argocd"},
+        "spec": {
+            "sourceRepos": ["*"],
+            "destinations": [{"server": "*", "namespace": NS}],
+        },
+    }  # fmt: skip
+    apply([project])
+    apply([{
+        "apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+        "metadata": {"name": "website", "namespace": "argocd"},
+        "spec": {
+            "project": "lab",
+            "source": {
+                "repoURL": "git://git.argocd.svc/site",
+                "targetRevision": "main", "path": ".",
+            },
+            "destination": {"server": ours["destination"]["server"], "namespace": NS},
+            "ignoreDifferences": ours["ignoreDifferences"],
+            "syncPolicy": ours["syncPolicy"],
+        },
+    }])  # fmt: skip
+
+
+def check_self_heal(releases: int) -> None:
+    """Argo CD synced each version once and has undone nothing of Argo Rollouts."""
+    status = get("application", "website", "argocd")["status"]
+    seen = (status["sync"]["status"], len(status["history"]))
+    record(
+        "R14",
+        "Argo CD with self-heal on has undone nothing of the canary",
+        seen == ("Synced", releases),
+        f"{seen[0]}, {seen[1]} syncs for {releases} versions",
+    )
+
+
 def install(args: argparse.Namespace) -> None:
     crds = [i for path in sorted(args.traefik_crds.glob("traefik.io_*.yaml"))
             for i in yaml.safe_load_all(path.read_text("utf-8")) if i]  # fmt: skip
     apply(crds)
     for name in ("edge", "holding-page"):
         kubectl("create", "namespace", name, check=False)
+    page = PLATFORM / "addons/holding-page"
+    page_items = helm("holding-page", page, "holding-page", page / "values-test.yaml")
+    # Traefik serves nothing until it may read every namespace that it watches.
+    apply([i for i in page_items if i["kind"] == "RoleBinding"])
     classes = helm("argocd", PLATFORM / "addons/argocd", "argocd")
     apply([i for i in classes if i["kind"] == "PriorityClass"])
     policies = PLATFORM / "addons/admission-policies"
@@ -256,7 +381,9 @@ def install(args: argparse.Namespace) -> None:
     }
     kubectl("create", "namespace", "cloudflared", check=False)
     apply([probe])
-    apply(website(args, "v1"))
+    if args.self_heal:
+        argocd()
+    deliver(args, "v1")
     kubectl("rollout", "status", "deploy", "-n", "edge", "--timeout=90s")
     if not until(lambda: phase("website") == "Healthy", 90):
         sys.exit(f"the first version is not healthy: {phase('website')}")
@@ -329,7 +456,7 @@ def check(args: argparse.Namespace) -> None:
         (): "200 v1", (current,): "200 v1", (synthetic,): "200 v1",
         (SHADOW + "e" * 64,): "403 -"})  # fmt: skip
 
-    apply(website(args, "v2"))
+    deliver(args, "v2")
     waiting = until(lambda: step() == 3, 120)
     record(
         "R2",
@@ -396,6 +523,14 @@ def check(args: argparse.Namespace) -> None:
         weights == [50, 50],
         str(weights),
     )
+    if args.self_heal:
+        # Longer than the wait of the self-heal, and with a comparison in between.
+        time.sleep(30)
+        rules = get("httproute", "website", NS)["spec"]["rules"]
+        kept = [ref.get("weight") for ref in rules[0]["backendRefs"]]
+        record(
+            "R7", "and Argo CD leaves these weights alone", kept == [50, 50], str(kept)
+        )
     for name in ("website-shadow", "website-qa"):
         refs = get("httproute", name, NS)["spec"]["rules"][0]["backendRefs"]
         record(
@@ -412,12 +547,14 @@ def check(args: argparse.Namespace) -> None:
         {(): "200 v1", (current,): "200 v1"},
     )
 
-    apply(website(args, "v3", smoke="a text that the site does not have"))
+    deliver(args, "v3", smoke="a text that the site does not have")
     until(lambda: len(runs()) == 2 and runs()[1] not in ("", "Pending", "Running"), 120)
     failed = until(lambda: phase("website") == "Degraded", 30)
     passed = failed and runs()[1:] == ["Failed"]
     record("R10", "a failing smoke aborts before any visitor", passed, str(runs()))
     expect("R11", "and stable answers everybody", {(): "200 v1", (current,): "200 v1"})
+    if args.self_heal:
+        check_self_heal(3)
 
 
 def main() -> int:
@@ -432,6 +569,7 @@ def main() -> int:
     parser.add_argument(
         "--github", action="store_true", help="keep the metric of the plugin"
     )
+    parser.add_argument("--self-heal", action="store_true", help="deliver by Argo CD")
     parser.add_argument("--rollouts-set", nargs="*", default=[])
     parser.add_argument("--admission-only", action="store_true")
     parser.add_argument("--skip-install", action="store_true")

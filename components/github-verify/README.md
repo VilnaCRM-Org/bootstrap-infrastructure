@@ -36,20 +36,20 @@ The names are in `internal/contract/contract.go`, and only there.
 
 | Input | Content |
 | --- | --- |
-| `target_host` | Host of the canary |
-| `shadow_token_secret` | **Name** of the secret with the shadow token, never the token |
-| `image_digest` | `sha256:...` of the canary |
-| `rollout` | Name of the Rollout |
+| `correlation-id` | UUID of the measurement |
 | `profile` | `test` or `prod` |
-| `correlation_id` | UUID of the measurement |
+| `digest` | `sha256:...` of the canary |
+| `rollout` | Name of the Rollout |
 
-- **`run-name` must contain `${{ inputs.correlation_id }}`.** GitHub returns no run id for a
+- These are the inputs of `docs/examples/deployed-verify.yml`. GitHub refuses
+  a dispatch with an input that the workflow does not declare.
+- **`run-name` must contain `${{ inputs.correlation-id }}`.** GitHub returns no run id for a
   dispatch, so this is the only way to find the run again.
 - The conclusion of the run is the result. A check that may fail must not fail the run.
 - **The caller must not trust its inputs.** Whoever may start workflows in the repository
-  chooses them, and a job sends the token to `target_host`. So the caller needs a guard for the
-  starter (`vilna-dispatch[bot]` and the maintainers), a fixed list of hosts, and one fixed
-  secret instead of a lookup by `shadow_token_secret`. It refuses every other value.
+  chooses them. So no input names a host or a secret: the reusable workflow takes the host from its
+  own list and the token from the environment `deployed-verify`, for prod `deployed-verify-prod`. The guard of the caller must admit
+  `vilna-dispatch[bot]` and the maintainers.
 - Only a run of `main` that a dispatch started counts. A run of another branch with the same
   id is ignored.
 
@@ -60,8 +60,6 @@ provider:
   plugin:
     vilnacrm/github-verify:
       repository: VilnaCRM-Org/website
-      targetHost: vilnacrmtest.com
-      shadowTokenSecret: VERIFY_SHADOW_TOKEN
       imageDigest: "{{args.image-digest}}"
       rollout: website
       profile: test

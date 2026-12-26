@@ -99,8 +99,6 @@ tests:
           path: 'spec.metrics[0].provider.plugin["vilnacrm/github-verify"]'
           value:
             repository: VilnaCRM-Org/website
-            targetHost: vilnacrmtest.com
-            shadowTokenSecret: VERIFY_SHADOW_TOKEN
             imageDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             rollout: website
             profile: test

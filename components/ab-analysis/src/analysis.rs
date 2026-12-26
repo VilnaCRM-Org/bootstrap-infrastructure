@@ -8,15 +8,15 @@ use serde::Serialize;
 use crate::{
     Result,
     event::{self, Event},
-    experiment::Experiment,
-    github::{KillRequest, Killer},
+    experiment::{Experiment, MAX_USERS, Variant},
+    github::{KillRequest, Platform, Post},
     metrics::Metrics,
     source::EventSource,
     state::{Kill, State, Tracked},
 };
 
 const BATCH: usize = 10_000;
-/// The registry is written every 30 minutes, so it shows a kill only after a while.
+/// The registry is written after a kill and every 30 minutes, but GitHub drops many runs.
 const ASK_AGAIN: SignedDuration = SignedDuration::from_mins(60);
 /// After so many requests without an effect a person has to look.
 const TOO_MANY: u32 = 3;
@@ -41,6 +41,8 @@ pub struct Events {
     pub invalid: u64,
     /// No known experiment, no known variant, or outside the dates of the experiment.
     pub ignored: u64,
+    /// Records that Kafka deleted before this job had read them.
+    pub lost: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -87,7 +89,7 @@ pub fn run(
     state_file: &Path,
     source: &mut dyn EventSource,
     metrics: &dyn Metrics,
-    killer: &dyn Killer,
+    platform: &dyn Platform,
 ) -> Result<Report> {
     let mut state = State::load(state_file)?;
     let today = now.to_zoned(TimeZone::UTC).date();
@@ -98,6 +100,17 @@ pub fn run(
     let read = read_events(&mut state, state_file, source, &mut events);
     let complete = read.is_ok();
     errors.extend(read.err());
+    if events.lost > 0 {
+        errors.push(format!("{} events were deleted before they were read", events.lost));
+    }
+    state.save(state_file)?;
+    for tracked in std::mem::take(&mut state.ended) {
+        // One that cannot be posted waits for the next run and stops no other.
+        if let Err(error) = platform.post(&result(&tracked)) {
+            errors.push(format!("result of {}: {error}", tracked.experiment.id()));
+            state.ended.push(tracked);
+        }
+    }
 
     let mut findings = Vec::new();
     let ids: Vec<String> = state.experiments.keys().cloned().collect();
@@ -108,10 +121,7 @@ pub fn run(
         let requests = tracked.kill.as_ref().map_or(0, |kill| kill.requests);
         let waiting = tracked.kill.as_ref().is_some_and(|kill| now < kill.requested_at + ASK_AGAIN);
         if outcome == Outcome::KillRequested && !waiting {
-            if requests >= TOO_MANY {
-                errors.push(format!("{id}: still in the registry after {requests} kills"));
-            }
-            match killer.kill(&request(&tracked.experiment, &reason)) {
+            match platform.kill(&request(&tracked.experiment, &reason)) {
                 Ok(()) => {
                     let kill =
                         Kill { requested_at: now, requests: requests + 1, reason: reason.clone() };
@@ -126,7 +136,13 @@ pub fn run(
                 }
             }
         }
-        findings.push(finding(&state.experiments[&id], outcome, reason));
+        let tracked = &state.experiments[&id];
+        // In every run, not only when it asks again: the alert needs an error that stays.
+        if let Some(kill) = tracked.kill.as_ref().filter(|kill| kill.requests > TOO_MANY) {
+            let earlier = kill.requests - 1;
+            errors.push(format!("{id}: still in the registry after {earlier} kills"));
+        }
+        findings.push(finding(tracked, outcome, reason));
     }
     state.save(state_file)?;
     Ok(Report { generated_at: now, events, experiments: findings, errors })
@@ -136,7 +152,14 @@ pub fn run(
 /// also after the last day. So one that is gone from it has ended.
 fn update(state: &mut State, registry: Vec<Experiment>) {
     let current: Vec<String> = registry.iter().map(Experiment::id).collect();
-    state.experiments.retain(|id, _| current.contains(id));
+    let gone: Vec<String> =
+        state.experiments.keys().filter(|id| !current.contains(id)).cloned().collect();
+    for tracked in gone.iter().filter_map(|id| state.experiments.remove(id)) {
+        // An experiment that nobody saw has no result.
+        if !tracked.variants.is_empty() {
+            state.ended.push(tracked);
+        }
+    }
     for experiment in registry {
         state
             .experiments
@@ -159,7 +182,9 @@ fn read_events(
 ) -> Result<()> {
     loop {
         let batch = source.read(&state.offsets, BATCH)?;
+        events.lost += batch.lost;
         if batch.payloads.is_empty() {
+            state.offsets = batch.next;
             return Ok(());
         }
         for payload in &batch.payloads {
@@ -196,7 +221,9 @@ fn count(state: &mut State, event: &Event, events: &mut Events) {
     events.counted += 1;
     let count = tracked.variants.entry(data.variant.clone()).or_default();
     count.evaluations += 1;
-    count.users.insert(data.targeting_key_hash[..16].to_owned());
+    if count.users.len() < MAX_USERS {
+        count.users.insert(data.targeting_key_hash[..16].to_owned());
+    }
 }
 
 fn judge(
@@ -265,9 +292,49 @@ fn request(experiment: &Experiment, reason: &str) -> KillRequest {
     }
 }
 
-fn finding(tracked: &Tracked, outcome: Outcome, reason: String) -> Finding {
+fn result(tracked: &Tracked) -> Post {
     let experiment = &tracked.experiment;
-    let variants = experiment.variants.iter().map(|variant| {
+    let reason = match &tracked.kill {
+        Some(kill) => kill.reason.as_str(),
+        None => "Somebody else ended it, or its flag was removed.",
+    };
+    let enough = if enough(tracked) {
+        "Every variant had enough users."
+    } else {
+        "**Inconclusive:** too few users have seen a variant."
+    };
+    let mut body = format!(
+        "The experiment `{}` in {} has ended. {reason}\n\n{enough} The minimum is {} for each \
+         variant.\n\n| Variant | Evaluations | Users |\n| --- | --- | --- |\n",
+        experiment.key,
+        experiment.environment,
+        experiment.sample()
+    );
+    for summary in summaries(tracked) {
+        let control = if summary.control { " (control)" } else { "" };
+        let name = summary.name.replace(['`', '|', '\n'], " ");
+        let more = if summary.users == MAX_USERS { " or more" } else { "" };
+        body +=
+            &format!("| `{name}`{control} | {} | {}{more} |\n", summary.evaluations, summary.users);
+    }
+    body += &format!(
+        "\nForced evaluations of testers, not counted above: {}. This job names no winner: \
+         {} decides with the metrics of the experiment.\n",
+        tracked.forced, experiment.owner
+    );
+    Post {
+        repository: experiment.repository.clone(),
+        title: format!(
+            "Result of the experiment {} ({}, started {})",
+            experiment.key, experiment.environment, experiment.start_date
+        ),
+        body,
+    }
+}
+
+fn summaries(tracked: &Tracked) -> Vec<Summary> {
+    let experiment = &tracked.experiment;
+    let summary = |variant: &Variant| {
         let count = tracked.variants.get(&variant.name);
         Summary {
             name: variant.name.clone(),
@@ -275,7 +342,12 @@ fn finding(tracked: &Tracked, outcome: Outcome, reason: String) -> Finding {
             evaluations: count.map_or(0, |count| count.evaluations),
             users: count.map_or(0, |count| count.users.len()),
         }
-    });
+    };
+    experiment.variants.iter().map(summary).collect()
+}
+
+fn finding(tracked: &Tracked, outcome: Outcome, reason: String) -> Finding {
+    let experiment = &tracked.experiment;
     Finding {
         key: experiment.key.clone(),
         environment: experiment.environment.clone(),
@@ -287,7 +359,7 @@ fn finding(tracked: &Tracked, outcome: Outcome, reason: String) -> Finding {
         minimum_sample_size: experiment.sample(),
         enough_data: enough(tracked),
         forced: tracked.forced,
-        variants: variants.collect(),
+        variants: summaries(tracked),
         kill: tracked.kill.clone(),
     }
 }

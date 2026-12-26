@@ -63,9 +63,10 @@ Title: `Adopt the owner principles: verification on GitHub, shadow canary, exper
 >
 > Synthetic traffic and experiments:
 >
-> - [ ] Under the cookie `vilna_synthetic=qa-agent`: no analytics request, and Sentry events tagged as synthetic
+> - [ ] Under the cookie `vilna_synthetic=qa-agent`: no analytics request, and Sentry events tagged `synthetic: qa-agent`. Contract and check:
+>   "The cookie for pages" in `docs/qa-hooks.md`
 > - [ ] The bucketing cookie `vilna_ab_bucket`
-> - [ ] Optional: A/B of whole versions, keyed on that cookie
+> - [ ] Only if the owner keeps S37.14: A/B of whole versions, keyed on that cookie
 >
 > Speed, the expectation for every frontend:
 >
@@ -82,7 +83,7 @@ Title: `Adopt the owner principles: verification on GitHub, shadow canary, exper
 > Every point of the issue of `website`, which is copied here, and:
 >
 > - [ ] The visual suite is part of the declared suites
-> - [ ] A/B of whole versions, keyed on `vilna_ab_bucket`
+> - [ ] Only if the owner keeps S37.14: A/B of whole versions, keyed on `vilna_ab_bucket`
 > - [ ] A/B by flag inside the app, through OpenFeature
 
 Copy the list of `website` into the issue, so that it can be ticked there.
@@ -96,7 +97,7 @@ Title: `Carry the owner principles, so every Rust service inherits them`
 > - [ ] The declaration of the suites and the template of the thin caller
 > - [ ] Middleware for the shadow, synthetic and variant headers
 > - [ ] The hook for a synthetic tenant (contract in `docs/qa-hooks.md`)
-> - [ ] The mapping of the forced variant into the evaluation context, with `forced: true`
+> - [ ] The mapping of the forced variant into the evaluation context, with `gofeatureflag: {exporterMetadata: {forced: true}}` ("Force a variant" in `docs/experiments.md`)
 
 ## 4. php-service-template
 
@@ -107,7 +108,7 @@ Title: `Carry the owner principles, so every PHP service inherits them`
 > - [ ] The declaration of the suites and the template of the thin caller
 > - [ ] Handling of the shadow, synthetic and variant headers
 > - [ ] The hook for a synthetic tenant (contract in `docs/qa-hooks.md`)
-> - [ ] The mapping of the forced variant into the evaluation context, with `forced: true`
+> - [ ] The mapping of the forced variant into the evaluation context, with `gofeatureflag: {exporterMetadata: {forced: true}}` ("Force a variant" in `docs/experiments.md`)
 
 ## 5. user-service
 
@@ -119,7 +120,7 @@ Title: `Adopt the owner principles: verification on GitHub, synthetic tenants, e
 > - [ ] Tag the read-only specs `@prod-safe`
 > - [ ] Mark a synthetic tenant and add the refusal test (contract in `docs/qa-hooks.md`)
 > - [ ] A read-only role for the synthetic accounts in prod
-> - [ ] Map the forced variant into the evaluation context, with `forced: true`
+> - [ ] Map the forced variant into the evaluation context, with `gofeatureflag: {exporterMetadata: {forced: true}}` ("Force a variant" in `docs/experiments.md`)
 > - [ ] Experiment flags with their metadata
 
 ## 6. api-gateway-service
@@ -129,7 +130,7 @@ Title: `Adopt the owner principles: token guard, shadow host, refusal of writes`
 > - [ ] Validate the shadow and the synthetic token for the `api` host, with two accepted values each. Remove the token before the request goes on
 > - [ ] Remove the internal and the variant headers that a client sends without a valid token
 > - [ ] Serve `shadow-api.<domain>`
-> - [ ] No rate limit of the gateway itself for a valid synthetic token, never for an address. The limit of the edge stays (decision 15 of `edge-logs-status.md`)
+> - [ ] Only if the owner keeps T37.15.2: no rate limit of the gateway itself for a valid synthetic token, never for an address. The limit of the edge stays (decision 15 of `edge-logs-status.md`)
 > - [ ] Refuse a write with a QA token to a tenant that is not synthetic: 403 and a log line (contract in `docs/qa-hooks.md`), with the refusal test
 > - [ ] Keep synthetic requests apart in the log of the access decisions
 > - [ ] Declare the suites for `deployed-verify.yml`, add the thin caller and tag the read-only specs `@prod-safe`

@@ -69,8 +69,8 @@ having seen the canary, so a repository without the twin fails.
    that workflow. In the CRM it replaces `deployed-site.yml`, which waits for the same release;
    its only check for a deployed site today is `check-deployed-site`. The output of Memlab is in
    the log of its job, unless the target writes it to a file.
-3. Only for a [shadow canary](shadow-canary.md), whose plugin starts the caller with
-   `shadow_token_secret: VERIFY_SHADOW_TOKEN`: write the targets with the end `-shadow` first. Then create the
+3. Only for a [shadow canary](shadow-canary.md), whose plugin starts the caller with the name of its
+   `rollout`, and then `shadow` is on: write the targets with the end `-shadow` first. Then create the
    environments `deployed-verify` for test, which the website has already, and `deployed-verify-prod`, each
    with the branch rule `main` and the secret `VERIFY_SHADOW_TOKEN` with the token of that environment. Without the rule GitHub would give the token
    to the code of any branch, and so would a secret of the repository. Keep the block

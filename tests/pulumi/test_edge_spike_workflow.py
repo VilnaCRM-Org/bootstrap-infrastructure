@@ -73,6 +73,7 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
         "Deploy Status",
         "Runner Minutes",
         "Experiments Registry",
+        "Shadow Token Rotation",
     ]
     assert alert["permissions"] == {}
     assert job["permissions"] == {"issues": "write"}

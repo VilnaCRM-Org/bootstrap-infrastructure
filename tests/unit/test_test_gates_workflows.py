@@ -240,15 +240,12 @@ def test_the_caller_fits_the_reusable_workflow() -> None:
 
 def test_the_caller_takes_what_the_plugin_of_the_canary_sends() -> None:
     contract = "components/github-verify/internal/contract/contract.go"
-    names = re.findall(r'Input\w+\s+= "(\w+)"', (ROOT / contract).read_text())
+    names = re.findall(r'Input\w+\s+= "([\w-]+)"', (ROOT / contract).read_text())
     inputs = caller()[True]["workflow_dispatch"]["inputs"]
-    assert len(names) == 6 and set(names) == set(inputs)
-    values = (ROOT / "charts/vilna-service/values.yaml").read_text()
-    token = yaml.safe_load(values)["canary"]["shadow"]["verify"]
-    assert inputs["shadow_token_secret"]["options"] == ["none", token["tokenSecret"]]
+    assert len(names) == 4 and set(names) == set(inputs)
     job = caller()["jobs"]
-    wanted = "${{ inputs.shadow_token_secret == 'VERIFY_SHADOW_TOKEN' }}"
-    assert job["verify"]["with"]["shadow"] == wanted
+    # The plugin names its Rollout, and then the run must test the canary of it.
+    assert job["verify"]["with"]["shadow"] == "${{ inputs.rollout != '' }}"
     assert "vilna-dispatch[bot]" in job["guard"]["with"]["allowlist"].split(",")
 
 
@@ -257,7 +254,7 @@ def test_the_caller_is_off_by_default_and_found_by_its_correlation_id() -> None:
     assert document["jobs"]["guard"]["if"] == "vars.DEPLOYED_VERIFY_ENABLED == 'true'"
     assert document["jobs"]["verify"]["needs"] == "guard"
     assert "github.ref == 'refs/heads/main'" in document["jobs"]["verify"]["if"]
-    assert document["run-name"].startswith("${{ inputs.correlation_id ||")
+    assert document["run-name"].startswith("${{ inputs.correlation-id ||")
     group = document["concurrency"]["group"]
     # Two runs by hand never share a group, so neither stops the other.
     assert "github.event_name == 'push' && 'push' || github.run_id" in group
