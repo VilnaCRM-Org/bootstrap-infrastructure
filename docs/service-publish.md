@@ -104,6 +104,7 @@ the placeholder.
 | `build-contexts` | empty | One `name=docker-image://<registry>/<image>@sha256:<64 hex>` per line, passed as `--build-context`. |
 | `signing-key` | `auto` | `auto`, `secret` or `ephemeral`. See "Signing". |
 | `expect-signing-key-failure` | `false` | Self-test mode: needs `target: local`, `signing-key: secret` and `expect-build-failure: false`. |
+| `quality-target` | `""` | Make target of the caller that must pass on the exact commit before anything is built. See [Test gates](test-gates.md#quality-target-before-the-publish-s361). |
 | `expect-critical-finding` | `false` | Self-test mode: needs `target: local` and `expect-build-failure: false`. |
 
 Secrets: `COSIGN_PRIVATE_KEY` (the encrypted cosign key, PEM) and `COSIGN_PASSWORD`.

@@ -18,6 +18,8 @@ on:
       - R2 Backup Inventory
       - Release PR
       - Promote
+      - Cross-service E2E
+      - Deploy Status
     types: [completed]
 
 concurrency:

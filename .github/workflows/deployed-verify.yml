@@ -1,0 +1,229 @@
+name: Deployed Verify
+
+# S37.3 (issue 729). Reusable workflow: runs the suites of a service repository on GitHub
+# runners against its deployed site. The caller names make targets that it has already; this
+# workflow adds what must be the same everywhere: the site serves the expected release
+# before and after the suites, every failure alone makes the run red, and a report is
+# published only when it holds no shadow token.
+# Only the hosts in scripts/_site_probe.py can be a target. Nothing calls this workflow until
+# a service repository adds the caller in docs/examples/deployed-verify.yml.
+# See docs/test-gates.md.
+
+on:
+  workflow_call:
+    inputs:
+      suites:
+        description: JSON list of make targets. Each one is a job and reads SITE_URL.
+        type: string
+        required: true
+      profile:
+        description: test, or prod. With prod every target gets the end -prod-safe, which runs only the read-only specs.
+        type: string
+        required: false
+        default: test
+      digest:
+        description: Image digest that the site must serve; empty means the one of release.yaml.
+        type: string
+        required: false
+        default: ""
+      wait-minutes:
+        description: How long a rollout may take before the site must serve the release (0 to 120).
+        type: number
+        required: false
+        default: 0
+      reports:
+        description: One file or folder per line, relative to the repository root, that the suites write.
+        type: string
+        required: false
+        default: ""
+      correlation-id:
+        description: Written into the summary. The caller also sets it as run-name.
+        type: string
+        required: false
+        default: ""
+      rollout:
+        description: Name of the Rollout that waits for this run, for the summary only.
+        type: string
+        required: false
+        default: ""
+      shadow:
+        description: Read SHADOW_TOKEN from the environment deployed-verify of the caller.
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      SHADOW_TOKEN:
+        description: Shadow token, held only by the environment deployed-verify of the caller.
+        required: false
+    outputs:
+      conclusion:
+        description: success, failure, or none when the environment has no release yet.
+        value: ${{ jobs.result.outputs.conclusion }}
+      run-url:
+        description: Address of the run, which also lists the reports.
+        value: ${{ jobs.result.outputs.run-url }}
+      commit:
+        description: Commit that the site served during the suites.
+        value: ${{ jobs.plan.outputs.commit }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SERVICE: ${{ github.event.repository.name }}
+  PROFILE: ${{ inputs.profile }}
+
+jobs:
+  plan:
+    name: Wait for the expected release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    permissions:
+      contents: read
+    outputs:
+      suites: ${{ steps.plan.outputs.suites }}
+      commit: ${{ steps.plan.outputs.commit }}
+      url: ${{ steps.plan.outputs.url }}
+    steps:
+      # The full name of the branch: a tag may be called `main` too.
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Check the suites, the digest and the site
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUITES: ${{ inputs.suites }}
+          DIGEST: ${{ inputs.digest }}
+          WAIT: ${{ inputs.wait-minutes }}
+          CORRELATION: ${{ inputs.correlation-id }}
+          ROLLOUT: ${{ inputs.rollout }}
+        run: |
+          set -euo pipefail
+          for value in "$CORRELATION" "$ROLLOUT"; do
+            [[ "$value" =~ ^[A-Za-z0-9._-]{0,100}$ ]] || {
+              echo "::error::correlation-id and rollout may hold only [A-Za-z0-9._-]"
+              exit 1
+            }
+          done
+          echo "Correlation id: ${CORRELATION:-none}, Rollout: ${ROLLOUT:-none}" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/deployed_verify.py plan --service "$SERVICE" --profile "$PROFILE" \
+            --commit "$GITHUB_SHA" --suites "$SUITES" --digest "$DIGEST" --wait "$WAIT" \
+            --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  suite:
+    name: Suite ${{ matrix.target }}
+    needs: plan
+    if: needs.plan.outputs.suites != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Only a run that asks for the token enters the environment that holds it.
+    environment: ${{ inputs.shadow && 'deployed-verify' || '' }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.suites) }}
+    steps:
+      - name: Check out the service
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      # The service keeps its own tools there: Node.js, Bun, the Playwright image.
+      - name: Prepare the tools of the service
+        if: hashFiles('.github/actions/deployed-verify-setup/action.yml') != ''
+        uses: ./.github/actions/deployed-verify-setup
+      - name: Run the suite
+        env:
+          TARGET: ${{ matrix.target }}
+          SITE_URL: ${{ needs.plan.outputs.url }}
+          SHADOW_TOKEN: ${{ inputs.shadow && secrets.SHADOW_TOKEN || '' }}
+          SHADOW_REQUIRED: ${{ inputs.shadow }}
+        run: |
+          set -euo pipefail
+          if [[ "$SHADOW_REQUIRED" == true && -z "$SHADOW_TOKEN" ]]; then
+            echo "::error::the environment deployed-verify holds no SHADOW_TOKEN, or the caller does not pass it in secrets"
+            exit 1
+          fi
+          make "$TARGET"
+      - name: Check out main of bootstrap-infrastructure
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          path: .bootstrap-infrastructure
+          persist-credentials: false
+      - name: Refuse a report with a token or a leaked header
+        id: scan
+        if: ${{ !cancelled() }}
+        env:
+          REPORTS: ${{ inputs.reports }}
+          SHADOW_TOKEN: ${{ inputs.shadow && secrets.SHADOW_TOKEN || '' }}
+        run: |
+          set -euo pipefail
+          python3 -E .bootstrap-infrastructure/scripts/deployed_verify.py scan \
+            --service "$SERVICE" --profile "$PROFILE" --base "$GITHUB_WORKSPACE" \
+            --reports "$REPORTS"
+      - name: Publish the report
+        if: ${{ !cancelled() && inputs.reports != '' && steps.scan.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.target }}-${{ github.run_attempt }}
+          path: ${{ inputs.reports }}
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
+  result:
+    name: Result of the suites
+    needs:
+      - plan
+      - suite
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      conclusion: ${{ steps.result.outputs.conclusion }}
+      run-url: ${{ steps.result.outputs.run-url }}
+    steps:
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Ask the site again and conclude
+        id: result
+        env:
+          PLAN: ${{ needs.plan.result }}
+          SUITES: ${{ needs.plan.outputs.suites }}
+          SUITE: ${{ needs.suite.result }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          conclusion=failure
+          if [[ "$PLAN" == success && "$SUITES" == '[]' ]]; then
+            conclusion=none
+          elif [[ "$PLAN" == success && "$SUITE" == success ]] \
+            && python3 scripts/deployed_verify.py check --service "$SERVICE" \
+              --profile "$PROFILE" --commit "$COMMIT"; then
+            conclusion=success
+          fi
+          {
+            echo "conclusion=$conclusion"
+            echo "run-url=$RUN_URL"
+          } >> "$GITHUB_OUTPUT"
+          echo "Conclusion: $conclusion, reports: $RUN_URL" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$conclusion" != failure ]]

@@ -26,7 +26,8 @@
     "configFiles",
     "analysis",
     "prometheusRule",
-    "syntheticLoad"
+    "syntheticLoad",
+    "contentSmoke"
   ],
   "properties": {
     "name": {
@@ -1162,6 +1163,53 @@
         "properties": {
           "rules": {
             "minItems": 1
+          }
+        }
+      }
+    },
+    "contentSmoke": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "marker",
+        "headers",
+        "requests"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "marker": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9][A-Za-z0-9 ._-]{0,99})?$"
+        },
+        "headers": {
+          "type": "array",
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,63}$"
+          }
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 500
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "marker": {
+            "minLength": 3
           }
         }
       }

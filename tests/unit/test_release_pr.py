@@ -1228,6 +1228,31 @@ def test_plan_refuses_a_selection_outside_the_catalog(
     assert reason in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("value", ["", "True", "true"])
+def test_the_pull_request_links_the_checks_only_when_switched_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    github, bodies = released(), []
+    real = github._post
+
+    def post(path: str, payload: Any) -> Any:
+        if path == "pulls":
+            bodies.append(payload["body"])
+        return real(path, payload)
+
+    monkeypatch.setattr(github, "_post", post)
+    monkeypatch.setattr(rp, "GitHub", lambda _token, _opener: github)
+    path = tmp_path / "plan.json"
+    path.write_text(seal(asdict(open_plan()), RUN, time.time()), encoding="utf-8")
+    argv = ["open", "--plan", str(path), "--bot", BOT, "--link-checks", value]
+    monkeypatch.setattr(github, "token", "app-token", raising=False)
+    assert rp.main(argv, env={"GH_TOKEN": "app-token", **RUN}) == 0
+    page = f"https://github.com/VilnaCRM-Org/website/commit/{C3}/checks"
+    old = rp._body(record(C3), False)
+    want = f"{old}\nThe quality target and the publish of the commit: {page}\n"
+    assert bodies == [want if value == "true" else old]
+
+
 def test_open_reads_the_plan_and_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
