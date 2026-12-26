@@ -440,6 +440,14 @@ def test_every_environment_denies() -> None:
         assert (values["mode"], values["images"]["mode"]) == ("Deny", "Deny")
 
 
+def test_the_kafka_policy_is_on_in_our_clusters_and_off_for_a_client() -> None:
+    base = load(ROOT, f"{ADDON}/values.yaml")
+    assert base["kafkaTenant"] == {"enabled": False}
+    for env in pt.ENVIRONMENTS:
+        values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
+        assert values["kafkaTenant"] == {"enabled": True}, env
+
+
 def test_what_could_block_a_running_service_only_warns_in_test_and_prod() -> None:
     base = load(ROOT, f"{ADDON}/values.yaml")
     for env in pt.ENVIRONMENTS:

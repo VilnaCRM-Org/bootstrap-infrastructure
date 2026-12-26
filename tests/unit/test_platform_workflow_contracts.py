@@ -206,7 +206,8 @@ def test_b52_recipe_runs_ci_and_passes_base_root_only_when_set() -> None:
         "$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),"
         '--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")'
     ) in block
-    assert block.count("--base-root") == 1
+    assert block.count("--base-root") == 2
+    assert "uv run python ./scripts/platform_event_envelope.py \\\n\t\t$(if " in block
     assert "$(COMPOSE) run --rm $(COMPOSE_SERVICE)" in block
 
 
@@ -324,6 +325,25 @@ def test_canary_workflow_runs_nightly_or_by_hand_without_credentials() -> None:
         assert word not in text, word
 
 
+def test_messaging_drills_run_for_their_paths_without_credentials() -> None:
+    text = PLATFORM_CI.with_name("messaging-e2e.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert set(workflow[True]) == {"pull_request", "workflow_dispatch"}
+    for pattern in workflow[True]["pull_request"]["paths"]:
+        assert (ROOT / pattern.removesuffix("/**")).exists(), pattern
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["messaging_e2e"]
+    assert job["needs"] == "dispatch-guard"
+    assert "github.triggering_actor == github.actor" in job["if"]
+    cluster = steps(load_platform_ci()["jobs"]["cluster"])
+    assert steps(job)[1] == cluster[1], "both install uv in the same way"
+    runs = [step["run"] for step in steps(job) if "run" in step]
+    assert runs[-1] == "make test-platform-messaging"
+    assert all(FULL_SHA.match(s["uses"]) for s in steps(job) if "uses" in s)
+    for word in ("secrets.", "vars.", "AWS_", "id-token", "github.token"):
+        assert word not in text, word
+
+
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
     jobs = {**load_platform_ci()["jobs"], "static": load_static_job()}
     uses = [
@@ -364,7 +384,8 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
         "scripts/platform_secrets_e2e.py,"
         "scripts/platform_edge.py,scripts/platform_canary_e2e.py,"
         "scripts/platform_admission.py,"
-        "scripts/platform_observability.py'"
+        "scripts/platform_observability.py,"
+        "scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py'"
     )
     assert f"{include} --fail-under=100" in block
     assert block.count("$(COMPOSE) run --rm") == 3
@@ -384,8 +405,8 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 7
-    assert block.count("docker run --rm --network none -v ") == 3
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 8
+    assert block.count("docker run --rm --network none -v ") == 4
     assert "$(UPTIME_PROXY_IMAGE) /test/proxy_test.sh" in block
     assert "$(VMALERT_TOOL_IMAGE) \\\n\t\tunittest --files=" in block
     assert "scripts/platform_versions.py install-tools" in block

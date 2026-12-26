@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import re
 import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -1638,7 +1640,15 @@ def test_only_the_test_project_of_a_tenant_that_asks_may_write_a_cronjob() -> No
 # Options of the chart that a service behind the edge cannot use: its project refuses
 # these kinds on purpose. They are off by default. The CronJob is the load all the time,
 # which a tenant may ask for in test (continuousTest).
-REFUSED_BEHIND_THE_EDGE = {"CronJob", "PrometheusRule", "ServiceMonitor"}
+# The Job of Kafka never renders there, and the sealed password of its users comes with
+# the change that admits the first service to Kafka (docs/kafka.md, "Turn it on").
+REFUSED_BEHIND_THE_EDGE = {
+    "CronJob",
+    "Job",
+    "PrometheusRule",
+    "SealedSecret",
+    "ServiceMonitor",
+}
 
 
 def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
@@ -1648,3 +1658,111 @@ def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
     allowed = {item["kind"] for item in tpt.EDGE_WHITELIST}
     assert rendered - allowed == REFUSED_BEHIND_THE_EDGE
     assert allowed <= rendered
+
+
+# ------------------------------------------------------- authorities, TN017
+
+# Made for this test; its key is thrown away.
+CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIBnTCCAUOgAwIBAgIUcRbEnAdwJqoJWxOencfp1Fe41tAwCgYIKoZIzj0EAwIw
+IzEhMB8GA1UEAwwYdGhyb3dhd2F5IHRlc3QgYXV0aG9yaXR5MCAXDTI2MTIyMzIz
+MjcxMloYDzIxMjYxMTI5MjMyNzEyWjAjMSEwHwYDVQQDDBh0aHJvd2F3YXkgdGVz
+dCBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS37Pb3glu15m3t
+ey2ZocxcSzMQihHNsZml7B4uYvbDDBBWeWJGSc1pWFB+4WKDksMBOF6igI8rM3de
+ECv9q+7go1MwUTAdBgNVHQ4EFgQUv05VZ4KNldr92DqFiRAIB50sEK0wHwYDVR0j
+BBgwFoAUv05VZ4KNldr92DqFiRAIB50sEK0wDwYDVR0TAQH/BAUwAwEB/zAKBggq
+hkjOPQQDAgNIADBFAiB8miMVFH16OEzC6MtpXDx4OeDrvBM+bovR/tzkDmFXZQIh
+ALOro+A/4gwQxEZ5sCfzazM+qBp4uZhKFN1VgbI9yvwK
+-----END CERTIFICATE-----
+"""
+SERVER_CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIBijCCATCgAwIBAgIUZq2ZpbvUaX9OmFaxfmPj24mcCOMwCgYIKoZIzj0EAwIw
+GzEZMBcGA1UEAwwQdGhyb3dhd2F5IHNlcnZlcjAgFw0yNjEyMjMyMzMyNThaGA8y
+MTI2MTEyOTIzMzI1OFowGzEZMBcGA1UEAwwQdGhyb3dhd2F5IHNlcnZlcjBZMBMG
+ByqGSM49AgEGCCqGSM49AwEHA0IABL5BYj72ObjgAE+rgDR2Z1fW7yMiYSjMvZQf
+ynqlltDLGBSewKkpZ0O2aIrOqT56FrgrryMobnt2gmDk0IP9IhyjUDBOMB0GA1Ud
+DgQWBBQ/h2zpx/AWWp8liNZAp9EivKl1jzAfBgNVHSMEGDAWgBQ/h2zpx/AWWp8l
+iNZAp9EivKl1jzAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCICBp4biW
+NBFHO8J4mqnPlcIv3eFgrE1CikHtlgYxwOykAiEAyvam7qb1igfOLNojtGORe6tm
+kfuMOWMHODPimCbVhNc=
+-----END CERTIFICATE-----
+"""
+# The same certificate with other bytes behind it in one block.
+_BODY = CERTIFICATE.split("-----\n")[1].removesuffix("-----END CERTIFICATE")
+_BYTES = base64.b64encode(base64.b64decode(_BODY) + b"a private key").decode()
+STUFFED_CERTIFICATE = CERTIFICATE.replace(
+    _BODY, "\n".join(textwrap.wrap(_BYTES, 64)) + "\n"
+)
+NO_CERTIFICATE = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"
+
+
+def test_openssl_alone_would_accept_a_stuffed_certificate() -> None:
+    assert tpt.CERTIFICATES.fullmatch(STUFFED_CERTIFICATE)
+    context = tpt.ssl.SSLContext(tpt.ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=STUFFED_CERTIFICATE)
+    assert not tpt._is_certificate(STUFFED_CERTIFICATE)
+
+
+def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
+    values = load(ROOT, "platform/tenancy/values.yaml")
+    tenant = load(FIXTURES, "tenants/probe-svc.yaml")["tenant"]
+    tenant = {**tenant, "egress": ["external", "valkey", "valkey-history"]}
+
+    def maps() -> dict[Any, Any]:
+        found = tpt.expected_objects(tenant, values).items()
+        return {key[1:]: item for key, item in found if key[0] == "ConfigMap"}
+
+    assert maps() == {}
+    values["authorities"]["valkey"]["test"] = CERTIFICATE
+    values["authorities"]["kafka"]["test"] = CERTIFICATE
+    found = maps()
+    assert list(found) == [("probe-svc-test", "valkey-ca")]
+    item = found["probe-svc-test", "valkey-ca"]
+    assert item["data"] == {"ca.crt": CERTIFICATE}
+    assert tpt._live_problem(item, item) == ""
+    assert (
+        tpt._live_problem(item, {**item, "data": {}}) == "role, subjects or data differ"
+    )
+
+
+@pytest.mark.parametrize(
+    "change, path",
+    [
+        (lambda d: d["kafka"].update(prod=CERTIFICATE + "x"), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=NO_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=SERVER_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=STUFFED_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=CERTIFICATE + NO_CERTIFICATE), "kafka.prod"),
+        (
+            lambda d: d["kafka"].update(prod=CERTIFICATE.replace("CERT", "PRIVATE ")),
+            "kafka.prod",
+        ),
+        (lambda d: d["valkey"].pop("test"), "valkey.test"),
+        (lambda d: d.update(other={"test": ""}), "other"),
+    ],
+)
+def test_tn017_only_public_certificates(site: Path, change: Any, path: str) -> None:
+    file = "platform/tenancy/values.yaml"
+    edit(site, file, lambda d: change(d["authorities"]))
+    # The value never gets into the message.
+    message = f"{path} is not a public CA certificate of a known store"
+    assert run_rules(site) == [f"TN017 {file} authorities: {message}"]
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_real_helm_renders_the_authorities_of_the_contract(
+    site: Path, tmp_path: Path
+) -> None:
+    def fill(data: dict[str, Any]) -> None:
+        for by_env in data["authorities"].values():
+            by_env.update(test=CERTIFICATE, prod=CERTIFICATE)
+
+    edit(site, "platform/tenancy/values.yaml", fill)
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
+    text = render(
+        "probe-svc", site / "platform/tenancy", TENANT_FILES / "probe-svc.yaml"
+    )
+    names = [d["metadata"]["name"] for d in yaml.safe_load_all(text) if d]
+    assert (names.count("kafka-ca"), names.count("valkey-ca")) == (2, 2)
+    found = tpt.run_check(site, render, [TENANT_FILES])
+    assert [item.render() for item in found if item.rule != "TN012"] == []

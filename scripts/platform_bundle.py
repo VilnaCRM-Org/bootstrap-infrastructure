@@ -55,7 +55,9 @@ EXCLUDED = {
     "argo-rollouts-crm": "a copy of argo-rollouts for one more service of our own",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
     "holding-page": "only for our own domains",
+    "kafka": "the event bus of our own backend services",
     "status-page": "only for our own test cluster",
+    "valkey": "the cache of our own backend services",
 }
 # Files of the bundle besides the chart: the name in the bundle and the source.
 FILES = {
