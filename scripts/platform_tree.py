@@ -195,8 +195,6 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
             for suffix in ("", "-test")
         ),
     ),
-    "argo-rollouts": ("website", "website-test"),
-    "argo-rollouts-crm": ("crm", "crm-test"),
     "databases": ("user-service", "user-service-test"),
     "observability": (
         "argo-rollouts",

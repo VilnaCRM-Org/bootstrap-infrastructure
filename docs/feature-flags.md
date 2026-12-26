@@ -94,9 +94,10 @@ Like all alerts, these reach nobody until Alertmanager has a receiver
 ## Evaluation events
 
 `evaluationLog.enabled: true` writes one JSON line per evaluation to the log of the
-relay: flag, variation, user key, time and whether the default was served. A log shipper
-sends the lines to the Kafka topic `flags.evaluations.v1`. That shipper (Vector) is not on
-the platform yet; it comes with S37.11.
+relay: flag, variation, user key, time, whether the default was served and whether a test
+forced the variation. A log shipper sends the lines to the Kafka topic
+`flags.evaluations.v1`: the chart `charts/flag-events`, which no cluster runs yet
+([Flag events](flag-events.md)).
 
 **The Kafka exporter of the relay is not used.** While Kafka is down, it keeps one
 goroutine for every evaluation: 9212 evaluations left 9208 of them and 58 MiB, and

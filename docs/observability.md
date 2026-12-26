@@ -269,6 +269,8 @@ the namespace `cert-manager` (now only `local`). It needs no switch of its own.
 | `CertificateNotReady` | A certificate is not ready for 1 hour |
 | `MetricsSourceMissing` with `job="cert-manager"` | Nobody would be told about the two others |
 
+What to do: [A failed certificate](runbooks/failed-certificate.md).
+
 ### Metrics of the pods
 
 kube-state-metrics gives the platform rules one metric, the restarts of containers. A backend
@@ -286,8 +288,6 @@ instead of those of the exporter. The `exported_` labels stay.
   policy an action such as `labelmap` could set the label `namespace`.
 - A namespace is in `services` or in `workloads`, never in both: the platform rules use the
   labels as they were. The render fails otherwise.
-
-What to do: [A failed certificate](runbooks/failed-certificate.md).
 
 ## Who sees an alert
 
