@@ -18,13 +18,14 @@ RESTORE_STEP = {
     "uses": DEV_IMAGE_ACTION,
     "with": {"mode": "restore"},
 }
-PLATFORM_VERSIONS_JOBS = ("validate", "comment")
+PLATFORM_VERSIONS_JOBS = ("platform", "comment")
 RENOVATE = ROOT / ".github/renovate.json"
 MAKEFILE = ROOT / "Makefile"
 FULL_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
 # Read-only: actions: read lets the dev image restore check the PR cache scope.
 PR_WORKFLOW_PERMISSIONS = {"contents": "read", "actions": "read"}
+CANCEL_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}"
 
 
 def load_pr_checks() -> dict[Any, Any]:
@@ -42,10 +43,9 @@ def steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return job["steps"]
 
 
-def test_c50_triggers_are_pull_request_and_push_main_only() -> None:
+def test_c50_triggers_are_pull_request_only() -> None:
     triggers = load_workflow()[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] is None
     assert "pull_request_target" not in WORKFLOW.read_text(encoding="utf-8")
 
@@ -55,14 +55,14 @@ def test_c50_top_level_permissions_are_read_only() -> None:
     assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     concurrency = workflow["concurrency"]
-    assert concurrency["cancel-in-progress"] is True
+    assert concurrency["cancel-in-progress"] == CANCEL_PULL_REQUESTS
     assert "github.workflow" in concurrency["group"]
 
 
 def test_c50_validate_job_is_unprivileged_and_bounded() -> None:
-    job = load_workflow()["jobs"]["validate"]
+    job = load_workflow()["jobs"]["platform"]
     assert "permissions" not in job
-    assert job["timeout-minutes"] == 20
+    assert job["timeout-minutes"] == 40
     first = steps(job)[0]
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
@@ -94,13 +94,13 @@ def test_c50_validate_job_is_unprivileged_and_bounded() -> None:
 def test_c50_comment_job_contract() -> None:
     job = load_workflow()["jobs"]["comment"]
     assert job["permissions"] == {"pull-requests": "write"}
-    assert job["needs"] == "validate"
+    assert job["needs"] == "platform"
     assert job["timeout-minutes"] == 5
     condition = " ".join(job["if"].split())
     for needle in (
         "github.event_name == 'pull_request'",
         "github.event.pull_request.head.repo.full_name == github.repository",
-        "needs.validate.outputs.diff_ready == 'true'",
+        "needs.platform.outputs.diff_ready == 'true'",
     ):
         assert needle in condition
     assert job["env"]["GH_REPO"] == "${{ github.repository }}"
@@ -125,7 +125,7 @@ def test_c50_comment_job_contract() -> None:
 
 
 def test_c50_validate_exposes_diff_ready_to_the_comment_job() -> None:
-    job = load_workflow()["jobs"]["validate"]
+    job = load_workflow()["jobs"]["platform"]
     assert job["outputs"] == {"diff_ready": "${{ steps.summary.outputs.diff_ready }}"}
 
 
@@ -223,14 +223,13 @@ def load_platform_ci() -> dict[Any, Any]:
 
 
 def load_static_job() -> dict[str, Any]:
-    return load_pr_checks()["jobs"]["static"]
+    return load_pr_checks()["jobs"]["platform"]
 
 
 def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
     workflow = yaml.safe_load(PLATFORM_CI.read_text(encoding="utf-8"))
     triggers = workflow[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] == {
         "types": ["opened", "synchronize", "reopened", "ready_for_review"]
     }
@@ -245,14 +244,14 @@ def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
 def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
     job = load_static_job()
     assert "permissions" not in job
-    assert job["timeout-minutes"] == 20
+    assert job["timeout-minutes"] == 40
     first = steps(job)[0]
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
     runs = [step.get("run") for step in steps(job)]
-    assert steps(job)[1] == RESTORE_STEP
-    assert runs[2:] == [
-        "make start",
+    start = runs.index("make start")
+    assert steps(job)[start - 1] == RESTORE_STEP
+    assert runs[start + 1 : start + 3] == [
         "make test-platform-tree",
         "make test-platform-tenancy",
     ]
@@ -267,7 +266,7 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
         " || needs.changes.outputs.cluster == 'true') }}"
     )
     assert job["timeout-minutes"] == 25
-    matrix = {"cluster": ["k3d", "kind"]}
+    matrix = {"cluster": ["k3d"]}
     assert job["strategy"] == {"fail-fast": False, "matrix": matrix}
     assert steps(job)[0]["with"] == {"persist-credentials": False}
     gate = next(s for s in steps(job) if s.get("run") == "make test-platform-cluster")
@@ -345,7 +344,7 @@ def test_messaging_drills_run_for_their_paths_without_credentials() -> None:
 
 
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
-    jobs = {**load_platform_ci()["jobs"], "static": load_static_job()}
+    jobs = {**load_platform_ci()["jobs"], "platform": load_static_job()}
     uses = [
         step["uses"]
         for job in jobs.values()
@@ -441,12 +440,11 @@ def load_library_workflow() -> dict[Any, Any]:
     return {**workflow, "jobs": {"lint-and-test": workflow["jobs"]["lint-and-test"]}}
 
 
-def test_library_chart_triggers_are_pull_request_and_push_main_only() -> None:
+def test_library_chart_triggers_are_pull_request_only() -> None:
     workflow = load_library_workflow()
     assert workflow["name"] == "PR Checks"
     triggers = workflow[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] is None
     text = LIBRARY_WORKFLOW.read_text(encoding="utf-8")
     assert "pull_request_target" not in text
@@ -461,9 +459,9 @@ def test_library_chart_permissions_shell_and_concurrency() -> None:
     assert workflow["concurrency"] == {
         "group": (
             "${{ github.workflow }}-"
-            "${{ github.event.pull_request.number || github.ref }}"
+            "${{ github.event.pull_request.number || github.sha }}"
         ),
-        "cancel-in-progress": True,
+        "cancel-in-progress": CANCEL_PULL_REQUESTS,
     }
 
 

@@ -1,18 +1,21 @@
 name: PR Checks
 
+# Issue #951: short checks of one tool chain share one job, with one step per
+# check. Each step runs even after another one failed, so all failures show.
 # Issue #257: the per-push jobs share one Detect changes job. Required check
 # names are bare job names, so moving a job between workflow files does not
 # rename its check. Heavy suites live in pr-heavy.yml so marking a PR ready does
 # not re-run these jobs.
+# It does not run on a push to main: nothing reads its result there, and the
+# pull request has just proven it (dev-image-cache.yml primes the image).
 on:
-  push:
-    branches:
-      - main
   pull_request:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  # A new push replaces the run of a pull request. This workflow has no push
+  # trigger; the SHA fallback keeps any other event in a group of its own.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -72,65 +75,12 @@ jobs:
           PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
         run: make test-cli
 
-  static:
+  platform:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
-    name: Platform tree checks
+    name: Platform checks
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
-      - name: Check the platform tree
-        run: make test-platform-tree
-
-      - name: Check the tenancy templates
-        run: make test-platform-tenancy
-
-  lint-and-test:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
-    name: Lint and test library chart
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      # No cached image here: make test-library-chart builds the separate
-      # charts image, which reuses the BuildKit cache warmed by make start.
-      - name: Start development environment
-        run: make start
-
-      - name: Lint, render and test the library chart
-        run: make test-library-chart
-
-      - name: Upload report artifact
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: platform-library-chart-report
-          path: .artifacts/platform-library-chart/report.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-  validate:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
-    name: Validate pins and render diff
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     outputs:
       diff_ready: ${{ steps.summary.outputs.diff_ready }}
     steps:
@@ -152,9 +102,19 @@ jobs:
           mode: restore
 
       - name: Start development environment
+        id: start
         run: make start
 
+      - name: Check the platform tree
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+        run: make test-platform-tree
+
+      - name: Check the tenancy templates
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+        run: make test-platform-tenancy
+
       - name: Validate platform pins
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
         env:
           PLATFORM_VERSIONS_BASE_ROOT: ${{ github.event_name == 'pull_request' && '.artifacts/platform-base' || '' }}
         run: make test-platform-versions
@@ -186,14 +146,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  lint-and-test:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+    name: Lint and test library chart
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      # No cached image here: make test-library-chart builds the separate
+      # charts image, which reuses the BuildKit cache warmed by make start.
+      - name: Start development environment
+        run: make start
+
+      - name: Lint, render and test the library chart
+        run: make test-library-chart
+
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-library-chart-report
+          path: .artifacts/platform-library-chart/report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
   comment:
     name: Comment rendered diff
-    needs: validate
+    needs: platform
     if: >-
       always()
       && github.event_name == 'pull_request'
       && github.event.pull_request.head.repo.full_name == github.repository
-      && needs.validate.outputs.diff_ready == 'true'
+      && needs.platform.outputs.diff_ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -234,14 +222,15 @@ jobs:
             gh api --method POST "repos/${GH_REPO}/issues/${PR_NUMBER}/comments" --input comment.json
           fi
 
-  policy:
+  python_tests:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Policy
+    name: Unit, policy and coverage
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       PULUMI_SKIP_UPDATE_CHECK: "true"
+      PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -253,56 +242,27 @@ jobs:
           mode: restore
 
       - name: Start development environment
+        id: start
         run: make start
+
+      - name: Run unit suite inside Docker
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+        run: make test-unit
 
       - name: Run policy suite inside Docker
-        env:
-          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-policy
 
-      # Coverage combines this data instead of re-running the suite.
-      - name: Upload coverage data
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: coverage-policy
-          path: .coverage.policy
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
+      # Combines the data the two steps above wrote, so each suite runs once.
+      # Both make targets remove their data file before they write it.
+      - name: Enforce combined coverage
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+        run: make test-coverage
 
-  structural:
+  python_static:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Structural
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      PULUMI_SKIP_UPDATE_CHECK: "true"
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
-      - name: Run structural suite inside Docker
-        env:
-          PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
-        run: make test-pulumi
-
-      - name: Verify workflow dispatch guards
-        run: make test-dispatch-guards
-
-  unit:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Unit
+    name: Python static checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -318,185 +278,47 @@ jobs:
           mode: restore
 
       - name: Start development environment
+        id: start
         run: make start
 
-      - name: Run unit suite inside Docker
+      - name: Run structural suite inside Docker
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         env:
           PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
-        run: make test-unit
+        run: make test-pulumi
 
-      # Coverage combines this data instead of re-running the suite.
-      - name: Upload coverage data
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: coverage-unit
-          path: .coverage.unit
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
-  ruff:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Ruff
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
+      - name: Verify workflow dispatch guards
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+        run: make test-dispatch-guards
 
       - name: Run Ruff suite inside Docker
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-ruff
 
-  ty:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Ty
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Run Ty suite inside Docker
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-ty
 
-  maintainability:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Maintainability
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Run maintainability gates inside Docker
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-maintainability
 
-  architecture:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Architecture
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Run architecture contracts inside Docker
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-architecture
 
-  dependency_hygiene:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Dependency Hygiene
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Run dependency hygiene checks inside Docker
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-dependency-hygiene
 
-  coverage:
-    # Combines the data the Unit and Policy jobs measured, so the two suites
-    # run once per pull request instead of twice.
-    needs: [changes, unit, policy]
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Coverage
+  # Runs on every pull request, drafts included: Gitleaks never depends on a
+  # change group.
+  security:
+    needs: changes
+    if: ${{ !cancelled() }}
+    name: Security scans
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      PULUMI_BACKEND_URL: file:///workspace/.pulumi-backend
-    steps:
-      # A failed or skipped suite must fail Coverage, whatever data exists.
-      - name: Require the measured suites to have passed
-        env:
-          UNIT_RESULT: ${{ needs.unit.result }}
-          POLICY_RESULT: ${{ needs.policy.result }}
-        run: |
-          set -euo pipefail
-          echo "unit=${UNIT_RESULT} policy=${POLICY_RESULT}"
-          [ "${UNIT_RESULT}" = success ]
-          [ "${POLICY_RESULT}" = success ]
-
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
-      # Only the data uploaded by this run may count, never a committed file.
-      - name: Remove coverage data from the checkout
-        run: rm -f .coverage .coverage.*
-
-      - name: Download coverage data
-        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
-        with:
-          pattern: coverage-*
-          merge-multiple: true
-          path: .
-
-      - name: Enforce combined coverage
-        run: make test-coverage
-
-  secrets:
-    name: Secrets Scan
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -510,55 +332,21 @@ jobs:
           mode: restore
 
       - name: Start development environment
+        id: start
         run: make start
 
       - name: Run Gitleaks
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
         env:
           GITLEAKS_LOG_OPTS: ${{ github.event_name == 'pull_request' && format('--diff-merges=separate {0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '-1' }}
         run: make test-secrets
 
-  dependency_audit:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Dependency Audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Audit Python dependencies
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-deps-security
 
-  bandit:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
-    name: Bandit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Run Bandit
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
         run: make test-bandit
 
   dependency_review:
@@ -576,12 +364,12 @@ jobs:
       - name: Review dependency changes
         uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48
 
-  actionlint:
+  file_lint:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.yaml == 'true') }}
-    name: Actionlint
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.yaml == 'true' || needs.changes.outputs.docker == 'true') }}
+    name: Workflow and file lint
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -593,69 +381,17 @@ jobs:
           mode: restore
 
       - name: Start development environment
+        id: start
         run: make start
 
       - name: Lint workflows
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.yaml == 'true') }}
         run: make test-actionlint
 
-  yamllint:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.yaml == 'true') }}
-    name: Yamllint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Lint repository YAML
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.yaml == 'true') }}
         run: make test-yaml
 
-  hadolint:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docker == 'true') }}
-    name: Hadolint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Restore cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: restore
-
-      - name: Start development environment
-        run: make start
-
       - name: Lint Dockerfile
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.docker == 'true') }}
         run: make test-dockerfile
-
-  dev_image:
-    name: Prime dev image cache
-    # Only main pushes write the cache; pull requests only read it.
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Prime cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: prime

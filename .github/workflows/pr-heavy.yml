@@ -4,17 +4,18 @@ name: PR Heavy Suites
 # that fails at once, so the check can never pass before the real suite ran. The
 # informational Argo CD e2e matrix skips on drafts and Detect changes is skipped
 # on drafts. `ready_for_review` runs the real suites on the same head SHA.
+# Issue #951: a pull request runs the e2e on k3d only; kind runs at night in
+# nightly-clusters.yml. A push to main runs nothing here, because the pull
+# request has just proven it. This workflow holds a required check, so it has no
+# schedule and no workflow_dispatch: their skipped job would count as passed.
 # Mutation testing is not part of GitHub CI: it runs locally through `make ci`.
 on:
-  push:
-    branches:
-      - main
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -97,9 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cluster:
-          - k3d
-          - kind
+        cluster: [k3d]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:

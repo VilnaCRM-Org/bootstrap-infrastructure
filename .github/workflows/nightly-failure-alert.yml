@@ -9,7 +9,9 @@ name: Nightly Failure Alert
 # release workflows, where a newer waiting run replaces an older one every day. Only an
 # issue that this workflow's bot opened is reused. The name of a run is its `run-name`,
 # for example `Promote crm`, so each service has its own issue and the conditions below
-# use the path.
+# use the path. A green scheduled run of a daily workflow closes the open issue of
+# the same title, so no issue stays open after the fault is gone. A release issue
+# is closed by hand.
 on:
   workflow_run:
     workflows:
@@ -18,6 +20,7 @@ on:
       - R2 Backup Inventory
       - Release PR
       - Promote
+      - Nightly Clusters
     types: [completed]
 
 concurrency:
@@ -66,4 +69,34 @@ jobs:
             gh issue comment "${existing}" --body "${body}"
           else
             gh issue create --title "${title}" --body "${body}"
+          fi
+
+  resolve:
+    name: Close the failure issue
+    # Daily workflows only: a green release run happens hundreds of times a day.
+    if: >-
+      github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'schedule'
+      && contains(fromJSON('[".github/workflows/k8s-edge-spike.yml", ".github/workflows/canary-e2e.yml", ".github/workflows/r2-backup-inventory.yml", ".github/workflows/nightly-clusters.yml"]'), github.event.workflow_run.path)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+    steps:
+      - name: Close the failure issue
+        run: |
+          set -euo pipefail
+          title="Nightly failed: ${WORKFLOW_NAME}"
+          existing="$(
+            gh issue list --state open --author "app/github-actions" --search "\"${title}\" in:title" \
+              --json number,title --jq "[.[] | select(.title == \"${title}\")] | first | .number // empty"
+          )"
+          if [ -n "${existing}" ]; then
+            [[ "${existing}" =~ ^[0-9]+$ ]] || { echo "invalid issue number" >&2; exit 1; }
+            gh issue close "${existing}" --comment "A later run of \`${WORKFLOW_NAME}\` is green: ${RUN_URL}"
           fi
