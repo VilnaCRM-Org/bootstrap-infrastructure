@@ -346,7 +346,7 @@ def test_only_a_replaced_pull_request_run_is_cancelled(name: str) -> None:
         concurrency["cancel-in-progress"]
         == "${{ github.event_name == 'pull_request' }}"
     )
-    assert "github.event.pull_request.number || github.ref" in concurrency["group"]
+    assert "github.event.pull_request.number || github.sha" in concurrency["group"]
 
 
 NIGHTLY = "nightly-clusters.yml"

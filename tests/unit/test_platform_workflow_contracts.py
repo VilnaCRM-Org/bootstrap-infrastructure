@@ -461,7 +461,7 @@ def test_library_chart_permissions_shell_and_concurrency() -> None:
     assert workflow["concurrency"] == {
         "group": (
             "${{ github.workflow }}-"
-            "${{ github.event.pull_request.number || github.ref }}"
+            "${{ github.event.pull_request.number || github.sha }}"
         ),
         "cancel-in-progress": CANCEL_PULL_REQUESTS,
     }

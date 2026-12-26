@@ -548,7 +548,7 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
         )
         assert "${{ github.workflow }}" in workflow["concurrency"]["group"]
         assert (
-            "${{ github.event.pull_request.number || github.ref }}"
+            "${{ github.event.pull_request.number || github.sha }}"
             in workflow["concurrency"]["group"]
         )
 
