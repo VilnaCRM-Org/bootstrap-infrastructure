@@ -36,7 +36,7 @@ jobs:
       # The full name of the branch: a tag may be called `main` too. The history holds
       # the commits of service-publish.yml that may have signed.
       - name: Check out main of bootstrap-infrastructure
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: VilnaCRM-Org/bootstrap-infrastructure
           ref: refs/heads/main
