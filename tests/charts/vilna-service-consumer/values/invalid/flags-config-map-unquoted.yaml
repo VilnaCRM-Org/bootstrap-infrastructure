@@ -9,4 +9,4 @@ vilna-service:
     flags:
       user-service.new-login:
         variations: {"on": true, "off": false}
-        defaultRule: {variation: off}
+        defaultRule: {variation: off}  # yamllint disable-line rule:truthy

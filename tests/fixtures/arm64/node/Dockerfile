@@ -6,3 +6,5 @@ RUN node -e 'const h=require("http"),c=require("crypto"),z=require("zlib"); \
     const s=h.createServer((q,r)=>r.end(z.gzipSync(c.randomBytes(16)))).listen(8080,"127.0.0.1",async()=>{ \
     const r=await fetch("http://127.0.0.1:8080/"); const n=z.gunzipSync(Buffer.from(await r.arrayBuffer())).length; \
     s.close(); process.exit(r.ok&&n===16?0:1)})'
+USER 65534
+HEALTHCHECK NONE

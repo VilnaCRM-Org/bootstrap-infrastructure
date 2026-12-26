@@ -24,7 +24,7 @@ from release_pr import RefusedError  # noqa: E402
 A, B = ("a" * 40, "b" * 40)
 HEAD, PROD = ("c" * 40, "d" * 40)
 DIGEST = "sha256:" + "1" * 64
-TOKEN = "0123456789abcdef" * 4
+TOKEN = "a1" * 32
 HOSTS = {*SITES["website"]["test"], dv.RELAYS["test"]}
 
 

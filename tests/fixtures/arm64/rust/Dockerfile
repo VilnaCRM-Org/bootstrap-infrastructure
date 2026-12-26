@@ -6,3 +6,5 @@ RUN printf 'fn main() { println!("{}", std::env::consts::ARCH); }' > /tmp/main.r
 FROM base AS smoke
 COPY --from=build /smoke /smoke
 RUN test "$(/smoke)" = "$(uname -m)"
+USER 65534
+HEALTHCHECK NONE
