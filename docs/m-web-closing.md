@@ -49,7 +49,7 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 | S38.3 | Access refuses a user without a policy: test of the owner, 2026-12-22 ([#751](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/751)) | Stop of one connector (16), VNC drill (15). The issue is closed already |
 | S39.2 | H1 to H8 are listed once. A missing input stops the run and names its step (test). `contabo-prod` and `contabo-test` have a required reviewer. No secret in the logs | Day of H4, date of H8, persons for H6 and H7 (1). The story names `infra-main` and `infra-rehearsal`; the environments have other names (10d) |
 | S39.3 | The gate stops a run for a zone that is not on Cloudflare | Day of the move and the DS record (1, 2). The gate does not print the two name servers, and the zones were made by hand (9e) |
-| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, no custodian key exists, and the monthly drill with a `pulumi preview` of the restored state was never done (14). Refused deletion (19). The alert has never fired (9d, 20) |
+| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, no custodian key exists, and the monthly drill with a `pulumi preview` of the restored state was never done (14). Refused deletion (19). The alert opened once, on 2026-12-25; that it closes again is open (9d, 20) |
 | S39.7 | An apply waits for the reviewer. The outputs hold the server addresses, the tunnel ids and the cluster endpoints (`pulumi/clusters/__main__.py`), and no secret. The preview after both applies of the launch was empty | A rejected approval (13). Repeat after a failed paid create, and the refusal of an orphan, exist only as tests (9c) |
 | S39.8 | No secret in the logs. The program writes no root credential (test). [#898](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/898) removed the old project in `pulumi/`. The old GitHub stacks are retired and not imported (10c, accepted) | **Ready** |
 | S39.12 | `app` served the holding page until 2026-12-25. The dates of the first serve are recorded | The website took the apex and `www` first (6). Pipeline time (S39.11) and planned dates (4) |
@@ -113,12 +113,12 @@ To differ, name the number and your answer. Claude then changes the text of the 
 14. Custody and restore:
     - Name two custodians, run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
       [Cluster secrets](cluster-secrets.md) (S1.9).
-    - Give Claude the two **public** keys. Make an R2 token with "Object Read & Write" for the bucket `pulumi-state-backup` only.
-      Claude then adds the copy to the daily job (S39.6).
-    - Then once a month: import the newest copy with a custodian key into an empty file backend, and run `pulumi preview` with
-      the Contabo credentials. It must show no difference (S39.6).
+    - Switch the copy for the custodians on: [Custody](custody.md#switch-it-on) (S39.6).
+    - Then once a month the drill [`state-restore`](runbooks/live-drills.md#state-restore) (S39.6).
 
 ### Drills
+
+[Live drills](runbooks/live-drills.md) has these and all others in one order, with the downtime, the way back and the stop conditions.
 
 Steps 16 to 18 need kube access, and nobody has it yet. Step 15 makes it for test:
 [Emergency access](kube-access.md#emergency-access). The prod parts of 16 and all of 17 need it for prod too: do
@@ -143,6 +143,8 @@ Steps 16 to 18 need kube access, and nobody has it yet. Step 15 makes it for tes
     same secret in another namespace must not. Use `cert-manager` and `observability` for the two, because the controller works
     only there (S1.9).
 19. Make an R2 token with "Object Read & Write" for the bucket `backups-copy-locked` only. Put an empty object there and delete it:
-    the lock must refuse. Revoke the token. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
+    the lock must refuse. Revoke the token. The drill [`backup-lock`](runbooks/live-drills.md#backup-lock) does it. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
 20. Start `contabo-state-backup.yml` by hand and cancel the run while the export works. The issue "Contabo state backup failed
-    or is stale" must open. Start it again: the issue must close. Record both runs (S39.6).
+    or is stale" must open. Start it again: the issue must close. Record both runs (S39.6). The first half was seen on 2026-12-25: run
+    [51759920593](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51759920593) failed and opened
+    [#937](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/937).

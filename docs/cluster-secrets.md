@@ -164,6 +164,8 @@ compares the fingerprint printed by `verify-escrow` with the committed
 | test | to be recorded by the owner | to be recorded | to be recorded | to be recorded | to be recorded by the owner | Kravalg |
 | prod | to be recorded by the owner | to be recorded | to be recorded | to be recorded | to be recorded by the owner | Kravalg |
 
+A third copy in R2 opens with the key of either custodian: [Custody](custody.md) (S39.9).
+
 ## Rotation
 
 See the contract table. After rotating a WireGuard key, commit the new
