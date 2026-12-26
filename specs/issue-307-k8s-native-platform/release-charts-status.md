@@ -47,7 +47,7 @@ the [proposals](#decisions-for-the-owner) are for the owner.
    services when they exist.
 7. **Drop S36.33.** Recommended: yes.
 8. **Route registration (S7.7).** One small pull request lets exactly this Job run: the image and command
-   of the client in `values-test.yaml` of the admission policies, the chart digest and two unit tests. Recommended: yes, for test, when `api-gateway-service` has published the client; prod after
+   of the client in `values-test.yaml` of the admission policies, the chart digest and the tests that expect an empty list. Recommended: yes, for test, when `api-gateway-service` has published the client; prod after
    it has worked in test.
 
 ## The order of the route Job
@@ -66,7 +66,7 @@ rendered with `values/valid/route-register.yaml`, with pauses of 3 seconds.
 ## The admission of the route Job
 
 Done by hand on 2026-12-26 on k3s 1.34 with the tenancy and admission charts, as server-side dry runs in
-`website-test`. The e2e of the local cluster now has the same cases.
+`website-test`, with three cases for prod in `website`: 15 cases admitted and 114 refused. The e2e of the local cluster now has the same cases.
 
 | Values | What happened |
 | --- | --- |
@@ -80,13 +80,14 @@ asks for that class, so the Job is refused at once with a clear message.
 
 Three independent reviews on 2026-12-25 and 2026-12-26. Round 1 was on `623bb2c`, round 2 on `e0ad737` and round 3
 on `de8986c`, which has the fixes of round 2 (`7fe6f61`) and the admission of the route Job. The commit after it
-closes what round 3 found.
+closes what round 3 found; round 4 looked at that
+change (`3d3cca4`). After it only this file changed.
 
-| Review | Round 1 | Round 2 | Round 3 |
-| --- | --- | --- | --- |
-| Code | Fail: 3 blocking, 5 small | Pass, 2 small conditions | Pass, 4 small conditions |
-| Security | Fail: 1 blocking, 3 small | Pass, 1 small condition | Pass, 3 small conditions |
-| Requirements | Fail: 3 gaps of 42 criteria | No gap: 16 pass, 26 partial | The same, 2 rows to correct |
+| Review | Round 1 | Round 2 | Round 3 | Round 4 |
+| --- | --- | --- | --- | --- |
+| Code | Fail: 3 blocking, 5 small | Pass, 2 small conditions | Pass, 4 small conditions | Pass |
+| Security | Fail: 1 blocking, 3 small | Pass, 1 small condition | Pass, 3 small conditions | Pass, one note for the merge with #927, now below |
+| Requirements | Fail: 3 gaps of 42 criteria | No gap: 16 pass, 26 partial | The same, 2 rows to correct | No gap. It waits for the decisions above and the first runs on the pull request |
 
 The partial criteria wait for a decision above, another repository, or what their row names.
 
@@ -99,7 +100,9 @@ The partial criteria wait for a decision above, another repository, or what thei
   `tests/unit/test_flag_kill.py`. Two rules must not live side by side. Recommended: keep the one of #927,
   because it comes with `flag-kill.yml` and `flags-lint`, and remove `_flag_kill.py`, its tests, `--flag-kill` and
   its text in `docs/service-release.md` from here. Its lint rules also
-  check that `codeDefault` is the value of the control.
+  check that `codeDefault` is the value of the control. **Carry over one check with its two tests:** the flag file on
+  the current `main` must still be the one that the commit started from. The check of #927 compares with the merge base
+  only, so a kill from an old commit could switch a flag on when `main` does not require up-to-date branches.
 - #910 changes `images.yaml`, `load-jobs.yaml`, `values.yaml` and `platform_admission.py` of the admission
   policies too, in other lines. After the merge write the digest in `platform/versions.yaml` again. #910 also says
   that S7.7 is in no pull request (`docs/backend-launch.md`); it can link to `docs/route-registration.md`.
