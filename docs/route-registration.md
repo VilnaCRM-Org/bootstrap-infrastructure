@@ -94,8 +94,11 @@ whoever creates it. Every other Job of Argo Rollouts stays with
   most 10 minutes. No Secret;
 - the four variables above, with the name of the service and the gateway of the same environment;
 - the labels of the library chart, with egress to the gateway only. The chart leaves `commonLabels` out here;
-- the priority class of the environment, and no choice of node or runtime;
+- the priority class of the environment, and no choice of node, runtime or name resolution;
 - one pod at a time, at most two retries and at most 1800 seconds.
 
-`vilna-tenancy-images` admits a listed image only in a pod with that label. A service can write
-such a pod itself. That gives it nothing new: its own image already runs with the same account.
+`vilna-tenancy-images` admits a listed image only in a pod with that label that a Job created, without
+a debug container.
+
+**Before a backend is in `SITES` of `scripts/_site_probe.py`:** the time limit in
+`scripts/_canary_gate.py` counts the steps of the canary, not this Job at its end.

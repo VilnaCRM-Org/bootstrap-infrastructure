@@ -75,14 +75,16 @@ having seen the canary, so a repository without the twin fails.
    with the branch rule `main` and the secret `VERIFY_SHADOW_TOKEN` with the token of that environment. Without the rule GitHub would give the token
    to the code of any branch, and so would a secret of the repository. Keep the block
    `secrets:` of the example, or the token arrives empty.
-4. Set `DEPLOYED_VERIFY_ENABLED` and start it once by hand.
-5. When a few releases were green, name the service in `DEPLOYED_VERIFY_REQUIRED`.
+4. If the [rate limit of the edge](edge-and-logs.md#turn-on-the-cloudflare-rules) is on, keep the load suite below 333 requests in
+   10 seconds. The rule knows no exception for tests.
+5. Set `DEPLOYED_VERIFY_ENABLED` and start it once by hand.
+6. When a few releases were green, name the service in `DEPLOYED_VERIFY_REQUIRED`.
 
 The pin fixes the steps of the workflow. Its Python helpers always come from `main` of this
 repository, like those of `release-pr.yml`, so a fix reaches every service.
 
 **Cloudflare must let the suites in first.** On 2026-12-23 it answered GitHub's runners with 403
-(website issue 549). While that lasts every run is red, and with step 5 nothing reaches prod.
+(website issue 549). While that lasts every run is red, and with step 6 nothing reaches prod.
 
 A failure after a release or at night opens one issue, and the next one comments on it. The website has
 `ci-health-alerts.yml` for this already: add `deployed verify` to its list there and leave out

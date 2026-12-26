@@ -56,7 +56,8 @@ Title: `Adopt the owner principles: verification on GitHub, shadow canary, exper
 > Verification:
 >
 > - [ ] Declare the suites for `deployed-verify.yml`: e2e, visual, axe, Lighthouse, memlab, k6 smoke, content check
-> - [ ] Add the thin `workflow_dispatch` caller: pinned by SHA, correlation id in `run-name`, environment `deployed-verify`
+> - [ ] For the shadow canary: a target with the end `-shadow` for each suite, `-shadow-prod-safe` in prod, that sends the token to the shadow (`docs/test-gates.md`)
+> - [ ] Add the thin `workflow_dispatch` caller: pinned by SHA, correlation id in `run-name`, the environments `deployed-verify` (test) and `deployed-verify-prod`
 > - [ ] Tag the read-only specs `@prod-safe`
 > - [ ] Accept the header route of the shadow canary
 >
@@ -113,7 +114,8 @@ Title: `Carry the owner principles, so every PHP service inherits them`
 Title: `Adopt the owner principles: verification on GitHub, synthetic tenants, experiments`
 
 > - [ ] Declare the suites for `deployed-verify.yml`: API e2e, Schemathesis, k6 smoke
-> - [ ] Add the thin `workflow_dispatch` caller: pinned by SHA, correlation id in `run-name`, environment `deployed-verify`
+> - [ ] For the shadow canary: a target with the end `-shadow` for each suite, `-shadow-prod-safe` in prod, that sends the token to the shadow (`docs/test-gates.md`)
+> - [ ] Add the thin `workflow_dispatch` caller: pinned by SHA, correlation id in `run-name`, the environments `deployed-verify` (test) and `deployed-verify-prod`
 > - [ ] Tag the read-only specs `@prod-safe`
 > - [ ] Mark a synthetic tenant and add the refusal test (contract in `docs/qa-hooks.md`)
 > - [ ] A read-only role for the synthetic accounts in prod
@@ -127,7 +129,7 @@ Title: `Adopt the owner principles: token guard, shadow host, refusal of writes`
 > - [ ] Validate the shadow and the synthetic token for the `api` host, with two accepted values each. Remove the token before the request goes on
 > - [ ] Remove the internal and the variant headers that a client sends without a valid token
 > - [ ] Serve `shadow-api.<domain>`
-> - [ ] No rate limit for a valid synthetic token, never for an address
+> - [ ] No rate limit of the gateway itself for a valid synthetic token, never for an address. The limit of the edge stays (decision 15 of `edge-logs-status.md`)
 > - [ ] Refuse a write with a QA token to a tenant that is not synthetic: 403 and a log line (contract in `docs/qa-hooks.md`), with the refusal test
 > - [ ] Keep synthetic requests apart in the log of the access decisions
 > - [ ] Declare the suites for `deployed-verify.yml`, add the thin caller and tag the read-only specs `@prod-safe`

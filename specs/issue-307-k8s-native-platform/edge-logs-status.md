@@ -11,7 +11,7 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | Story | Criterion | State | What is there, what is missing | Memory per node |
 | --- | --- | --- | --- | --- |
 | S9.3 logs | line with trace id searchable | prepared | chart `charts/platform-logs`, tested in a local k3s. To turn it on, the add-on `namespaces` first needs a reviewed exception for the Pod Security level (proposal 9). System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
-| | from the text of the story: the store takes the push of the API gateway | partly | network rule `gateway.enabled`, off; a push and a query of its form worked with the store (M). Needs changes in api-gateway-service and an egress class (`docs/edge-and-logs.md`, "Let the API gateway in") | not measured under its load |
+| | from the text of the story: the store takes the push of the API gateway | partly | network rule `gateway.enabled`, off; a push and a query of its form worked with the store (M). Needs changes in api-gateway-service and the exception to TN009 (`docs/edge-and-logs.md`, "Let the API gateway in") | not measured under its load |
 | | Vector down: pods go on, alert | prepared | pod kept running, lines caught up, also from a rotated file; alert rule tested, but no alert reaches a person yet (`docs/observability.md`) | Vector 60 MiB, 171 in a burst (M), every node |
 | S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |
 | | sign-up and sign-in not blocked | partly | a set of addresses of visitors, sign-in and sign-up passes the own rule in a unit test, and the rule never reads a body; the run of the e2e suite needs the backend | 0 |
@@ -119,4 +119,4 @@ existing token gets a new right. The names of the rights are those of the dashbo
 15. **S36.8 against S37.15: the tests are limited like everybody.** S37.15 wants no rate limit for
     requests with a QA token. A rate limit of the Free plan may look at the path only, so it cannot
     see the token. Recommended: accept the limit for the tests, because 333 requests in
-    10 seconds from one address is more than they need. The other way is to leave `rateLimit` off.
+    10 seconds from one address should be more than they need; it is an estimate, nobody has measured the load suite. The other way is to leave `rateLimit` off.

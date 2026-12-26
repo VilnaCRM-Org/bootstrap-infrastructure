@@ -1862,3 +1862,21 @@ def test_a_k3d_run_that_fails_early_does_not_claim_a_skip(env: Env) -> None:
     assert env.run() == 1
     lines_ = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
     assert lines_[1:] == [tpt.NOT_RUN_LINE]
+
+
+def test_every_pod_of_the_library_chart_knows_the_same_egress_classes() -> None:
+    lists: list[list[str]] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            classes = node.get("classes")
+            if isinstance(classes, dict) and "items" in classes:
+                lists.append(classes["items"]["enum"])
+                assert classes["maxItems"] == len(classes["items"]["enum"])
+            for value in node.values():
+                walk(value)
+
+    path = ROOT / "charts/vilna-service/values.schema.json"
+    walk(json.loads(path.read_text("utf-8")))
+    assert len(lists) == 3  # The service, a migration and a worker.
+    assert lists[1:] == [lists[0], lists[0]]

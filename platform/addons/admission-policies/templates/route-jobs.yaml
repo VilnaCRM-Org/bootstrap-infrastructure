@@ -77,7 +77,8 @@ spec:
         service, a token for the audience api-gateway of at most 600 seconds, and emptyDir
         volumes
       reason: Forbidden
-    # The token goes to this address, so it is the gateway of the same environment.
+    # The token goes to this address, so it is the gateway of the same environment, and the
+    # name resolution of the cluster decides where that is.
     - expression: >-
         !has(variables.pod.imagePullSecrets) && variables.pod.containers.all(c,
         !has(c.envFrom) && has(c.env) && c.env.all(e, !has(e.valueFrom) && has(e.value) && (
@@ -96,12 +97,14 @@ spec:
     - expression: >-
         !has(variables.pod.tolerations) && !has(variables.pod.nodeSelector) &&
         !has(variables.pod.nodeName) && !has(variables.pod.affinity) &&
-        !has(variables.pod.runtimeClassName) &&
+        !has(variables.pod.runtimeClassName) && !has(variables.pod.hostAliases) &&
+        !has(variables.pod.dnsConfig) && (!has(variables.pod.dnsPolicy) ||
+        variables.pod.dnsPolicy == 'ClusterFirst') &&
         has(variables.pod.priorityClassName) && variables.pod.priorityClassName ==
         (request.namespace.endsWith('-test') ? 'vilna-test' : 'vilna-prod')
       message: >-
         a Job of the route registration must have the priority class of its environment,
-        vilna-test or vilna-prod, and may choose no node and no runtime
+        vilna-test or vilna-prod, and may choose no node, no runtime and no name resolution
       reason: Forbidden
     # As for the load: no Service of the library chart selects these pods, and only the
     # network policy of the gateway applies to them.

@@ -361,7 +361,7 @@ class Relay(Clock):
             return self.now
         body = json.loads(message.data)
         if "actions/workflows/flag-kill.yml/dispatches" in message.full_url:
-            assert body["ref"] == "main"
+            assert body["ref"] == "refs/heads/main"
             self.inputs.append(body["inputs"])
             self.killed[body["inputs"]["experiment"]] = self.now + self.delays.pop(0)
             return io.BytesIO(b"")

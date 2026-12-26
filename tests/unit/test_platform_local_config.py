@@ -186,10 +186,11 @@ def test_service_values_keep_the_shape_of_test() -> None:
 def test_the_published_name_follows_the_platform(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    service = lc.load_services(ROOT / lc.SERVICES_FILE)["website"]
-    monkeypatch.delattr(lc.ps, "repository", raising=False)
+    services = lc.load_services(ROOT / lc.SERVICES_FILE)
+    service = services["website"]
     assert lc.published_name(service) == "website"
-    monkeypatch.setattr(lc.ps, "repository", lambda name: f"{name}-service", False)
+    assert lc.published_name(services["api-gateway"]) == "api-gateway-service"
+    monkeypatch.setattr(lc.ps, "repository", lambda name: f"{name}-service")
     values = lc.service_values(service, DIGEST, "")
     image = values["vilna-service"]["image"]["repository"]
     assert image == "ghcr.io/vilnacrm-org/website-service"

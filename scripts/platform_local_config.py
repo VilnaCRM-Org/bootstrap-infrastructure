@@ -355,11 +355,9 @@ def apply_overlays(
 def published_name(service: Service) -> str:
     """The name of the image and the chart, which the admission policies compare.
 
-    It is the name of the service. Pull request 910 adds ``repository`` with the one
-    exception, the gateway; until it is merged the policies know no exception.
+    It is the name of the service, with one exception: the gateway.
     """
-    repository = getattr(ps, "repository", str)
-    return repository(service.name)
+    return ps.repository(service.name)
 
 
 def share_class(tree: Path, name: str) -> None:

@@ -23,7 +23,7 @@ tests:
         - name: mailer
           command: [consume, mail]
           replicas: 2
-          egress: {classes: [kafka], external: true}
+          egress: {classes: [kafka, mail], external: true}
           envFromSecrets: [mail]
           resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
     documentSelector: {path: kind, value: Deployment}
@@ -31,7 +31,7 @@ tests:
       - equal: {path: spec.replicas, value: 2}
       - equal: {path: spec.strategy.rollingUpdate, value: {maxUnavailable: 0, maxSurge: 1}}
       - equal: {path: spec.selector.matchLabels, value: {app.kubernetes.io/name: website-mailer, app.kubernetes.io/instance: RELEASE-NAME}}
-      - isSubset: {path: spec.template.metadata.labels, content: {app.kubernetes.io/name: website-mailer, vilna.io/egress-kafka: "true", vilna.io/egress: external}}
+      - isSubset: {path: spec.template.metadata.labels, content: {app.kubernetes.io/name: website-mailer, vilna.io/egress-kafka: "true", vilna.io/egress-mail: "true", vilna.io/egress: external}}
       - equal: {path: 'spec.template.spec.containers[0].env', value: [{name: APP_ENV, value: "prod$$(HOME)"}]}
       - equal: {path: 'spec.template.spec.containers[0].envFrom', value: [{secretRef: {name: mail}}]}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}

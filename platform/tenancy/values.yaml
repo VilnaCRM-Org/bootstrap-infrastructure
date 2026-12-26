@@ -37,7 +37,7 @@ classes:
   mail:
     namespace: mail
     ports: [1025, 8025]
-  # The log store victoria-logs of pull request 925, one for each cluster.
+  # The log store victoria-logs (docs/edge-and-logs.md), one for each cluster.
   logs:
     namespace: logs
     shared: true

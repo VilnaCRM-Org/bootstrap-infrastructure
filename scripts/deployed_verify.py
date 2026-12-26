@@ -77,8 +77,8 @@ class LeakError(Exception):
 # ---------------------------------------------------------------------- plan
 
 
-def suites(text: str, profile: str, shadow: bool = False) -> list[str]:
-    """Return the make targets to run; refuse anything that is not a list of names."""
+def _names(text: str) -> list[str]:
+    """Return the declared targets; refuse anything that is not a list of names."""
     try:
         names = json.loads(text)
     except ValueError:
@@ -89,8 +89,14 @@ def suites(text: str, profile: str, shadow: bool = False) -> list[str]:
         raise RefusedError("a suite must be one make target of [a-z0-9_-]")
     if len(set(names)) != len(names):
         raise RefusedError("a suite is named twice")
+    return names
+
+
+def suites(text: str, profile: str, shadow: bool = False) -> list[str]:
+    """Return the make targets to run."""
     end = SHADOW_SUFFIX if shadow else ""
-    return [name + end + (PROD_SUFFIX if profile == "prod" else "") for name in names]
+    end += PROD_SUFFIX if profile == "prod" else ""
+    return [name + end for name in _names(text)]
 
 
 def expected(
@@ -186,10 +192,10 @@ def _requests(value: Any) -> Iterator[tuple[str, set[str]]]:
         elif isinstance(item, dict):
             stack.extend(item.values())
             if isinstance(item.get("url"), str):
-                yield item["url"], _names(item.get("headers"))
+                yield item["url"], _header_names(item.get("headers"))
 
 
-def _names(headers: Any) -> set[str]:
+def _header_names(headers: Any) -> set[str]:
     if isinstance(headers, dict):
         return {str(name).lower() for name in headers}
     if isinstance(headers, list):

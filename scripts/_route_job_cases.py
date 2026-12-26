@@ -169,6 +169,8 @@ def _pods() -> Iterator[Named]:
             "nodeSelectorTerms": [exists]
         }
     }
+    alias = {"ip": "192.0.2.1", "hostnames": ["example.invalid"]}
+    resolver = {"nameservers": ["192.0.2.1"]}
     renamed = {"app.kubernetes.io/name": "website"}
     for what, item in (
         ("a mounted token", route_job(automountServiceAccountToken=True)),
@@ -178,6 +180,10 @@ def _pods() -> Iterator[Named]:
         ("a node selector", route_job(nodeSelector={"kubernetes.io/os": "linux"})),
         ("the name of a node", route_job(nodeName="node")),
         ("an affinity", route_job(affinity={"nodeAffinity": node})),
+        ("a host alias", route_job(hostAliases=[alias])),
+        ("another resolver", route_job(dnsPolicy="None", dnsConfig=resolver)),
+        ("a search domain", route_job(dnsConfig={"searches": ["example.invalid"]})),
+        ("the resolver of the node", route_job(dnsPolicy="Default")),
         ("a runtime class", route_job(runtimeClassName="crun")),
         ("the priority of prod", route_job(priorityClassName="vilna-prod")),
         ("no priority class", route_job(priorityClassName=None)),

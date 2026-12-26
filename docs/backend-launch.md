@@ -289,41 +289,25 @@ become ready. The address is `http://victoria-logs.logs.svc:9428`, from [Edge an
 cluster has its own store with this name. The class `logs` of the tenancy and of the library chart leads there.
 
 **The store has no login.** Who reaches 9428 can read each line of the cluster, the audit lines too, and write lines in the
-name of another service. A pushed line also bypasses the collector, which keeps only the
-listed fields, shortens client addresses and feeds the archive. So the store admits no push from a program. The proposal, one of
-the [owner decisions](#owner-decisions):
+name of another service. A pushed line also bypasses the collector, which keeps only the listed fields, shortens client
+addresses and feeds the archive. So the way in is one of the [owner decisions](#owner-decisions):
 
-- The gateway writes its access log to its own output, in the form of [Edge and logs](edge-and-logs.md).
-- Only `iam-control` reads the store: in test directly, in prod only through a proxy with a login that shows it the lines
-  of the gateway (`vmauth`). The proxy does not exist yet.
+- **Recommended, and prepared:** a network rule admits `iam-gateway` and `iam-control`, nobody else. The gateway pushes and
+  `iam-control` reads. The rule is off. [Let the API gateway in](edge-and-logs.md#let-the-api-gateway-in) has the steps, what
+  api-gateway-service must change first, and the risks: both programs can read, write and overload the whole store.
+- **The other way, not built:** the gateway writes its access log to its own output in the
+  [form of the collector](edge-and-logs.md#audit-lines-of-the-gateway-and-of-user-service), and only `iam-control` reads the
+  store, in prod through a proxy with a login (`vmauth`). It is safer. It needs the proxy, and the query of `iam-control` must
+  match that form, or it finds nothing.
 
-What is missing for test:
+For both, two things are missing in this repository:
 
 1. TN009 refuses a policy of a test namespace that leads to `logs`, as it does for every namespace that is not in
    `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`. The exception is part of the decision. It mixes no data, because
-   test and prod are two clusters. The change is [below](#the-two-exceptions): `logs` in that list, and `logs` instead of
-   `observability` in the tenant `api-gateway`. The same change removes the fixture
-   `TN009-test-selects-log-store.yaml`, which states the refusal. **`egress` of a tenant knows no environment**, so prod gets the way out too,
-   and there only the policy of the store is in between.
-2. The store is on, by [its own runbook](edge-and-logs.md). The runbook needs an exception of its
+   test and prod are two clusters. The change is [below](#the-two-exceptions). **`egress` of a tenant knows no environment**, so
+   prod gets the way out too, and there only the policy of the store is in between.
+2. The store is on, by [its own runbook](edge-and-logs.md#turn-on-the-log-store). The runbook needs an exception of its
    own: PT014 must accept the Pod Security level `privileged` for the namespace `logs`.
-3. The policy `victoria-logs` of that chart admits one more peer on 9428, **only in the values of test**:
-
-   ```yaml
-   - namespaceSelector:
-       matchLabels:
-         kubernetes.io/metadata.name: api-gateway-test
-     podSelector:
-       matchLabels:
-         vilna.io/egress-logs: "true"
-   ```
-
-4. In api-gateway-service: the access log goes to the output instead of `accessLog.pushUrl`, `accessLog.queryUrl` gets the
-   new address, and `logs` replaces `observability` in the classes of `iam-control` (`_helpers.tpl`). `iam-gateway` needs
-   neither of the two (`values.yaml`). It needs library chart 0.12.0 or higher. **The lines then
-   have the form of the collector.** Only a JSON line with `audit_event` on the top level counts as a line of the gateway
-   and goes to the archive, and only with the listed fields. So the output must follow that contract, and the query of
-   `iam-control` must match it, or it finds nothing.
 
 ### Switch on the metrics
 
@@ -379,7 +363,7 @@ not exist, and PT017 refuses the add-on there.
 | First reviewed commit and the people who may merge, for each service | The commit of `main` that switches on the publishing, after a review of the whole repository; `@Kravalg` alone | Step 7 |
 | Plain HTTP between edge and gateway (ADR 0040 of api-gateway-service) | Accept: as for every service. The network policy admits only the edge | The gateway in test |
 | May user-service run its CronJob `user-service-reap`? | Yes, exactly this one: its name, its schedule and `concurrencyPolicy: Forbid`, only in its two namespaces. The other way is a loop in one of its workers. The change is [below](#the-two-exceptions) | Step 9 |
-| How the gateway uses the [log store](#the-log-store), which has no login and holds the audit lines of the cluster | It writes to its own output, as [proposal 13](../specs/issue-307-k8s-native-platform/edge-logs-status.md#proposals-for-the-owner) says, and does not push. `iam-control` reads: in test directly, with the exception to TN009; in prod only through a proxy with a login. If you want the push instead, the store must admit it and its lines have no filter and no archive | The gateway in test |
+| How the gateway uses the [log store](#the-log-store), which has no login and holds the audit lines of the cluster | A network rule for `iam-gateway` and `iam-control` only, as [proposal 13](../specs/issue-307-k8s-native-platform/edge-logs-status.md#proposals-for-the-owner) says, with the exception to TN009. The pushed lines have no filter and no archive. The other way, output instead of push and a proxy with a login for `iam-control`, is safer and not built | The gateway in test |
 | Header with the client address | `CF-Connecting-IP`, believed only from the pods of the edge, after Traefik drops what does not come from the tunnel (open point 1 of ADR-52) | The public name |
 | Who may reach `api` in test | Only the team, through Cloudflare Access | The public name |
 

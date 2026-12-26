@@ -828,6 +828,8 @@ def _route_cases() -> Iterator[Case]:
     name = "Route Job with another value of that label"
     yield Case(name, JOB_POLICY, unset, ROLLOUTS_USER)
     yield Case("Pod of the route registration", "", routes.route_pod(), JOB_CONTROLLER)
+    # Only a Job starts the client, because the policy of the Job judges the command.
+    yield Case("Pod of the route registration alone", IMAGE_POLICY, routes.route_pod())
     other = routes.route_pod(labels={routes.COMPONENT: "other"})
     yield Case("Pod with the client of the gateway alone", IMAGE_POLICY, other)
 

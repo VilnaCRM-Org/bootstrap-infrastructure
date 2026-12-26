@@ -115,5 +115,5 @@ change the number of users.
 | Kafka as source | The topic, its users and the relay come with pull requests 902 and 904, which are not merged. The trait `EventSource` is the place for it; now there is only `JsonLines` |
 | CronJob, image and NetworkPolicy | The namespace `flags` comes with pull request 904, and nothing publishes the image |
 | Exporter | The log of the relay in pull request 904 has no `forced` and no `environment` |
-| Licence and language-policy entries (T37.12.4) | Story S4.7 brings the check that would read them. It is not built |
+| Licence and language-policy entries (T37.12.4) | The check of S4.7 reads the table of the platform images (`charts/vilna-platform/licences.yaml`). This program has no image yet, so it has no entry |
 | Result in the issue of the experiment | The metadata names no issue. The report has all numbers |

@@ -240,7 +240,7 @@ api-gateway-service at `300322e`; a push and a query of that form worked with th
 | Order | Who | What |
 | --- | --- | --- |
 | 1 | Platform | The log store runs ([above](#turn-on-the-log-store)) |
-| 2 | Platform, after [pull request 910](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/910), which brings the tenant `api-gateway` | An egress class `logs`: namespace `logs`, `shared: true`, port 9428, because `observability` leads to another namespace. It goes into `classes` and `sharedNamespaces` of `platform/tenancy/values.yaml`, `CLASSES` and `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`, and the table and the schema of the library chart `vilna-service`, with a release of the library. `logs` also becomes a reserved tenant name (`RESERVED_NAMES`), and the recorded render `tests/fixtures/platform/tenancy/render/pass/api-gateway.yaml` and the class list in `tests/unit/test_platform_tenancy_e2e.py` change with it. The tenant gets the class |
+| 2 | Platform, after the [decision](backend-launch.md#owner-decisions) | The tenant `api-gateway` and the egress class `logs` are there. Still missing is the [exception to TN009](backend-launch.md#the-two-exceptions): `logs` in `SHARED_NAMESPACES` and in the tenant |
 | 3 | Platform | In the values of each environment `gateway.enabled: true` and `gateway.namespace`: `api-gateway-test` in test, `api-gateway` in prod |
 | 4 | api-gateway-service | The changes below, and only then its deployment |
 

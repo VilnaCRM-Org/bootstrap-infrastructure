@@ -63,7 +63,9 @@ class Drill:
     def _measure(self, inputs: Mapping[str, str], user: str) -> float:
         start = self.clock()
         path = f"repos/{HERE}/actions/workflows/flag-kill.yml/dispatches"
-        self.github.call("POST", path, {"ref": "main", "inputs": dict(inputs)})
+        # The full name, so that a tag called main is never started.
+        body = {"ref": "refs/heads/main", "inputs": dict(inputs)}
+        self.github.call("POST", path, body)
         while self.clock() - start < GIVE_UP:
             if self._variant(inputs["experiment"], user) == self.control:
                 break

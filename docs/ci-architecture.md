@@ -29,6 +29,11 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `flag-kill.yml` | `scripts/flag_kill.py`, `scripts/flag_kill_pr.py` | Kills one experiment of a service with a pull request (see [Experiments](experiments.md#kill-an-experiment)). Off by default |
 | `experiments-registry.yml` | `scripts/experiments_registry.py` | Publishes the [list of all experiments](experiments.md#the-registry) every 30 minutes. Off by default |
 | `flags-lint.yml` | `scripts/flags_lint.py` | Reusable: a service calls it to check its [flag files](experiments.md#the-check-in-a-service) |
+| `deployed-verify.yml` | `scripts/deployed_verify.py` | Reusable: runs the suites of a service against its [deployed site](test-gates.md#suites-against-the-deployed-site-s373-s362-s365) |
+| `deploy-status.yml` | `scripts/deploy_status.py` | Writes the [statuses](test-gates.md#commit-statuses) of a released commit once an hour. Off by default |
+| `cross-service-e2e.yml` | `scripts/cross_service_e2e.py` | The [suite across the services](test-gates.md#cross-service-suite-s363) in test. Off by default |
+| `arm64-images.yml` | `scripts/arm64_images.py` | Starts the base images on arm64, only when their fixtures change |
+| `platform-upkeep.yml` | `scripts/k3s_upgrades.py`, `scripts/addon_exemptions.py` | Age of Kubernetes (a warning) and the [register of exemptions](../platform/addon-exemptions.yaml), only when the platform changes |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
 
