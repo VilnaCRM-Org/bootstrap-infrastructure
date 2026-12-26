@@ -1,11 +1,17 @@
-{{- if and .Values.enabled .Values.services }}
+{{- if and .Values.enabled (or .Values.services .Values.workloads) }}
 {{- $namespaces := list }}
 {{- range .Values.services }}
 {{- $namespaces = append $namespaces .namespace }}
 {{- end }}
-{{- $namespaces = $namespaces | uniq }}
-# Container restarts, the only metric taken from it. It reads Pods of the service
-# namespaces and nothing else.
+{{- $namespaces = concat $namespaces .Values.workloads | uniq }}
+{{- $resources := ternary "pods,deployments" "pods" (not (empty .Values.workloads)) }}
+{{- $metrics := list "kube_pod_container_status_restarts_total" }}
+{{- if .Values.workloads }}
+{{- $metrics = concat $metrics (list "kube_pod_owner" "kube_pod_status_ready" "kube_deployment_status_replicas_available") }}
+{{- end }}
+# Container restarts, the only metric taken from it without `workloads`. It reads Pods of
+# the service namespaces, and Deployments only with `workloads`: it lists each resource in
+# every namespace it is given, so the right is the same in all of them.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -21,6 +27,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [list, watch]
+  {{- if $.Values.workloads }}
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list, watch]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -79,9 +90,9 @@ spec:
           image: {{ .repository }}:{{ .tag }}
           {{- end }}
           args:
-            - --resources=pods
+            - --resources={{ $resources }}
             - --namespaces={{ join "," $namespaces }}
-            - --metric-allowlist=kube_pod_container_status_restarts_total
+            - --metric-allowlist={{ join "," $metrics }}
           ports:
             - name: http
               containerPort: 8080

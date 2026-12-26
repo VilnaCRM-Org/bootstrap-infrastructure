@@ -2428,7 +2428,7 @@ def test_pt017_refuses_every_part_in_prod(
     target.write_text(yaml.safe_dump(data), encoding="utf-8")
     assert pt017(switches) == [
         f"PT017 platform/addons/{name}/values-prod.yaml {'.'.join(path)}: must stay "
-        "false: this page is only for the test cluster"
+        "false: this part is only for the test cluster"
     ]
 
 
@@ -2509,10 +2509,10 @@ def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
     assert len(rbac_messages(pinned, role(["list"]))) == 1
 
 
-def test_pt012_only_four_rbac_files_may_name_the_api_group(tree: Path) -> None:
+def test_pt012_only_reviewed_rbac_files_may_name_the_api_group(tree: Path) -> None:
     rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
-    write(tree, pt.ARGO_RBAC_FILE, rule)
-    write(tree, pt.CRM_RBAC_FILE, rule)
+    for addon in pt.ROLLOUTS_SERVICES:
+        write(tree, f"platform/addons/{addon}/templates/rbac.yaml", rule)
     write(tree, pt.STATUS_RBAC_FILE, rule)
     write(tree, pt.VIEW_RBAC_FILE, rule)
     write(tree, f"{ROLLOUTS}/templates/other.yaml", rule)
@@ -2538,8 +2538,9 @@ def test_pt012_the_job_policy_may_name_only_the_label_of_a_run(tree: Path) -> No
 def test_pt012_the_rollouts_rbac_exemption_is_one_exact_line(
     tree: Path, text: str
 ) -> None:
-    write(tree, pt.ARGO_RBAC_FILE, text)
-    assert pt012(tree) == [f"PT012 {pt.ARGO_RBAC_FILE} : {ARGO_MSG}"]
+    file = f"{ROLLOUTS}/templates/rbac.yaml"
+    write(tree, file, text)
+    assert pt012(tree) == [f"PT012 {file} : {ARGO_MSG}"]
 
 
 def test_the_rollouts_project_cannot_grant_cluster_wide_rights() -> None:
@@ -2552,54 +2553,71 @@ def test_the_rollouts_project_cannot_grant_cluster_wide_rights() -> None:
         assert {doc["roleRef"]["kind"] for doc in docs if "roleRef" in doc} == {"Role"}
 
 
-def renamed(node: Any) -> Any:
-    """What the add-on of the website would be for the service crm."""
-    text = yaml.safe_dump(node, sort_keys=True).replace("website", "crm")
+COPIES = [item for item in pt.ROLLOUTS_SERVICES.items() if item[1] != "website"]
+
+
+def renamed(node: Any, service: str) -> Any:
+    """What the add-on of the website would be for ``service``."""
+    text = yaml.safe_dump(node, sort_keys=True).replace("website", service)
     return yaml.safe_load(text)
 
 
-def test_the_controller_of_the_crm_is_a_copy_of_the_first() -> None:
-    crm = "platform/addons/argo-rollouts-crm"
+@pytest.mark.parametrize(("addon", "service"), COPIES)
+def test_the_controller_of_a_service_is_a_copy_of_the_first(
+    addon: str, service: str
+) -> None:
+    copy = f"platform/addons/{addon}"
     for env in pt.ENVIRONMENTS:
-        want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"))
-        got = load(ROOT, f"{crm}/values-{env}.yaml")
-        # On in both live environments (docs/crm-launch.md, steps 6 and 10).
-        assert got == {**want, "enabled": env != "local"}, env
+        want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"), service)
+        got = load(ROOT, f"{copy}/values-{env}.yaml")
+        # The CRM is on in both live environments (docs/crm-launch.md, steps 6 and 10),
+        # a backend service is off until its launch (docs/backend-launch.md).
+        on = service == "crm" and env != "local"
+        assert got == {**want, "enabled": on}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
         # The namespace may come first, never the add-on.
-        space = spaces["namespaces"].get("argo-rollouts-crm", {"enabled": False})
+        space = spaces["namespaces"].get(addon, {"enabled": False})
         assert space["enabled"] or not got["enabled"], env
-    want, got = (load(ROOT, f"{item}/values.yaml") for item in (ROLLOUTS, crm))
+    want, got = (load(ROOT, f"{item}/values.yaml") for item in (ROLLOUTS, copy))
     # The first add-on owns the CRDs.
     del want["argo-rollouts"]["crdAnnotations"]
     assert got["argo-rollouts"].pop("installCRDs") is False
     assert got == want
     archive = "charts/argo-rollouts-2.43.12.tgz"
-    first, second = ((ROOT / item / archive).read_bytes() for item in (ROLLOUTS, crm))
+    first, second = ((ROOT / item / archive).read_bytes() for item in (ROLLOUTS, copy))
     assert first == second
 
 
-def test_the_controller_of_the_crm_has_the_same_rights_in_its_own_namespaces() -> None:
-    first, second = (
-        load(ROOT, RBAC_FILE),
-        load(ROOT, "platform/rbac/argo-rollouts-crm.yaml"),
-    )
+@pytest.mark.parametrize("addon", [item[0] for item in COPIES])
+def test_the_templates_of_the_copies_differ_only_in_the_name(addon: str) -> None:
+    for item in sorted(
+        (ROOT / "platform/addons/argo-rollouts-crm/templates").iterdir()
+    ):
+        text = (ROOT / f"platform/addons/{addon}/templates/{item.name}").read_text()
+        assert text.replace(addon, "argo-rollouts-crm") == item.read_text(), item.name
+
+
+@pytest.mark.parametrize(("addon", "service"), COPIES)
+def test_the_controller_of_a_service_has_the_same_rights_in_its_own_namespaces(
+    addon: str, service: str
+) -> None:
+    first = load(ROOT, RBAC_FILE)
+    second = load(ROOT, f"platform/rbac/{addon}.yaml")
     assert first.keys() == second.keys()
     for env, docs in second.items():
         spaces = {doc["metadata"]["namespace"] for doc in docs}
-        service = "crm" if env == "prod" else "crm-test"
-        assert spaces == {"argo-rollouts-crm", service}
+        target = service if env == "prod" else f"{service}-test"
+        assert spaces == {addon, target}
         for want, got in zip(first[env], docs, strict=True):
             assert got["metadata"]["name"] == want["metadata"]["name"]
             assert got.get("rules") == want.get("rules")
             assert got.get("roleRef") == want.get("roleRef")
-            account = {"kind": "ServiceAccount", "name": "argo-rollouts-crm"}
-            subject = {**account, "namespace": "argo-rollouts-crm"}
+            subject = {"kind": "ServiceAccount", "name": addon, "namespace": addon}
             assert got.get("subjects", [subject]) == [subject]
-    spec = load(ROOT, "platform/projects/addon-argo-rollouts-crm.yaml")["spec"]
+    spec = load(ROOT, f"platform/projects/addon-{addon}.yaml")["spec"]
     assert spec["clusterResourceWhitelist"] == []
     targets = {item["namespace"] for item in spec["destinations"]}
-    assert targets == {"argo-rollouts-crm", "crm", "crm-test"}
+    assert targets == {addon, service, f"{service}-test"}
 
 
 # ------------------------------------------------ objects wrapped in a List
@@ -2711,6 +2729,36 @@ def test_pt015_other_kinds_stay_free_in_the_own_namespace(
 ) -> None:
     extra = foreign("NetworkPolicy", namespace)
     assert rbac_messages(pinned, role(["list"]), extra) == []
+
+
+def test_pt015_a_reviewed_object_may_go_into_another_namespace(
+    monkeypatch: pytest.MonkeyPatch, pinned: Path
+) -> None:
+    allowed = {"argo-rollouts": frozenset({"SealedSecret/website/extra"})}
+    monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
+    extra = foreign("SealedSecret", "website")
+    assert rbac_messages(pinned, role(["list"]), extra) == []
+    other = foreign("SealedSecret", "website-test")
+    assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+
+
+def test_pt015_pins_the_rules_of_an_allowed_network_policy(
+    monkeypatch: pytest.MonkeyPatch, pinned: Path
+) -> None:
+    allowed = {"argo-rollouts": frozenset({"NetworkPolicy/website/extra"})}
+    monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
+    reviewed = {
+        **foreign("NetworkPolicy", "website"),
+        "spec": {"podSelector": {"a": 1}},
+    }
+    pins = {env: [role(["list"]), reviewed] for env in pt.ENVIRONMENTS}
+    write(pinned, RBAC_FILE, pins)
+    assert rbac_messages(pinned, role(["list"]), reviewed) == []
+    wider = {**reviewed, "spec": {"podSelector": {}}}
+    for rendered in ([wider], [reviewed, wider], []):
+        found = rbac_messages(pinned, role(["list"]), *rendered)
+        assert len(found) == len(pt.ENVIRONMENTS)
+        assert "NetworkPolicy/website/extra differs from the render" in found[0]
 
 
 def test_pt015_a_pin_cannot_allow_another_kind(pinned: Path) -> None:

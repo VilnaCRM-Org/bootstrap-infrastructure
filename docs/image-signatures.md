@@ -15,11 +15,11 @@ one of these policies:
 | Policy | Images | Must have |
 |---|---|---|
 | `vilna-<service>` | `ghcr.io/vilnacrm-org/<service>` | The keyless build provenance of `service-publish.yml`, from a push to `main` of `VilnaCRM-Org/<service>` |
-| `vilna-exemptions` | Exactly the digests in `exemptions` | Nothing. These are images of others, today only k6 for the synthetic load |
+| `vilna-exemptions` | Exactly the digests in `exemptions` | Nothing. These are images of others: k6 for the synthetic load, and in test Schemathesis for the contract test of a service |
 
 Any other image has no policy and gets the same treatment as a missing signature. The list
-of services must equal the tenants, and the exemptions must equal `images.load` of the
-add-on `admission-policies` (`tests/unit/test_signature_policy.py`).
+of services must equal the tenants, and the exemptions must equal `images.load`, in test also
+`images.services`, of the add-on `admission-policies` (`tests/unit/test_signature_policy.py`).
 
 ## Why it reads the provenance
 

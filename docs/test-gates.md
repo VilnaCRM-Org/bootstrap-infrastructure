@@ -120,7 +120,7 @@ of the rulesets to its app (GitHub Actions).
 
 ## Content of a canary and of prod (S36.4, S36.6)
 
-* The library chart 0.9.0 has `contentSmoke`: a read-only k6 Job that looks for a marker text and
+* The library chart 0.10.0 has `contentSmoke`: a read-only k6 Job that looks for a marker text and
   for headers on the pages of the synthetic load. One bad answer aborts the Rollout. See
   [the chart](vilna-service-chart.md#content-smoke-s362-s364).
 * After a promotion the job `watch` asks prod every 30 seconds which commit it serves and goes

@@ -470,6 +470,134 @@ def test_a_first_changelog_passes_and_a_first_package_file_does_not() -> None:
         history.check()
 
 
+MANIFEST = """[workspace]
+members = ["crates/a"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+
+[workspace.dependencies]
+serde = "1.0.0"
+"""
+LOCK = """version = 4
+
+[[package]]
+name = "service"
+version = "1.0.0"
+dependencies = ["serde"]
+
+[[package]]
+name = "serde"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+
+[[package]]
+name = "service-core"
+version = "1.0.0"
+"""
+RAISED_MANIFEST = MANIFEST.replace('version = "1.0.0"', 'version = "1.1.0"')
+RAISED_LOCK = re.sub(
+    r'(name = "service(?:-core)?"\nversion = )"1.0.0"', r'\1"1.1.0"', LOCK
+)
+
+
+def rust(manifest: str = RAISED_MANIFEST, lock: str | None = RAISED_LOCK) -> History:
+    """A repository without package.json after one version commit."""
+    history = History()
+    tree = history.trees[BASE]
+    del tree["package.json"]
+    tree |= {"Cargo.toml": ("100644", MANIFEST), "Cargo.lock": ("100644", LOCK)}
+    changes = {"CHANGELOG.md": ("100644", "more\n"), "Cargo.toml": ("100644", manifest)}
+    history.push(changes | ({"Cargo.lock": ("100644", lock)} if lock else {}))
+    return history
+
+
+def test_a_version_commit_of_a_rust_repository_passes() -> None:
+    assert RAISED_LOCK.count("1.1.0") == 2
+    assert rust().check() == 1
+    assert rust(lock=None).check() == 1
+    package = '[package]\nversion = "%s"\n'
+    texts = {"Cargo.toml": (package % "1.0.0", package % "1.1.0")}
+    assert ro.only_cargo_version(texts)
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        MANIFEST,
+        RAISED_MANIFEST + "\n",
+        RAISED_MANIFEST.replace("2024", "2021"),
+        RAISED_MANIFEST.replace('serde = "1.0.0"', 'serde = "1.1.0"'),
+        RAISED_MANIFEST.replace('"1.1.0"', '"1.1.0-rc.1"'),
+        RAISED_MANIFEST.replace('"1.1.0"', '"1.1.0" # x'),
+        RAISED_MANIFEST.replace('"1.1.0"', '"01.1.0"'),
+        RAISED_MANIFEST.replace('edition = "2024"', 'build = "x.rs"'),
+        MANIFEST.replace('version = "1.0.0"', "version = 1"),
+    ],
+)
+def test_the_manifest_may_differ_only_in_the_version(manifest: str) -> None:
+    with pytest.raises(ro.OriginError, match="more of Cargo.toml than the version"):
+        rust(manifest).check()
+
+
+@pytest.mark.parametrize(
+    "lock",
+    [
+        LOCK.replace("1.0.0", "1.1.0"),
+        RAISED_LOCK.replace('"aa"', '"bb"'),
+        RAISED_LOCK.replace("crates.io-index", "evil"),
+        RAISED_LOCK.replace("1.1.0", "1.2.0"),
+        RAISED_LOCK.replace("1.1.0", "1.2.0", 1),
+        RAISED_LOCK.replace('["serde"]', "[]"),
+        RAISED_LOCK + '[[package]]\nname = "x"\nversion = "1.0.0"\n',
+    ],
+)
+def test_the_lock_file_may_follow_only_for_the_own_packages(lock: str) -> None:
+    with pytest.raises(ro.OriginError, match="more of Cargo.toml than the version"):
+        rust(lock=lock).check()
+
+
+def cargo(manifest: str, lock: str = "") -> dict[str, tuple[str, str]]:
+    """Both files, with every version line raised."""
+    files = {"Cargo.toml": manifest, "Cargo.lock": lock}
+    line = re.compile('^version = "1.0.0"$', re.MULTILINE)
+    return {
+        name: (text, line.sub('version = "1.1.0"', text))
+        for name, text in files.items()
+        if text
+    }
+
+
+def test_a_version_line_that_is_no_version_of_the_workspace_is_refused() -> None:
+    line = 'version = "1.0.0"\n'
+    own = f"[package]\n{line}"
+    assert ro.only_cargo_version(cargo(own))
+    for manifest in (
+        # A dependency, a text, a table that is absent and a text that is no TOML.
+        f'[package]\nversion = "2.0.0"\n[dependencies.a]\n{line}',
+        f'[package]\nversion = "2.0.0"\ndescription = """\n{line}"""\n',
+        f"[workspace]\n[dependencies.a]\n{line}",
+        f"[package\n{line}",
+        # Two lines.
+        f"{own}[dependencies.a]\n{line}",
+    ):
+        assert not ro.only_cargo_version(cargo(manifest)), manifest
+    for lock in (
+        f'[[package]]\nname = "a"\nversion = "2.0.0"\n[metadata]\n{line}',
+        f'[[package]]\nname = "a"\nsource = "b"\n{line}',
+        f"[other]\n{line}",
+        f"[[package]\n{line}",
+    ):
+        assert not ro.only_cargo_version(cargo(own, lock)), lock
+
+
+def test_a_lock_file_alone_is_no_version_commit() -> None:
+    assert not ro.only_cargo_version({"Cargo.lock": (LOCK, RAISED_LOCK)})
+    assert not ro.only_cargo_version({"Cargo.toml": ("", RAISED_MANIFEST)})
+
+
 def test_the_release_app_may_merge_only_a_valid_record() -> None:
     history = History()
     history.merge(RELEASER, {rr.RELEASE_PATH: ("100644", RECORD + "extra: 1\n")})

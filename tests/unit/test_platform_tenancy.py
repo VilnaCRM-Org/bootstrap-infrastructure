@@ -152,13 +152,16 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
         for name in (
             *["admission-policies"] * 2,
             "api-gateway",
+            "core-service",
             "crm",
+            "notification-service",
             "probe-svc",
+            "user-service",
             "website",
         )
         for _ in "ab"
     ]
-    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 6
+    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 9
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable and argv[1] == "template"
     assert argv[3] == str(ROOT / "platform/tenancy")
@@ -174,11 +177,10 @@ def test_recorded_pass_renders_match_real_helm(tmp_path: Path) -> None:
     render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
     chart = ROOT / "platform/tenancy"
     files = {
-        "crm": chart / "tenants/crm.yaml",
-        "website": chart / "tenants/website.yaml",
-        "api-gateway": TENANT_FILES / "api-gateway.yaml",
+        **{path.stem: path for path in (chart / "tenants").glob("*.yaml")},
         "probe-svc": TENANT_FILES / "probe-svc.yaml",
     }
+    assert files.keys() == PASS.keys()
     for name, tenant_file in files.items():
         want = [doc for doc in yaml.safe_load_all(PASS[name]) if doc]
         got = [
@@ -255,7 +257,7 @@ def test_render_fail_fixture_yields_exactly_its_rule(
 ) -> None:
     tenant, text = patched_render(fixture)
     extras = []
-    if tenant != "website":
+    if not (ROOT / f"platform/tenancy/tenants/{tenant}.yaml").is_file():
         extras = [tmp_path / "extra"]
         extras[0].mkdir()
         shutil.copy(TENANT_FILES / f"{tenant}.yaml", extras[0])
@@ -268,11 +270,8 @@ def test_render_fail_fixture_yields_exactly_its_rule(
 def test_pass_fixtures_are_valid_for_every_tenant() -> None:
     for name, text in PASS.items():
         tenant = {
-            "crm": ROOT / "platform/tenancy/tenants/crm.yaml",
-            "website": ROOT / "platform/tenancy/tenants/website.yaml",
-            "api-gateway": TENANT_FILES / "api-gateway.yaml",
             "probe-svc": TENANT_FILES / "probe-svc.yaml",
-        }[name]
+        }.get(name, ROOT / f"platform/tenancy/tenants/{name}.yaml")
         data = yaml.safe_load(tenant.read_text(encoding="utf-8"))["tenant"]
         ck = tpt.Collector(ROOT)
         objects = [doc for doc in yaml.safe_load_all(text) if doc]
@@ -344,6 +343,29 @@ def test_t12_gateway_render_has_only_the_expected_rules() -> None:
     assert "ipBlock" not in yaml.safe_dump(policies["ingress-edge"])
     with_8081 = [name for name, rules in policies.items() if "8081" in str(rules)]
     assert with_8081 == ["ingress-gateway-control"]
+    services = {
+        doc["metadata"]["namespace"]: doc["spec"]["egress"]
+        for doc in objects
+        if doc["metadata"]["name"] == "egress-services"
+    }
+    assert services == {
+        f"api-gateway{end}": [
+            {
+                "to": [
+                    {
+                        "namespaceSelector": {
+                            "matchLabels": {
+                                "vilna.io/tier": "service",
+                                "vilna.io/env": env,
+                            }
+                        }
+                    }
+                ],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            }
+        ]
+        for end, env in (("", "prod"), ("-test", "test"))
+    }
 
 
 def test_tn002_duplicate_object_and_quota_kinds(site: Path) -> None:
@@ -373,6 +395,49 @@ def test_tn003_identity_pair_shared_by_two_tenants() -> None:
     assert [item.render() for item in ck.findings] == [
         "TN003 b.yaml Namespace/b: labels ('svc', 'prod') also select namespace a"
     ]
+
+
+def gateway(**changed: Any) -> dict[str, Any]:
+    tenant = load(ROOT, "platform/tenancy/tenants/api-gateway.yaml")["tenant"]
+    return {**tenant, **changed}
+
+
+def test_only_the_gateway_may_open_8081_and_only_to_its_metrics() -> None:
+    reserved = "port 8081 is reserved for the control rule"
+    assert tpt._control_port_problems(gateway(scrapePorts=[9092, 8081])) == []
+    opened = {"from": "edge", "ports": [8080, 8081]}
+    assert tpt._control_port_problems(gateway(ingress=opened)) == [
+        ("tenant.ingress.ports", reserved)
+    ]
+    other = gateway(scrapePorts=[8081], gateway=False)
+    assert tpt._control_port_problems(other) == [("tenant.scrapePorts", reserved)]
+    policies = tpt._ingress_policies(gateway(scrapePorts=[9092, 8081]), "test")
+    for item in policies:
+        assert tpt._ingress_rule_problems(item["metadata"]["name"], item) == []
+        problems = tpt._ingress_rule_problems("ingress-edge", item)
+        assert bool(problems) is ("8081" in str(item))
+
+
+def test_the_load_pods_of_the_gateway_do_not_reach_the_services() -> None:
+    tenant = gateway(syntheticLoad={"test": True, "prod": False})
+    selected = {
+        env: next(
+            item["spec"]["podSelector"]
+            for item in tpt._ingress_policies(tenant, env)
+            if item["metadata"]["name"] == tpt.GATEWAY_SERVICES
+        )
+        for env in tpt.ENVS
+    }
+    assert selected == {"prod": {}, "test": tpt.NOT_LOAD}
+
+
+def test_only_the_gateway_may_also_write_jobs_and_its_metrics() -> None:
+    for name in ("api-gateway", "api-gateway-test"):
+        project = load(ROOT, f"platform/projects/{name}.yaml")
+        kinds = project["spec"]["namespaceResourceWhitelist"]
+        assert kinds == [*tpt.EDGE_WHITELIST, *tpt.GATEWAY_KINDS]
+        names = {item["kind"] for item in kinds}
+        assert not names & {"Secret", "SealedSecret", "Role", "RoleBinding"}
 
 
 # --------------------------------------------------------------- TN001, T14
@@ -729,12 +794,14 @@ def test_helm_failure_is_tn014_and_tool_error_is_exit_3(
 
     code, err = cli(check_args(), failing, capsys)
     assert code == 1
+    tenants = sorted((ROOT / "platform/tenancy/tenants").glob("*.yaml"))
     assert err.strip() == (
-        "TN014 platform/tenancy/tenants/crm.yaml : helm template failed: "
-        "template: boom\n"
-        "TN014 platform/tenancy/tenants/website.yaml : helm template failed: "
-        "template: boom\n"
-        "TN016 platform/addons : cannot render an admission policy add-on: "
+        "".join(
+            f"TN014 platform/tenancy/tenants/{item.name} : helm template failed: "
+            "template: boom\n"
+            for item in tenants
+        )
+        + "TN016 platform/addons : cannot render an admission policy add-on: "
         "template: boom"
     )
 
@@ -898,10 +965,12 @@ def test_repository_projects_are_what_the_generator_writes(
 ) -> None:
     assert tpt.main(["projects", "--root", str(ROOT)]) == 0
     out = capsys.readouterr().out
-    assert out.count("# --- platform/projects/") == 6
+    assert out.count("# --- platform/projects/") == 14
     assert (ROOT / "platform/projects/website.yaml").read_text(encoding="utf-8") in out
     kustomization = load(ROOT, "platform/projects/kustomization.yaml")
     assert kustomization["resources"][:2] == ["platform-root.yaml", "addon-argocd.yaml"]
+    catalog = sorted((ROOT / "platform/tenancy/tenants").glob("*.yaml"))
+    names = [item.stem for item in catalog]
     assert tpt.generated_files(
         ROOT,
         [
@@ -910,15 +979,16 @@ def test_repository_projects_are_what_the_generator_writes(
                 "x",
                 load(ROOT, f"platform/tenancy/tenants/{name}.yaml")["tenant"],
             )
-            for name in ("crm", "website")
+            for name in names
         ],
     ) == {
         rel: (ROOT / rel).read_text(encoding="utf-8")
         for rel in (
-            "platform/projects/crm.yaml",
-            "platform/projects/crm-test.yaml",
-            "platform/projects/website.yaml",
-            "platform/projects/website-test.yaml",
+            *(
+                f"platform/projects/{name}{end}.yaml"
+                for name in names
+                for end in ("", "-test")
+            ),
             "platform/projects/platform-tenancy.yaml",
             "platform/projects/kustomization.yaml",
         )

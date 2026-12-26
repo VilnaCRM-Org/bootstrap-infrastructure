@@ -79,6 +79,7 @@ ALLOWED_KINDS = WORKLOAD_KINDS | frozenset(
         ("argoproj.io/v1alpha1", "AnalysisTemplate"),
         ("rbac.authorization.k8s.io/v1", "Role"),
         ("rbac.authorization.k8s.io/v1", "RoleBinding"),
+        ("bitnami.com/v1alpha1", "SealedSecret"),
     }
 )
 RBAC_GROUP = "rbac.authorization.k8s.io"

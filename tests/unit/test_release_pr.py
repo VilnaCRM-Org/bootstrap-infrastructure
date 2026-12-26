@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import _release_http as web  # noqa: E402
 import _release_origin as ro  # noqa: E402
 import _release_signatures as sig  # noqa: E402
+import platform_services as ps  # noqa: E402
 import release_pr as rp  # noqa: E402
 import release_record as rr  # noqa: E402
 from _run_plan import seal, unseal  # noqa: E402
@@ -959,7 +960,18 @@ def catalog(root: Path, *names: str) -> Path:
 
 
 def test_the_catalog_of_this_repository_is_the_allow_list(tmp_path: Path) -> None:
-    assert rp.catalog_services(ROOT) == ["crm", "website"]
+    assert rp.catalog_services(ROOT) == [
+        "api-gateway-service",
+        "core-service",
+        "crm",
+        "notification-service",
+        "user-service",
+        "website",
+    ]
+    # One name of the gateway for the release and for the ApplicationSet.
+    assert rp.REPOSITORIES == {ps.GATEWAY_NAME: ps.GATEWAY_REPOSITORY}
+    assert ps.repository("api-gateway") == "api-gateway-service"
+    assert ps.repository("crm") == "crm"
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
         rp.catalog_services(tmp_path)
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):

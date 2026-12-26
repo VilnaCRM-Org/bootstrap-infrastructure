@@ -36,6 +36,16 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if ne (len $services) (len ($services | uniq)) -}}
 {{- fail "services must name each service once" -}}
 {{- end -}}
+{{- range .Values.workloads -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" .) -}}
+{{- fail "workloads must be names of namespaces" -}}
+{{- end -}}
+{{- end -}}
+{{- range .Values.services -}}
+{{- if has .namespace $.Values.workloads -}}
+{{- fail "a namespace belongs in services or in workloads, not in both" -}}
+{{- end -}}
+{{- end -}}
 {{- if not (regexMatch "^[1-9][0-9]*d$" (toString .Values.metrics.retention)) -}}
 {{- fail "metrics.retention must be a number of days such as 7d" -}}
 {{- end -}}

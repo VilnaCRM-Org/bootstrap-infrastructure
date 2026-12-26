@@ -11,8 +11,22 @@ mode: Audit
 # admitted only there: a controller that works for one service stays out of the others.
 platformBindings:
   # Traefik reads the routes of the namespace (the tenancy chart and the holding page).
-  - {name: edge-traefik, role: ClusterRole/edge-traefik-test, account: edge/traefik}
-  - {name: edge-traefik, role: ClusterRole/edge-traefik-prod, account: edge/traefik}
+  # Its role reads Secrets, so it stays out of every namespace that may hold one.
+  - name: edge-traefik
+    role: ClusterRole/edge-traefik-test
+    account: edge/traefik
+    namespaces: &routes
+      - api-gateway
+      - api-gateway-test
+      - crm
+      - crm-test
+      - holding-page
+      - website
+      - website-test
+  - name: edge-traefik
+    role: ClusterRole/edge-traefik-prod
+    account: edge/traefik
+    namespaces: *routes
   # Argo Rollouts runs the Rollouts of the service (platform/rbac/argo-rollouts.yaml).
   - name: argo-rollouts-workloads
     role: Role/argo-rollouts-workloads
@@ -23,6 +37,62 @@ platformBindings:
     role: Role/argo-rollouts-workloads
     account: argo-rollouts-crm/argo-rollouts-crm
     namespaces: [crm, crm-test]
+  # The controllers of the backend services (docs/backend-launch.md).
+  - name: argo-rollouts-workloads
+    role: Role/argo-rollouts-workloads
+    account: argo-rollouts-api-gateway/argo-rollouts-api-gateway
+    namespaces: [api-gateway, api-gateway-test]
+  - name: argo-rollouts-workloads
+    role: Role/argo-rollouts-workloads
+    account: argo-rollouts-core-service/argo-rollouts-core-service
+    namespaces: [core-service, core-service-test]
+  - name: argo-rollouts-workloads
+    role: Role/argo-rollouts-workloads
+    account: argo-rollouts-notification-service/argo-rollouts-notification-service
+    namespaces: [notification-service, notification-service-test]
+  - name: argo-rollouts-workloads
+    role: Role/argo-rollouts-workloads
+    account: argo-rollouts-user-service/argo-rollouts-user-service
+    namespaces: [user-service, user-service-test]
+  # Sealed Secrets opens the sealed values of the backend services
+  # (platform/rbac/sealed-secrets.yaml).
+  - name: sealed-secrets-unseal
+    role: Role/sealed-secrets-unseal
+    account: sealed-secrets/sealed-secrets-controller
+    namespaces: &backends
+      - core-service
+      - core-service-test
+      - notification-service
+      - notification-service-test
+      - user-service
+      - user-service-test
+  # The metrics store reads their ServiceMonitors and alerts and scrapes their pods
+  # (`watch` and `targets` of the add-on observability). Neither account reads a Secret there.
+  - name: observability-operator
+    role: Role/observability-operator
+    account: observability/victoria-metrics-operator
+    namespaces: &measured
+      - api-gateway
+      - api-gateway-test
+      - core-service
+      - core-service-test
+      - notification-service
+      - notification-service-test
+      - user-service
+      - user-service-test
+  - name: observability-scrape
+    role: Role/observability-scrape
+    account: observability/vmagent
+    namespaces: *measured
+  # The gateway finds the pods of each service (platform/rbac/api-gateway-access.yaml).
+  - name: gateway-endpointslices
+    role: Role/gateway-endpointslices
+    account: api-gateway/iam-gateway
+    namespaces: [core-service, notification-service, user-service]
+  - name: gateway-endpointslices
+    role: Role/gateway-endpointslices
+    account: api-gateway-test/iam-gateway
+    namespaces: [core-service-test, notification-service-test, user-service-test]
   # kube-state-metrics lists the pods of the service (S9.2).
   - name: kube-state-metrics
     role: Role/kube-state-metrics
@@ -33,7 +103,7 @@ environmentBindings: []
 # every tenant with `ingress.from: edge` (a unit test compares the list). A tenant that
 # needs a Secret needs another way to it first, not an entry less here.
 routeSecrets:
-  namespaces: [crm, crm-test, holding-page, website, website-test]
+  namespaces: *routes
   # Reviewed exceptions, none so far: {namespace, name, username}. `username` is the
   # account that writes the Secret, such as
   # system:serviceaccount:sealed-secrets:sealed-secrets-controller.

@@ -179,7 +179,7 @@ spec:
           port: 9093
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
-{{- if .Values.services }}
+{{- if or .Values.services .Values.workloads }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

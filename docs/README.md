@@ -204,6 +204,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Edge protection and logs](edge-and-logs.md) describes the prepared Cloudflare rules, access log,
   log store, archive and API audit log, all off, with the order to turn them on.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
+- [Backend launch](backend-launch.md) lists what the four backend services need, who delivers it,
+  whether it fits, and the order in which they are switched on in test. All of it is off.
 - [CRM launch](crm-launch.md) is the order of all steps for the second service, `crm`, with the way back.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;

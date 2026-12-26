@@ -1,0 +1,19 @@
+tenant:
+  name: api-gateway
+  team: platform
+  ingress:
+    from: edge
+    ports: [8080]
+  # The metrics of `iam-gateway`. Those of `iam-control` are on 8081, next to its API; that
+  # port follows with the metrics (docs/backend-launch.md, "Switch on the metrics").
+  scrapePorts: [9092]
+  egress: [observability, databases, kafka, valkey]
+  # True as soon as the admission controls for Kafka are there (S5.3, S6.5);
+  # TN001 refuses it until then.
+  kafka: false
+  gateway: true
+  size: small
+  # Both off until the launch of the service (docs/backend-launch.md).
+  deploy:
+    test: false
+    prod: false

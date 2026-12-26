@@ -1,0 +1,491 @@
+# The exact RBAC and NetworkPolicies that the add-on api-gateway-access may render, per environment (PT015).
+# Labels and annotations are not compared. No rule may name Secrets: a unit test checks it.
+test:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: api-gateway-token-review
+    rules:
+      - apiGroups: [authentication.k8s.io]
+        resources: [tokenreviews]
+        verbs: [create]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: api-gateway-token-review
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: api-gateway-token-review
+    subjects:
+      - kind: ServiceAccount
+        name: iam-control
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: api-gateway-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: core-service-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: notification-service-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: user-service-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: control-pods
+      namespace: api-gateway-test
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: api-gateway-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: core-service-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: notification-service-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: user-service-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: control-pods
+      namespace: api-gateway-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: control-pods
+    subjects:
+      - kind: ServiceAccount
+        name: iam-control
+        namespace: api-gateway-test
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-api-server
+      namespace: api-gateway-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-api-server: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+        - to:
+            - ipBlock:
+                cidr: 10.89.1.1/32
+          ports:
+            - protocol: TCP
+              port: 6443
+prod:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: api-gateway-token-review
+    rules:
+      - apiGroups: [authentication.k8s.io]
+        resources: [tokenreviews]
+        verbs: [create]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: api-gateway-token-review
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: api-gateway-token-review
+    subjects:
+      - kind: ServiceAccount
+        name: iam-control
+        namespace: api-gateway
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: api-gateway
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: core-service
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: notification-service
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: user-service
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: control-pods
+      namespace: api-gateway
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: api-gateway
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: core-service
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: notification-service
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: user-service
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: control-pods
+      namespace: api-gateway
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: control-pods
+    subjects:
+      - kind: ServiceAccount
+        name: iam-control
+        namespace: api-gateway
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-api-server
+      namespace: api-gateway
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-api-server: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+        - to:
+            - ipBlock:
+                cidr: 10.89.0.1/32
+            - ipBlock:
+                cidr: 10.89.0.2/32
+            - ipBlock:
+                cidr: 10.89.0.3/32
+          ports:
+            - protocol: TCP
+              port: 6443
+local:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: api-gateway-token-review
+    rules:
+      - apiGroups: [authentication.k8s.io]
+        resources: [tokenreviews]
+        verbs: [create]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: api-gateway-token-review
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: api-gateway-token-review
+    subjects:
+      - kind: ServiceAccount
+        name: iam-control
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: api-gateway-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: core-service-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: notification-service-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: gateway-endpointslices
+      namespace: user-service-test
+    rules:
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: control-pods
+      namespace: api-gateway-test
+    rules:
+      - apiGroups: [""]
+        resources: [pods]
+        verbs: [get, list]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: api-gateway-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: core-service-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: notification-service-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: gateway-endpointslices
+      namespace: user-service-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: gateway-endpointslices
+    subjects:
+      - kind: ServiceAccount
+        name: iam-gateway
+        namespace: api-gateway-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: control-pods
+      namespace: api-gateway-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: control-pods
+    subjects:
+      - kind: ServiceAccount
+        name: iam-control
+        namespace: api-gateway-test
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-api-server
+      namespace: api-gateway-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-api-server: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+        - to:
+            - ipBlock:
+                cidr: 172.16.0.0/12
+            - ipBlock:
+                cidr: 192.168.0.0/16
+          ports:
+            - protocol: TCP
+              port: 6443

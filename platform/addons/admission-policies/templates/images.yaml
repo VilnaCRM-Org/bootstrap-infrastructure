@@ -30,11 +30,12 @@ spec:
         oldObject == null ? [] :
         {{- include "admission-policies.podImages" "oldObject" | nindent 8 }}
     {{- if $service }}
-    # A service runs its own image: the namespace is its name, with -test in test.
+    # A service runs its own image: the namespace is its name, with -test in test. The
+    # image of the gateway has the name of its repository.
     - name: own
       expression: >-
         'ghcr.io/vilnacrm-org/' +
-        {{- include "admission-policies.serviceName" . | nindent 8 }} + '@sha256:'
+        {{- include "admission-policies.repository" . | nindent 8 }} + '@sha256:'
     {{- end }}
   validations:
     - expression: >-

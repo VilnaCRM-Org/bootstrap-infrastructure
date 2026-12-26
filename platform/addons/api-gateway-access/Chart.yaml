@@ -1,0 +1,6 @@
+apiVersion: v2
+name: api-gateway-access
+description: What the API gateway may ask the Kubernetes API, and its network way there. Local chart without an upstream; disabled in every environment.
+type: application
+version: 0.1.0
+appVersion: 0.1.0

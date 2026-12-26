@@ -12,6 +12,7 @@ tenant:
     - valkey
     - valkey-history
     - databases
+    - mail
     - gateway-control
     - external
   kafka: true

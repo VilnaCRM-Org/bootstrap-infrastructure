@@ -114,8 +114,8 @@ spec:
         {{- end }}
         {{- $jobs := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
         {{- range .Values.targets }}
-        {{- if eq .namespace "argo-rollouts-crm" }}
-        {{- $jobs = append $jobs "argo-rollouts-crm-metrics" }}
+        {{- if hasPrefix "argo-rollouts-" .namespace }}
+        {{- $jobs = append $jobs (printf "%s-metrics" .namespace) }}
         {{- end }}
         {{- end }}
         {{- range $job := $jobs }}

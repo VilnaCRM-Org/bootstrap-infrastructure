@@ -1,0 +1,14 @@
+# Rights of the API gateway at the Kubernetes API and its way to it
+# (docs/backend-launch.md, "Rights at the Kubernetes API"). Its own chart cannot have them:
+# the admission policies refuse a service a Role for another namespace, and Argo CD refuses
+# it a Role at all. It gives no right to read a Secret.
+enabled: false
+# API server endpoints that the NetworkPolicy allows; set per environment, the render
+# fails when it is empty.
+apiServer:
+  cidrs: []
+# Namespace of the gateway, set per environment.
+gatewayNamespace: ""
+# Namespaces of the services behind the gateway, in the same environment. The admission
+# policy vilna-tenancy-rbac lists them too (platform/addons/admission-policies).
+upstreams: []

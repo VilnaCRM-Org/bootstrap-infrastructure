@@ -13,7 +13,7 @@ spec:
       app.kubernetes.io/name: victoria-metrics-operator
   endpoints:
     - port: http
-{{- if .Values.services }}
+{{- if or .Values.services .Values.workloads }}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
@@ -50,7 +50,7 @@ spec:
           sourceLabels: [__name__]
           regex: traefik_(router|service)_(requests_total|request_duration_seconds_.+)|traefik_config_.+|process_.+
 {{- end }}
-{{- if has .namespace (list "argo-rollouts" "argo-rollouts-crm") }}
+{{- if hasPrefix "argo-rollouts" .namespace }}
 ---
 # The phase of every Rollout, for the alert CanaryNeedsAttention.
 apiVersion: monitoring.coreos.com/v1

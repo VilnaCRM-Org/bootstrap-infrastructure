@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -120,6 +120,8 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
+    # Only to ask whose token a service has sent (tokenreviews).
+    "api-gateway-access": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "policy-controller": frozenset(
         {
             CLUSTER_KIND_CRD,
@@ -141,18 +143,46 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
 }
+# The add-ons with an Argo Rollouts controller, and the one service whose Rollouts each
+# runs: v1.10.2 watches one namespace or all of them.
+ROLLOUTS_SERVICES: dict[str, str] = {
+    "argo-rollouts": "website",
+    "argo-rollouts-api-gateway": "api-gateway",
+    "argo-rollouts-core-service": "core-service",
+    "argo-rollouts-crm": "crm",
+    "argo-rollouts-notification-service": "notification-service",
+    "argo-rollouts-user-service": "user-service",
+}
+# Services that need a Secret and that the edge does not serve. The gateway is missing
+# on purpose: Traefik reads every Secret of its namespaces (ADR-52).
+SEALED_SERVICES = ("core-service", "notification-service", "user-service")
 # Local add-ons that run no pod, so their pin has no image (PT009).
-ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
-# Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
-# and `argo-rollouts-crm` each write one Role and RoleBinding in the namespace whose
-# Rollouts they run.
+ADDONS_WITHOUT_IMAGE = frozenset(
+    {"namespaces", "admission-policies", "api-gateway-access", "api-gateway-secrets"}
+)
+# Extra destination namespaces per add-on dir (reviewed policy). Each controller of
+# ROLLOUTS_SERVICES writes one Role and RoleBinding in the namespace whose Rollouts it
+# runs.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
-# `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
+# `api-gateway-access` writes the rights of the gateway in its own namespaces and in
+# those of the services behind it.
+# `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`.
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
-    "argo-rollouts": ("website", "website-test"),
-    "argo-rollouts-crm": ("crm", "crm-test"),
+    **{
+        addon: (service, f"{service}-test")
+        for addon, service in ROLLOUTS_SERVICES.items()
+    },
+    "api-gateway-access": (
+        "api-gateway",
+        "api-gateway-test",
+        *(
+            f"{service}{suffix}"
+            for service in SEALED_SERVICES
+            for suffix in ("", "-test")
+        ),
+    ),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
@@ -164,14 +194,35 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "website-test",
     ),
     "replicator": ("edge",),
-    "sealed-secrets": ("kube-system", "cert-manager", "observability"),
+    "sealed-secrets": (
+        "kube-system",
+        "cert-manager",
+        "observability",
+        *(
+            f"{service}{suffix}"
+            for service in SEALED_SERVICES
+            for suffix in ("", "-test")
+        ),
+    ),
     "status-page": ("crm-test", "edge", "holding-page", "website-test"),
+}
+# The only objects besides RBAC that an add-on may write outside its own namespace
+# (PT015). platform/rbac/<dir>.yaml pins the spec of a NetworkPolicy.
+ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
+    # The way of the gateway to the API server.
+    "api-gateway-access": frozenset(
+        {
+            "NetworkPolicy/api-gateway/egress-api-server",
+            "NetworkPolicy/api-gateway-test/egress-api-server",
+        }
+    ),
 }
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
-    "argo-rollouts",
-    "argo-rollouts-crm",
+    *ROLLOUTS_SERVICES,
+    "api-gateway-access",
+    "api-gateway-secrets",
     "cert-manager",
     "cluster-view",
     "edge",
@@ -183,12 +234,15 @@ RBAC_PINNED = (
 )
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
-# PT017: only the test cluster may have the status page and the uptime page. Each entry
-# is an add-on and the switch in its values that must stay off in prod.
+# PT017: only the test cluster may have the status page, the uptime page and the mail
+# catcher. Each entry is an add-on and the switch in its values that must stay off in
+# prod.
 TEST_ONLY_SWITCHES = (
     ("argocd", ("argo-cd", "statusPageReader", "enabled")),
     ("cloudflared", ("statusPage", "enabled")),
     ("cloudflared", ("uptimePage", "enabled")),
+    ("mail-test", ("enabled",)),
+    ("namespaces", ("namespaces", "mail-test", "enabled")),
     ("namespaces", ("namespaces", "status-page", "enabled")),
     ("namespaces", ("namespaces", "uptime-page", "enabled")),
     ("status-page", ("enabled",)),
@@ -388,18 +442,19 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# PT012 lets four files name the API group of Argo CD and the Rollouts, and only as the
-# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The fifth may
-# name the label that Argo Rollouts sets on the pods of an analysis Job.
-ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
-CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
+# PT012 lets the files with the Roles of the controllers and of the two readers name the
+# API group of the Rollouts CRDs, and only as the apiGroups of a rule; PT015 pins the
+# resources and verbs of these rules. The load Job policy may name the label that
+# Argo Rollouts sets on the pods of an analysis Job.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
-    ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
-    CRM_RBAC_FILE: _ARGO_RBAC_GROUP,
+    **{
+        f"{ADDONS_DIR}/{addon}/templates/rbac.yaml": _ARGO_RBAC_GROUP
+        for addon in ROLLOUTS_SERVICES
+    },
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
     LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
@@ -1006,7 +1061,7 @@ def _values(ck: Checker, name: str, env: str = "") -> dict[Any, Any]:
 
 
 def _check_test_only(ck: Checker) -> None:
-    """PT017: prod keeps every part of the two pages off, with a literal false."""
+    """PT017: prod keeps every part of a test-only add-on off, with a literal false."""
     for name, path in TEST_ONLY_SWITCHES:
         merged = _merge(_values(ck, name), _values(ck, name, "prod"))
         parent = _dig(merged, *path[:-1])
@@ -1014,7 +1069,7 @@ def _check_test_only(ck: Checker) -> None:
         # A missing switch is off in the chart; a null or a 0 is no reviewed "off".
         if switches.get(path[-1], False) is not False:
             file = f"{ADDONS_DIR}/{name}/values-prod.yaml"
-            message = "must stay false: this page is only for the test cluster"
+            message = "must stay false: this part is only for the test cluster"
             ck.add("PT017", file, ".".join(path), message)
 
 
@@ -2997,16 +3052,33 @@ def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
     return sorted(found)
 
 
+def _foreign_policies(
+    docs: Iterable[Any], allowed: Collection[str]
+) -> dict[tuple[str, ...], Any]:
+    """Return the specs of the allowed NetworkPolicies, which are pinned like RBAC."""
+    found: dict[tuple[str, ...], list[Any]] = {}
+    for doc in _objects(docs):
+        meta = doc.get("metadata") or {}
+        key = (str(doc.get("kind")), str(meta.get("namespace")), str(meta.get("name")))
+        if doc.get("kind") == "NetworkPolicy" and "/".join(key) in allowed:
+            found.setdefault(key, []).append(doc.get("spec"))
+    return found
+
+
 def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]:
-    """Why the rendered objects of an add-on break its RBAC pins (PT015)."""
-    got, want = _rbac_objects(docs, name), _rbac_objects(reviewed or [], name)
+    """Why the rendered objects of an add-on break its pins (PT015)."""
+    allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
+    got, want = (
+        _rbac_objects(items, name) | _foreign_policies(items, allowed)
+        for items in (docs, reviewed or [])
+    )
     keys = got.keys() | want.keys()
     changed = {key for key in keys if got.get(key) != want.get(key)}
     problems = [
         f"{'/'.join(filter(None, key))} differs from the render"
         for key in sorted(changed)
     ]
-    for item in _foreign_objects(docs, name):
+    for item in (i for i in _foreign_objects(docs, name) if i not in allowed):
         problems.append(f"{item} is not allowed outside the namespace {name}")
     return problems
 

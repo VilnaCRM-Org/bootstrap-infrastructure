@@ -87,7 +87,7 @@ A release is refused unless every commit of `main` up to it is one of these:
 | Commit | Accepted when |
 | --- | --- |
 | Merge of a pull request to `main` | A person whom `MERGERS` of `scripts/_release_origin.py` names for this service merged it, and not through auto-merge. An approval is not required |
-| Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the `version` line of `package.json`; every other byte stays the same |
+| Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the version; every other byte stays the same. The version is the `version` line of `package.json`, or for a Rust service the one of the workspace in `Cargo.toml` and of its own packages in `Cargo.lock` |
 | Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
 
 The check starts at the release that `deploy/prod` names, because that history was already checked and only
@@ -411,7 +411,8 @@ has no pull request, so nothing after it can be released until `BASELINES` is mo
 ## Manual run
 
 A maintainer can start the workflow with optional inputs. One run serves one service: `service` names it, and without a
-choice it is `website`. For the CRM choose `crm`. `source-sha`
+choice it is `website`. For the CRM choose `crm`. The backend services are in the list too, and are refused until their
+[baseline](backend-launch.md#order-in-test) is set. `source-sha`
 releases that published commit of `main` instead of the newest one; it must still be newer than the released commit.
 A third one, `allow-stale-predecessor`, is only for [an urgent fix](#an-image-keeps-the-files-of-the-last-release).
 There is no input for a digest.
