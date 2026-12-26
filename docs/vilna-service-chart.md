@@ -8,13 +8,15 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.9.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.11.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
 PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
-absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.9.0 adds the shadow
-canary (S37.7), off by default.
+absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.11.0 adds the shadow
+canary (S37.7), off by default. 0.9.0 is kept for Kafka
+([pull request 902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)) and 0.10.0 for the egress class
+`mail` ([pull request 910](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/910)).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -1130,13 +1132,13 @@ cosign on the runner.
 | --- | --- | --- |
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
-| 0.9.0 | - | Not published yet |
+| 0.11.0 | - | Not published yet |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
 of the edge.
 
-### Upgrade from 0.8.0 to 0.9.0
+### Upgrade from 0.8.0 to 0.11.0
 
 Pin the new version and its digest. Nothing else changes until `canary.shadow.enabled` is set.
 

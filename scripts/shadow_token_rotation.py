@@ -7,7 +7,7 @@
   early breaks nothing: the holder still has the old value, which stays valid.
 * ``repeat`` is for a run that ended between the merge and the holder: it replaces only
   ``current``, so the old value of the holder stays valid.
-* ``retire`` opens the pull request that ends the old value, 24 hours later.
+* ``retire`` opens the pull request that ends the old value, on the second day after.
 * ``check`` fails when a token is older than 30 days. It needs no secret.
 
 docs/shadow-canary.md has the setup. ``shadow-token-rotation.yml`` runs this file.
@@ -27,6 +27,7 @@ import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from http.client import HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -168,18 +169,27 @@ class Guard:
     header: str
 
     def accepts(self, value: str) -> bool:
-        """Return whether the guard lets the value pass; no redirect gets it."""
+        """Return whether the guard lets the value pass, and refuses a random one.
+
+        Without the second an answer of Cloudflare could look like one of the guard.
+        """
+        if self._ask(secrets.token_hex(32)) != 403:
+            return False
+        status = self._ask(value)
+        return 200 <= status < 400 or status == 404
+
+    def _ask(self, value: str) -> int:
+        """Return the status, or 0 without an answer; no redirect gets the value."""
         request = urllib.request.Request(  # noqa: S310  # nosec B310 - fixed https URL
             self.url, headers={self.header: value, "User-Agent": "release-automation"}
         )
         try:
             with self.opener(request, timeout=15):
-                return True
+                return 200
         except urllib.error.HTTPError as error:
-            # A redirect and a 404 come from behind the guard; 5xx says nothing.
-            return error.code < 500 and error.code != 403
-        except OSError:
-            return False
+            return error.code
+        except (OSError, HTTPException):
+            return 0
 
 
 @dataclass(frozen=True)
@@ -287,7 +297,8 @@ class Rotation:
             return f"{self.token} has no old value; nothing to do"
         issued = self.tokens.dates().get(self.token)
         if issued is None or self.today < issued + OVERLAP:
-            raise RotationError(f"the old value of {self.token} is needed for 24 hours")
+            day = "?" if issued is None else issued + OVERLAP
+            raise RotationError(f"the old value of {self.token} is needed until {day}")
         number = self.propose(proposal, {**sealed, "previous": ""}, "retire")
         return f"https://github.com/{HERE}/pull/{number} ends the old value"
 
@@ -303,6 +314,9 @@ class Rotation:
         sealed = self.tokens.sealed(self.token)
         if sealed["previous"] and not repeat:
             raise RotationError(f"retire the old value of {self.token} first")
+        if repeat and not sealed["previous"]:
+            # It would end the only value that the holder has.
+            raise RotationError(f"nothing of {self.token} to repeat: start `rotate`")
         value = secrets.token_hex(32)
         # Before anything else: the log of the run replaces the value from here on.
         print(f"::add-mask::{value}", flush=True)
@@ -318,9 +332,10 @@ class Rotation:
             )
         if not proposal.until(lambda: guard.accepts(value) or None, GUARD_WAIT):
             raise RotationError(
-                "the guard does not accept the new value. The holder keeps the old one,"
-                " which is still valid. Look at the SealedSecret shadow-guard, then"
-                " start the run with `repeat`"
+                "the guard does not accept the new value. The holder keeps the one it"
+                " has: the old one is still valid, but one from a rotation that had"
+                " finished is not. Look at the SealedSecret shadow-guard, then start"
+                " the run with `repeat`"
             )
         give(value)
         return f"{self.token} in {self.tokens.environment} is new; retire the old value"

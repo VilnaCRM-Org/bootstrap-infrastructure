@@ -198,6 +198,10 @@ fn a_kill_without_effect_is_requested_again_until_the_registry_shows_it() {
         assert_eq!(outcome(&report).0, Outcome::KillRequested);
         assert_eq!((job.kills(), report.errors.len()), (kills, errors), "{hour}");
     }
+    // Between two requests the error stays, or no alert would ever see it.
+    let report = job.run("2027-01-12T15:05:00Z", rules());
+    assert_eq!((job.kills(), report.errors.len()), (4, 1));
+    assert!(report.errors[0].contains("still in the registry after 3 kills"));
     assert!(job.run("2027-01-12T16:00:00Z", Vec::new()).experiments.is_empty());
     assert_eq!(job.kills(), 4);
 }
@@ -315,7 +319,10 @@ fn an_ended_experiment_with_few_users_is_inconclusive_and_one_without_any_is_sil
     assert!(body.contains("**Inconclusive:**"), "{body}");
     let job = Job::new("result-none");
     job.run(DAY_2, registry(|_| {}));
-    job.run("2027-01-13T00:00:00Z", Vec::new());
+    // Also when its last day ended it.
+    job.run("2027-01-25T00:00:00Z", registry(|_| {}));
+    assert_eq!(job.kills(), 1);
+    job.run("2027-01-25T01:00:00Z", Vec::new());
     assert!(job.platform.posts.borrow().is_empty());
 }
 
@@ -387,6 +394,21 @@ fn without_a_number_in_the_registry_a_variant_needs_100_users() {
     assert_eq!(outcome(&job.run(DAY_2, rules())).0, Outcome::Inconclusive);
     job.add(&users(100));
     assert_eq!(outcome(&job.run(DAY_2, rules())).0, Outcome::Running);
+}
+
+#[test]
+fn invented_users_do_not_fill_the_memory() {
+    let job = Job::new("many_users");
+    let count = u32::try_from(experiment::MAX_USERS).unwrap() + 5;
+    let lines = (0..count).map(|user| event(user, "blue", |_| {})).collect::<Vec<_>>();
+    job.add(&lines);
+    job.run("2027-01-13T10:00:00Z", registry(|_| {}));
+    let state = ab_analysis::state::State::load(&job.folder.join("state.json")).unwrap();
+    let blue = &state.experiments.values().next().unwrap().variants["blue"];
+    assert_eq!(blue.users.len(), experiment::MAX_USERS);
+    assert_eq!(blue.evaluations, u64::from(count));
+    job.run("2027-01-14T10:00:00Z", Vec::new());
+    assert!(job.platform.posts.borrow()[0].body.contains("| 50005 | 50000 or more |"));
 }
 
 #[test]
@@ -759,6 +781,8 @@ fn the_program_writes_its_report() {
     let (state, report) = (path("state.json"), path("report.json"));
     let (store, _requests) = server(vec![(204, String::new())]);
     let arguments = [
+        "--environment",
+        "prod",
         "--experiments",
         &experiments,
         "--events",
@@ -781,15 +805,24 @@ fn the_program_writes_its_report() {
     // Kafka that cannot be reached is an error of the run, but the run goes on.
     let folder = job.folder.display().to_string();
     let mut kafka = arguments.to_vec();
-    kafka[3] = "kafka://reader@127.0.0.1:1/flags.evaluations.v1";
+    kafka[5] = "kafka://reader@127.0.0.1:1/flags.evaluations.v1";
     assert_eq!(run(&kafka).status.code(), Some(1));
     kafka.extend(["--kafka-credentials", folder.as_str()]);
     fs::remove_file(&report).unwrap();
     assert_eq!(run(&kafka).status.code(), Some(1));
     let written: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
     assert_eq!(written["errors"][0], "the credential file password of Kafka is missing");
-    assert_eq!(run(&arguments[..11]).status.code(), Some(1));
-    assert_eq!(run(&arguments[..10]).status.code(), Some(1));
+    let mut other = arguments.to_vec();
+    other[1] = "test";
+    fs::remove_file(&state).unwrap();
+    run(&other);
+    let written: Value = serde_json::from_str(&fs::read_to_string(&report).unwrap()).unwrap();
+    assert_eq!(written["experiments"], json!([]));
+    other[1] = "local";
+    let output = String::from_utf8(run(&other).stderr).unwrap();
+    assert!(output.contains("--environment must be test or prod"));
+    assert_eq!(run(&arguments[..13]).status.code(), Some(1));
+    assert_eq!(run(&arguments[..12]).status.code(), Some(1));
     assert_eq!(run(&["--odd"]).status.code(), Some(1));
 }
 

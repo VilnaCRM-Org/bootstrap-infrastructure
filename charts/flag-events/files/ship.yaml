@@ -75,11 +75,14 @@ sinks:
     message_timeout_ms: 0
     acknowledgements:
       enabled: true
-    # About 700 000 events on the disk of the node. The relay never waits for it. When it is
-    # full, the new events are dropped and counted.
+    # Without this limit 50 000 waiting events are in memory too, and the pod is killed.
+    librdkafka_options:
+      queue.buffering.max.messages: "5000"
+    # 256 MiB of events on the disk of the node: Vector keeps 128 MiB of the size free. The
+    # relay never waits for it. When it is full, the new events are dropped.
     buffer:
       type: disk
-      max_size: 268435488
+      max_size: 402653216
       when_full: drop_newest
   exporter:
     type: prometheus_exporter

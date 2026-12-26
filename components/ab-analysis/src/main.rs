@@ -11,8 +11,15 @@ use ab_analysis::{
 };
 use jiff::Timestamp;
 
-const OPTIONS: [&str; 6] =
-    ["--experiments", "--events", "--state", "--report", "--metrics-url", "--credentials"];
+const OPTIONS: [&str; 7] = [
+    "--environment",
+    "--experiments",
+    "--events",
+    "--state",
+    "--report",
+    "--metrics-url",
+    "--credentials",
+];
 
 const MORE: [&str; 2] = ["--api-url", "--kafka-credentials"];
 
@@ -61,9 +68,17 @@ fn run(args: impl Iterator<Item = String>) -> Result<Vec<String>> {
         agent,
         now: Timestamp::now,
     };
+    // The registry lists test and prod, and each cluster sees only its own events. Without
+    // this the job of test would end an experiment of prod and post an empty result.
+    let environment = option("--environment");
+    if !["test", "prod"].contains(&environment) {
+        return Err("--environment must be test or prod".to_owned());
+    }
+    let mut experiments = experiment::parse(&registry)?;
+    experiments.retain(|experiment| experiment.environment == environment);
     let mut report = analysis::run(
         Timestamp::now(),
-        experiment::parse(&registry)?,
+        experiments,
         Path::new(option("--state")),
         events.as_mut(),
         &metrics,

@@ -86,7 +86,7 @@
               }
             }
           },
-          "minimumSampleSize": { "type": "integer", "minimum": 1 }
+          "minimumSampleSize": { "type": "integer", "minimum": 1, "maximum": 50000 }
         }
       }
     }

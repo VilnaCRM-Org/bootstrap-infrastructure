@@ -52,6 +52,19 @@ def test_the_shipper_never_drops_an_event_because_of_time() -> None:
     assert sink["message_timeout_ms"] == 0
     assert sink["buffer"]["type"] == "disk"
     assert sink["buffer"]["when_full"] == "drop_newest"
+    # Measured with Vector 0.63: it keeps 128 MiB of the size free.
+    assert sink["buffer"]["max_size"] == 384 * 1024 * 1024 + 32
+    assert sink["librdkafka_options"] == {"queue.buffering.max.messages": "5000"}
+
+
+def test_every_alert_of_the_shipper_uses_a_number_that_is_kept() -> None:
+    rules = (CHART / "files" / "alerts.yaml").read_text(encoding="utf-8")
+    monitor = (CHART / "templates" / "monitoring.yaml").read_text(encoding="utf-8")
+    kept = re.search(r"regex: (vector_.*)", monitor)
+    assert kept
+    used = set(re.findall(r"\bvector_[a-z_]+", rules))
+    assert len(used) > 3
+    assert [name for name in sorted(used) if not re.fullmatch(kept[1], name)] == []
 
 
 def test_the_shipper_and_the_schema_have_the_same_fields() -> None:

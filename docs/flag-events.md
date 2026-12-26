@@ -25,12 +25,12 @@ flowchart LR
 
 | Case | Result |
 | --- | --- |
-| Kafka is down | The flags go on. Up to 256 MiB of events, about 700,000, wait on the disk of the node |
-| The buffer is full | **New** events are dropped, and the alert `FlagEventsDropped` fires. S37.11 asks to drop the oldest, which Vector cannot do |
+| Kafka is down | The flags go on. Up to 256 MiB of events, about 750,000, wait on the disk of the node |
+| The buffer is full | **New** events are dropped, and the alert `FlagEventsDropped` fires. Vector has no counter for them; the alert compares what came in with what the buffer took. S37.11 asks to drop the oldest, which Vector cannot do |
 | The shipper restarts | It goes on where it stopped. A few events can arrive twice. Users are counted once |
 | The node deletes the log first | These events are lost, and nobody can count them. This needs a shipper that is down for long: `FlagEventsShipperDown` fires after 10 minutes |
 | A line breaks the contract | It is not sent, and `FlagEventsUnreadable` fires. The usual cause is a service that sends a plain user name |
-| The analysis was down longer than Kafka keeps events | It reports the number of lost events as an error |
+| The analysis was down longer than Kafka keeps events | It reports the number of lost events as an error, and `ABAnalysisEventsLost` fires |
 
 ## What the relay needs
 
@@ -73,7 +73,10 @@ For the owner. First in test, one step at a time.
 7. Check: ask the relay once, and read the topic. The record has the form of
    [the example](../components/ab-analysis/schema/examples/valid/evaluation.json).
 
-Then the analysis:
+Then the analysis. **Decide first where it runs.** It holds the key of `vilna-dispatch`, and here it shares a `privileged`
+namespace with the shipper: whoever may create a pod in it can take the node and the key. Better is a namespace of its own
+with the level `restricted`. The chart cannot do that yet. It is a small change of `templates/analysis.yaml`, its network
+policies and its alerts.
 
 1. The registry runs ([Experiments](experiments.md#switch-it-on)), and the App `vilna-dispatch` exists
    ([QA hooks](qa-hooks.md#create-the-apps)).

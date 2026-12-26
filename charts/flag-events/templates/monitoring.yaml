@@ -12,7 +12,7 @@ spec:
       # Without this Vector has over a thousand series on each node.
       metricRelabelings:
         - sourceLabels: [__name__]
-          regex: vector_(buffer_size_(bytes|events)|buffer_discarded_events_total|component_(errors|discarded_events|sent_events)_total)
+          regex: vector_(buffer_size_(bytes|events)|buffer_received_events_total|component_(errors|discarded_events|sent_events)_total)
           action: keep
 ---
 apiVersion: monitoring.coreos.com/v1

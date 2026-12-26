@@ -8,7 +8,7 @@ use serde::Serialize;
 use crate::{
     Result,
     event::{self, Event},
-    experiment::{Experiment, Variant},
+    experiment::{Experiment, MAX_USERS, Variant},
     github::{KillRequest, Platform, Post},
     metrics::Metrics,
     source::EventSource,
@@ -121,9 +121,6 @@ pub fn run(
         let requests = tracked.kill.as_ref().map_or(0, |kill| kill.requests);
         let waiting = tracked.kill.as_ref().is_some_and(|kill| now < kill.requested_at + ASK_AGAIN);
         if outcome == Outcome::KillRequested && !waiting {
-            if requests >= TOO_MANY {
-                errors.push(format!("{id}: still in the registry after {requests} kills"));
-            }
             match platform.kill(&request(&tracked.experiment, &reason)) {
                 Ok(()) => {
                     let kill =
@@ -139,7 +136,13 @@ pub fn run(
                 }
             }
         }
-        findings.push(finding(&state.experiments[&id], outcome, reason));
+        let tracked = &state.experiments[&id];
+        // In every run, not only when it asks again: the alert needs an error that stays.
+        if let Some(kill) = tracked.kill.as_ref().filter(|kill| kill.requests > TOO_MANY) {
+            let earlier = kill.requests - 1;
+            errors.push(format!("{id}: still in the registry after {earlier} kills"));
+        }
+        findings.push(finding(tracked, outcome, reason));
     }
     state.save(state_file)?;
     Ok(Report { generated_at: now, events, experiments: findings, errors })
@@ -152,8 +155,8 @@ fn update(state: &mut State, registry: Vec<Experiment>) {
     let gone: Vec<String> =
         state.experiments.keys().filter(|id| !current.contains(id)).cloned().collect();
     for tracked in gone.iter().filter_map(|id| state.experiments.remove(id)) {
-        // An experiment that was taken back before anybody saw it has no result.
-        if !tracked.variants.is_empty() || tracked.kill.is_some() {
+        // An experiment that nobody saw has no result.
+        if !tracked.variants.is_empty() {
             state.ended.push(tracked);
         }
     }
@@ -218,7 +221,9 @@ fn count(state: &mut State, event: &Event, events: &mut Events) {
     events.counted += 1;
     let count = tracked.variants.entry(data.variant.clone()).or_default();
     count.evaluations += 1;
-    count.users.insert(data.targeting_key_hash[..16].to_owned());
+    if count.users.len() < MAX_USERS {
+        count.users.insert(data.targeting_key_hash[..16].to_owned());
+    }
 }
 
 fn judge(
@@ -308,7 +313,9 @@ fn result(tracked: &Tracked) -> Post {
     for summary in summaries(tracked) {
         let control = if summary.control { " (control)" } else { "" };
         let name = summary.name.replace(['`', '|', '\n'], " ");
-        body += &format!("| `{name}`{control} | {} | {} |\n", summary.evaluations, summary.users);
+        let more = if summary.users == MAX_USERS { " or more" } else { "" };
+        body +=
+            &format!("| `{name}`{control} | {} | {}{more} |\n", summary.evaluations, summary.users);
     }
     body += &format!(
         "\nForced evaluations of testers, not counted above: {}. This job names no winner: \

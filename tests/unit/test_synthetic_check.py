@@ -6,6 +6,7 @@ import base64
 import gzip
 import io
 import json
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -44,6 +45,9 @@ def leaks(folder: Path, *more: str) -> int:
         *(base64.b64encode(b"a" * shift + TOKEN + b"tail") for shift in range(3)),
         gzip.compress(b"log " + TOKEN),
         zipped("trace.network", TOKEN),
+        b'<script>r = "data:application/zip;base64,'
+        + base64.b64encode(gzip.compress(b"log " + TOKEN))
+        + b'"</script>',
         zipped("inner.zip", zipped("a.har", gzip.compress(TOKEN))),
     ],
 )
@@ -93,7 +97,74 @@ def test_a_large_member_is_refused_before_it_is_read(
 ) -> None:
     monkeypatch.setattr(check, "MAX_FILE", 10)
     with pytest.raises(check.CheckError, match="too large"):
-        list(check.holding("a", zipped("b", b"a" * 11), [TOKEN]))
+        list(check.Search([TOKEN]).holding("a", zipped("b", b"a" * 11)))
+
+
+@pytest.mark.parametrize(("limit", "value"), [("MAX_UNPACKED", 25), ("MAX_FILES", 2)])
+def test_all_archives_together_have_one_limit(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch, limit: str, value: int
+) -> None:
+    monkeypatch.setattr(check, limit, value)
+    for name in ("a", "b"):
+        (tmp_path / name).write_bytes(gzip.compress(b"a" * 10))
+    assert leaks(tmp_path) == 0
+    (tmp_path / "c").write_bytes(zipped("c", b"a" * 10))
+    assert leaks(tmp_path) == 1
+    assert "c: too large" in capsys.readouterr().err
+
+
+def test_an_error_of_the_system_prints_no_token(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / f"{TOKEN.decode()}.log"
+    path.write_bytes(b"nothing")
+    real = Path.open
+
+    def refuse(self: Path, *args: Any, **more: Any) -> Any:
+        if self == path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **more)
+
+    monkeypatch.setattr(Path, "open", refuse)
+    assert leaks(tmp_path) == 1
+    text = capsys.readouterr().err
+    assert "[token].log: cannot be read" in text and TOKEN.decode() not in text
+
+
+def test_a_folder_that_cannot_be_read_fails(
+    tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "a.log").write_bytes(b"nothing")
+    folder = tmp_path / TOKEN.decode()
+    folder.mkdir()
+    real = os.scandir
+
+    def refuse(path: Any) -> Any:
+        if str(path) == str(folder):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", refuse)
+    assert leaks(tmp_path) == 1
+    text = capsys.readouterr().err
+    assert "/[token]: Permission denied" in text and TOKEN.decode() not in text
+
+
+def test_a_path_that_does_not_exist_fails(tmp_path: Path, capsys: Any) -> None:
+    (tmp_path / "a.log").write_bytes(b"nothing")
+    assert leaks(tmp_path, str(tmp_path / "tpyo")) == 1
+    assert "tpyo: No such file" in capsys.readouterr().err
+
+
+def test_a_token_in_a_name_is_found_and_not_printed(
+    tmp_path: Path, capsys: Any
+) -> None:
+    name = f"trace?token={TOKEN.decode()}\n::warning::x%0Ay"
+    (tmp_path / "report").write_bytes(zipped(name, b"nothing"))
+    assert leaks(tmp_path) == 1
+    text = capsys.readouterr().err
+    assert "report!trace?token=[token]?::warning::x%250Ay\n" in text
+    assert TOKEN.decode() not in text and text.count("\n") == 2
 
 
 def test_the_token_file_must_hold_a_token(tmp_path: Path, capsys: Any) -> None:

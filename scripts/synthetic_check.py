@@ -4,6 +4,7 @@
 * ``leaks`` looks for the values of the shadow tokens in logs, traces, HAR files and
   exported issues, also base64-encoded and inside zip and gzip files. It prints names of
   files only. A file that it cannot open fails the check.
+  It does not find what somebody hides on purpose in a forged zip.
 * ``page`` reads the HAR file of pages that a browser loaded with the cookie
   ``vilna_synthetic=qa-agent``. Then a page loads no analytics, tags its Sentry events,
   and no header of ours leaves our hosts. A host that is not named here fails, so a new
@@ -19,13 +20,16 @@ import base64
 import gzip
 import io
 import json
+import lzma
+import os
 import re
 import sys
 import zipfile
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
+from itertools import chain
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from urllib.parse import urlsplit
 
 from _site_probe import SITES
@@ -39,9 +43,21 @@ OWN = ("api", "flags")
 SENTRY = re.compile(r"(?:[a-z0-9-]+\.)*ingest(?:\.[a-z]{2})?\.sentry\.io|sentry\.io")
 # Only these items of an envelope have tags. A session or a report of losses has none.
 TAGGED = {"event", "transaction"}
+EMBEDDED = re.compile(rb";base64,([A-Za-z0-9+/]{20,}={0,2})")
 MAX_FILE = 256 * 1024 * 1024
+# For all files that one search unpacks, so a small archive cannot cost hours.
+MAX_UNPACKED = 1024 * 1024 * 1024
+MAX_FILES = 100_000
 MAX_DEPTH = 4
-UNREADABLE = (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError, OSError)
+UNREADABLE = (
+    zipfile.BadZipFile,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    RuntimeError,
+    UnicodeDecodeError,
+    OSError,
+)
 
 
 class CheckError(Exception):
@@ -61,35 +77,97 @@ def forms(token: bytes) -> list[bytes]:
     return found
 
 
-def _packed(name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
-    """Yield the files inside a zip or gzip file, each within the limit of size."""
-    try:
-        if data.startswith(b"\x1f\x8b"):
-            with gzip.open(io.BytesIO(data)) as handle:
+class Search:
+    """Looks for byte texts in files, with one limit for all that it unpacks."""
+
+    def __init__(self, wanted: Sequence[bytes]) -> None:
+        self.wanted = wanted
+        self.bytes_left, self.files_left = MAX_UNPACKED, MAX_FILES
+
+    def hide(self, name: str) -> str:
+        """Return a name that is safe to print: no token, no line break."""
+        raw = name.encode("utf-8", "surrogateescape")
+        for item in self.wanted:
+            raw = raw.replace(item, b"[token]")
+        text = raw.decode("utf-8", "replace").replace("%", "%25")
+        return "".join(char if char.isprintable() else "?" for char in text)
+
+    def read(self, path: Path) -> bytes:
+        """Return the content; no error names a token that is in the path."""
+        try:
+            with path.open("rb") as handle:
                 content = handle.read(MAX_FILE + 1)
-            if len(content) > MAX_FILE:
-                raise CheckError(f"{name}: too large")
-            yield f"{name}!", content
-        elif zipfile.is_zipfile(io.BytesIO(data)):
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                if sum(item.file_size for item in archive.infolist()) > MAX_FILE:
-                    raise CheckError(f"{name}: too large")
-                for item in archive.infolist():
-                    yield f"{name}!{item.filename}", archive.read(item)
-    except UNREADABLE:
-        raise CheckError(f"{name}: cannot be opened") from None
+        except OSError:
+            raise CheckError(f"{self.hide(str(path))}: cannot be read") from None
+        if len(content) > MAX_FILE:
+            raise CheckError(f"{self.hide(str(path))}: too large")
+        return content
+
+    def _unpack(self, name: str, handle: IO[bytes]) -> bytes:
+        """Return one member, and never read more than the limits allow."""
+        content = handle.read(min(MAX_FILE, self.bytes_left) + 1)
+        self._take(name, len(content))
+        if len(content) > MAX_FILE:
+            raise CheckError(f"{self.hide(name)}: too large")
+        return content
+
+    def _take(self, name: str, size: int) -> None:
+        self.bytes_left -= size
+        self.files_left -= 1
+        if self.bytes_left < 0 or self.files_left < 0:
+            raise CheckError(f"{self.hide(name)}: too large")
+
+    def _packed(self, name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
+        """Yield the files inside a zip or gzip file."""
+        try:
+            if data.startswith(b"\x1f\x8b"):
+                with gzip.open(io.BytesIO(data)) as handle:
+                    content = self._unpack(name, handle)
+                yield f"{name}!", content
+            elif zipfile.is_zipfile(io.BytesIO(data)):
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    for item in archive.infolist():
+                        with archive.open(item) as handle:
+                            content = self._unpack(name, handle)
+                        yield f"{name}!{item.filename}", content
+        except UNREADABLE:
+            raise CheckError(f"{self.hide(name)}: cannot be opened") from None
+
+    def _embedded(self, name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
+        """Yield the files in base64, as the zip in the HTML report of Playwright."""
+        for found in EMBEDDED.finditer(data):
+            text = found.group(1)
+            content = base64.b64decode(text[: len(text) // 4 * 4])
+            self._take(name, len(content))
+            yield f"{name}!base64", content
+
+    def holding(self, name: str, data: bytes, depth: int = 0) -> Iterator[str]:
+        """Yield the printable name of each file with a hit in its name or content."""
+        raw = name.encode("utf-8", "surrogateescape")
+        if any(item in data or item in raw for item in self.wanted):
+            yield self.hide(name)
+        for inner, content in chain(
+            self._packed(name, data), self._embedded(name, data)
+        ):
+            if depth == MAX_DEPTH:
+                raise CheckError(f"{self.hide(name)}: packed too deeply")
+            yield from self.holding(inner, content, depth + 1)
 
 
-def holding(
-    name: str, data: bytes, wanted: Sequence[bytes], depth: int = 0
-) -> Iterator[str]:
-    """Yield the name of each file that holds one of the byte texts."""
-    if any(item in data for item in wanted):
-        yield name
-    for inner, content in _packed(name, data):
-        if depth == MAX_DEPTH:
-            raise CheckError(f"{name}: packed too deeply")
-        yield from holding(inner, content, wanted, depth + 1)
+def _refuse(error: OSError) -> None:
+    raise error
+
+
+def _files(roots: Sequence[Path], own: set[Path]) -> Iterator[Path]:
+    """Yield the files; a folder that cannot be read is an error, never skipped."""
+    for root in roots:
+        root.stat()
+        names = [root]
+        for folder, _, files in os.walk(root, onerror=_refuse):
+            names += [Path(folder, name) for name in sorted(files)]
+        yield from (
+            path for path in names if path.is_file() and path.resolve() not in own
+        )
 
 
 def leaks(token_files: Sequence[Path], roots: Sequence[Path]) -> list[str]:
@@ -100,19 +178,17 @@ def leaks(token_files: Sequence[Path], roots: Sequence[Path]) -> list[str]:
         if not TOKEN_RE.fullmatch(token):
             raise CheckError(f"{path} holds no token of 64 hex digits")
         wanted += forms(token)
-    own = {path.resolve() for path in token_files}
-    found: list[str] = []
-    seen = 0
-    for root in roots:
-        for path in [root, *sorted(root.rglob("*"))]:
-            if not path.is_file() or path.resolve() in own:
-                continue
-            seen += 1
-            if path.stat().st_size > MAX_FILE:
-                raise CheckError(f"{path}: too large")
-            found += holding(str(path), path.read_bytes(), wanted)
-    if not seen:
+    search = Search(wanted)
+    try:
+        files = list(_files(roots, {path.resolve() for path in token_files}))
+    except OSError as error:
+        name = search.hide(str(error.filename))
+        raise CheckError(f"{name}: {error.strerror}") from None
+    if not files:
         raise CheckError("there is no file to search")
+    found: list[str] = []
+    for path in files:
+        found += search.holding(str(path), search.read(path))
     return found
 
 
@@ -155,22 +231,26 @@ def _request(request: Mapping[str, Any], own: set[str], allowed: set[str]) -> st
     return "" if host in allowed else f"{host} is no host of ours and not allowed"
 
 
+def _visits(requests: Sequence[Mapping[str, Any]], sites: set[str]) -> Iterator[str]:
+    """Yield what is wrong with the cookies of the requests to the site."""
+    pages = [item for item in requests if urlsplit(item["url"]).hostname in sites]
+    if not pages:
+        yield "the file has no request to the site"
+    if any(_pairs(item["cookies"]).get(COOKIE[0]) != COOKIE[1] for item in pages):
+        yield f"a request to the site had no cookie {'='.join(COOKIE)}"
+
+
 def page(har: Any, service: str, environment: str, allowed: set[str]) -> list[str]:
     """Return the problems of the pages in a HAR file."""
     sites = set(SITES[service][environment])
     own = sites | {f"{name}.{DOMAINS[environment]}" for name in OWN}
     try:
         requests = [entry["request"] for entry in har["log"]["entries"]]
-        pages = [item for item in requests if urlsplit(item["url"]).hostname in sites]
-        problems = [_request(item, own, allowed) for item in requests]
-        cookies = [_pairs(item["cookies"]) for item in pages]
+        problems = {_request(item, own, allowed) for item in requests}
+        problems |= set(_visits(requests, sites))
     except (KeyError, TypeError, ValueError, AttributeError):
         raise CheckError("the HAR file cannot be read") from None
-    if not pages:
-        problems.append("the file has no request to the site")
-    if any(found.get(COOKIE[0]) != COOKIE[1] for found in cookies):
-        problems.append(f"a request to the site had no cookie {'='.join(COOKIE)}")
-    return sorted({item for item in problems if item})
+    return sorted(problems - {""})
 
 
 # ---------------------------------------------------------------------- main

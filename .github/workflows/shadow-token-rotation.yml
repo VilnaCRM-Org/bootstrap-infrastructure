@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: rotate makes a new value; retire ends the old one a day later; repeat finishes a rotation that stopped after the merge.
+        description: rotate makes a new value; retire ends the old one on the second day after; repeat finishes a rotation that failed after the merge, and is for nothing else.
         required: true
         type: choice
         options:

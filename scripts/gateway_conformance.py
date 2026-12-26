@@ -28,6 +28,7 @@ from _release_http import Opener, default_opener
 
 DOMAINS = {"test": "vilnacrmtest.com", "prod": "vilnacrm.com"}
 TOKEN_RE = re.compile(r"[0-9a-f]{64}")
+BEARER_RE = re.compile(r"[A-Za-z0-9._~+/=-]+")
 SHADOW, SYNTHETIC = "x-vilna-shadow", "x-vilna-synthetic"
 TIMEOUT = 15
 
@@ -67,11 +68,11 @@ class Gateway:
         return Answer(status, {key.lower(): text for key, text in found.items()})
 
 
-def token(path: Path) -> str:
+def token(path: Path, form: re.Pattern[str] = TOKEN_RE) -> str:
     """Read one token; the message does not repeat what is in the file."""
     text = path.read_text(encoding="utf-8").strip()
-    if not TOKEN_RE.fullmatch(text):
-        raise ConformanceError(f"{path.name} holds no token of 64 hex digits")
+    if not form.fullmatch(text):
+        raise ConformanceError(f"{path.name} holds no token of the right form")
     return text
 
 
@@ -132,7 +133,7 @@ def _run(args: argparse.Namespace, opener: Opener) -> list[str]:
     gateway, value = Gateway(args.environment, opener), token(args.token_file)
     if args.command == "shadow":
         return shadow(gateway, args.path, value)
-    bearer = args.bearer_file.read_text(encoding="utf-8").strip()
+    bearer = token(args.bearer_file, BEARER_RE)
     return tenant(gateway, args.path, bearer, value)
 
 

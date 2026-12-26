@@ -24,10 +24,13 @@ It never names a winner. The statistical method is still an open question (OQ-AB
 
 - **Enough data** means: every variant has `minimumSampleSize` different users. Without that
   field it is 100. Before that no guardrail is asked, so nothing is killed.
+- **At most 50000 users of a variant are remembered.** Anyone who can reach the relay can invent users, and
+  without a limit the job would no longer fit into its memory. `minimumSampleSize` cannot be higher.
+  About 40 full variants fit into the 256 MiB of the chart.
 - **A request is not yet a kill.** The workflow can be off, or lose against another kill of the
   same file. The registry lists an experiment as long as its flag can serve a variant, also after
   the last day. So the job asks again every hour until the experiment is gone from the registry.
-  From the fourth request on the run reports an error.
+  From the fourth request on every run reports an error.
 - **Another start date** in the registry is a new experiment. The counts of the old one end with its result.
 - **Events that Kafka deleted before they were read** are an error with their number.
 - **The last day** needs no data. An experiment ends on time also when the events or the metrics
@@ -57,12 +60,13 @@ that. A refused kill is tried again in the next run.
 ## Run it
 
 ```bash
-cargo run -- --experiments experiments.json --events events.jsonl --state state.json \
+cargo run -- --environment test --experiments experiments.json --events events.jsonl --state state.json \
   --report report.json --metrics-url http://localhost:8428 --credentials <directory>
 ```
 
 | Option | Value |
 | --- | --- |
+| `--environment` | `test` or `prod`. The experiments of the other one in the registry are left alone: this cluster does not see their events |
 | `--experiments` | A file, or an `https://` address |
 | `--events` | A file with one event in each line, or `kafka://<user>@<host>:<port>/<topic>` |
 | `--kafka-credentials` | Only with Kafka: a directory with the files `password` and `ca.crt`. The connection always uses TLS and SCRAM-SHA-512 |
@@ -126,7 +130,7 @@ header `x-vilna-variant` or set `qa-agents`:
 | Read | Only the user of this program. It has no consumer group: the offsets are in its state |
 | Retention | At least 7 days, so that a job that was down can catch up. The declaration needs a size limit too |
 | Kafka is down | Evaluation goes on. The events wait on the disk of the node ([Flag events](../../docs/flag-events.md)) |
-| The buffer is full | The shipper drops the new events and counts them in a metric. S37.11 asks to drop the oldest, which Vector cannot do |
+| The buffer is full | The shipper drops the new events. There is no counter, but an alert notices a full buffer, or a loss of more than 100 events in 15 minutes. S37.11 asks to drop the oldest, which Vector cannot do |
 
 An event can arrive twice, for example after a retry. Users are counted by hash, so this does not
 change the number of users.
@@ -139,3 +143,4 @@ change the number of users.
 | The image | No workflow publishes it with a signature |
 | Licence and language-policy entries (T37.12.4) | Story S4.7 brings the check that would read them. It is not built |
 | The statistical method | OQ-ABSTATS. The owner decides |
+| The primary metric | It is only a name, without a query, so nothing evaluates it. The result has the users and evaluations of each variant, and no recommendation (FR-97). It needs the method first |

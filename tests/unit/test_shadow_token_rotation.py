@@ -11,6 +11,7 @@ import sys
 import urllib.error
 from datetime import UTC, date, datetime, timedelta
 from email.message import Message
+from http.client import BadStatusLine
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +96,9 @@ class Hub:
         ).read_text()
         self.states: list[Any] = [{"merged": True, "state": "closed"}]
         self.site: list[int | None] = [200]
+        # The answer for the random value that comes before each real one.
+        self.random: list[int] = [403]
+        self.real = False
         self.calls: list[tuple[str, str, Any]] = []
         self.asked: list[tuple[str, dict[str, str]]] = []
 
@@ -106,9 +110,13 @@ class Hub:
         url = message.full_url
         if not url.startswith("https://api.github.com/"):
             self.asked.append((url, dict(message.headers)))
-            status = self.site.pop(0) if len(self.site) > 1 else self.site[0]
+            answers: list[Any] = self.site if self.real else self.random
+            status = answers.pop(0) if len(answers) > 1 else answers[0]
+            self.real = not self.real and status == 403
             if status is None:
                 raise OSError("no route")
+            if status == 0:
+                raise BadStatusLine("x")
             if status != 200:
                 raise refusal(status)
             return io.BytesIO(b"")
@@ -217,7 +225,9 @@ def test_rotate_gives_the_value_only_after_the_guard_accepts_it(
     tree: Path, hub: Hub, given: list[Any], sealing: Any, capsys: Any
 ) -> None:
     hub.states = [502, {"merged": False, "state": "open"}, {"merged": True}]
-    hub.site = [403, None, 503, 404]
+    # A site that lets a random value pass has no guard in front of it.
+    hub.random = [429, 403]
+    hub.site = [403, 0, None, 503, 404]
     assert start(tree, hub, sealing, "rotate") == 0
     ((argv, value, credential),) = given
     assert argv == [
@@ -225,9 +235,12 @@ def test_rotate_gives_the_value_only_after_the_guard_accepts_it(
         *("--repo", "VilnaCRM-Org/website"),
     ]
     assert re.fullmatch(r"[0-9a-f]{64}", value) and credential == "holder"
-    # The guard got it four times, in the header of this class and on the test site.
+    # The guard got it five times, each time after a random one, in the header of this
+    # class and on the test site.
     assert {url for url, _ in hub.asked} == {"https://vilnacrmtest.com/"}
-    assert [headers["X-vilna-shadow"] for _, headers in hub.asked] == [value] * 4
+    sent = [headers["X-vilna-shadow"] for _, headers in hub.asked]
+    assert sent[2::2] == [value] * 5
+    assert value not in sent[:1] + sent[1::2] and len(set(sent)) == 7
     assert tokens(tree)[TOKEN]["previous"] == "AgOld"
     assert unsealed(sealing, tokens(tree)[TOKEN]["current"]) == value
     dates = rotation.Tokens(tree, "test").dates()
@@ -303,7 +316,7 @@ def test_retire_waits_a_day_and_empties_the_old_value(
     tree: Path, hub: Hub, given: list[Any], sealing: Any, capsys: Any
 ) -> None:
     assert start(tree, hub, sealing, "retire", token="qa-agents-shadow") == 1
-    assert "needed for 24 hours" in capsys.readouterr().err
+    assert "is needed until" in capsys.readouterr().err
     assert start(tree, hub, sealing, "retire") == 0
     assert "nothing to do" in capsys.readouterr().out and not hub.calls
     path = tree / "platform/addons/observability/values-test.yaml"
@@ -430,3 +443,13 @@ def test_the_workflow_offers_what_the_script_knows_and_never_keeps_its_output() 
 
 def test_dates_are_days() -> None:
     assert date.fromisoformat("2027-01-10") + rotation.OVERLAP == date(2027, 1, 12)
+
+
+def test_repeat_never_ends_the_only_value_of_the_holder(
+    tree: Path, hub: Hub, given: list[Any], sealing: Any, capsys: Any
+) -> None:
+    before = tokens(tree)[TOKEN]
+    assert not before.get("previous")
+    assert start(tree, hub, sealing, "repeat") == 1
+    assert "nothing of verify-shadow to repeat" in capsys.readouterr().err
+    assert tokens(tree)[TOKEN] == before and not hub.calls and not given

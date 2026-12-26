@@ -35,16 +35,16 @@ The run used the tag `v3.8.3`, whose index has another digest.
 ## Consequences
 
 - **S37.5:** the default of ADR-38, a presence match and a guard. `x-vilna-shadow-verified` has no use, so it is removed
-  from every request.
+  from every request to a service whose shadow canary is on.
 - **S37.7:** built. After an abort the canary Service selects the stable pods again, so the static route never points at
   nothing.
 - **S37.6:** no managed route, so no `managedRoutes`, no `ignoreDifferences` for its rules and no
   `RespectIgnoreDifferences=true`. [The chart](../../docs/vilna-service-chart.md) says why that option would be harmful.
   The Application ignores only the weights, as before. With that and self-heal on, Argo CD undid nothing (see below).
-- **S37.9:** closes as not applicable, as its story says for a missing `setMirrorRoute`.
+- **S37.9:** can close as not applicable, as its story says for a missing `setMirrorRoute`.
 - **Proposed to be dropped:** S37.14, S37.9, T37.4.4, T37.5.3 and T37.15.2. The reasons are in
   [their own record](e37-proposed-drops.md). The owner decides.
-- **Relay host:** the flag relay of draft 904 has no public host yet. When it gets one, it is a host of the organisation,
+- **Relay host:** the flag relay (pull request 924) has no public host yet. When it gets one, it is a host of the organisation,
   so the header rules of S37.3 hold.
 
 ## Rehearsal

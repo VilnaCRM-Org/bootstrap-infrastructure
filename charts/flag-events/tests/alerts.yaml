@@ -13,12 +13,21 @@ tests:
         values: 3x120
       - series: vector_buffer_size_events{namespace="flag-events",pod="v1",component_id="kafka"}
         values: 4x120
+      # Half full, and the buffer took all: a few are on the way when the numbers are read.
+      - series: vector_buffer_size_bytes{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 134000000x120
+      - series: vector_component_sent_events_total{namespace="flag-events",pod="v1",component_id="evaluations"}
+        values: 30+1000x120
+      - series: vector_buffer_received_events_total{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 0+1000x120
       - series: vector_component_sent_events_total{namespace="flag-events",pod="v1",component_id="kafka"}
         values: 0+10x120
       - series: ab_analysis_last_run_timestamp_seconds
         values: 0 _ _ _ _ 300 _x20 1500 _x20 3000 _x20 4500 _x20 6000 _x20
       - series: ab_analysis_errors
         values: 0 _ _ _ _ 1 _x20 0 _x20 0 _x20 0 _x20 0 _x20
+      - series: ab_analysis_events_lost
+        values: 0x120
     alert_rule_test:
       - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsShipperDown, exp_alerts: []}
       - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsUnreadable, exp_alerts: []}
@@ -26,6 +35,18 @@ tests:
       - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsNotDelivered, exp_alerts: []}
       - {eval_time: 90m, groupname: ab-analysis, alertname: ABAnalysisNotRunning, exp_alerts: []}
       - {eval_time: 90m, groupname: ab-analysis, alertname: ABAnalysisErrors, exp_alerts: []}
+      - {eval_time: 90m, groupname: ab-analysis, alertname: ABAnalysisEventsLost, exp_alerts: []}
+  - name: a burst is no loss, although one reading of the two numbers differs
+    interval: 1m
+    input_series:
+      - series: vector_component_sent_events_total{namespace="flag-events",pod="v1",component_id="evaluations"}
+        values: 0x88 46800 90000 90000x30
+      - series: vector_buffer_received_events_total{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 0x88 46500 90000 90000x30
+    alert_rule_test:
+      - {eval_time: 89m, groupname: flag-events, alertname: FlagEventsDropped, exp_alerts: []}
+      - {eval_time: 90m, groupname: flag-events, alertname: FlagEventsDropped, exp_alerts: []}
+      - {eval_time: 93m, groupname: flag-events, alertname: FlagEventsDropped, exp_alerts: []}
   - name: Kafka is away, the buffer is full, and names are not hashed
     interval: 1m
     input_series:
@@ -33,14 +54,22 @@ tests:
         values: 1x120
       - series: vector_component_discarded_events_total{namespace="flag-events",pod="v1",component_id="evaluations",intentional="false"}
         values: 0+1x120
-      - series: vector_buffer_discarded_events_total{namespace="flag-events",pod="v1",component_id="kafka",intentional="true"}
-        values: 0+5x120
+      # v1 took fewer than came in, v2 is full although nothing new comes.
+      - series: vector_component_sent_events_total{namespace="flag-events",pod="v1",component_id="evaluations"}
+        values: 0+110x120
+      - series: vector_buffer_received_events_total{namespace="flag-events",pod="v1",component_id="kafka"}
+        values: 0+100x120
+      - series: vector_buffer_size_bytes{namespace="flag-events",pod="v2",component_id="kafka"}
+        values: 268433288x120
       - series: vector_buffer_size_events{namespace="flag-events",pod="v1",component_id="kafka"}
         values: 0+100x120
       - series: vector_component_sent_events_total{namespace="flag-events",pod="v1",component_id="kafka"}
         values: 7x120
       - series: ab_analysis_errors
         values: 1x120
+      # One run in an hour lost events.
+      - series: ab_analysis_events_lost
+        values: 0x49 12 0x70
     alert_rule_test:
       - eval_time: 90m
         groupname: flag-events
@@ -54,8 +83,10 @@ tests:
         alertname: FlagEventsDropped
         exp_alerts:
           - exp_labels: {severity: warning, pod: v1}
-            exp_annotations:
+            exp_annotations: &full
               summary: The buffer for Kafka is full, and evaluations are lost. Do not trust the numbers of the running experiments.
+          - exp_labels: {severity: warning, pod: v2}
+            exp_annotations: *full
       - eval_time: 90m
         groupname: flag-events
         alertname: FlagEventsNotDelivered
@@ -77,6 +108,13 @@ tests:
           - exp_labels: {severity: warning}
             exp_annotations:
               summary: The A/B analysis reports errors in every run. Read the log of its last Job.
+      - eval_time: 90m
+        groupname: ab-analysis
+        alertname: ABAnalysisEventsLost
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Kafka deleted evaluations before the A/B analysis read them. Do not trust the numbers of the running experiments.
   - name: the shipper is gone
     interval: 1m
     input_series:

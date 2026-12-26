@@ -347,6 +347,8 @@ class Proof:
         )
         pod = next(d for d in documents if d["kind"] == "DaemonSet")["spec"]["template"]
         image = pod["spec"]["containers"][0]["image"]
+        limit = pod["spec"]["containers"][0]["resources"]["limits"]["memory"]
+        limit = limit.replace("Mi", "m")
         (self.folder / "ship.yaml").write_text(config)
         mounts = {"ship.yaml": "/etc/vector/ship.yaml", "log": "/var/log/pods",
                   "ca": "/etc/kafka-ca", "login": "/etc/kafka-login"}  # fmt: skip
@@ -356,7 +358,7 @@ class Proof:
         self.container(
             "vector", self.args.vector_image or image, "--read-only",
             "--cap-drop", "ALL",
-            "--user", "0:0", "--tmpfs", "/vector-data-dir", *volumes,
+            "--memory", limit, "--user", "0:0", "--tmpfs", "/vector-data-dir", *volumes,
             command=("--config", "/etc/vector/ship.yaml"),
         )  # fmt: skip
 
@@ -369,7 +371,7 @@ class Proof:
             "--cap-drop", "ALL", "-v", f"{self.folder / 'state'}:/state",
             "-v", f"{self.folder / 'kafka'}:/etc/kafka:ro",
             "-v", f"{self.folder / 'github'}:/etc/github:ro", self.args.analysis_image,
-            "--experiments", "/state/experiments.json",
+            "--environment", "test", "--experiments", "/state/experiments.json",
             "--kafka-credentials", "/etc/kafka",
             "--events", f"kafka://flags-analysis@kafka.kafka.svc:9093/{TOPIC}",
             "--state", "/state/state.json", "--report", "/state/report.json",

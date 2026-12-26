@@ -126,13 +126,15 @@ def test_the_edge_makes_no_exemption_for_an_address() -> None:
     by_address = re.compile(
         r"ClientIP|ipAllowList|ipWhiteList|sourceRange|excludedIPs|ip\.src", re.I
     )
-    files = [
-        *(ROOT / "platform/addons/edge").rglob("*.yaml"),
-        *(ROOT / "platform/addons/edge").rglob("*.tpl"),
-        *(ROOT / "platform/addons/tenancy").rglob("*.yaml"),
-        *(ROOT / "charts/vilna-service").rglob("*.tpl"),
-    ]
-    assert len(files) > 10
+    roots = (
+        ("platform/addons/edge", "*.yaml"),
+        ("platform/addons/edge", "*.tpl"),
+        ("platform/tenancy", "*.yaml"),
+        ("charts/vilna-service", "*.tpl"),
+    )
+    found_in = [list((ROOT / folder).rglob(kind)) for folder, kind in roots]
+    assert all(found_in)
+    files = [path for group in found_in for path in group]
     # The deny-all of a closed route names the broadcast address, which no client has.
     closed = re.compile(r"ipAllowList:\s+sourceRange: \[255\.255\.255\.255/32\]")
     found = {

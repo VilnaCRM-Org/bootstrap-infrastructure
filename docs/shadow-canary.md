@@ -123,9 +123,12 @@ No release, route or chart of a service changes. The rehearsal showed this witho
 2. It opens a pull request with the ciphertext, the date and the digests. **Merge it within 35 minutes.** The run waits.
 3. When the guard accepts the new value, the run gives it to the holder. Before that the holder keeps the old one, which
    stays valid. So a run that stops breaks nothing.
-4. A day later start the mode `retire`. It opens the pull request that empties `previous`.
+4. On the second day after start the mode `retire`. It opens the pull request that empties `previous`.
 
-If the run stops after the merge, start the mode `repeat`: the lost value is replaced, and the one of the holder stays valid.
+If the run fails after the merge, start the mode `repeat`, **and only then**, because it ends the newest value: the lost value is replaced, and the one of the holder stays valid.
+With several holders (`verify-shadow` can have `website` and `crm`) the run may stop between them. Then the first one has the new
+value, which `repeat` ends: its checks get 403 until this run gives it the next value. So start it at once, and not
+during a release.
 Every day at 06:41 UTC the workflow also fails when a token is older than 30 days, and an issue opens.
 
 The value is only in the memory of the run. GitHub hides it in the log. It is in no file, no summary and no pull request.
@@ -185,9 +188,18 @@ Three things go into the same pull request, or CI is red:
   `test_only_the_disposable_clusters_admit_the_images_of_the_e2e` in `tests/unit/test_platform_admission.py`.
 - **The RBAC and the projects**, where a step names them.
 
-1. **Before the start.** `deployed-verify.yml` runs in the service repository, its `run-name` contains the
-   `correlation-id`, and the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
-   signed. Version 0.9.0 of the library chart is published ([how](service-publish.md)).
+1. **Before the start.** `deployed-verify.yml` runs in the service repository. **A red run aborts the release**, so all
+   of this must be true first:
+   - its `run-name` contains the `correlation-id`;
+   - Cloudflare lets the runners of GitHub reach the site. Today they get 403, and every run would be red;
+   - the guard of the caller admits `vilna-dispatch[bot]`;
+   - the caller sets `shadow` when the run has a `rollout`, and every job that asks the site sends the shadow header. Else the
+     run sees the old version. [Pull request 926](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/926) does
+     neither this nor the point before yet;
+   - for prod: the caller passes the token of its environment. The one of test gets 403.
+
+   And the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
+   signed. Version 0.11.0 of the library chart is published ([how](service-publish.md)).
 2. **Sealed Secrets for `edge`.** Do step 1 of the [switch-on order](platform-tree.md#switch-on-order) first, if it is
    off. Then add `edge` in one pull request to
    - `ADDON_EXTRA_NAMESPACES["sealed-secrets"]` in `scripts/platform_tree.py`, a code change with a review,
@@ -227,11 +239,19 @@ Three things go into the same pull request, or CI is red:
 5. **Metrics.** `shadow: true` for the service in the add-on `observability`. Tests are then counted apart from visitors.
 6. **Cloudflare.** Add a cache rule that bypasses the cache for every request with one of the two headers. The routes
    answer `no-store`, but only the rule stops an answer that is **already** in the cache. Without it a test could see the
-   old version. This is a new Pulumi change: `pulumi/clusters/_edge_cache.py` has only rules for answers today.
+   old version. A zone has only one ruleset for the cache of requests, and
+   [pull request 925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) declares it (`edgeCdn` in
+   `pulumi/clusters/_edge_cdn.py`). So this is one more rule there, the last one, never a second ruleset:
+
+   ```text
+   any(http.request.headers["x-vilna-shadow"][*] ne "") or any(http.request.headers["x-vilna-synthetic"][*] ne "")
+   ```
+
+   with `cache: false`. The rule has not run at Cloudflare.
 7. **Admission.** Add the namespace to `images.smokeNamespaces` in `platform/addons/admission-policies/values-<env>.yaml`,
    for example `smokeNamespaces: [website-test]`. Else the cluster refuses the smoke Job and the release is aborted
    ([Admission policies](admission-policies.md#the-smoke-job-of-the-shadow-canary)).
-8. **Service.** Pin version 0.9.0 of the library chart, the older ones refuse these values. Then in the values of the
+8. **Service.** Pin version 0.11.0 of the library chart, the older ones refuse these values. Then in the values of the
    service:
 
    ```yaml
@@ -304,12 +324,14 @@ the edge.
 - The smoke Job runs once, before the first visitor, and not again at the later weights. There the usual analysis of
   the real traffic judges the version. This departs from S37.6 and ADR-38.
 - The weights after the verification are those of `canary.steps` of the service, not the 5, 25 and 50 of S37.6.
-- The age of a token is an alert after 23 and 30 days, and the daily check of the workflow fails after 30. The entry in
-  the register of S36.36 comes with
-  [pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924).
+- The age of a token is an alert after 23 and 30 days, and the daily check of the workflow fails after 30. The register
+  of S36.36 comes with [pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924). The entries for
+  these tokens are still to be added there.
 - The traffic of the tests is **not** part of the canary analysis: a few test requests must not hide or cause a wrong
   error rate of visitors. The result of the tests counts through `github-verify`. This departs from S37.16.
 - `promote.yml` refuses a release that has the shadow canary on in prod and not in test.
+- An abort in test sets no status on the commit: S8.8 dropped it. The alert `CanaryNeedsAttention` fires after 15 minutes,
+  and nobody receives alerts yet.
 - S37.6 also wants the status `deploy/verify` from test. It comes with S36.2. Until then this rule and the canary that a
   person saw in test are the gate.
 - The guard is always asked, also while no canary runs. S37.5 wants the header removed then. A wrong token gets 403 at

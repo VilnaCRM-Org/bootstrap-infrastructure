@@ -21,7 +21,8 @@ Nothing here is switched on.
 | The three Apps | Do not exist | The owner decides that they are created, and [creates them](#create-the-apps) |
 | QA tokens | Do not exist | S37.5: the owner creates and seals them |
 | No rate limit for synthetic traffic | Not proven | See [Rate limit](#rate-limit) |
-| `deployed-verify.yml`, profile `prod`, list of untested services | In [pull request 926](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/926) | S37.3 |
+| `deployed-verify.yml` with the profile `prod` | In [pull request 926](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/926) | S37.3 |
+| The list of untested services (T37.17.4) | Not built. There, a service without tests for prod fails the run | [pull request 926](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/926) |
 | Synthetic tenants and the refusal in the gateway | Contract only | user-service (S14.14) and api-gateway-service (S16.14) |
 
 ## Who may do what
@@ -88,9 +89,9 @@ report that no header of ours went to another host.
 
 ### Rate limit
 
-There is no exemption for test traffic, by address or by token. The rate limit runs at Cloudflare, before the guard, and
-the rules of the Free plan can match only the path. So a test client stays below the limit: at most 300 requests in 10 seconds
-from one address. The story S37.15 asks for an exemption by token (T37.15.2). It is [proposed to be dropped](../specs/issue-307-k8s-native-platform/e37-proposed-drops.md).
+There is no exemption for test traffic, by address or by token. A rate limit will run at Cloudflare, before the guard:
+[pull request 925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) prepares it, switched off, with 333 requests
+in 10 seconds from one address. The rules of the Free plan can match only the path. So a test client stays below 300. The story S37.15 asks for an exemption by token (T37.15.2). It is [proposed to be dropped](../specs/issue-307-k8s-native-platform/e37-proposed-drops.md).
 
 ## Report a finding
 
@@ -264,9 +265,9 @@ For `--live`, `gh` uses a token of `vilna-qa`, never your own login. `variant` a
 | 5 | Start `qa-finding-open.yml` as `vilna-qa` | The guard fails, nothing opens |
 | 6 | `--live denied promote.yml`, then `service-rollback.yml` | 403 for both. The client uses a branch that does not exist, so a mistake starts nothing |
 | 7 | Start `promote.yml` with a token of `vilna-dispatch` | The guard fails, no later job starts |
-| 8 | `--live variant <url> <experiment>=<variant>` | The forced variant is served. Without the token the normal one is |
+| 8 | `--live variant <url> <experiment>=<variant> --expect "<text of the variant>"` | The text is there. Without the token it is not. **Waits** for OQ-VARIANT. Until then, in test: open the page in a session of `qa-agents` ([how](experiments.md#force-a-variant)) |
 | 9 | `--live kill <repository> <experiment> test <reason>` | The flag serves the control variant within 2 minutes |
-| 10 | Release a bad build | The canary stops before any user gets it, and `hold-prod` opens in prod |
+| 10 | Release a bad build | The canary stops before any user gets it. In prod `hold-prod` opens, `deploy/prod` goes back to the release before, the commit gets the tag `prod/failed-<commit>`, and the next promotion does not take it |
 | 11 | Block GitHub with a NetworkPolicy during the analysis | The Rollout pauses and is not promoted |
 | 12 | Send a header without a valid token to a canary host | 403, or the stable release. Never the canary |
 | 13 | Ask the normal host twice through Cloudflare, with the shadow header | `Cache-Control: no-store`, no cache hit |

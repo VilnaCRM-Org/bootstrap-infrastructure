@@ -177,3 +177,14 @@ def test_an_unreachable_gateway_and_a_bad_token_file_fail(
     assert "shadow-api: URLError" in error
     assert "qa.token holds no token" in error
     assert "secret-text" not in error
+
+
+def test_a_broken_bearer_is_refused_and_not_printed(
+    files: list[str], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "bearer").write_text("made\nup")
+    stub = Stub(refusing)
+    assert tenant(files, stub) == 1 and stub.calls == []
+    assert (
+        capsys.readouterr().err == "::error::bearer holds no token of the right form\n"
+    )

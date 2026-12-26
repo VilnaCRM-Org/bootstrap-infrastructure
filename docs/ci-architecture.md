@@ -19,7 +19,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e matrix, with the draft semantics below; also runs on `ready_for_review`. The e2e matrix runs only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`) |
 | `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
 | `canary-e2e.yml` | `make test-platform-cluster CLUSTER=canary` | Canary E2E (k3d), about an hour, nightly and by `workflow_dispatch` only. Run it by hand on the branch before a merge that changes the analysis, the Rollout templates or the load (see [Canary run](platform-tree.md#canary-run)) |
-| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)` or `R2 Backup Inventory` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out. The same for a scheduled `Runner Minutes` or `Experiments Registry` run |
+| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)` or `R2 Backup Inventory` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out. The same for a scheduled `Runner Minutes`, `Experiments Registry` or `Shadow Token Rotation` run |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `runner-minutes.yml` | `scripts/runner_minutes.py` | Once a month: the [minutes of the GitHub runners](#runner-minutes) as information. Off by default |
@@ -95,7 +95,7 @@ still remain bounded.
 `runner-minutes.yml` lists the minutes of the GitHub-hosted runners for each repository and workflow in the summary of its run. The minutes cost $0 on
 public repositories (decision of the owner, 2026-12-12). So there is no cap, and the report stops no run.
 
-- The minutes are an estimate: the number of runs, times the mean of up to 5 of the newest 100 runs.
+- The minutes are an estimate: the number of runs, times the mean of up to 3 of the newest 100 runs.
 - A repository without data is `unmeasured`, never zero.
 - A repository that is not public any more gets an issue here, because its minutes are not free. A renamed or deleted one looks the same.
 - The list of repositories is in `scripts/runner_minutes.py`.

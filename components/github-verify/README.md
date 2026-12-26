@@ -48,7 +48,7 @@ The names are in `internal/contract/contract.go`, and only there.
 - The conclusion of the run is the result. A check that may fail must not fail the run.
 - **The caller must not trust its inputs.** Whoever may start workflows in the repository
   chooses them. So no input names a host or a secret: the reusable workflow takes the host from its
-  own list and the token from the environment `deployed-verify`. The guard of the caller admits
+  own list and the token from the environment `deployed-verify`. The guard of the caller must admit
   `vilna-dispatch[bot]` and the maintainers.
 - Only a run of `main` that a dispatch started counts. A run of another branch with the same
   id is ignored.

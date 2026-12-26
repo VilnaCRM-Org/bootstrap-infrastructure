@@ -62,7 +62,7 @@ website.search:
 | `control` | The variation without a change |
 | `startDate` | The first day, in quotes |
 | `maximumDurationDays` | 1 to 365. **The end date is not written down.** It is `startDate` plus these days, at 00:00 UTC |
-| `minimumSampleSize` | May be missing. How many users a decision needs |
+| `minimumSampleSize` | May be missing. How many users a decision needs, at most 50000 |
 | `qaRules` | Only in test, may be missing. The rules that [force a variant](#force-a-variant) |
 
 The key of the flag is also the key of the experiment. The schemas are in `scripts/schemas/`.
