@@ -107,7 +107,8 @@ securityContext:
 {{- end -}}
 {{- $test := hasSuffix "-test" .root.Release.Namespace -}}
 {{- $other := ternary "api-gateway" "api-gateway-test" $test -}}
-{{- if contains (printf ".%s.svc" $other) $v.routeRegister.gatewayUrl -}}
+{{- $host := trimPrefix "http://" $v.routeRegister.gatewayUrl | splitList ":" | first | splitList "." -}}
+{{- if and (gt (len $host) 1) (eq (index $host 1 | default "") $other) -}}
 {{- fail (printf "vilna-service: routeRegister.gatewayUrl %q is the gateway of the other environment; namespace %q needs the one in %s" $v.routeRegister.gatewayUrl .root.Release.Namespace (ternary "api-gateway-test" "api-gateway" $test)) -}}
 {{- end -}}
 {{- end -}}

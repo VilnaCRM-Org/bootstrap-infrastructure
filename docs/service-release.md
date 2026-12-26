@@ -376,7 +376,8 @@ in [Automatic releases](automatic-releases.md).
 
 `release_shape.py --flag-kill` also lets the release App open a pull request that kills flags
 (FR-45). `service-ci.yml` **does not pass that option yet**: no service has flags, and
-`flag-kill.yml` does not exist (S9.7, S19). With it, exactly this passes:
+`flag-kill.yml` is not on `main` (S9.7, S19): the draft
+[#927](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/927) has it, with its own rule for a kill. With it, exactly this passes:
 
 - one commit that changes one file, `deploy/flags/test.yaml` or `deploy/flags/prod.yaml`;
 - the flag file on `main` is still the one that the commit started from;

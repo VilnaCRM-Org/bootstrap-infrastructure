@@ -8,6 +8,7 @@ How the routes of a service get into the API gateway (S7.7 of issue #307), and w
 | The Job, after `setWeight: 100` | Library chart, [`routeRegister`](vilna-service-chart.md#route-registration-s77) | Ready, off |
 | Network: port 8081 of the gateway from the pods of the Job | `platform/tenancy`, class `gateway-control` | Active with the tenant of the gateway |
 | Admission of the Job and its pod | `images.routes` in `platform/addons/admission-policies` | Ready, off: the list is empty |
+| Tenant of the gateway, its right to create `tokenreviews` and its way to the API server | [#910](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/910) | Draft |
 | The client, and the gateway that accepts the token (S16.7) | Repository `api-gateway-service` | Open |
 
 ## What the client must do
@@ -30,18 +31,26 @@ The chart starts one container from an image of the gateway repository. It gets:
 | Never print the token or the header with it | The log goes to the log store |
 | Run as any user that is not root, with a read-only root filesystem. Only `/tmp` can be written, 16 MiB | Baseline of all pods |
 
-**The gateway decides by the token, not by `ROUTE_SERVICE`.** It checks the token with
-`TokenReview` for the audience `api-gateway` and takes the service from the account:
-`system:serviceaccount:<service>[-test]:<service>`. It refuses an account that is not on its
-list, and a file that names a path of another service. The policies here limit the Job, but a
-service can send its own token from any of its pods.
+## What the gateway must check
+
+**It decides by the token, not by `ROUTE_SERVICE` or the file.** The policies here limit the Job,
+but a service can send its own token, with any file, from any of its pods.
+
+| Rule | Why |
+| --- | --- |
+| Send a `TokenReview` with `spec.audiences: [api-gateway]`. Go on only with `status.authenticated: true` and `api-gateway` in `status.audiences`. If the API server gives no answer, refuse | A token for another audience, or no check at all, must not pass |
+| Compare the whole account name with a reviewed list of its **own** environment: `system:serviceaccount:user-service:user-service` in prod, `system:serviceaccount:user-service-test:user-service` in test. Never strip `-test` | A token of test must not change prod, even if a network policy is missing |
+| Take the address of the backend from the account, never from the file | Else a service could make the gateway call addresses that its own network policy blocks |
+| Take the allowed path prefixes from a reviewed list for each service. Refuse `/`, paths that overlap with another service, and paths that are not normalised | Else the first one to ask gets a path |
+| Refuse unknown fields. A route without sign-in needs a reviewed entry too | A route file must not switch protection off unseen |
 
 FR-49 also names credentials from a SealedSecret as a fallback. They are not built: the
 policy admits no Secret in this Job.
 
 ## Switch it on
 
-1. `api-gateway-service` publishes an image with the client, and the gateway runs in test.
+1. #910 is merged, `api-gateway-service` publishes an image with the client, and the gateway runs in
+   test.
 2. The owner agrees to the entry. In `platform/addons/admission-policies/values-test.yaml`:
 
    ```yaml
@@ -54,6 +63,8 @@ policy admits no Secret in this Job.
 
    Then write the new chart digest into `platform/versions.yaml`. Unit tests ask for
    an empty list, so change them in the same pull request.
+   Merge the first entry while no service has `routeRegister` on and no canary runs: for a moment
+   the policy of the load may already leave these Jobs out when the new policy is not active yet.
 3. When the policy is synced, set `routeRegister` in the values of the service: the same image and
    command, the routes, and `gatewayUrl` of the environment. Set `priorityClassName` too
    (`vilna-test` or `vilna-prod`), as for every service: the quota refuses other pods.
@@ -61,8 +72,10 @@ policy admits no Secret in this Job.
    for the first version.
 5. When it works in test, do steps 2 and 3 for prod.
 
-For a new image of the client add the new digest first, then move the services, and then remove
-the old digest.
+For a new image of the client add the new digest first, then move the services. Remove the old
+digest at least an hour after the last Job with it: a finished Job stays for an hour, and the policy also
+judges the update that removes it. There is one `command` for all images, so a client must keep its
+command. If it changes, no service can release between the two changes.
 
 **To switch it off,** set `routeRegister.enabled: false` in the service. The routes stay in the
 gateway. Empty the list only when no service uses the Job: the policy would refuse it, and the
@@ -80,7 +93,7 @@ whoever creates it. Every other Job of Argo Rollouts stays with
 - the ConfigMap `<service>-routes`, `emptyDir`, and a token for the audience `api-gateway` of at
   most 10 minutes. No Secret;
 - the four variables above, with the name of the service and the gateway of the same environment;
-- the labels of the library chart, with egress to the gateway only;
+- the labels of the library chart, with egress to the gateway only. The chart leaves `commonLabels` out here;
 - the priority class of the environment, and no choice of node or runtime;
 - one pod at a time, at most two retries and at most 1800 seconds.
 

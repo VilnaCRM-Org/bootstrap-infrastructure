@@ -1106,7 +1106,8 @@ have a checksum of the file.
 
 `gatewayUrl` must be the gateway of the same environment: in a namespace that ends in `-test`
 the chart refuses the one in `api-gateway`, which is the default, and elsewhere the one in
-`api-gateway-test` (VS48).
+`api-gateway-test` (VS48). The pods of the Job do not get `commonLabels`, because the admission
+policy admits only the labels of the chart.
 
 **Not usable on our clusters yet.** The client does not exist, and the admission policies
 refuse the Job until its image is listed. [Route registration](route-registration.md) has the

@@ -72,6 +72,24 @@ def admitted() -> Iterator[Named]:
     yield "the longest route registration", route_job(spec=longest)
 
 
+def prod_job(**changes: Any) -> dict[str, Any]:
+    """Return the Job in the namespace of prod."""
+    job = route_job(**{"priorityClassName": "vilna-prod", **changes})
+    job["metadata"]["namespace"] = "website"
+    for item in job["spec"]["template"]["spec"]["containers"][0]["env"]:
+        item["value"] = item["value"].replace("api-gateway-test", "api-gateway")
+    return job
+
+
+def prod_refused() -> Iterator[Named]:
+    """Yield the Jobs that belong to test."""
+    yield "the priority of test", prod_job(priorityClassName="vilna-test")
+    job = prod_job()
+    env = route_job()["spec"]["template"]["spec"]["containers"][0]["env"]
+    job["spec"]["template"]["spec"]["containers"][0]["env"] = env
+    yield "the gateway of test", job
+
+
 def _containers(own_image: str) -> Iterator[Named]:
     base = _pod()["containers"][0]
     run = {"exec": {"command": ["sh"]}}

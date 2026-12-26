@@ -767,6 +767,10 @@ def _route_cases() -> Iterator[Case]:
     # It judges these Jobs whoever creates them.
     foreign = routes.route_job({"image": FOREIGN_IMAGE})
     yield Case("Route Job of another account", routes.ROUTE_POLICY, foreign)
+    # Argo Rollouts has no Role in prod on the disposable clusters.
+    yield Case("Route Job in prod", "", routes.prod_job())
+    for what, item in routes.prod_refused():
+        yield Case(f"Route Job in prod with {what}", routes.ROUTE_POLICY, item)
     # Without the component the Job belongs to the policy of the load, and with both
     # labels too. So no Job of Argo Rollouts is judged by neither.
     plain = routes.route_job(labels={routes.COMPONENT: "other"})

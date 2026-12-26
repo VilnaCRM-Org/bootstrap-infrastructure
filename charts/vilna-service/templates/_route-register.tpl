@@ -33,7 +33,9 @@ data:
 {{- $v := .v -}}
 {{- $register := $v.routeRegister -}}
 {{- if $register.enabled -}}
+{{- /* Without commonLabels, like the load: the admission policy knows only our labels. */ -}}
 {{- $part := merge (dict "name" (printf "%s-route-register" $v.name) "part" "route-register" "egress" (dict "classes" (list "gateway-control"))) . -}}
+{{- $_ := set $part "v" (omit $v "commonLabels") -}}
 apiVersion: argoproj.io/v1alpha1
 kind: AnalysisTemplate
 metadata:

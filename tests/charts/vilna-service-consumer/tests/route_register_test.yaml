@@ -53,3 +53,16 @@ tests:
     documentSelector: {path: kind, value: AnalysisTemplate}
     asserts:
       - equal: {path: 'spec.metrics[0].provider.job.spec.template.spec.containers[0].env[2].value', value: 'http://api-gateway.api-gateway-test.svc.cluster.local:8081'}
+  - it: refuses the short address of the gateway of prod there too
+    values: [../values/valid/route-register.yaml]
+    release: {namespace: user-service-test}
+    set: {vilna-service.routeRegister.gatewayUrl: 'http://api-gateway.api-gateway:8081'}
+    asserts:
+      - failedTemplate: {errorPattern: 'is the gateway of the other environment'}
+  - it: keeps the common labels off the pods of the Job, which the admission policy would refuse
+    values: [../values/valid/route-register.yaml]
+    set: {vilna-service.commonLabels: {team: web}}
+    documentSelector: {path: kind, value: AnalysisTemplate}
+    asserts:
+      - equal: {path: metadata.labels.team, value: web}
+      - notExists: {path: 'spec.metrics[0].provider.job.spec.template.metadata.labels.team'}
