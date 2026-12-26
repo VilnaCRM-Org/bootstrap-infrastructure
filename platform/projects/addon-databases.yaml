@@ -38,6 +38,9 @@ spec:
       kind: ServiceAccount
     - group: apps
       kind: Deployment
+    # The check of a restored copy.
+    - group: batch
+      kind: Job
     - group: rbac.authorization.k8s.io
       kind: Role
     - group: rbac.authorization.k8s.io

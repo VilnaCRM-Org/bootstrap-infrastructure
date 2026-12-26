@@ -21,6 +21,8 @@ cluster:
   instances: 1
   # Commits wait for this number of standbys; 0 with one instance.
   synchronousStandbys: 0
+  # `preferred` lets two instances share a node; only for the dry run of docs/databases.md.
+  antiAffinity: required
   storage:
     size: 10Gi
     storageClass: local-path
@@ -117,6 +119,18 @@ backup:
     limits:
       memory: 384Mi
 
+# A restore into a second cluster, `pg-restore`, and a Job that compares it with `pg`
+# (docs/runbooks/postgres-restore.md). It never changes `pg` or its archive. Turned off
+# again, Argo CD deletes the copy with its volume.
+restore:
+  enabled: false
+  # A time in UTC, for example "2026-12-23 21:41:53+00"; empty restores the newest state.
+  targetTime: ""
+  # The Job fails when a table differs from `pg`. Set it to false for a time in the past.
+  compare: true
+  # Other fields than those of cluster.image, for a time before an upgrade.
+  image: {}
+
 # Order of the sync, after the operator and its webhook (wave 0). What holds data is never
 # deleted by Argo CD.
 annotations:
@@ -139,6 +153,9 @@ annotations:
   user:
     <<: *keep
     argocd.argoproj.io/sync-wave: "3"
+  # The restored copy comes last and is not kept.
+  restore:
+    argocd.argoproj.io/sync-wave: "5"
 
 plugin:
   # Without an answer from the plugin the operator does not fail over (docs/databases.md).

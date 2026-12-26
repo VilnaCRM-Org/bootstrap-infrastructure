@@ -277,7 +277,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:8e66b25aef3f02bbbc9c85159d402c0626a118954b59b86a5d318d701065861b
+      digest: sha256:9d62099caa8101e0419f8139dbc62d122356931d69e8ecdc5f765a6683d46399
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24

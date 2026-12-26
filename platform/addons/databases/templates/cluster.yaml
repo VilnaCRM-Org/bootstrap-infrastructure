@@ -7,6 +7,9 @@
 {{- if and (not $backup.enabled) (gt (int $cluster.instances) 1) }}
 {{- fail "backup.enabled must stay true for a cluster with standbys" }}
 {{- end }}
+{{- if and (gt (int $cluster.synchronousStandbys) 0) (ne $cluster.antiAffinity "required") }}
+{{- fail "cluster.antiAffinity must stay required where a commit waits for a standby" }}
+{{- end }}
 {{- if ge (int $cluster.synchronousStandbys) (int $cluster.instances) }}
 {{- fail "cluster.synchronousStandbys must be less than cluster.instances" }}
 {{- end }}
@@ -34,7 +37,7 @@ spec:
     {{- toYaml $cluster.storage | nindent 4 }}
   affinity:
     enablePodAntiAffinity: true
-    podAntiAffinityType: required
+    podAntiAffinityType: {{ $cluster.antiAffinity }}
     topologyKey: kubernetes.io/hostname
   resources:
     {{- toYaml $cluster.resources | nindent 4 }}
@@ -54,7 +57,10 @@ spec:
       archive_timeout: 60s
       wal_compression: "on"
       pg_stat_statements.track: top
-      log_min_duration_statement: 1s
+      log_min_duration_statement: 500ms
+      # Who connects, and every change of a role or a table (S36.43).
+      log_connections: authorization
+      log_statement: ddl
       # Slow statements without their bind values: those can be customer data. A value that
       # a service writes into the text of a statement is still logged.
       log_parameter_max_length: "0"

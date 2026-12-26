@@ -1,0 +1,118 @@
+"""The check of a restored copy (platform/addons/databases/files/restore-check.sh)."""
+
+from __future__ import annotations
+
+import os
+import subprocess  # nosec B404
+from pathlib import Path
+
+import pytest
+
+SCRIPT = (
+    Path(__file__)
+    .resolve()
+    .parents[2]
+    .joinpath("platform/addons/databases/files/restore-check.sh")
+)
+# Answers like psql: $4 is the connection string, the last argument the statement.
+PSQL = """#!/bin/bash
+target="$4" statement="${@: -1}"
+[[ $target == *"sslmode=require"* ]] || exit 9
+host=${target#host=}; host=${host%% *}
+user=${target#*user=}; user=${user%% *}
+[ "$PGPASSWORD" = "password-of-$user" ] || exit 8
+[ -e "$FAKE/$host.$user.down" ] && exit 2
+case $statement in
+  "select 1") echo 1 ;;
+  *pg_class*) cut -d' ' -f1 "$FAKE/$host.$user" 2>/dev/null || true ;;
+  *)
+    table=${statement##*from }
+    grep "^${table% t} " "$FAKE/$host.$user" | cut -d' ' -f2-
+    ;;
+esac
+"""
+
+
+@pytest.fixture
+def run(tmp_path: Path):
+    """Run the script with a psql that reads its answers from files."""
+    script = tmp_path / "restore-check.sh"
+    script.write_text(
+        SCRIPT.read_text(encoding="utf-8").replace("/logins/", f"{tmp_path}/logins/"),
+        encoding="utf-8",
+    )
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "psql").write_text(PSQL, encoding="utf-8")
+    (fake / "psql").chmod(0o755)
+    for name in ("core", "users"):
+        login = tmp_path / "logins" / name
+        login.mkdir(parents=True)
+        (login / "password").write_text(f"password-of-{name}", encoding="utf-8")
+
+    def call(files: dict[str, str], compare: str = "true", wait: str = "5"):
+        for name, text in files.items():
+            (fake / name).write_text(text, encoding="utf-8")
+        env = {
+            "PATH": f"{fake}:{os.environ['PATH']}",
+            "FAKE": str(fake),
+            "DATABASES": "core users",
+            "COMPARE": compare,
+            "WAIT_SECONDS": wait,
+        }
+        return subprocess.run(  # nosec B603 B607
+            ["bash", str(script)], env=env, capture_output=True, text=True, timeout=60
+        )
+
+    return call
+
+
+SAME = {
+    "pg-rw.users": "public.accounts 3 42\npublic.keys 1 7\n",
+    "pg-restore-rw.users": "public.accounts 3 42\npublic.keys 1 7\n",
+}
+
+
+def test_an_equal_copy_passes_and_shows_counts(run) -> None:
+    done = run(SAME)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "public.accounts 3 42" in done.stdout
+    assert "OK: users is the same in pg" in done.stdout
+    assert "(no table)" in done.stdout  # core
+    assert done.stdout.endswith("PASSED\n")
+
+
+@pytest.mark.parametrize(
+    "copy", ["public.accounts 2 40\npublic.keys 1 7\n", "public.accounts 3 42\n", ""]
+)
+def test_a_different_copy_fails_and_shows_the_difference(run, copy: str) -> None:
+    done = run({**SAME, "pg-restore-rw.users": copy})
+    assert done.returncode == 1
+    assert "FAIL: users differs" in done.stdout
+    assert "PASSED" not in done.stdout
+
+
+def test_a_time_in_the_past_is_only_listed(run) -> None:
+    done = run({**SAME, "pg-restore-rw.users": "public.accounts 2 40\n"}, "false")
+    assert done.returncode == 0
+    assert "public.accounts 2 40" in done.stdout
+    assert "differs" not in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("host", "message"),
+    [
+        ("pg-restore-rw", "FAIL: users: the restored copy cannot be read"),
+        ("pg-rw", "FAIL: users: pg cannot be read"),
+    ],
+)
+def test_a_database_that_does_not_answer_fails(run, host: str, message: str) -> None:
+    done = run({**SAME, f"{host}.users.down": ""})
+    assert done.returncode == 1
+    assert message in done.stdout
+
+
+def test_a_copy_that_never_starts_fails(run) -> None:
+    done = run({**SAME, "pg-restore-rw.core.down": ""}, wait="1")
+    assert done.returncode == 1
+    assert "pg-restore does not answer after 1 s" in done.stdout

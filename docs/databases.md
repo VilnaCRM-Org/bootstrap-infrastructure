@@ -153,33 +153,31 @@ copy does not exist yet. Reading an encrypted object needs the key, so the job t
 to hold it: run it in the cluster or in a protected environment, never in a workflow that
 every branch can start, and restore from the copy once.
 
-A restore never touches `pg`. It makes a second cluster from the archive:
+A restore never touches `pg`. `restore.enabled: true` makes a second cluster, `pg-restore`,
+from the archive, at the newest state or at `restore.targetTime`, and a Job that counts the rows
+of every service database and compares them with `pg`. How to run the drill and what to do after a
+real loss: [Restore PostgreSQL](runbooks/postgres-restore.md). A target before the first base
+backup fails with `no target backup found`, and the new cluster stays empty.
 
-```yaml
-apiVersion: postgresql.cnpg.io/v1
-kind: Cluster
-metadata: {name: pg-restore, namespace: databases}
-spec:
-  instances: 1
-  imageName: <the imageName of pg>
-  storage: {size: 10Gi, storageClass: local-path}
-  bootstrap:
-    recovery:
-      source: pg
-      recoveryTarget: {targetTime: "2026-12-23 21:41:53+00"}
-  externalClusters:
-    - name: pg
-      plugin:
-        name: barman-cloud.cloudnative-pg.io
-        parameters: {barmanObjectName: pg, serverName: pg-19}
-```
+`serverName` is `pg-` and the major version that wrote the backup; each major version has its own
+archive.
 
-`barmanObjectName: pg` also brings the key. `serverName` is `pg-` and the major version that
-wrote the backup; each major version has its own archive.
+## Audit log
 
-The network policies select the cluster `pg` by name, so a restore through Argo CD needs its
-own policy; story S2.8 adds it with the drill. A target before the first base backup fails
-with `no target backup found`, and the new cluster stays empty.
+PostgreSQL writes to the log of its pod (S36.43):
+
+| Event | Setting |
+| --- | --- |
+| Every login that is let in, with user, database and address | `log_connections: authorization` |
+| Every `CREATE`, `ALTER`, `DROP`, `GRANT` and change of a role | `log_statement: ddl` |
+| Every statement above 500 ms | `log_min_duration_statement: 500ms` |
+
+Bind values are never logged. Never write a password into a statement: `ALTER ROLE … PASSWORD
+'…'` would be logged with it. Passwords change only through the sealed Secret; the operator
+hides its own statement.
+
+The log stays on the node until the collector of story S9.3 exists. Its Vector route is the open
+part of S36.43.
 
 ## Alerts
 
@@ -214,7 +212,7 @@ cluster:
 ```
 
 A later change of the tag to 19 makes the operator run `pg_upgrade` in place; the services are
-down meanwhile. The chart then writes to a new archive, `pg-19`, and `pg-18` stays as it is:
+down meanwhile ([Upgrade PostgreSQL](runbooks/postgres-upgrade.md)). The chart then writes to a new archive, `pg-19`, and `pg-18` stays as it is:
 
 1. In the same pull request set `backup.schedule` to about an hour after the merge. Until that
    base backup is completed, version 19 has nothing to restore from.
@@ -223,6 +221,28 @@ down meanwhile. The chart then writes to a new archive, `pg-19`, and `pg-18` sta
 3. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
 
 The spike upgraded a small cluster with one instance and did not test the archive afterwards.
+
+## Scale-out path
+
+Do nothing below 300 transactions per second. That is about half of the 660 that the spike
+measured through the Pooler with three instances on a developer computer, before the wait for a
+connection grew; the servers have not been measured. No service is near it today: none uses `pg`
+yet. Above it, or when clients wait at the Pooler or memory reaches its limit for a week, take
+the first step that removes the cause:
+
+1. **A slow statement.** Fix it: the audit log names statements above 500 ms.
+2. **A bigger instance.** `cluster.resources` and `cluster.parameters`; `platform_databases.py
+   size` checks them. The instances restart one by one.
+3. **Reads on a standby.** Prod has two. A service reads from `pg-ro.databases.svc:5432` where it
+   may see data that is some milliseconds old. This add-on has no Pooler for it yet.
+4. **A cluster of its own** for the service that causes the load. Its database moves by a dump or by
+   logical replication.
+5. **Citus**, only when one table no longer fits on one node. It needs another image and a new
+   review of the licence (AGPL-3.0).
+
+Test has one node, and two instances never share a node by default, so `cluster.instances: 2`
+alone leaves the second one Pending. For a dry run set `cluster.antiAffinity: preferred` with it,
+wait for the standby, and set both back. The operator deletes the volume of the second instance.
 
 ## Owner steps
 
@@ -288,7 +308,7 @@ One pull request per step, test completely before prod. Refresh the digests in
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
 | 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
-| 5. Restore drill | Story S2.8, with the key from the escrow file, not from the cluster | The rows of the chosen time |
+| 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster | The rows of the chosen time |
 | 6. Services | For user-service, whose namespace must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
 
 In the first minutes of step 3 a database may report `role "..." does not exist`. The operator

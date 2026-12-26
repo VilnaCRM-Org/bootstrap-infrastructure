@@ -97,3 +97,19 @@ spec:
 {{- end -}}
 {{ $total }}
 {{- end -}}
+
+{{/* An egress rule for the object store. It has no fixed addresses; private ones are left out. */}}
+{{- define "databases.toObjectStore" -}}
+- to:
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+          - 169.254.0.0/16
+          - 100.64.0.0/10
+  ports:
+    - protocol: TCP
+      port: 443
+{{- end -}}
