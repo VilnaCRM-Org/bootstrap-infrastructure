@@ -370,7 +370,9 @@ not exist, and PT017 refuses the add-on there.
 
 ## Owner decisions
 
-**The owner took every recommendation on 2026-12-26.** The table stays as the record of what was decided.
+The owner answered all of these on 2026-12-26, each as recommended. The two exceptions to checks (the CronJob and the way to
+the log store) the owner confirmed in the session of pull request 910. The other answers were given in question dialogs of
+another session, which passed them on.
 
 | Decision | Recommendation | Needed before |
 | --- | --- | --- |

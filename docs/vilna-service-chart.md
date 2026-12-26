@@ -929,7 +929,7 @@ same as that of a canary: for the website in test 120 requests a minute.
 2. The [admission policy](admission-policies.md#the-cronjob-of-the-load) that admits this one CronJob
    only.
 
-In prod the project does not list the kind, the policy refuses every CronJob, and the chart refuses
+In prod the project does not list the kind, the policy refuses the CronJob of the load, and the chart refuses
 `continuous` outside a namespace that ends in `-test`.
 
 **How the website turns it on.** Only after both gates are merged and synced in test. Before that,
