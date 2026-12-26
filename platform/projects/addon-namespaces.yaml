@@ -36,6 +36,9 @@ spec:
       name: edge
     - group: ''
       kind: Namespace
+      name: flags
+    - group: ''
+      kind: Namespace
       name: holding-page
     - group: ''
       kind: Namespace

@@ -62,7 +62,10 @@ also after an earlier check failed, so one run shows every failure.
 | `Python static checks` | `make test-pulumi`, `make test-dispatch-guards`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene` |
 | `Security scans` | `make test-secrets` (always), `make test-deps-security`, `make test-bandit` |
 | `Workflow and file lint` | `make test-actionlint`, `make test-yaml`, `make test-dockerfile` |
-| `Platform checks` (not required) | `make test-platform-tree`, `make test-platform-tenancy`, `make test-platform-versions` |
+| `Platform checks` (not required) | `make test-platform-tree`, `make test-platform-tenancy`, `make test-platform-versions`, `make test-platform-guardrails` |
+
+`Cost delta and controls` (not required) runs beside them without Docker: the [cost delta and the
+registers](platform-guardrails.md#cost-delta) need only the standard library.
 
 ## Shared Controls
 

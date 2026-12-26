@@ -511,6 +511,9 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
+Two more keys, `standInFor` in the test stack and `standInTunnel` in the prod stack, let the test
+cluster answer for a lost prod site. They are unset in normal times: [Site loss](runbooks/site-loss.md).
+
 Any other key under `publicHosts` (a typo such as `host`, or the removed
 `importIds`) is refused by the program and the guard, also while the switches
 are off. There is no import path: the preview and plan jobs run with the R2

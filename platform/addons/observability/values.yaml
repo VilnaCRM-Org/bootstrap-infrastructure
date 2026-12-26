@@ -10,9 +10,11 @@ apiServer:
 
 # Other namespaces with scrape targets, each with the pod ports that vmagent may
 # reach there: {namespace: edge, ports: [9100]}, {namespace: argo-rollouts, ports:
-# [8090]}, the same for argo-rollouts-crm, and {namespace: cert-manager, ports: [9402]}. They also turn on the
-# ServiceMonitors of Traefik, of the Argo Rollouts controller and of cert-manager, the
-# last one with its alerts. vmagent gets a Role in each.
+# [8090]}, the same for argo-rollouts-crm, {namespace: cert-manager, ports: [9402]},
+# {namespace: argocd, ports: [8082]} and {namespace: cloudflared, ports: [2000]}. They also
+# turn on the ServiceMonitors of Traefik, of the Argo Rollouts controllers, of cert-manager,
+# of the Argo CD controller and of the tunnel, the last three with their alerts. vmagent
+# gets a Role in each; the one in `argocd` is part of the add-on argocd (metricsReader there).
 targets: []
 
 # Other namespaces whose own ServiceMonitors count. The operator gets a Role in each.
@@ -74,12 +76,39 @@ rules:
   minRequests: 50
   # A Rollout that is paused or failed for this long waits for a person.
   stuckCanaryMinutes: 15
+  # The alarms of the old stack (S36.11), on the requests of visitors.
+  traffic:
+    # Share of 5xx answers, and how many of them in 5 minutes count at all.
+    errorRatio: 0.01
+    minErrors: 5
+    # Seconds that Traefik waits for the service, 95th percentile. It is judged only
+    # with `minRequests` requests in 5 minutes. S36.11 says 0.2, but the histogram of the
+    # edge has the bounds 0.1 and 0.25, and a value between them is a guess.
+    latencySeconds: 0.25
+    # Requests per minute, over 5 minutes, that count as a flood.
+    floodPerMinute: 1000
+    # A drop is less than this share of the quietest same hour of the last days, when
+    # that hour had at least so many requests.
+    dropShare: 0.25
+    dropMinRequests: 400
 
 alertmanager:
-  # Who is notified. Empty is refused when the add-on is on. The only value today is
-  # `none`: nobody is told, and the alert AlertsReachNobody fires all the time as a
+  # Who is notified: `none` or `slack`. Empty is refused when the add-on is on. With
+  # `none` nobody is told, and the alert AlertsReachNobody fires all the time as a
   # reminder. See docs/observability.md, "Who sees an alert".
   receiver: ""
+  # True fires the alert TestAlert, to see that a message arrives. Set it back afterwards.
+  testAlert: false
+  # Needed for `slack`. The address of the webhook is a secret, so it is not in Git: it is
+  # the key `url` of a Secret in this namespace, which this add-on does not create.
+  slack:
+    channel: ""
+    secretName: alertmanager-slack
+  # The alert Heartbeat goes to a monitor outside the cluster, which raises the alarm
+  # when it stops (S36.23). Its address is the key `url` of the Secret.
+  heartbeat:
+    enabled: false
+    secretName: alertmanager-heartbeat
   image:
     repository: docker.io/prom/alertmanager
     tag: v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b
@@ -115,6 +144,39 @@ kubeStateMetrics:
       memory: 32Mi
     limits:
       memory: 96Mi
+
+# CPU, memory and disk of every node (S9.8, S38.11), without any access to the host: the
+# files in /proc that it reads describe the whole node, and its empty volume lies on the
+# disk of the node. `count` is the number of nodes, for the alert NodeMissing.
+nodes:
+  count: 1
+  image:
+    repository: docker.io/prom/node-exporter
+    tag: v1.13.1-distroless@sha256:eff07245bb583af003f21fb238cea72480a0df30856f0d75337d8ca7ded1f9af
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+
+# Pods of cloudflared that must be connected; used when `cloudflared` is in `targets`.
+tunnel:
+  connectors: 1
+
+# Perses with the dashboards of `dashboards/` (S36.18, S36.19). It has no login, so it is
+# reached only by a port-forward (docs/observability.md, "Dashboards").
+dashboards:
+  enabled: false
+  image:
+    repository: docker.io/persesdev/perses
+    tag: v0.55.1-distroless@sha256:292605f009770f07aa17217e70f877fabbc74858d0af9054d395064e1c411c06
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
 
 # Sidecar that reloads a changed configuration (its image is set on the operator).
 reloader:

@@ -299,6 +299,24 @@ tests:
     documentSelector: {path: kind, value: Cluster}
     asserts:
       - equal: {path: spec.bootstrap.recovery, value: {source: pg}}
+      - equal: {path: "spec.externalClusters[0].plugin.parameters.barmanObjectName", value: pg}
+  - it: with the key from the escrow the copy does not use the installed one
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {restore: {enabled: true, encryptedSseKey: AgEscrow=}}
+    template: templates/restore.yaml
+    asserts:
+      - equal: {path: spec.encryptedData, value: {sse-key: AgEscrow=}}
+        documentSelector: {path: metadata.name, value: backup-s3-restore}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-wave"]', value: "4"}
+        documentSelector: {path: metadata.name, value: backup-s3-restore}
+      - equal: {path: spec.configuration.s3Credentials.sseCustomerKey, value: {name: backup-s3-restore, key: sse-key}}
+        documentSelector: {path: kind, value: ObjectStore}
+      - equal: {path: spec.configuration.destinationPath, value: "s3://backups-pg-rehearsal/"}
+        documentSelector: {path: kind, value: ObjectStore}
+      - notExists: {path: spec.retentionPolicy}
+        documentSelector: {path: kind, value: ObjectStore}
+      - equal: {path: "spec.externalClusters[0].plugin.parameters", value: {barmanObjectName: pg-restore, serverName: pg-19}}
+        documentSelector: {path: kind, value: Cluster}
   - it: a time before an upgrade needs the image and the archive of the old version
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     set: {restore: {enabled: true, image: {tag: 18.7-202612070809-minimal-trixie, digest: "sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9"}}}

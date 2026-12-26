@@ -555,11 +555,43 @@ def test_guard_expected_set_equals_the_programs_declared_resources(
     guard = _guard(monkeypatch)
     rec = _run(monkeypatch, settings, nodes, stack=ci_stack)
     expected = guard.zero_trust_expected(_guard_config(guard, layout, settings, nodes))
+    _assert_same_resources(guard, rec, expected)
+
+
+@pytest.mark.parametrize(
+    ("ci_stack", "layout", "extra"),
+    [
+        ("main", "main", {"standInTunnel": "0a1b2c3d-0000-4000-8000-00000000000a"}),
+        ("test", "rehearsal", {"standInFor": "vilnacrm.com"}),
+        (
+            "test",
+            "rehearsal",
+            {"standInFor": "vilnacrm.com", "hosts": ["apex", "flags"]},
+        ),
+    ],
+)
+@pytest.mark.parametrize("serve", [True, False])
+def test_guard_and_program_agree_on_the_stand_in(
+    monkeypatch: pytest.MonkeyPatch,
+    ci_stack: str,
+    layout: str,
+    extra: dict[str, Any],
+    serve: bool,
+) -> None:
+    guard = _guard(monkeypatch)
+    settings = _settings(publicHosts=_public(serve=serve, **extra), **REAL_SETTINGS)
+    rec = _run(monkeypatch, settings, stack=ci_stack)
+    expected = guard.zero_trust_expected(_guard_config(guard, layout, settings))
+    _assert_same_resources(guard, rec, expected)
+
+
+def _assert_same_resources(guard: Any, rec: Recorder, expected: Any) -> None:
     declared = {}
     for kind, token in _tokens(guard).items():
         for name, kwargs in rec.of(kind).items():
             inputs = _camel_inputs(kwargs)
-            if _slot_value(kind, inputs) is not None:
+            literal = kind == "DnsRecord" and isinstance(kwargs["content"], str)
+            if _slot_value(kind, inputs) is not None and not literal:
                 _set_slot(kind, inputs, guard.ZT_SLOT)
             declared[(token, name)] = inputs
     assert declared == {key: value.inputs for key, value in expected.items()}
@@ -1075,10 +1107,11 @@ def test_declared_resources_pass_the_zero_trust_content_check(
 ZERO_TRUST_SOURCE = CLUSTERS_DIR / "_zero_trust.py"
 KIND_TUNNEL = "ZeroTrustTunnelCloudflared"
 KIND_POLICY = "ZeroTrustAccessPolicy"
+STAND_IN_CONTENT = "f'{stand_in}.{TUNNEL_DOMAIN}'"
 EXPECTED_SITES = {
     "ZeroTrustTunnelCloudflaredConfig": 1,
     "ZeroTrustAccessApplication": 1,
-    "DnsRecord": 3,
+    "DnsRecord": 4,
 }
 
 
@@ -1163,8 +1196,18 @@ def _is_uptime_record(call: ast.Call) -> bool:
     )
 
 
-def _site_problems(call: ast.Call, kind: str, tunnel: str, policy: str) -> list[str]:
-    """Return the problems of one reference site, by the constructor kind."""
+def _site_problems(
+    call: ast.Call, kind: str, tunnel: str, policy: str, function: str
+) -> list[str]:
+    """Return the problems of one reference site, by the constructor kind.
+
+    ``_stand_in_record`` is the one site without a reference: its target is the
+    committed tunnel id, which the guard compares as a literal.
+    """
+    if function == "_stand_in_record":
+        content = _keyword(call, "content")
+        ok = content is not None and ast.unparse(content) == STAND_IN_CONTENT
+        return [] if ok else ["the stand-in record has another target"]
     if kind == "ZeroTrustTunnelCloudflaredConfig":
         ok = _is_id_of(_keyword(call, "tunnel_id"), tunnel)
     elif kind == "ZeroTrustAccessApplication":
@@ -1219,6 +1262,7 @@ def _declare_problems(tree: ast.Module) -> list[str]:
         "'aud_tags': [app.aud]",
         "_access_record(STATUS_KEY, ingress, status_app, settings, provider)",
         "return tunnel",
+        "_stand_in_record(key, public['standInTunnel'], settings, provider)",
     )
     problems = [f"missing {text!r}" for text in needed if text not in source]
     constants = [n for n in tree.body if isinstance(n, ast.Assign)]
@@ -1395,7 +1439,10 @@ EXPECTED_RETURNS = {
     "_public_fqdn": 1,
     "_public_rules": 1,
     "_ingress_rules": 1,
-    "_public_records": 3,
+    "_check_stand_in": 0,
+    "_stand_in_rules": 2,
+    "_public_records": 4,
+    "_stand_in_record": 0,
     "_warn_ignored_public_hosts": 0,
     "endpoints": 1,
     "declare": 3,
@@ -1495,7 +1542,9 @@ def reference_site_problems(source: str) -> list[str]:
             kind = _constructor_kind(call)
             if kind in sites:
                 sites[kind] += 1
-                problems.extend(_site_problems(call, kind, tunnel, policy))
+                problems.extend(
+                    _site_problems(call, kind, tunnel, policy, function.name)
+                )
     if sites != EXPECTED_SITES:
         problems.append(f"reference sites are {sites}; expected {EXPECTED_SITES}")
     return problems
@@ -1592,6 +1641,8 @@ def test_program_reference_sites_are_direct_same_stack_outputs() -> None:
         ("_access_app(node, policy,", "_access_app(node, tunnel,"),
         ("[app.aud]", '["0f0f"]'),
         ("[app.aud]", "[app.aud, other.aud]"),
+        ('f"{stand_in}.{TUNNEL_DOMAIN}"', 'f"{stand_in}.example.com"'),
+        ('key, public["standInTunnel"],', 'key, "0f0f",'),
         ("uptime_rules, status_app, view_app)", "uptime_rules, policy, view_app)"),
         (
             "uptime_rules, status_app, view_app)",
@@ -2167,3 +2218,113 @@ def test_hosts_must_be_a_unique_non_empty_list_of_known_keys(
 ) -> None:
     with pytest.raises(ValueError, match="publicHosts.hosts"):
         _run(monkeypatch, _settings(publicHosts=_public(hosts=hosts)))
+
+
+# ----------------------------------------------------- loss of the prod site (645)
+
+LOST_ZONE = "vilnacrm.com"
+PAGES = ["apex", "www", "app"]
+
+
+def test_stand_in_tunnel_answers_the_prod_names_with_its_own_host_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    public = _public(hosts=[*PAGES, "flags"], standInFor=LOST_ZONE)
+    rec = _run(monkeypatch, _settings(publicHosts=public), stack="rehearsal")
+    rules = rec.of("ZeroTrustTunnelCloudflaredConfig")["zt-config-rehearsal-ingress"][
+        "config"
+    ]["ingresses"]
+    assert rules[-4:] == [
+        {
+            "hostname": f"{label}{LOST_ZONE}",
+            "service": EDGE,
+            "origin_request": {"http_host_header": f"{label}example.test"},
+        }
+        for label in ("", "www.", "app.")
+    ] + [{"service": "http_status:404"}]
+    # Only the rules change: no record of the lost zone belongs to this stack.
+    assert rec.exports["publicHosts"] == PUBLIC_NAMES
+
+
+def test_stand_in_records_keep_their_names_and_point_to_the_other_tunnel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    normal = _run(monkeypatch, _settings(publicHosts=_public(hosts=PAGES)))
+    public = _public(hosts=PAGES, standInTunnel=REAL_ID)
+    switched = _run(monkeypatch, _settings(publicHosts=public))
+    before, after = normal.of("DnsRecord"), switched.of("DnsRecord")
+    assert set(before) == set(after)
+    for name, kwargs in after.items():
+        if not name.startswith("zt-dns-public-"):
+            continue
+        assert kwargs["content"] == f"{REAL_ID}.cfargotunnel.com"
+        assert {k: v for k, v in kwargs.items() if k not in ("content", "opts")} == {
+            k: v for k, v in before[name].items() if k not in ("content", "opts")
+        }
+    assert switched.exports["publicHosts"] == PUBLIC_NAMES[:3]
+    assert sum("points to the stand-in tunnel" in w for w in switched.warnings) == 3
+    assert normal.warnings == []
+
+
+@pytest.mark.parametrize(
+    ("stack", "extra"),
+    [
+        ("main", {"standInFor": LOST_ZONE}),
+        ("rehearsal", {"standInFor": "example.com"}),
+        ("rehearsal", {"standInFor": [LOST_ZONE]}),
+        ("rehearsal", {"standInFor": ""}),
+        ("rehearsal", {"standInTunnel": REAL_ID}),
+        ("main", {"standInTunnel": f"{REAL_ID}.cfargotunnel.com"}),
+        ("main", {"standInTunnel": REAL_ID.upper()}),
+        ("main", {"standInTunnel": f"{REAL_ID}\n"}),
+        ("main", {"standInTunnel": 7}),
+        ("main", {"standInTunnel": ""}),
+    ],
+)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_stand_in_values_are_refused_by_the_program_and_the_guard(
+    monkeypatch: pytest.MonkeyPatch, stack: str, extra: dict[str, Any], enabled: bool
+) -> None:
+    guard = _guard(monkeypatch)
+    settings = _settings(
+        publicHosts=_public(hosts=PAGES, enabled=enabled, serve=enabled, **extra),
+        **REAL_SETTINGS,
+    )
+    with pytest.raises(ValueError, match="standIn"):
+        _run(monkeypatch, settings, stack=stack)
+    with pytest.raises(guard.GuardInputError, match="standIn"):
+        _guard_config(guard, stack, settings)
+
+
+@pytest.mark.parametrize(
+    ("layout", "extra"),
+    [("main", {"standInTunnel": REAL_ID}), ("rehearsal", {"standInFor": LOST_ZONE})],
+)
+def test_stand_in_passes_the_content_check_only_as_committed(
+    monkeypatch: pytest.MonkeyPatch, layout: str, extra: dict[str, Any]
+) -> None:
+    """The switch is an update in place, and the same plan fails without the commit."""
+    guard = _guard(monkeypatch)
+    settings = _settings(publicHosts=_public(hosts=PAGES, **extra), **REAL_SETTINGS)
+    rec = _run(monkeypatch, settings, stack=layout)
+    steps = []
+    for (token, name), inputs in _declared(rec, guard).items():
+        same = token in (guard.ZT_TUNNEL_TYPE, guard.ZT_ACCESS_POLICY_TYPE)
+        state: dict[str, Any] = {"type": token, "inputs": inputs}
+        if same:
+            state["id"] = f"{name}-id"
+        steps.append(
+            {
+                "op": "same" if same else "update",
+                "urn": f"urn:pulumi:{layout}::contabo-clusters::{token}::{name}",
+                "newState": state,
+            }
+        )
+    config = _guard_config(guard, layout, settings)
+    result = guard.check_zero_trust({"steps": steps}, config)
+    assert result.ok, result.findings
+    normal = _settings(publicHosts=_public(hosts=PAGES), **REAL_SETTINGS)
+    refused = guard.check_zero_trust(
+        {"steps": steps}, _guard_config(guard, layout, normal)
+    )
+    assert not refused.ok

@@ -94,13 +94,6 @@ spec:
             severity: warning
           annotations:
             summary: The metrics store uses more than 80 percent of its planned {{ .Values.metrics.storage }}.
-        - alert: MetricsDiskLow
-          expr: min(vm_free_disk_space_bytes{namespace="observability"} / vm_total_disk_space_bytes{namespace="observability"}) < 0.15
-          for: 15m
-          labels:
-            severity: critical
-          annotations:
-            summary: The disk under the metrics store has less than 15 percent free. Below 5 percent the kubelet evicts pods of the node.
     # Without these targets every rule above is silent.
     - name: monitoring
       rules:
@@ -111,6 +104,23 @@ spec:
             severity: warning
           annotations:
             summary: Alertmanager has no receiver, so nobody is notified of any alert.
+        {{- end }}
+        {{- if .Values.alertmanager.heartbeat.enabled }}
+        # Fires always. The monitor outside the cluster raises the alarm when it stops.
+        - alert: Heartbeat
+          expr: vector(1)
+          labels:
+            severity: none
+          annotations:
+            summary: The alerting of this cluster works.
+        {{- end }}
+        {{- if .Values.alertmanager.testAlert }}
+        - alert: TestAlert
+          expr: vector(1)
+          labels:
+            severity: warning
+          annotations:
+            summary: This is a test of the receiver. Nothing is wrong.
         {{- end }}
         {{- $jobs := list "traefik-metrics" "kube-state-metrics" "argo-rollouts-metrics" }}
         {{- range .Values.targets }}

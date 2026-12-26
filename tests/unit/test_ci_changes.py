@@ -175,7 +175,7 @@ def test_bats_docker_yaml_and_specs_groups():
     assert _only(ci_changes.classify([".hadolint.yaml"]), "docker", "yaml")
     assert _only(ci_changes.classify([".yamllint.yml"]), "yaml")
     assert _only(
-        ci_changes.classify(["specs/issue-17-well-architected-5-of-5/q.json"]),
+        ci_changes.classify(["specs/retired-aws-platform/q.json"]),
         "python",
     )
 

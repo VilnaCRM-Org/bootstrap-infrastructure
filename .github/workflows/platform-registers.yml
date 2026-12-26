@@ -1,0 +1,94 @@
+name: Platform Registers
+
+# S36.36, S36.37 and S36.39 (issues 718, 719 and 721). Every Monday it fails when a secret
+# is due within 37 days; on the first of a month it collects the evidence of the last month.
+# It only reads. `Nightly Failure Alert` opens the issue for a failed scheduled run.
+on:
+  schedule:
+    - cron: "23 5 * * 1"
+    - cron: "37 5 1 * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.schedule || github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  expiry:
+    name: Secret rotation dates
+    needs: dispatch-guard
+    if: >-
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+      && github.event.schedule != '37 5 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Fail at least 30 days before a rotation date
+        run: |
+          set -euo pipefail
+          status=0
+          python3 scripts/guardrail_registers.py expiry > due.txt || status=$?
+          sed 's/^/- /' due.txt | tee -a "${GITHUB_STEP_SUMMARY}"
+          exit "${status}"
+
+  evidence:
+    name: Monthly evidence
+    needs: dispatch-guard
+    if: >-
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+      && github.event.schedule != '23 5 * * 1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Start development environment
+        run: make start
+
+      - name: Report the requests by owner
+        run: make report-owners
+
+      - name: Collect the evidence of each layer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/platform_evidence.py layers --out .artifacts/evidence/layers
+
+      - name: Publish the summary
+        if: always()
+        run: |
+          shopt -s nullglob
+          for file in .artifacts/evidence/layers/*.md .artifacts/evidence/owners/*.md; do
+            cat "${file}" >> "${GITHUB_STEP_SUMMARY}"
+          done
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-evidence
+          path: .artifacts/evidence/
+          if-no-files-found: error
+          retention-days: 90

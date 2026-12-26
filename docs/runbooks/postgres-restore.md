@@ -11,36 +11,49 @@ number of rows and a checksum. It never prints a row.
 ## Drill
 
 1. Check the room. The copy takes the memory and the disk of one more instance.
-2. Turn it on in `platform/addons/databases/values-<env>.yaml` and refresh the digest in
+2. Seal the key from the escrow file for this drill. Without this step the copy reads the archive
+   with the key that is installed, and `PASSED` says nothing about the escrow. `ESCROW_DIR` and
+   the certificate are as in the [owner steps](../databases.md#owner-steps); for prod take
+   `-prod`:
+
+   ```bash
+   (set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ESCROW_DIR/backup-sse-key-test.enc" | kubeseal --raw --scope strict --namespace databases --name backup-s3-restore --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+   It never replaces the installed key: it goes into a Secret and a store of its own, which only
+   the copy uses.
+3. Turn it on in `platform/addons/databases/values-<env>.yaml` and refresh the digest in
    `platform/versions.yaml`:
 
    ```yaml
    restore:
      enabled: true
+     # What step 2 printed:
+     encryptedSseKey: "Ag…"
      # Empty for the newest state, or a time in UTC:
      targetTime: "2026-12-23 21:41:53+00"
      # false for a time in the past, because `pg` has moved on
      compare: false
    ```
 
-   For the newest state leave out both fields. The Job then compares the copy with `pg` and
+   For the newest state leave out `targetTime` and `compare`. The Job then compares the copy with `pg` and
    fails on any difference. Services must not write during it, or it fails for that reason: a row
    written after the restore is a difference too.
-3. After the merge wait for the Job. It waits up to one hour for the copy.
+4. After the merge wait for the Job. It waits up to one hour for the copy.
 
    | Last lines of the log | Meaning |
    | --- | --- |
    | `PASSED` | Every database can be read, and without `compare: false` it is the same as `pg` |
    | `FAIL: <database> differs` | The lines after it name the tables: `<` is `pg`, `>` is the copy |
    | `waiting: …` | The operator restarts the copy once after its first answer. The Job tries again for two minutes |
-   | `FAIL: pg-restore does not answer` | The restore did not finish. The log of the pod `pg-restore-1-full-recovery-…` has the cause |
+   | `FAIL: pg-restore does not answer` | The restore did not finish. The log of the pod `pg-restore-1-full-recovery-…` has the cause. With a wrong key the store refuses every object |
 
    `no target backup found` there means that the time is before the first base backup or outside
    the retention (14 days in prod, 3 days in test).
-4. Compare the rows of the chosen time with what you noted at that time.
-5. Record the time from the merge to `PASSED` as the RTO, and the newest row of the copy as the
+5. Compare the rows of the chosen time with what you noted at that time.
+6. Record the time from the merge to `PASSED` as the RTO, and the newest row of the copy as the
    RPO, in the [drill record](../../specs/issue-328-databases-spike/drill-record.md).
-6. Set `enabled: false` again. Argo CD deletes the copy with its volume. For another time do this
+7. Set `enabled: false` again and remove `encryptedSseKey`. Argo CD deletes the copy with its volume. For another time do this
    first: a restore happens only when the cluster is created.
 
 A time before an upgrade of the major version needs the image of that version in `restore.image`
@@ -64,4 +77,10 @@ What has been proven, with the times, and what changed after the drill, is in th
   pull request when it is needed, and restore into `pg-restore` first to see that the archive is
   good.
 - **The whole site is lost:** the same on another cluster. It needs the R2 token and `sse-key`
-  from the escrow. Without the key nothing can be restored.
+  from the escrow. Without the key nothing can be restored. On the test cluster the ObjectStore `pg` points
+  to the bucket and the key of test, so it takes a second ObjectStore with the bucket, a read-only
+  token and the key of prod, named in `barmanObjectName`. Nobody has prepared that yet.
+- **The services still use `pg`:** they and the Pooler name it. Moving them to another cluster is a
+  change of the add-on that nobody has prepared.
+
+The same check can run every week by itself: [weekly drill](postgres-restore-drill.md), off today.

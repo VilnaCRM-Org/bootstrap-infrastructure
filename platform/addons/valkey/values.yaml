@@ -19,6 +19,10 @@ replicas: 1
 # counter would let an attacker go on.
 maxmemory: 100mb
 history:
+  # Argo CD never prunes or deletes the StatefulSet of the history (docs/admission-policies.md,
+  # "Deleting what holds data"). Turned off, it stays until a person deletes it.
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
   storage: {size: 1Gi, className: local-path}
 # Secrets that must exist first (docs/valkey.md, "Secrets"). The chart never creates one.
 secrets:

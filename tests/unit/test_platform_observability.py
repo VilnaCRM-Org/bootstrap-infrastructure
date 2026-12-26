@@ -71,16 +71,23 @@ def rule(*names: str) -> dict[str, Any]:
     return {"kind": "PrometheusRule", "spec": {"groups": groups}}
 
 
-def run_rules(tmp_path: Path, text: str, code: int = 0) -> int:
+def run_rules(tmp_path: Path, text: str, code: int = 0, addon: str = "") -> int:
     def runner(argv: list[str], **_kwargs: Any) -> Any:
-        assert argv[:3] == ["helm", "template", "observability"]
+        assert argv[:3] == ["helm", "template", addon or "observability"]
         assert argv[-2:] == ["--set", "enabled=true"]
         return subprocess.CompletedProcess(argv, code, stdout=text, stderr="broken")
 
     argv = ["rules", "--helm", "helm", "--out", str(tmp_path / "out/rules.yaml")]
     tests = tmp_path / "some_test.yaml"
     tests.write_text("tests: []\n", encoding="utf-8")
+    argv += ["--addon", addon] if addon else []
     return int(po.main([*argv, "--tests", str(tests)], pt.Deps(runner=runner)))
+
+
+def test_the_rules_of_another_addon_can_be_written(tmp_path: Path) -> None:
+    assert run_rules(tmp_path, yaml.safe_dump(rule("flags")), addon="flags") == 0
+    groups = load(tmp_path / "out/rules.yaml")["groups"]
+    assert [group["name"] for group in groups] == ["flags"]
 
 
 def test_rules_of_every_prometheus_rule_reach_the_file(tmp_path: Path) -> None:
@@ -109,3 +116,115 @@ def test_no_rules_or_a_failed_render_fails(
     assert run_rules(tmp_path, "kind: Service\n", code) == expected
     assert "error: " in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def monitor(regex: str) -> dict[str, Any]:
+    drop = {"action": "drop", "regex": "requests_total"}
+    keep = {"action": "keep", "regex": regex}
+    spec = {"endpoints": [{"metricRelabelings": [drop, keep]}, {"port": "own"}]}
+    return {"kind": "ServiceMonitor", "spec": spec}
+
+
+def deployment(*args: str) -> dict[str, Any]:
+    spec = {"containers": [{"args": list(args)}, {"name": "bare"}]}
+    return {"kind": "Deployment", "spec": {"template": {"spec": spec}}}
+
+
+def alert(name: str, expr: str) -> dict[str, Any]:
+    doc = rule("alerts")
+    doc["spec"]["groups"][0]["rules"] = [{"alert": name, "expr": expr}]
+    return doc
+
+
+def board(query: str) -> dict[str, Any]:
+    plugin = {"spec": {"plugin": {"spec": {"query": query}}}}
+    panel = {"spec": {"display": {"name": "Load"}, "queries": [plugin]}}
+    spec = {"panels": {"p": panel}}
+    dashboard = {"kind": "Dashboard", "metadata": {"name": "edge"}, "spec": spec}
+    text = yaml.safe_dump_all([{"kind": "Project"}, dashboard])
+    return {"kind": "ConfigMap", "data": {"board.yaml": text}}
+
+
+def lint(*docs: dict[str, Any]) -> list[str]:
+    return list(po.lint({"test": yaml.safe_dump_all(docs)}))
+
+
+def test_metric_names_ignore_labels_functions_and_strings() -> None:
+    query = 'sum by (code) (rate(a_total{x="b{c",y=~"d.*"}[5m])) / job:b {} > 0'
+    assert po.metric_names(query) == {"a_total", "job:b"}
+
+
+def test_a_metric_that_nothing_collects_is_found() -> None:
+    problems = lint(monitor("a_total|b_.+"), alert("X", "a_total{} + b_c{} + a{} > 0"))
+    assert problems == ["test: rule X: nothing collects a"]
+
+
+def test_dashboards_are_read_and_need_a_selector() -> None:
+    empty = {"kind": "ConfigMap"}
+    kept = monitor("a_total")
+    assert lint(empty, kept, board("rate(a_total{}[5m])")) == []
+    lost = "test: dashboard edge, Load: nothing collects b"
+    assert lint(kept, board("b{}")) == [lost]
+    bare = "test: dashboard edge, Load: a_total needs a selector in braces"
+    assert lint(kept, board("a_total")) == [bare]
+
+
+def test_a_metric_without_a_selector_is_found_in_a_rule_too() -> None:
+    found = lint(monitor("a"), alert("X", "sum by (pod) (a{}) / foo_total > 0"))
+    assert found == ["test: rule X: foo_total needs a selector in braces"]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "vector(1)",
+        'min(sum(increase(a{b="c d"}[1h] offset 1d)), a{}) >= 4e2',
+        "a{} and on (x) group_left (y) (a{} unless a{} == bool 1) or a{x=~'z'}",
+    ],
+)
+def test_words_that_are_no_metrics(query: str) -> None:
+    assert po.bare_metrics(query) == set()
+
+
+def test_allowlists_recorded_and_own_metrics_are_known() -> None:
+    recorded = rule("r")
+    recorded["spec"]["groups"][0]["rules"] = [{"record": "a:b", "expr": "up{}"}]
+    allowed = deployment("--port=1", "--metric-allowlist=kube_a,kube_b.*")
+    expression = "a:b{} + kube_a{} + kube_bc{} + up{}"
+    assert lint(recorded, allowed, alert("X", expression)) == []
+
+
+def named_board(service: str) -> dict[str, Any]:
+    meta = {"name": f"service-{service}"}
+    spec: dict[str, Any] = {"panels": {}}
+    text = yaml.safe_dump({"kind": "Dashboard", "metadata": meta, "spec": spec})
+    return {"kind": "ConfigMap", "data": {"board.yaml": text}}
+
+
+def test_a_deployed_service_needs_a_dashboard(tmp_path: Path) -> None:
+    folder = tmp_path / po.TENANTS
+    folder.mkdir(parents=True)
+    for name, deploy in (("a", "{test: true, prod: false}"), ("b", "{test: true}")):
+        text = f"tenant: {{name: {name}, deploy: {deploy}}}"
+        (folder / f"{name}.yaml").write_text(text)
+    (folder / "c.yaml").write_text("tenant: {name: c}")
+    renders = {"test": yaml.safe_dump(named_board("a")), "prod": ""}
+    (problem,) = po.undrawn(tmp_path, renders)
+    assert problem.startswith("test: the service b has no dashboard")
+
+
+@pytest.mark.parametrize(("query", "code"), [("a{} > 0", 0), ("b{} > 0", 1)])
+def test_lint_renders_every_environment(capsys: Any, query: str, code: int) -> None:
+    seen = []
+    drawn = [named_board(item["name"]) for item in po._tenants(ROOT)]
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        seen.append(next(Path(arg).name for arg in argv if "values-" in arg))
+        text = yaml.safe_dump_all([monitor("a"), alert("X", query), *drawn])
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    assert po.main(["lint", "--helm", "helm"], pt.Deps(runner=runner)) == code
+    assert sorted(seen) == ["values-local.yaml", "values-prod.yaml", "values-test.yaml"]
+    output = capsys.readouterr()
+    assert ("nothing collects b" in output.err) is bool(code)
+    assert ("is collected" in output.out) is not bool(code)

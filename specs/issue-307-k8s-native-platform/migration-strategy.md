@@ -197,6 +197,8 @@ What stays of the existing projects: the GitHub-side resources of `pulumi/github
 logging, backup, cost, security baseline, operator IAM) are removed from the code in P1 because no AWS account is used (superseded, greenfield, ADR-47). Proposed changes and drift continue to go through the existing `/pulumi main|rehearsal plan|up` controller with its destructive-diff gate. The `rehearsal` stack applies on merge.
 The `main` stack applies after a human approves in the `infra-main` environment.
 
+**Amended by the owner, 2026-12-23** ([decision 10c](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738)): `pulumi/github-ci-bootstrap` and `pulumi/governance` are retired and not imported. This holds for every place in this strategy that names the import (S39.8).
+
 **What remains on AWS (decided 2026-12-12, replaced on 2026-12-12 by the greenfield decision, ADR-49):** nothing. The earlier decision kept Amazon SES and the Pulumi state bucket with its KMS key; the owner then emptied the AWS accounts, so the state moves to Pulumi Cloud Free (ADR-49) and mail moves to an SMTP relay (ADR-50).
 The AWS account stays only because the domain is registered there (Route53 Domains);
 its charges are outside the plan. No legacy stack needs a teardown, so there is no overlap bill. Every row of the table shows the replacement of an earlier AWS service.
@@ -601,10 +603,10 @@ PgDog (Rust, AGPL) is a later option to evaluate, not the plan. Only core-servic
 ```text
 bootstrap-infrastructure/
 ├── pulumi/
-│   ├── __main__.py, infra/            # existing AWS platform project: its AWS code is removed in P1 because no AWS resource is used (ADR-49)
-│   ├── github-ci-bootstrap/           # existing; re-scoped to GitHub environments and secrets (no AWS roles)
-│   ├── governance/                    # existing; shrinks to the bootstrap repo only
-│   ├── seed/                          # existing seed registry (superseded for AWS identities)
+│   ├── __main__.py, infra/            # retired and removed (#898), because no AWS resource is used (ADR-49)
+│   ├── github-ci-bootstrap/           # retired and removed (S39.8)
+│   ├── governance/                    # retired and removed (#898)
+│   ├── seed/                          # retired and removed (#898)
 │   ├── clusters/                      # NEW: ONE project, stacks `main` and `rehearsal`: Contabo servers and firewall, cloud-init and the first-boot script, Cloudflare zones, records, tunnel, Access and R2, the GitHub secrets and variables, and the mail-relay DNS records
 │   └── components/                    # shared ComponentResources + tag contract
 ├── policy/                            # CrossGuard (merged from infrastructure-template + compute/DNS/storage rules)
@@ -633,7 +635,7 @@ bootstrap-infrastructure/
 │   ├── service-promote.yml            # REUSABLE: soak check + fast-forward deploy/prod (org GitHub App)
 │   ├── service-rollback.yml           # REUSABLE: reset deploy/prod to a previous prod tag
 │   ├── library-chart.yml, platform-ci.yml   # platform-ci installs the umbrella chart on kind and k3d
-│   └── pulumi-*.yml                   # existing preview/up/drift controller, re-pointed from AWS OIDC roles to GitHub environment secrets (ADR-49)
+│   └── contabo-*.yml                  # preview, up and drift of the clusters (ADR-49); replaced the old controller
 └── docs/{adr,runbooks}/               # runbooks: node loss and out-of-service taint, etcd restore, sealing key, client install
 ```
 

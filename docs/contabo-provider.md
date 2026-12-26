@@ -308,12 +308,9 @@ and `prod` in it and a passphrase secrets provider. This supersedes ADR-49
 passphrase and the GitHub organization secrets and variable are created by
 the bootstrap project `pulumi/state-backend/`, never by hand.
 
-The repository rule that shared Pulumi backends are KMS-backed (AGENTS.md rule
-20) is an AWS rule, and the AWS accounts were emptied on 2026-12-11. For this
-Contabo stack the owner chose R2 with a passphrase secrets provider on
-2026-12-17; that is a recorded, owner-approved exception to rule 20, not a
-new default for other stacks. It is relayed through the coordinating session,
-so the owner should confirm it in the pull request.
+The owner chose R2 with a passphrase secrets provider on 2026-12-17. The older
+rule that shared Pulumi backends are KMS-backed is from the time with AWS. Its
+accounts are empty since 2026-12-11, and no stack uses KMS.
 `docs/state-backend.md` is the runbook and owner setup. The workflow builds
 the login URL from the organization variable `R2_ACCOUNT_ID`, maps the R2
 keys and the passphrase only on its credentialed steps, and refuses `up`

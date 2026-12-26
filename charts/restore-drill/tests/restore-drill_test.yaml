@@ -1,0 +1,79 @@
+suite: restore drill
+templates: [templates/restore-drill.yaml]
+release: {name: databases, namespace: databases}
+tests:
+  - it: renders nothing with the committed values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: needs an image with a digest
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.pythonImage.digest: ""}
+    asserts:
+      - failedTemplate: {errorPattern: sha256 digest}
+  - it: needs a database
+    values: [restore-drill_on.yaml]
+    set: {databases: null}
+    asserts:
+      - failedTemplate: {errorPattern: at least one entry in databases}
+  - it: compares the newest state with the source, and always ends with the verdict
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-latest}
+    asserts:
+      - isKind: {of: CronJob}
+      - equal: {path: spec.schedule, value: "17 2 * * 0"}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
+      - equal: {path: spec.jobTemplate.spec.activeDeadlineSeconds, value: 5400}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[0].name", value: source}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[1].name", value: restore}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[2].name", value: restored}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.initContainers[3].name", value: source-after}
+      - equal: {path: "spec.jobTemplate.spec.template.spec.containers[0].name", value: verdict}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --alone
+  - it: gives the token only to the steps that call the API, and them no password
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: metadata.name, value: restore-drill-latest}
+    asserts:
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].volumeMounts
+          content: {name: token, mountPath: /var/run/secrets/restore-drill, readOnly: true}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[1].volumeMounts
+          content: {name: logins, mountPath: /logins, readOnly: true}
+      - notContains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].volumeMounts
+          content: {name: logins, mountPath: /logins, readOnly: true}
+  - it: an old target is only read, because the source has moved on
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.drills.window: {schedule: "17 4 * * 0", ageHours: 335}}
+    documentSelector: {path: metadata.name, value: restore-drill-window}
+    asserts:
+      - lengthEqual: {path: spec.jobTemplate.spec.template.spec.initContainers, count: 2}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].command
+          content: --age-hours=335
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --alone
+  - it: may delete only its own scratch clusters and read no Secret
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create]}
+            - apiGroups: [postgresql.cnpg.io]
+              resources: [clusters]
+              resourceNames: [pg-drill-latest]
+              verbs: [get, delete]
+  - it: the scratch cluster reads the archive of its major version and never writes one
+    values: [restore-drill_on.yaml]
+    documentSelector: {path: 'data["cluster-latest.json"]'}
+    asserts:
+      - matchRegex: {path: 'data["cluster-latest.json"]', pattern: '"serverName": "pg-19"'}
+      - notMatchRegex: {path: 'data["cluster-latest.json"]', pattern: 'isWALArchiver|"plugins"'}
+      - matchRegex: {path: 'data["cluster-latest.json"]', pattern: '"name": "pg-drill-latest"'}

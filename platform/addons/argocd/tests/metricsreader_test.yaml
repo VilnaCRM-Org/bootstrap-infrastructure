@@ -1,0 +1,52 @@
+suite: Metrics of Argo CD for the add-on observability
+templates:
+  - charts/argo-cd/templates/argocd-application-controller/metrics.yaml
+  - charts/argo-cd/templates/argocd-application-controller/networkpolicy.yaml
+  - charts/argo-cd/templates/extra-manifests.yaml
+tests:
+  - it: gives vmagent the target discovery in prod and nothing else
+    values: [../values.yaml, ../values-prod.yaml]
+    template: charts/argo-cd/templates/extra-manifests.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - documentIndex: 0
+        isKind: {of: Role}
+      - documentIndex: 0
+        equal:
+          path: metadata
+          value: {name: observability-scrape, namespace: argocd}
+      - documentIndex: 0
+        equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [endpoints, pods, services], verbs: [get, list, watch]}]
+      - documentIndex: 1
+        isKind: {of: RoleBinding}
+      - documentIndex: 1
+        equal:
+          path: roleRef
+          value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: observability-scrape}
+      - documentIndex: 1
+        equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: vmagent, namespace: observability}]
+  - it: the metrics are reachable from the monitoring only
+    values: [../values.yaml, ../values-prod.yaml]
+    template: charts/argo-cd/templates/argocd-application-controller/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: observability}
+              ports: [{port: metrics}]
+  - it: the Service has the name, the port and the labels that the ServiceMonitor selects
+    values: [../values.yaml, ../values-prod.yaml]
+    template: charts/argo-cd/templates/argocd-application-controller/metrics.yaml
+    release: {name: argocd}
+    asserts:
+      - equal: {path: metadata.name, value: argocd-application-controller-metrics}
+      - equal: {path: 'metadata.labels["app.kubernetes.io/name"]', value: argocd-metrics}
+      - equal: {path: 'metadata.labels["app.kubernetes.io/component"]', value: application-controller}
+      - equal: {path: 'spec.ports[0].name', value: http-metrics}
+      - equal: {path: 'spec.ports[0].port', value: 8082}

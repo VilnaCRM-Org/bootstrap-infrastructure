@@ -4,7 +4,8 @@
 ``denial`` proves that the network plugin enforces NetworkPolicy: a request that works
 must fail after a policy denies it. ``install`` follows docs/client-install.md with the
 packaged chart and the example values, one component after the other, and waits until
-each one runs. Then a request must reach a service through the edge, and with the switch
+each one runs. Then a request must reach a service through the edge, a pod of a service
+must get the value of a flag from the relay, and with the switch
 ``admission-policies=Deny`` a foreign image must be refused.
 
 The kubeconfig must be named: the commands create and delete objects, so there is no
@@ -41,6 +42,7 @@ ORDER = (
     "replicator",
     "observability",
     "argo-rollouts",
+    "flags",
     "admission-policies",
     "policy-controller",
 )
@@ -57,6 +59,10 @@ HOST = "client.example"
 ANSWER = r"HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nreached"
 WEB = f"exec nc -lk -p 8080 -e sh -c \"read -r line; printf '{ANSWER}'\""
 SERVER = "exec nc -lk -p 8080 -e echo reached"
+# The flag of charts/vilna-platform/example-values.yaml. Its value is off.
+FLAG = "website.example"
+ASKER = "flag-probe"
+FLAG_BODY = '{"context":{"targetingKey":"probe"}}'
 ATTEMPTS = 15
 TIMEOUT = 420
 
@@ -314,6 +320,37 @@ def route(cluster: Cluster, image: str) -> None:
     print("ok: a request reaches a service through the edge")
 
 
+def evaluates(cluster: Cluster, image: str) -> None:
+    """Raise unless a pod of a service gets the value of a flag from the relay."""
+    pod = _pod(ASKER, image, "exec sleep 3600", SERVICE)
+    # The relay asks for no key: its network policy admits only pods with this label.
+    pod["metadata"]["labels"]["vilna.io/egress-flags"] = "true"
+    cluster.apply(pod)
+    space = (cluster.kubectl, "-n", SERVICE)
+    ready = ("wait", "--for=condition=Ready", "--timeout=180s", f"pod/{ASKER}")
+    cluster.must(*space, *ready)
+    lines = (
+        f"POST /ofrep/v1/evaluate/flags/{FLAG} HTTP/1.1",
+        "Host: flags",
+        "Content-Type: application/json",
+        f"Content-Length: {len(FLAG_BODY)}",
+        "Connection: close",
+        "",
+        FLAG_BODY,
+    )
+    request = r"\r\n".join(lines)
+    ask = f"(printf '{request}'; sleep 2) | nc -w 5 flags.flags 1031"
+    for _ in range(ATTEMPTS):
+        answer = cluster.call(*space, "exec", ASKER, "--", "sh", "-c", ask).stdout
+        if f'"key":"{FLAG}","value":false' in answer:
+            break
+        cluster.sleep(2)
+    else:
+        raise PortabilityError("a pod of a service gets no flag from the relay")
+    cluster.must(*space, "delete", "pod", ASKER, "--wait=true", "--timeout=120s")
+    print("ok: a pod of a service gets the value of a flag from the relay")
+
+
 def refuses_foreign(cluster: Cluster, image: str) -> None:
     """Raise unless only the own image may run beside a service.
 
@@ -422,6 +459,8 @@ def _setup(cluster: Cluster, args: argparse.Namespace) -> None:
     def check(name: str) -> None:
         if name == "edge":
             route(cluster, image)
+        if name == "flags":
+            evaluates(cluster, image)
         if name == "admission-policies" and f"{name}=Deny" in args.switch:
             refuses_foreign(cluster, image)
 

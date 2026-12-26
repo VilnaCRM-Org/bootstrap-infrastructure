@@ -479,7 +479,7 @@ and fixture evidence.
   `/var/lib/vilna/first-boot/bootstrap-object.json` (mode 0600, holds keys)
   stays on the node until the next reinstall wipes the disk.
 - Once a main node is verified, a total cluster loss is recovered through an
-  etcd restore (out of scope here), or through the reviewed one-shot rebuild
+  etcd restore ([runbook](runbooks/etcd-restore-contabo.md)), or through the reviewed one-shot rebuild
   of "Rebuilding the main cluster", which discards all cluster state.
 
 ## Notes
@@ -502,6 +502,8 @@ and fixture evidence.
   revision) and the `apply-report` comment shows it as `revision=`.
 
 ## Upgrade seam (system-upgrade-controller)
+
+Until that controller exists, upgrades go by hand: [Upgrade k3s](runbooks/k3s-upgrade.md).
 
 `pulumi/clusters/k3s-pin.json` is the only version source. A later
 system-upgrade-controller Plan reads it, so every upgrade is a pin bump and a

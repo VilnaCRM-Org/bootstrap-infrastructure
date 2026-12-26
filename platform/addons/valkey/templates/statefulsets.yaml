@@ -11,6 +11,10 @@ metadata:
   namespace: {{ $.Values.namespace }}
   labels:
     {{- include "valkey.labels" $context | nindent 4 }}
+  {{- if $history }}
+  annotations:
+    {{- toYaml $.Values.history.annotations | nindent 4 }}
+  {{- end }}
 spec:
   serviceName: {{ $workload.name }}-headless
   replicas: {{ $workload.replicas }}

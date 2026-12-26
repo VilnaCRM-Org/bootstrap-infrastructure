@@ -12,9 +12,11 @@ environmentBindings:
     account: status-page/status-page
 kafkaTenant:
   enabled: true
-# Prepared only: these two warn until the owner decides on Deny
+# Prepared only: these three warn until the owner decides on Deny
 # (docs/admission-policies.md, "Warning mode").
 hygiene:
   mode: Audit
 platformImages:
+  mode: Audit
+statefulDelete:
   mode: Audit

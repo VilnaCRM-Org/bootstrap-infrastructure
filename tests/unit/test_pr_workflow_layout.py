@@ -89,6 +89,7 @@ JOINED_JOBS: dict[str, tuple[str, tuple[str, ...], list[tuple[str, str | None]]]
             ("make test-platform-tree", "platform"),
             ("make test-platform-tenancy", "platform"),
             ("make test-platform-versions", "platform"),
+            ("make test-platform-guardrails", "platform"),
         ],
     ),
 }

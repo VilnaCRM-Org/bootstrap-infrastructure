@@ -14,7 +14,7 @@ workflow files in [CI architecture](ci-architecture.md).
 | `Security scans` | `make test-secrets` | A committed secret, in every commit of the pull request |
 | `Security scans`, `CodeQL (python)`, `CodeQL (actions)` | `make test-bandit` | Known unsafe patterns in code and workflows |
 | `Security scans`, `Dependency Review` | `make test-deps-security` | A package with a known vulnerability |
-| `Platform checks` | `make test-platform-tree && make test-platform-tenancy` | Too many rights for a tenant, an unpinned chart, a wrong Argo CD project |
+| `Platform checks` | `make test-platform-tree && make test-platform-tenancy && make test-platform-guardrails` | Too many rights for a tenant or an add-on, an unpinned chart, a wrong Argo CD project, a stateful object that Argo CD could delete |
 
 The names of the required checks are in
 [CI architecture](ci-architecture.md#required-checks).

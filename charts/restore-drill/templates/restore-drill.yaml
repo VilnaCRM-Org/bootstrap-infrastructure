@@ -1,0 +1,278 @@
+{{- if .Values.restoreDrill.enabled }}
+{{- $drill := .Values.restoreDrill }}
+{{- $names := keys (.Values.databases | default dict) | sortAlpha }}
+{{- if not $names }}
+{{- fail "restoreDrill needs at least one entry in databases" }}
+{{- end }}
+{{- $postgres := include "restore-drill.image" .Values.cluster.image }}
+{{- $major := regexFind "^[0-9]+" .Values.cluster.image.tag }}
+# The scripts, and one scratch cluster for each drill.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restore-drill
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+data:
+  {{- range tuple "collect.sh" "collect.sql" "restore_drill.py" }}
+  {{ . }}: |
+    {{- $.Files.Get (printf "files/restore-drill/%s" .) | nindent 4 }}
+  {{- end }}
+  {{- range $kind, $entry := $drill.drills }}
+  cluster-{{ $kind }}.json: |
+    {{- include "restore-drill.cluster" (dict "root" $ "kind" $kind "image" $postgres "major" $major) | fromYaml | toPrettyJson | nindent 4 }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restore-drill-smoke
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+data:
+  {{- toYaml $drill.smoke | nindent 2 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: restore-drill
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# `create` cannot name an object, so the pod could create any Cluster in this namespace. It
+# can read and delete only its own, and no Secret.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: restore-drill
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [create]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    resourceNames:
+      {{- range $kind, $entry := $drill.drills }}
+      - pg-drill-{{ $kind }}
+      {{- end }}
+    verbs: [get, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: restore-drill
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: restore-drill
+subjects:
+  - kind: ServiceAccount
+    name: restore-drill
+    namespace: {{ .Release.Namespace }}
+---
+# The policy `databases` gives every pod DNS and the API server. These add the rest.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-drill
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: restore-drill
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: cnpg.io/cluster, operator: In, values: {{ include "restore-drill.clusters" (list "pg" $drill.drills) }}}
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-drill-source
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: pg
+      cnpg.io/podRole: instance
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: restore-drill
+      ports:
+        - {protocol: TCP, port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-drill-operator
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: cloudnative-pg
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchExpressions:
+              - {key: cnpg.io/cluster, operator: In, values: {{ include "restore-drill.clusters" (list "" $drill.drills) }}}
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}
+---
+# The scratch cluster reads the object store, which has no fixed addresses; private ones
+# are left out. It cannot reach `pg`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: restore-drill-cluster
+  labels:
+    {{- include "restore-drill.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: cnpg.io/cluster, operator: In, values: {{ include "restore-drill.clusters" (list "" $drill.drills) }}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - {protocol: TCP, port: 5432}
+        - {protocol: TCP, port: 8000}
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: restore-drill
+      ports:
+        - {protocol: TCP, port: 5432}
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - {protocol: TCP, port: 443}
+{{- range $kind, $entry := $drill.drills }}
+{{- $context := dict "root" $ "kind" $kind "entry" $entry "names" $names "postgres" $postgres }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-drill-{{ $kind }}
+  labels:
+    {{- include "restore-drill.labels" $ | nindent 4 }}
+spec:
+  schedule: {{ required "every drill needs a schedule" $entry.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "restore-drill.labels" $ | nindent 8 }}
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ mul 60 (add 30 (int $drill.restoreMinutes)) }}
+      template:
+        metadata:
+          labels:
+            {{- include "restore-drill.labels" $ | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: restore-drill
+          # Only the two containers that call the API get the token.
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          priorityClassName: vilna-batch
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          # One after the other. They end with 0 also after a failure, so that the last one
+          # always judges the drill and deletes the scratch cluster.
+          initContainers:
+            {{- if not $entry.ageHours }}
+            {{- include "restore-drill.collect" (merge (dict "label" "source" "host" "pg-rw") $context) | nindent 12 }}
+            {{- end }}
+            - name: restore
+              {{- include "restore-drill.python" $context | nindent 14 }}
+              command:
+                - python3
+                - -I
+                - -B
+                - /app/restore_drill.py
+                - restore
+                - --work=/work
+                - --cluster=/app/cluster-{{ $kind }}.json
+                - --age-hours={{ int $entry.ageHours }}
+                - --settle-seconds={{ $drill.settleSeconds }}
+                - --minutes={{ $drill.restoreMinutes }}
+            {{- include "restore-drill.collect" (merge (dict "label" "restored" "host" (printf "pg-drill-%s-rw" $kind)) $context) | nindent 12 }}
+            {{- if not $entry.ageHours }}
+            {{- include "restore-drill.collect" (merge (dict "label" "source-after" "host" "pg-rw") $context) | nindent 12 }}
+            {{- end }}
+          containers:
+            - name: verdict
+              {{- include "restore-drill.python" $context | nindent 14 }}
+              command:
+                - python3
+                - -I
+                - -B
+                - /app/restore_drill.py
+                - verdict
+                - --work=/work
+                - --cluster=/app/cluster-{{ $kind }}.json
+                {{- if $entry.ageHours }}
+                - --alone
+                {{- end }}
+                {{- range $names }}
+                - {{ . }}
+                {{- end }}
+          volumes:
+            - name: app
+              configMap: {name: restore-drill}
+            - name: smoke
+              configMap: {name: restore-drill-smoke}
+            - name: work
+              emptyDir: {sizeLimit: 64Mi}
+            - name: token
+              projected:
+                sources:
+                  - serviceAccountToken: {path: token, expirationSeconds: 3600}
+                  - configMap:
+                      name: kube-root-ca.crt
+                      items: [{key: ca.crt, path: ca.crt}]
+            - name: logins
+              projected:
+                defaultMode: 0440
+                sources:
+                  {{- range $names }}
+                  - secret:
+                      name: {{ . }}-login
+                      items:
+                        - {key: username, path: {{ . }}/username}
+                        - {key: password, path: {{ . }}/password}
+                  {{- end }}
+{{- end }}
+{{- end }}
