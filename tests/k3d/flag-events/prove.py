@@ -191,7 +191,6 @@ class Proof:
     def __init__(self, folder: Path, args: argparse.Namespace) -> None:
         self.folder, self.args = folder, args
         self.today = datetime.now(UTC)
-        self.passwords = {n: secrets.token_urlsafe(24) for n in ("shipper", "analysis")}
         for name in ("flags", "log", "login", "github", "kafka", "state", "ca"):
             (folder / name).mkdir()
             (folder / name).chmod(0o777)
@@ -228,8 +227,14 @@ class Proof:
         pem.write_text(leaf_key.read_text() + leaf.read_text() + ca.read_text())
         pem.chmod(0o644)
         (where / "kafka" / "ca.crt").write_text(ca.read_text())
-        (where / "kafka" / "password").write_text(self.passwords["analysis"])
-        (where / "login" / "password").write_text(self.passwords["shipper"])
+        # Random, for this run only, in a folder that nobody else can open. The programs
+        # read them from there, and this script never holds them.
+        for name in ("kafka", "login"):
+            target = where / name / "password"
+            # Vector would take a line break at the end as a part of the password.
+            make = 'openssl rand -hex 24 | tr -d "\\n" > "$0"'
+            run("bash", "-c", make, str(target))
+            target.chmod(0o644)
         app = where / "github"
         run(
             "openssl",
@@ -247,8 +252,9 @@ class Proof:
         """Start Kafka as on the platform: TLS, SCRAM and one right for each user."""
         (self.folder / "server.properties").write_text(SERVER)
         users = " ".join(
-            f"--add-scram 'SCRAM-SHA-512=[name=flags-{name},password={password}]'"
-            for name, password in self.passwords.items()
+            f'--add-scram "SCRAM-SHA-512=[name=flags-{user},'
+            f'password=$(cat /proof/{name}/password)]"'
+            for user, name in (("analysis", "kafka"), ("shipper", "login"))
         )
         start = self.folder / "start.sh"
         start.write_text(
@@ -258,7 +264,7 @@ class Proof:
         )
         proof = [
             f"{self.folder / n}:/proof/{n}:ro"
-            for n in ("broker.pem", "server.properties", "start.sh")
+            for n in ("broker.pem", "server.properties", "start.sh", "kafka", "login")
         ]  # noqa: E501
         volumes = [part for volume in proof for part in ("--volume", volume)]
         self.container(
