@@ -83,6 +83,44 @@ tests:
       - lengthEqual: {path: spec.ingress, count: 1}
       - lengthEqual: {path: "spec.ingress[0].from", count: 2}
       - notExists: {path: spec.egress}
+  - it: nobody can use the admin addresses of the store
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: "-forceFlushAuthKey=file:///proc/sys/kernel/random/uuid"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "-forceMergeAuthKey=file:///proc/sys/kernel/random/uuid"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "-logNewStreamsAuthKey=file:///proc/sys/kernel/random/uuid"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "-partitionManageAuthKey=file:///proc/sys/kernel/random/uuid"}
+      - contains: {path: "spec.template.spec.containers[0].args", content: "-pprofAuthKey=file:///proc/sys/kernel/random/uuid"}
+  - it: without its switch no policy names the gateway
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - notMatchRegexRaw: {pattern: gateway}
+  - it: with its switch only the two programs of the gateway reach the store
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: victoria-logs-gateway}
+    set: {gateway: {enabled: true, namespace: api-gateway-test}}
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels: {app.kubernetes.io/name: victoria-logs, app.kubernetes.io/instance: logs}
+            policyTypes: [Ingress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: api-gateway-test}
+                    podSelector:
+                      matchExpressions:
+                        - {key: app.kubernetes.io/name, operator: In, values: [iam-gateway, iam-control]}
+                ports: [{protocol: TCP, port: 9428}]
+  - it: the gateway needs a known namespace
+    template: templates/networkpolicy.yaml
+    set: {gateway: {enabled: true, namespace: api-gateway-prod}}
+    asserts:
+      - failedTemplate: {errorPattern: "gateway.namespace must be api-gateway or api-gateway-test"}
   - it: without its switch there is no pod that asks Cloudflare
     template: templates/edge-blocks.yaml
     asserts:

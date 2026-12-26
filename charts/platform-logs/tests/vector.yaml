@@ -460,3 +460,39 @@ tests:
         conditions:
           - type: vrl
             source: assert_eq!(.path, "/api/v1/namespaces/crm/services/crm:80/%...")
+  - name: "cut: a password on the next line of a statement in JSON"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"msg":"alter role a password\n''MARKER1''"}'
+    outputs: *cut
+  - name: a number that is missing stays missing
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","action":"block"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.kind, "block")
+              assert!(!exists(.status) && !exists(.requests), encode_json(.))
+  - name: a line with an empty audit event stays a line of the program
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/api-gateway_iam-gateway-1_0a1b/gateway/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"audit_event":null,"msg":"started"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.kind, "app")
+              assert!(contains(string!(.message), "started"))

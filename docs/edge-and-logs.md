@@ -14,7 +14,12 @@ each story and the open decisions are in
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
 | Log store and collector | `charts/platform-logs` | cluster | `enabled: false` |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
+| Way for the API gateway to the log store | `gateway.enabled` of that chart | network policy | `false`, but see [below](#let-the-api-gateway-in) |
 | Copy in the locked bucket | `archive.enabled` of that chart | collector | `false`; written lines stay |
+
+A unit test says for each part that it is off, in `tests/unit/test_platform_logs.py` or
+`tests/unit/test_contabo_clusters_edge_switches_program.py`. The pull request that turns a part on
+changes that test too.
 
 After the way back of the log chart, delete `/var/lib/vector-logs` on each node: it holds the read
 positions and the lines that were still waiting.
@@ -113,6 +118,9 @@ archive. Logpush, the push of Cloudflare to a bucket, costs money and is not use
 
 ### Audit lines of the gateway and of user-service
 
+Today the gateway writes no such line: it sends its decisions [to the store
+itself](#let-the-api-gateway-in).
+
 S16.15 and S14.18 write these lines. The collector takes a JSON line with the field `audit_event`
 on the top level, from the namespaces `api-gateway` (kind `gateway`) and `user-service` (kind
 `auth`), each also with `-test`. It keeps only these fields and drops a value in another form:
@@ -209,9 +217,8 @@ kubectl -n logs port-forward service/victoria-logs 9428
 curl http://127.0.0.1:9428/select/logsql/query --data-urlencode 'query=_time:1h trace_id:"<id>"'
 ```
 
-The store also understands the push format of Loki at `/insert/loki/api/v1/push`. The network
-policy admits only the collector, so a program that wants to push needs a reviewed rule. It also
-admits vmagent for the metrics, which could read lines on the same port.
+The network policy admits the collector, and vmagent for the metrics, which could read lines on
+the same port. The API gateway has a rule of its own, which is off.
 
 Alerts: a collector or the store does not answer for 10 minutes, lines are dropped, the audit
 log of a node grows by more than 40 MB in an hour, lines wait for the bucket and none leaves
@@ -219,8 +226,72 @@ for an hour. **Nobody gets a message**, because Alertmanager has no receiver yet
 status page shows them ([Observability](observability.md#who-sees-an-alert)).
 
 When the collector is down, programs go on, and it reads the rest later, also from a rotated
-file. Lines are lost when the node has compressed or deleted their file in the meantime. The
-node keeps one rotated container log uncompressed.
+file. Lines are lost when the node has compressed or deleted their file in the meantime, or
+when nothing was written to it for 24 hours. The node keeps one rotated container log uncompressed.
+
+## Let the API gateway in
+
+`iam-gateway` sends its audit decisions (refused, sensitive, or allowed by a wildcard) to the
+store in the push format of Loki, and `iam-control` reads them for its API. Read in
+api-gateway-service at `300322e`; a push and a query of that form worked with the store of this chart.
+
+| Order | Who | What |
+| --- | --- | --- |
+| 1 | Platform | The log store runs ([above](#turn-on-the-log-store)) |
+| 2 | Platform, after [pull request 910](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/910), which brings the tenant `api-gateway` | An egress class `logs`: namespace `logs`, `shared: true`, port 9428, because `observability` leads to another namespace. It goes into `classes` and `sharedNamespaces` of `platform/tenancy/values.yaml`, `CLASSES` and `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`, and the table and the schema of the library chart `vilna-service`, with a release of the library. `logs` also becomes a reserved tenant name (`RESERVED_NAMES`), and the recorded render `tests/fixtures/platform/tenancy/render/pass/api-gateway.yaml` and the class list in `tests/unit/test_platform_tenancy_e2e.py` change with it. The tenant gets the class |
+| 3 | Platform | In the values of each environment `gateway.enabled: true` and `gateway.namespace`: `api-gateway-test` in test, `api-gateway` in prod |
+| 4 | api-gateway-service | The changes below, and only then its deployment |
+
+What api-gateway-service must change:
+
+1. `accessLog` in `deploy/chart/values-test.yaml` and `values-prod.yaml`, and the texts
+   about the store in `docs/service-release.md`, `docs/helm-chart.md`, `docs/alerts.md` and
+   `docs/operations.md` ("Loki down"):
+
+   ```yaml
+   accessLog:
+     store: victorialogs
+     pushUrl: http://victoria-logs.logs.svc:9428/insert/loki/api/v1/push
+     queryUrl: http://victoria-logs.logs.svc:9428
+   ```
+
+   `queryMaxRange` stays: 48 hours in test and 72 in prod are what the store keeps. The store
+   deletes earlier when its disk limit is reached.
+2. `logs` instead of `observability` in both lists of egress classes, with the library version
+   that knows the class: `egress.classes` in `deploy/chart/values.yaml` for `iam-gateway`, and the
+   fixed list in `api-gateway.controlValues` of `deploy/chart/templates/_helpers.tpl` for
+   `iam-control`. Without the second one `iam-control` never becomes ready.
+3. **Before `clientAddress.header` is set**: the decision holds `client_address`, the full address
+   of the visitor, and this way does not pass the collector, so nothing shortens it. The gateway
+   must keep only the network, for example `203.0.0.0` or `2001:db8::`, which its reader still
+   accepts as an address. Or it sends the header `VL-Ignore-Fields: client_address`, with which
+   the store drops the field (tried). The setting of the push address allows no query string, so
+   both need a change of its code. The same field in its lines on stdout is shortened by the
+   collector.
+4. The pods keep the label `app.kubernetes.io/name` with `iam-gateway` and `iam-control`. The rule
+   admits only these two.
+
+What to know before it is on:
+
+- **Both programs can then read and write every line of the store**, also those of other programs
+  and the audit lines of the cluster. The store has no login, and a network policy cannot tell a
+  push from a query. The archive is not written from the store, so they cannot change it. The
+  admin addresses of the store are closed with a key that nobody knows.
+- **Both can also remove old lines and stop the store, only by writing a lot** (both seen in a
+  container). Above the disk limit the store deletes its oldest day, and lines dated tomorrow count
+  too. A fast stream of large pushes took it over its 256 MiB of memory within seconds, again and
+  again. No alert names either case, and `LogStoreDown` can miss a store that keeps restarting.
+- **A decision skips every rule of the collector**, not only the one for addresses. It holds the
+  ids of the user and of the request, the host, and the first characters of a digest of the
+  credential, but no token and no path.
+- **The gateway depends on the store.** It is one pod. While it is away for more than 5 seconds,
+  the gateway refuses the operations that need an audit record, and `iam-control` is not ready.
+  Turn the gateway off before the log store or this rule.
+- **These decisions do not reach the archive.** The gateway plans 400 days for them, and 365 for
+  the decisions on its stdout, which arrive as `app` lines and are not archived either. S16.15
+  must decide the way: an export from the store, as api-gateway-service plans it, or a second
+  line on stdout by the [contract above](#audit-lines-of-the-gateway-and-of-user-service). With
+  the export, what these two programs write or change in the store would reach the archive.
 
 ## Turn on the reading of the blocks
 

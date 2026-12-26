@@ -1,6 +1,6 @@
 # Edge and log stories: state and proposals
 
-State of 2026-12-25 for S9.3, S36.7, S36.8, S36.10, S36.12, S36.13, S36.15, S36.16 and S36.43.
+State of 2026-12-26 for S9.3, S36.7, S36.8, S36.10, S36.12, S36.13, S36.15, S36.16 and S36.43.
 The stories in `epics.md` and the ADRs in `architecture.md` are unchanged: a proposal below counts
 only after the owner has decided it. How to turn each part on is in `docs/edge-and-logs.md`.
 
@@ -11,6 +11,7 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | Story | Criterion | State | What is there, what is missing | Memory per node |
 | --- | --- | --- | --- | --- |
 | S9.3 logs | line with trace id searchable | prepared | chart `charts/platform-logs`, tested in a local k3s. To turn it on, the add-on `namespaces` first needs a reviewed exception for the Pod Security level (proposal 9). System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
+| | from the text of the story: the store takes the push of the API gateway | partly | network rule `gateway.enabled`, off; a push and a query of its form worked with the store (M). Needs changes in api-gateway-service and an egress class (`docs/edge-and-logs.md`, "Let the API gateway in") | not measured under its load |
 | | Vector down: pods go on, alert | prepared | pod kept running, lines caught up, also from a rotated file; alert rule tested, but no alert reaches a person yet (`docs/observability.md`) | Vector 60 MiB, 171 in a burst (M), every node |
 | S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |
 | | sign-up and sign-in not blocked | partly | a set of addresses of visitors, sign-in and sign-up passes the own rule in a unit test, and the rule never reads a body; the run of the e2e suite needs the backend | 0 |
@@ -33,7 +34,7 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | S36.13 buckets | delete denied inside the period | partly | locks of 400 and 30 days in code since S1.5. They stop every token for objects, but a holder of the account-wide R2 admin token can remove a lock, so "including an administrator" cannot be met on R2; the delete attempt is an owner step in prod (`docs/r2-buckets.md`), because the test stack has no locked bucket | 0 |
 | | plan shows period and token scope | partly | period yes; the token is made by hand | 0 |
 | | shorter period fails the check | met | the pre-apply guard allows only the exact period | 0 |
-| S36.15 archive | each kind in the bucket, counts equal | partly | edge, block, gateway, auth and audit prepared; 500 of 500 edge and 927 of 927 audit lines against a local S3 server. The gateway and user-service still have to write their lines (S16.15, S14.18) by the contract in `docs/edge-and-logs.md`. Needs a token right (below) | inside Vector |
+| S36.15 archive | each kind in the bucket, counts equal | partly | edge, block, gateway, auth and audit prepared; 500 of 500 edge and 927 of 927 audit lines against a local S3 server. user-service still has to write its lines (S14.18) by the contract in `docs/edge-and-logs.md`. The gateway sends its decisions to the store, not through the collector, so they do not reach the bucket yet (S16.15). Needs a token right (below) | inside Vector |
 | | bucket away: queue on disk, alert | prepared | 2000 of 2000 lines after an outage and a restart; alert tested | 0; up to 512 MiB of disk |
 | | line from a year ago can be found | prepared | runbook tried with made-up lines | 0 |
 | S36.16 audit | secret read gives a line | prepared, with less content than the story asks (proposal 8) | tried in k3s v1.34.13; in the bucket only after S36.15 is on | 0 seen (M) |
@@ -62,7 +63,7 @@ existing token gets a new right. The names of the rights are those of the dashbo
   for it.
 - The writer can also read the archive, because Cloudflare has no right to write only. The lock
   keeps it from changing or deleting a line for 400 days.
-- To search the archive, make a third token when it is needed: **Object Read** on `log-archive`,
+- To search the archive, make a further token when it is needed: **Object Read** on `log-archive`,
   with an end date.
 - S36.7, S36.8 and S36.12 need **no** new right: the two admin tokens already have Zone WAF Write
   and Cache Settings Write, and the drift tokens the matching reads (`docs/cloudflare-access.md`).
@@ -75,7 +76,8 @@ existing token gets a new right. The names of the rights are those of the dashbo
    that the rules of the gateway stay as a second layer.
 2. **S36.8: Cloudflare instead of a plugin and a country database.** 333 requests in 10 seconds
    is the same rate as 10000 in 5 minutes. It is stricter for a burst and milder afterwards,
-   because the block lasts 10 seconds. It drops the DB-IP licence, the update job and its alert.
+   because the block lasts 10 seconds. Cloudflare counts in each data centre on
+   its own. It drops the DB-IP licence, the update job and its alert.
 3. **S36.10: read the blocked requests from the free analytics API** with one small pod and the
    token above. It replaces the earlier proposal to leave them in the dashboard. Logpush costs
    money. Without the token everything else still works.
@@ -105,5 +107,12 @@ existing token gets a new right. The names of the rights are those of the dashbo
     of disk on each node with a database.
 12. **S14.18: keep only the network of the source address.** The story asks for the address, and
     the rule for our logs is that none holds a full address of a visitor.
-13. **S9.3: no push from programs.** The store understands the push format of Loki, but the network
-    admits only the collector. The gateway then writes its decisions to its own output.
+13. **S9.3, S16.15: only the API gateway may push to the store**, with a network rule that is off
+    now. It can then read and write every line there, because the store has no login. By
+    writing a lot it can also push out the oldest day or overload the store. The other way
+    is a small proxy with a login in front of the store, one more program on a node. Recommended:
+    the rule alone, because the lines are kept for 2 to 3 days and the archive does not come from
+    the store. If S16.15 chooses an export from the store, decide this again.
+    Every other program writes to its own output.
+14. **S16.15: the gateway shortens the address of the visitor before it sends a decision**, and does
+    so before the edge passes that address on.

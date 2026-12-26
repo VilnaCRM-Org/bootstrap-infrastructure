@@ -2,7 +2,7 @@
 
 What the add-on `databases` ([pull request 905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905),
 S2.2) must write, and what the log collector (S9.3, `charts/platform-logs`) will then keep. This
-is only the contract: no code of either side exists yet, and neither side is switched on.
+is only the contract: no code for it exists yet on either side, and neither is switched on.
 
 "Measured" means a run on 2026-12-25 of the image that 905 pins (PostgreSQL 19.0, `minimal`) and
 of its `standard` sibling in a throwaway container, without the operator. Statements about the
@@ -31,7 +31,8 @@ lock, is also a slow statement, and that line has its text with the password (me
 - 905 checks what the operator sends when it sets the password of a login, and writes it down. If
   it sends the password itself without that setting, the logins get a verifier in their Secret.
 
-The collector cuts the password out, but the file on the node and `kubectl logs` would show it.
+The collector cuts the usual forms of the password out, but the file on the node and
+`kubectl logs` would show it.
 
 **The audit lines need another image.** The `minimal` image of 905 has no pgaudit, the `standard`
 image has it. The change includes the pin in `platform/versions.yaml` and the chart test of 905

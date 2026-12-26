@@ -49,6 +49,12 @@ spec:
             - -retention.maxDiskSpaceUsageBytes={{ .Values.store.maxDisk }}
             - -memory.allowedPercent=40
             - -search.maxConcurrentRequests=2
+            # The store has no login. A random key that nobody knows closes its admin
+            # addresses, one of which removes a whole day without an alert. Who may write can
+            # still push out the oldest day with many lines (docs/edge-and-logs.md).
+            {{- range list "forceFlush" "forceMerge" "logNewStreams" "partitionManage" "pprof" }}
+            - -{{ . }}AuthKey=file:///proc/sys/kernel/random/uuid
+            {{- end }}
           ports:
             - name: http
               containerPort: 9428

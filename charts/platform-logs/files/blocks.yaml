@@ -49,7 +49,7 @@ transforms:
       for_each(events) -> |_i, item| {
         # The zone also reports requests that went on: logged, skipped, a solved challenge.
         action = to_string(item.action) ?? ""
-        stopped = !match(action, r'^(?:log|skip|allow|bypass|simulate)$|solved|bypassed')
+        stopped = !match(action, r'^(?:log|skip|allow|bypass|simulate)$|solved|bypassed|skipped')
         # A client chooses the host and the method.
         host = downcase(to_string(item.clientRequestHTTPHost) ?? "")
         if !match(host, r'^[a-z0-9.-]{1,253}$') { host = "other" }
