@@ -66,6 +66,13 @@ def rendered_policies(_command: str) -> str:
     return "\n---\n".join(json.dumps(item) for item in items)
 
 
+def rendered_monitoring(command: str) -> str:
+    """Return a CRD for one add-on and an object for the other."""
+    crds = "monitoring-crds" in command
+    kind = "CustomResourceDefinition" if crds else "PrometheusRule"
+    return json.dumps({"apiVersion": "a/v1", "kind": kind, "metadata": {"name": kind}})
+
+
 class Cluster:
     """Answers commands and keeps the clock."""
 
@@ -75,7 +82,12 @@ class Cluster:
         self.jobs: dict[str, int] = {}
         self.killed = ""
         self.outbox = iter(("7\n", "7\n"))
+        self.brokers = 3
         self.rules: list[tuple[str, Answer]] = [
+            (r"scale .*statefulset/kafka --replicas=(\d)", self.scale),
+            (r"helm template (monitoring-crds|observability)", rendered_monitoring),
+            (r"vmalert .*/api/v1/rules", self.vmalert_rules),
+            (r"vmalert .*/api/v1/alerts", self.vmalert_alerts),
             (r"--reset-offsets", "GROUP TOPIC\nnotification-history iam.events.v1 0 0"),
             (r"openssl .*-keyout (\S+)", self.write_files),
             (r"openssl x509", self.write_files),
@@ -133,6 +145,23 @@ class Cluster:
             (r"cluster nodes", NODES),
             (r"valkey-cli .* set ", "OK"),
         ]
+
+    def scale(self, command: str) -> str:
+        """Remember how many brokers run."""
+        self.brokers = int(command[-1])
+        return ""
+
+    def vmalert_rules(self, _command: str) -> str:
+        """Return one measured rule per entry, beside another one."""
+        rule = {"name": me.ALERT, "health": "ok", "lastEvaluation": "2026-12-26T00:00"}
+        rules = [rule] * len(me.MESSAGING) + [{"name": "Other"}]
+        return json.dumps({"data": {"groups": [{"rules": rules}]}})
+
+    def vmalert_alerts(self, _command: str) -> str:
+        """Report the alert while a broker is missing."""
+        labels = {"workload": "kafka"}
+        alert = {"name": me.ALERT, "state": "firing", "labels": labels}
+        return json.dumps({"data": {"alerts": [alert] if self.brokers < 3 else None}})
 
     def write_files(self, command: str) -> str:
         """Write what a tool would have written."""
@@ -264,6 +293,44 @@ def test_all_drills_pass_and_the_cluster_is_deleted(
     assert not deps.workdir("").exists()
     assert not any("vilna-other" in call for call in cluster.calls)
     assert "PRIVATE" not in capsys.readouterr().out
+
+
+def test_the_alert_fires_and_ends(cluster: Cluster, run: Any) -> None:
+    me.alert_drill(run)
+    assert run.evidence[-1]["alert"] == "MessagingUnavailable"
+    order = [c for c in cluster.calls if re.search(r" apply .*-n obs|Established", c)]
+    assert len(order) == 3 and "crd/CustomResourceDefinition" in order[1]
+    values = json.loads((run.cfg.work / "monitoring-values.json").read_text("utf-8"))
+    assert values["messaging"] == list(me.MESSAGING)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answer", "message"),
+    [
+        # An alert that never fires, one that always fires, and no answer at all.
+        (r"api/v1/alerts", '{"data": {"alerts": []}}', "the alert did not happen"),
+        (r"scale .*--replicas=3", "", "the end of the alert did not happen"),
+        (r"api/v1/rules", 1, "the evaluation of the alerts did not happen"),
+    ],
+)
+def test_an_alert_that_does_not_follow_the_brokers_fails(
+    cluster: Cluster, run: Any, pattern: str, answer: Answer, message: str
+) -> None:
+    cluster.add(pattern, answer)
+    with pytest.raises(pt.E2EError, match=message):
+        me.alert_drill(run)
+
+
+def test_an_alert_without_a_reason_fails(cluster: Cluster, run: Any) -> None:
+    cluster.brokers = 2
+    with pytest.raises(pt.E2EError, match="although every broker is ready"):
+        me.alert_drill(run)
+
+
+def test_the_alert_drill_uses_the_entries_of_the_guide() -> None:
+    text = (ROOT / "docs/observability.md").read_text(encoding="utf-8")
+    block = re.findall(r"```yaml\n(messaging:\n.*?)```", text, re.DOTALL)
+    assert pt._yaml().safe_load(block[0])["messaging"] == list(me.MESSAGING)
 
 
 def test_a_failed_drill_leaves_evidence_and_no_cluster(

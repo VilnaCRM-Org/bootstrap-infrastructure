@@ -11,6 +11,8 @@ on:
       - platform/addons/kafka/**
       - platform/addons/valkey/**
       - platform/addons/admission-policies/**
+      - platform/addons/monitoring-crds/**
+      - platform/addons/observability/**
       - platform/versions.yaml
       - charts/vilna-service/templates/**
       - charts/vilna-service/values.yaml

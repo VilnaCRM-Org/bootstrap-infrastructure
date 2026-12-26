@@ -55,6 +55,15 @@ VALKEY_LABELS = {
 TRACKING = "argocd.argoproj.io/tracking-id"
 POLICY = "vilna-kafka-tenant"
 STREAM = "user.events.v1"
+MONITORING = "observability"
+ALERT = "MessagingUnavailable"
+# What prod adds to the values of observability, as docs/observability.md lists it.
+MESSAGING = (
+    {"namespace": KAFKA, "name": "kafka", "replicas": 3, "minReady": 2},
+    {"namespace": VALKEY, "name": "valkey", "replicas": 2, "minReady": 1},
+    {"namespace": VALKEY, "name": "valkey-sentinel", "replicas": 3, "minReady": 2},
+    {"namespace": VALKEY, "name": "valkey-history", "replicas": 2, "minReady": 1},
+)
 BIN = "/opt/kafka/bin"
 KAFKA_ADDRESS = "kafka.kafka.svc:9093"
 MESSAGES = 6000
@@ -789,6 +798,92 @@ def quorum_drill(run: Run) -> None:
     run.record("two brokers stopped", error=error, writes_again_seconds=back)
 
 
+def install_monitoring(run: Run) -> None:
+    """Install the add-ons that watch the pods, with the alerts of Kafka and Valkey."""
+    run.apply(namespace(MONITORING, {}))
+    extra = run.cfg.work / "monitoring-values.json"
+    values = {
+        # The API server of k3d has an address of a Docker network.
+        "apiServer": {"cidrs": ["172.16.0.0/12", "192.168.0.0/16"]},
+        # Nothing of the edge or of Argo Rollouts runs here.
+        "targets": [],
+        "metrics": {"clients": []},
+        "services": [{"name": "user-service", "namespace": "user-service"}],
+        "messaging": MESSAGING,
+    }
+    extra.write_text(json.dumps(values), encoding="utf-8")
+    items: list[dict[str, Any]] = []
+    for name, more in (("monitoring-crds", ()), (MONITORING, (extra,))):
+        text = pt.render_enabled_addon(
+            run.cfg.repo, name, "prod", run.helm, run.deps.runner, more
+        )
+        items += pt._objects(pt._yaml().safe_load_all(text))
+    crds = [item for item in items if item["kind"] == "CustomResourceDefinition"]
+    rest = [item for item in items if item["kind"] != "CustomResourceDefinition"]
+    for chunk in (crds, rest):
+        body = json.dumps({"apiVersion": "v1", "kind": "List", "items": chunk})
+        run.kube.run(*pt.APPLY, "-n", MONITORING, "-f", "-", input_text=body)
+        if chunk is crds:
+            names = [f"crd/{item['metadata']['name']}" for item in crds]
+            run.kube.run("wait", "--for=condition=Established", *names)
+
+
+def alert_states(run: Run, path: str) -> list[dict[str, Any]]:
+    """Ask vmalert in its own pod; an empty list means that it does not answer yet."""
+    argv = ("exec", "-n", MONITORING, "deployment/vmalert-metrics", "-c", "vmalert")
+    url = f"http://127.0.0.1:8080/api/v1/{path}"
+    done, text = run.attempt(*argv, "--", "wget", "-qO-", url)
+    data = json.loads(text)["data"] if done else {}
+    if path == "alerts":
+        return data.get("alerts") or []
+    return [rule for group in data.get("groups", []) for rule in group["rules"]]
+
+
+def kafka_alert(run: Run) -> bool:
+    """Whether the alert about Kafka fires."""
+    return any(
+        alert["name"] == ALERT
+        and alert["state"] == "firing"
+        and alert["labels"].get("workload") == "kafka"
+        for alert in alert_states(run, "alerts")
+    )
+
+
+def rules_measured(run: Run) -> bool:
+    """Whether every rule of the messaging alerts ran without an error."""
+    rules = [r for r in alert_states(run, "rules") if r["name"] == ALERT]
+    return len(rules) == len(MESSAGING) and all(
+        rule["health"] == "ok" and not rule["lastEvaluation"].startswith("0001")
+        for rule in rules
+    )
+
+
+def alert_silent(run: Run) -> bool:
+    """Whether vmalert answers, measures and does not report the alert about Kafka."""
+    return rules_measured(run) and not kafka_alert(run)
+
+
+def alert_drill(run: Run) -> None:
+    """S27.5: without two of three brokers the alert fires; it ends with them back."""
+    install_monitoring(run)
+    wait_for(run, "the evaluation of the alerts", lambda: rules_measured(run), 600)
+    # Longer than the alert waits, so a wrong alert would fire by now.
+    run.deps.sleep(150.0)
+    expect(alert_silent(run), "the alert fires although every broker is ready")
+    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
+    fired = wait_for(run, "the alert", lambda: kafka_alert(run), 400)
+    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
+    wait_rollout(run, KAFKA, "kafka")
+    wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
+    ended = wait_for(run, "the end of the alert", lambda: alert_silent(run), 300)
+    run.record(
+        "alert on two brokers stopped",
+        alert=ALERT,
+        fired_seconds=fired,
+        ended_after_in_sync_seconds=ended,
+    )
+
+
 def volume_drill(run: Run) -> None:
     """One broker loses its volume and gets everything back from the others."""
     start = run.now()
@@ -1128,6 +1223,7 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("valkey-isolation", lambda run, _chart: valkey_isolation_drill(run)),
     ("broker", lambda run, _chart: broker_drill(run)),
     ("quorum", lambda run, _chart: quorum_drill(run)),
+    ("alert", lambda run, _chart: alert_drill(run)),
     ("volume", lambda run, _chart: volume_drill(run)),
     ("failover", lambda run, _chart: failover_drill(run)),
     ("history", lambda run, _chart: history_drill(run)),
@@ -1136,7 +1232,14 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("restore", restore_drill),
 )
 
-WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
+WITHOUT_TOPICS = {
+    "alert",
+    "policy",
+    "valkey-isolation",
+    "failover",
+    "promotion",
+    "memory",
+}
 
 
 def run_drills(run: Run, only: Iterable[str] = ()) -> None:
@@ -1176,7 +1279,7 @@ def write_evidence(run: Run, passed: bool) -> None:
 
 def diagnose(run: Run) -> None:
     """Print the state of the pods after a failure."""
-    for space in (KAFKA, VALKEY):
+    for space in (KAFKA, VALKEY, MONITORING):
         print(run.attempt("get", "pods", "-n", space, "-o", "wide")[1])
     for space, name in workloads():
         argv = ("logs", "-n", space, "--tail=25", "--prefix", "-l")
