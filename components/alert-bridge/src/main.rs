@@ -12,12 +12,14 @@ use tiny_http::Server;
 
 const NEEDED: [&str; 4] = ["--environment", "--repository", "--credentials", "--metrics-url"];
 /// `--kill-credentials` turns the kill on, `--log-lines true` puts lines of the log into
-/// the issues. `--api-url` and the options that end in `-listen` are for tests.
-const MORE: [&str; 8] = [
+/// the issues, `--drills` names the drills that may report, with commas between them.
+/// `--api-url` and the options that end in `-listen` are for tests.
+const MORE: [&str; 9] = [
     "--kill-credentials",
     "--kill-repository",
     "--logs-url",
     "--log-lines",
+    "--drills",
     "--api-url",
     "--alerts-listen",
     "--drills-listen",
@@ -69,6 +71,12 @@ fn run(args: impl Iterator<Item = String>) -> Result<()> {
             log_lines: get("--log-lines").as_deref() == Some("true"),
             agent: http_agent(5),
         },
+        drills: get("--drills")
+            .iter()
+            .flat_map(|names| names.split(','))
+            .map(str::to_owned)
+            .collect(),
+        drill_issues: Mutex::default(),
         work: Mutex::new(Work { killer: Killer::new(kill), ..Work::default() }),
         numbers: Mutex::default(),
     };

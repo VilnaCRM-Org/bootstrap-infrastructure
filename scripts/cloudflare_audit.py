@@ -12,6 +12,9 @@ whoever may read the account finds the event by its id.
 Reads that worked are ignored. An event that no rule knows is reported, because a new
 product of Cloudflare must not go unseen.
 
+A flood of calls can make the log longer than one run may read. Then the changes that
+were read are reported all the same, with a row that says the log was cut.
+
 Exit codes: 0 done, 1 the log could not be read, 2 usage.
 """
 
@@ -39,7 +42,7 @@ TOKEN = "CLOUDFLARE_API_TOKEN"  # noqa: S105  # nosec B105 - the name of a varia
 ACCOUNT = re.compile(r"[0-9a-f]{32}")
 EVENT_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 PAGE_SIZE = 100
-MAX_PAGES = 100
+MAX_PAGES = 300
 MAX_ROWS = 200
 
 # The first rule that fits names the kind. It is looked for in the product and the type
@@ -48,7 +51,7 @@ KINDS = (
     ("token or key", re.compile(r"token|api[ _-]?key|origin[ _-]?ca", re.I)),
     (
         "member or role",
-        re.compile(r"member|role|permission[ _-]?group|\\bsso\\b", re.I),
+        re.compile(r"member|role|permission[ _-]?group|(?<![a-z])sso(?![a-z])", re.I),
     ),
     ("DNS record", re.compile(r"(?<![a-z])dns", re.I)),
     ("R2 bucket or its policy", re.compile(r"(?<![a-z0-9])r2(?![a-z0-9])", re.I)),
@@ -57,6 +60,12 @@ OTHER = "other"
 REFUSED = "refused call"
 ACTIONS = ("create", "update", "delete", "view")
 UNKNOWN = "unknown"
+CUT = {
+    "id": UNKNOWN,
+    "kind": "the log was not read to its end",
+    "action": UNKNOWN,
+    "time": UNKNOWN,
+}
 
 Event = Mapping[str, Any]
 Fetch = Callable[[str], Any]
@@ -139,26 +148,42 @@ def call(token: str) -> Fetch:
 
 def read_log(
     fetch: Fetch, account: str, since: datetime, before: datetime
-) -> list[Any]:
-    """Return all events of the time; every page, or an error."""
+) -> tuple[int, list[dict[str, str]]]:
+    """Return how many events the log has and the reduced ones.
+
+    Only a log whose first page cannot be read is an error. What was read before a later
+    failure is kept, and :data:`CUT` says that something is missing.
+    """
     query = {
         "since": f"{since:%Y-%m-%dT%H:%M:%SZ}",
         "before": f"{before:%Y-%m-%dT%H:%M:%SZ}",
+        "direction": "asc",
         "limit": str(PAGE_SIZE),
     }
-    events: list[Any] = []
-    for _ in range(MAX_PAGES):
+    count, events = 0, []
+    for number in range(MAX_PAGES):
         address = f"{API.format(account=account)}?{urllib.parse.urlencode(query)}"
-        page = fetch(address)
-        found = page.get("result") if isinstance(page, dict) else None
-        if not isinstance(found, list) or page.get("success") is False:
-            raise AuditError("the answer has no list of events")
-        events += found
-        cursor = part(page, "result_info", "cursor")
+        try:
+            found, cursor = read_page(fetch(address))
+        except AuditError as error:
+            if number == 0:
+                raise
+            print(f"page {number + 1} could not be read: {error}", file=sys.stderr)
+            break
+        count += len(found)
+        events += reduce_events(found)
         if not found or not cursor:
-            return events
+            return count, events
         query["cursor"] = cursor
-    raise AuditError(f"more than {MAX_PAGES} pages")
+    return count, [*events, dict(CUT)]
+
+
+def read_page(page: Any) -> tuple[list[Any], str]:
+    """Return the events of one answer and where the next page starts."""
+    found = page.get("result") if isinstance(page, dict) else None
+    if not isinstance(found, list) or page.get("success") is False:
+        raise AuditError("the answer has no list of events")
+    return found, part(page, "result_info", "cursor")
 
 
 def report(events: Sequence[Mapping[str, str]], seen: str, run_url: str) -> str:
@@ -182,7 +207,10 @@ def report(events: Sequence[Mapping[str, str]], seen: str, run_url: str) -> str:
         "| Time | Kind | Action | Id |",
         "| --- | --- | --- | --- |",
     ]
-    rows = sorted(new, key=lambda event: event["time"])
+    # Refused calls last: whoever makes many of them must not push a change out.
+    rows = sorted(
+        new, key=lambda event: (event["kind"].startswith(REFUSED), event["time"])
+    )
     lines += [
         f"| {event['time']} | {event['kind']} | {event['action']} | `{event['id']}` |"
         for event in rows[:MAX_ROWS]
@@ -217,15 +245,14 @@ def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:
         parser.error(f"{TOKEN} or the account id is missing or malformed")
     now = now or datetime.now(UTC)
     try:
-        found = read_log(
+        count, events = read_log(
             call(token), args.account_id, now - timedelta(hours=args.hours), now
         )
     except AuditError as error:
         print(f"the audit log could not be read: {error}", file=sys.stderr)
         return 1
-    events = reduce_events(found)
     args.output.write_text(json.dumps(events, indent=2))
-    print(f"{len(found)} events read, {len(events)} kept")
+    print(f"{count} events read, {len(events)} kept")
     return 0
 
 

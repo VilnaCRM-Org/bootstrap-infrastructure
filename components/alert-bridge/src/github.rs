@@ -40,10 +40,17 @@ pub struct Issue {
     #[serde(default)]
     pub body: Option<String>,
     #[serde(default)]
+    pub user: Option<User>,
+    #[serde(default)]
     pub labels: Vec<Label>,
     /// Present when the issue is a pull request.
     #[serde(default)]
     pub pull_request: Option<Value>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct User {
+    pub login: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -66,9 +73,26 @@ impl App {
         Ok(Token(answer.token))
     }
 
-    /// All issues with a label, newest change first; `open` leaves out the closed ones.
+    /// The name under which this App writes.
+    fn login(&self) -> Result<String> {
+        #[derive(Deserialize)]
+        struct Answer {
+            slug: String,
+        }
+        let request = headers(self.agent.get(format!("{}/app", self.api)), &self.jwt()?);
+        let answer: Answer = read(request.call(), "the name of the App")?;
+        Ok(format!("{}[bot]", answer.slug))
+    }
+
+    /// All issues with a label that this App opened, newest change first; `open` leaves out
+    /// the closed ones. An issue of somebody else can hold a made-up state.
     pub fn issues(&self, token: &Token, label: &str, open: bool) -> Result<Vec<Issue>> {
         let state = if open { "open" } else { "all" };
+        let login = self.login()?;
+        let mine = |issue: &Issue| {
+            issue.pull_request.is_none()
+                && issue.user.as_ref().is_some_and(|user| user.login == login)
+        };
         let mut found = Vec::new();
         for page in 1..=MAX_PAGES {
             let path = format!(
@@ -77,7 +101,7 @@ impl App {
             let request = headers(self.agent.get(self.url(&path)), &token.0);
             let issues: Vec<Issue> = read(request.call(), "the list of issues")?;
             let last = issues.len() < PAGE;
-            found.extend(issues.into_iter().filter(|issue| issue.pull_request.is_none()));
+            found.extend(issues.into_iter().filter(mine));
             if last {
                 return Ok(found);
             }

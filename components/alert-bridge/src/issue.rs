@@ -1,7 +1,10 @@
 //! One issue for one subject, found again by a mark in its first line. The mark also holds
 //! the last state, so that a restart of this program forgets nothing.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -45,14 +48,23 @@ pub struct Entry<'a> {
     pub title: String,
     pub bad: bool,
     pub at: i64,
-    pub body: &'a dyn Fn(&Mark) -> String,
+    /// It also gets the old text of an open issue.
+    pub body: &'a dyn Fn(&Mark, Option<&str>) -> String,
     /// The comment that tells the people who follow an open issue that it is bad again.
     pub again: &'a str,
 }
 
 /// The issues that this process wrote. GitHub may show a new issue in its list only after
 /// some seconds, and a label can be missing; without this a second issue would open.
-pub type Known = BTreeMap<String, Issue>;
+#[derive(Default)]
+pub struct Known {
+    issues: BTreeMap<String, Issue>,
+    created: Vec<Instant>,
+}
+
+/// More new issues in one hour than this are a wrong rule, not news.
+const MAX_NEW: usize = 20;
+const HOUR: Duration = Duration::from_secs(3600);
 
 /// Creates the issue, or edits the open one. Returns its number, or `None` when there was
 /// nothing to say: something ended that has no open issue.
@@ -63,24 +75,29 @@ pub fn put(app: &App, token: &Token, known: &mut Known, entry: &Entry) -> Result
         .filter(|issue| Mark::read(issue).is_some_and(|mark| mark.key == entry.key))
         .min_by_key(|issue| issue.number);
     if found.is_none()
-        && let Some(issue) = known.get(&entry.key)
+        && let Some(issue) = known.issues.get(&entry.key)
     {
         found = app.issue(token, issue.number)?.filter(|issue| issue.state == "open");
     }
     let Some(issue) = found else {
-        known.remove(&entry.key);
+        known.issues.remove(&entry.key);
         if !entry.bad && entry.label == ALERT {
             return Ok(None);
         }
         let mark =
             Mark { key: entry.key.clone(), bad: entry.bad, times: entry.bad.into(), at: entry.at };
-        let body = format!("{}\n{}", mark.line(), (entry.body)(&mark));
+        let body = format!("{}\n{}", mark.line(), (entry.body)(&mark, None));
+        known.created.retain(|at| at.elapsed() < HOUR);
+        if known.created.len() >= MAX_NEW {
+            return Err(format!("more than {MAX_NEW} new issues in an hour"));
+        }
         let issue = app.create(token, &entry.title, &body, entry.label)?;
         if !issue.labels.iter().any(|label| label.name == entry.label) {
             eprintln!("warning: the issue {} has no label {}", issue.number, entry.label);
         }
         let number = issue.number;
-        known.insert(entry.key.clone(), issue);
+        known.issues.insert(entry.key.clone(), issue);
+        known.created.push(Instant::now());
         return Ok(Some(number));
     };
     let old = Mark::read(&issue);
@@ -91,11 +108,13 @@ pub fn put(app: &App, token: &Token, known: &mut Known, entry: &Entry) -> Result
         times: old.map_or(0, |mark| mark.times) + u32::from(again),
         at: entry.at,
     };
-    app.edit(token, issue.number, &format!("{}\n{}", mark.line(), (entry.body)(&mark)))?;
+    let body = (entry.body)(&mark, issue.body.as_deref());
+    // Before the edit, which writes the new state: a comment that fails is then sent again.
     if again {
         app.comment(token, issue.number, entry.again)?;
     }
-    known.insert(entry.key.clone(), issue.clone());
+    app.edit(token, issue.number, &format!("{}\n{body}", mark.line()))?;
+    known.issues.insert(entry.key.clone(), issue.clone());
     Ok(Some(issue.number))
 }
 

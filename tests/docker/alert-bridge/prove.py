@@ -51,12 +51,15 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         answer: Any = {}
         if path.endswith("/access_tokens"):
             answer = {"token": "made-up"}
+        elif path == "/app":
+            answer = {"slug": "made-up-app"}
         elif path.endswith("/issues") and self.command == "GET":
             answer = self.issues
         elif path.endswith("/issues"):
             labels = [{"name": name} for name in body["labels"]]
             number = len(self.issues) + 1
             answer = {**body, "number": number, "state": "open", "labels": labels}
+            answer["user"] = {"login": "made-up-app[bot]"}
             self.issues.append(answer)
         elif self.command == "PATCH":
             self.issues[int(path.rsplit("/", 1)[1]) - 1].update(body)
@@ -174,6 +177,7 @@ def bridge_arguments() -> list[str]:
         "environment": "prod",
         "repository": "example/issues",
         "credentials": "/w/credentials",
+        "drills": "latest",
         "kill-repository": "example/platform",
         "kill-credentials": "/w/credentials",
         "metrics-url": METRICS,

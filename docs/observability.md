@@ -218,7 +218,7 @@ Each needs a switch in the values, and `make test-platform-tenancy` tests all of
 ### Probes
 
 `probes.enabled` starts the blackbox exporter (S9.8). It asks each address of `probes.targets` once a minute **from the cluster
-through the internet**: DNS, Cloudflare, the tunnel and the edge. A good answer has a 2xx status, a valid certificate and the text
+through the internet**: DNS, Cloudflare, the tunnel and the edge. A good answer has the status 200, a valid certificate and the text
 in `contains`, so an error page with status 200 fails.
 
 - The story asks for k6. The admission policies refuse a CronJob, and one small process that runs all the time needs 16 MiB, so

@@ -24,6 +24,8 @@ logs:
   lines: false
 # The namespaces whose pods app.kubernetes.io/name=restore-drill may report a drill.
 drillNamespaces: [databases]
+# The drills that may report, by their name in the chart restore-drill. Another name is refused.
+drills: [latest]
 networkPolicy:
   # Not reachable on port 443: the lists of the add-on flags.
   externalExcept:

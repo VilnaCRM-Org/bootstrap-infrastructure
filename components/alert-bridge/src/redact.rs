@@ -4,13 +4,15 @@
 //! every host name of the cluster, because everybody can read the issues. It is a best
 //! effort and no proof, so log lines stay out unless the owner turns them on.
 
-use std::{borrow::Cow, net::IpAddr, sync::LazyLock};
+use std::{borrow::Cow, net::Ipv6Addr, sync::LazyLock};
 
 use regex::{Captures, Regex};
 
 const HIDDEN: &str = "[hidden]";
 const MAX_RAW: usize = 2000;
 const MAX_LINE: usize = 400;
+/// The namespaces of the platform: `<service>.<namespace>` is a host name in the cluster.
+const NAMESPACES: &str = "databases|observability|argocd|edge|logs|cloudflared|alert-bridge";
 
 /// No count in the patterns: this engine takes linear time anyway, and hides more so.
 struct Rules {
@@ -19,36 +21,45 @@ struct Rules {
     pair: Regex,
     bare: Regex,
     second: Vec<(Regex, &'static str)>,
-    address: Regex,
+    /// IPv6, with one sign before it that belongs to no word.
+    long: Regex,
+    /// IPv4, wherever it stands.
+    short: Regex,
     run: Regex,
 }
 
 static RULES: LazyLock<Rules> = LazyLock::new(|| {
     let new = |text: &str| Regex::new(text).expect("the pattern is constant");
     let block = "[A-Z0-9 ]*PRIVATE KEY";
-    let separator = r#"(?:\\*["'])?\s?[:=]\s?"#;
+    // `%3D` is an escaped `=`.
+    let separator = r#"(?:\\*["'])?(?:\s?(?:[:=]|%3[AaDd])\s?|\sis\s)"#;
     Rules {
-        colour: new(r"\x1b\[[0-9;]*m"),
+        colour: new(r"\x1b\[[0-9;]*m|\p{Cf}"),
         first: vec![
             (new(&format!("-----BEGIN {block}.*?(?:-----END {block}[-]*|$)")), HIDDEN),
             (new(&format!("^.*-----END {block}[-]*")), HIDDEN),
             (new(r"eyJ[\w-]{5,}(?:\.[\w-]*)*"), HIDDEN),
             (new(r"(?:gh[a-z]_|github_pat_|xox[a-z]-|xapp-|glpat-|sk-|npm_)[\w-]{10,}"), HIDDEN),
             (new("(?:AKIA|ASIA)[A-Z0-9]{12,}"), HIDDEN),
-            (new(r"(?i)(bearer|basic)\s[\w.~+/=-]{8,}"), "$1 [hidden]"),
+            (new(r"(?i)(bearer|basic)[\s:=]+[\w.~+/=-]{8,}"), "$1 [hidden]"),
             (new(&format!("(?i)((?:cookies?|authorization){separator}).*")), "${1}[hidden]"),
         ],
         pair: new(&format!(
-            r"(?i)(?:password|passwd|secret|token|api[_-]?key|credential)[\w.-]*{separator}"
+            r"(?i)(?:password|passwd|passphrase|pwd|secret|token|(?:api|private)[_-]?key|credential)[\w.-]*{separator}"
         )),
         bare: new(r#"^(?:[\[{].*|[^\s"']*)"#),
         second: vec![
-            (new(r"://[^/\s@]+@"), "://[hidden]@"),
+            (new(r"://[^\s@]+@"), "://[hidden]@"),
             (new(r#"\?[^\s"']+"#), "?[hidden]"),
             (new(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+"), HIDDEN),
             (new(r"(?i)\b[\w-]+(?:\.[\w-]+)*\.(?:svc|local|internal|lan)\b"), "[host]"),
+            // Names that the provider gives its machines, and addresses written as a name.
+            (new(r"(?i)\b[\w-]+(?:\.[\w-]+)*\.contaboserver\.net\b|\bvmi\d+\b"), "[host]"),
+            (new(&format!(r"(?i)\b[\w-]+\.(?:{NAMESPACES})\b")), "[host]"),
+            (new(r"(^|\D)\d{1,3}(?:-\d{1,3}){3}\b"), "${1}[address]"),
         ],
-        address: new(r"(^|[^\w.:])(\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)"),
+        long: new(r"(^|\W)([0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)"),
+        short: new(r"\d{1,3}(?:\.\d{1,3}){3}"),
         run: new("[A-Za-z0-9+/]{40,}={0,2}"),
     }
 });
@@ -64,13 +75,19 @@ pub fn clean(text: &str) -> String {
     replace(&mut line, &rules.first);
     line = hide_pairs(&line);
     replace(&mut line, &rules.second);
-    let line = rules.address.replace_all(&line, |found: &Captures| {
-        // A time such as 02:37:12 looks like an address, but is none.
-        match found[2].parse::<IpAddr>() {
-            Ok(_) => format!("{}[address]", &found[1]),
-            Err(_) => found[0].to_owned(),
+    let line = rules.long.replace_all(&line, |found: &Captures| {
+        // A time such as 02:37:12 looks like an address, but is none. The last sign can
+        // belong to the sentence, and the first one to the word before.
+        let text = &found[2];
+        let short = text.trim_end_matches([':', '.']);
+        let tries = [text, short, text.strip_prefix(':').unwrap_or(text)];
+        let tries = tries.into_iter().chain(short.strip_prefix(':'));
+        match tries.into_iter().find(|text| text.parse::<Ipv6Addr>().is_ok()) {
+            Some(address) => found[0].replace(address, "[address]"),
+            None => found[0].to_owned(),
         }
     });
+    let line = rules.short.replace_all(&line, "[address]");
     let line = rules.run.replace_all(&line, |found: &Captures| {
         // A digest or a path has no capital letter.
         if found[0].bytes().any(|c| c.is_ascii_uppercase()) {
@@ -158,12 +175,17 @@ mod tests {
             serde_json::from_str(include_str!("../../../tests/fixtures/redaction/cases.json"))
                 .unwrap();
         assert!(cases.len() > 30);
-        for case in cases {
+        // What only this program must hide.
+        let more: Vec<Case> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/redaction/bridge.json"))
+                .unwrap();
+        for case in cases.into_iter().chain(more) {
             let (line, hidden) = (sample(&case.line), sample(&case.hidden));
             assert!(line.contains(&hidden));
             let shown = clean(&line);
             assert!(!shown.contains(&hidden), "{shown}");
-            assert!(shown.contains(HIDDEN) || shown.contains("[address]"), "{shown}");
+            let marks = [HIDDEN, "[address]", "[host]"];
+            assert!(marks.iter().any(|mark| shown.contains(mark)), "{shown}");
         }
     }
 
@@ -179,6 +201,8 @@ mod tests {
     fn keeps_what_a_diagnosis_needs() {
         for line in [
             "refused at 02:37:12",
+            "since 2026-12-26T10:00:00Z",
+            "deploy website-6c4f9b7d5c of 2026-12-26-10 in std::io",
             "image sha256:5862d971d1f0ae26b258 pulled, version v3.6.3",
             "GET /apis/apps/v1/namespaces/edge/deployments/traefik failed",
         ] {

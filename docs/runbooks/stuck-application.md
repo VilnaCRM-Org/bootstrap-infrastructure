@@ -15,7 +15,7 @@ always **a commit**. A change by hand in the cluster is undone within minutes, b
 | `Failed` or `Error` | any | `AppSyncFailed` | [The sync fails](#the-sync-fails) |
 | `OutOfSync`, no sync runs | any | `AppOutOfSync` | [It stays out of sync](#it-stays-out-of-sync) |
 | `Synced` | `Degraded`, `Missing` | `AppUnhealthy` | [It is unhealthy](#it-is-unhealthy) |
-| `Running` for more than 30 minutes | `Progressing` | `AppStuck` | [It never ends](#it-never-ends) |
+| `Running` for more than 2 hours. A canary takes up to an hour | `Progressing` | `AppStuck` | [It never ends](#it-never-ends) |
 | Every application is `Unknown` | | | Argo CD cannot read Git. Look at <https://www.githubstatus.com>, then at the pods in `argocd` |
 
 3. Which commit was it? The last ones that touched an add-on, here `edge`:

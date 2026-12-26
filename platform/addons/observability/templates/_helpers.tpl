@@ -55,8 +55,8 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- end -}}
 {{- range .Values.flagGuardrails -}}
 {{- $service := first (splitList "." (toString .flag)) -}}
-{{- if or (not (has $service $services)) (not (regexMatch "^[a-z0-9-]+[.][a-z0-9][a-z0-9-]*$" (toString .flag))) -}}
-{{- fail (printf "flagGuardrails: %v must be <service>.<name> of an entry in services" .flag) -}}
+{{- if or (not (has $service $services)) (not (regexMatch "^[a-z0-9-]+[.][a-z0-9][a-z0-9-]*$" (toString .flag))) (gt (len (toString .flag)) 63) -}}
+{{- fail (printf "flagGuardrails: %v must be <service>.<name> of an entry in services, with up to 63 characters" .flag) -}}
 {{- end -}}
 {{- if or (not .query) (not (regexMatch "^[a-z0-9][a-z0-9-]*$" (toString .name))) (lt (int .forMinutes) 1) -}}
 {{- fail (printf "flagGuardrails: %s needs a name, a query and forMinutes of 1 or more" .flag) -}}

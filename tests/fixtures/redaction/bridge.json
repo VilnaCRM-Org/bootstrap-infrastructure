@@ -1,0 +1,90 @@
+[
+ {
+  "line": "remote:10.42.0.7 refused",
+  "hidden": "10.42"
+ },
+ {
+  "line": "client:203.0.113.9:443",
+  "hidden": "203.0.113.9"
+ },
+ {
+  "line": "x_10.42.0.7",
+  "hidden": "10.42"
+ },
+ {
+  "line": "dial fd00::1: refused",
+  "hidden": "fd00::1"
+ },
+ {
+  "line": "peer 2001:db8::5.",
+  "hidden": "2001:db8::5"
+ },
+ {
+  "line": "peer:fd00::1 left",
+  "hidden": "fd00::1"
+ },
+ {
+  "line": "from ::ffff:10.0.0.1",
+  "hidden": "10.0.0.1"
+ },
+ {
+  "line": "vmi1234567.contaboserver.net is down",
+  "hidden": "vmi1234567"
+ },
+ {
+  "line": "on vmi1234567 now",
+  "hidden": "vmi1234567"
+ },
+ {
+  "line": "dial pg-rw.databases",
+  "hidden": "pg-rw"
+ },
+ {
+  "line": "ip-10-42-0-7 left",
+  "hidden": "10-42-0-7"
+ },
+ {
+  "line": "private_key=hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "privateKey: hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "pwd=hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "passphrase: hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "the password is hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "Bearer: abcdefghijkl",
+  "hidden": "abcdefghijkl"
+ },
+ {
+  "line": "a?x&token%3Dhunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "state token%3Dhunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "postgres://u:p/hunter2@h",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "pass\u200bword=hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "ghs_abcdef\u200bghijklmnopq",
+  "hidden": "ghijklmnopq"
+ }
+]

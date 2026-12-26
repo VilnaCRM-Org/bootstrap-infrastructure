@@ -24,13 +24,19 @@ use crate::{
 const MAX_BODY: u64 = 1024 * 1024;
 /// GitHub refuses a longer issue.
 const MAX_ISSUE: usize = 60_000;
+/// Starts the last lines of every issue.
+const END: &str = "\n---\nWritten by";
 
 pub struct Bridge {
     /// `test` or `prod`.
     pub environment: String,
     pub app: App,
     pub sources: Sources,
+    /// The drills that may report. Another name is refused.
+    pub drills: Vec<String>,
     pub work: Mutex<Work>,
+    /// Apart from `work`, so that a report never keeps a kill waiting.
+    pub drill_issues: Mutex<Known>,
     pub numbers: Mutex<Numbers>,
 }
 
@@ -96,7 +102,8 @@ impl Bridge {
         }
         let firing = group.firing();
         let evidence = firing.first().map(|alert| {
-            let namespace = group.service().map(|name| namespace(name, &self.environment));
+            let namespace =
+                group.service(&self.environment).map(|name| namespace(name, &self.environment));
             (self.sources.query(&alert.generator_url), self.sources.log(namespace.as_deref()))
         });
         let now = Timestamp::now();
@@ -106,7 +113,7 @@ impl Bridge {
             title: group.title(&self.environment),
             bad: !firing.is_empty(),
             at: now.as_second(),
-            body: &|mark| {
+            body: &|mark, old| {
                 let mut text = state_line(mark, "It fires", "It has ended", now);
                 if let Some((query, logs)) = &evidence {
                     block(&mut text, "Alerts", &group.lines());
@@ -115,19 +122,25 @@ impl Bridge {
                     });
                     block(&mut text, "Result of the query, when the alert arrived", query);
                     block(&mut text, "Logs of the service", logs);
+                } else if let Some(old) = old {
+                    // What was found while it fired is what a person needs afterwards.
+                    text.push_str(kept(old));
                 }
                 finish(text, "docs/alert-bridge.md")
             },
             again: "The alert fires again. The text above has the new numbers.",
         };
-        let written = self.write(work, &entry);
+        let written = self.write(&mut work.known, &entry);
         // A kill that did not start is asked again, together with the issue.
         written.and(failed.map_or(Ok(()), Err)).map_err(Trouble::Later)
     }
 
     pub fn drill(&self, body: &[u8]) -> std::result::Result<(), Trouble> {
         let report = Report::read(body).map_err(Trouble::Bad)?;
-        let work = &mut *lock(&self.work);
+        if !self.drills.contains(&report.drill) {
+            return Err(Trouble::Bad("this drill may not report".to_owned()));
+        }
+        let known = &mut *lock(&self.drill_issues);
         let now = Timestamp::now();
         // Before the issue: the alert must also fire when GitHub is away.
         lock(&self.numbers).drills.set(&report.drill, !report.passed, now.as_second());
@@ -137,7 +150,7 @@ impl Bridge {
             title: format!("[{}] Restore drill: {}", self.environment, report.drill),
             bad: !report.passed,
             at: now.as_second(),
-            body: &|mark| {
+            body: &|mark, _| {
                 let mut text =
                     state_line(mark, "The last drill failed", "The last drill passed", now);
                 block(&mut text, "Report", &report.shown());
@@ -145,14 +158,12 @@ impl Bridge {
             },
             again: "The restore drill failed. The text above has the report.",
         };
-        self.write(work, &entry).map_err(Trouble::Later)
+        self.write(known, &entry).map_err(Trouble::Later)
     }
 
-    fn write(&self, work: &mut Work, entry: &Entry) -> Result<()> {
-        let result = self
-            .app
-            .token("issues")
-            .and_then(|token| issue::put(&self.app, &token, &mut work.known, entry));
+    fn write(&self, known: &mut Known, entry: &Entry) -> Result<()> {
+        let result =
+            self.app.token("issues").and_then(|token| issue::put(&self.app, &token, known, entry));
         result.map(|_| ()).inspect_err(|_| self.failed("issue"))
     }
 
@@ -164,10 +175,12 @@ impl Bridge {
     pub fn remember(&self) -> Result<()> {
         let issues = self.app.issues(&self.app.token("issues")?, issue::DRILL, false)?;
         let prefix = format!("{}/", self.environment);
+        let now = Timestamp::now().as_second();
         for mark in issues.iter().filter_map(Mark::read) {
-            if let Some(drill) = mark.key.strip_prefix(&prefix).filter(|name| crate::is_name(name))
-            {
-                lock(&self.numbers).drills.set(drill, mark.bad, mark.at);
+            let name = mark.key.strip_prefix(&prefix);
+            if let Some(drill) = self.drills.iter().find(|drill| name == Some(drill.as_str())) {
+                // A time in the future would beat every later report.
+                lock(&self.numbers).drills.set(drill, mark.bad, mark.at.min(now));
             }
         }
         Ok(())
@@ -236,12 +249,24 @@ fn block(text: &mut String, title: &str, lines: &[String]) {
     }
 }
 
+/// The blocks of an old text, without its state and its end.
+fn kept(old: &str) -> &str {
+    let start = old.find("\n### ").unwrap_or(old.len());
+    let text = &old[start..];
+    &text[..text.rfind(END).unwrap_or(text.len())]
+}
+
 fn finish(mut text: String, page: &str) -> String {
-    debug_assert!(text.is_ascii() && text.len() < MAX_ISSUE);
-    let _ = write!(
+    if text.len() > MAX_ISSUE {
+        text.truncate(text.floor_char_boundary(MAX_ISSUE));
+        // An odd number of marks means that the cut is inside a block.
+        let open = text.lines().filter(|line| line.starts_with("```")).count() % 2 == 1;
+        text.push_str(if open { "\n```\n\nThe rest is cut.\n" } else { "\n\nThe rest is cut.\n" });
+    }
+    let _ = writeln!(
         text,
-        "\n---\nWritten by [alert-bridge](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/\
-         blob/main/{page}). It edits this text; write into a comment. It never closes the issue.\n"
+        "{END} [alert-bridge](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/\
+         blob/main/{page}). It edits this text; write into a comment. It never closes the issue."
     );
     text
 }

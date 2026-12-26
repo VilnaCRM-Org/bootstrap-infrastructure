@@ -81,8 +81,8 @@ feature asks the flag, for a backend too: for the visitor it is the caller who k
 1. Put the flag into the code. Its default must be the old behaviour.
 2. Open a pull request in the service with the flag file for test, up to 5 percent. Use the template: add
    `?template=flag-ladder.md` to the address of the new pull request. The same steps follow for prod.
-3. Look at the errors and the latency of the service before each date. Something is wrong: kill the flag. It is off within
-   two minutes.
+3. Look at the errors and the latency of the service before each date. Something is wrong: kill the flag. Two
+   minutes until it is off are the target; nobody measured it yet.
 4. More than 5 percent needs the signed availability record (S36.44), which does not exist yet. The second pull request
    adds the other steps and leaves the first ones as they are.
 5. At 100 percent take the flag out of the code, and then out of the file.

@@ -56,6 +56,10 @@ spec:
             - /credentials/issues
             - --metrics-url
             - http://vmsingle-metrics.observability.svc:8428
+            {{- with .Values.drills }}
+            - --drills
+            - {{ join "," . | quote }}
+            {{- end }}
             {{- if .Values.flagKill.enabled }}
             - --kill-repository
             - {{ .Values.flagKill.repository }}

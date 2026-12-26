@@ -25,18 +25,24 @@ It has:
 - since when the alert fires, its labels and its summary;
 - the query of the rule and its result at the moment when the alert arrived;
 - how many lines the service logged in the last 15 minutes, by container and level, when the log store is there;
-- a history of the last changes, and, for a flag, whether the kill was started.
+- for a flag, whether the kill was started;
+- how often the alert came back. The numbers of the last time stay in the text when the alert ends.
 
 The bridge edits the text while the alert goes on, and writes a comment when an alert that was over comes back. **It never closes
 an issue**: a person does that, with the cause. After that the next alert opens a new one.
 
 **The repository is public, so everybody reads these issues.** The program therefore
 
-- shows only the labels of a fixed list (`PUBLIC_LABELS` in `src/evidence.rs`), never the name of a pod or a node;
+- shows only the labels of a fixed list (`PUBLIC_LABELS` in `src/evidence.rs`), and hides the value of every other label in the
+  summary too. So an issue about a full disk says `[node]`; which one it is stands in Alertmanager and on the dashboard;
 - hides tokens, keys, e-mail addresses, IP addresses and host names of the cluster, with the rules of the
-  [status page](status-page.md). Both programs must pass the same cases, `tests/fixtures/redaction/cases.json`;
-- shows no line of a log. `logs.lines: true` adds the last 10 lines. The redaction finds only patterns that it knows, so use it
-  only with a private repository.
+  [status page](status-page.md). Both programs must pass the same cases, `tests/fixtures/redaction/cases.json`, and this one
+  more in `bridge.json`. **This finds only patterns that it knows.** A new kind of name in a summary can still pass;
+- shows no line of a log, only counts with a level from a fixed list. `logs.lines: true` adds the last 10 lines. Use it only with a private repository.
+
+An issue counts only when the App itself opened it, so nobody can put a made-up state into it. A rule of one service that names
+another service gets an issue under its own namespace, without the counts of the logs. More than 20 new issues in an hour are
+refused, and `AlertBridgeFails` fires.
 
 ## A broken guardrail stops a flag
 
@@ -55,17 +61,22 @@ When it returns something for `forMinutes`, the alert `FlagGuardrailBroken` fire
 `flag-kill.yml` with the name of the flag, the environment and a reason. The workflow writes the kill; it comes with
 [pull request 927](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/927). Limits:
 
-- only a flag whose name starts with a service that the add-on watches; the render refuses another one;
+- **the example watches the whole website.** While 1 percent of the visitors see the flag, a broken variant hardly moves that
+  number. A guardrail for the first steps must ask for the visitors with the flag, and the services do not measure that yet;
+- only a flag of up to 63 characters whose name starts with a service that the add-on watches; the render refuses another one;
 - an alert from the namespace of one service cannot stop the flag of another;
 - not again for the same flag within 10 minutes. If the alert still fires after 30 minutes, it asks again;
-- **a started run is no kill.** The issue says only that it was started. Look at the run.
+- **a started run is no kill.** The issue says only that it was started. Look at the run: GitHub also accepts a start that the
+  workflow then refuses;
+- **it takes longer than two minutes.** The rule needs about two minutes until it fires, at one look every 30 seconds. After that
+  come the run, the pull request with its checks, and the relay. The whole way was never measured.
 
 For an experiment the block `experiment` of the flag file has the same queries. Copy them; nothing compares the two today.
 
 ## A restore drill reports
 
 With `restoreDrill.report: true` the drill of `charts/restore-drill` sends its verdict: the name of the drill, how long the
-restore took, and `PASS` or `FAIL` for each database. How many rows a table has, and what is wrong, stays in the log of the Job.
+restore took, and `PASS` or `FAIL` for each database. The bridge takes only the drills in its value `drills`. How many rows a table has, and what is wrong, stays in the log of the Job.
 
 - The issue `[prod] Restore drill: latest`, with the label `restore-drill`, has the last results. A failed one adds a comment.
 - `RestoreDrillFailed` fires until a drill passes.
@@ -79,7 +90,7 @@ The kill of the drill's own CronJob or a full cluster is thus seen as well, only
 | Alert | Do |
 | --- | --- |
 | `AlertBridgeDown` | Alerts still reach the receiver of [Observability](observability.md#who-sees-an-alert). Look at the Application |
-| `AlertBridgeFails` with `target="issue"` | The log of the pod has the status of GitHub: `401` the key is wrong, `403` a right or the rate limit, `404` the App is not installed on the repository, `422` a label does not exist |
+| `AlertBridgeFails` with `target="issue"` | The log of the pod has the status of GitHub: `401` the key is wrong, `403` a right or the rate limit, `404` the App is not installed on the repository. `more than 20 new issues in an hour` is a rule with a wrong label |
 | `AlertBridgeFails` with `target="kill"` | **Kill the flag by hand**: start `flag-kill.yml`. Then the same table |
 
 Alertmanager sends again what the bridge refuses. A bridge that is down cannot say so in an issue, therefore a receiver of its
@@ -89,14 +100,20 @@ own is still needed.
 
 Two Apps, each with one key. The program asks for a token that is limited to one repository and one right, whatever the App has.
 
-| App | Repository permission | Installed on | Can |
+| App | Repository permission | Installed on | What somebody with the key can do |
 | --- | --- | --- | --- |
-| For issues | `Issues: write` (and `Metadata: read`, which GitHub always adds) | `bootstrap-infrastructure` | Write issues and comments, edit and close any issue there. No code, no workflow |
-| For the kill | `Actions: write` (and `Metadata: read`) | `bootstrap-infrastructure` | Start, cancel and re-run **every** workflow there, not only `flag-kill.yml`. GitHub has no smaller right |
+| For issues, any name | `Issues: write` (and `Metadata: read`, which GitHub always adds) | `bootstrap-infrastructure` | Write, edit, label and close issues there, comment on pull requests, make labels. No code, no workflow |
+| For the kill, **`vilna-dispatch`** | `Actions: write` (and `Metadata: read`) | `bootstrap-infrastructure` | Start, cancel and re-run **every** workflow there, switch a workflow off, also a check or the Cloudflare audit, and delete runs, logs, artifacts and caches |
 
-The second right is much stronger. The workflows that change prod check who started them against a list of people
-([dispatch guards](dispatch-guards.md)), and an App is not on it. Still, without the second App the bridge only writes the issue,
-and a person starts the kill. This is an owner decision.
+This table follows from the permissions of GitHub as we know them and was not tried. GitHub has no right for one workflow only.
+
+The second right is much stronger. Every workflow that can be started by hand checks who started it
+([dispatch guards](dispatch-guards.md)), and those that change prod admit no App. The guard does not stop the rest of the table.
+Without the second App the bridge only writes the issue, and a person starts the kill. This is an owner decision.
+
+The name of the second App is fixed, because `flag-kill.yml` admits only it. Pull request 927 plans `vilna-dispatch` with
+`Issues: write` as well and on the services too, for the verify plugin. The bridge needs neither: whatever the App has, it asks
+for a token with `Actions: write` on this one repository.
 
 ## Switch on
 
@@ -104,7 +121,7 @@ First in test. Every step is a reviewed pull request, except those of the owner.
 
 1. **Decide** in which repository the issues open, and whether the kill may be automatic.
 2. **Owner:** create the App for issues as in the table, without a webhook, and install it on that one repository. Create the
-   labels `alert` and `restore-drill` there: the bridge may not create them.
+   labels `alert` and `restore-drill` there. The bridge finds its issues by them.
 3. **Publish the image.** `components/alert-bridge/Dockerfile` builds it. It needs a package, a signature and a place in
    `platform/versions.yaml` like every image of ours, and `images` of the [admission policies](admission-policies.md#images).
 4. **Make the chart an add-on:** move `charts/alert-bridge` to `platform/addons/alert-bridge`, with its project, its namespace in
@@ -117,8 +134,10 @@ First in test. Every step is a reviewed pull request, except those of the owner.
 7. **Values of `observability`:** `{namespace: alert-bridge, ports: [8081]}` in `targets` and `alertmanager.issues.enabled: true`.
    The render refuses the second without the first.
 8. **Prove it:** an alert that fires in test must have an issue. `AlertsReachNobody` ends by itself.
-9. For the kill: the second App, the Secret `alert-bridge-kill`, `flagKill.enabled: true`, and one guardrail in test that is
-   broken on purpose. For the drills: `restoreDrill.report: true` and `alertmanager.issues.drills`.
+9. For the drills: `restoreDrill.report: true`, their names in `drills` of the bridge, and `alertmanager.issues.drills`.
+10. For the kill, in this order: pull request 927 is merged; the repository variable `FLAG_KILL_ENABLED` is `true`, else every
+    run ends without a kill and without a message; the App `vilna-dispatch` is installed; its Secret `alert-bridge-kill` is
+    sealed; `flagKill.enabled: true`. Then break one guardrail in test on purpose, and **look that the flag is really off**.
 
 Turn off: `alertmanager.issues.enabled: false` stops the alerts at once. Deleting the installation of the App at GitHub makes the
 key useless, without a change in the cluster.

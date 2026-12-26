@@ -52,8 +52,27 @@ jobs:
     timeout-minutes: 10
     environment: cloudflare-audit
     permissions:
+      actions: read
       contents: read
     steps:
+      - name: Check that the environment admits only the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          address="repos/${GITHUB_REPOSITORY}/environments/cloudflare-audit"
+          gh api "${address}" > "${RUNNER_TEMP}/environment.json"
+          gh api "${address}/deployment-branch-policies" > "${RUNNER_TEMP}/branches.json"
+          if ! jq -e '.can_admins_bypass == false
+              and .deployment_branch_policy == {"protected_branches": false, "custom_branch_policies": true}' \
+            "${RUNNER_TEMP}/environment.json" > /dev/null \
+            || ! jq -e --arg branch "${DEFAULT_BRANCH}" \
+              '[.branch_policies[] | {name, type: (.type // "branch")}] == [{name: $branch, type: "branch"}]' \
+              "${RUNNER_TEMP}/branches.json" > /dev/null; then
+            echo "::error::the environment cloudflare-audit must admit only the default branch, without admin bypass"
+            exit 1
+          fi
       - name: Check out the default branch
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:

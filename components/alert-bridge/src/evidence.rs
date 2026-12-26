@@ -8,15 +8,17 @@ use serde::Deserialize;
 use crate::{MAX_ANSWER, Result, is_name, redact};
 
 const MAX_ROWS: usize = 10;
-/// Labels that may be public. Not `instance`, which is an address.
-pub const PUBLIC_LABELS: [&str; 17] = [
+/// The level is a text of the service, so only these words are shown.
+const LEVELS: [&str; 9] =
+    ["trace", "debug", "info", "notice", "warn", "warning", "error", "critical", "fatal"];
+/// Labels that may be public. Not `instance`, which is an address, nor `node` and `pod`.
+pub const PUBLIC_LABELS: [&str; 16] = [
     "alertname",
     "severity",
     "service",
     "environment",
     "name",
     "job",
-    "node",
     "flag",
     "drill",
     "host",
@@ -154,18 +156,20 @@ impl Sources {
                 let row: BTreeMap<String, String> = serde_json::from_str(line)
                     .map_err(|_| "the answer of the log store is not understood".to_owned())?;
                 let get = |name: &str| row.get(name).map_or("-", String::as_str);
+                let level = get("level").to_ascii_lowercase();
+                let level = match row.get("level") {
+                    Some(_) if !LEVELS.contains(&level.as_str()) => "other",
+                    _ => level.as_str(),
+                };
                 Ok(match row.get("lines") {
                     Some(count) => redact::in_block(&format!(
                         "15 minutes: {count} lines, container {}, level {}",
-                        get("container"),
-                        get("level")
+                        Some(get("container")).filter(|name| is_name(name)).unwrap_or("-"),
+                        level
                     )),
-                    None => redact::in_block(&format!(
-                        "{} {} {}",
-                        get("_time"),
-                        get("level"),
-                        get("_msg")
-                    )),
+                    None => {
+                        redact::in_block(&format!("{} {} {}", get("_time"), level, get("_msg")))
+                    }
                 })
             })
             .collect()
@@ -203,8 +207,9 @@ mod tests {
 
     #[test]
     fn shows_only_public_labels() {
-        let all = [("service", "website"), ("instance", "10.42.0.7:9100"), ("pod", "x")]
-            .map(|(name, value)| (name.to_owned(), value.to_owned()));
+        let all =
+            [("service", "website"), ("instance", "10.42.0.7:9100"), ("pod", "x"), ("node", "n1")]
+                .map(|(name, value)| (name.to_owned(), value.to_owned()));
         assert_eq!(labels(&all.into()), "{service=\"website\"}");
     }
 }

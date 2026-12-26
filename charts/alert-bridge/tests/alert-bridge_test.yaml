@@ -24,6 +24,8 @@ tests:
             - /credentials/issues
             - --metrics-url
             - http://vmsingle-metrics.observability.svc:8428
+            - --drills
+            - latest
       - lengthEqual: {path: spec.template.spec.volumes, count: 1}
       - equal: {path: spec.strategy.type, value: Recreate}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}

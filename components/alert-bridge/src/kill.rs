@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::json;
 
-use crate::{Result, github::App};
+use crate::{Result, github::App, is_name};
 
 const WORKFLOW: &str = "flag-kill.yml";
 /// Alertmanager sends an alert again when an issue could not be written. The workflow
@@ -23,6 +23,13 @@ pub fn namespace(service: &str, environment: &str) -> String {
     if environment == "prod" { service.to_owned() } else { format!("{service}-test") }
 }
 
+/// Whether the rule behind an alert may speak about the service in its labels. vmalert sets
+/// `namespace` to the one of the rule.
+pub fn may_name(labels: &BTreeMap<String, String>, environment: &str) -> bool {
+    let get = |name: &str| labels.get(name).map_or("", String::as_str);
+    [PLATFORM, &namespace(get("service"), environment)].contains(&get("namespace"))
+}
+
 /// The inputs of the workflow (scripts/schemas/flag-kill-inputs.schema.json).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Kill {
@@ -34,20 +41,20 @@ pub struct Kill {
 }
 
 impl Kill {
-    /// Reads the labels of a guardrail alert. vmalert sets `namespace` to the one of the
-    /// rule, so a service can stop only its own flags. The workflow checks the rest again.
+    /// Reads the labels of a guardrail alert. A service can stop only its own flags. The
+    /// render refuses the same names, and the workflow checks the rest again.
     pub fn new(labels: &BTreeMap<String, String>, environment: &str) -> Result<Self> {
         let get = |name: &str| labels.get(name).map_or("", String::as_str);
         let (service, flag) = (get("service"), get("flag"));
         let word = |text: &str| {
-            text.starts_with(|c: char| c.is_ascii_lowercase())
+            text.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
                 && text.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
         };
         let name = flag.strip_prefix(service).and_then(|rest| rest.strip_prefix('.'));
-        if !word(service) || flag.len() > 100 || !name.is_some_and(word) {
+        if !word(service) || !is_name(flag) || !name.is_some_and(word) {
             return Err("the alert names no flag of its service".to_owned());
         }
-        if ![PLATFORM, &namespace(service, environment)].contains(&get("namespace")) {
+        if !may_name(labels, environment) {
             return Err("the rule belongs to another service than the flag".to_owned());
         }
         Ok(Self {
@@ -108,6 +115,10 @@ mod tests {
     fn takes_only_a_flag_of_the_service() {
         let kill = Kill::new(&labels("website", "website.new-hero"), "prod").unwrap();
         assert_eq!((kill.repository.as_str(), kill.flag.as_str()), ("website", "website.new-hero"));
+        assert!(Kill::new(&labels("website", "website.2hero"), "prod").is_ok());
+        let long = |size: usize| format!("website.{}", "a".repeat(size - 8));
+        assert!(Kill::new(&labels("website", &long(63)), "prod").is_ok());
+        assert!(Kill::new(&labels("website", &long(64)), "prod").is_err());
         for (service, flag) in [
             ("website", "crm.new-hero"),
             ("website", "website."),

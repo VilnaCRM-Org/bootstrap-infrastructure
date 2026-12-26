@@ -37,6 +37,7 @@ fn each_port_takes_only_its_own_requests() {
         .args(NEEDED)
         .args(["--alerts-listen", &alerts, "--drills-listen", &drills])
         .args(["--numbers-listen", &numbers, "--api-url", "http://127.0.0.1:9"])
+        .args(["--drills", "latest,other"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -59,6 +60,7 @@ fn each_port_takes_only_its_own_requests() {
     assert_eq!((post(&drills, "/alerts", "x"), post(&alerts, "/drills", "x")), (404, 404));
     assert_eq!((post(&numbers, "/alerts", "x"), post(&numbers, "/drills", "x")), (404, 404));
     assert_eq!(post(&drills, "/drills", r#"{"drill":"latest","passed":true}"#), 503);
+    assert_eq!(post(&drills, "/drills", r#"{"drill":"unknown","passed":true}"#), 400);
     assert_eq!(post(&alerts, "/alerts", &" ".repeat(1024 * 1024 + 1)), 400);
 }
 

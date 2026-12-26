@@ -33,7 +33,8 @@ BI=VilnaCRM-Org/bootstrap-infrastructure; SERVICE=VilnaCRM-Org/website
    To take an exact one, add `-f tag=<tag>`. This shows the tags, the newest first:
 
    ```bash
-   gh api "repos/$SERVICE/git/matching-refs/tags/prod/" --jq '[.[].ref] | reverse | .[]'
+   gh api --paginate "repos/$SERVICE/git/matching-refs/tags/prod/" \
+     --jq '.[].ref | select(test("^refs/tags/prod/[0-9]{8}[.]")) | ltrimstr("refs/tags/")' | sort -rV
    ```
 
 3. **Look at the run.** It must be green and say which release replaced which:
@@ -55,7 +56,8 @@ BI=VilnaCRM-Org/bootstrap-infrastructure; SERVICE=VilnaCRM-Org/website
 | --- | --- |
 | `has no such tag` | Take a tag from the list of step 2 |
 | `failed in prod or was rolled back` | That release never comes back. Take an older tag |
-| `deploy/prod moved after the plan was made` | Start step 2 again |
+| `there is no other tagged release to go back to` | Nothing older can serve. Correct the service and release again |
+| An HTTP error from GitHub | Another run changed prod at the same time. Look at it, then start step 2 again |
 
 **What a rollback cannot do:** test has none. There, revert the commit in the service and release again. A rollback changes no
 database and no add-on of the platform; for an add-on revert its commit, see [a stuck application](stuck-application.md).
@@ -89,7 +91,7 @@ A release goes to prod by itself when test has served it for two hours. To see w
 gh workflow run promote.yml -R "$BI" -f service=website
 ```
 
-Open the run. Its summary names each gate that the release does not pass.
+Open the run. Its summary names the first gate that the release does not pass. After you pass it, the next run can name another one.
 
 | It says | Do |
 | --- | --- |

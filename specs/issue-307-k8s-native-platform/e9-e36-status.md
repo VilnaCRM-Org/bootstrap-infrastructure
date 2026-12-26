@@ -19,7 +19,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S9.4 (#471) alert-bridge | Code done, off | [Alert bridge](../../docs/alert-bridge.md): the program, its chart and the route, proven with the real vmalert and Alertmanager against a made-up GitHub. Open: the App of the owner, the published image, the add-on, and one real alert in test. The count of log lines needs the log store of pull request 925 |
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Partly done | This pull request: the relay as the add-on `flags`, off ([guide](../../docs/feature-flags.md)). Open: the switch-on, and `flags-lint` in the service repositories |
-| S9.7 (#474) Guardrails and `flag-kill` | Code done, off | The alert `FlagGuardrailBroken` starts `flag-kill.yml` through the bridge, 102 seconds after the first error in the proof. The workflow is in pull request 927. Open: the second App, an owner decision, and one real kill |
+| S9.7 (#474) Guardrails and `flag-kill` | Code done, off | The alert `FlagGuardrailBroken` starts `flag-kill.yml` through the bridge. The proof asked for the kill 102 seconds after the first error, with a look every 5 seconds; the clusters look every 30, so **the 2 minutes until the flag is off are missed**. The workflow is in pull request 927. Open: a guardrail for only the visitors with the flag, the second App, an owner decision, and one real, timed kill |
 | S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. The [uptime page](../../docs/uptime-page.md) (pull request 907) asks prod each minute, but from the test cluster at the same provider; it sends no message. Open: a check each minute from outside Contabo (account of the owner), and the switch of the [probes in the cluster](../../docs/observability.md#probes), which are built with the blackbox exporter instead of k6, because the admission policies refuse a CronJob. The removal of EMF belongs to the PHP services |
 | S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. Since pull request 898 the platform allows the load all the time in test. Open: the `website` repository must switch it on, then the proof that the rules show it and the proof in the off-peak window |
 | S9.10 (#477) Exposure ladder | Mostly done | The [template](../../.github/PULL_REQUEST_TEMPLATE/flag-ladder.md), the [steps](../../docs/feature-flags.md#expose-a-feature) and an example that the linter of pull request 927 accepts, and refuses with a skipped step or without the record. Open: the test in k3d with the relay for a whole ladder, and the signed record of S36.44 |
@@ -121,9 +121,11 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
 Decisions of the alert bridge and the parts that came with it, all of them off until then:
 
 11. **Issues in the public repository?** Recommended: yes, without lines of the logs, as it is built. A private repository would
-    allow the lines, and needs its own installation of the App.
-12. **May an alert stop a flag by itself?** It needs an App with `Actions: write`, which can start, cancel and re-run every
-    workflow of this repository. Recommended: yes for test, and for prod after one real kill in test. Without it a person starts
+    allow the lines, and needs its own installation of the App. In the public one the name of a node is hidden, so the issue of a
+    full disk does not name it, as S38.11 asks; Alertmanager and the dashboard do.
+12. **May an alert stop a flag by itself?** It needs the App `vilna-dispatch` of pull request 927 with `Actions: write`, which can
+    start, cancel, re-run and switch off every workflow of this repository. The bridge has a second App for the issues, so that
+    the key for issues starts nothing. Recommended: yes for test, and for prod after one real kill in test. Without it a person starts
     `flag-kill.yml`, and the issue says so.
 13. **The namespace `alert-bridge` instead of `observability`,** as the architecture says. Recommended: accept. The operator of
     the metrics reads Secrets in `observability`, and would see the key of the App.
@@ -132,5 +134,7 @@ Decisions of the alert bridge and the parts that came with it, all of them off u
 16. **A ClusterRole that lists all pods** for the capacity alert (S38.11). Recommended: not now. The check of every pull request
     holds the same limits.
 17. **The Cloudflare audit check** (S36.22): create the read-only token and turn it on. Recommended: yes.
-18. **Visitor latency of a canary** (S36.6): look at the failed AnalysisRun of 2026-12-25 first, then decide the
+18. **The kill within 2 minutes** (S9.7). Recommended: measure the first real kill, then either accept the time or let the rules
+    of the guardrails look every 10 seconds.
+19. **Visitor latency of a canary** (S36.6): look at the failed AnalysisRun of 2026-12-25 first, then decide the
     [proposal](canary-low-traffic.md).

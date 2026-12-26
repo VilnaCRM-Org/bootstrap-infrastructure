@@ -62,13 +62,15 @@ tests:
                 # A broken guardrail of a flag goes out at once (S9.7).
                 - matchers: [action="flag-kill"]
                   receiver: issues
-                  group_by: [alertname, service, flag]
+                  group_by: [alertname, namespace, service, flag]
                   group_wait: 0s
                   group_interval: 1m
                   repeat_interval: 30m
                   continue: true
                 - matchers: [action!="flag-kill", alertname!="AlertsReachNobody"]
                   receiver: issues
+                  # A rule of one service that names another one gets an issue of its own.
+                  group_by: [alertname, namespace, service]
                   repeat_interval: 12h
                   continue: true
                 # `continue` looks only at the next routes, so the receiver stands here again.
@@ -110,6 +112,11 @@ tests:
     template: templates/metrics.yaml
     asserts:
       - failedTemplate: {errorPattern: "other.hero must be <service>.<name>"}
+  - it: refuses a flag that is longer than the bridge takes
+    set: {flagGuardrails: [{flag: website.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, name: errors, query: "up{} > 0", forMinutes: 1}]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorPattern: up to 63 characters}
   - it: refuses a guardrail without a query
     set: {flagGuardrails: [{flag: website.hero, name: errors, forMinutes: 1}]}
     template: templates/metrics.yaml
