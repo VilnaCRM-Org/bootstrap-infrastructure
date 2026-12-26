@@ -54,7 +54,7 @@ tests:
           - exp_labels: {severity: warning, namespace: logs, job: vector, pod: v1}
             exp_annotations: &down
               summary: Logs of a node are not collected. The programs go on.
-              description: Vector does not answer. It reads on from its last position when it is back, as long as the node still has the files uncompressed.
+              description: Vector does not answer. It reads on from its last position when it is back, as long as the node still has the files uncompressed and written to in the last 24 hours.
       - eval_time: 11m
         groupname: logs
         alertname: LogStoreDown

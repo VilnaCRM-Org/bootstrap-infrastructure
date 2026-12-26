@@ -124,11 +124,11 @@ def test_the_collector_takes_every_field_that_the_reader_of_the_blocks_prints() 
     assert fields == {"time", "status", "requests", *re.findall(r'"([a-z_]+)"', names)}
 
 
-def test_no_environment_reads_the_blocks_or_writes_the_archive() -> None:
+def test_no_environment_turns_on_an_optional_part() -> None:
     for name in ("values", "values-local", "values-test", "values-prod"):
         values = _yaml(CHART / f"{name}.yaml")
-        assert values.get("blocks", {}).get("enabled", False) is False
-        assert values.get("archive", {}).get("enabled", False) is False
+        for part in ("archive", "blocks", "gateway"):
+            assert values.get(part, {}).get("enabled", False) is False
 
 
 def test_the_audit_directory_is_the_same_on_the_node_and_in_the_chart() -> None:

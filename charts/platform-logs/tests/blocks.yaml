@@ -40,7 +40,7 @@ tests:
     inputs:
       - insert_at: answers
         type: log
-        log_fields: {message: '{"data":{"viewer":{"zones":[{"firewallEventsAdaptive":[{"action":"skip","datetime":"2026-12-24T10:00:02Z"},{"action":"managed_challenge_interactive_solved","datetime":"2026-12-24T10:00:03Z"}]}]}}}'}
+        log_fields: {message: '{"data":{"viewer":{"zones":[{"firewallEventsAdaptive":[{"action":"managed_challenge_skipped","datetime":"2026-12-24T10:00:01Z"},{"action":"skip","datetime":"2026-12-24T10:00:02Z"},{"action":"managed_challenge_interactive_solved","datetime":"2026-12-24T10:00:03Z"}]}]}}}'}
     no_outputs_from: [events]
   - name: an answer without events is a good poll
     inputs:

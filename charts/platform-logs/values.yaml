@@ -45,6 +45,12 @@ archive:
   encryptedAccessKeyId: ""
   encryptedSecretAccessKey: ""
 
+# Lets the API gateway reach the store (docs/edge-and-logs.md, "Let the API gateway in").
+gateway:
+  enabled: false
+  # api-gateway in prod, api-gateway-test in test.
+  namespace: ""
+
 # Blocked requests of the zone, read from the analytics API of Cloudflare (S36.10).
 blocks:
   enabled: false
