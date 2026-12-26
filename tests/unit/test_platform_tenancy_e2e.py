@@ -1089,7 +1089,9 @@ def create_inputs(env: Env) -> dict[str, Any]:
 def test_admission_pairs_each_priority_rejection_with_a_control(env: Env) -> None:
     assert env.run() == 0
     made = create_inputs(env)
-    priority = {n: o["spec"].get("priorityClassName") for n, o in made.items()}
+    priority = {
+        n: o["spec"].get("priorityClassName") for n, o in made.items() if "spec" in o
+    }
     namespace = {n: o["metadata"]["namespace"] for n, o in made.items()}
     assert priority["np-t13-ok"] == "vilna-test"
     assert priority["np-t13-high"] == "vilna-prod"
