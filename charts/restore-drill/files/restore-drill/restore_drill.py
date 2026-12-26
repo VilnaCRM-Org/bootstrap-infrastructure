@@ -1,7 +1,8 @@
 """Restore drill of the PostgreSQL archive (issues 603 and 604).
 
 ``restore`` makes the scratch cluster from the archive and ``verdict`` compares it with
-the source and deletes it; both run in the Job (docs/runbooks/postgresql-restore.md).
+the source and deletes it; both run in the Job
+(docs/runbooks/postgres-restore-drill.md).
 ``check`` compares two clusters that are reachable from here, for a drill by hand.
 
 What is compared comes from collect.sh. A table that did not change while the drill ran

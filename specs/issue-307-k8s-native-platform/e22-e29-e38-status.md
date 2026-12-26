@@ -14,9 +14,9 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 
 | Story | State | Reason or next step |
 | --- | --- | --- |
-| S22.1 (#602) Manual restore drill, measured RTO | Waits, then needs live | #905 and the first backup in test. Then one run of the drill by hand gives the time ([PostgreSQL restore](../../docs/runbooks/postgresql-restore.md)) |
+| S22.1 (#602) Manual restore drill, measured RTO | Waits, then needs live | The add-on `databases` (#905) is here, off, with a restore that compares every table. Open: the first backup in test. Then one drill by hand gives the time ([Restore PostgreSQL](../../docs/runbooks/postgres-restore.md)) |
 | S22.2 (#603) Drill check script | Done | `restore_drill.py check` compares two clusters: rows, checksum and a smoke query for each database. An unreachable one fails. 100 % branch coverage, tried against PostgreSQL 19 |
-| S22.3 (#604) Weekly CronJob | Code done, off | The chart `charts/restore-drill`, both drills (newest state, and 13 days 23 hours). Tried on k3d with the chart of #905. Open: the move into the add-on after #905, the switch, and the issue and page for a failed drill (S9.11, #478) |
+| S22.3 (#604) Weekly CronJob | Code done, off | The chart `charts/restore-drill`, both drills (newest state, and 13 days 23 hours). Tried on k3d with an earlier chart of #905. Open: the move into the add-on `databases`, the switch, and the issue and page for a failed drill (S9.11, #478) |
 | S22.4 (#605) Runbook inventory | Code done | [Inventory](../../docs/runbooks/README.md) and `make test-runbooks`; the unit tests fail on a dead link, a missing owner or an unknown command. Open: no runbook has a live drill date |
 
 ## E29 k3s operations (#332)
@@ -25,8 +25,8 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 | --- | --- | --- |
 | S29.1 (#638) etcd snapshots to R2 | Needs live or owner | Snapshots every 6 hours, 14 days, daily check with an alert at 13 hours; the scheduled check is green. Open: the alert was never seen for a token without write access. Proposed: accept the unit test and close |
 | S29.2 (#639) etcd restore | Code done | [Runbook](../../docs/runbooks/etcd-restore-contabo.md) and `scripts/k3s_node_ops.py`. Restore into a scratch server, the previous snapshot after a corrupt one, new hardware: all tried. Open: one drill on `rehearsal-1` through the rescue system |
-| S29.3 (#640) Node loss | Code done | [Runbook](../../docs/runbooks/node-loss.md). Open: the edge and the tunnel of prod leave a lost node after 300 s. With 30 s (two `tolerations` for `node.kubernetes.io/not-ready` and `unreachable` in `platform/addons/cloudflared/templates/deployment.yaml` and in `platform/addons/edge/values-prod.yaml`) their pods restart once, so that is left for a pull request of its own. The anti-affinity of the data pods is in the add-ons of Kafka and Valkey, and for PostgreSQL in #905. Possible now: a reviewed way to put a server with a **new** id in the place of a lost one, which the preview guard refuses today |
-| S29.4 (#641) Node-loss drill on prod | Needs live or owner | A person stops real servers. With the data services it waits for #905, and Kafka and Valkey must be on |
+| S29.3 (#640) Node loss | Code done | [Runbook](../../docs/runbooks/node-loss.md). Open: the edge and the tunnel of prod leave a lost node after 300 s. With 30 s (two `tolerations` for `node.kubernetes.io/not-ready` and `unreachable` in `platform/addons/cloudflared/templates/deployment.yaml` and in `platform/addons/edge/values-prod.yaml`) their pods restart once, so that is left for a pull request of its own. The anti-affinity of the data pods is in the add-ons of Kafka, Valkey and PostgreSQL. Possible now: a reviewed way to put a server with a **new** id in the place of a lost one, which the preview guard refuses today |
+| S29.4 (#641) Node-loss drill on prod | Needs live or owner | A person stops real servers. With the data services, PostgreSQL, Kafka and Valkey must be on |
 | S29.5 (#642) k3s upgrade | Code done | [Runbook](../../docs/runbooks/k3s-upgrade.md); upgrade and both ways back tried. Open: the first live upgrade of test. Possible now: a record of an upgrade, so that a server can join afterwards (RI016). Prod must wait for it. Proposed: no controller for four servers |
 | S29.6 (#643) Grow rule | Code done | [Runbook](../../docs/runbooks/grow-rule.md), a fourth server joined and left in containers, and CI refuses an autoscaler (PT018). The criterion names the test cluster, but a second server there would be bought |
 | S29.7 (#644) Kafka failure drill | Part | One and two lost brokers are tried [on k3d](../issue-330-kafka-valkey/story-record.md) (S27.5). Open: no alert for under-replicated partitions, because nothing exports them, and no drill on a live cluster, because Kafka is off |
@@ -40,9 +40,9 @@ S38.1 (#749), S38.3 (#751) and S38.5 (#753) are closed.
 | --- | --- | --- |
 | S38.2 (#750) Accounts | Needs live or owner | Grants and the terms of the orders ([open points](../../docs/m-web-closing.md)) |
 | S38.4 (#752) Backup layout and alerts | Needs live or owner | Code is merged. The PostgreSQL part is S38.4b |
-| S38.4b (#803) PostgreSQL tokens and alerts | Waits | #905. The names and the layout of the check change with Barman; the owner makes the tokens |
+| S38.4b (#803) PostgreSQL tokens and alerts | Needs live or owner | The names and the layout of the check change with Barman (step 3 of the [switch-on order](../../docs/databases.md#switch-on-order)); the owner makes the tokens |
 | S38.5b (#809) Argo CD priority | Possible now | A small change of the add-on `argocd` that restarts Argo CD. Not part of this task's list. The first condition (classes synced in test and prod) must be seen live |
-| S38.6 (#754) Failure tests of the data tier | Waits, then needs live | #905. The failure tests of Kafka and Valkey pass [on k3d](../issue-330-kafka-valkey/story-record.md) |
+| S38.6 (#754) Failure tests of the data tier | Needs live or owner | The add-on `databases` is off; the loss of its only pod was [tried on k3d](../issue-328-databases-spike/drill-record.md). The failure tests of Kafka and Valkey pass [on k3d](../issue-330-kafka-valkey/story-record.md) |
 | S38.7 (#755) Test cluster first, prod two weeks later | Possible now, needs a decision | Both clusters follow `main` today, so a platform change reaches both at once. A gate would slow every platform change by two weeks. See the proposals |
 | S38.8 (#756) Weekly drill in test | Code done, off | The CronJob of S22.3. Open: the switch, a read-only token, and the decision whether test may restore the data of prod |
 | S38.9 (#757) Switch of the records, rehearsal | Code done | `standInFor` and `standInTunnel`, off, with the preview guard, and `scripts/site_loss_records.py`, which proves that no record is lost. Open: the live rehearsal with its times |

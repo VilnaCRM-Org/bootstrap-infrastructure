@@ -52,6 +52,7 @@
     "cert-manager": "platform",
     "cloudflared": "platform",
     "cluster-view": "platform",
+    "databases": "platform",
     "edge": "platform",
     "flags": "platform",
     "holding-page": "platform",

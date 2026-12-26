@@ -1,4 +1,4 @@
-# Restore drill of the cluster `pg` (docs/runbooks/postgresql-restore.md). The keys
+# Restore drill of the cluster `pg` (docs/runbooks/postgres-restore-drill.md). The keys
 # `cluster` and `databases` are those of the add-on databases, whose operator watches only
 # its own namespace: the files of this chart move there, and only `restoreDrill` is new.
 restoreDrill:

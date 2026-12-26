@@ -8,13 +8,14 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.9.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.9.1: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
 PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
-absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.9.0 adds
-`kafka` (S7.6).
+absolute limits for a canary and `canary.fastRollbackMinutes`, 0.9.0 added `kafka`
+(S7.6), and 0.9.1 sends the egress class `databases` to the namespace `databases` in
+test too.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -444,7 +445,7 @@ yourself. Neither path has been tested on a client cluster yet.
 The class table in `templates/_networkpolicy.tpl` equals `classes` in
 `platform/tenancy/values.yaml`; `tests/unit/test_vilna_service_egress_table.py`
 fails when the two differ. In `env: test` every class namespace except
-`observability` gets the `-test` suffix, as in the tenancy chart.
+`observability` and `databases` gets the `-test` suffix, as in the tenancy chart.
 
 With `peerDiscovery.enabled` the library renders a Role with `get`, `list` and
 `watch` on `endpointslices` of `discovery.k8s.io`, and a RoleBinding to the
@@ -469,6 +470,7 @@ default `prod` would open the production data namespaces.
 Put the service chart two directories below the checkout root, next to the
 library, for example `services/website/`. The `file://` path below is relative
 to the service chart directory, so it then resolves to `charts/vilna-service`.
+Its `version` must be the one of that chart, or Helm refuses it.
 
 `Chart.yaml`:
 
@@ -480,7 +482,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.8.0
+    version: 0.9.1
     repository: file://../../charts/vilna-service
 ```
 
@@ -1140,6 +1142,7 @@ cosign on the runner.
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
 | 0.9.0 | In the summary of the publish job after the merge | Adds `kafka` |
+| 0.9.1 | published by the merge | Only for a service with the class `databases`; the others need no upgrade |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway

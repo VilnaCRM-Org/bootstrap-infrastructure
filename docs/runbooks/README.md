@@ -16,7 +16,9 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | Site loss | [site-loss.md](site-loss.md) | `@Kravalg` | never | never |
 | k3s upgrade | [k3s-upgrade.md](k3s-upgrade.md) | `@Kravalg` | never | 2026-12-23 |
 | Grow rule | [grow-rule.md](grow-rule.md) | `@Kravalg` | never | 2026-12-23 |
-| PostgreSQL restore | [postgresql-restore.md](postgresql-restore.md) | `@Kravalg` | never | 2026-12-23 |
+| PostgreSQL restore | [postgres-restore.md](postgres-restore.md) | `@Kravalg` | never | 2026-12-26 |
+| PostgreSQL weekly drill | [postgres-restore-drill.md](postgres-restore-drill.md) | `@Kravalg` | never | 2026-12-23 |
+| PostgreSQL upgrade | [postgres-upgrade.md](postgres-upgrade.md) | `@Kravalg` | never | 2026-12-26 |
 | Failed certificate | [failed-certificate.md](failed-certificate.md) | `@Kravalg` | never | never |
 | Break-glass access | [cloudflare-access.md](../cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) | `@Kravalg` | never | never |
 | Sealing key custody and rotation | [cluster-secrets.md](../cluster-secrets.md#custody-record) | `@Kravalg` | never | never |
@@ -37,6 +39,6 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | The admin hostnames do not answer, the site does | [Break-glass access](../cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) |
 | A certificate has failed or runs out | [Failed certificate](failed-certificate.md) |
 | A release is bad | [Rollback](../release-drills.md#drill-3-rollback-during-a-canary) |
-| Data is missing in a database | [PostgreSQL restore](postgresql-restore.md) |
+| Data is missing in a database | [PostgreSQL restore](postgres-restore.md) |
 
 Access to the clusters for daily work: [Kube access](../kube-access.md).

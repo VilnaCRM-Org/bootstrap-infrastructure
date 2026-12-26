@@ -103,6 +103,19 @@ def test_custom_resources_of_the_operator_count_with_their_sidecar() -> None:
     assert demand.memory == (250 + 100) * MIB
 
 
+def test_postgresql_counts_with_its_backup_sidecar_and_pooler() -> None:
+    sidecar = {"instanceSidecarConfiguration": {"resources": resources("64Mi")}}
+    docs = [
+        {"kind": "Cluster", "spec": {"instances": 3, "resources": resources("512Mi")}},
+        {"kind": "ObjectStore", "spec": sidecar},
+        workload("Pooler", resources("32Mi"), instances=2),
+        workload("Job", resources("32Mi")),
+    ]
+    demand = pb.addon_demand("databases", docs, nodes=2)
+    assert demand.memory == (3 * (512 + 64) + 2 * 32) * MIB
+    assert demand.cpu == pytest.approx(0.05 * 8)
+
+
 def test_a_container_without_a_request_is_refused_except_for_argo_cd() -> None:
     docs = [workload("Deployment", {})]
     with pytest.raises(pt.UsageError, match="edge: a container sets no memory"):

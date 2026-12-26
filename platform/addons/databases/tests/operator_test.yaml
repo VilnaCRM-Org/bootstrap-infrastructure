@@ -1,0 +1,21 @@
+suite: databases, the operator
+release: {name: databases, namespace: databases}
+templates:
+  - charts/cloudnative-pg/templates/deployment.yaml
+  - charts/cloudnative-pg/templates/rbac.yaml
+  - charts/cloudnative-pg/templates/config.yaml
+  - charts/cloudnative-pg/templates/monitoring-configmap.yaml
+tests:
+  - it: prod has two operators on different nodes
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/cloudnative-pg/templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: DoNotSchedule}
+      - equal:
+          path: "spec.template.spec.topologySpreadConstraints[0].labelSelector.matchLabels"
+          value: {app.kubernetes.io/name: cloudnative-pg}
+      - isSubset:
+          path: spec.template.metadata.labels
+          content: {app.kubernetes.io/name: cloudnative-pg}

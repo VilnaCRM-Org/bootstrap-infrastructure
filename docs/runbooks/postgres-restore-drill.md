@@ -1,66 +1,10 @@
-# Restore PostgreSQL
+# Weekly restore drill of PostgreSQL
 
 Issues [#603](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/603) and
-[#604](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/604) (S22.2, S22.3). **There is no database in the clusters yet.** It
-comes with [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905): the cluster `pg` in the namespace `databases`, with
-backups to R2. Its page `docs/databases.md` describes the cluster, the backups and the key.
+[#604](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/604) (S22.2, S22.3). To restore by hand, for a first drill or a
+real loss, see [Restore PostgreSQL](postgres-restore.md). This page is the drill that runs by itself.
 
-## Which case
-
-| Case | Do |
-| --- | --- |
-| One pod or one volume of `pg` is lost in prod | Nothing. The operator builds it again from the primary. See `kubectl get cluster pg -n databases` |
-| Rows were deleted or changed by mistake | Restore a second cluster to the time before it, and copy the rows back. `docs/databases.md`, "Backups and point-in-time restore" has the manifest |
-| All volumes of `pg` are lost | The same manifest without a target time. The services then use the new cluster. Never delete `pg` first |
-| The prod site is lost | The same on the test cluster, with the bucket and the key of prod: [Site loss](site-loss.md) |
-
-### Before you apply the manifest
-
-The network policies of #905 name the cluster `pg` only. Without these two, `pg-restore` reaches neither R2 nor the operator:
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: pg-restore, namespace: databases}
-spec:
-  podSelector: {matchLabels: {cnpg.io/cluster: pg-restore}}
-  policyTypes: [Ingress, Egress]
-  ingress:
-    - from:
-        - podSelector: {matchLabels: {cnpg.io/cluster: pg-restore}}
-        - podSelector: {matchLabels: {app.kubernetes.io/name: cloudnative-pg}}
-      ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 8000}]
-  egress:
-    - to:
-        - podSelector: {matchLabels: {cnpg.io/cluster: pg-restore}}
-      ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 8000}]
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
-      ports: [{protocol: TCP, port: 443}]
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata: {name: pg-restore-operator, namespace: databases}
-spec:
-  podSelector: {matchLabels: {app.kubernetes.io/name: cloudnative-pg}}
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - podSelector: {matchLabels: {cnpg.io/cluster: pg-restore}}
-      ports: [{protocol: TCP, port: 5432}, {protocol: TCP, port: 8000}]
-```
-
-- **Services on `pg-restore`:** they and the Pooler name `pg`. That switch is a pull request to the add-on `databases`, and nobody has
-  prepared it.
-- **Backups of prod on the test cluster:** the ObjectStore `pg` of test points to the bucket and the key of test. Make a second
-  ObjectStore with the bucket, a read-only token and the key of prod, and name it in `barmanObjectName`.
-- Delete both policies together with `pg-restore`.
-
-**Without the key `sse-key` no backup can be read.** It is in the escrow file, with both custodians.
-
-## The weekly drill
+## What it does
 
 The chart `charts/restore-drill` has the drill. **It is off and nothing deploys it.** Each run makes a scratch cluster from
 the backups in R2, compares every table of every database with the source, prints one line per database, and deletes the
@@ -112,14 +56,14 @@ answer.
 
 ## Turn the drill on
 
-After #905 is merged and the first base backup exists. One pull request for test, later one for prod.
+The add-on [databases](../databases.md) is off. Do this after its first base backup exists. One pull request for test, later one for prod.
 
 1. Move the files into the add-on: `templates/`, `files/restore-drill` and `tests/` of `charts/restore-drill` to the same folders of
    `platform/addons/databases`, and `restoreDrill` of its `values.yaml` into the values of the add-on. Delete the chart. It cannot
    live in its own add-on, because PT015 lets only `databases` write in that namespace.
 2. Set `restoreDrill.pythonImage` to the Python image that `platform/versions.yaml` pins for `status-page`, and add it to the pins
    of `databases`.
-3. Add the Role and the RoleBinding of the drill to `platform/rbac/databases.yaml`, and the kinds that it creates to the AppProject of
+3. Add the Role and the RoleBinding of the drill to `platform/rbac/databases.yaml`, their reasons to `platform/guardrails/reasons.yaml`, and the kinds that it creates to the AppProject of
    `databases`. `platform_tree.py check` names what is missing.
 4. Move the path in `tests/unit/test_restore_drill.py` and take `charts/restore-drill` out of the target `test-platform-tenancy`.
 5. `restoreDrill.enabled: true` in `values-test.yaml`. Start it by hand once, then write the date into the [inventory](README.md).
@@ -141,5 +85,5 @@ prod on the test server. The safe default is that each cluster restores its own 
 ## What is proven
 
 [Drill record](../../specs/issue-332-k3s-operations/drill-record.md), "Restore drill", on 2026-12-23, on k3d with the chart of #905: a good drill,
-a drill to an earlier time, drills that must fail, and a restore by hand with the two policies above. **Not proven:** the encryption with our key, because the object store
+a drill to an earlier time, and drills that must fail. The chart of #905 changed afterwards, so try it once more on k3d. **Not proven:** the encryption with our key, because the object store
 of the lab does not know it, R2 itself, a restore with real amounts of data, and the alarm.

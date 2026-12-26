@@ -1,0 +1,9 @@
+# No e2e turns this on yet: it needs sealed keys and an object store.
+enabled: false
+# The k3d and kind servers get an address from a Docker network.
+apiServer:
+  cidrs: [172.16.0.0/12, 192.168.0.0/16]
+cluster:
+  allowFirstRelease: true
+backup:
+  bucket: backups-pg-local

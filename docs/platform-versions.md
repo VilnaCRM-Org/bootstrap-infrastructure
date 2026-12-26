@@ -179,14 +179,14 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV001 | Schema: unknown key, wrong type, `schema_version` other than 1, or `chart.upstream` other than `false` or used with a source other than `local`. |
 | PV002 | Add-on key is not lowercase `[a-z0-9-]` of at most 63 characters. |
 | PV003 | Chart version is not an exact `x.y.z` (optional `v` prefix); ranges, `latest`, partials and pre-releases are refused. |
-| PV004 | Image tag is floating (`latest`, `v1`, `1.x`, `1.2`). |
+| PV004 | Image tag is floating (`latest`, `v1`, `1.x`, `1.2`). PostgreSQL has no third number, so its tag must name the build: `19.0-202612070809-minimal-trixie`. |
 | PV005 | Digest is not lowercase `sha256:` plus 64 hex characters, or is missing. |
 | PV006 | A date is not a real ISO date, `released` is after `adopted`, or `adopted` is in the future (UTC). |
 | PV007 | Adopted fewer than 14 days after release. |
 | PV008 | A local chart's tree digest does not match its pinned digest. |
 | PV009 | A version or tag changed against the base revision without a new digest or checksum, `released` and `adopted` (add-ons, every tool, `k3d` and `kind` node images, and `build_images`). |
 | PV010 | Fixture marker misuse, or a local path that escapes the repository or does not exist. |
-| PV011 | Duplicate add-on, image or YAML key. |
+| PV011 | Duplicate add-on, image or YAML key. PostgreSQL may have one pin per major version, for the time of an upgrade, each with its own digest. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
 | PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `COSIGN_VERSION`, `COSIGN_SHA256`, `HELM_VERSION`, `HELM_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |

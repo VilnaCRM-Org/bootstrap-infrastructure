@@ -109,6 +109,22 @@ rbac:
     reason: >-
       The view of the owner and of the AI agents shows all namespaces (issue 375). It
       reads only: no Secret, no ConfigMap, no log and no write.
+  - addon: databases
+    object: ClusterRole/cnpg-controller-manager
+    allow: [cluster-wide]
+    reason: >-
+      Nodes, image catalogs and its two own webhook configurations have no namespace. It has
+      no right on a Secret. Open: the content of those webhooks (docs/databases.md, "Open risk").
+  - addon: databases
+    object: Role/cnpg-controller-manager
+    allow: [secret-read]
+    reason: The operator makes and reads logins and certificates, only in its own namespace.
+  - addon: databases
+    object: Role/barman-cloud
+    allow: [secret-read]
+    reason: >-
+      Reads the credentials of the object store in its own namespace, and gives the instances
+      a Role for them. RBAC cannot narrow a list to these Secrets.
   - addon: edge
     object: ClusterRole/edge-traefik-cluster
     allow: [cluster-wide]
@@ -181,6 +197,12 @@ stateful:
     reason: >-
       The custom resources come from git and the certificates are issued again. Open:
       add the options in the add-on.
+  - addon: databases
+    object: CustomResourceDefinition/*
+    reason: >-
+      The upstream chart has no value for the options. Its `helm.sh/resource-policy: keep` counts
+      as `Delete=false` only, so docs/databases.md forbids turning the add-on off with data.
+      Open: add `Prune=false` before a cluster holds data.
   - addon: edge
     object: CustomResourceDefinition/*
     reason: The Traefik custom resources hold no data and no route uses them.
@@ -206,6 +228,9 @@ scan:
   - addon: cert-manager
     scan: KSV-0114
     reason: The cainjector writes its two own webhook configurations; see rbac above.
+  - addon: databases
+    scan: KSV-0114
+    reason: The operator writes the authority into its two own webhooks; see rbac above.
   - addon: edge
     scan: KSV-0041
     reason: Traefik lists Secrets only where a namespace owner binds it; see rbac above.

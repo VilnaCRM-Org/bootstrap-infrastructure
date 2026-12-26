@@ -22,6 +22,7 @@ valkey-history:
   ports: [6379, 16379]
 databases:
   namespace: databases
+  shared: true
   ports: [5432]
 gateway-control:
   namespace: api-gateway

@@ -37,13 +37,15 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # still off (40). The plan does not know holding-page, status-page, uptime-page,
 # cluster-view and the second controller argo-rollouts-crm, which gets what the
 # first one has. Kafka and Valkey are still off: three brokers request 3221 (plan 2400),
-# the pods of Valkey 587 (600).
+# the pods of Valkey 587 (600). The databases are off too: 2181 in prod with the backup
+# sidecars, and 604 more for the copy of a restore.
 SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,
     "argo-rollouts-crm": 270,
     "cert-manager": 120,
     "cloudflared": 135,
+    "databases": 2790,
     "edge": 210,
     "kafka": 3225,
     "observability": 800,
@@ -57,6 +59,8 @@ SHARES = {
 }
 # Add-ons whose pods may set no request. Their share is the least that counts for them.
 WITHOUT_REQUESTS = frozenset({"argocd"})
+# Add-ons with a one-time Job: the first Secret of Argo CD, the check of a restore.
+ONE_TIME_JOBS = frozenset({"argocd", "databases"})
 # Kinds of the VictoriaMetrics operator, and whether their pods have the reload sidecar.
 OPERATOR_KINDS = {
     "VMAgent": True,
@@ -145,13 +149,23 @@ def _containers(pod: Any) -> list[Any]:
     return running
 
 
-def _workload(doc: Mapping[Any, Any], nodes: int) -> tuple[int, list[Any]] | None:
-    """Return the number of pods and the resources of each container of one object."""
+def _workload(
+    doc: Mapping[Any, Any], nodes: int, backup: Sequence[Any] = ()
+) -> tuple[int, list[Any]] | None:
+    """Return the number of pods and the resources of each container of one object.
+
+    ``backup`` has those of the sidecar in each instance of a PostgreSQL Cluster.
+    """
     kind, spec = doc.get("kind"), doc.get("spec") or {}
     if kind in ("Deployment", "StatefulSet", "DaemonSet"):
         containers = _containers(pt._dig(spec, "template", "spec"))
         pods = nodes if kind == "DaemonSet" else int(spec.get("replicas", 1))
         return pods, containers
+    if kind == "Pooler":
+        containers = _containers(pt._dig(spec, "template", "spec"))
+        return int(spec.get("instances", 1)), containers
+    if kind == "Cluster":
+        return int(spec.get("instances", 1)), [spec.get("resources"), *backup]
     if kind in OPERATOR_KINDS:
         sidecar = [spec.get("configReloaderResources")] if OPERATOR_KINDS[kind] else []
         return int(spec.get("replicaCount", 1)), [spec.get("resources"), *sidecar]
@@ -163,10 +177,15 @@ def _workload(doc: Mapping[Any, Any], nodes: int) -> tuple[int, list[Any]] | Non
 def _workloads(
     name: str, docs: Sequence[Mapping[Any, Any]], nodes: int
 ) -> list[tuple[int, list[Any]]]:
-    """Return the pods of one add-on. The share of Argo CD covers its one-time Job."""
-    if name in WITHOUT_REQUESTS:
+    """Return the pods of one add-on, without a Job that runs once."""
+    if name in ONE_TIME_JOBS:
         docs = [doc for doc in docs if doc.get("kind") != "Job"]
-    return [found for found in (_workload(doc, nodes) for doc in docs) if found]
+    backup = [
+        pt._dig(doc, "spec", "instanceSidecarConfiguration", "resources")
+        for doc in docs
+        if doc.get("kind") == "ObjectStore"
+    ]
+    return [found for found in (_workload(doc, nodes, backup) for doc in docs) if found]
 
 
 def addon_demand(name: str, docs: Sequence[Mapping[Any, Any]], nodes: int) -> Demand:

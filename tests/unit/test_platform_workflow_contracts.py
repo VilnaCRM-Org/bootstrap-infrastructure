@@ -384,11 +384,12 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
         "scripts/platform_edge.py,scripts/platform_canary_e2e.py,"
         "scripts/platform_admission.py,"
         "scripts/platform_observability.py,"
-        "scripts/platform_budget.py,"
+        "scripts/platform_budget.py,scripts/platform_databases.py,"
         "scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py'"
     )
     assert f"{include} --fail-under=100" in block
-    assert block.count("$(COMPOSE) run --rm") == 3
+    assert "uv run python ./scripts/platform_databases.py size" in block
+    assert block.count("$(COMPOSE) run --rm") == 4
     text = MAKEFILE.read_text(encoding="utf-8")
     tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
@@ -401,12 +402,13 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "tests/unit/test_platform_edge_tls_client.py" in tests.group(1).split()
     assert "tests/unit/test_platform_secrets_e2e.py" in tests.group(1).split()
     assert "tests/unit/test_platform_canary_e2e.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_databases.py" in tests.group(1).split()
 
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 12
-    assert block.count("docker run --rm --network none -v ") == 5
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 13
+    assert block.count("docker run --rm --network none -v ") == 6
     assert "$(UPTIME_PROXY_IMAGE) /test/proxy_test.sh" in block
     assert "$(VMALERT_TOOL_IMAGE) \\\n\t\tunittest --files=" in block
     assert "unittest $(OBSERVABILITY_TESTS:%=--files=/rules/%)" in block

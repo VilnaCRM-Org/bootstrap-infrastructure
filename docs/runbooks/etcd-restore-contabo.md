@@ -151,7 +151,7 @@ cp /mnt/var/lib/rancher/k3s/server/db-before-rejoin-<unix time>/snapshots/<name>
 | `R2 Backup Inventory` after the next 0, 6, 12 or 18 o'clock UTC | A new snapshot |
 
 The databases are on the local disks and not in etcd. After a restore on a server whose disk is lost, restore them too:
-[PostgreSQL restore](postgresql-restore.md).
+[PostgreSQL restore](postgres-restore.md).
 
 ## Practise it on test
 
