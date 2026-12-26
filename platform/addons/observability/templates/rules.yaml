@@ -19,8 +19,22 @@ spec:
     {{- range $service := .Values.services }}
     - name: {{ $service.name }}
       rules:
+        {{- $series := list }}
         {{- range $source := list "visitors" "synthetic" }}
         {{- range $revision := list "all" "stable" "canary" }}
+        {{- $series = append $series (dict "source" $source "revision" $revision) }}
+        {{- end }}
+        {{- end }}
+        {{- if $service.shadow }}
+        {{- /* The routes of docs/shadow-canary.md. They count at the Service only, because the
+        router also counts the refused requests, and those prove no token. No alert below
+        reads these two sources, so tests spend no error budget. */}}
+        {{- $series = append $series (dict "source" "shadow" "revision" "canary") }}
+        {{- $series = append $series (dict "source" "qa-agent" "revision" "stable") }}
+        {{- end }}
+        {{- range $item := $series }}
+        {{- $source := $item.source }}
+        {{- $revision := $item.revision }}
         {{- $kind := ternary "router" "service" (eq $revision "all") }}
         {{- $requests := printf "traefik_%s_requests_total" $kind }}
         {{- $buckets := printf "traefik_%s_request_duration_seconds_bucket" $kind }}
@@ -49,7 +63,6 @@ spec:
             service: {{ $service.name }}
             revision: {{ $revision }}
             source: {{ $source }}
-        {{- end }}
         {{- end }}
         # By the pod template hash of the Rollout, so that a canary is judged by its own
         # restarts. A running pod without restarts gives 0; no pod gives no series.
@@ -81,6 +94,29 @@ spec:
             severity: critical
           annotations:
             summary: The canary of {{ $service.name }} is paused or failed for {{ $.Values.rules.stuckCanaryMinutes }} minutes and waits for a person.
+    {{- end }}
+    {{- if .Values.rules.shadowTokens }}
+    # The age of the tokens of the shadow canary (S37.5). Nothing else shows that a
+    # rotation was forgotten, because an old token keeps working.
+    - name: shadow-tokens
+      rules:
+        {{- range $token, $issued := .Values.rules.shadowTokens }}
+        {{- $epoch := mustToDate "2006-01-02T15:04:05Z07:00" (printf "%sT00:00:00Z" $issued) | unixEpoch }}
+        - alert: ShadowTokenAging
+          expr: vector(time() - {{ $epoch }}) > {{ mul 23 86400 }}
+          labels:
+            token: {{ $token }}
+            severity: warning
+          annotations:
+            summary: The token {{ $token }} is 23 days old; rotate it before day 30 (docs/shadow-canary.md).
+        - alert: ShadowTokenTooOld
+          expr: vector(time() - {{ $epoch }}) > {{ mul 30 86400 }}
+          labels:
+            token: {{ $token }}
+            severity: critical
+          annotations:
+            summary: The token {{ $token }} is over 30 days old; rotate it now (docs/shadow-canary.md).
+        {{- end }}
     {{- end }}
     # local-path does not enforce the size of the volume, so nothing else warns.
     # k3s evicts pods below 5 percent of free disk, and stops at 15 percent.

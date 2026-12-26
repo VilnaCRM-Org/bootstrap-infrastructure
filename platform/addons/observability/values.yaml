@@ -60,6 +60,8 @@ agent:
 # `<name>-synthetic` carries the requests of a load test. kube-state-metrics reads the
 # pods of these namespaces. Without `edge` in `targets` there are no request metrics,
 # and every request rule stays without data.
+# `shadow: true` adds the sources `shadow` (tests that reached the canary) and `qa-agent`
+# (tests that reached stable) for a service with canary.shadow.enabled.
 services: []
 
 # Namespaces of services that bring their own alerts about their pods and Deployments
@@ -77,6 +79,10 @@ rules:
   minRequests: 50
   # A Rollout that is paused or failed for this long waits for a person.
   stuckCanaryMinutes: 15
+  # The day (YYYY-MM-DD, UTC) on which each token of the edge's `shadow.tokens` was made.
+  # An alert fires after 23 days and a second one after 30. The names must be those of
+  # the tokens in use (ED011).
+  shadowTokens: {}
 
 alertmanager:
   # Who is notified. Empty is refused when the add-on is on. The only value today is

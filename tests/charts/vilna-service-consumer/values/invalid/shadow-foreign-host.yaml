@@ -1,0 +1,54 @@
+# expect-error: vilna-service: canary.shadow.host "example.com" must be one of httpRoute.hostnames
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+    hostnames:
+      - vilnacrmtest.com
+    rules:
+      - port: http
+        matches:
+          - path: {type: Exact, value: /app}
+          - path: {type: PathPrefix, value: /}
+        requestHeaders:
+          remove: [X-Internal, X-Vilna-Synthetic]
+        responseHeaders:
+          set:
+            - name: cache-control
+              value: public
+            - name: X-Frame-Options
+              value: DENY
+  canary:
+    shadow:
+      enabled: true
+      route: static
+      host: example.com
+      verify:
+        repository: VilnaCRM-Org/website
+      smoke:
+        content: VilnaCRM
+        digestHeader: X-Vilna-Image-Digest
+        headers:
+          Content-Type: text/html
+    trafficRouting:
+      enabled: true
+    steps:
+      - setWeight: 20
+      - analysis: &analysis
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+      - setWeight: 50
+      - analysis: *analysis
+  analysis:
+    enabled: true
+    minRequestRate: 0.5

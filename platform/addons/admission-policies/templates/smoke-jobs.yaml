@@ -1,0 +1,114 @@
+{{- if and .Values.enabled .Values.images.smokeNamespaces }}
+# The smoke Job of the shadow canary (S37.4, charts/vilna-service, _shadow.tpl). Off while
+# images.smokeNamespaces is empty. It judges every Job with the name of the smoke, whoever
+# sends it, as strictly as vilna-tenancy-load-jobs judges the load.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-tenancy-smoke-jobs
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        vilna.io/tier: service
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  matchConditions:
+    - name: the-smoke
+      expression: >-
+        {{- include "admission-policies.isSmoke" . | nindent 8 }}
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    # The ConfigMap with the k6 script (vilna-service.smokename of the library chart).
+    - name: script
+      expression: >-
+        {{- include "admission-policies.serviceName" . | nindent 8 }} + '-smoke'
+  validations:
+    - expression: >-
+        !has(variables.pod.initContainers) && variables.pod.containers.size() == 1 &&
+        variables.pod.containers.all(c,
+        c.image in {{ .Values.images.load | toJson | replace "\"" "'" }})
+      message: >-
+        the smoke Job may run only one container with the image of k6 that is listed in
+        platform/addons/admission-policies, and no init container
+      reason: Forbidden
+    - expression: >-
+        has(variables.pod.automountServiceAccountToken) &&
+        !variables.pod.automountServiceAccountToken &&
+        (!has(variables.pod.serviceAccountName) ||
+        variables.pod.serviceAccountName in ['', 'default']) &&
+        !has(variables.pod.imagePullSecrets)
+      message: >-
+        the smoke Job must set automountServiceAccountToken to false, may use only the
+        default ServiceAccount and may name no pull Secret
+      reason: Forbidden
+    - expression: >-
+        !has(variables.pod.volumes) || variables.pod.volumes.all(v, has(v.emptyDir) ||
+        (has(v.configMap) && v.configMap.name == variables.script))
+      message: >-
+        the smoke Job may mount only the ConfigMap with its script and emptyDir volumes
+      reason: Forbidden
+    - expression: >-
+        variables.pod.containers.all(c, !has(c.command) && has(c.args) &&
+        c.args == ['run', '--quiet', '--no-usage-report', '--address', '', '/smoke/smoke.js'] &&
+        !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.readinessProbe) &&
+        !has(c.startupProbe) && (!has(c.volumeMounts) ||
+        c.volumeMounts.all(m, m.mountPath in ['/smoke', '/tmp'])))
+      message: >-
+        the smoke Job may start only k6 with the arguments and mount paths of the library
+        chart, without command, hooks and probes
+      reason: Forbidden
+    - expression: >-
+        variables.pod.containers.all(c, !has(c.envFrom) && has(c.env) &&
+        c.env.exists(e, e.name == 'K6_AUTO_EXTENSION_RESOLUTION') &&
+        c.env.all(e, !has(e.valueFrom) && (e.name in ['SMOKE_TARGET', 'SMOKE_HOST',
+        'SMOKE_PATHS', 'SMOKE_CONTENT', 'SMOKE_HEADERS'] ||
+        (e.name == 'K6_AUTO_EXTENSION_RESOLUTION' && has(e.value) && e.value == 'false'))))
+      message: >-
+        the smoke Job may set only the environment variables of the library chart, as plain
+        values
+      reason: Forbidden
+    # The script comes from the service. What keeps the pod in its namespace is the
+    # NetworkPolicy.
+    - expression: >-
+        variables.pod.containers.all(c, c.env.exists_one(e, e.name == 'SMOKE_TARGET') &&
+        c.env.exists(e, e.name == 'SMOKE_TARGET' && has(e.value) &&
+        e.value.matches('^http://[a-z0-9-]+-canary[.]' + request.namespace +
+        '[.]svc[.]cluster[.]local:[0-9]+$')))
+      message: the smoke Job must name the canary Service of its own namespace as its target
+      reason: Forbidden
+    - expression: >-
+        !has(variables.pod.tolerations) && !has(variables.pod.nodeSelector) &&
+        !has(variables.pod.nodeName) && !has(variables.pod.affinity) &&
+        !has(variables.pod.runtimeClassName) &&
+        has(variables.pod.priorityClassName) &&
+        variables.pod.priorityClassName == 'vilna-test'
+      message: >-
+        the smoke Job must have the priority class vilna-test and may choose no node and no
+        runtime
+      reason: Forbidden
+    # No Service selects this name, and without a label vilna.io/egress* the pod reaches only
+    # its own namespace.
+    - expression: >-
+        object.spec.template.metadata.labels.all(k,
+        k in ['app.kubernetes.io/name', 'app.kubernetes.io/part-of',
+        'analysisrun.argoproj.io/uid', 'batch.kubernetes.io/controller-uid',
+        'batch.kubernetes.io/job-name', 'controller-uid', 'job-name'])
+      message: the pods of the smoke Job may have no label that the library chart does not set
+      reason: Forbidden
+    - expression: >-
+        (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
+        (!has(object.spec.completions) || object.spec.completions <= 1) &&
+        has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= 300
+      message: >-
+        the smoke Job may run only one pod, once, and needs activeDeadlineSeconds of at most
+        300
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-smoke-jobs" "mode" .Values.images.mode) }}
+{{- end }}

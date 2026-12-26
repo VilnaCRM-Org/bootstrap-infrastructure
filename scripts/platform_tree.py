@@ -444,11 +444,13 @@ _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Applicatio
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # PT012 lets the files with the Roles of the controllers and of the two readers name the
 # API group of the Rollouts CRDs, and only as the apiGroups of a rule; PT015 pins the
-# resources and verbs of these rules. The load Job policy may name the label that
+# resources and verbs of these rules. The two Job policies may name the label that
 # Argo Rollouts sets on the pods of an analysis Job.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
+SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
+_ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
     **{
@@ -457,7 +459,8 @@ _ARGO_EXEMPT = {
     },
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
-    LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
+    LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
+    SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
 }
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -1963,14 +1966,22 @@ def _helm_template(argv: list[str], runner: Runner) -> str:
 
 
 def render_enabled_addon(
-    root: Path, name: str, env: str, helm: str, runner: Runner
+    root: Path,
+    name: str,
+    env: str,
+    helm: str,
+    runner: Runner,
+    extra: Sequence[Path] = (),
 ) -> str:
-    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed."""
+    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed.
+
+    ``extra`` are values files of a test, on top of those of the environment.
+    """
     chart = root / ADDONS_DIR / name
     argv = [helm, "template", name, str(chart), "--namespace", name]
     argv += ["--include-crds"]
-    for file in ("values.yaml", f"values-{env}.yaml"):
-        argv += ["--values", str(chart / file)]
+    for file in (chart / "values.yaml", chart / f"values-{env}.yaml", *extra):
+        argv += ["--values", str(file)]
     argv += ["--set", "enabled=true"]
     return _helm_template(argv, runner)
 

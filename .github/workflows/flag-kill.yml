@@ -1,0 +1,188 @@
+name: Flag Kill
+
+run-name: Flag kill ${{ inputs.experiment }} (${{ inputs.environment }})
+
+# S37.13 (issue 739). Puts one experiment into the kill shape, or disables one ladder flag:
+# a pull request in the service repository that changes only deploy/flags/<env>.yaml. The
+# App merges it when the rules of `main` let it; otherwise the pull request stays open and
+# an issue here says so. See docs/experiments.md. Off until FLAG_KILL_ENABLED is `true`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Service whose flag file holds the flag.
+        required: true
+        type: choice
+        options:
+          - website
+          - crm
+          - user-service
+          - notification-service
+          - core-service
+          - api-gateway-service
+      experiment:
+        description: Key of the flag, for example website.new-hero.
+        required: true
+        type: string
+      environment:
+        description: Environment of the flag file.
+        required: true
+        type: choice
+        options:
+          - test
+          - prod
+      reason:
+        description: Why it is killed. Everybody can read it in the pull request.
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  REPOSITORY: ${{ inputs.repository }}
+  EXPERIMENT: ${{ inputs.experiment }}
+  ENVIRONMENT: ${{ inputs.environment }}
+  REASON: ${{ inputs.reason }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: vilna-dispatch[bot],vilna-hook-relay[bot],Kravalg,dmytrocraft
+
+  plan:
+    name: Write and check the kill
+    needs: dispatch-guard
+    if: vars.FLAG_KILL_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      kill: ${{ steps.plan.outputs.kill }}
+      refused: ${{ steps.plan.outputs.refused }}
+    env:
+      UV_VERSION: 0.9.21
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies
+        run: uv sync --frozen --no-dev
+      - name: Write the kill and run flags-lint on it
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/flag_kill.py --plan "$RUNNER_TEMP/plan.json" \
+            --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Hand the plan to the job with the App token
+        if: steps.plan.outputs.kill == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: flag-kill-plan
+          path: ${{ runner.temp }}/plan.json
+          if-no-files-found: error
+          retention-days: 7
+
+  open:
+    name: Open and merge the kill
+    needs:
+      - dispatch-guard
+      - plan
+    if: vars.FLAG_KILL_ENABLED == 'true' && needs.plan.outputs.kill == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    # It waits for the required checks (MERGE_WAIT in scripts/flag_kill_pr.py).
+    timeout-minutes: 10
+    # Admits only main; holds the key of the release App.
+    environment: release
+    # One group for each flag: GitHub cancels the older of two waiting runs of a group, and
+    # the kill of another flag must never get lost that way.
+    concurrency:
+      group: flag-kill-${{ inputs.repository }}-${{ inputs.environment }}-${{ inputs.experiment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Take the checked plan
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: flag-kill-plan
+          path: ${{ runner.temp }}/plan
+      # Without a repository the token would reach every one of the App.
+      - name: Refuse a run without a known service
+        run: '[[ "$REPOSITORY" == website || "$REPOSITORY" == crm ]]'
+      - name: Mint a token for this one repository
+        id: app
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: ${{ env.REPOSITORY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open the kill and merge it where the rules allow it
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+        run: |
+          set -euo pipefail
+          python3 scripts/flag_kill_pr.py open --plan "$RUNNER_TEMP/plan/plan.json" \
+            --bot "$BOT" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  notify:
+    name: Report a kill that is not merged
+    needs:
+      - dispatch-guard
+      - plan
+      - open
+    # A refused request is no pending kill. Everything else that went wrong is one.
+    if: always() && needs.dispatch-guard.result == 'success' && vars.FLAG_KILL_ENABLED == 'true' && github.ref == 'refs/heads/main' && needs.plan.outputs.refused != 'true' && (contains(fromJSON('["failure","cancelled"]'), needs.plan.result) || contains(fromJSON('["failure","cancelled"]'), needs.open.result)) && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Open or update the issue of this kill
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 scripts/flag_kill_pr.py notify --run-url "$RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY"

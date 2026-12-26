@@ -14,8 +14,9 @@ version is 0.10.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
 PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
 absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.10.0 adds the egress
-class `mail` ([Backend launch](backend-launch.md#the-mail-catcher)) and `contentSmoke`
-(S36.2, S36.4). 0.9.0 is kept for the Kafka declaration of pull request 902.
+class `mail` ([Backend launch](backend-launch.md#the-mail-catcher)), `contentSmoke`
+(S36.2, S36.4) and the shadow canary (S37.7), the last two off by default. 0.9.0 is kept for
+the Kafka declaration of pull request 902.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -92,6 +93,11 @@ must name the current library version.
 | `canary.steps` | array | yes | 1 to 20 items. Each item has exactly one key: `setWeight` (0 to 100), `pause` (`{duration}`, `^[1-9][0-9]{0,4}(s\|m\|h)$`; an empty `pause` waits for manual promotion) or `analysis`. Default: `setWeight 20`, pause 60s, `setWeight 60`, pause 60s. A list replaces the default. |
 | `canary.trafficRouting.enabled` | boolean | yes | Default `false`. Weighted requests; see [Canary traffic and analysis](#canary-traffic-and-analysis-s74). Rules VS22 and VS23. |
 | `canary.analysis` | object | no | Background analysis, rendered only when set. |
+| `canary.shadow.enabled` | boolean | yes | Default `false`. See [Shadow canary](#shadow-canary-s377). Rules VS43 to VS47. |
+| `canary.shadow.route` | string | with `enabled` | Only `static`. No default, so that nobody gets a route by mistake. |
+| `canary.shadow.host` | string | no | The public host that is verified. Default: the first of `httpRoute.hostnames`. |
+| `canary.shadow.verify` | object | with `enabled` | `repository` (`owner/name`, no default), `tokenSecret` (name of the GitHub secret, default `VERIFY_SHADOW_TOKEN`) and `deadlineMinutes` (default 20). |
+| `canary.shadow.smoke` | object | with `enabled` | `paths` (default `/`), `content` (a text that every answer holds, no default), `headers` (exact values that every answer has) and `digestHeader` (optional: a header in which the service answers with `VILNA_IMAGE_DIGEST`). |
 | `canary.steps[].analysis` | object | no | Analysis step. Same shape as `canary.analysis`. |
 | analysis shape | object | no | `templates` is required: 1 to 8 items of `{templateName}` (DNS-1123 label). `args` is optional: up to 16 items of `{name, value}`, with `name` `^[A-Za-z0-9_-]{1,63}$` and a string `value`. |
 | `analysis.enabled` | boolean | yes | Default `false`. The AnalysisTemplates `error-rate`, `latency-p95` and `restarts`. Rules VS24 to VS26. |
@@ -224,6 +230,7 @@ tests select them by kind, not by position.
 | HorizontalPodAutoscaler | `autoscaling/v2`, only when `autoscaling.enabled`. |
 | PodDisruptionBudget | `policy/v1`, always. |
 | Service `<name>-canary` | Only with `canary.trafficRouting.enabled`. |
+| HTTPRoutes `<name>-shadow` and `<name>-qa`, ConfigMap `<name>-smoke`, AnalysisTemplate `shadow-verify` | Only with `canary.shadow.enabled`. |
 | AnalysisTemplate `error-rate`, `latency-p95`, `restarts` | Only with `analysis.enabled`. Their names do not contain the service name, because a namespace holds one service. |
 | HTTPRoute `<name>-synthetic`, ConfigMap `<name>-load`, AnalysisTemplate `synthetic-load` | Only with `syntheticLoad.enabled`. |
 | CronJob `<name>-load` | Only with `syntheticLoad.continuous`. |
@@ -389,6 +396,13 @@ word. The effective container port is `containerPort`, or `port` when
 | VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`, and `analysis.latencyCapSeconds` is at least `analysis.maxLatencyFactor` times `analysis.latencyFloorSeconds`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` or `analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds` |
 | VS36 | `contentSmoke.enabled` needs `syntheticLoad.enabled`. | `contentSmoke.enabled needs syntheticLoad.enabled; it uses its Gateway and its script` |
 | VS37 | With `contentSmoke.enabled` an analysis step after the last `setWeight` has the template `content-smoke`. | `contentSmoke.enabled needs a step in canary.steps after the last setWeight whose analysis has the template content-smoke; without it nobody reads the result` |
+| VS43 | `canary.shadow.enabled` needs `canary.trafficRouting.enabled`. | `canary.shadow.enabled needs canary.trafficRouting.enabled; without it a canary pod gets requests of visitors at once` |
+| VS44 | `canary.shadow.enabled` and `platformObjects.enabled` are not both true. | `canary.shadow.enabled cannot be combined with platformObjects.enabled; the guard of the routes is part of platform/tenancy` |
+| VS45 | `canary.shadow.host` is one of `httpRoute.hostnames` and not a wildcard. | `canary.shadow.host %q must be one of httpRoute.hostnames and not a wildcard` |
+| VS46 | `canary.shadow.enabled` and `canary.analysis` are not both set. A background analysis would measure before the canary has visitors. | `canary.shadow.enabled cannot be combined with canary.analysis; it would measure the canary before it has visitors, so put the templates into canary.steps` |
+| VS47 | With `canary.shadow.enabled` a rule has at most 12 `requestHeaders.remove` and 15 `responseHeaders.set` entries besides the internal headers and `Cache-Control`. | `with canary.shadow.enabled a rule of httpRoute may have at most 12 requestHeaders.remove and 15 responseHeaders.set entries; the chart adds its own, and the Gateway API allows 16` |
+
+VS38 to VS42 are reserved for open pull requests.
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -733,6 +747,37 @@ wants an analysis step after the last weight.
 
 The series come from the rules of `platform/addons/observability`, which needs an entry
 in its `services` for this service.
+
+### Shadow canary (S37.7)
+
+[Shadow canary](shadow-canary.md) has the idea, the tokens and the order to switch it on.
+
+```yaml
+vilna-service:
+  canary:
+    trafficRouting: {enabled: true}
+    shadow:
+      enabled: true
+      route: static
+      verify: {repository: VilnaCRM-Org/website}
+      smoke:
+        paths: [/]
+        content: VilnaCRM
+        headers: {X-Content-Type-Options: nosniff}
+```
+
+- **Steps.** In front of `canary.steps` come one pod, the analysis `shadow-verify`, and the pods for the first
+  `setWeight`. After that weight the number of pods follows the weight again.
+- **Routes.** `<name>-shadow` sends a request with `x-vilna-shadow` to the canary, `<name>-qa` one with
+  `x-vilna-synthetic` to stable. Both ask the guard first, through the Middlewares of the namespace. The visitors' route
+  removes all four `x-vilna-` headers.
+- **Digest.** The container gets `VILNA_IMAGE_DIGEST`. A service can show it on its health route, so that
+  `deployed-verify.yml` can prove which version it tests. For a static site the workflow needs another source (S37.3).
+- **Time.** `verify.deadlineMinutes` counts for the 40 minutes of the promotion.
+- **`route`** has one value because the plugin cannot put the guard on a managed route
+  ([capability record](../specs/issue-307-k8s-native-platform/shadow-canary-capabilities.md)).
+
+Without `canary.shadow.enabled` the manifests are the same as with 0.8.0.
 
 ### Going back to an older version
 
@@ -1131,6 +1176,11 @@ A published version never changes. A service moves to a newer one with a pull re
 its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
 of the edge.
 
+### Upgrade from 0.8.0 to 0.10.0
+
+Pin the new version and its digest. Nothing else changes until `canary.shadow.enabled` or
+`contentSmoke.enabled` is set, or a tenant gets the egress class `mail`.
+
 ### Upgrade from 0.7.0 to 0.8.0
 
 1. Pin the version and its digest, as in
@@ -1236,7 +1286,7 @@ helm template website . --namespace website \
 | AD007 | RBAC outside the allowlist: a Role may grant only get, list and watch on `discovery.k8s.io` `endpointslices`; any wildcard, `nonResourceURLs`, `resourceNames` or other tuple is denied. A RoleBinding must name a `Role` present in the same render and bind only ServiceAccounts of the release namespace |
 | AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |
 | AD009 | malformed or unrecognised structure: a wrongly typed field, a List item that is not a mapping, a workload without a pod spec, a duplicate YAML key |
-| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` or `edge-load` in namespace `edge`, or with both, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror` or `ExtensionRef`) |
+| AD010 | a Service that is not ClusterIP (or headless) or has `externalIPs`, `nodePort`, `externalName` or `loadBalancerIP`; an HTTPRoute without explicit non-wildcard `hostnames`, with a parentRef other than Gateway `edge` or `edge-load` in namespace `edge`, or with both, a backend that is not a Service of the release namespace, a backend filter, or a rule filter other than the two header modifiers (so no `RequestMirror`, and no `ExtensionRef` but the Middlewares `shadow-guard` and `synthetic-guard` of the [shadow canary](shadow-canary.md)) |
 
 Anything the checker cannot parse or does not recognise is a denial, and bad
 input exits 2, never with a traceback. `--allow-tenancy-kinds` admits the four
@@ -1319,9 +1369,8 @@ case that asserts the exact error text.
 
 ### Notes for later stories
 
-- S37.x: `setCanaryScale` and `setHeaderRoute` are not in the schema.
-- S37.x: a header route that the plugin adds changes `spec.rules`, so the Application
-  must then ignore more than the weights.
+- S37.7 settled the header route: it is a static HTTPRoute of the chart, so the Application
+  ignores nothing more than the weights.
 - With `serviceAccount.create: false` the pod uses the namespace `default`
   ServiceAccount, with the token still unmounted
   (`automountServiceAccountToken: false`).

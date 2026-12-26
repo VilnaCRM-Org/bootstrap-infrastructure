@@ -1,0 +1,123 @@
+# The scene of the capability check S37.1. Tokens are fixed laboratory words, not secrets.
+# Every service is one Rollout of `whoami`, whose answer holds its revision and the request.
+apiVersion: v1
+kind: Service
+metadata: {name: shadow-guard, namespace: edge}
+spec: {selector: {app: shadow-guard}, ports: [{name: http, port: 8000, targetPort: 8000}]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: shadow-guard, namespace: edge}
+data:
+  guard.yaml: |
+    http:
+      routers:
+        ok:
+          rule: Path(`/shadow`) && (Header(`X-Vilna-Shadow`,`lab-current`) || Header(`X-Vilna-Shadow`,`lab-previous`))
+          service: ping@internal
+        deny:
+          rule: PathPrefix(`/`)
+          priority: 1
+          middlewares: [deny]
+          service: noop@internal
+      middlewares:
+        deny:
+          ipAllowList: {sourceRange: [255.255.255.255/32]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: shadow-guard, namespace: edge}
+spec:
+  selector: {matchLabels: {app: shadow-guard}}
+  template:
+    metadata: {labels: {app: shadow-guard}}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 1
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: guard
+          image: "@{traefik}"
+          args:
+            - --global.checkNewVersion=false
+            - --entryPoints.web.address=:8000/tcp
+            - --ping=true
+            - --providers.file.directory=/etc/guard
+          readinessProbe: {tcpSocket: {port: 8000}, periodSeconds: 1}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+          volumeMounts: [{name: rules, mountPath: /etc/guard}]
+      volumes: [{name: rules, configMap: {name: shadow-guard}}]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata: {name: shadow-guard, namespace: website-test}
+spec:
+  forwardAuth:
+    address: http://shadow-guard.edge.svc.cluster.local:8000/shadow
+    authRequestHeaders: [X-Vilna-Shadow]
+    trustForwardHeader: false
+    maxResponseBodySize: 1024
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: probe, namespace: website-test}
+spec:
+  terminationGracePeriodSeconds: 1
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: probe
+      image: mirror.gcr.io/library/busybox:1.37
+      command: [sleep, "100000"]
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 200m, memory: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: mirror-target, namespace: website-test}
+spec: {selector: {app: mirror-target}, ports: [{port: 8080}]}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: mirror-target, namespace: website-test, labels: {app: mirror-target}}
+spec:
+  terminationGracePeriodSeconds: 1
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: target
+      image: "@{whoami}"
+      args: [--port=8080, --name=mirror, --verbose]
+      securityContext:
+        readOnlyRootFilesystem: true
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 10m, memory: 16Mi}
+        limits: {cpu: 200m, memory: 64Mi}
+---
+# Neither condition can hold, so every measurement is inconclusive.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: {name: undecided, namespace: website-test}
+spec:
+  metrics:
+    - name: undecided
+      inconclusiveLimit: 0
+      successCondition: result == "yes"
+      failureCondition: result == "no"
+      provider:
+        web:
+          url: http://mirror-target.website-test.svc.cluster.local:8080/api
+          jsonPath: "{$.name}"

@@ -1,0 +1,176 @@
+{{- if and .Values.enabled .Values.shadow.enabled }}
+{{- include "edge.validateShadow" . }}
+{{- $labels := dict "app.kubernetes.io/name" "shadow-guard" "app.kubernetes.io/instance" .Release.Name }}
+{{- $names := dict "shadow" list "synthetic" list }}
+{{- $sealed := dict }}
+{{- range $token, $value := .Values.shadow.tokens }}
+{{- $class := last (splitList "-" $token) }}
+{{- range $age := list "current" "previous" }}
+{{- with index $value $age }}
+{{- $name := printf "%s-%s" $token $age }}
+{{- $_ := set $sealed $name . }}
+{{- $_ := set $names $class (append (index $names $class) $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+# The tokens and the rules of the guard that hold them (S37.5). The controller of Sealed
+# Secrets writes the tokens into the rules, so no plain token is in Git or in a manifest.
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: shadow-guard
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    {{- toYaml .Values.syncAnnotations.access | nindent 4 }}
+spec:
+  encryptedData:
+    {{- toYaml $sealed | nindent 4 }}
+  template:
+    metadata:
+      name: shadow-guard
+      namespace: {{ .Release.Namespace }}
+    data:
+      # `fail` stops an empty or malformed token: it could match a request without one.
+      guard.yaml: |
+        {{ `{{- define "token" }}{{ if not (regexMatch "^[0-9a-f]{64}$" .) }}{{ fail "a token must be 64 hex digits" }}{{ end }}{{ . }}{{ end }}` }}
+        http:
+          routers:
+            {{- range $class, $header := dict "shadow" "X-Vilna-Shadow" "synthetic" "X-Vilna-Synthetic" }}
+            {{- with index $names $class }}
+            {{ $class }}:
+              service: ping@internal
+              rule: >-
+                Path(`/{{ $class }}`) && (
+                {{- range $i, $name := . }}{{ if $i }} ||{{ end }}
+                Header(`{{ $header }}`, `{{ printf "{{ template \"token\" (index . %q) }}" $name }}`)
+                {{- end }})
+            {{- end }}
+            {{- end }}
+            refuse:
+              service: noop@internal
+              rule: PathPrefix(`/`)
+              priority: 1
+              middlewares: [refuse]
+          middlewares:
+            # Traefik has no fixed answer, so an address list that fits nobody gives the 403.
+            refuse:
+              ipAllowList:
+                sourceRange: [255.255.255.255/32]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: shadow-guard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+---
+# The same Traefik image as the edge, with one file as its only provider. It is a separate
+# Deployment, so that no token is in the configuration of the edge itself.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shadow-guard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  replicas: {{ int .Values.shadow.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: guard
+          {{- with .Values.traefik.image }}
+          image: {{ .registry }}/{{ .repository }}:{{ .tag }}
+          {{- end }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --global.checkNewVersion=false
+            - --global.sendAnonymousUsage=false
+            - --entryPoints.web.address=:8000/tcp
+            - --entryPoints.traefik.address=:8080/tcp
+            - --ping=true
+            # The kubelet changes the mounted file, so a rotation needs no restart.
+            - --providers.file.directory=/etc/guard
+            - --providers.file.watch=true
+            - --log.level=WARN
+          ports:
+            - name: http
+              containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: 8080
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /ping
+              port: 8080
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.shadow.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: rules
+              mountPath: /etc/guard
+              readOnly: true
+      volumes:
+        - name: rules
+          secret:
+            secretName: shadow-guard
+            # Only the rules, not the single tokens beside them.
+            items:
+              - key: guard.yaml
+                path: guard.yaml
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: shadow-guard
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    {{- toYaml .Values.syncAnnotations.access | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "edge.traefikSelector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 8000
+  egress: []
+{{- end }}

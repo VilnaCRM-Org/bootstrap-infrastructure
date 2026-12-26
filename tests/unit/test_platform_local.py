@@ -754,6 +754,9 @@ def test_the_version_before_does_not_count(
 def test_a_refused_service_changes_nothing(
     world: World, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    (world.root / "platform").unlink()
+    pl.shutil.copytree(ROOT / "platform", world.root / "platform")
+    (world.root / pt.PROJECTS_DIR / "user-service-test.yaml").unlink()
     running(world, capsys, "website")
     edge = world.tree / "platform/addons/edge/values-local.yaml"
     before = edge.read_text("utf-8")

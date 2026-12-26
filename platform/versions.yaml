@@ -183,7 +183,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:8a86e45771ccf5e0d72cd08675b4b9c7e1380ce0c48b0177ca795aee55ba2145
+      digest: sha256:68e15adceeeda936c7a3f448a3b83a041de0b753a84d0d9790316fde7a52dd0d
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -285,7 +285,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:466caba0707dca2dd2b4c74c64e4e6e172f09c392cb7cf6f7829da9004f3bed9
+      digest: sha256:c115330c8c5553f9a76343a542da2faed60b6a063a50332d935100a18433f312
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -305,7 +305,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:239ff055e6e02564139212678ac2f8ccee6526d687b1a41db22c789d6945c276
+      digest: sha256:07b4c44489e9d5606a5cfb2d6d5296bf22ffed98a42029d0205e1a37d2dfb332
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -325,7 +325,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:050ac9376239b3af0986ccb293591f979f5bc0f020df102f6aaa2b20552e5bf7
+      digest: sha256:28f1a5539e0e5d395a6037d18a0df5bf76b4b0bdff31062200a17f69a6ab0c45
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -344,7 +344,7 @@ addons:
       path: platform/addons/argo-rollouts-core-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-core-service
       version: 2.43.12
-      digest: sha256:7f1f97018abe98453d2685b723635093f1dad7a00d07e7a06b612bb4c3a5d068
+      digest: sha256:15353c4d285c43addc32a6b1a6e042043f7a9a9379de9c0cabcf6d680cce0b56
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -363,7 +363,7 @@ addons:
       path: platform/addons/argo-rollouts-notification-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-notification-service
       version: 2.43.12
-      digest: sha256:8e2856195c88294d4a7fbfce6f979c69b9b6f0c0d9b98e5ba9b2021fcfeeae81
+      digest: sha256:aae18ccf90fb3a521ecaf342b45aa228aea93b750a96423a01eedb1a7047dfa2
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -382,7 +382,7 @@ addons:
       path: platform/addons/argo-rollouts-user-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-user-service
       version: 2.43.12
-      digest: sha256:3881e6f313e77e8d252ed40d101338c42d7bd8e075617e6af5d50378d5c6a842
+      digest: sha256:6ad3722170b9d63bff362d2222dad136618eb8a86cde2fef16a584a9e010fc9d
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -413,7 +413,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:5fc433aa03b5799c6d97895725c7af81f54e4173e8da779822ef5cc67da811a3
+      digest: sha256:2147c22bbf4b756426edbb674adbb825f88af65a633c7bd7933011c9bacdbf62
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -476,7 +476,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:9e1b535f9f000e442af7754ced66d7d5263f6d48db51f11549abbffc0a6e5061
+      digest: sha256:610cf960216ef30064b7f5d8fcb1c8e1b0f94f0bccc5c631174cc34ba5fe013b
     released: 2026-12-17
     adopted: 2026-12-22
     images:

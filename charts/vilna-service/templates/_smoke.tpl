@@ -32,7 +32,7 @@ can name another method.
 {{- end -}}
 
 {{/* The script for both Jobs; LOAD_DURATION 0m selects the smoke. */}}
-{{- define "vilna-service.smokescript" -}}
+{{- define "vilna-service.contentsmokescript" -}}
 {{- $smoke := .v.contentSmoke -}}
 load.js: |
   import { check, sleep } from 'k6';

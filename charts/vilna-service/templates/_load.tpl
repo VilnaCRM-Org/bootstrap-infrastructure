@@ -89,7 +89,7 @@ metadata:
     {{- include "vilna-service.labels" . | nindent 4 }}
 data:
   {{- if .v.contentSmoke.enabled }}
-  {{- include "vilna-service.smokescript" . | nindent 2 }}
+  {{- include "vilna-service.contentsmokescript" . | nindent 2 }}
   {{- else }}
   load.js: |
     import exec from 'k6/execution';

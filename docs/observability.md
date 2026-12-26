@@ -95,6 +95,10 @@ puts the name of the route into its labels, so the two are counted apart, and
 successes of the load test cannot hide errors of visitors. Only the entry point `load`
 counts as synthetic; the tunnel cannot reach it. The alerts look only at visitors.
 
+With `shadow: true` for a service there are two more sources: `shadow` for tests of a new version through the route
+`<name>-shadow`, and `qa-agent` for tests of the old one through `<name>-qa`. No alert and no canary analysis reads them,
+so a test can neither break a release nor hide errors of visitors.
+
 Without traffic the ratio and the latency have no value, and the number of requests and
 of errors is 0. That 0 exists only while every Traefik target is up. When one is down,
 or none is known, these series are absent, so an analysis can tell "no visitor saw an
@@ -116,6 +120,10 @@ the store itself:
 | `MetricsSourceMissing` | Traefik, kube-state-metrics or Argo Rollouts is not scraped for 10 minutes | warning |
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
 | `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
+
+`rules.shadowTokens` holds the date of each token of the [shadow canary](shadow-canary.md). While it is not empty there
+are two more alerts: `ShadowTokenAging` (older than 23 days, warning) and `ShadowTokenTooOld` (older than 30 days,
+critical).
 
 `local-path` does not enforce the size of a volume, and the last two alerts only warn: they
 stop nothing, and [nobody receives them yet](#who-sees-an-alert). What limits the store

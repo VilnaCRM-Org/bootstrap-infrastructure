@@ -44,8 +44,8 @@ services:
         apiBaseUrl: http://api.localhost${HTTP_PORT_SUFFIX}
         graphqlUrl: http://api.localhost${HTTP_PORT_SUFFIX}/graphql
         notificationEventsUrl: http://api.localhost${HTTP_PORT_SUFFIX}
-  # Off until their images and charts are published. Turning one on also needs its entry in
-  # platform/tenancy/tenants. The gateway then replaces the stand-in behind api.localhost.
+  # Off until their images and charts are published. Their entries in
+  # platform/tenancy/tenants exist, switched off. The gateway then replaces the stand-in behind api.localhost.
   # The scenario `backends` of tests/e2e/local_cluster_e2e.py turns each one on with a
   # stand-in for its checkout.
   user-service:

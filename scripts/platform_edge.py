@@ -2,7 +2,7 @@
 """Checks of the edge add-on ``platform/addons/edge`` (S3.1, S4.10).
 
 ``check`` renders the add-on with ``enabled: true`` for test and prod, whatever the
-committed values say, and reports rules ED001 to ED010. It renders each
+committed values say, and reports rules ED001 to ED011. It renders each
 environment three times: plain, with the entry point of the synthetic load and with the
 HTTPS listeners of S3.2, which are off everywhere so far. ``e2e`` is a
 phase of ``platform_tree.py e2e``. It enables the add-ons as docs/edge.md does: a
@@ -41,6 +41,10 @@ TLS_PORT = 8443
 TLS_VALUES = f"{CHART}/tests/values/origin-tls.yaml"
 # The host of the gateway in test: prepared, and in no values file of a cluster.
 API_VALUES = f"{CHART}/tests/values/api-host.yaml"
+SHADOW_VALUES = f"{CHART}/tests/values/shadow.yaml"
+GUARD = "shadow-guard"
+# The project gets the kind together with the guard (docs/shadow-canary.md).
+GUARD_KINDS = {("bitnami.com", "SealedSecret")}
 TLS_SECRET = "origin-tls"  # nosec B105 - the name of a Secret
 TLS_FLOOR = {"minVersion": "VersionTLS12", "alpnProtocols": ["h2", "http/1.1"]}
 LOAD = "load"
@@ -389,10 +393,18 @@ def _metrics_problems(docs: Docs) -> Iterator[str]:
 
 
 def _egress_problems(docs: Docs) -> Iterator[str]:
-    """ED004: egress is DNS, single API servers and the route namespaces."""
+    """ED004: egress is DNS, single API servers, the route namespaces and the guard."""
     egress = _list(_dig(_find(docs, "NetworkPolicy"), "spec", "egress"))
-    if len(egress) != 3:
-        yield f"egress must have exactly 3 rules, got {len(egress)}"
+    guard = [
+        {
+            "to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": GUARD}}}],
+            "ports": _tcp(WEB_PORT),
+        }
+    ]
+    if egress[3:] != (guard if _guarded(docs) else []):
+        yield f"after the third egress rule only TCP {WEB_PORT} to {GUARD} may follow"
+    if len(egress) < 3:
+        yield f"egress must have at least 3 rules, got {len(egress)}"
         return
     peer = _namespace_peer("kube-system")
     peer["podSelector"] = {"matchLabels": {"k8s-app": "kube-dns"}}
@@ -407,6 +419,83 @@ def _egress_problems(docs: Docs) -> Iterator[str]:
     want = {"to": [_namespace_peer(name) for name in names], "ports": _tcp(8080)}
     if egress[2] != want:
         yield f"the third egress rule must be TCP 8080 to {names}"
+
+
+def _guarded(docs: Docs) -> bool:
+    return bool(_find(docs, "Deployment", GUARD))
+
+
+def _guard_problems(docs: Docs) -> Iterator[str]:
+    """ED011: the token guard is on with the CRD provider only, and is closed."""
+    on = _guarded(docs)
+    provider = "--providers.kubernetescrd"
+    if any(str(item).startswith(provider) for item in _arguments(docs)) != on:
+        yield "the CRD provider of Traefik must be on exactly while the guard is"
+    if on:
+        yield from _closed_guard_problems(docs)
+
+
+def _closed_guard_problems(docs: Docs) -> Iterator[str]:
+    """ED011: the guard is the pinned Traefik, and only Traefik can reach it."""
+    guard = _dig(_find(docs, "Deployment", GUARD), "spec", "template", "spec")
+    if _images(guard) != _images(_pod_spec(docs)):
+        yield "the guard must run the pinned image of Traefik"
+    if _dig(_find(docs, "Service", GUARD), "spec", "type") != "ClusterIP":
+        yield "the Service of the guard must be ClusterIP"
+    policy = _dig(_find(docs, "NetworkPolicy", GUARD), "spec")
+    traefik = {"podSelector": {"matchLabels": _pod_selector(docs)}}
+    rules = (_dig(policy, "ingress"), _dig(policy, "egress"))
+    if rules != ([{"from": [traefik], "ports": _tcp(WEB_PORT)}], []):
+        yield f"only Traefik may reach the guard, on TCP {WEB_PORT}, and it nobody"
+
+
+def _images(spec: Any) -> list[Any]:
+    return [item.get("image") for item in _list(_dig(spec, "containers"))]
+
+
+def _guard_project(guarded: bool, project: Any) -> list[pt.Finding]:
+    """ED011: the project allows the kind of the tokens only while a guard is on."""
+    allowed = pt._kinds(_dig(project, "spec", "namespaceResourceWhitelist"))
+    if bool(allowed & GUARD_KINDS) == guarded:
+        return []
+    message = f"must allow SealedSecret exactly while {GUARD} is on in an environment"
+    return [pt.Finding("ED011", PROJECT, "namespaceResourceWhitelist", message)]
+
+
+def _addon_values(root: Path, addon: str, env: str) -> Any:
+    folder = root / pt.ADDONS_DIR / addon
+    files = (folder / "values.yaml", folder / f"values-{env}.yaml")
+    return pt._merge(*map(pt._load_yaml_file, files))
+
+
+def _unsealed(root: Path) -> Iterator[pt.Finding]:
+    """ED011: without Sealed Secrets in this namespace the guard gets no tokens."""
+    for env in CHECKED_ENVIRONMENTS:
+        if not _dig(_addon_values(root, ADDON, env), "shadow", "enabled"):
+            continue
+        sealed = _addon_values(root, "sealed-secrets", env)
+        watched = _dig(sealed, "sealed-secrets", "additionalNamespaces")
+        if not _dig(sealed, "enabled") or ADDON not in _list(watched):
+            file = f"{pt.ADDONS_DIR}/sealed-secrets/values-{env}.yaml"
+            message = f"must be on and watch {ADDON} while {GUARD} is on"
+            yield pt.Finding("ED011", file, "additionalNamespaces", message)
+
+
+def _token_dates(root: Path) -> Iterator[pt.Finding]:
+    """ED011: the age of every token in use is watched, and of no other."""
+    for env in CHECKED_ENVIRONMENTS:
+        shadow = _dig(_addon_values(root, ADDON, env), "shadow")
+        dates = _dig(_addon_values(root, "observability", env), "rules", "shadowTokens")
+        tokens = _dig(shadow, "tokens") if _dig(shadow, "enabled") else {}
+        used = {name for name, item in tokens.items() if _dig(item, "current")}
+        if used != set(dates):
+            file = f"{pt.ADDONS_DIR}/observability/values-{env}.yaml"
+            message = f"must have the date of exactly these tokens: {sorted(used)}"
+            yield pt.Finding("ED011", file, "rules.shadowTokens", message)
+
+
+def _pod_selector(docs: Docs) -> Any:
+    return _dig(_find(docs, "NetworkPolicy"), "spec", "podSelector", "matchLabels")
 
 
 def _role_problems(role: Mapping[str, Any], cluster_wide: bool) -> Iterator[str]:
@@ -498,14 +587,17 @@ def _bundle_problems(docs: Docs) -> Iterator[str]:
 
 
 def _project_problems(docs: Docs, project: Any) -> Iterator[str]:
-    """ED007: the AppProject allows exactly the kinds of the render."""
-    kinds = {_group_kind(doc) for doc in docs}
+    """ED007: the AppProject allows exactly the kinds of the render.
+
+    The kind of the guard is the matter of ED011: test may have the guard before prod.
+    """
+    kinds = {_group_kind(doc) for doc in docs} - GUARD_KINDS
     spec = _dig(project, "spec")
     for key, want in (
         ("clusterResourceWhitelist", kinds & CLUSTER_KINDS),
         ("namespaceResourceWhitelist", kinds - CLUSTER_KINDS),
     ):
-        got = pt._kinds(_dig(spec, key))
+        got = pt._kinds(_dig(spec, key)) - GUARD_KINDS
         if got != want:
             extra, missing = sorted(got - want), sorted(want - got)
             yield f"{key}: not in the render {extra}, missing {missing}"
@@ -544,6 +636,7 @@ def findings(
         ("ED008", _owner_problems(docs, env, load, tls)),
         ("ED010", _gateway_problems(docs)),
         ("ED010", _load_problems(docs, load)),
+        ("ED011", _guard_problems(docs)),
     ]
     if env == "prod":
         # Prod holds every kind; test has no PodDisruptionBudget.
@@ -603,15 +696,28 @@ def _tls_values(root: Path) -> dict[str, Any]:
     return pt._merge(_load_values(False), pt._load_yaml_file(root / TLS_VALUES))
 
 
+def _shadow_values(root: Path, env: str) -> dict[str, Any]:
+    """The values that turn on the token guard for the website; the load stays off."""
+    spaces = {"namespaces": [WEBSITES[env]]}
+    providers = {"providers": {"kubernetesCRD": spaces}}
+    own = {"shadow": spaces, TRAEFIK: providers}
+    values = pt._merge(pt._load_yaml_file(root / SHADOW_VALUES), own)
+    return pt._merge(_plain_values(False), values)
+
+
 def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     """Render test and prod with ``enabled: true`` and check the result."""
     pin = _dig(pt._load_yaml_file(root / pt.PINS_PATH), "addons", ADDON)
     project = pt._load_yaml_file(root / PROJECT)
     found = []
+    guarded = False
     for env in CHECKED_ENVIRONMENTS:
         for load in (False, True):
             docs = render(helm, root, env, ADDON, runner, _plain_values(load))
             found += findings(env, docs, pin, project, load)
+            guarded = guarded or _guarded(docs)
+        docs = render(helm, root, env, ADDON, runner, _shadow_values(root, env))
+        found += findings(env, docs, pin, project)
         docs = render(helm, root, env, ADDON, runner, _tls_values(root))
         found += findings(env, docs, pin, project, tls=True)
         if env == "test":
@@ -623,6 +729,8 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
             pt.Finding("ED009", HOLDING, f"render[{env}]", f"{kind} is not allowed")
             for _group, kind in sorted({_group_kind(doc) for doc in page} & SECRETS)
         ]
+    found += [*_guard_project(guarded, project)]
+    found += [*_token_dates(root), *_unsealed(root)]
     return found + secret_findings(root)
 
 

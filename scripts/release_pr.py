@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from _flag_change import FLAG_PATHS, requires_flags_lint
 from _release_change import Change, ChangeError
 from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
 from _release_origin import PROD_BRANCH, PROTECTED, Origin
@@ -404,8 +405,8 @@ class Publisher:
             text
             for text, there in (
                 ("the rules of main", MAIN_RULES <= {item["type"] for item in main}),
-                (f"the required check {RELEASE_CHECK[0]}", _requires_check(main)),
-                ("the review of code by a person", _requires_person(main)),
+                (f"the required check {RELEASE_CHECK[0]}", requires_check(main)),
+                ("the review of code by a person", requires_person(main)),
                 ("rules of main that bind the App", self._binds_app(repo, main)),
                 ("the rules of release/*", self._has(repo, branch, BRANCH_RULES)),
                 (
@@ -593,7 +594,7 @@ class Publisher:
                 self._close(repo, item["number"], item["head"]["ref"], reason)
 
 
-def _requires_check(rules: Sequence[Any]) -> bool:
+def requires_check(rules: Sequence[Any]) -> bool:
     """Return whether a merge needs the release check, as GitHub Actions reports it."""
     return RELEASE_CHECK in {
         (check["context"], check.get("integration_id"))
@@ -603,16 +604,31 @@ def _requires_check(rules: Sequence[Any]) -> bool:
     }
 
 
-def _requires_person(rules: Sequence[Any]) -> bool:
-    """Return whether a person must approve every file but ``release.yaml``."""
+def requires_person(rules: Sequence[Any], flags: bool = False) -> bool:
+    """Return whether a person must approve every file but ``release.yaml``.
+
+    Where ``flags-lint`` is required, the flag files may be excepted too: it lets the
+    App write nothing but a kill (S37.13). With ``flags`` they must be excepted.
+    """
+    allowed = [] if flags else [[RELEASE_PATH]]
+    if requires_flags_lint(rules):
+        allowed.append([RELEASE_PATH, *FLAG_PATHS.values()])
+    excepted = [sorted(f"!{path}" for path in paths) for paths in allowed]
     return any(
-        reviewer["minimum_approvals"] > 0
-        and ALL_FILES <= set(reviewer["file_patterns"])
-        and [item for item in reviewer["file_patterns"] if item.startswith("!")]
-        == [f"!{RELEASE_PATH}"]
+        _covers(reviewer, excepted)
         for rule in rules
         if rule["type"] == "pull_request"
         for reviewer in rule["parameters"].get("required_reviewers") or []
+    )
+
+
+def _covers(reviewer: Mapping[str, Any], excepted: Sequence[Sequence[str]]) -> bool:
+    """Return whether an approval is needed for all files but one list of exceptions."""
+    patterns = reviewer["file_patterns"]
+    return (
+        reviewer["minimum_approvals"] > 0
+        and ALL_FILES <= set(patterns)
+        and sorted(item for item in patterns if item.startswith("!")) in excepted
     )
 
 

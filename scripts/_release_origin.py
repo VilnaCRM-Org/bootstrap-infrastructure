@@ -5,7 +5,7 @@ can put unreviewed code there. So a release is refused unless every commit since
 reviewed ``BASELINES`` commit is the merge of a pull request by a person in ``MERGERS``.
 Both lists are kept for each service, so an entry for one never counts for another.
 Two Apps may add commits that hold no code: ``vilnacrm-app`` pushes the changelog and
-the version number, and ``vilna-release`` merges ``release.yaml``.
+the version number, and ``vilna-release`` merges ``release.yaml`` or the kill of a flag.
 
 The range does not start at the released commit, because ``release.yaml`` itself lies on
 ``main``: whoever can write there could name a bad commit as released and so hide it.
@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import tomllib
+from _flag_change import FLAG_PATHS, requires_flags_lint
 from _release_change import ChangeError, files
 from _release_history import Releases
 from _release_http import GitHub, NotTextError
@@ -178,8 +179,20 @@ class Origin:
         if merger.get("type") == "User" and merger.get("id") in trusted:
             return ""
         if merger.get("type") == "Bot" and merger.get("login") == RELEASE_BOT:
-            return self._untrusted_change(sha, parent, {RELEASE_PATH})
+            return self._untrusted_release(sha, parent)
         return f"{what} by {merger.get('login')}, who is not on the list of mergers"
+
+    def _untrusted_release(self, sha: str, parent: str) -> str:
+        """Return why a merge by the release App is not trusted, or ``""``.
+
+        A kill counts only where the required flags-lint lets nothing else pass.
+        """
+        problem = self._untrusted_change(sha, parent, {RELEASE_PATH})
+        if problem and requires_flags_lint(
+            self._call("rules/branches/main?per_page=100")
+        ):
+            return self._untrusted_change(sha, parent, FLAG_PATHS.values())
+        return problem
 
     def _untrusted_change(self, sha: str, parent: str, allowed: Collection[str]) -> str:
         """Return what an App changed besides the ``allowed`` files, or ``""``."""

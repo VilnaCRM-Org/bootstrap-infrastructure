@@ -88,7 +88,7 @@ A release is refused unless every commit of `main` up to it is one of these:
 | --- | --- |
 | Merge of a pull request to `main` | A person whom `MERGERS` of `scripts/_release_origin.py` names for this service merged it, and not through auto-merge. An approval is not required |
 | Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the version; every other byte stays the same. The version is the `version` line of `package.json`, or for a Rust service the one of the workspace in `Cargo.toml` and of its own packages in `Cargo.lock` |
-| Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
+| Merge by `vilna-release` | It changes only `deploy/chart/release.yaml`, or a flag file `deploy/flags/<env>.yaml` ([kill](experiments.md#kill-an-experiment)) |
 
 The check starts at the release that `deploy/prod` names, because that history was already checked and only
 `vilna-release` can write the branch. It does so only when GitHub reports the rules against creating, updating, deleting
@@ -140,7 +140,7 @@ The release passes when all of these are true:
 | Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
 | Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the time again. [The first promotion](#the-first-promotion) needs only 30 minutes | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
-| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible) and of at most 40 minutes, in test **and** in prod | The chart at the released commit in Git |
+| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible) and of at most 40 minutes (with a [shadow canary](shadow-canary.md) its time counts too), in test **and** in prod | The chart at the released commit in Git |
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
 
@@ -334,6 +334,7 @@ that is not wanted. If a promotion writes at the same moment, one of the two fai
 | Does not touch `deploy/chart/release.yaml` | Passes |
 | Adds the file as the placeholder of a new service | Passes |
 | Opened by `vilna-release`: one commit, one changed file `release.yaml` with mode 100644, a newer release, and signed artifacts of exactly the commit that it names | Passes |
+| Opened by `vilna-release`: one commit to one existing file `deploy/flags/<env>.yaml`, and `main` requires `flags / Flags lint` | Passes. That check lets only the [kill of a flag](experiments.md#the-exception-for-a-kill) through |
 | Anything else that touches the file, or from `vilna-release` anything else at all | Fails |
 
 Author, committer and the "verified" mark of a commit are not used: GitHub signs a squash merge with the name of the author

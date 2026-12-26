@@ -278,6 +278,7 @@ def test_allow_source_needs_the_tenant(tree: Path) -> None:
     path = tree / pt.PROJECTS_DIR / "crm-test.yaml"
     project = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert project["spec"]["sourceRepos"][-1] == "git://local"
+    (tree / pt.PROJECTS_DIR / "core-service-test.yaml").unlink()
     with pytest.raises(pt.UsageError, match="platform/tenancy/tenants"):
         lc.allow_source(tree, known["core-service"], "git://local")
 

@@ -460,6 +460,9 @@ CATALOG_MESSAGES = {
     "load-continuous-not-boolean": "every value must be a boolean",
     "load-not-boolean": "every value must be a boolean",
     "load-without-edge": "needs ingress.from edge",
+    "shadow-one-env": "tenant.shadow: must have prod and test",
+    "shadow-not-boolean": "tenant.shadow: every value must be a boolean",
+    "shadow-without-edge": "tenant.shadow: needs ingress.from edge",
     "unknown-size": "must be one of ['small']",
     "top-level-classes": "exactly one top-level key tenant",
     "platform-root": "may not start with addon- or platform-",
@@ -1685,6 +1688,41 @@ def test_check_cli_exits_2_without_a_pinned_kube_version(
 ) -> None:
     code, err = cli(check_args(tmp_path), runner_for(PASS), capsys)
     assert code == 2 and "cannot load" in err
+
+
+def shadow_tenant() -> tpt.Tenant:
+    path = FIXTURES / "shadow/shadow-svc.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))["tenant"]
+    return tpt.Tenant(path.stem, str(path), data)
+
+
+def test_the_guards_ask_only_with_their_own_token() -> None:
+    tenant = shadow_tenant()
+    guards = tpt._guards(tenant.data, "test")
+    asked = {item["metadata"]["name"]: item["spec"]["forwardAuth"] for item in guards}
+    assert {item["metadata"]["namespace"] for item in guards} == {"shadow-svc-test"}
+    assert asked["shadow-guard"]["authRequestHeaders"] == ["X-Vilna-Shadow"]
+    assert asked["synthetic-guard"]["authRequestHeaders"] == ["X-Vilna-Synthetic"]
+    assert tpt._guards({**tenant.data, "shadow": {"test": False}}, "test") == []
+
+
+def test_the_tenancy_project_gets_the_guards_only_with_a_tenant_that_has_them() -> None:
+    def kinds(tenant: tpt.Tenant) -> Any:
+        return tpt.tenancy_project([tenant])["spec"]["namespaceResourceWhitelist"]
+
+    tenant = shadow_tenant()
+    assert kinds(tenant) == [*tpt.TENANCY_WHITELIST, tpt.MIDDLEWARE]
+    off = {key: value for key, value in tenant.data.items() if key != "shadow"}
+    assert kinds(tpt.Tenant("x", "x", off)) == tpt.TENANCY_WHITELIST
+    # No service may write the question that its own routes ask.
+    services = [tpt.EDGE_WHITELIST, tpt.KAFKA_WHITELIST]
+    assert all(tpt.MIDDLEWARE not in kinds for kinds in services)
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_chart_renders_the_guards_of_the_contract(tmp_path: Path) -> None:
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
+    assert tpt.run_check(ROOT, render, [FIXTURES / "shadow"]) == []
 
 
 def test_only_the_test_project_of_a_tenant_that_asks_may_write_a_cronjob() -> None:

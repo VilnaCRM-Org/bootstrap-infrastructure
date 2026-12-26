@@ -132,7 +132,11 @@ spec:
         {{- include "vilna-service.analysisref" (dict "v" $v "ref" .) | nindent 8 }}
       {{- end }}
       steps:
-        {{- range $step := $v.canary.steps }}
+        {{- $steps := $v.canary.steps }}
+        {{- if $v.canary.shadow.enabled }}
+        {{- $steps = include "vilna-service.shadowsteps" . | fromJsonArray }}
+        {{- end }}
+        {{- range $step := $steps }}
         {{- if $step.analysis }}
         - analysis:
             {{- include "vilna-service.analysisref" (dict "v" $v "ref" $step.analysis) | nindent 12 }}
@@ -196,6 +200,12 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "vilna-service.name" . | quote }}
+          {{- end }}
+          {{- if $v.canary.shadow.enabled }}
+          env:
+            # So that the service can show in an answer which version sent it.
+            - name: VILNA_IMAGE_DIGEST
+              value: {{ $v.image.digest | quote }}
           {{- end }}
           startupProbe:
             {{- include "vilna-service.probe" (dict "p" $v.probes.startup) | nindent 12 }}

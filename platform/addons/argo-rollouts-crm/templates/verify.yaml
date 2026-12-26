@@ -1,0 +1,81 @@
+{{- if .Values.enabled }}
+{{- include "verify.validate" . }}
+{{- if .Values.verify.enabled }}
+# The GitHub API, for the controller only: the plugin is a child process of it.
+# NetworkPolicy knows no host names, so this is every public address on port 443.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: github-verify
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: rollouts-controller
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inconclusive-reaper
+automountServiceAccountToken: false
+---
+# Aborts a Rollout that an inconclusive analysis has paused for 60 minutes. The stable
+# revision keeps serving. It never promotes.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: inconclusive-reaper
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 200
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: inconclusive-reaper
+        spec:
+          restartPolicy: Never
+          serviceAccountName: inconclusive-reaper
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: reaper
+              image: {{ include "verify.image" . }}
+              args: [reaper, --namespace={{ .Values.serviceNamespace }}]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  memory: 64Mi
+              securityContext:
+                {{- include "verify.securityContext" . | nindent 16 }}
+{{- end }}
+{{- end }}

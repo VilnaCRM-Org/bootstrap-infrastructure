@@ -39,6 +39,12 @@ spec:
         'system:serviceaccount:argo-rollouts-notification-service:argo-rollouts-notification-service',
         'system:serviceaccount:argo-rollouts-user-service:argo-rollouts-user-service'] ||
         {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }}
+    {{- if $.Values.images.smokeNamespaces }}
+    # vilna-tenancy-smoke-jobs judges exactly the Jobs that this condition leaves out.
+    - name: not-the-smoke
+      expression: >-
+        !{{ include "admission-policies.isSmoke" $ | nindent 8 | trim }}
+    {{- end }}
   {{- end }}
   variables:
     - name: pod

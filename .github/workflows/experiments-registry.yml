@@ -1,0 +1,104 @@
+name: Experiments Registry
+
+# S37.18 (issue 744). Writes experiments.json from the flag files of all services and
+# publishes it as the asset of the rolling release `experiments-registry`. A malformed
+# flag file fails the run and leaves the last good file in place; the failure of a
+# scheduled run opens an issue (nightly-failure-alert.yml). See docs/experiments.md.
+# Off until EXPERIMENTS_REGISTRY_ENABLED is `true`.
+
+on:
+  schedule:
+    - cron: '23,53 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  generate:
+    name: Write the registry
+    needs: dispatch-guard
+    if: vars.EXPERIMENTS_REGISTRY_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      UV_VERSION: 0.9.21
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies
+        run: uv sync --frozen --no-dev
+      - name: Read the flag files of all services
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/experiments_registry.py \
+            --output "$RUNNER_TEMP/experiments.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Hand the registry to the job that may write
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: experiments-registry
+          path: ${{ runner.temp }}/experiments.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Replace the release asset
+    needs:
+      - dispatch-guard
+      - generate
+    if: vars.EXPERIMENTS_REGISTRY_ENABLED == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Two runs at once would remove each other's upload.
+    concurrency:
+      group: experiments-registry
+      cancel-in-progress: false
+    permissions:
+      # The asset of a release.
+      contents: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Take the registry
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: experiments-registry
+          path: ${{ runner.temp }}/registry
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 scripts/experiments_publish.py "$RUNNER_TEMP/registry/experiments.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

@@ -891,6 +891,20 @@ def test_the_app_never_merges_where_a_rule_is_missing(
     assert not any(item.endswith("/merge") for item in github.writes)
 
 
+def test_flag_files_may_be_excepted_only_where_flags_lint_is_required() -> None:
+    excepted = ["!deploy/chart/release.yaml", "!deploy/flags/prod.yaml"]
+    excepted = [*rp.ALL_FILES, *excepted, "!deploy/flags/test.yaml"]
+    github = released()
+    _reviewer(file_patterns=excepted)(github.rules)
+    with pytest.raises(rp.RefusedError, match="waits for a person: .*the review"):
+        Waiting(github).open()
+    github = released()
+    _reviewer(file_patterns=excepted)(github.rules)
+    checks = github.rules["main"][4]["parameters"]["required_status_checks"]
+    checks.append({"context": "flags / Flags lint", "integration_id": 15368})
+    assert Waiting(github).open() == "release pull request #1 is merged"
+
+
 @pytest.mark.parametrize("number", ["1", "2", "3"])
 @pytest.mark.parametrize(
     "answer",

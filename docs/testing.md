@@ -107,6 +107,29 @@ or `make ci`; GitHub runs it nightly and on demand only. Run one k3d cluster at 
 deletes it (Docker required). Neither is part of `make test`, `make ci-pr` or `make ci`. See
 [Local development cluster](local-cluster.md).
 
+## Components
+
+The Go and Rust programs under `components/` have their own targets on the host:
+
+- `make test-github-verify`: the metric plugin of the canary, with the race detector. It needs Go
+  and a C compiler ([README](../components/github-verify/README.md)).
+- `make test-ab-analysis`: the A/B analysis job. It needs `rustup`
+  ([README](../components/ab-analysis/README.md)).
+
+GitHub and the metrics store are stubs. Neither target is part of `make test`, `make ci-pr` or
+`make ci`. GitHub runs both in one job, only for a pull request that changes `components/**`.
+
+## Experiments
+
+The rules for flag files, the kill and the registry have unit tests with a fake GitHub (`test_flags_lint.py`,
+`test_flag_kill.py`, `test_experiments_registry.py`). The time of a kill needs a cluster, see
+[the drill](experiments.md#the-drill).
+
+## QA hooks
+
+`tests/k3d/qa-hooks/stub_client.py` prints the calls of a QA client. It sends nothing without
+`--live`, and only the [rehearsal](qa-hooks.md#rehearsal) uses that.
+
 ## Which battery to run
 
 | Command | Content |

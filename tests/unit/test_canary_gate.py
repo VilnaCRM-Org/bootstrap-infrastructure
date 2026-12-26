@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -158,3 +159,44 @@ def test_a_canary_must_end_before_the_watch_does(steps: str, passes: bool) -> No
     on = service(f"analysis: {{enabled: true}}, canary: {{steps: {steps}}}")
     gap = cg.analysis_gap({**FILES, "values-prod.yaml": on}, "prod")
     assert gap == ("" if passes else "canary.steps can take over 40 minutes in prod")
+
+
+@pytest.mark.parametrize(
+    ("shadow", "passes"),
+    [
+        ("{enabled: false, verify: {deadlineMinutes: 40}}", True),
+        ("{enabled: true, verify: {deadlineMinutes: 10}}", True),
+        ("{enabled: true, verify: {deadlineMinutes: 11}}", False),
+        ("{enabled: true, verify: {deadlineMinutes: '5'}}", False),
+        # The default of the library chart, 20 minutes.
+        ("{enabled: true}", False),
+        ("null", True),
+    ],
+)
+def test_the_shadow_step_counts_as_time_of_the_canary(
+    shadow: str, passes: bool
+) -> None:
+    steps = "[{analysis: {}}, {pause: {duration: 10m}}, {analysis: {}}]"
+    canary = f"canary: {{steps: {steps}, shadow: {shadow}}}"
+    on = service(f"analysis: {{enabled: true}}, {canary}")
+    files = {**FILES, "values-prod.yaml": on, "values-test.yaml": on}
+    gap = cg.analysis_gap(files, "prod")
+    assert gap == ("" if passes else "canary.steps can take over 40 minutes in prod")
+
+
+def test_the_default_of_the_library_is_known() -> None:
+    values = yaml.safe_load(
+        (ROOT / "charts/vilna-service/values.yaml").read_text(encoding="utf-8")
+    )
+    verify = values["canary"]["shadow"]["verify"]
+    assert verify["deadlineMinutes"] == cg.SHADOW_MINUTES
+    on = service(
+        "analysis: {enabled: true}, "
+        "canary: {steps: [{analysis: {}}, {analysis: {}}], shadow: {enabled: true}}"
+    )
+    gap = cg.analysis_gap({**FILES, "values-prod.yaml": on}, "prod")
+    assert gap == "the shadow canary is on in prod and not in test"
+    both = {**FILES, "values-prod.yaml": on, "values-test.yaml": on}
+    assert cg.analysis_gap(both, "prod") == cg.analysis_gap(both, "test") == ""
+    # The other way round is the order of docs/shadow-canary.md.
+    assert cg.analysis_gap({**FILES, "values-test.yaml": on}, "prod") == ""

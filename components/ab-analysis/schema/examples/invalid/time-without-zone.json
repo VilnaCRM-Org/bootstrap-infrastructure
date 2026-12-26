@@ -1,0 +1,12 @@
+{
+  "id": "0193f0a0-7c00-7000-8000-000000000001",
+  "type": "flag.evaluated",
+  "occurredAt": "2027-01-11 10:15",
+  "data": {
+    "flagKey": "website.new-banner",
+    "variant": "blue",
+    "targetingKeyHash": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
+    "environment": "prod",
+    "forced": false
+  }
+}

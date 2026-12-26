@@ -10,6 +10,20 @@ apiServer:
 # The one namespace the controller works in. The same name must be in
 # argo-rollouts.controller.extraArgs, or the render fails.
 serviceNamespace: ""
+# The metric plugin that asks GitHub for the result of deployed-verify.yml, and the CronJob
+# that aborts a pause of 60 minutes (S37.4). Read components/github-verify/README.md,
+# "Switch on", first. The render fails while a value is missing.
+verify:
+  enabled: false
+  # `registry/name:tag` and `sha256:...`. No image is published yet.
+  image: ""
+  digest: ""
+  # owner/name of each repository whose deployed-verify.yml an analysis may start.
+  allowedRepositories: []
+  # The key of the App vilna-dispatch is no value. The controller mounts the Secret
+  # github-verify-app of its namespace. A person seals it, and another project delivers it:
+  # the project of this add-on reaches the website or the crm, so it may write no Secret
+  # (ED009, ADR-52).
 argo-rollouts:
   # The add-on argo-rollouts owns the CRDs.
   installCRDs: false

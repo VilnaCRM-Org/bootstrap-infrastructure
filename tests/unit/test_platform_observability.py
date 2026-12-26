@@ -102,6 +102,26 @@ def test_rules_without_a_tests_file(tmp_path: Path) -> None:
     assert [item.name for item in tmp_path.iterdir()] == ["rules.yaml"]
 
 
+def test_the_values_of_a_test_come_after_those_of_the_environment(
+    tmp_path: Path,
+) -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        calls.append(argv)
+        text = yaml.safe_dump(rule("a"))
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    argv = ["rules", "--helm", "helm", "--out", str(tmp_path / "rules.yaml")]
+    assert po.main([*argv, "--values", "extra.yaml"], pt.Deps(runner=runner)) == 0
+    assert calls[0][-6:-2] == [
+        "--values",
+        str(ADDON / "values-test.yaml"),
+        "--values",
+        "extra.yaml",
+    ]
+
+
 @pytest.mark.parametrize(("code", "expected"), [(0, 1), (1, 3)])
 def test_no_rules_or_a_failed_render_fails(
     tmp_path: Path, capsys: Any, code: int, expected: int

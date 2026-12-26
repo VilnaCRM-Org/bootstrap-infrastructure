@@ -16,6 +16,7 @@ policy, whoever sends it.
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
+| `vilna-tenancy-smoke-jobs` | Exists only while `images.smokeNamespaces` is not empty. A Job with the name of the smoke test that is not that test, see [The smoke Job](#the-smoke-job-of-the-shadow-canary) |
 | `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
@@ -145,6 +146,27 @@ one pull request, because the unit tests compare the policy with the current cha
 admits both forms while a service uses the older library. A service moves to the new version of
 the library only after the new policy is synced on the cluster.
 A Job that is refused does not abort a canary: it stays without data and waits.
+
+### The smoke Job of the shadow canary
+
+The [shadow canary](shadow-canary.md) needs a second kind of Job. It is off while `images.smokeNamespaces` is empty, as
+it is in all environments, and then the add-on renders as without it. For a listed namespace, `vilna-tenancy-smoke-jobs`
+judges every Job whose pods have the name `<service>-smoke` and no label of the load, whoever creates it.
+`vilna-tenancy-load-jobs` leaves out exactly these Jobs, so one of the two judges every Job of Argo Rollouts.
+
+The rules are those of the table above, with these differences:
+
+| Field | Must be |
+| --- | --- |
+| Containers | Exactly one, with an image from `images.load` |
+| `activeDeadlineSeconds` | At most 300 |
+| ConfigMap and mount path | `<service>-smoke` at `/smoke` |
+| `args` | The same with `/smoke/smoke.js` |
+| Environment | Only `SMOKE_*` of the library chart and `K6_AUTO_EXTENSION_RESOLUTION: "false"` |
+| `SMOKE_TARGET` | Exactly once, a canary Service of its own namespace. The script comes from the service, so the real border is the NetworkPolicy |
+| Labels | `app.kubernetes.io/name` is `<service>-smoke`. No label `vilna.io/egress*` at all |
+
+`tests/k3d/shadow-canary/release.py` sends the Job of the chart and eleven altered ones to a real API server.
 
 ### The CronJob of the load
 

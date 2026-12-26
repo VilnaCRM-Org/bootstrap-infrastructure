@@ -193,6 +193,8 @@ GATEWAY_GROUP = "gateway.networking.k8s.io"
 ROUTE_KEYS = frozenset({"parentRefs", "hostnames", "rules"})
 PARENT_KEYS = frozenset({"group", "kind", "name", "namespace", "sectionName"})
 ROUTE_RULE_KEYS = frozenset({"matches", "filters", "backendRefs"})
+# The Middlewares of platform/tenancy/templates/shadow.yaml. They only check a token.
+GUARD_MIDDLEWARES = frozenset({"shadow-guard", "synthetic-guard"})
 FILTER_KEYS = {
     "RequestHeaderModifier": "requestHeaderModifier",
     "ResponseHeaderModifier": "responseHeaderModifier",
@@ -649,9 +651,24 @@ def _backend_findings(target: str, refs: list[Any], namespace: str) -> list[Find
     return found
 
 
+def _is_guard(item: Any) -> bool:
+    """Return whether a filter is a guard of the shadow canary (S37.7, S37.8)."""
+    ref = _map(_map(item).get("extensionRef"))
+    kind = {key: ref.get(key) for key in ("group", "kind")}
+    return (
+        set(_map(item)) == {"type", "extensionRef"}
+        and item["type"] == "ExtensionRef"
+        and set(ref) == {"group", "kind", "name"}
+        and kind == {"group": "traefik.io", "kind": "Middleware"}
+        and _one_of(ref["name"], GUARD_MIDDLEWARES)
+    )
+
+
 def _filter_findings(target: str, filters: list[Any]) -> list[Finding]:
     found = []
     for item in filters:
+        if _is_guard(item):
+            continue
         kind = _map(item).get("type")
         allowed = {"type", FILTER_KEYS.get(kind, "") if isinstance(kind, str) else ""}
         if not _one_of(kind, frozenset(FILTER_KEYS)) or set(item) - allowed:

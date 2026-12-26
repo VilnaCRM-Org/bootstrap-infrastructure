@@ -1,0 +1,97 @@
+suite: guard of the shadow canary (S37.5)
+values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/shadow.yaml]
+release: {name: edge, namespace: edge}
+tests:
+  - it: is off with the committed values
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/shadow.yaml
+    set: {shadow.enabled: false, traefik.providers.kubernetesCRD.enabled: false, traefik.additionalArguments: []}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: every token is sealed, and the rules hold only the names of the tokens
+    template: templates/shadow.yaml
+    documentSelector: {path: kind, value: SealedSecret}
+    asserts:
+      - equal:
+          path: spec.encryptedData
+          value:
+            verify-shadow-current: AgA-verify-current
+            verify-shadow-previous: AgA-verify-previous
+            qa-agents-shadow-current: AgA-qa-shadow
+            qa-agents-synthetic-current: AgA-qa-synthetic
+      # Sealed Secrets fills in the tokens. A shadow token is no synthetic one or vice versa.
+      - matchRegex:
+          path: spec.template.data["guard.yaml"]
+          pattern: 'Path\(`/shadow`\) && \(\n +Header\(`X-Vilna-Shadow`, `{{ template "token" \(index \. "qa-agents-shadow-current"\) }}`\) \|\|\n.*"verify-shadow-current".*\|\|\n.*"verify-shadow-previous"\) }}`\)\)\n'
+      - matchRegex:
+          path: spec.template.data["guard.yaml"]
+          pattern: 'Path\(`/synthetic`\) && \(\n +Header\(`X-Vilna-Synthetic`, `{{ template "token" \(index \. "qa-agents-synthetic-current"\) }}`\)\)\n'
+      - matchRegex:
+          path: spec.template.data["guard.yaml"]
+          pattern: 'regexMatch "\^\[0-9a-f\]\{64\}\$"'
+
+  - it: a revoked token is in no rule, and the others stay
+    template: templates/shadow.yaml
+    set: {shadow.tokens.qa-agents-shadow.current: "", shadow.tokens.qa-agents-synthetic.current: ""}
+    documentSelector: {path: kind, value: SealedSecret}
+    asserts:
+      - notMatchRegex: {path: 'spec.template.data["guard.yaml"]', pattern: qa-agents}
+      - notMatchRegex: {path: 'spec.template.data["guard.yaml"]', pattern: Path\(`/synthetic`\)}
+      - matchRegex: {path: 'spec.template.data["guard.yaml"]', pattern: verify-shadow-current}
+
+  - it: the guard mounts only its rules, runs hardened and writes no request log
+    template: templates/shadow.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal:
+          path: spec.template.spec.volumes
+          value: [{name: rules, secret: {secretName: shadow-guard, items: [{key: guard.yaml, path: guard.yaml}]}}]
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: --accesslog=true}
+
+  - it: Traefik reads Middlewares of the named namespaces only and still no nodes
+    template: charts/traefik/templates/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --providers.kubernetescrd.namespaces=website}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --providers.kubernetescrd.disableClusterScopeResources=true}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: --providers.kubernetescrd.allowCrossNamespace=true}
+
+  - it: refuses the guard without the provider
+    set: {traefik.providers.kubernetesCRD.enabled: false}
+    asserts:
+      - failedTemplate: {errorMessage: traefik.providers.kubernetesCRD.enabled and shadow.enabled must be equal}
+  - it: refuses the provider without the guard
+    set: {shadow.enabled: false, traefik.additionalArguments: []}
+    asserts:
+      - failedTemplate: {errorPattern: must be equal}
+  - it: refuses other namespaces for the provider
+    set: {traefik.providers.kubernetesCRD.namespaces: [website, argocd]}
+    asserts:
+      - failedTemplate: {errorMessage: "traefik.providers.kubernetesCRD.namespaces must be shadow.namespaces, and not empty"}
+  - it: refuses references to other namespaces
+    set: {traefik.providers.kubernetesCRD.allowCrossNamespace: true}
+    asserts:
+      - failedTemplate: {errorPattern: must allow no references}
+  - it: refuses a namespace without a listener
+    set: {shadow.namespaces: [core-service], traefik.providers.kubernetesCRD.namespaces: [core-service]}
+    asserts:
+      - failedTemplate: {errorMessage: "shadow.namespaces: core-service has no listener in gateway.listeners"}
+  - it: refuses an unknown token
+    set: {shadow.tokens.other: {current: AgA}}
+    asserts:
+      - failedTemplate: {errorMessage: shadow.tokens.other is not a known holder and class}
+  - it: refuses an old value alone
+    set: {shadow.tokens.qa-agents-shadow: {current: "", previous: AgA}}
+    asserts:
+      - failedTemplate: {errorPattern: previous value without a current one}
+  - it: refuses a guard that knows no verify token
+    set: {shadow.tokens.verify-shadow: {current: "", previous: ""}}
+    asserts:
+      - failedTemplate: {errorMessage: shadow.tokens.verify-shadow.current is required}
+  - it: refuses any other extra argument
+    set: {traefik.additionalArguments: [--api.insecure=true]}
+    asserts:
+      - failedTemplate: {errorPattern: traefik.additionalArguments must be}

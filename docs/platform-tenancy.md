@@ -31,6 +31,9 @@ tenant:
     test: true
     prod: false
     continuousTest: false # optional; true admits the load all the time, in test only
+  shadow:               # optional; which environments may run the shadow canary
+    test: false
+    prod: false
 ```
 
 A file may hold only the key `tenant`, so a tenant cannot override `classes`,
@@ -94,6 +97,13 @@ the 100m and 128Mi that the chart sets by default, and those alone use 512Mi.
 
 **Follow-up:** the tenant catalog must know its cluster before anything runs in a
 `<name>-test` namespace of the prod cluster. Today every cluster renders the same objects.
+
+### The shadow canary
+
+`shadow: {test: true}` gives `<name>-test` the two Middlewares `shadow-guard` and `synthetic-guard`. They ask the guard
+of the edge about the token of a request ([Shadow canary](shadow-canary.md)). It needs `ingress.from: edge`, and the
+guard must be on in that environment. The service itself cannot write a Middleware, so it cannot replace the guard. It
+could still render a route to its own canary without the guard. That shows only its own new version.
 
 ### Size table (`sizes.small`)
 
@@ -282,7 +292,7 @@ the catalog; the root is their only writer.
 
 | Project | Writes |
 | --- | --- |
-| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, only in catalog namespaces |
+| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, only in catalog namespaces. Also Middleware of Traefik, but only while a tenant has `shadow` |
 | `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` only ConfigMap, Service, ServiceAccount, Rollout, AnalysisTemplate, HorizontalPodAutoscaler, PodDisruptionBudget and HTTPRoute, because Traefik can read Secrets there and many kinds create one (ADR-52). The gateway (`gateway: true`) may also write Job, ServiceMonitor and PrometheusRule |
 | `<name>-kafka`, `<name>-test-kafka` (when `kafka: true`) | only Job, ConfigMap and SealedSecret in `kafka` or `kafka-test` |
 

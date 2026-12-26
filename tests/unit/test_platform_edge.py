@@ -207,6 +207,127 @@ def tls_documents(env: str = "prod") -> list[dict[str, Any]]:
     return docs
 
 
+def guard_documents(env: str = "prod") -> list[dict[str, Any]]:
+    """The same render with the token guard of the shadow canary."""
+    docs = documents(env)
+    container = pod(docs)["containers"][0]
+    container["args"].append("--providers.kubernetescrd.namespaces=website")
+    way = {"podSelector": {"matchLabels": {"app.kubernetes.io/name": "shadow-guard"}}}
+    spec(docs, "NetworkPolicy")["egress"].append({"to": [way], "ports": [tcp(8000)]})
+    traefik = {"podSelector": {"matchLabels": dict(LABELS)}}
+    policy = {"ingress": [{"from": [traefik], "ports": [tcp(8000)]}], "egress": []}
+    template = {"spec": {"containers": [{"image": container["image"]}]}}
+    name = "shadow-guard"
+    return [
+        *docs,
+        obj("bitnami.com/v1alpha1", "SealedSecret", name),
+        obj("v1", "Service", name, spec={"type": "ClusterIP"}),
+        obj("apps/v1", "Deployment", name, spec={"template": template}),
+        obj("networking.k8s.io/v1", "NetworkPolicy", name, spec=policy),
+    ]
+
+
+def guard_spec(docs: Any, kind: str) -> Any:
+    return pe._find(docs, kind, "shadow-guard")["spec"]
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_guard_is_reachable_for_traefik_only(env: str) -> None:
+    assert rules_of(guard_documents(env), env) == set()
+
+
+GUARD_CHANGES: dict[str, tuple[str, Callable[[Any], None]]] = {
+    "no provider": ("ED011", lambda d: pod(d)["containers"][0]["args"].pop()),
+    "provider without the guard": (
+        "ED011",
+        lambda d: d.remove(pe._find(d, "Deployment", "shadow-guard")),
+    ),
+    "other image": (
+        "ED011",
+        lambda d: guard_spec(d, "Deployment")["template"]["spec"].update(containers=[]),
+    ),
+    "public guard": (
+        "ED011",
+        lambda d: guard_spec(d, "Service").update(type="NodePort"),
+    ),
+    "guard for everybody": (
+        "ED011",
+        lambda d: guard_spec(d, "NetworkPolicy")["ingress"][0].pop("from"),
+    ),
+    "guard that calls out": (
+        "ED011",
+        lambda d: guard_spec(d, "NetworkPolicy").pop("egress"),
+    ),
+    "no way to the guard": (
+        "ED004",
+        lambda d: spec(d, "NetworkPolicy")["egress"].pop(),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", GUARD_CHANGES)
+def test_each_defect_of_the_guard_is_reported(name: str) -> None:
+    rule, change = GUARD_CHANGES[name]
+    docs = guard_documents()
+    change(docs)
+    assert rule in rules_of(docs)
+
+
+def test_the_project_allows_the_tokens_only_while_a_guard_is_on() -> None:
+    kind = {"group": "bitnami.com", "kind": "SealedSecret"}
+    listed = PROJECT["spec"]["namespaceResourceWhitelist"]
+    kinds = [item for item in listed if item != kind]
+    closed, wider = (
+        {"spec": {**PROJECT["spec"], "namespaceResourceWhitelist": found}}
+        for found in (kinds, [*kinds, kind])
+    )
+    assert pe._guard_project(False, closed) == pe._guard_project(True, wider) == []
+    for guarded, project in ((True, closed), (False, wider)):
+        (found,) = pe._guard_project(guarded, project)
+        assert found.rule == "ED011"
+        assert rules_of(documents(), project=project) == set()
+
+
+def set_values(root: Path, addon: str, name: str, values: Any) -> None:
+    path = root / pt.ADDONS_DIR / addon / f"{name}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(values), encoding="utf-8")
+
+
+def guard_off(root: Path) -> None:
+    """Write the values of a repository in which no environment has the guard."""
+    base = {"edge": {"shadow": {"enabled": False, "tokens": {}}}}
+    base["observability"] = {"rules": {"shadowTokens": {}}}
+    base["sealed-secrets"] = {"enabled": False}
+    for addon, values in base.items():
+        set_values(root, addon, "values", values)
+        for env in ("test", "prod"):
+            set_values(root, addon, f"values-{env}", {})
+
+
+def test_the_guard_needs_sealed_secrets_in_its_namespace(tmp_path: Path) -> None:
+    guard_off(tmp_path)
+    assert list(pe._unsealed(tmp_path)) == []
+    set_values(tmp_path, "edge", "values-test", {"shadow": {"enabled": True}})
+    watch = {"sealed-secrets": {"additionalNamespaces": ["edge"]}}
+    for values in ({}, {"enabled": True}, watch):
+        set_values(tmp_path, "sealed-secrets", "values-test", values)
+        (found,) = pe._unsealed(tmp_path)
+        assert found.rule == "ED011" and found.file.endswith("/values-test.yaml")
+    set_values(tmp_path, "sealed-secrets", "values-test", {"enabled": True, **watch})
+    assert list(pe._unsealed(tmp_path)) == []
+
+
+def test_the_age_of_every_token_in_use_is_watched(tmp_path: Path) -> None:
+    guard_off(tmp_path)
+    assert list(pe._token_dates(tmp_path)) == []
+    shadow = {"enabled": True, "tokens": {"verify-shadow": {"current": "AgA"}}}
+    set_values(tmp_path, "edge", "values-test", {"shadow": shadow})
+    (found,) = pe._token_dates(tmp_path)
+    assert found.rule == "ED011" and found.file.endswith("values-test.yaml")
+    assert "['verify-shadow']" in found.message
+
+
 FLOOR = {"minVersion": "VersionTLS12", "alpnProtocols": ["h2", "http/1.1"]}
 
 
@@ -1063,9 +1184,9 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert pe.main(argv, pe.Deps(cluster)) == 0
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
-        *[("edge", "values-test.yaml")] * 4,
+        *[("edge", "values-test.yaml")] * 5,
         ("holding-page", "values-test.yaml"),
-        *[("edge", "values-prod.yaml")] * 3,
+        *[("edge", "values-prod.yaml")] * 4,
         ("holding-page", "values-prod.yaml"),
     ]
     switches = [{"load": {"enabled": on}} for on in (False, True)]
@@ -1079,10 +1200,12 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     # Test has the load on, so the render without it must turn it off.
     plain = [item for item in cluster.switches if item and "providers" not in item]
     assert plain == values * 2
+    guard = cluster.switches[2]["providers"]["kubernetesCRD"]
+    assert guard["namespaces"] == [pe.WEBSITES["test"]]
     # Test once more with the prepared host of the gateway, and prod without it.
-    prepared = cluster.switches[3]["providers"]["kubernetesGateway"]["namespaces"]
+    prepared = cluster.switches[4]["providers"]["kubernetesGateway"]["namespaces"]
     assert "api-gateway-test" in prepared
-    https = cluster.switches[2]
+    https = cluster.switches[3]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True
 
