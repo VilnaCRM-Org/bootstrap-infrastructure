@@ -177,8 +177,8 @@ PostgreSQL writes to the log of its pod (S36.43):
 
 The lists of bind values are never logged, but **the log can hold customer data**: the detail of
 an error names the values, for example `Key (email)=(…) already exists` or `Failing row contains
-(…)`. Treat the log as personal data. The collector of S9.3 must drop the fields `detail`,
-`context`, `query` and `internal_query` before the log leaves the node. A restored copy writes
+(…)`. Treat the log as personal data. The collector of S9.3 drops the fields `detail`,
+`context`, `query` and `internal_query` and the text of statements before the log leaves the node. A restored copy writes
 the same audit log.
 
 Never write a password into a statement: `ALTER ROLE … PASSWORD

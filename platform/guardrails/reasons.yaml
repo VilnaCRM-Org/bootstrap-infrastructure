@@ -18,7 +18,7 @@ rbac:
   - addon: api-gateway-secrets
     object: Role/read-iam-bootstrap
     allow: [named-secret-read]
-    reason: &iam Reads only its own credentials, one Secret by name.
+    reason: &iam Reads only the Secrets that are listed by name for this account (docs/backend-launch.md), no list.
   - addon: api-gateway-secrets
     object: Role/read-iam-control
     allow: [named-secret-read]
@@ -212,7 +212,7 @@ rbac:
   - addon: sealed-secrets
     object: Role/cert-manager/sealed-secrets-unseal
     allow: [secret-read]
-    reason: &unseal Compares and updates the unsealed Secret in this one namespace.
+    reason: &unseal Can read and overwrite every Secret of this one namespace. RBAC cannot narrow it to the unsealed ones.
   - addon: sealed-secrets
     object: Role/observability/sealed-secrets-unseal
     allow: [secret-read]

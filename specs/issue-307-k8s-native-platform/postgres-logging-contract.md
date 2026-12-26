@@ -75,5 +75,6 @@ k3d test, and leave out what only a probe does.
    real lines of that k3d run, and `database` in the list of archived kinds.
 3. Both stay off until their own switch-on order allows it.
 
-Until then the ordinary route already applies to these lines: they stay in the hot store only, and
-the password in `PASSWORD '...'` is cut out of them.
+Until then the collector sends a line of PostgreSQL only to the hot store, and never its text: the user, the
+database, the SQL state, the command, the duration, and the message up to its first colon without what is in
+quotes. Statements and the details of errors stay on the node, as [Databases](../../docs/databases.md#audit-log) asks.

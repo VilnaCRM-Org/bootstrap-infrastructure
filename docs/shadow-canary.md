@@ -329,7 +329,8 @@ the edge.
   the real traffic judges the version. This departs from S37.6 and ADR-38.
 - The weights after the verification are those of `canary.steps` of the service, not the 5, 25 and 50 of S37.6.
 - The age of a token is an alert after 23 and 30 days, and the daily check of the workflow fails after 30. The
-  [register](registers/secret-rotation.json) of S36.36 has an entry for these tokens.
+  [register](registers/secret-rotation.json) of S36.36 has the entry `VERIFY_SHADOW_TOKEN` with the class `planned`: set
+  `month-token` and the date when the token is made.
 - The traffic of the tests is **not** part of the canary analysis: a few test requests must not hide or cause a wrong
   error rate of visitors. The result of the tests counts through `github-verify`. This departs from S37.16.
 - `promote.yml` refuses a release that has the shadow canary on in prod and not in test.

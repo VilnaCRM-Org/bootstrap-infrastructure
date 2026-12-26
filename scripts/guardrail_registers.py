@@ -27,6 +27,7 @@ CLUSTER_SECRETS = "pulumi/clusters/cluster-secrets.json"
 LAYERS = frozenset({"k3s", "edge", "databases", "kafka"})
 # The check runs weekly, so the first alert comes 31 to 37 days before the date.
 NOTICE_DAYS = 37
+WEEK = 7
 # GitHub makes this token for each job and it ends with the job.
 JOB_TOKEN = "GITHUB_TOKEN"  # nosec B105 - a name, not a value
 SECRET_KEYS = {"name", "class", "owner", "lastRotated", "rotateBy"}
@@ -125,9 +126,23 @@ def _entry_problem(
     return None
 
 
+def _notice(kind: Mapping[str, Any]) -> int:
+    return kind.get("noticeDays", NOTICE_DAYS)
+
+
+def _class_problems(classes: Mapping[str, Mapping[str, Any]]) -> Iterator[str]:
+    """Yield each class whose secrets would always, or never in time, be due."""
+    for name, kind in classes.items():
+        cadence = kind["cadenceDays"]
+        if cadence is not None and not WEEK <= _notice(kind) < cadence:
+            wanted = f"from {WEEK} to {cadence - 1}"
+            yield f"{SECRETS}: class {name}: noticeDays is not {wanted}"
+
+
 def rotation_problems(root: Path, today: dt.date) -> Iterator[str]:
     """Yield each secret without an entry or without a valid date."""
     data = _load(root, SECRETS)
+    yield from _class_problems(data["classes"])
     names = [entry.get("name") for entry in data["rotations"]]
     for name in sorted(used_secrets(root) - set(names)):
         yield f"{SECRETS}: {name} is used and has no entry"
@@ -150,11 +165,11 @@ def rotation_problems(root: Path, today: dt.date) -> Iterator[str]:
 
 def due_rotations(root: Path, today: dt.date) -> list[str]:
     """Return a line for each secret that is due within the notice period."""
-    limit = today + dt.timedelta(days=NOTICE_DAYS)
-    lines = []
-    for entry in _load(root, SECRETS)["rotations"]:
+    data, lines = _load(root, SECRETS), []
+    for entry in data["rotations"]:
         due = _date(entry["rotateBy"])
-        if due is not None and due <= limit:
+        notice = dt.timedelta(days=_notice(data["classes"][entry["class"]]))
+        if due is not None and due <= today + notice:
             state = "is overdue since" if due < today else "is due on"
             lines.append(f"{entry['name']} ({entry['owner']}) {state} {due}")
     return sorted(lines)
