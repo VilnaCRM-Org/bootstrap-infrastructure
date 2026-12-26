@@ -1,0 +1,55 @@
+# The chart is not below platform/addons, so no cluster has it (docs/flag-events.md).
+enabled: false
+
+# test or prod. It goes into every event.
+environment: ""
+
+kafka:
+  broker: kafka.kafka.svc:9093
+  topic: flags.evaluations.v1
+  # The public certificate of the authority of Kafka, as in the ConfigMap kafka-ca.
+  authority: ""
+
+shipper:
+  image:
+    repository: ghcr.io/vectordotdev/vector
+    tag: 0.63.0-distroless-static
+    digest: sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+  user: flags-shipper
+  # What kubeseal prints for the Secret flags-shipper-kafka, key password.
+  encryptedPassword: ""
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 192Mi
+
+analysis:
+  # Needs the App vilna-dispatch and a published image.
+  enabled: false
+  schedule: "*/5 * * * *"
+  image:
+    repository: ghcr.io/vilnacrm-org/ab-analysis
+    tag: ""
+    digest: ""
+  user: flags-analysis
+  # What kubeseal prints for the Secret flags-analysis-kafka, key password.
+  encryptedPassword: ""
+  # What kubeseal prints for the Secret flags-analysis-github and its three keys.
+  encryptedApp:
+    app-id: ""
+    installation-id: ""
+    private-key: ""
+  registry: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/releases/download/experiments-registry/experiments.json
+  metricsUrl: http://vmsingle-metrics.observability.svc:8428
+  storage: 1Gi
+  # Not reachable on port 443, which GitHub needs. Equals networkPolicy.externalExcept of the
+  # add-on flags.
+  externalExcept: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 85.190.234.133/32, 185.177.116.94/32, 212.90.121.155/32, 217.76.61.160/32]
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 256Mi

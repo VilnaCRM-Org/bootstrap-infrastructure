@@ -7,7 +7,10 @@ none of its code. A pull request passes when
 * it adds the file as the placeholder of a service that was never released;
 * it is from the release App and is one release: one commit, one ordinary file, one
   record that is newer than the one on ``main``. With ``--artifacts`` the image and the
-  chart must also be the signed artifacts of the commit that the record names.
+  chart must also be the signed artifacts of the commit that the record names;
+* it is from the release App and is one commit to one existing flag file, in a service
+  that also requires ``flags-lint``. That check lets only the exact kill of one flag
+  pass (S37.13).
 
 Everything is read at the commit of the run, and the pull request once more at the end.
 
@@ -25,7 +28,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from _release_change import Change, ChangeError
+from _flag_change import (
+    FLAG_PATHS,
+    FLAGS_CHECK,
+    one_flag_file,
+    requires_flags_lint,
+)
+from _release_change import Change, ChangeError, files
 from _release_http import GitHub, HttpError, default_opener
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
@@ -78,7 +87,9 @@ class Shape:
         main = main_commit(self.github, self.repo)
         change = Change(self.github, self.repo, main, head)
         record = None
-        if ours:
+        if ours and change.names & set(FLAG_PATHS.values()):
+            self._kill(change, main)
+        elif ours:
             record = self._release(change, main)
         elif RELEASE_PATH in change.names:
             self._placeholder(change)
@@ -90,6 +101,19 @@ class Shape:
         new = RELEASE_PATH not in change.before
         if not new or change.release_text() != placeholder(self.service):
             raise RefusedError(f"only {RELEASE_BOT} may change {RELEASE_PATH}")
+
+    def _kill(self, change: Change, main: str) -> None:
+        """Leave the content of a flag file to the other required check.
+
+        That check compares with the commit that the kill starts from. When ``main`` has
+        another file by now, the kill of an old one could switch a flag on.
+        """
+        path = one_flag_file(change)
+        if files(self.github, self.repo, main).get(path) != change.before[path]:
+            raise RefusedError(f"{path} changed on main; make the kill again")
+        rules = f"repos/{self.repo}/rules/branches/main?per_page=100"
+        if not requires_flags_lint(self.github.call("GET", rules)):
+            raise RefusedError(f"{self.repo} does not require {FLAGS_CHECK[0]}")
 
     def _release(self, change: Change, main: str) -> ReleaseRecord:
         record = parse(change.one_release(), self.service)

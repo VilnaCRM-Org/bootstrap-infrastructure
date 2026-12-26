@@ -30,16 +30,22 @@ spec:
         oldObject == null ? [] :
         {{- include "admission-policies.podImages" "oldObject" | nindent 8 }}
     {{- if $service }}
-    # A service runs its own image: the namespace is its name, with -test in test.
+    # A service runs its own image: the namespace is its name, with -test in test. The
+    # image of the gateway has the name of its repository.
     - name: own
       expression: >-
         'ghcr.io/vilnacrm-org/' +
-        {{- include "admission-policies.serviceName" . | nindent 8 }} + '@sha256:'
+        {{- include "admission-policies.repository" . | nindent 8 }} + '@sha256:'
     {{- end }}
   validations:
     - expression: >-
         variables.images.all(i, i in variables.before ||
         i in {{ $listed | toJson | replace "\"" "'" }}
+        {{- if and $service $images.routes.images }} ||
+        (i in {{ $images.routes.images | toJson | replace "\"" "'" }} &&
+        {{- include "admission-policies.hasRouteLabel" "object" | nindent 8 }} &&
+        request.userInfo.username == 'system:serviceaccount:kube-system:job-controller')
+        {{- end }}
         {{- if $service }} ||
         (i.startsWith(variables.own) &&
         i.substring(size(variables.own)).matches('^[0-9a-f]{64}$'))
@@ -48,6 +54,15 @@ spec:
         a pod in this namespace may run only {{ ternary "the image of its own service by digest and " "" $service }}the
         images listed in platform/addons/admission-policies
       reason: Forbidden
+    {{- if and $service $images.routes.images }}
+    # A debug container would start the client with other arguments.
+    - expression: >-
+        !{{ include "admission-policies.hasRouteLabel" "object" | nindent 8 | trim }} ||
+        !has(object.spec.ephemeralContainers)
+      message: >-
+        a pod of the route registration may have no debug container
+      reason: Forbidden
+    {{- end }}
     {{- if $service }}
     # A pod that gets the label later counts as a new one, so its old images do not help.
     # A debug container would start k6 with other arguments in the network of the load.

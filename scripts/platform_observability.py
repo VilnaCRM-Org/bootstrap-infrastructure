@@ -34,19 +34,16 @@ def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:
     parser.add_argument("--helm", required=True)
     parser.add_argument("--env", choices=pt.ENVIRONMENTS, default="test")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--values", type=Path, help="more values, for the tests")
     parser.add_argument("--tests", type=Path, help="copied next to --out")
+    parser.add_argument(
+        "--values", type=Path, action="append", default=[], help="for the tests"
+    )
     parser.add_argument("--root", type=Path, default=pt.DEFAULT_ROOT)
     args = parser.parse_args(argv)
     runner = (deps or pt.Deps()).runner
     try:
         rendered = pt.render_enabled_addon(
-            args.root,
-            pt.OBSERVABILITY_ADDON,
-            args.env,
-            args.helm,
-            runner,
-            [args.values] if args.values else (),
+            args.root, pt.OBSERVABILITY_ADDON, args.env, args.helm, runner, args.values
         )
     except pt.ToolError as exc:
         print(f"error: {exc}", file=sys.stderr)

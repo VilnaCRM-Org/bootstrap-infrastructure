@@ -1,0 +1,39 @@
+{{- if .Values.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vector
+spec:
+  selector:
+    matchLabels:
+      {{- include "logs.collectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: metrics
+      # Without this Vector has about 1400 series on each node, most of them histograms.
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: vector_(buffer_size_(bytes|events)|buffer_discarded_events_total|component_(errors|discarded_events|sent_events|received_event_bytes)_total)
+          action: keep
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoria-logs
+spec:
+  selector:
+    matchLabels:
+      {{- include "logs.storeLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: vl_(rows_dropped_total|rows_ingested_total|data_size_bytes|free_disk_space_bytes)
+          action: keep
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: logs
+spec:
+  {{- .Files.Get "files/alerts.yaml" | nindent 2 }}
+{{- end }}

@@ -1,6 +1,6 @@
 {{/*
 Renders every enabled component in a fixed order. Each component template
-returns an empty string or one YAML document; only non-empty results are
+returns an empty string or YAML documents; only non-empty results are
 joined with "---".
 
 The consumer must load this library as a subchart named "vilna-service".
@@ -22,7 +22,7 @@ an alias.
 {{- include "vilna-service.kafkaall" $ctx -}}
 {{- else -}}
 {{- $docs := list -}}
-{{- range $component := list "vilna-service.namespaceobjects" "vilna-service.serviceaccount" "vilna-service.configmap" "vilna-service.kafkausersecret" "vilna-service.service" "vilna-service.canaryservice" "vilna-service.httproute" "vilna-service.loadroute" "vilna-service.networkpolicy" "vilna-service.peerdiscovery" "vilna-service.analysistemplates" "vilna-service.loadscript" "vilna-service.loadtemplate" "vilna-service.loadcronjob" "vilna-service.rollout" "vilna-service.hpa" "vilna-service.pdb" "vilna-service.servicemonitor" "vilna-service.prometheusrule" -}}
+{{- range $component := list "vilna-service.namespaceobjects" "vilna-service.serviceaccount" "vilna-service.configmap" "vilna-service.kafkausersecret" "vilna-service.flagsconfigmap" "vilna-service.routesconfigmap" "vilna-service.migration" "vilna-service.service" "vilna-service.canaryservice" "vilna-service.httproute" "vilna-service.loadroute" "vilna-service.shadowroutes" "vilna-service.networkpolicy" "vilna-service.peerdiscovery" "vilna-service.analysistemplates" "vilna-service.shadowtemplate" "vilna-service.shadowsmokescript" "vilna-service.loadscript" "vilna-service.loadtemplate" "vilna-service.loadcronjob" "vilna-service.routetemplate" "vilna-service.smoketemplate" "vilna-service.rollout" "vilna-service.hpa" "vilna-service.pdb" "vilna-service.workers" "vilna-service.servicemonitor" "vilna-service.prometheusrule" -}}
 {{- $doc := trim (include $component $ctx) -}}
 {{- if $doc -}}
 {{- $docs = append $docs $doc -}}

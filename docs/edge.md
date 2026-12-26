@@ -19,6 +19,7 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
 | `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` and the namespace of the CRM |
+| `api`, prepared, in no cluster ([The host api](backend-launch.md#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com` | the gateway namespace |
 
 The website namespace is `website-test` in test and `website` in prod, that of the CRM `crm-test` and `crm`. The CRM
 serves `app` in both. The holding page may take it back ([CRM launch](crm-launch.md#holding-page-back)).
@@ -61,7 +62,7 @@ traefik:
   render fails outside the mode `tunnel` and with a hostPort.
 - A second Gateway, `edge-load`, has the only listener on this port. Only the
   namespaces of the services in `gateway.loadNamespaces` may attach to it: the website
-  and the CRM. The listener has no host, so a wrong route of one service could take
+  and the CRM, and the gateway as soon as it owns the host `api`. The listener has no host, so a wrong route of one service could take
   the load of the other; its canary would then pause. The public Gateway `edge` stays as it is, so a route that
   names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
   Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
@@ -72,6 +73,13 @@ traefik:
 
 ED010 checks all of this with the load on and off: both values must be equal, and while
 they are off there is no port, Service, second Gateway or rule.
+
+## Guard of the shadow canary
+
+`shadow.enabled` adds the Deployment `shadow-guard`, a second Traefik that only checks tokens, and lets the first one
+read Middlewares in the namespaces of `shadow.namespaces`. It is off in all environments.
+[Shadow canary](shadow-canary.md) describes it. ED011 checks that the guard and the reading of Middlewares are on
+together, that only Traefik reaches the guard, that it reaches nothing, and that each token has a date for its alert.
 
 ## Client address
 

@@ -39,6 +39,24 @@ request.namespace)
 {{- end }}
 
 {{/*
+The repository of that service, as CEL. Only the gateway has another name there: its
+namespace is api-gateway (GATEWAY_REPOSITORY in scripts/platform_services.py).
+*/}}
+{{- define "admission-policies.repository" -}}
+(request.namespace in ['api-gateway', 'api-gateway-test'] ? 'api-gateway-service' :
+{{ include "admission-policies.serviceName" . }})
+{{- end }}
+
+{{/*
+The Rollout of that service that visitors reach, as CEL. The gateway has two workloads,
+and neither has the name of its namespace.
+*/}}
+{{- define "admission-policies.workload" -}}
+(request.namespace in ['api-gateway', 'api-gateway-test'] ? 'iam-gateway' :
+{{ include "admission-policies.serviceName" . }})
+{{- end }}
+
+{{/*
 Whether a pod or pod template has the label of the synthetic load, as CEL. With it the
 pod reaches the entry point `load` of the edge (platform/tenancy, platform/addons/edge).
 */}}
@@ -46,6 +64,17 @@ pod reaches the entry point `load` of the edge (platform/tenancy, platform/addon
 (has({{ . }}.metadata) && has({{ . }}.metadata.labels) &&
 'vilna.io/egress-synthetic-load' in {{ . }}.metadata.labels &&
 {{ . }}.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')
+{{- end }}
+
+{{/*
+Whether a pod or pod template is one of the route registration (S7.7), as CEL. One with the
+label of the load too is judged as the load.
+*/}}
+{{- define "admission-policies.hasRouteLabel" -}}
+(has({{ . }}.metadata) && has({{ . }}.metadata.labels) &&
+'app.kubernetes.io/component' in {{ . }}.metadata.labels &&
+{{ . }}.metadata.labels['app.kubernetes.io/component'] == 'route-register' &&
+!('vilna.io/egress-synthetic-load' in {{ . }}.metadata.labels))
 {{- end }}
 
 {{/*
@@ -67,4 +96,18 @@ the pod, as a CEL list. A debug container is left out: it can set no requests.
 {{- define "admission-policies.containers" -}}
 (object.spec.containers +
 (has(object.spec.initContainers) ? object.spec.initContainers : []))
+{{- end }}
+
+{{/*
+Whether a Job is the smoke test of the shadow canary, as CEL: in a listed namespace, with
+the name label of the smoke and without the label of the load. Two policies use it, one
+negated, so every Job of Argo Rollouts is judged by exactly one of them.
+*/}}
+{{- define "admission-policies.isSmoke" -}}
+(request.namespace in {{ .Values.images.smokeNamespaces | toJson | replace "\"" "'" }} &&
+has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
+object.spec.template.metadata.labels['app.kubernetes.io/name'] ==
+{{ include "admission-policies.workload" . }} + '-smoke' &&
+!('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
 {{- end }}

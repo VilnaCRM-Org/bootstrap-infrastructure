@@ -1,0 +1,69 @@
+{{- if .Values.enabled }}
+# The operator v0.76.0 ends every scrape with the label `namespace` of the ServiceMonitor,
+# but a relabeling of the scraped metrics runs after that. It drops one whose target is
+# `namespace`, and not for example `labelmap`. With it a service could write metrics in the
+# name of the platform or of another service, and stop or pass a canary of it.
+#
+# vmagent reaches more than a service does: the metrics store, which has no login, and the
+# control port of the gateway. So a ServiceMonitor may not choose the address or the request
+# either, only one of the metrics paths.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-tenancy-metrics
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        vilna.io/tier: service
+    resourceRules:
+      - apiGroups: [monitoring.coreos.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [servicemonitors]
+      - apiGroups: [operator.victoriametrics.com]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: ["*"]
+  validations:
+    - expression: >-
+        request.kind.group != 'monitoring.coreos.com' ||
+        object.spec.endpoints.all(e,
+        (!has(e.metricRelabelings) || size(e.metricRelabelings) == 0) &&
+        (!has(e.relabelings) || size(e.relabelings) == 0))
+      message: a ServiceMonitor in this namespace may not use metricRelabelings or relabelings
+      reason: Forbidden
+    - expression: >-
+        request.kind.group != 'monitoring.coreos.com' ||
+        object.spec.endpoints.all(e,
+        (!has(e.path) || e.path in ['/metrics', '/metrics/app']) &&
+        !has(e.params) && !has(e.proxyUrl))
+      message: >-
+        a ServiceMonitor in this namespace may read only /metrics or /metrics/app, without
+        params and proxyUrl
+      reason: Forbidden
+    - expression: >-
+        request.kind.group != 'monitoring.coreos.com' ||
+        object.spec.endpoints.all(e,
+        !has(e.interval) || duration(e.interval) >= duration('15s'))
+      message: a ServiceMonitor in this namespace may not scrape more often than every 15s
+      reason: Forbidden
+    - expression: >-
+        request.kind.group != 'monitoring.coreos.com' ||
+        !has(object.spec.namespaceSelector) ||
+        ((!has(object.spec.namespaceSelector.any) || !object.spec.namespaceSelector.any) &&
+        (!has(object.spec.namespaceSelector.matchNames) ||
+        object.spec.namespaceSelector.matchNames.all(n, n == request.namespace)))
+      message: a ServiceMonitor in this namespace may select only this namespace
+      reason: Forbidden
+    # It turns the ServiceMonitors and PrometheusRules into its own kinds.
+    - expression: >-
+        request.kind.group != 'operator.victoriametrics.com' ||
+        request.userInfo.username ==
+        'system:serviceaccount:observability:victoria-metrics-operator'
+      message: only the metrics operator writes its own kinds in this namespace
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-metrics" "mode" .Values.mode) }}
+{{- end }}

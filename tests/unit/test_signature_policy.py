@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import platform_services as ps
 import pytest
 import yaml
 
@@ -22,7 +23,7 @@ VALUES = _yaml(CHART / "values.yaml")
 
 def test_every_tenant_has_a_policy_for_its_own_repository() -> None:
     tenants = sorted(
-        _yaml(path)["tenant"]["name"]
+        ps.repository(_yaml(path)["tenant"]["name"])
         for path in (ROOT / "platform/tenancy/tenants").glob("*.yaml")
     )
     assert VALUES["services"] == [
@@ -37,6 +38,14 @@ def test_every_tenant_has_a_policy_for_its_own_repository() -> None:
 def test_the_exemptions_are_exactly_the_load_images() -> None:
     images = _yaml(ADDONS / "admission-policies/values.yaml")["images"]
     assert VALUES["exemptions"] == images["load"]
+    assert "exemptions" not in _yaml(CHART / "values-prod.yaml")
+
+
+def test_test_also_exempts_the_images_that_run_beside_a_service() -> None:
+    base = _yaml(ADDONS / "admission-policies/values.yaml")["images"]
+    test = _yaml(ADDONS / "admission-policies/values-test.yaml")["images"]
+    exempted = _yaml(CHART / "values-test.yaml")["exemptions"]
+    assert exempted == base["load"] + test["services"]
 
 
 @pytest.mark.parametrize("env", ["local", "test", "prod"])

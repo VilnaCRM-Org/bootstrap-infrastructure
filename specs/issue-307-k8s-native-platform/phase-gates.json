@@ -1,0 +1,640 @@
+{
+  "asOf": "2026-12-26",
+  "p0Items": [
+    "S0.6",
+    "S21.6",
+    "S24.1",
+    "S25.6",
+    "S26.2",
+    "S26.3",
+    "S26.4",
+    "S28.5",
+    "S30.5",
+    "S31.5",
+    "S39.1",
+    "S39.5"
+  ],
+  "note": "**No phase is signed.** The work did not wait for the phases: the website serves since 2026-12-23 and the crm since 2026-12-25, while P1 is open. The owner accepted this for the website ([decision of 2026-12-23](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)). It also accepted on 2026-12-24 that the website and the crm come before the backend, and that the app may be public on `app.vilnacrm.com` before the API exists ([CRM launch](../../docs/crm-launch.md)). That line does not name the open gates of P1 to P3, so the owner should add this. No such decision exists for the backend services.",
+  "ledgerRecords": {
+    "P1": "",
+    "P3": "",
+    "P5": ""
+  },
+  "adoption": {
+    "website": "",
+    "crm": "",
+    "rust-service-template": "",
+    "php-service-template": "",
+    "user-service": "",
+    "api-gateway-service": "",
+    "core-service": "",
+    "notification-service": ""
+  },
+  "dropRecords": {
+    "S26.4": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/main/specs/issue-307-k8s-native-platform/architecture.md#adr-52-traefik-is-the-edge-behind-the-tunnel"
+  },
+  "parityExceptions": {},
+  "parityCheck": "",
+  "paritySignature": "",
+  "phases": [
+    {
+      "id": "P0",
+      "name": "Decide",
+      "exitStory": "S0.7",
+      "epics": [
+        "E0",
+        "E21",
+        "E25",
+        "E26",
+        "E28",
+        "E30",
+        "E31"
+      ],
+      "ledger": false,
+      "entry": [
+        {
+          "id": "P0-N1",
+          "text": "The strategy is approved.",
+          "stories": [],
+          "fact": "Merged with pull request 311 on 2026-12-12.",
+          "record": "https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/311"
+        }
+      ],
+      "exit": [
+        {
+          "id": "P0-X1",
+          "text": "The no-data decision is recorded: every service starts empty.",
+          "stories": [
+            "S30.3"
+          ],
+          "fact": "Owner decision of 2026-12-12. The record is in p0-records.md; keep or drop of the AWS load test scripts is open.",
+          "record": null
+        },
+        {
+          "id": "P0-X2",
+          "text": "The human steps H1 to H8 are done or have a date.",
+          "stories": [
+            "S39.2"
+          ],
+          "fact": "H1 to H5 and H8 are done. H6 (mail relay) and H7 (two custodians) are open, and some dates are missing.",
+          "record": ""
+        },
+        {
+          "id": "P0-X3",
+          "text": "The edge is chosen.",
+          "stories": [
+            "S26.5"
+          ],
+          "fact": "Traefik, ADR-52, accepted on 2026-12-22.",
+          "record": null
+        },
+        {
+          "id": "P0-X4",
+          "text": "The ledger is under 125 USD a month with VAT and has no AWS line.",
+          "stories": [
+            "S30.4",
+            "S30.6"
+          ],
+          "fact": "93.22 USD as ordered, 112.91 USD at the worst rate. No invoice is recorded yet.",
+          "record": null
+        },
+        {
+          "id": "P0-X5",
+          "text": "The Contabo provider is pinned and guarded, and its grants are listed.",
+          "stories": [
+            "S38.1",
+            "S38.2"
+          ],
+          "fact": "The guard runs before every apply. The list of grants and the terms of three servers are missing.",
+          "record": null
+        },
+        {
+          "id": "P0-X6",
+          "text": "The home of the Pulumi state is proven: login, export and restore.",
+          "stories": [
+            "S39.4"
+          ],
+          "fact": "Cloudflare R2 replaced Pulumi Cloud on 2026-12-17. A restore check runs every day; it failed for test on 2026-12-25 (issue 937).",
+          "record": ""
+        },
+        {
+          "id": "P0-X7",
+          "text": "The move of the name servers is done and recorded.",
+          "stories": [
+            "S39.3"
+          ],
+          "fact": "Both zones answer from Cloudflare. The day of the move is not recorded.",
+          "record": null
+        },
+        {
+          "id": "P0-X8",
+          "text": "The permissions of the GitHub Apps match the plan.",
+          "stories": [
+            "S0.2"
+          ],
+          "fact": "The owner accepted the present split until the key of vilnacrm-app moves, at the latest on 2026-12-31.",
+          "record": null
+        }
+      ],
+      "signature": ""
+    },
+    {
+      "id": "P1",
+      "name": "Clusters and platform",
+      "exitStory": "S0.9",
+      "epics": [
+        "E1",
+        "E2",
+        "E3",
+        "E4",
+        "E5",
+        "E6",
+        "E7",
+        "E22",
+        "E23",
+        "E27",
+        "E29",
+        "E38",
+        "E39"
+      ],
+      "ledger": true,
+      "entry": [],
+      "exit": [
+        {
+          "id": "P1-X1",
+          "text": "One pipeline takes empty accounts to the holding page in 2 hours or less, and a second run changes nothing.",
+          "stories": [
+            "S39.7",
+            "S39.10",
+            "S39.11"
+          ],
+          "fact": "The clusters were built in steps between 2026-12-20 and 2026-12-23. The way from empty accounts was never timed.",
+          "record": ""
+        },
+        {
+          "id": "P1-X2",
+          "text": "The destroy-and-recreate drill on the rehearsal node is recorded.",
+          "stories": [
+            "S39.11"
+          ],
+          "fact": "The rehearsal node was reinstalled on 2026-12-21, not from empty accounts.",
+          "record": ""
+        },
+        {
+          "id": "P1-X3",
+          "text": "Test is healthy for 72 hours in a row: every Application Healthy, no critical alert.",
+          "stories": [],
+          "fact": "No record. Monitoring runs in test since 2026-12-23, but no alert reaches a person yet.",
+          "record": "",
+          "window": {
+            "hours": 72,
+            "from": "",
+            "to": "",
+            "breaches": []
+          }
+        },
+        {
+          "id": "P1-X4",
+          "text": "The five first-week acceptance tests have passed.",
+          "stories": [
+            "S38.10"
+          ],
+          "fact": "No test has a record. The servers stay on the monthly term until then.",
+          "record": ""
+        },
+        {
+          "id": "P1-X5",
+          "text": "A PostgreSQL restore to a timestamp passes in test and prod.",
+          "stories": [
+            "S2.8",
+            "S22.1"
+          ],
+          "fact": "There is no database in the clusters. A restore to a timestamp passed in k3d on 2026-12-24 (pull request 905).",
+          "record": ""
+        },
+        {
+          "id": "P1-X6",
+          "text": "A full restore from R2 onto the rehearsal node works.",
+          "stories": [],
+          "fact": "Only the etcd snapshots and the Pulumi state are in R2 today.",
+          "record": "",
+          "doneBy": "S1.13"
+        },
+        {
+          "id": "P1-X7",
+          "text": "The Kafka drill passes: loss of the node and producing the outbox again.",
+          "stories": [
+            "S5.4"
+          ],
+          "fact": "Kafka is on main since 2026-12-26 (pull request 902), off in test and prod.",
+          "record": ""
+        },
+        {
+          "id": "P1-X8",
+          "text": "The kafka-provision Job runs twice without a change, a SCRAM login works, an ACL refuses a write outside the prefix.",
+          "stories": [
+            "S27.2",
+            "S27.3",
+            "S27.4",
+            "S5.6"
+          ],
+          "fact": "On main since 2026-12-26 (pull request 902), tested in k3d.",
+          "record": null
+        },
+        {
+          "id": "P1-X9",
+          "text": "A test flag evaluates through the relay.",
+          "stories": [
+            "S9.6",
+            "S23.2"
+          ],
+          "fact": "The relay is in pull request 924, off in test and prod.",
+          "record": null
+        },
+        {
+          "id": "P1-X10",
+          "text": "The node-loss drill passes on prod.",
+          "stories": [
+            "S29.3",
+            "S29.4"
+          ],
+          "fact": "Not done. Prod serves visitors, so it needs a quiet hour.",
+          "record": ""
+        },
+        {
+          "id": "P1-X11",
+          "text": "A restore of an etcd snapshot works.",
+          "stories": [
+            "S29.2"
+          ],
+          "fact": "Proven in containers (pull request 924), not on a server.",
+          "record": ""
+        },
+        {
+          "id": "P1-X12",
+          "text": "A signed image is admitted and an unsigned one is refused.",
+          "stories": [
+            "S6.4"
+          ],
+          "fact": "The policy controller is on main, off in test and prod.",
+          "record": null
+        },
+        {
+          "id": "P1-X13",
+          "text": "A denied connection from pod to pod fails.",
+          "stories": [
+            "S7.3",
+            "S4.4"
+          ],
+          "fact": "The k3d end-to-end test of the tenancy shows it on every change of the platform files.",
+          "record": null
+        },
+        {
+          "id": "P1-X14",
+          "text": "The umbrella chart installs on kind and k3d in CI.",
+          "stories": [
+            "S23.1"
+          ],
+          "fact": "It installs. PostgreSQL, Kafka and flags are not in it yet.",
+          "record": null
+        },
+        {
+          "id": "P1-X15",
+          "text": "A dry run of Rollouts gives good, bad and no data with the right result.",
+          "stories": [
+            "S8.9"
+          ],
+          "fact": "The three results are proven in k3d, not in prod.",
+          "record": null
+        }
+      ],
+      "signature": ""
+    },
+    {
+      "id": "P2",
+      "name": "Website first, then the pilots",
+      "exitStory": "S0.10",
+      "epics": [
+        "E8",
+        "E9",
+        "E10",
+        "E12",
+        "E16",
+        "E17",
+        "E19",
+        "E36",
+        "E37"
+      ],
+      "ledger": false,
+      "entry": [],
+      "exit": [
+        {
+          "id": "P2-X1",
+          "text": "The website serves from prod through the promotion path, with the probes of the first serve and the start of its 7-day window; every breach since then is listed with its fix.",
+          "stories": [
+            "S19.6"
+          ],
+          "fact": "It serves since 2026-12-23. The record of the first serve is empty, and issue 608 of the website names a release of 2026-12-24 that was put back.",
+          "record": ""
+        },
+        {
+          "id": "P2-X2",
+          "text": "The two pilots, api-gateway-service and notification-service, are promoted only through git.",
+          "stories": [
+            "S17.8"
+          ],
+          "fact": "Neither runs in a cluster.",
+          "record": ""
+        },
+        {
+          "id": "P2-X3",
+          "text": "A failed prod commit stays blocked, and the drills for abort, reset, block and hold are recorded.",
+          "stories": [
+            "S8.8",
+            "S17.9"
+          ],
+          "fact": "The hold worked for real on 2026-12-24 (issue 608 of the website). The drills have no times.",
+          "record": ""
+        },
+        {
+          "id": "P2-X4",
+          "text": "The soak of a release restarts with its revision.",
+          "stories": [
+            "S8.6"
+          ],
+          "fact": "The soak works. Two criteria of the story have no code.",
+          "record": null
+        },
+        {
+          "id": "P2-X5",
+          "text": "Test reports its status for the commit that it serves.",
+          "stories": [
+            "S8.4"
+          ],
+          "fact": "",
+          "record": null
+        },
+        {
+          "id": "P2-X6",
+          "text": "The end-to-end suite of all services runs on test.",
+          "stories": [
+            "S36.3"
+          ],
+          "fact": "In pull request 926, switched off.",
+          "record": null
+        },
+        {
+          "id": "P2-X7",
+          "text": "Every policy refuses, also for the platform add-ons.",
+          "stories": [
+            "S6.6"
+          ],
+          "fact": "RBAC and external addresses refuse. Pods and Secrets only warn.",
+          "record": null
+        },
+        {
+          "id": "P2-X8",
+          "text": "The allowed connections work under the network policies: metrics, logs, the route Job, a backup to R2.",
+          "stories": [],
+          "fact": "No record for a backend. The metrics of the website arrive.",
+          "record": ""
+        },
+        {
+          "id": "P2-X9",
+          "text": "The chart is pinned by digest.",
+          "stories": [
+            "S8.2"
+          ],
+          "fact": "",
+          "record": null
+        },
+        {
+          "id": "P2-X10",
+          "text": "The capacity of the gateway is measured.",
+          "stories": [
+            "S16.10"
+          ],
+          "fact": "Not measured on the servers.",
+          "record": ""
+        },
+        {
+          "id": "P2-X11",
+          "text": "The shadow canary, the experiments and the QA hooks were rehearsed in test and prod.",
+          "stories": [
+            "S37.21"
+          ],
+          "fact": "Code in pull request 927, switched off.",
+          "record": ""
+        }
+      ],
+      "signature": ""
+    },
+    {
+      "id": "P3",
+      "name": "Backend services",
+      "exitStory": "S0.11",
+      "epics": [
+        "E13",
+        "E14",
+        "E15",
+        "E24",
+        "E32",
+        "E33",
+        "E34"
+      ],
+      "ledger": true,
+      "entry": [
+        {
+          "id": "P3-N1",
+          "text": "The five security issues of core-service (330, 332, 335, 343, 344) are closed.",
+          "stories": [],
+          "fact": "The code is on main. The state of the issues was not readable for this check.",
+          "record": "",
+          "doneBy": "S15.1"
+        }
+      ],
+      "exit": [
+        {
+          "id": "P3-X1",
+          "text": "The end-to-end suites are green in test.",
+          "stories": [
+            "S14.13",
+            "S15.8"
+          ],
+          "fact": "No backend runs in test.",
+          "record": ""
+        },
+        {
+          "id": "P3-X2",
+          "text": "Both services serve prod behind a flag, for the QA cohort only.",
+          "stories": [
+            "S14.13",
+            "S15.8"
+          ],
+          "fact": "Not started.",
+          "record": ""
+        },
+        {
+          "id": "P3-X3",
+          "text": "Load, soak and memory are inside the budget.",
+          "stories": [
+            "S14.13",
+            "S15.8",
+            "S30.5"
+          ],
+          "fact": "No figures from the servers.",
+          "record": ""
+        },
+        {
+          "id": "P3-X4",
+          "text": "Each service runs on PostgreSQL, and its migrations run on an empty database.",
+          "stories": [
+            "S32.4",
+            "S33.10"
+          ],
+          "fact": "core-service moved to Doctrine ORM, user-service was rewritten in Rust. Both test on PostgreSQL 19.",
+          "record": null
+        },
+        {
+          "id": "P3-X5",
+          "text": "The Citus check is green.",
+          "stories": [
+            "S34.3"
+          ],
+          "fact": "It runs in CI on PostgreSQL 18, because Citus has no version for 19.",
+          "record": null
+        },
+        {
+          "id": "P3-X6",
+          "text": "No SQS, EMF or AWS SDK is left in the services.",
+          "stories": [
+            "S14.5",
+            "S15.4"
+          ],
+          "fact": "user-service has none. core-service still has symfony/amazon-sqs-messenger in composer.json.",
+          "record": null
+        },
+        {
+          "id": "P3-X7",
+          "text": "The weekly restore drill runs, and prod runs the PostgreSQL version that the owner decided.",
+          "stories": [
+            "S22.3",
+            "S2.9"
+          ],
+          "fact": "In pull requests 905 and 924, off.",
+          "record": ""
+        },
+        {
+          "id": "P3-X8",
+          "text": "The allowed connections of each service work under the network policies.",
+          "stories": [
+            "S14.13"
+          ],
+          "fact": "Not started.",
+          "record": ""
+        },
+        {
+          "id": "P3-X9",
+          "text": "No temporary restore role or Job is left.",
+          "stories": [],
+          "fact": "To be checked in the clusters at the end of the phase.",
+          "record": ""
+        }
+      ],
+      "signature": ""
+    },
+    {
+      "id": "P4",
+      "name": "crm and hardening",
+      "exitStory": "S0.12",
+      "epics": [
+        "E18",
+        "E20"
+      ],
+      "ledger": false,
+      "entry": [],
+      "exit": [
+        {
+          "id": "P4-X1",
+          "text": "The first serve of the crm is recorded, with its date and probes.",
+          "stories": [
+            "S18.6"
+          ],
+          "fact": "The crm serves in prod since 2026-12-25, 23:38 Asia/Tbilisi; docs/crm-launch.md has the probes.",
+          "record": ""
+        },
+        {
+          "id": "P4-X2",
+          "text": "Seven days in a row without a breach of the objectives of either site, counted from the last first serve.",
+          "stories": [],
+          "fact": "Not before 2027-01-01, if the crm served on 2026-12-25 and nothing breaks.",
+          "record": "",
+          "window": {
+            "hours": 168,
+            "from": "",
+            "to": "",
+            "breaches": []
+          }
+        },
+        {
+          "id": "P4-X3",
+          "text": "Every breach of the website since 2026-12-23 is listed with its fix.",
+          "stories": [],
+          "fact": "Release 89bf7495 of 2026-12-24 was put back (issue 608 of the website). Its cause is open.",
+          "record": ""
+        }
+      ],
+      "signature": ""
+    },
+    {
+      "id": "P5",
+      "name": "Close-out",
+      "exitStory": "S0.13",
+      "epics": [
+        "E11"
+      ],
+      "ledger": true,
+      "entry": [],
+      "exit": [
+        {
+          "id": "P5-X1",
+          "text": "The five old repositories are archived.",
+          "stories": [
+            "S11.8"
+          ],
+          "fact": "None is archived. 9 open items are left in them.",
+          "record": ""
+        },
+        {
+          "id": "P5-X2",
+          "text": "No workflow names an AWS secret or ECR.",
+          "stories": [
+            "S11.2",
+            "S11.4"
+          ],
+          "fact": "Pull request 922 lists what is left and the steps of the owner.",
+          "record": null
+        },
+        {
+          "id": "P5-X3",
+          "text": "No active reference to AWS or a Terraform state is left.",
+          "stories": [
+            "S11.9"
+          ],
+          "fact": "Pull request 922 removes the last ones of this repository.",
+          "record": null
+        },
+        {
+          "id": "P5-X4",
+          "text": "The owner has signed the parity matrix.",
+          "stories": [
+            "S36.44"
+          ],
+          "fact": "See the parity section of this page.",
+          "record": ""
+        }
+      ],
+      "signature": ""
+    }
+  ]
+}

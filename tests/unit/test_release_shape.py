@@ -54,6 +54,7 @@ class Api:
         self.released = [OLD, NEW]
         self.truncated = ""
         self.reads: list[str] = []
+        self.checks = ["flags / Flags lint"]
 
     @staticmethod
     def commit(sha: str, *parents: str) -> dict[str, Any]:
@@ -83,6 +84,10 @@ class Api:
             }
         if path == "git/ref/heads/main":
             return {"ref": "refs/heads/main", "object": {"type": "commit", "sha": MAIN}}
+        if path == "rules/branches/main?per_page=100":
+            checks = [{"context": x, "integration_id": 15368} for x in self.checks]
+            parameters = {"required_status_checks": checks}
+            return [{"type": "required_status_checks", "parameters": parameters}]
         if path.startswith("compare/"):
             return self._compare(*path.removeprefix("compare/").split("..."))
         if path.startswith("git/trees/"):
@@ -276,6 +281,52 @@ def test_the_app_may_do_nothing_but_one_release(
     change(api)
     code, text = run(api, capsys, tmp_path)
     assert code == 1 and reason in text
+
+
+FLAGS = "deploy/flags/test.yaml"
+
+
+@pytest.fixture
+def kill(api: Api) -> Api:
+    """A kill of the App: one commit to one flag file that exists."""
+    for commit in (MAIN, BASE):
+        api.trees[commit][FLAGS] = ("100644", "old")
+    api.trees[HEAD] = {**api.trees[BASE], FLAGS: ("100644", "new")}
+    return api
+
+
+def test_a_kill_of_the_app_passes(kill: Api, capsys: Any, tmp_path: Path) -> None:
+    assert run(kill, capsys, tmp_path) == (0, "releases nothing\n")
+    assert (tmp_path / OUTPUT).read_text() == "release=false\n"
+
+
+def without_flags_on_main(api: Api) -> None:
+    for commit in (MAIN, BASE):
+        del api.trees[commit][FLAGS]
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (lambda a: a.checks.clear(), "does not require flags / Flags lint"),
+        (second_commit, "exactly one commit"),
+        (lambda a: a.put("src/b.ts", "x"), "changes only one file"),
+        (lambda a: a.put(rr.RELEASE_PATH, record(NEW)), "changes only one file"),
+        (lambda a: a.put("deploy/flags/prod.yaml", "x"), "changes only one file"),
+        (lambda a: a.trees[HEAD].pop(FLAGS), "ordinary file"),
+        (lambda a: a.put(FLAGS, "new", "120000"), "ordinary file"),
+        (without_flags_on_main, "exists already"),
+        # The branch starts at an old commit, and main has another flag file by now.
+        (lambda a: a.trees[MAIN].update({FLAGS: ("100644", "x")}), "changed on main"),
+        (lambda a: a.trees[MAIN].pop(FLAGS), "changed on main"),
+    ],
+)
+def test_the_app_may_do_nothing_but_one_kill(
+    kill: Api, capsys: Any, tmp_path: Path, change: Any, reason: str
+) -> None:
+    change(kill)
+    code, text = run(kill, capsys, tmp_path)
+    assert code == 1 and reason in text, text
 
 
 def test_the_release_must_be_newer_than_the_one_on_main_now(

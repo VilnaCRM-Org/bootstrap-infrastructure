@@ -18,6 +18,11 @@ on:
       - R2 Backup Inventory
       - Release PR
       - Promote
+      - Cross-service E2E
+      - Deploy Status
+      - Runner Minutes
+      - Experiments Registry
+      - Shadow Token Rotation
     types: [completed]
 
 concurrency:

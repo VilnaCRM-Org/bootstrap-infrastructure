@@ -219,6 +219,7 @@ def test_success_runs_every_check_and_writes_report(
         *(f"LC{n:03d}" for n in range(1, 8)),
         "LC011",
         "LC012",
+        "LC013",
         *(f"LC{n:03d}" for n in range(8, 11)),
     ]
     assert all(item["findings"] == 0 for item in data["checks"])
@@ -804,7 +805,7 @@ def test_findings_do_not_stop_later_checks(
     code, out = run(repo, runner)
     assert code == 1
     assert only_rules(out) == ["LC003", "LC004", "LC009"]
-    assert len(report_of(out)["checks"]) == 12
+    assert len(report_of(out)["checks"]) == 13
 
 
 def test_tool_install_failure_exits_3_with_a_report(
@@ -1566,7 +1567,7 @@ def test_library_version_matches_every_consumer_dependency() -> None:
     version = yaml.safe_load((LIBRARY / "Chart.yaml").read_text(encoding="utf-8"))[
         "version"
     ]
-    assert version == "0.9.0"
+    assert version == "0.12.0"
     for name in ("vilna-service-consumer", "vilna-service-aliased-consumer"):
         chart = yaml.safe_load(
             (ROOT / "tests/charts" / name / "Chart.yaml").read_text(encoding="utf-8")

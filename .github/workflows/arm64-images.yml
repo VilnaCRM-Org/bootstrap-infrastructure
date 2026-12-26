@@ -1,0 +1,61 @@
+name: Base images on arm64
+
+# S24.1 (#612). Proves that our base images start on arm64 and load their native extension.
+# The clusters are amd64: this protects developers and clients on arm64 and gates no release.
+# No secret and no write permission.
+
+on:
+  pull_request:
+    paths:
+      - tests/fixtures/arm64/**
+      - scripts/arm64_images.py
+      - .github/workflows/arm64-images.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  manifests:
+    name: Every base image has an arm64 build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Ask the registries
+        run: python3 -I scripts/arm64_images.py
+
+  smoke:
+    name: Start ${{ matrix.image }} on arm64
+    needs: manifests
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [frankenphp, node, rust, static-web-server]
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Build and run the smoke test without emulation
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == aarch64 ]] || { echo "::error::this runner is not arm64"; exit 1; }
+          docker build --platform linux/arm64 --target smoke --progress=plain "tests/fixtures/arm64/$IMAGE"

@@ -132,7 +132,7 @@ The Cloudflare Tunnel, the Access policies for admin `kubectl`, the in-cluster
 ingress connector and the Contabo VNC break-glass runbook are in
 [Cloudflare Tunnel and Access](cloudflare-access.md).
 What the owner and AI agents may read in a cluster, and the emergency access with `kubectl`, is in [Looking into the clusters](kube-access.md).
-The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it. [Automatic releases](automatic-releases.md) has the settings for releases without a person.
+The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it. [Automatic releases](automatic-releases.md) has the settings for releases without a person, and [Test gates](test-gates.md) the gates that are still off.
 
 The signature check of images in the cluster (prepared, off) is in [Image signatures](image-signatures.md), the check without internet access in [Offline signatures](offline-signatures.md).
 The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).
@@ -189,6 +189,9 @@ Continuous integration runs automatically on every pull request. You can also va
 
 ## Kubernetes Platform
 
+- [Local development cluster](local-cluster.md) starts the platform with the website and
+  the CRM on your computer (`make stack-up`), and installs a service pull request into a
+  throwaway cluster.
 - [Platform versions](platform-versions.md) describes `platform/versions.yaml`,
   the pin rules and `make test-platform-versions`.
 - [Platform tenancy](platform-tenancy.md) describes the tenant catalog, the
@@ -205,8 +208,22 @@ Continuous integration runs automatically on every pull request. You can also va
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
+- [Edge protection and logs](edge-and-logs.md) describes the prepared Cloudflare rules, access log,
+  log store, archive and API audit log, all off, with the order to turn them on.
+- [Phase gates](phase-gates.md) describes the state of each story, the gates of the phases and
+  the lists of issues to close.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
+- [Backend launch](backend-launch.md) lists what the four backend services need, who delivers it,
+  whether it fits, and the order in which they are switched on in test. All of it is off.
 - [CRM launch](crm-launch.md) is the order of all steps for the second service, `crm`, with the way back.
+- [Shadow canary](shadow-canary.md) lets only tests reach a new version before its first
+  visitor: the guard, the tokens and the order to switch it on. All of it is off.
+- [QA hooks](qa-hooks.md) describes how a QA run reports a fault and stops an experiment, the
+  Apps and tokens behind it, synthetic tenants and the rehearsal. All of it is off.
+- [Experiments](experiments.md) has the rules for flag files, the kill of an experiment and the
+  list of all experiments. All of it is off.
+- [Flag events](flag-events.md) describes the way of an evaluation into Kafka and the A/B analysis that ends a harmful
+  experiment. All of it is off.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.
@@ -218,6 +235,14 @@ Continuous integration runs automatically on every pull request. You can also va
 - [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).
+
+- [Age and upgrades of Kubernetes](k3s-upgrades.md) describes the 90-day rule, the record of
+  upgrades and the wait between test and prod.
+- [Route registration](route-registration.md) describes how the routes of a service get into
+  the API gateway, the contract of the client and how to switch it on. It is off.
+- [Promotion of the platform](platform-promotion.md) describes how platform changes could wait
+  in test first. It is off, and the owner decides.
+- [Platform components](platform-components.md) lists version, licence and language of each component.
 
 ## SRE Operations
 

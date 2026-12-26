@@ -409,12 +409,16 @@ bootstrap-infrastructure/
     vilna-service/                 library chart (helm-unittest), public OCI
     vilna-platform/                umbrella chart for any cluster
   contracts/event-envelope/        Kafka envelope JSON schema
+  Tiltfile                         local cluster, includes deploy/Tiltfile of each checkout
   local/
     k3d/cluster.yaml
-    Tiltfile
-    services.yaml
+    services.yaml                  services with their sibling checkouts
+    platform/                      slim values, merged into the snapshot that Argo CD reads
+    cluster/                       git server; applied by the script
+    api/                           stand-in for the gateway until its image is published
   .github/workflows/
     service-publish.yml  service-ci.yml  service-promote.yml  service-rollback.yml
+    service-install.yml  local-cluster.yml
     library-chart.yml  platform-ci.yml  pulumi-*.yml
   docs/{adr,runbooks}/
 ```
@@ -435,7 +439,7 @@ bootstrap-infrastructure/
       tests/                        helm-unittest
     routes/<service>.json           gateway route set
     flags/{test,prod}.yaml          GO Feature Flag definitions
-    Tiltfile                        fragment
+    Tiltfile                        fragment, included by the root Tiltfile
   .github/workflows/
     ci.yml  publish.yml  promote.yml
 ```

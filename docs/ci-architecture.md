@@ -15,19 +15,33 @@ Docker-backed pull request checks use the same Docker workspace and the same
 
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
-| `pr-checks.yml` | `make test-pulumi`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
+| `pr-checks.yml` | `make test-pulumi`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache. `Components (Go and Rust)` runs `make test-github-verify` and `make test-ab-analysis`, only when a pull request changes `components/**` |
 | `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e matrix, with the draft semantics below; also runs on `ready_for_review`. The e2e matrix runs only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`) |
 | `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
 | `canary-e2e.yml` | `make test-platform-cluster CLUSTER=canary` | Canary E2E (k3d), about an hour, nightly and by `workflow_dispatch` only. Run it by hand on the branch before a merge that changes the analysis, the Rollout templates or the load (see [Canary run](platform-tree.md#canary-run)) |
-| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)` or `R2 Backup Inventory` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out |
+| `local-cluster.yml` | `tests/e2e/local_cluster_e2e.py` | Informational: starts the [local cluster](local-cluster.md) on a clean runner, runs Tilt, three installs that must fail, and the whole product with stand-ins for the services without an image; only when a file that it uses changes, also on drafts |
+| `service-install.yml` | `scripts/platform_local.py install` | Reusable: installs the chart of a service pull request into a throwaway k3d cluster ([Service pull requests](local-cluster.md#service-pull-requests)) |
+| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 Backup Inventory`, `Cross-service E2E`, `Deploy Status`, `Runner Minutes`, `Experiments Registry` or `Shadow Token Rotation` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
+| `runner-minutes.yml` | `scripts/runner_minutes.py` | Once a month: the [minutes of the GitHub runners](#runner-minutes) as information. Off by default |
+| `qa-finding.yml` | `scripts/qa_finding.py` | Turns a finding of a QA run into one issue (see [QA hooks](qa-hooks.md)). Off by default |
+| `flag-kill.yml` | `scripts/flag_kill.py`, `scripts/flag_kill_pr.py` | Kills one experiment of a service with a pull request (see [Experiments](experiments.md#kill-an-experiment)). Off by default |
+| `shadow-token-rotation.yml` | `scripts/shadow_token_rotation.py` | Rotates one token of the [shadow canary](shadow-canary.md#rotate-with-the-workflow) after an approval, and fails daily when one is older than 30 days. Off by default |
+| `experiments-registry.yml` | `scripts/experiments_registry.py` | Publishes the [list of all experiments](experiments.md#the-registry) every 30 minutes and after a kill. Off by default |
+| `flags-lint.yml` | `scripts/flags_lint.py` | Reusable: a service calls it to check its [flag files](experiments.md#the-check-in-a-service) |
+| `deployed-verify.yml` | `scripts/deployed_verify.py` | Reusable: runs the suites of a service against its [deployed site](test-gates.md#suites-against-the-deployed-site-s373-s362-s365) |
+| `deploy-status.yml` | `scripts/deploy_status.py` | Writes the [statuses](test-gates.md#commit-statuses) of a released commit once an hour. Off by default |
+| `cross-service-e2e.yml` | `scripts/cross_service_e2e.py` | The [suite across the services](test-gates.md#cross-service-suite-s363) in test. Off by default |
+| `arm64-images.yml` | `scripts/arm64_images.py` | Starts the base images on arm64, only when their fixtures change |
+| `platform-upkeep.yml` | `scripts/k3s_upgrades.py`, `scripts/addon_exemptions.py` | Age of Kubernetes (a warning) and the [register of exemptions](../platform/addon-exemptions.yaml), only when the platform changes |
 | `messaging-e2e.yml` | `make test-platform-messaging` | Messaging drills (k3d), the drills of [Kafka](kafka.md#drills) and Valkey, about half an hour. Runs on pull requests that change the two add-ons and by `workflow_dispatch`. Not a required check |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
+| `service-publish.yml`, `service-ci.yml`, `service-rules.yml`, `release-pr.yml`, `promote.yml`, `service-rollback.yml` | the scripts that each names | The release of a service ([Service release](service-release.md), [Service publish](service-publish.md)) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
 
 The workflows for servers, clusters and releases are not in this table. Start with
-[Contabo provider](contabo-provider.md), [Service release](service-release.md) and
+[Contabo provider](contabo-provider.md), [Service release](service-release.md), [Test gates](test-gates.md) and
 [GitHub Actions secrets](github-actions-secrets.md).
 
 ### Required checks
@@ -84,6 +98,21 @@ contending on the same branch after rapid pushes.
 Every CI job declares `timeout-minutes`. Fast suites fail fast; slower suites
 such as mutation testing and the full local battery are allowed more time but
 still remain bounded.
+
+### Runner minutes
+
+`runner-minutes.yml` lists the minutes of the GitHub-hosted runners for each repository and workflow in the summary of its run. The minutes cost $0 on
+public repositories (decision of the owner, 2026-12-12). So there is no cap, and the report stops no run.
+
+- The minutes are an estimate: the number of runs, times the mean of up to 3 of the newest 100 runs.
+- A repository without data is `unmeasured`, never zero.
+- A repository that is not public any more gets an issue here, because its minutes are not free. A renamed or deleted one looks the same.
+- The list of repositories is in `scripts/runner_minutes.py`.
+- `python3 scripts/runner_minutes.py --section` prints the same as a section for the cost report of
+  S36.39 ([pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924)). It is
+  no line of the ledger.
+
+It is off until the repository variable `RUNNER_MINUTES_ENABLED` is `true`. A maintainer can start it by hand for another month.
 
 ### Minimal Permissions
 

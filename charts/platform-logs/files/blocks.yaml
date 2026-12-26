@@ -1,0 +1,130 @@
+# Vector configuration of the pod `edge-blocks` (S36.10). Cloudflare answers a blocked
+# request itself, so nothing in the cluster sees it. This pod asks the analytics API of
+# Cloudflare for the security events of the zone, counts them for vmagent, and prints one
+# line for each. The collector of the node reads the line like that of any other pod.
+# The query leaves out the path, the query string, the client address and the user agent.
+secret:
+  cloudflare:
+    type: directory
+    path: /etc/cloudflare
+    # A line break at the end would make the token invalid.
+    remove_trailing_whitespace: true
+sources:
+  api:
+    type: http_client
+    endpoint: https://api.cloudflare.com/client/v4/graphql
+    method: POST
+    auth:
+      strategy: bearer
+      token: SECRET[cloudflare.token]
+    scrape_interval_secs: 300
+    scrape_timeout_secs: 30
+    # The last hour each time, so that a late event or a short outage leaves no gap. What
+    # was seen before is dropped below. In a flood only the newest 2000 events arrive.
+    body:
+      type: vrl
+      value: |-
+        since = format_timestamp!(from_unix_timestamp!(to_unix_timestamp(now()) - 3600), "%Y-%m-%dT%H:%M:%SZ")
+        encode_json({"query": "{viewer{zones(filter:{zoneTag:\"${ZONE_ID}\"}){firewallEventsAdaptive(limit:2000,orderBy:[datetime_DESC],filter:{datetime_geq:\"" + since + "\"}){action clientCountryName clientRequestHTTPHost clientRequestHTTPMethodName datetime edgeResponseStatus rayName ruleId rulesetId sampleInterval source}}}}"})
+  metrics:
+    type: internal_metrics
+    scrape_interval_secs: 30
+transforms:
+  # One event says that the answer was good, and one follows for each blocked request.
+  answers:
+    type: remap
+    inputs: [api]
+    drop_on_error: true
+    drop_on_abort: true
+    source: |-
+      answer = parse_json!(string!(.message))
+      # Cloudflare sends 200 also for a refused query.
+      events, problem = array(answer.data.viewer.zones[0].firewallEventsAdaptive)
+      if problem != null {
+        reason = truncate(to_string(answer.errors[0].message) ?? "no zone in the answer", 200)
+        log("Cloudflare refused the query: " + reason, level: "warn")
+        abort
+      }
+      lines = [{"poll": true}]
+      for_each(events) -> |_i, item| {
+        # The zone also reports requests that went on: logged, skipped, a solved challenge.
+        action = to_string(item.action) ?? ""
+        stopped = !match(action, r'^(?:log|skip|allow|bypass|simulate)$|solved|bypassed|skipped')
+        # A client chooses the host and the method.
+        host = downcase(to_string(item.clientRequestHTTPHost) ?? "")
+        if !match(host, r'^[a-z0-9.-]{1,253}$') { host = "other" }
+        method = to_string(item.clientRequestHTTPMethodName) ?? ""
+        if !match(method, r'^[A-Z]{1,10}$') { method = "other" }
+        seen = to_int(item.sampleInterval) ?? 1
+        if seen < 1 { seen = 1 }
+        if stopped {
+          lines = push(lines, compact({
+            "time": item.datetime,
+            "host": host,
+            "method": method,
+            "status": item.edgeResponseStatus,
+            "country": item.clientCountryName,
+            "trace_id": item.rayName,
+            "action": action,
+            "source": item.source,
+            "rule": item.ruleId,
+            "ruleset": item.rulesetId,
+            "requests": seen
+          }))
+        }
+      }
+      . = lines
+  good_answers:
+    type: filter
+    inputs: [answers]
+    condition: .poll == true
+  events:
+    type: filter
+    inputs: [answers]
+    condition: exists(.time)
+  new_events:
+    type: dedupe
+    inputs: [events]
+    fields:
+      match: [time, trace_id, rule, source, action]
+    cache:
+      num_events: 5000
+  counters:
+    type: log_to_metric
+    inputs: [new_events]
+    metrics:
+      - type: counter
+        name: edge_blocked_requests_total
+        field: requests
+        increment_by_value: true
+        tags:
+          host: "{{ host }}"
+          action: "{{ action }}"
+          source: "{{ source }}"
+  answer_counter:
+    type: log_to_metric
+    inputs: [good_answers]
+    metrics:
+      - type: counter
+        name: edge_blocks_answers_total
+        field: poll
+  # A client can send any name below the domain, and each one would be a new series.
+  few_series:
+    type: tag_cardinality_limit
+    inputs: [counters]
+    mode: exact
+    value_limit: 30
+    limit_exceeded_action: drop_tag
+sinks:
+  lines:
+    type: console
+    inputs: [new_events]
+    target: stdout
+    encoding:
+      codec: json
+  metrics_endpoint:
+    type: prometheus_exporter
+    inputs: [few_series, answer_counter, metrics]
+    address: 0.0.0.0:9598
+    # Longer than the time between two answers, so that a counter does not vanish.
+    flush_period_secs: 86400

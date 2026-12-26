@@ -14,8 +14,10 @@ on:
       - platform/versions.yaml
       - platform/signing/**
       - docs/client-install.md
+      - docs/platform-components.md
       - docs/runbooks/**
       - scripts/_bundle_images.py
+      - scripts/_component_languages.py
       # SIGNER_FLOOR: a raised floor must also fail on an old commit in platform/signing.
       - scripts/_release_signatures.py
       - scripts/platform_bundle.py

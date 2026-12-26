@@ -1,0 +1,50 @@
+name: Platform upkeep
+
+# S4.5 and S4.8. The age of Kubernetes and the order of its upgrades, and how the add-ons
+# run compared with the register of exemptions. No secret, no cluster and no write
+# permission. The age is a warning until the owner has decided the upgrade
+# (docs/k3s-upgrades.md); then `--warn` goes away.
+
+on:
+  pull_request:
+    paths:
+      - platform/addons/**
+      - platform/addon-exemptions.yaml
+      - platform/k3s-upgrades.yaml
+      - platform/versions.yaml
+      - pulumi/clusters/k3s-pin.json
+      - scripts/addon_exemptions.py
+      - scripts/k3s_upgrades.py
+      - .github/workflows/platform-upkeep.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  upkeep:
+    name: Kubernetes age and add-on exemptions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Install the pinned helm
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Check the age of Kubernetes and the order of its upgrades
+        run: python3 -I scripts/k3s_upgrades.py check --warn
+      - name: Compare the add-ons with the register of exemptions
+        run: python3 -I scripts/addon_exemptions.py

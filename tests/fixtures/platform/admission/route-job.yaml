@@ -1,0 +1,84 @@
+# The Job of the route registration as Argo Rollouts creates it from the library chart
+# (routeRegister, S7.7). scripts/platform_admission.py proves that the live policies admit
+# it on the disposable clusters, and refuse near misses. A unit test compares it with the
+# render of the chart. The image does not exist: it is sent as a dry run only.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: admission-probe
+  namespace: website-test
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: route-register
+        app.kubernetes.io/instance: x
+        app.kubernetes.io/managed-by: Helm
+        app.kubernetes.io/name: website-route-register
+        app.kubernetes.io/part-of: vilnacrm
+        vilna.io/egress-gateway-control: 'true'
+    spec:
+      restartPolicy: Never
+      serviceAccountName: website
+      priorityClassName: vilna-test
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: route-register
+          image: ghcr.io/vilnacrm-org/api-gateway-service@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          imagePullPolicy: IfNotPresent
+          command:
+            - gateway-routes
+            - apply
+          env:
+            - name: ROUTE_SERVICE
+              value: website
+            - name: ROUTE_FILE
+              value: /routes/routes.json
+            - name: ROUTE_GATEWAY_URL
+              value: http://api-gateway.api-gateway-test.svc.cluster.local:8081
+            - name: ROUTE_TOKEN_FILE
+              value: /var/run/secrets/gateway/token
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: routes
+              mountPath: /routes
+              readOnly: true
+            - name: token
+              mountPath: /var/run/secrets/gateway
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: routes
+          configMap:
+            name: website-routes
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: api-gateway
+                  expirationSeconds: 600
+                  path: token
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

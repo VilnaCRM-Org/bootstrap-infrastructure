@@ -12,6 +12,7 @@ cluster:
 sharedNamespaces:
   - edge
   - observability
+  - logs
 classes:
   observability:
     namespace: observability
@@ -33,6 +34,16 @@ classes:
   databases:
     namespace: databases
     ports: [5432]
+  # The mail catcher of the test cluster (platform/addons/mail-test). Prod has none, so
+  # there the class leads to a namespace that does not exist.
+  mail:
+    namespace: mail
+    ports: [1025, 8025]
+  # The log store victoria-logs (docs/edge-and-logs.md), one for each cluster.
+  logs:
+    namespace: logs
+    shared: true
+    ports: [9428]
   gateway-control:
     namespace: api-gateway
     ports: [8081]

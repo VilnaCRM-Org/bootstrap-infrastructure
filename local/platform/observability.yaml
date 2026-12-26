@@ -1,0 +1,2 @@
+# Not needed to work on a page, and no canary is judged here (docs/local-cluster.md).
+enabled: false

@@ -24,6 +24,12 @@ on:
         options:
           - website
           - crm
+          # Refused until the reviewed baseline and the mergers of the service are in
+          # scripts/_release_origin.py (docs/backend-launch.md).
+          - user-service
+          - notification-service
+          - core-service
+          - api-gateway-service
       source-sha:
         description: A published commit of main to release instead of the newest one.
         type: string
@@ -188,7 +194,9 @@ jobs:
           SERVICE: ${{ matrix.service }}
           # Anything but `true` leaves the merge to a person.
           AUTO_MERGE: ${{ vars.RELEASE_AUTO_MERGE }}
+          # Anything but `true` leaves the text of the pull request as it was.
+          LINK_CHECKS: ${{ vars.RELEASE_LINK_CHECKS }}
         run: |
           set -euo pipefail
-          python3 scripts/release_pr.py open --auto-merge "$AUTO_MERGE" \
+          python3 scripts/release_pr.py open --auto-merge "$AUTO_MERGE" --link-checks "$LINK_CHECKS" \
             --plan "$RUNNER_TEMP/plans/$SERVICE.json" --bot "$BOT" | tee -a "$GITHUB_STEP_SUMMARY"

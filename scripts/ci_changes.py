@@ -46,6 +46,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "platform/**",
         "contracts/**",
         "charts/**",
+        "local/**",
+        "Tiltfile",
+        "tests/fixtures/local/**",
         "scripts/platform_*.py",
         "scripts/_script_support.py",
         "tests/charts/**",
@@ -85,6 +88,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
         ".hadolint*",
     ),
     "service_publish": ("tests/fixtures/service-publish/**",),
+    # The Go and Rust programs. A change of their Make targets or of their job does
+    # not run them, to save runners. Run `make test-github-verify test-ab-analysis`
+    # by hand then. The format of the registry is part of the unit tests too.
+    "components": ("components/**",),
 }
 
 # Any of these changing means every group runs.
@@ -114,6 +121,12 @@ CLUSTER_RUN_ALL_PATTERNS: tuple[str, ...] = (
     "scripts/ci_changes.py",
 )
 
+# Groups that RUN_ALL_PATTERNS does not enable, each with its own list.
+NARROW_RUN_ALL: dict[str, tuple[str, ...]] = {
+    "cluster": CLUSTER_RUN_ALL_PATTERNS,
+    "components": (),
+}
+
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 Runner = Callable[..., "subprocess.CompletedProcess[bytes]"]
@@ -133,10 +146,9 @@ def classify(paths: Iterable[str]) -> dict[str, bool]:
     changed = list(paths)
     if any(_matches(path, RUN_ALL_PATTERNS) for path in changed):
         return {
-            name: name != "cluster"
-            or any(_matches(path, CLUSTER_RUN_ALL_PATTERNS) for path in changed)
-            or any(_matches(path, GROUPS["cluster"]) for path in changed)
-            for name in GROUPS
+            name: name not in NARROW_RUN_ALL
+            or any(_matches(path, NARROW_RUN_ALL[name] + patterns) for path in changed)
+            for name, patterns in GROUPS.items()
         }
     return {
         name: any(_matches(path, patterns) for path in changed)

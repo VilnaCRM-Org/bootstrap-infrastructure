@@ -1,0 +1,140 @@
+{{- $routes := .Values.images.routes }}
+{{- if and .Values.enabled $routes.images }}
+{{- $name := include "admission-policies.serviceName" . }}
+{{- $labels := "object.spec.template.metadata.labels" }}
+# The Job that registers the routes of a service in the API gateway (S7.7). Without an entry
+# in images.routes this policy does not exist, and vilna-tenancy-load-jobs refuses the Job of
+# Argo Rollouts. With one, that policy leaves the Jobs with this component label to this one,
+# whoever creates them.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-tenancy-route-jobs
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        vilna.io/tier: service
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  matchConditions:
+    - name: route-register
+      expression: >-
+        {{- include "admission-policies.hasRouteLabel" "object.spec.template" | nindent 8 }}
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: service
+      expression: >-
+        {{- $name | nindent 8 }}
+  validations:
+    - expression: >-
+        !has(variables.pod.initContainers) && size(variables.pod.containers) == 1 &&
+        variables.pod.containers.all(c,
+        c.image in {{ $routes.images | toJson | replace "\"" "'" }})
+      message: >-
+        a Job of the route registration may run only one container with an image of
+        images.routes in platform/addons/admission-policies, and no init container
+      reason: Forbidden
+    # The client proves who it is with the token of the service, so nothing else may start
+    # with it.
+    - expression: >-
+        variables.pod.containers.all(c, !has(c.args) &&
+        {{- if $routes.command }}
+        has(c.command) && c.command == {{ $routes.command | toJson | replace "\"" "'" }} &&
+        {{- else }}
+        !has(c.command) &&
+        {{- end }}
+        !has(c.lifecycle) && !has(c.livenessProbe) && !has(c.readinessProbe) &&
+        !has(c.startupProbe) && (!has(c.volumeMounts) || c.volumeMounts.all(m,
+        m.mountPath in ['/routes', '/tmp', '/var/run/secrets/gateway'])))
+      message: >-
+        a Job of the route registration may start only the command of images.routes with the
+        mount paths of the library chart, without args, hooks and probes
+      reason: Forbidden
+    - expression: >-
+        has(variables.pod.automountServiceAccountToken) &&
+        !variables.pod.automountServiceAccountToken &&
+        has(variables.pod.serviceAccountName) &&
+        variables.pod.serviceAccountName == variables.service
+      message: >-
+        a Job of the route registration must use the ServiceAccount of the service and set
+        automountServiceAccountToken to false
+      reason: Forbidden
+    - expression: >-
+        has(variables.pod.volumes) && variables.pod.volumes.all(v, has(v.emptyDir) ||
+        (has(v.configMap) && v.configMap.name == variables.service + '-routes') ||
+        (has(v.projected) && has(v.projected.sources) && v.projected.sources.all(s,
+        has(s.serviceAccountToken) && has(s.serviceAccountToken.audience) &&
+        s.serviceAccountToken.audience == 'api-gateway' &&
+        s.serviceAccountToken.expirationSeconds <= 600)))
+      message: >-
+        a Job of the route registration may mount only the ConfigMap with the routes of the
+        service, a token for the audience api-gateway of at most 600 seconds, and emptyDir
+        volumes
+      reason: Forbidden
+    # The token goes to this address, so it is the gateway of the same environment, and the
+    # name resolution of the cluster decides where that is.
+    - expression: >-
+        !has(variables.pod.imagePullSecrets) && variables.pod.containers.all(c,
+        !has(c.envFrom) && has(c.env) && c.env.all(e, !has(e.valueFrom) && has(e.value) && (
+        (e.name == 'ROUTE_SERVICE' && e.value == variables.service) ||
+        (e.name == 'ROUTE_FILE' && e.value == '/routes/routes.json') ||
+        (e.name == 'ROUTE_TOKEN_FILE' && e.value == '/var/run/secrets/gateway/token') ||
+        (e.name == 'ROUTE_GATEWAY_URL' && e.value.matches(
+        request.namespace.endsWith('-test') ?
+        '^http://[a-z0-9-]+[.]api-gateway-test[.]svc([.]cluster[.]local)?:8081$' :
+        '^http://[a-z0-9-]+[.]api-gateway[.]svc([.]cluster[.]local)?:8081$')))))
+      message: >-
+        a Job of the route registration may set only the environment variables of the library
+        chart, with the name of the service and the gateway of its own environment, and name
+        no pull Secret
+      reason: Forbidden
+    - expression: >-
+        !has(variables.pod.tolerations) && !has(variables.pod.nodeSelector) &&
+        !has(variables.pod.nodeName) && !has(variables.pod.affinity) &&
+        !has(variables.pod.runtimeClassName) && !has(variables.pod.hostAliases) &&
+        !has(variables.pod.dnsConfig) && (!has(variables.pod.dnsPolicy) ||
+        variables.pod.dnsPolicy == 'ClusterFirst') &&
+        has(variables.pod.priorityClassName) && variables.pod.priorityClassName ==
+        (request.namespace.endsWith('-test') ? 'vilna-test' : 'vilna-prod')
+      message: >-
+        a Job of the route registration must have the priority class of its environment,
+        vilna-test or vilna-prod, and may choose no node, no runtime and no name resolution
+      reason: Forbidden
+    # As for the load: no Service of the library chart selects these pods, and only the
+    # network policy of the gateway applies to them.
+    - expression: >-
+        'app.kubernetes.io/name' in {{ $labels }} &&
+        {{ $labels }}['app.kubernetes.io/name'] == variables.service + '-route-register' &&
+        'vilna.io/egress-gateway-control' in {{ $labels }} &&
+        {{ $labels }}['vilna.io/egress-gateway-control'] == 'true' &&
+        {{ $labels }}.all(k, k in ['app.kubernetes.io/component',
+        'app.kubernetes.io/instance', 'app.kubernetes.io/managed-by',
+        'app.kubernetes.io/name', 'app.kubernetes.io/part-of',
+        'vilna.io/egress-gateway-control', 'analysisrun.argoproj.io/uid',
+        'batch.kubernetes.io/controller-uid', 'batch.kubernetes.io/job-name',
+        'controller-uid', 'job-name'])
+      message: >-
+        the pods of a Job of the route registration need the label app.kubernetes.io/name with
+        the name of the service and -route-register and the label
+        vilna.io/egress-gateway-control, and may have no label that the library chart does
+        not set
+      reason: Forbidden
+    # 1800 seconds and 2 retries are the most that the library chart allows.
+    - expression: >-
+        (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
+        (!has(object.spec.completions) || object.spec.completions <= 1) &&
+        has(object.spec.backoffLimit) && object.spec.backoffLimit <= 2 &&
+        has(object.spec.activeDeadlineSeconds) && object.spec.activeDeadlineSeconds <= 1800
+      message: >-
+        a Job of the route registration may run only one pod at once, with at most 2 retries,
+        and needs activeDeadlineSeconds of at most 1800
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-route-jobs" "mode" $.Values.images.mode) }}
+{{- end }}

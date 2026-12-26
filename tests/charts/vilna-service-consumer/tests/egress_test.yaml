@@ -62,6 +62,63 @@ tests:
         documentSelector:
           path: kind
           value: Service
+  - it: sets the label and the rule of the mail catcher, which a service uses only in test
+    values:
+      - ../values/valid/platform-objects-external.yaml
+    set:
+      vilna-service.egress.classes: [mail]
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["vilna.io/egress-mail"]
+          value: "true"
+        documentSelector:
+          path: kind
+          value: Rollout
+      - equal:
+          path: spec.egress[0]
+          value:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: mail-test
+            ports:
+              - {port: 1025, protocol: TCP}
+              - {port: 8025, protocol: TCP}
+        documentSelector:
+          path: metadata.name
+          value: website-egress-mail
+  - it: leads to the one log store of the cluster, also in test
+    values:
+      - ../values/valid/platform-objects-external.yaml
+    set:
+      vilna-service.egress.classes: [logs]
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["vilna.io/egress-logs"]
+          value: "true"
+        documentSelector:
+          path: kind
+          value: Rollout
+      - equal:
+          path: spec.egress
+          value:
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: logs
+              ports:
+                - {port: 9428, protocol: TCP}
+        documentSelector:
+          path: metadata.name
+          value: website-egress-logs
+  - it: accepts every class at once
+    values:
+      - ../values/valid/platform-objects-external.yaml
+    set:
+      vilna-service.egress.classes:
+        [observability, flags, kafka, valkey, valkey-history, databases, mail, logs, gateway-control]
+    asserts:
+      - notFailedTemplate: {}
   - it: sets no external label when external is false
     values:
       - ../values/valid/platform-objects.yaml

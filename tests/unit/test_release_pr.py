@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import _release_http as web  # noqa: E402
 import _release_origin as ro  # noqa: E402
 import _release_signatures as sig  # noqa: E402
+import platform_services as ps  # noqa: E402
 import release_pr as rp  # noqa: E402
 import release_record as rr  # noqa: E402
 from _run_plan import seal, unseal  # noqa: E402
@@ -890,6 +891,20 @@ def test_the_app_never_merges_where_a_rule_is_missing(
     assert not any(item.endswith("/merge") for item in github.writes)
 
 
+def test_flag_files_may_be_excepted_only_where_flags_lint_is_required() -> None:
+    excepted = ["!deploy/chart/release.yaml", "!deploy/flags/prod.yaml"]
+    excepted = [*rp.ALL_FILES, *excepted, "!deploy/flags/test.yaml"]
+    github = released()
+    _reviewer(file_patterns=excepted)(github.rules)
+    with pytest.raises(rp.RefusedError, match="waits for a person: .*the review"):
+        Waiting(github).open()
+    github = released()
+    _reviewer(file_patterns=excepted)(github.rules)
+    checks = github.rules["main"][4]["parameters"]["required_status_checks"]
+    checks.append({"context": "flags / Flags lint", "integration_id": 15368})
+    assert Waiting(github).open() == "release pull request #1 is merged"
+
+
 @pytest.mark.parametrize("number", ["1", "2", "3"])
 @pytest.mark.parametrize(
     "answer",
@@ -959,7 +974,18 @@ def catalog(root: Path, *names: str) -> Path:
 
 
 def test_the_catalog_of_this_repository_is_the_allow_list(tmp_path: Path) -> None:
-    assert rp.catalog_services(ROOT) == ["crm", "website"]
+    assert rp.catalog_services(ROOT) == [
+        "api-gateway-service",
+        "core-service",
+        "crm",
+        "notification-service",
+        "user-service",
+        "website",
+    ]
+    # One name of the gateway for the release and for the ApplicationSet.
+    assert rp.REPOSITORIES == {ps.GATEWAY_NAME: ps.GATEWAY_REPOSITORY}
+    assert ps.repository("api-gateway") == "api-gateway-service"
+    assert ps.repository("crm") == "crm"
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
         rp.catalog_services(tmp_path)
     with pytest.raises(rp.RefusedError, match="is empty or holds an invalid name"):
@@ -1226,6 +1252,31 @@ def test_plan_refuses_a_selection_outside_the_catalog(
 ) -> None:
     assert run_plan(tmp_path, monkeypatch, *argv) == (1, {})
     assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ["", "True", "true"])
+def test_the_pull_request_links_the_checks_only_when_switched_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    github, bodies = released(), []
+    real = github._post
+
+    def post(path: str, payload: Any) -> Any:
+        if path == "pulls":
+            bodies.append(payload["body"])
+        return real(path, payload)
+
+    monkeypatch.setattr(github, "_post", post)
+    monkeypatch.setattr(rp, "GitHub", lambda _token, _opener: github)
+    path = tmp_path / "plan.json"
+    path.write_text(seal(asdict(open_plan()), RUN, time.time()), encoding="utf-8")
+    argv = ["open", "--plan", str(path), "--bot", BOT, "--link-checks", value]
+    monkeypatch.setattr(github, "token", "app-token", raising=False)
+    assert rp.main(argv, env={"GH_TOKEN": "app-token", **RUN}) == 0
+    page = f"https://github.com/VilnaCRM-Org/website/commit/{C3}/checks"
+    old = rp._body(record(C3), False)
+    want = f"{old}\nThe quality target and the publish of the commit: {page}\n"
+    assert bodies == [want if value == "true" else old]
 
 
 def test_open_reads_the_plan_and_reports(

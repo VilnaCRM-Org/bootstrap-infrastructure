@@ -1227,6 +1227,25 @@ def test_install_only_a_subset_downloads_nothing_else(tmp_path: Path) -> None:
     assert sorted(p.name for p in (tmp_path / "tools/bin").iterdir()) == ["kubectl"]
 
 
+@pytest.mark.parametrize(
+    ("arch", "machine"), [("linux-amd64", "x86_64"), ("linux-arm64", "arm64")]
+)
+def test_tilt_has_its_own_name_for_the_architecture(arch: str, machine: str) -> None:
+    assert pv.parse_only("tilt") == ("tilt",)
+    urls: list[str] = []
+
+    def opener(url: str, _timeout: int) -> bytes:
+        urls.append(url)
+        return b"tilt"
+
+    digest = hashlib.sha256(b"tilt").hexdigest()
+    deps = pv.Deps(lambda: TODAY, FakeRunner(), opener)
+    pin = {"version": "1.2.3", "sha256": {arch: digest}}
+    assert pv._download_verified("tilt", pin, arch, deps) == b"tilt"
+    release = "https://github.com/tilt-dev/tilt/releases/download/v1.2.3"
+    assert urls == [f"{release}/tilt.1.2.3.linux.{machine}.tar.gz"]
+
+
 def test_install_only_kubectl_uses_os_and_arch_path_segments_on_arm64(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

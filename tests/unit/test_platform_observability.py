@@ -102,6 +102,26 @@ def test_rules_without_a_tests_file(tmp_path: Path) -> None:
     assert [item.name for item in tmp_path.iterdir()] == ["rules.yaml"]
 
 
+def test_the_values_of_a_test_come_after_those_of_the_environment(
+    tmp_path: Path,
+) -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        calls.append(argv)
+        text = yaml.safe_dump(rule("a"))
+        return subprocess.CompletedProcess(argv, 0, stdout=text, stderr="")
+
+    argv = ["rules", "--helm", "helm", "--out", str(tmp_path / "rules.yaml")]
+    assert po.main([*argv, "--values", "extra.yaml"], pt.Deps(runner=runner)) == 0
+    assert calls[0][-6:-2] == [
+        "--values",
+        str(ADDON / "values-test.yaml"),
+        "--values",
+        "extra.yaml",
+    ]
+
+
 @pytest.mark.parametrize(("code", "expected"), [(0, 1), (1, 3)])
 def test_no_rules_or_a_failed_render_fails(
     tmp_path: Path, capsys: Any, code: int, expected: int
@@ -109,3 +129,27 @@ def test_no_rules_or_a_failed_render_fails(
     assert run_rules(tmp_path, "kind: Service\n", code) == expected
     assert "error: " in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+# Ports that also serve an API, so a tenant opens them only together with its metrics.
+OPENED_LATER = {"notification-service-test": {8080}, "api-gateway-test": {8081}}
+
+
+def test_the_prepared_backend_values_keep_what_runs_and_match_the_tenants() -> None:
+    now = load(ADDON / "values-test.yaml")
+    later = load(ADDON / "tests/values/backend.yaml")
+    for key, items in (
+        ("targets", now["targets"]),
+        ("services", now["services"]),
+    ):
+        assert all(item in later[key] for item in items), key
+    clients = later["metrics"]["clients"]
+    assert all(item in clients for item in now["metrics"]["clients"])
+    assert later[OPERATOR]["watchNamespaces"] == ["observability", *later["watch"]]
+    ports = {item["namespace"]: set(item["ports"]) for item in later["targets"]}
+    for namespace in later["watch"]:
+        service = namespace.removesuffix("-test")
+        file = ROOT / f"platform/tenancy/tenants/{service}.yaml"
+        opened = set(load(file)["tenant"]["scrapePorts"])
+        assert ports[namespace] == opened | OPENED_LATER.get(namespace, set())
+        assert ports[f"argo-rollouts-{service}"] == {8090}

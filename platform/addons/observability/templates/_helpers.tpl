@@ -36,6 +36,16 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if ne (len $services) (len ($services | uniq)) -}}
 {{- fail "services must name each service once" -}}
 {{- end -}}
+{{- range .Values.workloads -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" .) -}}
+{{- fail "workloads must be names of namespaces" -}}
+{{- end -}}
+{{- end -}}
+{{- range .Values.services -}}
+{{- if has .namespace $.Values.workloads -}}
+{{- fail "a namespace belongs in services or in workloads, not in both" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.messaging (not .Values.services) -}}
 {{- fail "messaging needs an entry in services, which turns kube-state-metrics on" -}}
 {{- end -}}
@@ -73,7 +83,7 @@ name>-<index>. `namespace` is the one of the ServiceMonitor, and `exported_servi
 `service` of Traefik, because the scrape already has a label of that name.
 */}}
 {{- define "observability.router" -}}
-httproute-{{ .service.namespace }}-{{ .service.name }}{{ if eq .source "synthetic" }}-synthetic{{ end }}-gw-edge-{{ ternary "edge-load-ep-load" "edge-ep-web" (eq .source "synthetic") }}-[0-9]+-[0-9a-f]{20}
+httproute-{{ .service.namespace }}-{{ .service.name }}{{ get (dict "synthetic" "-synthetic" "shadow" "-shadow" "qa-agent" "-qa") .source }}-gw-edge-{{ ternary "edge-load-ep-load" "edge-ep-web" (eq .source "synthetic") }}-[0-9]+-[0-9a-f]{20}
 {{- end -}}
 
 {{- define "observability.selector" -}}

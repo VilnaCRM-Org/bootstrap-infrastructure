@@ -95,6 +95,10 @@ puts the name of the route into its labels, so the two are counted apart, and
 successes of the load test cannot hide errors of visitors. Only the entry point `load`
 counts as synthetic; the tunnel cannot reach it. The alerts look only at visitors.
 
+With `shadow: true` for a service there are two more sources: `shadow` for tests of a new version through the route
+`<name>-shadow`, and `qa-agent` for tests of the old one through `<name>-qa`. No alert and no canary analysis reads them,
+so a test can neither break a release nor hide errors of visitors.
+
 Without traffic the ratio and the latency have no value, and the number of requests and
 of errors is 0. That 0 exists only while every Traefik target is up. When one is down,
 or none is known, these series are absent, so an analysis can tell "no visitor saw an
@@ -116,6 +120,10 @@ the store itself:
 | `MetricsSourceMissing` | Traefik, kube-state-metrics or Argo Rollouts is not scraped for 10 minutes | warning |
 | `MetricsVolumeFilling` | The store uses 80 percent of the planned size of its volume | warning |
 | `MetricsDiskLow` | The disk below the volume has less than 15 percent free | critical |
+
+`rules.shadowTokens` holds the date of each token of the [shadow canary](shadow-canary.md). While it is not empty there
+are two more alerts: `ShadowTokenAging` (older than 23 days, warning) and `ShadowTokenTooOld` (older than 30 days,
+critical).
 
 `local-path` does not enforce the size of a volume, and the last two alerts only warn: they
 stop nothing, and [nobody receives them yet](#who-sees-an-alert). What limits the store
@@ -177,6 +185,24 @@ the namespace `cert-manager` (now only `local`). It needs no switch of its own.
 | `CertificateNotReady` | A certificate is not ready for 1 hour |
 | `MetricsSourceMissing` with `job="cert-manager"` | Nobody would be told about the two others |
 
+### Metrics of the pods
+
+kube-state-metrics gives the platform rules one metric, the restarts of containers. A backend
+service brings its own alerts, and they need more. Its namespace in `workloads` adds
+`kube_pod_owner`, `kube_pod_status_ready` and `kube_deployment_status_replicas_available`,
+and gives the four metrics the labels `namespace`, `pod` and `container` of the service
+instead of those of the exporter. The `exported_` labels stay.
+
+- `workloads` is empty in every environment ([Backend launch](backend-launch.md)).
+- The labels are changed in the VMAgent, not in the ServiceMonitor: the operator v0.76.0 drops
+  a rule there that writes the label of `enforcedNamespaceLabel`, without an error.
+- The rules match only series of the exporter in `observability`. A service cannot write such
+  a series, because the policy `vilna-tenancy-metrics`
+  ([Admission policies](admission-policies.md)) refuses `metricRelabelings`. Without the
+  policy an action such as `labelmap` could set the label `namespace`.
+- A namespace is in `services` or in `workloads`, never in both: the platform rules use the
+  labels as they were. The render fails otherwise.
+
 ## Who sees an alert
 
 **In test: the [status page](status-page.md).** It lists the pending and firing alerts of
@@ -234,7 +260,12 @@ it is off, a canary of a quiet site pauses.
   the operator reads Secrets only in `observability`. PT015 pins every rule in
   `platform/rbac/observability.yaml`, so a new entry in either list changes that file too.
 - **ServiceMonitors.** vmagent sets the `namespace` label to the namespace of the
-  ServiceMonitor, not of the target, so a service cannot report under another name.
+  ServiceMonitor, not of the target, so a service cannot report under another name. The policy `vilna-tenancy-metrics`
+  closes the one gap of this, a `metricRelabelings` with `labelmap`. vmagent reaches the store, which has no login,
+  so the policy also refuses `relabelings`, `params`, `proxyUrl`, a foreign `namespaceSelector`, an `interval` under 15 s
+  and every path but `/metrics` and `/metrics/app`. **One way stays open:** vmagent follows redirects, so a program that
+  was broken into can answer a scrape with the address of another endpoint, for example the snapshots of the store. The
+  answer does not reach that program. It must be closed [before the metrics of a service are on](backend-launch.md#switch-on-the-metrics).
   The one for Traefik is in `observability`, because PT015 allows an add-on only RBAC
   in another namespace. A `namespace` label of the target becomes
   `exported_namespace`.
@@ -276,7 +307,7 @@ environment is enough:
 3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
    `{namespace: edge, ports: [9100]}`. An analysis needs the edge;
    `CanaryNeedsAttention` needs Argo Rollouts. The controller of the CRM is a target of its own,
-   `argo-rollouts-crm`, with its own alert. Both also change
+   `argo-rollouts-crm`, with its own alert, and so is the one of each backend service. Both also change
    `platform/rbac/observability.yaml` when they are not in it for the environment. Test and
    prod have both. When a
    service chart ships a ServiceMonitor, add its namespace to `watch` and to

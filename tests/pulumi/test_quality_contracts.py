@@ -68,9 +68,11 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_cluster_secrets_github",
         "_cluster_secrets_keys",
         "_cluster_secrets_store",
+        "_stories",
         "cloud_sdk_gate",
         "cluster_secrets",
         "contabo_cloud_init",
+        "contabo_cost_ledger",
         "contabo_drift",
         "contabo_guard_battery",
         "contabo_network_check",
@@ -91,6 +93,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_edge",
         "platform_library_chart",
         "platform_library_chart_crd",
+        "platform_local",
+        "platform_local_config",
+        "platform_local_data",
         "platform_event_envelope",
         "platform_messaging_e2e",
         "platform_observability",
@@ -107,6 +112,11 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_bundle_images",
         "_canary_gate",
         "_deploy_switch",
+        "_flag_change",
+        "_flag_file",
+        "_flag_kill_shape",
+        "_flag_rules",
+        "_json_schema",
         "_holds",
         "_release_change",
         "_release_history",
@@ -117,13 +127,32 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_site_probe",
         "_site_timeline",
         "_soak",
+        "_verification",
+        "cross_service_e2e",
+        "deploy_status",
+        "deployed_verify",
+        "experiments_publish",
+        "experiments_registry",
+        "flag_kill",
+        "flag_kill_drill",
+        "flag_kill_pr",
+        "flags_lint",
         "measure_site",
         "prod_branch",
         "prod_watch",
         "promote",
+        "qa_finding",
         "release_pr",
         "release_record",
         "release_shape",
+        "runner_minutes",
+        "_component_languages",
+        "_route_job_cases",
+        "addon_exemptions",
+        "arm64_images",
+        "k3s_upgrades",
+        "platform_promotion",
+        "service_render_rules",
         "_script_support",
     ]
     assert deptry["known_first_party"] == expected_first_party  # nosec B101
@@ -150,7 +179,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         assert set(contract["forbidden_modules"]) <= scripts | outside, name
     platform = contracts["Platform checks do not reach into hosting or release code"]
     checks = {name for name in scripts if name.startswith("platform_")}
-    checks |= {"_bundle_images"}
+    checks |= {"_bundle_images", "_component_languages", "addon_exemptions"}
+    checks |= {"arm64_images", "k3s_upgrades", "service_render_rules"}
     assert {f"scripts.{name}" for name in checks} == set(platform["source_modules"])
     assert data["tool"]["vulture"]["min_confidence"] == 80
     assert data["tool"]["vulture"]["paths"] == ["pulumi", "scripts"]

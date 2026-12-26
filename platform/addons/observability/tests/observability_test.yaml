@@ -321,6 +321,68 @@ tests:
             - --namespaces=website,crm
             - --metric-allowlist=kube_pod_container_status_restarts_total
         documentIndex: 6
+  - it: a namespace of workloads adds its pods and Deployments and the plain labels
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [user-service, core-service]}
+    template: templates/kube-state-metrics.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: user-service}
+        documentIndex: 5
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [pods], verbs: [list, watch]}
+            - {apiGroups: [apps], resources: [deployments], verbs: [list, watch]}
+        documentIndex: 5
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --resources=pods,deployments
+            - --namespaces=website,crm,user-service,core-service
+            - --metric-allowlist=kube_pod_container_status_restarts_total,kube_pod_owner,kube_pod_status_ready,kube_deployment_status_replicas_available
+        documentIndex: 10
+  - it: kube-state-metrics reaches the API server also when only workloads are set
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, services: null, workloads: [user-service]}
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: kube-state-metrics}
+    asserts:
+      - equal: {path: kind, value: NetworkPolicy}
+  - it: vmagent copies the labels, the namespace last, because it ends the match
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [user-service, core-service]}
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: VMAgent}
+      - lengthEqual: {path: spec.inlineRelabelConfig, count: 3}
+      - equal:
+          path: spec.inlineRelabelConfig[0]
+          value:
+            if: '{job="kube-state-metrics",namespace="observability",exported_namespace=~"user-service|core-service",exported_pod!=""}'
+            sourceLabels: [exported_pod]
+            targetLabel: pod
+      - equal: {path: 'spec.inlineRelabelConfig[1].targetLabel', value: container}
+      - equal: {path: 'spec.inlineRelabelConfig[2].targetLabel', value: namespace}
+  - it: without workloads vmagent changes no label
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - notExists: {path: spec.inlineRelabelConfig}
+  - it: the platform rules keep their labels, so a namespace has one of the two roles
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [website]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "a namespace belongs in services or in workloads, not in both"}
+  - it: a name that could change the selector is refused
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: ['a"} or {']}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: workloads must be names of namespaces}
   - it: without a service there is no exporter and no rule
     values: [../values.yaml, ../values-local.yaml]
     set: {services: []}
@@ -355,6 +417,41 @@ tests:
     template: templates/rules.yaml
     asserts:
       - failedTemplate: {errorMessage: metrics.storage must be a whole number of Gi such as 10Gi}
+  - it: has recording rules for the gateway under the name of its Rollout, once they are on
+    values: [../values.yaml, ../values-test.yaml, values/backend.yaml]
+    template: templates/rules.yaml
+    documentSelector: {path: metadata.name, value: services}
+    asserts:
+      - equal: {path: 'spec.groups[2].name', value: iam-gateway}
+      - contains:
+          path: spec.groups[2].rules
+          any: true
+          content:
+            record: service:http_error_ratio:rate5m
+            labels: {service: iam-gateway, revision: canary, source: synthetic}
+      - matchRegex:
+          path: spec.groups[2].rules[0].expr
+          pattern: api-gateway-test-iam-gateway
+  - it: a token warns after 23 days and is critical after 30
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, rules.shadowTokens: {verify-shadow: "2026-12-24"}}
+    template: templates/rules.yaml
+    asserts:
+      # 1798070400 is 2026-12-24T00:00:00Z.
+      - contains:
+          path: spec.groups
+          any: true
+          content: {name: shadow-tokens}
+      - equal: {path: 'spec.groups[?(@.name=="shadow-tokens")].rules[0].expr', value: vector(time() - 1798070400) > 1987200}
+      - equal: {path: 'spec.groups[?(@.name=="shadow-tokens")].rules[1].expr', value: vector(time() - 1798070400) > 2592000}
+  - it: a service without the shadow canary has only the two old sources
+    values: [../values.yaml, ../values-test.yaml]
+    set:
+      enabled: true
+      services: [{name: website, namespace: website-test}, {name: crm, namespace: crm-test}]
+    template: templates/rules.yaml
+    asserts:
+      - lengthEqual: {path: "spec.groups[0].rules", count: 28}
   - it: without messaging there is no alert about Kafka or Valkey
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/messaging.yaml

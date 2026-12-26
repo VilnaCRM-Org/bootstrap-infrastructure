@@ -1,0 +1,12 @@
+# Only a tenant whose traffic does not come from the edge may have Jobs.
+tenant:
+  name: probe-svc
+  team: platform
+  ingress:
+    from: api-gateway
+    ports: [8080]
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small

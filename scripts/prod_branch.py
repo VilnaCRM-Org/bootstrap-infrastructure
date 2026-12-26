@@ -238,6 +238,10 @@ class ProdBranch:
             raise RefusedError(f"{name} failed in prod or was rolled back")
         return found
 
+    def withdrawn(self, head: str) -> list[ReleaseRecord]:
+        """Return the releases that failed or were rolled back, the oldest first."""
+        return self._withdrawn(self.releases.history(head, strict=True))
+
     def _withdrawn(self, line: Line) -> list[ReleaseRecord]:
         """Return the releases that failed or that a rollback has replaced.
 

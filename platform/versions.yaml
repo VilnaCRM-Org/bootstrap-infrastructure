@@ -110,6 +110,14 @@ tools:
     sha256:
       linux-amd64: 55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef
       linux-arm64: 113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373
+  # Only for the local cluster (docs/local-cluster.md); checksums from the release.
+  tilt:
+    version: 0.38.0
+    released: 2026-12-05
+    adopted: 2026-12-23
+    sha256:
+      linux-amd64: 678bb3fbe9fe4ce6a62f67fd7c560cdc661b324a72e82cfd57e2e9b20ff03261
+      linux-arm64: 73d77eb5f1a3e7677006c2e624c0373585840d306c4c0f84d5d054c174306952
 build_images:
   buildkit:
     image: moby/buildkit
@@ -162,7 +170,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:c8d4bcd1fae06b63020eee9af1886c3eeea595cefa56d579e4ccea07a959ea58
+      digest: sha256:f71c7f90d463ebfe7cb6d5e988d53056efb9bdf336bb756337304a2546619470
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -175,7 +183,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:1c1a7c5f553d48bfa725124f45b424eb7d26766865455b9bf5a0e21fdcd15841
+      digest: sha256:a4e972e5b19534f5b2aa00a522bb62cdfe6642985b2aca58295f012c6a73bbeb
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -232,7 +240,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:347345a381a8864019c7a418c2268edecdd2aedea6013615b02b1949d2d5a137
+      digest: sha256:16ef432fd7d472db5f9025380ef27f377836bdbf603f889599d5e47330769155
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -247,7 +255,7 @@ addons:
       path: platform/addons/policy-controller
       upstream: false
       version: 0.1.0
-      digest: sha256:11bdd7eef3d4b8efe1ca6bb0213a84fa4848a948e69032abd6b179de5274c30b
+      digest: sha256:fd1e510e7abfb94af4f1362e19cc32a1fe2db923d2987c494b8e09089bba11f8
     released: 2026-03-26
     adopted: 2026-12-23
     images:
@@ -277,7 +285,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:466caba0707dca2dd2b4c74c64e4e6e172f09c392cb7cf6f7829da9004f3bed9
+      digest: sha256:4dbe4dc3fd928f8e15a19ca923adab5b58f42e7a81498c927232ef52e20d7160
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -297,7 +305,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:239ff055e6e02564139212678ac2f8ccee6526d687b1a41db22c789d6945c276
+      digest: sha256:baf5113d70112c45e5e482b171ddadc3d3f294334900c2f19025626d1a2ce5d8
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -307,6 +315,83 @@ addons:
         digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
       - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
         # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts-crm
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+  # The controllers of the backend services: the same chart and images again.
+  argo-rollouts-api-gateway:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts-api-gateway
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
+      version: 2.43.12
+      digest: sha256:375d8c32a469bd57933f8a5b18dfe347a85ffbff332c81d617a9df09d2cfd0f2
+    released: 2026-11-18
+    adopted: 2026-12-23
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts-api-gateway
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts-api-gateway
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+  argo-rollouts-core-service:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts-core-service
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-core-service
+      version: 2.43.12
+      digest: sha256:355875b7e3765dbdc789ce5abb8e57682c3c2a1f9b5eb96fb47ef1c9f10f784d
+    released: 2026-11-18
+    adopted: 2026-12-23
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts-core-service
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts-core-service
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+  argo-rollouts-notification-service:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts-notification-service
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-notification-service
+      version: 2.43.12
+      digest: sha256:c73a87ddb31a88fab86aa40588a63baa0060b4743bff31745bbfc9a4a1f83a96
+    released: 2026-11-18
+    adopted: 2026-12-23
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts-notification-service
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts-notification-service
+        tag: v0.18.0
+        digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+  argo-rollouts-user-service:
+    chart:
+      name: argo-rollouts
+      source: local
+      path: platform/addons/argo-rollouts-user-service
+      # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-user-service
+      version: 2.43.12
+      digest: sha256:442088d41f84086be9d4944fe7d82c94b84100ef4f8e1809364f7acb50762050
+    released: 2026-11-18
+    adopted: 2026-12-23
+    images:
+      - name: quay.io/argoproj/argo-rollouts
+        # renovate: datasource=docker depName=quay.io/argoproj/argo-rollouts addon=argo-rollouts-user-service
+        tag: v1.10.2
+        digest: sha256:2a395642ea411ae7b09274a560c3934b16134dfe36f5ffaaa6054c8a21a2eecf
+      - name: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+        # renovate: datasource=docker depName=ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi addon=argo-rollouts-user-service
         tag: v0.18.0
         digest: sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
   monitoring-crds:
@@ -328,7 +413,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:e8ed38dbd0c131bcc1c2237447ed30326a0bdafead2996061556f830ab0a6d40
+      digest: sha256:6b091d93572a6a48fdd34a4f15300fa769b0d7ab4095f64e8c5879275447d78f
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -391,7 +476,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:12af64a2e353b5c106af84dda4cdccac8fdb718abf732746f64ba9b18d199742
+      digest: sha256:15009f6159bdb26f240096bba73a4b9f45ba2024d4441e163f089a5630ed2a03
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -433,6 +518,48 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=status-page
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  api-gateway-access:
+    chart:
+      name: api-gateway-access
+      source: local
+      path: platform/addons/api-gateway-access
+      upstream: false
+      version: 0.1.0
+      digest: sha256:5eb7688666d9e791be286a4e508530edbf3cb5a56a88285b7156201af3b453f2
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-25
+    images: []
+  api-gateway-secrets:
+    chart:
+      name: api-gateway-secrets
+      source: local
+      path: platform/addons/api-gateway-secrets
+      upstream: false
+      version: 0.1.0
+      digest: sha256:05123184290519edd15f5821ecb4e0e8b7c13bb13ce61b7bb6a9ab003965eefd
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-25
+    images: []
+  # The mail catcher of the test cluster.
+  mail-test:
+    chart:
+      name: mail-test
+      source: local
+      path: platform/addons/mail-test
+      upstream: false
+      version: 0.1.0
+      digest: sha256:142d85c8f377dcbb008f9f80144a068c92235f95ff251d57f66bd661ab50881f
+    released: 2026-11-30
+    adopted: 2026-12-23
+    images:
+      - name: docker.io/axllent/mailpit
+        # renovate: datasource=docker depName=docker.io/axllent/mailpit addon=mail-test
+        tag: v1.34.1
+        digest: sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
   kafka:
     chart:
       name: kafka

@@ -52,11 +52,14 @@ jobs:
     with:
       context: tests/fixtures/service-publish/ok
       target: local
+      # A target of this repository that needs nothing (S36.1).
+      quality-target: help
       # The fixture chart is named like this repository; a renamed fork publishes no chart.
       chart: ${{ github.event.repository.name == 'bootstrap-infrastructure' && 'tests/fixtures/service-publish/chart' || '' }}
       # The fixture fails to build without both values.
       build-args: |
         COMMIT_SHA=${{ github.sha }}
+      smoke-target: smoke
       build-contexts: |
         predecessor=docker-image://docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
 
@@ -72,6 +75,21 @@ jobs:
     with:
       context: tests/fixtures/service-publish/arm64-fails
       target: local
+      expect-build-failure: true
+
+  arm64-smoke-fails:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.service_publish == 'true') }}
+    name: A smoke test that fails only on arm64 pushes nothing
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/service-publish.yml
+    with:
+      context: tests/fixtures/service-publish/arm64-smoke-fails
+      target: local
+      smoke-target: smoke
       expect-build-failure: true
 
   critical-finding:
@@ -108,6 +126,7 @@ jobs:
     needs:
       - ok
       - arm64-fails
+      - arm64-smoke-fails
       - critical-finding
       - key-missing
     runs-on: ubuntu-24.04
