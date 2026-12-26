@@ -34,6 +34,7 @@ guide is `docs/local-cluster.md`; this file keeps the decisions and the evidence
 | The script creates the `<name>-login` Secrets with the label and without a password | Sealed Secrets keeps what is there when two annotations ask for it, so the add-on (pull request 905) needs no change |
 | A switch of a backend is tested with a stand-in checkout, not with a stand-in in `local/` | A developer never sees a service that is not the real one |
 | The copy of a database password for a migration is made only where both add-ons may write | The script then works before and after pull requests 905 and 910 |
+| When Argo CD itself does not start, the script prints its pods and events, as it does for a service | On GitHub two of five clusters once waited 10 minutes for the image of Redis, and the log did not say why |
 | `make stack-test` checks the running cluster | A developer keeps the cluster; the run on a cluster of its own is `tests/e2e/local_cluster_e2e.py` and `make stack-install` |
 | The data add-ons are off by default | No service that is on uses them |
 | With the flag relay on, the snapshot sets `shared: true` for the network class `flags` | The relay has one namespace on each cluster; test takes the same step when it turns the relay on. The first run with stand-ins showed that a service cannot reach the relay without it |

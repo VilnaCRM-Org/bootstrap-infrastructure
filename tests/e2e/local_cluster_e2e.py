@@ -34,15 +34,15 @@ NAME = f"e2e-{SCENARIO}"
 OFFSET = {"start": 0, "tilt": 1, "faults": 2, "backends": 3}.get(SCENARIO, 0)
 PORTS = ("--http-port", str(8180 + OFFSET), "--registry-port", str(5180 + OFFSET))
 BACKENDS = ("user-service", "api-gateway", "notification-service", "core-service")
-# The class of the network rules and the address of each store. A service reaches one
+# The address of each store and the class of the network rules. A service reaches one
 # only with the class in its own chart and in its tenant.
 STORES = {
-    "databases": ("databases", "pg-rw.databases.svc", 5432),
-    "kafka": ("kafka", "kafka.kafka-test.svc", 9093),
-    "valkey": ("valkey", "valkey-0.valkey-test.svc", 6379),
-    "flags": ("flags", "flags.flags.svc", 1031),
+    "databases": ("pg-rw.databases.svc", 5432, "databases"),
+    "kafka": ("kafka.kafka-test.svc", 9093, "kafka"),
+    "valkey": ("valkey-0.valkey-test.svc", 6379, "valkey"),
+    "flags": ("flags.flags.svc", 1031, "flags"),
 }
-HISTORY = ("valkey-history", "valkey-history.valkey-test.svc", 6379)
+HISTORY = ("valkey-history.valkey-test.svc", 6379, "valkey-history")
 CONNECT = (
     "import socket, sys; socket.create_connection((sys.argv[1], int(sys.argv[2])), 10)"
 )
@@ -122,7 +122,7 @@ def faults(_services: Sequence[str]) -> None:
         expect(not (STATE / NAME).exists(), "its cluster is deleted")
 
 
-def stores(name: str, needs: Sequence[str]) -> list[tuple[str, str, int]]:
+def stores(name: str, needs: Sequence[str]) -> list[tuple[str, int, str]]:
     """The stores of a service that this checkout has already."""
     found = {**STORES}
     if name == "notification-service":
@@ -130,7 +130,7 @@ def stores(name: str, needs: Sequence[str]) -> list[tuple[str, str, int]]:
     return [found[item] for item in needs if (ROOT / "platform/addons" / item).is_dir()]
 
 
-def stand_ins(folder: Path) -> tuple[Path, dict[str, list[tuple[str, str, int]]]]:
+def stand_ins(folder: Path) -> tuple[Path, dict[str, list[tuple[str, int, str]]]]:
     """``local/services.yaml`` with every switch on and a stand-in as each checkout."""
     document = yaml.safe_load((ROOT / "local/services.yaml").read_text("utf-8"))
     reach = {}
@@ -140,7 +140,7 @@ def stand_ins(folder: Path) -> tuple[Path, dict[str, list[tuple[str, str, int]]]
             continue
         expect(entry["enabled"] is False, f"{name} is off")
         reach[name] = stores(name, entry["needs"])
-        classes = [item[0] for item in reach[name]]
+        classes = [item[2] for item in reach[name]]
         library = {"name": name, "egress": {"classes": classes}}
         # A service behind the edge may have no Job (docs/platform-tenancy.md).
         hook = {"enabled": name != "api-gateway"}
@@ -183,7 +183,7 @@ def backends(_services: Sequence[str]) -> None:
     code, _, _ = run("test", "--services-file", str(services))
     expect(code == 0, "hosts, seed data and the labels of the Secrets")
     for name, addresses in reach.items():
-        for _, host, port in addresses:
+        for host, port, _ in addresses:
             expect(connect(name, host, port), f"{name} reaches {host}:{port}")
 
 

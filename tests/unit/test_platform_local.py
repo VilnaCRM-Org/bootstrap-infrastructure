@@ -582,6 +582,20 @@ def test_deploy_prints_the_object_that_tilt_follows(
     assert main(world, capsys, "deploy", "website")[1]["status"] == "ok"
 
 
+def test_a_platform_that_does_not_start_shows_its_pods(
+    world: World, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def late(*_args: object) -> None:
+        raise pt.E2EError("bootstrap did not finish within 600s")
+
+    monkeypatch.setattr(pt, "bootstrap", late)
+    world.answers["get events"] = "Failed to pull image: 429"
+    code, _, err = main(world, capsys, "up", "--services", "website")
+    assert code == 1 and "did not finish" in err and "pull image: 429" in err
+    pods = [argv for argv, _ in world.calls if "pods,jobs" in argv]
+    assert len(pods) == 1 and pt.ARGOCD_NAMESPACE in pods[0]
+
+
 def failed(started: str) -> dict[str, Any]:
     results = [
         {"kind": "Job", "name": "migrate", "hookPhase": "Failed", "message": "exit 3"},
