@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
-use regex::{NoExpand, Regex};
 use serde::Deserialize;
 
 use crate::{Result, evidence, evidence::PUBLIC_LABELS, is_name, kill, redact};
@@ -146,20 +145,44 @@ impl Alert {
             .collect();
         // The longest first, because one value can be a part of another.
         hidden.sort_by_key(|(value, _)| std::cmp::Reverse(value.len()));
-        hidden.iter().fold(text.to_owned(), |text, (value, name)| {
-            // Whole words only: `node-7` is not in `node-70`.
-            let edge = |found: Option<char>| {
-                if found.is_some_and(|c| c.is_ascii_alphanumeric()) { r"\b" } else { "" }
-            };
-            let (first, last) = (edge(value.chars().next()), edge(value.chars().next_back()));
-            Regex::new(&format!("{first}{}{last}", regex::escape(value)))
-                .map_or(name.clone(), |word| {
-                    word.replace_all(&text, NoExpand(name.as_str())).into_owned()
-                })
-        })
+        hidden.iter().fold(text.to_owned(), |text, (value, name)| replace_word(&text, value, name))
     }
 
     pub fn wants_kill(&self) -> bool {
         self.status == Status::Firing && self.label("action") == Some("flag-kill")
+    }
+}
+
+/// Replaces `value` where no letter or digit touches it, so `node-7` stays in `node-70`.
+fn replace_word(text: &str, value: &str, with: &str) -> String {
+    let mut out = String::new();
+    let mut place = 0;
+    for (start, _) in text.match_indices(value) {
+        let end = start + value.len();
+        let touches = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+        if !touches(text[..start].chars().next_back()) && !touches(text[end..].chars().next()) {
+            out += &text[place..start];
+            out += with;
+            place = end;
+        }
+    }
+    out + &text[place..]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaces_whole_words_only() {
+        for (text, shown) in [
+            ("node-7 is full", "[node] is full"),
+            ("disk_node-7, node-7_data", "disk_[node], [node]_data"),
+            ("node-7 node-7", "[node] [node]"),
+            ("\u{432}node-7\u{432}", "\u{432}[node]\u{432}"),
+            ("node-70 anode-7", "node-70 anode-7"),
+        ] {
+            assert_eq!(replace_word(text, "node-7", "[node]"), shown);
+        }
     }
 }

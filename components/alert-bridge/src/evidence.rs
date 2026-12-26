@@ -12,7 +12,7 @@ const MAX_ROWS: usize = 10;
 const LEVELS: [&str; 9] =
     ["trace", "debug", "info", "notice", "warn", "warning", "error", "critical", "fatal"];
 /// Labels that may be public. Not `instance`, which is an address, nor `node` and `pod`.
-pub const PUBLIC_LABELS: [&str; 16] = [
+pub const PUBLIC_LABELS: [&str; 17] = [
     "alertname",
     "severity",
     "service",
@@ -29,6 +29,8 @@ pub const PUBLIC_LABELS: [&str; 16] = [
     "resource",
     "probe",
     "guardrail",
+    // Of `AlertBridgeFails`: `issue` or `kill`.
+    "target",
 ];
 
 pub struct Sources {

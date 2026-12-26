@@ -650,3 +650,29 @@ fn a_rule_of_a_service_reaches_no_issue_of_others() {
         assert!(world.issue(1).1.contains("**It fires.**"), "{foreign}");
     }
 }
+
+#[test]
+fn a_reopened_issue_tells_its_followers_after_a_failed_edit() {
+    let world = world();
+    let bridge = bridge(&world, "reopen", false);
+    for status in ["firing", "resolved"] {
+        bridge.alerts(&errors(status)).unwrap();
+    }
+    world.broken.lock().unwrap().push("PATCH");
+    assert!(bridge.alerts(&errors("firing")).is_err());
+    world.broken.lock().unwrap().clear();
+    world.issues.lock().unwrap()[0]["state"] = json!("closed");
+    bridge.alerts(&errors("resolved")).unwrap();
+    world.issues.lock().unwrap()[0]["state"] = json!("open");
+    bridge.alerts(&errors("firing")).unwrap();
+    assert_eq!(world.count("POST", "/comments"), 2);
+}
+
+#[test]
+fn an_issue_about_a_failed_kill_says_so() {
+    let world = world();
+    let labels = json!({"alertname": "AlertBridgeFails", "namespace": "observability",
+        "target": "kill"});
+    bridge(&world, "target", false).alerts(&group("firing", labels)).unwrap();
+    assert!(world.issue(1).1.contains("target=\"kill\""));
+}

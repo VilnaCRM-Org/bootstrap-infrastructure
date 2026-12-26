@@ -34,7 +34,7 @@ an issue**: a person does that, with the cause. After that the next alert opens 
 **The repository is public, so everybody reads these issues.** The program therefore
 
 - shows only the labels of a fixed list (`PUBLIC_LABELS` in `src/evidence.rs`), and hides the value of every other label in the
-  summary too. So an issue about a full disk says `[node]`; which one it is stands in Alertmanager and on the dashboard;
+  summary too, unless a letter or a digit touches it. So an issue about a full disk says `[node]`; which one it is stands in Alertmanager and on the dashboard;
 - hides tokens, keys, e-mail addresses, IP addresses and host names of the cluster, with the rules of the
   [status page](status-page.md). Both programs must pass the same cases, `tests/fixtures/redaction/cases.json`, and this one
   more in `bridge.json`. **This finds only patterns that it knows.** A new kind of name in a summary can still pass;
@@ -43,7 +43,7 @@ an issue**: a person does that, with the cause. After that the next alert opens 
 An issue counts only when the App itself opened it, so nobody can put a made-up state into it. A rule that a service
 brought has its namespace in the title and an issue of its own, so it cannot end the alert of the platform or of another
 service. More than 20 new issues in an
-hour for one namespace are refused, and `AlertBridgeFails` fires.
+hour for one namespace are refused, at 1000 open issues with the label `alert` all are, and `AlertBridgeFails` fires.
 
 ## A broken guardrail stops a flag
 

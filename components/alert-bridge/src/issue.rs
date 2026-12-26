@@ -86,6 +86,7 @@ pub fn put(app: &App, token: &Token, known: &mut Known, entry: &Entry) -> Result
     }
     let Some(issue) = found else {
         known.issues.remove(&entry.key);
+        known.told.remove(&entry.key);
         if !entry.bad && entry.label == ALERT {
             return Ok(None);
         }
