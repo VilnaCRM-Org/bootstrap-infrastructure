@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import bz2
 import gzip
 import io
 import json
+import lzma
 import os
 import sys
 import zipfile
@@ -78,6 +80,10 @@ def test_what_cannot_be_searched_fails(
     report.write_bytes(b"\x1f\x8bbroken")
     assert leaks(tmp_path) == 1
     assert "cannot be opened" in capsys.readouterr().err
+    for data in (bz2.compress(TOKEN), lzma.compress(TOKEN), b"\x28\xb5\x2f\xfd"):
+        report.write_bytes(data)
+        assert leaks(tmp_path) == 1
+        assert "unpack this format first" in capsys.readouterr().err
     deep = b"a"
     for _ in range(6):
         deep = zipped("a.zip", deep)
@@ -148,6 +154,17 @@ def test_a_folder_that_cannot_be_read_fails(
     assert leaks(tmp_path) == 1
     text = capsys.readouterr().err
     assert "/[token]: Permission denied" in text and TOKEN.decode() not in text
+
+
+def test_a_link_to_a_folder_fails(tmp_path: Path, capsys: Any) -> None:
+    hidden = tmp_path / "hidden"
+    hidden.mkdir()
+    (hidden / "a.log").write_bytes(TOKEN)
+    folder = tmp_path / "reports"
+    folder.mkdir()
+    (folder / "linked").symlink_to(hidden, target_is_directory=True)
+    assert leaks(folder) == 1
+    assert "linked: a link to a folder is not searched" in capsys.readouterr().err
 
 
 def test_a_path_that_does_not_exist_fails(tmp_path: Path, capsys: Any) -> None:

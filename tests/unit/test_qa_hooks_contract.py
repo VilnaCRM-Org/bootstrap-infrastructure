@@ -91,7 +91,7 @@ def test_the_agents_reach_two_hooks_and_nothing_else() -> None:
         rights = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
         assert rights == {"permission-actions": "write"}
         assert mint["with"]["repositories"] == target
-        assert f"--repo VilnaCRM-Org/{target} --ref main" in start["run"]
+        assert f"--repo VilnaCRM-Org/{target} --ref refs/heads/main" in start["run"]
         assert "${{" not in start["run"]
 
 

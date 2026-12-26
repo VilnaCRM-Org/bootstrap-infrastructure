@@ -223,7 +223,7 @@ The checks of GitHub alone can take more than a minute. If the drill fails, the 
 
 ### An alert that kills
 
-`alert-bridge` (S9.7) is not built. This is its contract:
+`alert-bridge` (S9.4) is not built. This is its contract:
 
 - It starts a kill only for an alert that is firing and has the label `flag_kill: "true"`.
 - It takes `repository`, `experiment` and `environment` from the labels with these names, and `reason` from the annotation

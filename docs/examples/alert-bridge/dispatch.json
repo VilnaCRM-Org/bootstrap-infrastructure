@@ -1,5 +1,5 @@
 {
-  "ref": "main",
+  "ref": "refs/heads/main",
   "inputs": {
     "repository": "website",
     "experiment": "website.hero",

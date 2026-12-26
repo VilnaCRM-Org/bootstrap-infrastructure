@@ -104,7 +104,7 @@ def test_an_alert_has_every_input_of_the_kill() -> None:
     inputs = {name: labels[name] for name in INPUTS[:3]}
     inputs["reason"] = rule["annotations"]["summary"]
     call = json.loads((ALERT_BRIDGE / "dispatch.json").read_text(encoding="utf-8"))
-    assert call == {"ref": "main", "inputs": inputs}
+    assert call == {"ref": "refs/heads/main", "inputs": inputs}
     assert kill_inputs({name.upper(): text for name, text in inputs.items()}) == inputs
     workflow = _yaml(ROOT / ".github" / "workflows" / "flag-kill.yml")
     assert set(workflow[True]["workflow_dispatch"]["inputs"]) == set(inputs)

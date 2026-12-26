@@ -43,6 +43,10 @@ The gate of a story does not look at its own "Depends on" line.
    uv run python scripts/backlog_triage.py write
    ```
 
+After the merge of the joined pull request (910, 917, 925, 926 and 927) the texts that say "only in #…" are old: move these
+stories, and those that say "Not started on main, but built", to `merged_with_rest` or `done`, also in `phase-gates.json`, `p0-records.md` and `backlog-triage.json`. Run
+`close` only then.
+
 ## When a phase ends
 
 1. Write the link to the evidence of each item into its `record` in `phase-gates.json`. An item

@@ -59,8 +59,8 @@ The rate limit will run at Cloudflare.
 It is prepared and off ([Edge and logs](../../docs/edge-and-logs.md#turn-on-the-cloudflare-rules)), with 333
 requests in 10 seconds. The proposal also covers the block by the reputation of an address (S37.15): there is no
 exemption from it either. On the Free plan a rule can match only the path, no header. An exemption for the
-addresses of the GitHub runners would also be one for strangers. The suites stay below 300 requests in 10
-seconds, and a run that is too fast gets 429 and fails visibly.
+addresses of the GitHub runners would also be one for strangers. The suites must stay below 300 requests in 10
+seconds, which nobody has measured yet, and a run that is too fast gets 429 and fails visibly.
 
 **If it is needed later.** It needs a paid plan, or a rate limit in Traefik behind the guard.
 
@@ -71,6 +71,7 @@ These parts are built, but not as the story says. A "no" of the owner makes the 
 | Story | It says | Built | Why |
 | --- | --- | --- | --- |
 | S37.5 | The header is removed while no canary runs | The guard always checks it, a wrong token gets 403 | One rule for every state. Visitors send no such header |
+| S37.2, S37.5 | The App of the organisation rotates the tokens | A new App, only for this | The right to write environment secrets should not be on the App that merges releases |
 | S37.6 | A managed route for the header | A static route | [S37.1](shadow-canary-capabilities.md#consequences) |
 | S37.6 | Weights 5, 25 and 50 after the verification | The weights in `canary.steps` of the service | The service owns its steps |
 | S37.6 | The smoke test runs again at later weights | Once, before the first visitor | Later the analysis of real traffic judges |

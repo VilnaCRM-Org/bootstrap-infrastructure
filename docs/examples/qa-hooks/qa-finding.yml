@@ -46,4 +46,4 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           PAYLOAD: ${{ inputs.payload }}
-        run: gh workflow run qa-finding-open.yml --repo VilnaCRM-Org/qa-hooks --ref main -f payload="$PAYLOAD"
+        run: gh workflow run qa-finding-open.yml --repo VilnaCRM-Org/qa-hooks --ref refs/heads/main -f payload="$PAYLOAD"

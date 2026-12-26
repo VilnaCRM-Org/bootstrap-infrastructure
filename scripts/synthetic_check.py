@@ -49,6 +49,8 @@ MAX_FILE = 256 * 1024 * 1024
 MAX_UNPACKED = 1024 * 1024 * 1024
 MAX_FILES = 100_000
 MAX_DEPTH = 4
+# bzip2, xz and zstd.
+UNSUPPORTED = (b"BZh", b"\xfd7zXZ", b"\x28\xb5\x2f\xfd")
 UNREADABLE = (
     zipfile.BadZipFile,
     zlib.error,
@@ -118,7 +120,9 @@ class Search:
             raise CheckError(f"{self.hide(name)}: too large")
 
     def _packed(self, name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
-        """Yield the files inside a zip or gzip file."""
+        """Yield the files inside a zip or gzip file; refuse the other formats."""
+        if data.startswith(UNSUPPORTED):
+            raise CheckError(f"{self.hide(name)}: unpack this format first")
         try:
             if data.startswith(b"\x1f\x8b"):
                 with gzip.open(io.BytesIO(data)) as handle:
@@ -159,11 +163,15 @@ def _refuse(error: OSError) -> None:
 
 
 def _files(roots: Sequence[Path], own: set[Path]) -> Iterator[Path]:
-    """Yield the files; a folder that cannot be read is an error, never skipped."""
+    """Yield the files; a folder that cannot be read, or is a link, is an error."""
     for root in roots:
         root.stat()
         names = [root]
-        for folder, _, files in os.walk(root, onerror=_refuse):
+        for folder, below, files in os.walk(root, onerror=_refuse):
+            # The walk does not follow a link, so its files would go unseen.
+            for link in (Path(folder, name) for name in below):
+                if link.is_symlink():
+                    raise OSError(0, "a link to a folder is not searched", str(link))
             names += [Path(folder, name) for name in sorted(files)]
         yield from (
             path for path in names if path.is_file() and path.resolve() not in own

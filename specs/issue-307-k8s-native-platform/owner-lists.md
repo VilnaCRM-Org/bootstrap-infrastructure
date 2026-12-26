@@ -33,7 +33,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E21 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
 | E22 | 4 | 0 | 1 | 3 | 0 | 0 | 0 % | 25 % |
 | E23 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
-| E24 | 5 | 0 | 1 | 0 | 4 | 0 | 0 % | 20 % |
+| E24 | 5 | 0 | 1 | 1 | 3 | 0 | 0 % | 20 % |
 | E25 | 6 | 0 | 1 | 5 | 0 | 0 | 0 % | 16 % |
 | E26 | 4 | 2 | 1 | 0 | 1 | 1 | 50 % | 75 % |
 | E27 | 5 | 0 | 0 | 5 | 0 | 0 | 0 % | 0 % |
@@ -50,7 +50,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E38 | 12 | 1 | 6 | 3 | 2 | 0 | 8 % | 58 % |
 | E39 | 14 | 2 | 7 | 1 | 4 | 0 | 14 % | 64 % |
 | M-WEB | 61 | 31 | 30 | 0 | 0 | 0 | 50 % | 100 % |
-| All | 385 | 61 | 154 | 106 | 64 | 23 | 15 % | 55 % |
+| All | 385 | 61 | 154 | 107 | 63 | 23 | 15 % | 55 % |
 
 ## Issues that can be closed (51)
 
@@ -119,7 +119,7 @@ Nothing is dropped until the owner says so. After a yes, write the
 decision and its date into `evidence`, empty `missing` and `proposeDrop`, and
 write the pages again. `close` then lists the issue.
 
-### The whole story (8)
+### The whole story (10)
 
 Set the state to `dropped` and link the decision in `dropRecords` of
 `phase-gates.json`. A row of the parity matrix that then rests on a dropped
@@ -134,6 +134,8 @@ story needs the same link in `parityExceptions`.
 | S33.11 | [#673](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/673) | Export tool and dual-read verifier | No live data exists (owner decision 2026-12-12, ADR-47), and user-service is in Rust with sqlx since user-service#622, so there is no old store to read. The third criterion, a run on seed data, needs an explicit yes of the owner. |
 | S36.20 | [#702](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/702) | Frontend pull-request previews in test | #926 proposes it: previews need unsigned images, a wildcard host and looser tree checks on one small test server. Reviewers lose the preview link; #926 names a static export on its own host as a cheaper way, which has no story yet. Matrix rows PM-158 and PM-159 then need an exception. |
 | S36.33 | [#715](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/715) | Pulumi runner image moves to GHCR | It exists only to remove ECR. The AWS accounts are gone and no workflow uses a private image from ECR. Its check that refuses a reference to ECR goes too; Redis of Argo CD still comes from ecr-public.aws.com. Matrix row PM-204 then needs an exception. |
+| S36.41 | [#723](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/723) | Reviewer gate on prod promotion | It wants a reviewer for each prod release of user-service and api-gateway-service. The owner chose the automatic promotion of website and CRM, and nothing here brings a gate back. |
+| S37.9 | [#735](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/735) | Optional GET-only mirroring for static frontends (capability check) | The Gateway API plugin ignores `setMirrorRoute`, so a chart that uses it looks right and does nothing. The smoke test and deployed-verify.yml ask the canary before the first visitor. |
 | S37.14 | [#740](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/740) | Version-level A/B for the frontends (cookie-keyed canary route) | #927 proposes it: experiments with flags cover the need of the frontends. The flag relay is still in an open pull request, so decide after its merge. Matrix row PM-269 then needs an exception. |
 
 ### Only the rest of it (6)

@@ -148,6 +148,8 @@ The value is only in the memory of the run. GitHub hides it in the log. It is in
   | Client ID | Variable `TOKEN_ROTATION_APP_CLIENT_ID` of this repository |
   | Private key | Secret `TOKEN_ROTATION_APP_PRIVATE_KEY` of the environment `shadow-token-rotation`, nowhere else |
 
+- Before the key is stored, the environment `shadow-token-rotation` admits only the branch `main`, has one required
+  reviewer and prevents self-review. On 2026-12-23 it had the reviewer and no branch rule.
 - The variables `SEALING_CERT_PEM_TEST` and `SEALING_CERT_PEM_PROD` hold the public certificates. The run compares each
   with the fingerprint in the repository. Then set `SHADOW_TOKEN_ROTATION_ENABLED` to `true`.
 

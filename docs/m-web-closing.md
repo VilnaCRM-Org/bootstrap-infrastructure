@@ -55,7 +55,7 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 | S39.12 | `app` served the holding page until 2026-12-25. The dates of the first serve are recorded | The website took the apex and `www` first (6). Pipeline time (S39.11) and planned dates (4) |
 | S0.2 | `vilna-release` has exactly contents, pull requests and issues write, and metadata read | It has no statuses write, and `vilnacrm-app` still has contents, checks and workflows write (10a). No refused push by the App is recorded (9g) |
 | S37.2 | The four environments exist: `shadow-token-rotation` here with a reviewer, `qa-agents` and `hook-relay` in `qa-hooks`, `deployed-verify` in `website`, the last three with a branch rule. The lint refuses a dispatch workflow without a guard | The App permissions, with environment-secrets write that no App has (10a). A refused dispatch (13). Rulesets against a push of the App (9g). `flag-kill.yml` and the receiver `qa-finding.yml` exist and are off; the hook workflows of `qa-hooks` do not exist yet (10b) |
-| S0.7 | The gate record exists. The owner accepted the launch with open stories. The script that blocks a P1 story outside M-WEB is S0.8, which is not built and not part of M-WEB | Its input stories S0.2, S38.1, S38.2, S39.2 and S39.3. Size of E19 and the twelve P0 items (4) |
+| S0.7 | The gate record exists. The owner accepted the launch with open stories. The script that blocks a P1 story outside M-WEB is S0.8, which is not part of M-WEB; it is built since ([Phase gates](phase-gates.md)) | Its input stories S0.2, S38.1, S38.2, S39.2 and S39.3. Size of E19 and the twelve P0 items (4) |
 
 ## Owner steps
 

@@ -9,8 +9,8 @@ name: Experiments Registry
 on:
   schedule:
     - cron: '23,53 * * * *'
-  # A kill must leave the list at once. Only main can start Flag Kill, and this run takes
-  # nothing from it.
+  # A kill must leave the list at once. This run checks out main and takes nothing
+  # from the other one.
   workflow_run:
     workflows: ["Flag Kill"]
     types: [completed]

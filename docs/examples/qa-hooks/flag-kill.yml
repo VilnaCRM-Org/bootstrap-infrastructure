@@ -72,6 +72,6 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           REASON: ${{ inputs.reason }}
         run: >-
-          gh workflow run flag-kill.yml --repo VilnaCRM-Org/bootstrap-infrastructure --ref main
+          gh workflow run flag-kill.yml --repo VilnaCRM-Org/bootstrap-infrastructure --ref refs/heads/main
           -f repository="$REPOSITORY" -f experiment="$EXPERIMENT"
           -f environment="$ENVIRONMENT" -f reason="$REASON"
