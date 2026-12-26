@@ -127,7 +127,7 @@ must name the current library version.
 | `migration` | object | yes | Off. `phase` is `expand` or `contract`, `command`, `removes`, `codeNeeds`, `envFromSecrets`, `egress`, `resources`. See [Migrations](#migrations). Rules VS39 to VS42. |
 | `workers` | array | yes | Default empty, at most 20. `name`, `command`, `replicas`, `resources` are required; `maxReplicas`, `egress`, `envFromSecrets`, `terminationGracePeriodSeconds` are optional. See [Workers](#workers). Rules VS36 to VS38. |
 | `flagsConfigMap` | object | yes | Off. `flags` becomes the file `flags.yaml`. See [Flags in a ConfigMap](#flags-in-a-configmap). |
-| `routeRegister` | object | yes | Off. `image`, `command`, `gatewayUrl`, `audience`, `routes`, `resources`. See [Route registration](#route-registration-s77). Rules VS43 to VS46. |
+| `routeRegister` | object | yes | Off. `image`, `command`, `gatewayUrl`, `audience`, `routes`, `resources`. See [Route registration](#route-registration-s77). Rules VS43 to VS46 and VS48. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
 | `configFiles` | array | yes | Default `[]`. Up to 16 entries `{key, mountPath}`, no other field. `key` follows the `config` key pattern and must be a key of `config` (VS18). `mountPath` follows the `runtimeConfig.mountPath` pattern: absolute, no `..` or `.` segment, and not under `/tmp`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr` or `/var`. See [Config files](#config-files-s714). |
@@ -403,6 +403,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS45 | `routeRegister.image` is set. | `routeRegister.enabled needs routeRegister.image with repository and digest` |
 | VS46 | `serviceAccount.create` is true. | `routeRegister.enabled needs serviceAccount.create true; the gateway trusts the ServiceAccount of the service, never the namespace default` |
 | VS47 | `workers`, `migration` and `routeRegister` are not used with `platformObjects.enabled`. | `workers, migration and routeRegister cannot be combined with platformObjects.enabled; the network policies of the chart do not cover their pods` |
+| VS48 | `routeRegister.gatewayUrl` does not name the gateway of the other environment. | `routeRegister.gatewayUrl %q is the gateway of the other environment; namespace %q needs the one in %s` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -1103,16 +1104,14 @@ The token is that of the ServiceAccount of the service, valid for 10 minutes and
 audience `api-gateway`, the only one that the chart accepts. A change of the routes alone also runs the canary, because the pods
 have a checksum of the file.
 
-**Not usable on our clusters yet.** Before a service switches it on:
+`gatewayUrl` must be the gateway of the same environment: in a namespace that ends in `-test`
+the chart refuses the one in `api-gateway`, which is the default, and elsewhere the one in
+`api-gateway-test` (VS48).
 
-1. **The gateway needs this client.** It must compare the file with its routes and change
-   nothing when they are equal: the chart cannot do that (second criterion of S7.7).
-2. **The admission policies must allow the Job.** `vilna-tenancy-load-jobs` lets Argo
-   Rollouts create the Jobs of the synthetic load only, and `vilna-tenancy-images` needs the image of
-   the client in `images.services`. In test and prod both refuse today. That is a
-   reviewed change of `platform/addons/admission-policies`.
-3. **The first version of a service has no steps.** Argo Rollouts skips them, and the Job
-   too. Release a second version, or register the first routes by hand.
+**Not usable on our clusters yet.** The client does not exist, and the admission policies
+refuse the Job until its image is listed. [Route registration](route-registration.md) has the
+contract of the client and the steps to switch it on. Argo Rollouts runs no steps for the
+first version of a service, so register its first routes by hand or release a second one.
 
 A rollback runs the steps of the older version, with its older routes. With
 `canary.fastRollbackMinutes` above 0 it skips them, and the newer routes stay.

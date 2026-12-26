@@ -5,6 +5,7 @@ templates:
   - templates/route-secrets.yaml
   - templates/images.yaml
   - templates/load-jobs.yaml
+  - templates/route-jobs.yaml
 tests:
   - it: renders nothing with the base values
     asserts:
@@ -447,3 +448,18 @@ tests:
     set: {enabled: true, images.mode: "Off"}
     asserts:
       - failedTemplate: {errorPattern: "at '/images/mode'"}
+  - it: has no policy for the route registration in test
+    values: [../values-test.yaml]
+    template: templates/route-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: judges the route registration by its component label with the mode of the images
+    values: [../values-local.yaml]
+    template: templates/route-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: metadata.name, value: vilna-tenancy-route-jobs}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1

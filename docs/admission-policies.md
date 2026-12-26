@@ -12,6 +12,7 @@ policy, whoever sends it.
 | `vilna-route-secrets` | Every Secret in `holding-page`, `website`, `website-test`, `crm` and `crm-test` |
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
+| `vilna-tenancy-route-jobs`, only with an entry in `images.routes`; test and prod have none | A Job with the component label `route-register` that is not the [route registration](route-registration.md#what-the-policy-checks) of the library chart |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |

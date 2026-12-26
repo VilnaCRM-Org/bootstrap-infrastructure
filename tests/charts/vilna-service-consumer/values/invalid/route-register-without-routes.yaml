@@ -7,6 +7,6 @@ vilna-service:
   routeRegister:
     enabled: true
     image:
-      repository: ghcr.io/vilnacrm-org/api-gateway
+      repository: ghcr.io/vilnacrm-org/api-gateway-service
       digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     command: [gateway-routes, apply]

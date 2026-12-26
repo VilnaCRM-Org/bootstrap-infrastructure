@@ -236,7 +236,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY, pa.JOB_POLICY}
     policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
     policies |= {pa.PLATFORM_IMAGE_POLICY}
-    policies |= {pa.CRON_POLICY}
+    policies |= {pa.CRON_POLICY, pa.routes.ROUTE_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 
@@ -535,10 +535,13 @@ def test_only_the_disposable_clusters_admit_the_images_of_the_e2e() -> None:
     pins = load(ROOT, "platform/versions.yaml")["addons"]["edge"]["images"]
     stand_in = f"docker.io/library/traefik@{pins[0]['digest']}"
     local = load(ROOT, f"{ADDON}/values-local.yaml")["images"]
+    template = pa.routes.route_job()["spec"]["template"]
+    (client,) = template["spec"]["containers"]
     # The images of the load stay those of test and prod.
     assert local == {
         "mode": "Deny",
         "services": [tpt._probe_image(ROOT), stand_in],
+        "routes": {"images": [client["image"]], "command": client["command"]},
     }
     # The live clusters may change the mode of the images and nothing else.
     for env in ("test", "prod"):

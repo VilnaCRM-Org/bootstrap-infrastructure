@@ -55,7 +55,7 @@ securityContext:
     type: RuntimeDefault
 {{- end -}}
 
-{{/* VS36 to VS47. */}}
+{{/* VS36 to VS48. */}}
 {{- define "vilna-service.validateextra" -}}
 {{- $v := .v -}}
 {{- $seen := dict -}}
@@ -104,6 +104,11 @@ securityContext:
 {{- end -}}
 {{- if not (dig "create" true ($v.serviceAccount | default dict)) -}}
 {{- fail "vilna-service: routeRegister.enabled needs serviceAccount.create true; the gateway trusts the ServiceAccount of the service, never the namespace default" -}}
+{{- end -}}
+{{- $test := hasSuffix "-test" .root.Release.Namespace -}}
+{{- $other := ternary "api-gateway" "api-gateway-test" $test -}}
+{{- if contains (printf ".%s.svc" $other) $v.routeRegister.gatewayUrl -}}
+{{- fail (printf "vilna-service: routeRegister.gatewayUrl %q is the gateway of the other environment; namespace %q needs the one in %s" $v.routeRegister.gatewayUrl .root.Release.Namespace (ternary "api-gateway-test" "api-gateway" $test)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

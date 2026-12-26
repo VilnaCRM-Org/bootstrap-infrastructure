@@ -2519,11 +2519,14 @@ def test_pt012_only_four_rbac_files_may_name_the_api_group(tree: Path) -> None:
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
 
 
-def test_pt012_the_job_policy_may_name_only_the_label_of_a_run(tree: Path) -> None:
-    write(tree, pt.LOAD_JOBS_FILE, "k in ['analysisrun.argoproj.io/uid', 'x']\n")
+@pytest.mark.parametrize("file", [pt.LOAD_JOBS_FILE, pt.ROUTE_JOBS_FILE])
+def test_pt012_a_job_policy_may_name_only_the_label_of_a_run(
+    tree: Path, file: str
+) -> None:
+    write(tree, file, "k in ['analysisrun.argoproj.io/uid', 'x']\n")
     assert pt012(tree) == []
-    write(tree, pt.LOAD_JOBS_FILE, "group: argoproj.io\n")
-    assert pt012(tree) == [f"PT012 {pt.LOAD_JOBS_FILE} : {ARGO_MSG}"]
+    write(tree, file, "group: argoproj.io\n")
+    assert pt012(tree) == [f"PT012 {file} : {ARGO_MSG}"]
 
 
 @pytest.mark.parametrize(

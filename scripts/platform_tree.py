@@ -389,13 +389,14 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # PT012 lets four files name the API group of Argo CD and the Rollouts, and only as the
-# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The fifth may
-# name the label that Argo Rollouts sets on the pods of an analysis Job.
+# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The two Job
+# policies may name the label that Argo Rollouts sets on the pods of an analysis Job.
 ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
 CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
+ROUTE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/route-jobs.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
     ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
@@ -403,6 +404,7 @@ _ARGO_EXEMPT = {
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
     LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
+    ROUTE_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
 }
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]

@@ -15,7 +15,7 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 | S4.7 (#425) Licences and languages | Done | Languages in `charts/vilna-platform/licences.yaml`; PB006 refuses a language without a reason, PB010 an old [page](../../docs/platform-components.md) |
 | S4.8 (#426) Exemption register | Done | `platform/addon-exemptions.yaml` and `scripts/addon_exemptions.py`. The policy fixtures of `platform_admission.py` admit an add-on pod that breaks each rule that the register may name, and refuse the same in a service namespace; the three new ones were tried on k3s 1.34. Every rendered add-on runs as non-root with a read-only root; only Argo CD has no CPU and memory requests. An image by tag was refused before (`platform_versions.py`). Not seen: pods that an operator creates |
 | S7.5 (#448) Migration, workers, flags | Done | Library chart 0.11.0, off by default. helm-unittest, invalid values files and kubeconform run in CI; a server-side dry run on k3s 1.34 was done once by hand. The AppProject of a service must get the kinds first ([guide](../../docs/vilna-service-chart.md#migrations-workers-and-flags-s75)) |
-| S7.7 (#450) `route-register` | Part, off | The Job is the last step after `setWeight: 100`, see [the run](#the-order-of-the-route-job). Open: "unchanged file is a no-op" is the work of the client in the gateway, which does not exist; and the admission policies refuse the Job today ([list](../../docs/vilna-service-chart.md#route-registration-s77)) |
+| S7.7 (#450) `route-register` | Part, off | The platform side is ready: the Job is the last step after `setWeight: 100`, see [the run](#the-order-of-the-route-job), and its admission is prepared, see [its test](#the-admission-of-the-route-job). Open: the client, which makes an unchanged file a no-op, and the gateway that accepts the token (S16.7). Both belong to `api-gateway-service` ([contract](../../docs/route-registration.md)) |
 | S7.10 (#453) Switch matrix | Waits | Four switches are `pending`: messaging (#902), the flags retriever (#904), backup S3 (#905 brings the component; the bundle must then complete the switch) and TLS at the edge (S3.2). The rest is on `main` |
 | S7.12 (#455) Restart under load | Waits | The harness and its self-test are on `main` ([guide](../../docs/rolling-restart.md)). Open: one run against a real Rollout in test |
 | S8.3 (#459) Release-PR rule | Part, off | `release_shape.py --flag-kill` accepts only a kill, and LC013 finds a workload with two pods and no budget. **It differs from the story in one point:** it does not ask who made the commit of a kill, because such a commit can only switch flags off, see decision 5. Open: `service-ci.yml` passes the option when flags exist (S19); a service with a workload of its own must run the budget rule; the owner sets the rulesets that `docs/service-release.md` proposes |
@@ -46,8 +46,9 @@ the [proposals](#decisions-for-the-owner) are for the owner.
    Recommended: drop the story. If the owner wants a person for sign-in releases, limit it to these two
    services when they exist.
 7. **Drop S36.33.** Recommended: yes.
-8. **Route registration (S7.7).** An exception in the admission policies is needed before the first use.
-   Recommended: decide it together with the client of the gateway, not before.
+8. **Route registration (S7.7).** One line in `values-test.yaml` of the admission policies lets exactly this
+   Job run. Recommended: yes, for test, when `api-gateway-service` has published the client; prod after
+   it has worked in test.
 
 ## The order of the route Job
 
@@ -61,6 +62,19 @@ rendered with `values/valid/route-register.yaml`, with pauses of 3 seconds.
 | First version | Healthy at once, no Job (Argo Rollouts skips the steps) |
 | Second version | No Job at the steps 0 to 4; the Job at step 5, after `setWeight: 100`, while the old version was still the stable one; Healthy after the Job |
 | Third version, the Job fails | AnalysisRun `Failed`, the Rollout aborted and the second version stayed |
+
+## The admission of the route Job
+
+Done by hand on 2026-12-26 on k3s 1.34 with the tenancy and admission charts, as server-side dry runs in
+`website-test`. The e2e of the local cluster now has the same cases.
+
+| Values | What happened |
+| --- | --- |
+| Local, with an entry in `images.routes` | The Job of the library chart and its pod were admitted. All near misses were refused by the expected policy: other images, commands, tokens, Secrets, gateways, labels, nodes and bounds. The existing cases of the load gave the same results as before |
+| Test, without an entry | `vilna-tenancy-load-jobs` refused the Job and `vilna-tenancy-images` its pod, as today. The rendered policies of test and prod are the same as before, byte for byte |
+
+It also showed that the quota refuses the pod without the priority class of its environment. The policy now
+asks for that class, so the Job is refused at once with a clear message.
 
 ## Reviews
 
@@ -78,6 +92,9 @@ Three independent reviews on 2026-12-25, in two rounds. The first round was on `
 - The library chart is 0.11.0 here. #902 and #926 say 0.9.0 and #910 says 0.10.0. Merge them first, or take the
   highest number for all. The version is in three `Chart.yaml` files, one unit test and
   `docs/vilna-service-chart.md`.
+- #910 changes `images.yaml`, `load-jobs.yaml`, `values.yaml` and `platform_admission.py` of the admission
+  policies too, in other lines. After the merge write the digest in `platform/versions.yaml` again. #910 also says
+  that S7.7 is in no pull request (`docs/backend-launch.md`); it can link to `docs/route-registration.md`.
 - New images of #902, #905 and #924 need a line in `languages:` of `licences.yaml`. Then write the page
   again: `python scripts/platform_bundle.py table`.
 - New add-ons without requests, or as root, need a change or an entry in `platform/addon-exemptions.yaml`.
