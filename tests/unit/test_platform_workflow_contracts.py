@@ -172,6 +172,29 @@ def test_c51_renovate_contract() -> None:
     }
 
 
+def test_c51_a_tag_with_a_build_time_is_compared_by_it() -> None:
+    # semver-coerced reads 19.0-202612070809-minimal-trixie as 19.0.0.
+    config = json.loads(RENOVATE.read_text(encoding="utf-8"))
+    rules = {
+        name: rule["versioning"].removeprefix("regex:").replace("(?<", "(?P<")
+        for rule in config["packageRules"]
+        if "versioning" in rule
+        for name in rule["matchPackageNames"]
+    }
+    pins = yaml.safe_load((ROOT / "platform/versions.yaml").read_text(encoding="utf-8"))
+    tags = {
+        image["name"]: image["tag"]
+        for addon in pins["addons"].values()
+        for image in addon["images"]
+        if re.search(r"-\d{12}-", image["tag"])
+    }
+    assert rules.keys() == tags.keys()
+    for name, tag in tags.items():
+        match = re.fullmatch(rules[name], tag)
+        assert match and f"-{match['build']}-" in tag
+        assert not re.fullmatch(rules[name], re.sub(r"-\d{12}", "", tag))
+
+
 def test_c51_renovate_files_do_not_diverge() -> None:
     assert not (ROOT / "renovate.json").exists()
 

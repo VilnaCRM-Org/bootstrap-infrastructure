@@ -108,6 +108,7 @@ def test_postgresql_counts_with_its_backup_sidecar_and_pooler() -> None:
     docs = [
         {"kind": "Cluster", "spec": {"instances": 3, "resources": resources("512Mi")}},
         {"kind": "ObjectStore", "spec": sidecar},
+        {"kind": "ObjectStore", "spec": sidecar},
         workload("Pooler", resources("32Mi"), instances=2),
         workload("Job", resources("32Mi")),
     ]

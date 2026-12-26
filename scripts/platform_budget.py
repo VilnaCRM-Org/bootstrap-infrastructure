@@ -185,7 +185,9 @@ def _workloads(
         for doc in docs
         if doc.get("kind") == "ObjectStore"
     ]
-    return [found for found in (_workload(doc, nodes, backup) for doc in docs) if found]
+    # One sidecar per instance: a drill has a second store, with the same resources.
+    found = (_workload(doc, nodes, backup[:1]) for doc in docs)
+    return [item for item in found if item]
 
 
 def addon_demand(name: str, docs: Sequence[Mapping[Any, Any]], nodes: int) -> Demand:

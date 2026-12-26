@@ -125,3 +125,42 @@ spec:
     - protocol: TCP
       port: 443
 {{- end -}}
+
+{{/*
+Where the archive is and how it is read: (dict "backup" "keySecret"). `keySecret` is the Secret
+with the key that encrypts it, so that a drill can use the key from the escrow.
+*/}}
+{{- define "databases.objectStore" -}}
+configuration:
+  destinationPath: s3://{{ required "backup.bucket is required" .backup.bucket }}/
+  endpointURL: {{ required "backup.endpoint is required (docs/databases.md)" .backup.endpoint }}
+  s3Credentials:
+    accessKeyId:
+      name: backup-s3
+      key: id
+    secretAccessKey:
+      name: backup-s3
+      key: secret
+    sseCustomerKey:
+      name: {{ .keySecret }}
+      key: sse-key
+  wal:
+    compression: gzip
+    maxParallel: 2
+  data:
+    compression: gzip
+    # Else PostgreSQL spreads the checkpoint before a backup over 0.9 x checkpoint_timeout,
+    # and every backup waits up to 4.5 minutes. shared_buffers is all that it can write.
+    immediateCheckpoint: true
+instanceSidecarConfiguration:
+  env:
+    - name: AWS_DEFAULT_REGION
+      value: auto
+    # The plugin documents both for stores other than AWS S3.
+    - name: AWS_REQUEST_CHECKSUM_CALCULATION
+      value: when_required
+    - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+      value: when_required
+  resources:
+    {{- toYaml .backup.resources | nindent 4 }}
+{{- end -}}
