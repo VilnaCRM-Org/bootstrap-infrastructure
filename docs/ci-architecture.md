@@ -84,10 +84,11 @@ checks.
 ### Concurrency
 
 Every pull-request-oriented validation workflow uses a concurrency group based on
-the workflow name and PR number or ref. That prevents multiple stale runs from
+the workflow name and PR number, or the commit SHA outside a pull request. That prevents multiple stale runs from
 contending on the same branch after rapid pushes. `pr-checks.yml`, `pr-heavy.yml`
-and `platform-ci.yml` cancel only a replaced pull request run; a run on `main` is
-never cancelled, and `nightly-clusters.yml` cancels nothing.
+and `platform-ci.yml` cancel only a replaced pull request run, as do `codeql.yml` and
+`service-publish-selftest.yml`; a run on `main` has its own group per commit and is
+never cancelled or replaced, and `nightly-clusters.yml` cancels nothing.
 
 ### Timeouts
 

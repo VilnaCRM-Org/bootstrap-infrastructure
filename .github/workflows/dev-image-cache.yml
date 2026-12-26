@@ -1,8 +1,9 @@
-name: Dev Image Cache
+name: Main Push
 
-# Builds the dev image of a new main commit and saves it, so that pull request
-# runs load it instead of building it. It is its own workflow because PR Checks
-# does not run on a push to main (issue #951).
+# Runs on every push to main, because PR Checks runs on pull requests only
+# (issue #951). It builds and saves the dev image of the new commit, so that
+# pull request runs load it instead of building it, and it scans the new commit
+# for secrets, so that a direct push by a ruleset bypass actor is still scanned.
 on:
   push:
     branches:
@@ -36,3 +37,29 @@ jobs:
         uses: ./.github/actions/dev-image
         with:
           mode: prime
+
+  secrets:
+    name: Main secrets scan
+    needs: dev_image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Restore cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: restore
+
+      - name: Start development environment
+        run: make start
+
+      - name: Run Gitleaks
+        env:
+          GITLEAKS_LOG_OPTS: "-1"
+        run: make test-secrets

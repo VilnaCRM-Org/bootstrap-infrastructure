@@ -109,7 +109,7 @@ Ruff and Ty as fast Rust-based quality gates.
 CI checks run inside the Docker workspace and are grouped by trigger profile. Required check names are job names, so they do not change when a job moves between files:
 
 - `pr-checks.yml` ("PR Checks") runs on every push of a pull request. It holds one shared `Detect changes` job and the fast jobs: unit, policy and coverage; Python static checks (structural, Ruff, Ty, maintainability, architecture, dependency hygiene); security scans (secrets, dependency audit, Bandit) and Dependency Review; workflow and file lint (Actionlint, Yamllint, Hadolint); the Bats CLI suite; platform checks and the library chart.
-- `dev-image-cache.yml` ("Dev Image Cache") primes the cached dev image on a push to `main`.
+- `dev-image-cache.yml` ("Main Push") primes the cached dev image on a push to `main` and scans that commit with Gitleaks.
 - `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the offline run of the pre-apply guard) and the Argo CD e2e: on k3d for a pull request, when a path it tests changes (`nightly-clusters.yml` runs it on kind). Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
 - `canary-e2e.yml` runs the measured canary of the website on k3d nightly and by `workflow_dispatch`, about an hour, never on pull requests (see [Canary run](platform-tree.md#canary-run)).
@@ -186,7 +186,7 @@ Continuous integration runs automatically on every pull request. You can also va
 - Execute `make ci` to run the full local battery, which adds mutation (never run on GitHub), including the prerequisite check, image build, and mutation suite.
 - Run `make report-quality` or `make nightly-quality` when you want the scheduled maintainability, dead-code, docstring, and SBOM reports locally.
 - GitHub Actions runs the targets of `make ci-pr` as separate jobs; the `Local Battery` job of `pr-heavy.yml` runs only the guard (`make ci-guardrails`). Mutation runs only locally through `make ci`.
-- The security jobs of `PR Checks` expose their focused Make entrypoints as dedicated CI checks.
+- The `Security scans` job of `PR Checks` runs each focused security Make entrypoint as its own step.
 
 ## Kubernetes Platform
 

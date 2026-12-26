@@ -192,7 +192,8 @@ def test_dev_image_job_primes_the_cache_and_nothing_needs_it() -> None:
         "cancel-in-progress": False,
     }
     assert workflow["permissions"] == {"contents": "read"}
-    assert list(workflow["jobs"]) == ["dev_image"]
+    assert workflow["name"] == "Main Push"
+    assert list(workflow["jobs"]) == ["dev_image", "secrets"]
     job = workflow["jobs"]["dev_image"]
     assert job["name"] == "Prime dev image cache"
     assert job["timeout-minutes"] == 20
@@ -208,6 +209,23 @@ def test_dev_image_job_primes_the_cache_and_nothing_needs_it() -> None:
         if step.get("with") == {"mode": "prime"}
     ]
     assert primes == ["dev-image-cache.yml"]
+
+
+def test_every_push_to_main_is_still_scanned_for_secrets() -> None:
+    job = _load(WORKFLOWS / "dev-image-cache.yml")["jobs"]["secrets"]
+    assert job["name"] == "Main secrets scan"
+    assert job["needs"] == "dev_image"
+    assert "if" not in job
+    assert job["permissions"] == {"contents": "read"}
+    assert job["steps"][0]["with"] == {
+        "persist-credentials": False,
+        "fetch-depth": 0,
+    }
+    assert job["steps"][1]["with"] == {"mode": "restore"}
+    scan = job["steps"][-1]
+    assert scan["run"] == "make test-secrets"
+    assert scan["env"] == {"GITLEAKS_LOG_OPTS": "-1"}
+    assert all("if" not in step for step in job["steps"])
 
 
 @pytest.mark.parametrize("name", ["pr-checks.yml", "pr-heavy.yml"])

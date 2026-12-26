@@ -13,8 +13,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  # A new push replaces the run of a pull request. A push to main gets its own
-  # group per commit, so a queued main run is never replaced or cancelled.
+  # A new push replaces the run of a pull request. This workflow has no push
+  # trigger; the SHA fallback keeps any other event in a group of its own.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
