@@ -1,0 +1,10 @@
+# The hook Job ends with an error, so the install must fail (S36.32).
+schemaVersion: 1
+services:
+  probe-svc:
+    repository: VilnaCRM-Org/probe-svc
+    path: tests/fixtures/local/probe
+    enabled: true
+    values:
+      hook:
+        exitCode: 3

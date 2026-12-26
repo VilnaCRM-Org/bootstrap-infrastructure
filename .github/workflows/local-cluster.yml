@@ -1,0 +1,97 @@
+name: Local Cluster
+
+# E10 (issue 322). Starts the local development cluster on a clean runner, runs Tilt with
+# test services and proves the throwaway cluster of service pull requests (S36.32). It is
+# informational and intentionally NOT a required check, and it runs only when a file of the
+# local cluster changes. It uses no cloud account, no variable and no secret. See
+# docs/local-cluster.md.
+
+on:
+  pull_request:
+    paths:
+      - local/**
+      - Tiltfile
+      - scripts/platform_*.py
+      - scripts/_cluster_secrets_*.py
+      - tests/fixtures/local/**
+      - tests/e2e/local_cluster_e2e.py
+      - platform/**
+      # The pins of uv, of the image of the API and of the Python packages.
+      - Dockerfile
+      - pyproject.toml
+      - uv.lock
+      - charts/vilna-service/**
+      - .github/workflows/local-cluster.yml
+      - .github/workflows/service-install.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scenario:
+    name: Local cluster (${{ matrix.scenario }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # start: a clean computer (S10.1, S10.4, S10.5); tilt: S10.3; faults: a broken
+        # hook Job and a Secret with data (S36.32, S10.2); backends: the whole product
+        # with stand-ins for the services without an image (S10.2, S10.4).
+        scenario: [start, tilt, faults, backends]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install the uv release pinned in the Dockerfile
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "x86_64" ] || { echo "unsupported runner architecture" >&2; exit 1; }
+          version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile)"
+          sha256="$(sed -n 's/^ARG UV_SHA256_AMD64=//p' Dockerfile)"
+          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv version" >&2; exit 1; }
+          [[ "${sha256}" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid uv sha256" >&2; exit 1; }
+          archive="${RUNNER_TEMP}/uv.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "${archive}" \
+            "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha256}  ${archive}" | sha256sum -c -
+          tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
+
+      # A checkout beside this one, as local/services.yaml expects it, so the CRM is built.
+      # The website has none here, so it runs from its released image.
+      - name: Clone the CRM
+        if: matrix.scenario == 'start'
+        run: git clone --depth 1 https://github.com/VilnaCRM-Org/crm.git ../crm
+
+      - name: Run the scenario
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          services=()
+          [ "$SCENARIO" != start ] || services=(website crm)
+          uv run python tests/e2e/local_cluster_e2e.py "$SCENARIO" "${services[@]}"
+
+  # The reusable workflow itself, with a service whose hook Job works.
+  service-install:
+    name: Service install
+    permissions:
+      contents: read
+    uses: ./.github/workflows/service-install.yml
+    with:
+      service: probe-svc
+      directory: tests/fixtures/local/probe
+      services-file: tests/fixtures/local/services.yaml

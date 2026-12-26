@@ -1,0 +1,52 @@
+# The local development cluster (E10, docs/local-cluster.md). `make stack-up` fills in the
+# placeholders: the images come from platform/versions.yaml, so they cannot differ from it.
+# Every port is on the loopback address only.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: ${NAME}
+servers: 1
+agents: 0
+image: ${NODE_IMAGE}
+kubeAPI:
+  hostIP: 127.0.0.1
+ports:
+  - port: 127.0.0.1:${HTTP_PORT}:80
+    nodeFilters: [loadbalancer]
+volumes:
+  # The snapshot of platform/ and of the service charts that Argo CD reads.
+  - volume: ${SERVED}:/var/lib/vilna-local/srv:ro
+    nodeFilters: ["server:*"]
+registries:
+  create:
+    name: ${NAME}-registry
+    host: 127.0.0.1
+    hostPort: "${REGISTRY_PORT}"
+    image: ${REGISTRY_IMAGE}
+  # Images built here keep their name ghcr.io/vilnacrm-org/<service>@sha256:..., which the
+  # admission policies require. The node asks the local registry first and then GHCR.
+  # The public registry of AWS, where Argo CD gets Redis, often refuses a shared address
+  # such as a GitHub runner (429). The node first asks two others for the same digest.
+  config: |
+    mirrors:
+      ghcr.io:
+        endpoint:
+          - http://${NAME}-registry:5000
+      ecr-public.aws.com:
+        endpoint:
+          - https://mirror.gcr.io
+          - https://registry-1.docker.io
+        rewrite:
+          "^docker/library/": library/
+options:
+  k3d:
+    wait: true
+    timeout: 300s
+  k3s:
+    extraArgs:
+      # The edge add-on brings the pinned Traefik. ServiceLB of k3s publishes it.
+      - arg: --disable=traefik
+        nodeFilters: ["server:*"]
+  kubeconfig:
+    updateDefaultKubeconfig: false
+    switchCurrentContext: false

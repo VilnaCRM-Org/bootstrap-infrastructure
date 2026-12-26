@@ -1,0 +1,9 @@
+namespaces:
+  argo-rollouts-crm:
+    enabled: true
+  cert-manager:
+    enabled: false
+  edge:
+    enabled: true
+  observability:
+    enabled: false

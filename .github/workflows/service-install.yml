@@ -1,0 +1,111 @@
+name: Service Install
+
+# S36.32. Installs the chart of a service pull request into a throwaway k3d cluster: the
+# image and the chart of the pull request, its hook Jobs, the project and the admission
+# policies of the platform. A broken hook Job fails here, before the merge. The cluster is
+# deleted at the end. See docs/local-cluster.md, "Service pull requests".
+#
+# It builds and runs code of the pull request. So it takes no secret, gets a token that
+# only reads, and refuses the events that run with the rights of the default branch.
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Name of the service in local/services.yaml
+        required: true
+        type: string
+      directory:
+        description: Directory of the service in its repository
+        required: false
+        type: string
+        default: "."
+      services-file:
+        description: Services file in bootstrap-infrastructure; only its own tests set it
+        required: false
+        type: string
+        default: local/services.yaml
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  install:
+    name: Install on a throwaway cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Check the event and the inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          SERVICE: ${{ inputs.service }}
+          DIRECTORY: ${{ inputs.directory }}
+          SERVICES_FILE: ${{ inputs.services-file }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request | merge_group | push) ;;
+            *) echo "::error::call this workflow from pull_request, merge_group or push"; exit 1 ;;
+          esac
+          [[ "$SERVICE" =~ ^[a-z][-a-z0-9]*$ ]] || { echo "::error::malformed service"; exit 1; }
+          for path in "$DIRECTORY" "$SERVICES_FILE"; do
+            [[ "$path" =~ ^[A-Za-z0-9._/-]+$ && "$path" != /* && "/$path/" != */../* ]] \
+              || { echo "::error::malformed path"; exit 1; }
+          done
+
+      # The full name of the branch: a tag may be called `main` too. In this repository
+      # itself the pull request tests its own files.
+      - name: Check out bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: ${{ github.repository == 'VilnaCRM-Org/bootstrap-infrastructure' && github.sha || 'refs/heads/main' }}
+          path: bootstrap
+          persist-credentials: false
+
+      - name: Check out the service
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          path: service
+          persist-credentials: false
+
+      - name: Install the uv release pinned in the Dockerfile
+        working-directory: bootstrap
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "x86_64" ] || { echo "unsupported runner architecture" >&2; exit 1; }
+          version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile)"
+          sha256="$(sed -n 's/^ARG UV_SHA256_AMD64=//p' Dockerfile)"
+          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv version" >&2; exit 1; }
+          [[ "${sha256}" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid uv sha256" >&2; exit 1; }
+          archive="${RUNNER_TEMP}/uv.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "${archive}" \
+            "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha256}  ${archive}" | sha256sum -c -
+          tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
+
+      # The command deletes its cluster itself, also after a failure or a cancel.
+      - name: Install the chart, its hook Jobs and the policies
+        working-directory: bootstrap
+        env:
+          SERVICE: ${{ inputs.service }}
+          DIRECTORY: ${{ inputs.directory }}
+          SERVICES_FILE: ${{ inputs.services-file }}
+        run: |
+          set -euo pipefail
+          uv run python scripts/platform_local.py install "$SERVICE" --name service-pr \
+            --http-port 8080 --services-file "$SERVICES_FILE" \
+            --checkout "$SERVICE=$GITHUB_WORKSPACE/service/$DIRECTORY"
+
+      - name: Delete the cluster if the command was killed
+        if: always()
+        run: |
+          set -euo pipefail
+          docker ps --all --quiet --filter label=k3d.cluster=service-pr | xargs --no-run-if-empty docker rm --force --volumes
