@@ -1,18 +1,18 @@
 # Platform guardrails
 
 The guardrails of epic E36 that need only the CI of this repository. Only the pin rule runs
-in a check that the ruleset of `main` already requires (`Structural`). A maintainer decides
+in a check that the ruleset of `main` already requires (`Python static checks`). A maintainer decides
 whether the others become required. GR001 to GR005 look at the add-ons, not at
 `platform/tenancy`, which has its own checks.
 
 | Rule | Fails on | Where it runs |
 | --- | --- | --- |
-| GR001 | RBAC with a wildcard, a ClusterRole, a secret read, `bind`, `escalate` or `impersonate`, a binding to a ClusterRole of somebody else, or a subject of a binding that PT015 does not pin, without a reason | `Validate pins and render diff` |
+| GR001 | RBAC with a wildcard, a ClusterRole, a secret read, `bind`, `escalate` or `impersonate`, a binding to a ClusterRole of somebody else, or a subject of a binding that PT015 does not pin, without a reason | `Platform checks` |
 | GR002 | A stateful object without `Prune=false,Delete=false` and without a reason | the same job |
 | GR003 | A stateful object that the pull request no longer renders, without the label `approved-config-change` | the same job |
 | GR004 | A CRITICAL finding of Trivy in the rendered manifests without a reason | the same job |
 | GR005 | A reason that is malformed, that nothing needs, or that allows too much | the same job |
-| Pin rule | A `uses:` that is not a full commit SHA | `Structural` |
+| Pin rule | A `uses:` that is not a full commit SHA | `Python static checks` |
 | Registers | A layer, add-on or team without an owner, a secret without a date, a control without evidence, a deleted control | `Cost delta and controls` |
 | Cost | A monthly total over the cap, or a price scenario that is gone | `Cost delta and controls` |
 
@@ -144,7 +144,7 @@ On the first day of a month `Platform Registers` publishes the artifact
 `Cost delta and controls` compares `pulumi/clusters/cost-ledger.json` with the base branch.
 When a pull request changes `pulumi/clusters`, it gets a comment with the monthly
 difference. Over the cap the check fails. The cap of the base counts too, so raise the cap
-in a pull request of its own. The check knows only what the ledger lists: `Unit` compares
+in a pull request of its own. The check knows only what the ledger lists: the unit suite compares
 the number of servers with the stack files, and a new resource with another price needs its
 own line. `internetEgress` is the net price of outgoing traffic in euros per month.
 

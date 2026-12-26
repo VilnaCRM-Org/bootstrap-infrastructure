@@ -31,8 +31,8 @@ def assert_comment_job(job: dict[str, Any], artifact: str) -> None:
     assert "python" not in text and "${{" not in text
 
 
-def test_the_guardrails_run_in_the_validate_job_after_the_renders() -> None:
-    steps = load("pr-checks.yml")["jobs"]["validate"]["steps"]
+def test_the_guardrails_run_in_the_platform_job_after_the_renders() -> None:
+    steps = load("pr-checks.yml")["jobs"]["platform"]["steps"]
     runs = [step.get("run", "") for step in steps]
     gate = runs.index("make test-platform-guardrails")
     assert runs.index("make test-platform-versions") < gate

@@ -623,7 +623,7 @@ test-only response header and the per-probe paths, and the runtime config is
 written by an init container from the same image into an `emptyDir`.
 
 The cluster smoke (D8) runs in the PR Heavy Suites disposable-cluster e2e
-(`make test-platform-cluster`, k3d and kind) after the tenancy phase, through
+(`make test-platform-cluster`, k3d on a pull request, kind at night) after the tenancy phase, through
 `scripts/platform_chart_smoke.py`:
 
 - It renders the consumer with `values/valid/web.yaml` and server-dry-runs

@@ -1,0 +1,253 @@
+name: Nightly Clusters
+
+# Issue #951: the kind runs that a pull request no longer makes. The jobs repeat
+# the steps of `cluster` in pr-heavy.yml and of `bundle` and `install` in
+# platform-ci.yml; a test fails when they differ. This workflow has no pull
+# request trigger and no required check name, so no run of it can satisfy a
+# check of a pull request. No secret and no write permission.
+on:
+  # 04:50 in Tbilisi.
+  schedule:
+    - cron: "50 0 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions: {}
+
+jobs:
+  # Every workflow with workflow_dispatch starts with the guard
+  # (docs/dispatch-guards.md). It passes every other event at once.
+  dispatch-guard:
+    name: Nightly dispatch guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  # A scheduled run goes on only when main changed since the last green
+  # scheduled run of this workflow. A run by hand always goes on.
+  nightly_gate:
+    name: Nightly gate
+    needs: dispatch-guard
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Compare main with the last green scheduled run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          run=true
+          runs="repos/${REPO}/actions/workflows/nightly-clusters.yml/runs?event=schedule&status=success&per_page=1"
+          # A failed API call leaves run=true, so the nightly run still happens.
+          if [ "${EVENT_NAME}" = "schedule" ] &&
+            last="$(gh api "${runs}" --jq '.workflow_runs[0].head_sha // ""')" &&
+            [ "${last}" = "${GITHUB_SHA}" ]; then
+            run=false
+          fi
+          echo "run=${run}" >> "${GITHUB_OUTPUT}"
+
+  cluster:
+    name: Nightly Argo CD e2e (${{ matrix.cluster }})
+    needs: [dispatch-guard, nightly_gate]
+    if: >-
+      needs.nightly_gate.outputs.run == 'true'
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        cluster: [kind]
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install the uv release pinned in the Dockerfile
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "x86_64" ] || { echo "unsupported runner architecture" >&2; exit 1; }
+          version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile)"
+          sha256="$(sed -n 's/^ARG UV_SHA256_AMD64=//p' Dockerfile)"
+          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv version" >&2; exit 1; }
+          [[ "${sha256}" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid uv sha256" >&2; exit 1; }
+          archive="${RUNNER_TEMP}/uv.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "${archive}" \
+            "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha256}  ${archive}" | sha256sum -c -
+          tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
+
+      - name: Run the disposable-cluster e2e
+        env:
+          CLUSTER: ${{ matrix.cluster }}
+        run: make test-platform-cluster
+
+      - name: Upload failure diagnostics
+        if: failure()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-tree-${{ matrix.cluster }}
+          path: .artifacts/platform-tree/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload netpol matrix evidence
+        if: always()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-tenancy-netpol-${{ matrix.cluster }}
+          path: .artifacts/platform-tree/**/netpol.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload library chart smoke evidence
+        if: always()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: platform-chart-smoke-${{ matrix.cluster }}
+          path: .artifacts/platform-tree/**/chart-smoke.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  bundle:
+    name: Nightly client bundle
+    needs: [dispatch-guard, nightly_gate]
+    if: >-
+      needs.nightly_gate.outputs.run == 'true'
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          # The check of the signing commits reads the history of main.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned tools
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm,helm-unittest,kubeconform
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Check that only reviewed commits of the publishing workflow may sign
+        run: python3 -I scripts/platform_bundle.py signers
+      - name: Check the chart, the switches, the licences and the guide
+        run: python3 -I scripts/platform_bundle.py check --kubeconform "$RUNNER_TEMP/tools/bin/kubeconform"
+      - name: Test that the chart refuses a wrong release
+        env:
+          HELM_PLUGINS: ${{ runner.temp }}/tools/helm-plugins
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_bundle.py stage --out "$RUNNER_TEMP/chart"
+          helm unittest "$RUNNER_TEMP/chart"
+      - name: Build the bundle
+        run: python3 -I scripts/platform_bundle.py build --out "$RUNNER_TEMP/bundle"
+      - name: Keep the bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vilna-platform-bundle
+          path: ${{ runner.temp }}/bundle/
+          if-no-files-found: error
+          retention-days: 7
+
+  install:
+    name: Nightly install on ${{ matrix.cluster }}
+    needs: [dispatch-guard, bundle]
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        cluster: [kind]
+    env:
+      CLUSTER: ${{ matrix.cluster }}
+      KUBECONFIG_FILE: ${{ github.workspace }}/.artifacts/platform-ci/kubeconfig
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - name: Install the pinned tools
+        run: |
+          set -euo pipefail
+          python3 -I scripts/platform_versions.py install-tools --pins platform/versions.yaml --dest "$RUNNER_TEMP/tools" --only helm,kubectl,k3d,kind
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Create the cluster
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$KUBECONFIG_FILE")"
+          tool="${CLUSTER%-unenforced}"
+          image="$(python3 -I scripts/platform_portability.py node-image --cluster "$tool")"
+          if [[ "$tool" == kind ]]; then
+            kind create cluster --name platform-ci --image "$image" --kubeconfig "$KUBECONFIG_FILE" --wait 180s
+            exit 0
+          fi
+          flags=(--k3s-arg "--disable=traefik@server:0")
+          if [[ "$CLUSTER" == k3d-unenforced ]]; then
+            flags+=(--k3s-arg "--disable-network-policy@server:0")
+          fi
+          k3d cluster create platform-ci --image "$image" "${flags[@]}" --kubeconfig-update-default=false --wait --timeout 180s
+          k3d kubeconfig write platform-ci --output "$KUBECONFIG_FILE"
+      - name: Prove that a denied connection fails
+        if: matrix.cluster != 'k3d-unenforced'
+        run: python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" denial
+      - name: Prove that the test finds a plugin that enforces nothing
+        if: matrix.cluster == 'k3d-unenforced'
+        run: python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" denial --expect-unenforced
+      - name: Get the bundle
+        if: matrix.cluster != 'k3d-unenforced'
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e
+        with:
+          name: vilna-platform-bundle
+          path: ${{ runner.temp }}/bundle
+      - name: Install every component as the guide says
+        if: matrix.cluster != 'k3d-unenforced'
+        run: |
+          set -euo pipefail
+          tar --extract --gzip --strip-components 1 --file "$RUNNER_TEMP"/bundle/vilna-platform-bundle-*.tar.gz --directory "$RUNNER_TEMP/bundle"
+          chart=("$RUNNER_TEMP"/bundle/vilna-platform-*.tgz)
+          # kind runs the defaults, k3d three switches that need more than a render.
+          flags=()
+          if [[ "$CLUSTER" == k3d ]]; then
+            flags=(--switch exposure=hostPort --switch admission-policies=Deny --switch platform-images=Deny)
+          fi
+          python3 -I scripts/platform_portability.py --kubeconfig "$KUBECONFIG_FILE" install \
+            --chart "${chart[0]}" --values "$RUNNER_TEMP/bundle/example-values.yaml" "${flags[@]}"
+      - name: Prove that the restart harness finds lost requests
+        if: matrix.cluster == 'k3d'
+        run: python3 -I scripts/platform_rolling_restart.py --kubeconfig "$KUBECONFIG_FILE" self-test
+      - name: Show what does not run
+        if: failure()
+        run: |
+          kubectl --kubeconfig "$KUBECONFIG_FILE" get pods --all-namespaces --output wide || true
+          kubectl --kubeconfig "$KUBECONFIG_FILE" get events --all-namespaces --sort-by .lastTimestamp | tail -n 60 || true

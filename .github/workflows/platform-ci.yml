@@ -4,6 +4,8 @@ name: Platform CI
 # throwaway kind and k3d clusters, and proves that the denial test finds a cluster whose
 # network plugin enforces nothing. No secret and no write permission. Skipped on a draft,
 # like the Argo CD e2e; `ready_for_review` runs it on the same head.
+# Issue #951: a pull request installs on k3d only; kind runs at night in
+# nightly-clusters.yml, which repeats the steps of both jobs.
 
 on:
   pull_request:
@@ -25,8 +27,8 @@ on:
       - .github/workflows/platform-ci.yml
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
 
@@ -85,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cluster: [kind, k3d, k3d-unenforced]
+        cluster: [k3d, k3d-unenforced]
     env:
       CLUSTER: ${{ matrix.cluster }}
       KUBECONFIG_FILE: ${{ github.workspace }}/.artifacts/platform-ci/kubeconfig

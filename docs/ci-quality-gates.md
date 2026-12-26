@@ -5,27 +5,27 @@ The guards for servers, clusters and releases are in [CI guardrails](ci-guardrai
 
 ## Checks on a pull request
 
-| Check | Local command | Purpose |
-| --- | --- | --- |
-| `Ruff` | `make test-ruff` | Lint, import order, format and McCabe complexity |
-| `Ty` | `make test-ty` | Static types |
-| `Maintainability` | `make test-maintainability` | Radon and Xenon limits |
-| `Architecture` | `make test-architecture` | Import Linter contracts between the scripts |
-| `Dependency Hygiene` | `make test-dependency-hygiene` | `uv lock --check`, and Deptry for missing, misplaced and unused packages |
-| `Structural` | `make test-pulumi && make test-dispatch-guards` | Workflows, Makefile, Dockerfile, project files and links in the docs |
-| `Unit` | `make test-unit` | Unit tests with 100% line coverage |
-| `Policy` | `make test-policy` | Tests of the pre-apply guard with 100% line coverage |
-| `Coverage` | `make test-coverage` | Combined branch coverage of the `Unit` and `Policy` data; it does not run the tests again |
-| `Local Battery` | `make ci-guardrails` | The pre-apply guard on good and bad previews |
-| `Run Bats Tests` | `make test-cli` | The Make targets |
-| `Secrets Scan` | `make test-secrets` | Gitleaks on tracked Git content: all commits of a pull request, the last commit on `main` |
-| `Dependency Audit` | `make test-deps-security` | `pip-audit --strict` |
-| `Bandit` | `make test-bandit` | Security lint for Python |
-| `Actionlint` | `make test-actionlint` | Workflow syntax |
-| `Yamllint` | `make test-yaml` | Workflow, stack and platform YAML |
-| `Hadolint` | `make test-dockerfile` | Dockerfile |
-| `Dependency Review` | GitHub-native | New packages against the GitHub advisories |
-| `CodeQL (python)`, `CodeQL (actions)` | GitHub-native | Code scanning |
+| Check | GitHub job | Local command | Purpose |
+| --- | --- | --- | --- |
+| `Ruff` | `Python static checks` | `make test-ruff` | Lint, import order, format and McCabe complexity |
+| `Ty` | `Python static checks` | `make test-ty` | Static types |
+| `Maintainability` | `Python static checks` | `make test-maintainability` | Radon and Xenon limits |
+| `Architecture` | `Python static checks` | `make test-architecture` | Import Linter contracts between the scripts |
+| `Dependency Hygiene` | `Python static checks` | `make test-dependency-hygiene` | `uv lock --check`, and Deptry for missing, misplaced and unused packages |
+| `Structural` | `Python static checks` | `make test-pulumi && make test-dispatch-guards` | Workflows, Makefile, Dockerfile, project files and links in the docs |
+| `Unit` | `Unit, policy and coverage` | `make test-unit` | Unit tests with 100% line coverage |
+| `Policy` | `Unit, policy and coverage` | `make test-policy` | Tests of the pre-apply guard with 100% line coverage |
+| `Coverage` | `Unit, policy and coverage` | `make test-coverage` | Combined branch coverage of the `Unit` and `Policy` data; it does not run the tests again |
+| `Local Battery` | its own | `make ci-guardrails` | The pre-apply guard on good and bad previews |
+| `Run Bats Tests` | its own | `make test-cli` | The Make targets |
+| `Secrets Scan` | `Security scans` | `make test-secrets` | Gitleaks on tracked Git content: all commits of a pull request |
+| `Dependency Audit` | `Security scans` | `make test-deps-security` | `pip-audit --strict` |
+| `Bandit` | `Security scans` | `make test-bandit` | Security lint for Python |
+| `Actionlint` | `Workflow and file lint` | `make test-actionlint` | Workflow syntax |
+| `Yamllint` | `Workflow and file lint` | `make test-yaml` | Workflow, stack and platform YAML |
+| `Hadolint` | `Workflow and file lint` | `make test-dockerfile` | Dockerfile |
+| `Dependency Review` | its own | GitHub-native | New packages against the GitHub advisories |
+| `CodeQL (python)`, `CodeQL (actions)` | its own | GitHub-native | Code scanning |
 
 [CI architecture](ci-architecture.md#required-checks) lists which of them are required.
 `make ci-pr` runs all local ones. `make ci` adds the mutation tests, which never run on
