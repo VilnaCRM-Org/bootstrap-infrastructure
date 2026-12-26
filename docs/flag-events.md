@@ -67,7 +67,8 @@ For the owner. First in test, one step at a time.
    [add-on](platform-tree.md). The namespace needs the Pod Security level `privileged`, because the shipper reads files of the
    node. The [admission policies](admission-policies.md) need an exception for these two `hostPath` volumes.
 4. Seal the password of `flags-shipper` ([Cluster secrets](cluster-secrets.md)) for the Secret `flags-shipper-kafka` in
-   `flag-events`, key `password`. Put the result into `shipper.encryptedPassword`.
+   `flag-events`, key `password`, **without a line break at the end**: Vector would take it as a part of the password. Put the
+   result into `shipper.encryptedPassword`.
 5. Put the public certificate of the authority of Kafka into `kafka.authority`, and set `enabled: true`.
 6. Add `flag-events` to `watch` and `targets` of the add-on `observability`, and to its clients of the metrics store.
 7. Check: ask the relay once, and read the topic. The record has the form of
