@@ -1,0 +1,16 @@
+# Off until the owner steps in docs/databases.md are done.
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]
+cluster:
+  allowFirstRelease: true
+databases:
+  core:
+    namespace: core-service-test
+  gateway:
+    namespace: api-gateway-test
+  users:
+    namespace: user-service-test
+backup:
+  bucket: backups-pg-rehearsal

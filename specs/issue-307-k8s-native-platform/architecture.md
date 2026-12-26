@@ -587,7 +587,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 
 ### ADR-3 pgBackRest through the Dalibo CNPG-I plugin, Barman as fallback
 
-- Status: Accepted, with spike E31 deciding between the two. Amended on 2026-12-12 by ADR-44: the store is Cloudflare R2.
+- Status: Accepted, with spike E31 deciding between the two. Amended on 2026-12-12 by ADR-44: the store is Cloudflare R2. Spike result of 2026-12-24: the pgBackRest plugin refuses PostgreSQL 19.0, Barman passes; the add-on uses Barman, and the maintainers still accept it in S31.5 (`specs/issue-328-databases-spike/spike-record.md`).
 - Context: backups are the last line of defence; language policy prefers Go or Rust; the plugin is experimental (R35).
 - Decision: pgBackRest (C, MIT) with continuous WAL and daily base backups to S3; fall back to the official Barman Cloud plugin if E31 fails.
 - Consequences: a C sidecar exception; if the fallback is used, Python becomes an exception and is recorded.

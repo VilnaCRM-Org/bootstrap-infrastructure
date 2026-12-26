@@ -5,6 +5,8 @@ namespaces:
     enabled: true
   cluster-view:
     enabled: true
+  databases:
+    enabled: true
   holding-page:
     enabled: false
   observability:

@@ -119,6 +119,15 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
         }
     ),
+    "databases": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+        }
+    ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
     "policy-controller": frozenset(
         {
@@ -148,18 +157,22 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Rollouts they run.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
-# `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
+# `databases` puts one sealed password into those of user-service
+# (ADDON_FOREIGN_OBJECTS).
+# `sealed-secrets` reads its key in `kube-system` and unseals in the three others, and
 # `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
 # namespace only in test (TEST_NAMESPACE_ADDONS).
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
     "argo-rollouts-crm": ("crm", "crm-test"),
+    "databases": ("user-service", "user-service-test"),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
         "cert-manager",
         "crm",
         "crm-test",
+        "databases",
         "edge",
         "kafka",
         "kafka-test",
@@ -170,9 +183,19 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     ),
     "kafka": ("kafka-test",),
     "replicator": ("edge",),
-    "sealed-secrets": ("kube-system", "cert-manager", "observability"),
+    "sealed-secrets": ("kube-system", "cert-manager", "databases", "observability"),
     "status-page": ("crm-test", "edge", "holding-page", "website-test"),
     "valkey": ("valkey-test",),
+}
+# The only objects besides RBAC that an add-on may write outside its own namespace
+# (PT015).
+ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
+    "databases": frozenset(
+        {
+            "SealedSecret/user-service/pg-role-users",
+            "SealedSecret/user-service-test/pg-role-users",
+        }
+    ),
 }
 # Add-ons that write into `<dir>-test` in test, because platform/tenancy sends the pods
 # of `<service>-test` there. In every other environment they write into `<dir>`.
@@ -184,6 +207,7 @@ RBAC_PINNED = (
     "argo-rollouts-crm",
     "cert-manager",
     "cluster-view",
+    "databases",
     "edge",
     "observability",
     "policy-controller",
@@ -3037,7 +3061,8 @@ def _pinned_problems(
         f"{'/'.join(filter(None, key))} differs from the render"
         for key in sorted(changed)
     ]
-    for item in _foreign_objects(docs, name, home):
+    allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
+    for item in (i for i in _foreign_objects(docs, name, home) if i not in allowed):
         problems.append(f"{item} is not allowed outside the namespace {home}")
     return problems
 

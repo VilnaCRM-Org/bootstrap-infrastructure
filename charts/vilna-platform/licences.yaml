@@ -35,6 +35,11 @@ images:
   ghcr.io/skyhook-io/radar: {licence: Apache-2.0, bundle: false, reason: "Read-only view of our own clusters"}
   docker.io/apache/kafka: {licence: Apache-2.0, bundle: false, reason: "Event bus of our own backend services"}
   docker.io/valkey/valkey: {licence: BSD-3-Clause, bundle: false, reason: "Cache of our own backend services"}
+  ghcr.io/cloudnative-pg/cloudnative-pg: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/postgresql: {licence: PostgreSQL, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/pgbouncer: {licence: ISC, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar: {licence: Apache-2.0 AND GPL-3.0-only, bundle: false, reason: "Databases of our own backend services; it contains Barman"}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}

@@ -12,6 +12,8 @@ namespaces:
     enabled: false
   cluster-view:
     enabled: false
+  databases:
+    enabled: false
   edge:
     enabled: false
   holding-page:

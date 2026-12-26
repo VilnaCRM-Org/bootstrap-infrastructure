@@ -895,6 +895,7 @@ def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
     before = [
         {"namespace": "argo-rollouts", "ports": [8090]},
         {"namespace": "cert-manager", "ports": [9402]},
+        {"namespace": "databases", "ports": [9187]},
     ]
     assert first["observability"]["targets"] == before
     target = {"namespace": "edge", "ports": [9100]}
