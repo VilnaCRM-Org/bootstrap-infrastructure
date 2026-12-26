@@ -115,7 +115,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Chart in `deploy/chart`, signed image and chart | The service | api-gateway-service and core-service have a complete chart. The templates of user-service and notification-service are still `.yaml.txt`, so they render nothing. Nothing is published |
 | Publishing switched on: `USER_SERVICE_PUBLISH_ENABLED`, `NOTIFICATION_SERVICE_PUBLISH_ENABLED`, `CORE_SERVICE_PUBLISH_ENABLED`, `API_GATEWAY_PUBLISH_ENABLED`, the environment `publish` with its signing key | Owner | open |
 | Values sealed for the cluster, with `kubeseal`. The checks of user-service and core-service stop the publishing while a placeholder is left | Owner, after Sealed Secrets runs | open |
-| `kafka: true` in the tenant | Platform. The admission control is there. Two things are left: to lift TN001, and a second Application `<service>-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7). **That of the gateway must be named `api-gateway-service-test-kafka`**, not after its tenant: the grants and the policy `vilna-kafka-tenant` know it by the name of its chart | open |
+| `kafka: true` in the tenant | Platform. The admission control is there. Three things are left. The policy `vilna-kafka-tenant` must admit the Role and RoleBinding `sealed-secrets-unseal` of Sealed Secrets, or no Kafka password opens in `kafka-test`. TN001 must be lifted. And each service needs a second Application `<service>-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7). **That of the gateway must be named `api-gateway-service-test-kafka`**, not after its tenant: the grants and the policy know it by the name of its chart. Its project keeps the name of the tenant | open |
 | Topics, users, ACLs and sealed Kafka passwords, declared under `kafka` of the library chart | The service, with library chart 0.9.0 or higher | open: all four charts use 0.8.0. core-service needs none yet; its planned topics `customer.*` do not have the prefix `core.` that the grants give it |
 | ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | Platform: the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed for them | ready, `authorities` is empty. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
@@ -181,7 +181,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections, and leaves the way for its password open | open |
-| ConfigMap `iam-database-ca` with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third entry in `authorities` of `platform/tenancy/values.yaml` | open |
+| ConfigMap with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third store `databases` in `authorities` of `platform/tenancy/values.yaml` and in `AUTHORITIES` of `scripts/platform_tenancy.py`. It gives the ConfigMap `databases-ca`, so the gateway must use this name instead of `iam-database-ca` | open |
 | Log store at `victoria-logs.logs.svc:9428` | The tenant may go there, class `logs`. [The rest](#the-log-store): [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
@@ -245,8 +245,9 @@ The services go one after the other, because each needs something of the one bef
 
 **Merge this preparation after** 906, 905 and 904. It has conflicts with them, among others in
 `scripts/platform_tree.py`, `platform/rbac/sealed-secrets.yaml` and the rules for kube-state-metrics, and every merge needs
-new digests in `platform/versions.yaml`. **A published version of the library chart never changes**: `main` has 0.9.0 with
-Kafka, this one makes 0.10.0, and each later pull request, 905 too, must take a higher number.
+new digests in `platform/versions.yaml`. **A published version of the library chart never changes**, and `main` has 0.9.0 with
+Kafka. This one makes 0.10.0. If another pull request, for example 905, publishes 0.10.0 or higher first, this one takes the
+next number above it, also in the steps below.
 Only step 4 needs this preparation: the namespace
 `user-service-test` must exist before 905 gets the sealed copy of the password.
 
@@ -256,7 +257,7 @@ Only step 4 needs this preparation: the namespace
 | 2 | Claude, owner merges | Sealed Secrets on in test ([order](platform-tree.md#switch-on-order)). All namespaces of `additionalNamespaces` must exist, or the controller does not start | The Application is Healthy | `createController: false`, never `enabled: false` |
 | 3 | Claude, owner merges | Two pull requests: `argo-rollouts-user-service` and `mail-test` with `enabled: true` in `platform/addons/namespaces/values-test.yaml`, then `enabled: true` in `values-test.yaml` of both add-ons | Both are Healthy | `enabled: false` in the add-ons |
 | 4 | Owner, Claude | Data, each with its own runbook: [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) with the sealed copy of the password for `user-service-test`; [Kafka](kafka.md#turn-it-on) and [Valkey](valkey.md#turn-it-on), and with them `kafka-ca` and `valkey-ca` through `authorities`; flags of [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) | `pg-role-users` and `kafka-ca` are in `user-service-test` | The runbook of each |
-| 5 | Claude, owner merges | `kafka: true` possible: lift TN001 and create the second Application `user-service-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7) | The checks accept `kafka: true` | Revert |
+| 5 | Claude, owner merges | `kafka: true` possible: let the policy `vilna-kafka-tenant` admit the rights of Sealed Secrets, then Sealed Secrets on in `kafka-test`; lift TN001 and create the second Application `user-service-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7) | The checks accept `kafka: true` | Revert |
 | 6 | Maintainer of the service, owner | In the service: the templates get their real names, library chart 0.10.0, topics, users and ACLs under `kafka`, the R2 bucket and its token, all values sealed, the CA of Valkey, the name of the flag relay, publishing switched on. Then the rulesets and the App, as steps 2 to 4 of the [CRM launch](crm-launch.md#part-1-before-the-first-release) | `platform-readiness.py --env test` of user-service passes, and image and chart are published and signed | Nothing runs yet |
 | 7 | Owner | Baseline: the reviewed commit of `main` of the service and the mergers, in `scripts/_release_origin.py` | A manual run of `Release PR` for the service does not say `has no reviewed first commit` | Revert |
 | 8 | Claude, owner merges | [Metrics and alerts](#switch-on-the-metrics) (for notification-service also `scrapePorts: [8080]`), and `user-service-test` on the [status page](status-page.md), or nobody sees the result of step 9 | `up` is 1 for the controller, and the page lists the namespace | Revert |
@@ -338,7 +339,7 @@ requires `followRedirects: false` in each endpoint, and the library chart and th
    `scripts/platform_tree.py`, to `platform/projects/addon-observability.yaml` and to `platform/rbac/observability.yaml`.
    The admission policy already admits these bindings.
 3. With the first entry of `workloads` the Role of kube-state-metrics in `website-test` and `crm-test` gets `deployments`
-   too, so its pins change as well.
+   too, and with `messaging` also that in `kafka-test` and `valkey-test`, so its pins change as well.
 4. For notification-service set `scrapePorts: [8080]`, for the gateway `scrapePorts: [9092, 8081]` in the tenant.
 5. Only the gateway has a route of the edge, so only it is in `services` and not in `workloads`. The entry is
    `{name: iam-gateway, namespace: api-gateway-test}`: its canary analysis asks for the name of its Rollout.
