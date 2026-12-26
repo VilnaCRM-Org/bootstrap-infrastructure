@@ -1011,10 +1011,13 @@ def show_failure(run: Local, namespace: str) -> None:
 
 @contextlib.contextmanager
 def explained(run: Local, namespace: str) -> Iterator[None]:
-    """Show the state of ``namespace`` when what runs inside fails there."""
+    """Show the state of ``namespace`` when what runs inside fails there.
+
+    A wait that runs out of time is a ToolError, a failed check is an E2EError.
+    """
     try:
         yield
-    except pt.E2EError:
+    except (pt.E2EError, pt.ToolError):
         show_failure(run, namespace)
         raise
 

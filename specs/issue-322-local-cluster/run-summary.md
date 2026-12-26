@@ -34,7 +34,7 @@ guide is `docs/local-cluster.md`; this file keeps the decisions and the evidence
 | The script creates the `<name>-login` Secrets with the label and without a password | Sealed Secrets keeps what is there when two annotations ask for it, so the add-on (pull request 905) needs no change |
 | A switch of a backend is tested with a stand-in checkout, not with a stand-in in `local/` | A developer never sees a service that is not the real one |
 | The copy of a database password for a migration is made only where both add-ons may write | The script then works before and after pull requests 905 and 910 |
-| When Argo CD itself does not start, the script prints its pods and events, as it does for a service | On GitHub two of five clusters once waited 10 minutes for the image of Redis, and the log did not say why |
+| When Argo CD itself does not start, the script prints its pods and events, as it does for a service | On GitHub two of five clusters once waited 10 minutes for Redis of Argo CD, and the log did not say why; the cause is not known |
 | `make stack-test` checks the running cluster | A developer keeps the cluster; the run on a cluster of its own is `tests/e2e/local_cluster_e2e.py` and `make stack-install` |
 | The data add-ons are off by default | No service that is on uses them |
 | With the flag relay on, the snapshot sets `shared: true` for the network class `flags` | The relay has one namespace on each cluster; test takes the same step when it turns the relay on. The first run with stand-ins showed that a service cannot reach the relay without it |
@@ -65,7 +65,7 @@ their shared lists were resolved in that copy only.
 | Run | Result |
 | --- | --- |
 | `local_cluster_e2e.py backends` on this branch | Passed; all six services in 220 s, and in 245 s in a second run, with 2.9 GiB, the data tier skipped with a note |
-| `local_cluster_e2e.py backends`, after | Passed; all six services and the data tier in 253 s with 3.8 GiB. Every service with `needs` opened a connection to each of its stores and to the flag relay, and the login Secrets kept their label |
+| `local_cluster_e2e.py backends`, after | Passed; all six services and the data tier in 253 s with 3.8 GiB, and in 283 s with 4.0 GiB in a second run. Every service with `needs` opened a connection to each of its stores and to the flag relay, and the login Secrets kept their label |
 | `local_cluster_e2e.py start website crm` | Passed, both built from their checkouts |
 | `local_cluster_e2e.py tilt` | Passed; the fragment of the test service was included, and a change of its hook alone was run |
 | `local_cluster_e2e.py faults` | Passed; a hook before and one after the installation, and a Secret with data |
