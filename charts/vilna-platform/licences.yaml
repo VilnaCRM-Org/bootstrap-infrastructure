@@ -36,6 +36,11 @@ images:
   ghcr.io/skyhook-io/radar: {licence: Apache-2.0, bundle: false, reason: "Read-only view of our own clusters"}
   docker.io/apache/kafka: {licence: Apache-2.0, bundle: false, reason: "Event bus of our own backend services"}
   docker.io/valkey/valkey: {licence: BSD-3-Clause, bundle: false, reason: "Cache of our own backend services"}
+  ghcr.io/cloudnative-pg/cloudnative-pg: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/postgresql: {licence: PostgreSQL, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/pgbouncer: {licence: ISC, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar: {licence: Apache-2.0 AND GPL-3.0-only, bundle: false, reason: "Databases of our own backend services; it contains Barman"}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}
@@ -66,12 +71,17 @@ languages:
     - docker.io/victoriametrics/vmalert-tool
     - ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
     - ghcr.io/sigstore/policy-controller/policy-controller
+    - ghcr.io/cloudnative-pg/cloudnative-pg
+    - ghcr.io/cloudnative-pg/plugin-barman-cloud
+    - ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar
     - ghcr.io/skyhook-io/radar
     - ghcr.io/twin/gatus
     - registry.k8s.io/kube-state-metrics/kube-state-metrics
   Rust:
     - ghcr.io/static-web-server/static-web-server
   C:
+    - ghcr.io/cloudnative-pg/pgbouncer
+    - ghcr.io/cloudnative-pg/postgresql
     - docker.io/nginxinc/nginx-unprivileged
     - docker.io/valkey/valkey
     - ecr-public.aws.com/docker/library/redis

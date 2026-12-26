@@ -90,6 +90,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_chart_admission",
         "platform_chart_admission_cases",
         "platform_chart_smoke",
+        "platform_databases",
         "platform_edge",
         "platform_library_chart",
         "platform_library_chart_crd",
@@ -212,25 +213,16 @@ def test_security_scan_workflow_covers_repo_hygiene_and_dependency_review() -> N
         "actions/dependency-review-action step not found"
     )
 
-    assert "bandit" in jobs
     assert "dependency_review" in jobs
-    assert "yamllint" in jobs
-    assert "hadolint" in jobs
-    assert jobs["bandit"]["timeout-minutes"] == 10
     assert (
         jobs["dependency_review"]["if"] == "${{ github.event_name == 'pull_request' }}"
     )
-    assert jobs["yamllint"]["timeout-minutes"] == 10
-    assert jobs["hadolint"]["timeout-minutes"] == 10
-    assert any(
-        step.get("run") == "make test-bandit" for step in jobs["bandit"]["steps"]
-    )
-    assert any(
-        step.get("run") == "make test-yaml" for step in jobs["yamllint"]["steps"]
-    )
-    assert any(
-        step.get("run") == "make test-dockerfile" for step in jobs["hadolint"]["steps"]
-    )
+    for key, command in (
+        ("security", "make test-bandit"),
+        ("file_lint", "make test-yaml"),
+        ("file_lint", "make test-dockerfile"),
+    ):
+        assert any(step.get("run") == command for step in jobs[key]["steps"]), command
     assert checkout_index < dependency_review_index
     assert any(
         step.get("uses", "").startswith("actions/dependency-review-action@")

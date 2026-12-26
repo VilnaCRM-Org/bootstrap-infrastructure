@@ -10,6 +10,7 @@ cluster:
     - 212.90.121.155/32
     - 217.76.61.160/32
 sharedNamespaces:
+  - databases
   - edge
   - observability
   - logs
@@ -33,6 +34,7 @@ classes:
     ports: [6379, 16379]
   databases:
     namespace: databases
+    shared: true
     ports: [5432]
   # The mail catcher of the test cluster (platform/addons/mail-test). Prod has none, so
   # there the class leads to a namespace that does not exist.

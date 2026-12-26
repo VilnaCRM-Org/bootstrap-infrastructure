@@ -13,12 +13,12 @@ version is 0.12.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
 PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
-absolute limits for a canary and `canary.fastRollbackMinutes`, 0.9.0 added `kafka` (S7.6), and 0.12.0 adds, all off by
+absolute limits for a canary and `canary.fastRollbackMinutes`, 0.9.0 added `kafka` (S7.6), 0.9.1 sends the egress
+class `databases` to the namespace `databases` in test too, and 0.12.0 adds, all off by
 default, the egress classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)),
 `contentSmoke` (S36.2, S36.4), the shadow canary (S37.7), a migration Job, workers and a
-flags ConfigMap (S7.5) and the route registration (S7.7). 0.8.1 is the number of
-pull request 905; 0.10.0 and 0.11.0 were never published. A published version never
-changes, so if 905 is merged after 0.12.0, it takes a higher number.
+flags ConfigMap (S7.5) and the route registration (S7.7). A published version never
+changes.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -486,7 +486,7 @@ yourself. Neither path has been tested on a client cluster yet.
 The class table in `templates/_networkpolicy.tpl` equals `classes` in
 `platform/tenancy/values.yaml`; `tests/unit/test_vilna_service_egress_table.py`
 fails when the two differ. In `env: test` every class namespace except
-`observability` gets the `-test` suffix, as in the tenancy chart.
+`observability` and `databases` gets the `-test` suffix, as in the tenancy chart.
 
 With `peerDiscovery.enabled` the library renders a Role with `get`, `list` and
 `watch` on `endpointslices` of `discovery.k8s.io`, and a RoleBinding to the
@@ -511,6 +511,7 @@ default `prod` would open the production data namespaces.
 Put the service chart two directories below the checkout root, next to the
 library, for example `services/website/`. The `file://` path below is relative
 to the service chart directory, so it then resolves to `charts/vilna-service`.
+Its `version` must be the one of that chart, or Helm refuses it.
 
 `Chart.yaml`:
 
@@ -522,7 +523,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.8.0
+    version: 0.9.1
     repository: file://../../charts/vilna-service
 ```
 
@@ -665,7 +666,7 @@ test-only response header and the per-probe paths, and the runtime config is
 written by an init container from the same image into an `emptyDir`.
 
 The cluster smoke (D8) runs in the PR Heavy Suites disposable-cluster e2e
-(`make test-platform-cluster`, k3d and kind) after the tenancy phase, through
+(`make test-platform-cluster`, k3d on a pull request, kind at night) after the tenancy phase, through
 `scripts/platform_chart_smoke.py`:
 
 - It renders the consumer with `values/valid/web.yaml` and server-dry-runs
@@ -1334,6 +1335,7 @@ cosign on the runner.
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one; 0.12.0 is published by the merge that adds it, and its digest comes here after that |
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
 | 0.9.0 | In the summary of the publish job after the merge | Adds `kafka` |
+| 0.9.1 | published by the merge | Only for a service with the class `databases`; the others need no upgrade |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway

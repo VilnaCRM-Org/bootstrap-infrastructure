@@ -2743,14 +2743,6 @@ def test_pt015_only_pinned_rbac_in_another_namespace(
     ]
 
 
-@pytest.mark.parametrize("namespace", [None, "argo-rollouts"])
-def test_pt015_other_kinds_stay_free_in_the_own_namespace(
-    pinned: Path, namespace: str | None
-) -> None:
-    extra = foreign("NetworkPolicy", namespace)
-    assert rbac_messages(pinned, role(["list"]), extra) == []
-
-
 def test_pt015_a_reviewed_object_may_go_into_another_namespace(
     monkeypatch: pytest.MonkeyPatch, pinned: Path
 ) -> None:
@@ -2760,6 +2752,14 @@ def test_pt015_a_reviewed_object_may_go_into_another_namespace(
     assert rbac_messages(pinned, role(["list"]), extra) == []
     other = foreign("SealedSecret", "website-test")
     assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+
+
+@pytest.mark.parametrize("namespace", [None, "argo-rollouts"])
+def test_pt015_other_kinds_stay_free_in_the_own_namespace(
+    pinned: Path, namespace: str | None
+) -> None:
+    extra = foreign("NetworkPolicy", namespace)
+    assert rbac_messages(pinned, role(["list"]), extra) == []
 
 
 def test_pt015_pins_the_rules_of_an_allowed_network_policy(

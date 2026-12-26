@@ -90,7 +90,9 @@ CERTIFICATES = re.compile(
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
 # `logs` holds the one log store of a cluster (owner decision of 2026-12-26).
-SHARED_NAMESPACES = frozenset({"edge", "observability", "logs", "kube-system"})
+SHARED_NAMESPACES = frozenset(
+    {"databases", "edge", "observability", "logs", "kube-system"}
+)
 PEER_KEYS = frozenset({"podSelector", "namespaceSelector", "ipBlock"})
 TENANT_KEYS = frozenset(
     {"name", "team", "ingress", "scrapePorts", "egress", "kafka", "gateway", "size"}
@@ -239,7 +241,7 @@ CLASSES: dict[str, dict[str, Any]] = {
     "kafka": {"namespace": "kafka", "ports": [9093]},
     "valkey": {"namespace": "valkey", "ports": [6379, 26379]},
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
-    "databases": {"namespace": "databases", "ports": [5432]},
+    "databases": {"namespace": "databases", "shared": True, "ports": [5432]},
     "mail": {"namespace": "mail", "ports": [1025, 8025]},
     "logs": {"namespace": "logs", "shared": True, "ports": [9428]},
     "gateway-control": {"namespace": GATEWAY_NAME, "ports": [CONTROL_PORT]},
@@ -2225,7 +2227,7 @@ PODS: dict[str, Pod] = {
         ("kafka-t", "kafka-test", "kafka", {}, (9093,)),
         ("kafka-p", "kafka", "kafka", {}, (9093,)),
         ("valkey", "valkey-test", "valkey", {}, (6379, 16379, 26379)),
-        ("db", "databases-test", "db", {}, (5432,)),
+        ("db", "databases", "db", {}, (5432,)),
         ("mail", "mail-test", "mail", {}, (1025, 8025)),
         ("logs", "logs", "logs", {}, (9428,)),
         ("gw-t", "api-gateway-test", "gw", {}, (8080, 8081)),
@@ -2254,7 +2256,7 @@ STANDIN_NAMESPACES = (
     "kafka-test",
     "kafka",
     "valkey-test",
-    "databases-test",
+    "databases",
     "mail-test",
     "logs",
 )

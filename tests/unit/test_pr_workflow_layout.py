@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -9,6 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,26 +22,77 @@ FULL_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 # The contexts of the `main` ruleset, as docs/ci-architecture.md lists them. A name
 # that no job reports would block every pull request.
 REQUIRED_CONTEXTS = (
-    "Structural",
     "Run Bats Tests",
-    "Policy",
     "CodeQL (actions)",
     "CodeQL (python)",
-    "Dependency Hygiene",
-    "Architecture",
-    "Ty",
-    "Ruff",
-    "Maintainability",
-    "Coverage",
-    "Actionlint",
-    "Yamllint",
     "Dependency Review",
-    "Hadolint",
-    "Secrets Scan",
-    "Bandit",
-    "Dependency Audit",
     "Local Battery",
+    "Unit, policy and coverage",
+    "Python static checks",
+    "Security scans",
+    "Workflow and file lint",
 )
+# Every security check that was required before the jobs were joined (#951),
+# with the required job and the command that runs it now.
+FORMER_SECURITY_CHECKS = {
+    "Secrets Scan": ("Security scans", "make test-secrets"),
+    "Dependency Audit": ("Security scans", "make test-deps-security"),
+    "Bandit": ("Security scans", "make test-bandit"),
+    "Actionlint": ("Workflow and file lint", "make test-actionlint"),
+}
+# Joined job -> (job name, change groups of the job, [(command, group), ...]).
+JOINED_JOBS: dict[str, tuple[str, tuple[str, ...], list[tuple[str, str | None]]]] = {
+    "python_tests": (
+        "Unit, policy and coverage",
+        ("python",),
+        [
+            ("make test-unit", "python"),
+            ("make test-policy", "python"),
+            ("make test-coverage", "python"),
+        ],
+    ),
+    "python_static": (
+        "Python static checks",
+        ("python",),
+        [
+            ("make test-pulumi", "python"),
+            ("make test-dispatch-guards", "python"),
+            ("make test-ruff", "python"),
+            ("make test-ty", "python"),
+            ("make test-maintainability", "python"),
+            ("make test-architecture", "python"),
+            ("make test-dependency-hygiene", "python"),
+        ],
+    ),
+    "security": (
+        "Security scans",
+        (),
+        [
+            ("make test-secrets", None),
+            ("make test-deps-security", "python"),
+            ("make test-bandit", "python"),
+        ],
+    ),
+    "file_lint": (
+        "Workflow and file lint",
+        ("yaml", "docker"),
+        [
+            ("make test-actionlint", "yaml"),
+            ("make test-yaml", "yaml"),
+            ("make test-dockerfile", "docker"),
+        ],
+    ),
+    "platform": (
+        "Platform checks",
+        ("platform",),
+        [
+            ("make test-platform-tree", "platform"),
+            ("make test-platform-tenancy", "platform"),
+            ("make test-platform-versions", "platform"),
+        ],
+    ),
+}
+AFTER_START = "!cancelled() && steps.start.outcome == 'success'"
 
 
 def _load(path: Path) -> dict[Any, Any]:
@@ -120,7 +173,7 @@ def test_make_start_jobs_restore_the_cached_image_right_before_start() -> None:
                 "with": {"mode": "restore"},
             }, (name, key)
             assert checkout < index - 1, (name, key)
-    assert seen >= 19
+    assert seen == 8
 
 
 def test_draft_stubs_stay_first_and_checkout_second() -> None:
@@ -131,19 +184,69 @@ def test_draft_stubs_stay_first_and_checkout_second() -> None:
         assert steps[1]["uses"].startswith("actions/checkout@"), key
 
 
-def test_dev_image_job_primes_the_cache_and_nothing_needs_it() -> None:
-    jobs = _load(WORKFLOWS / "pr-checks.yml")["jobs"]
-    job = jobs["dev_image"]
+def test_dev_image_job_primes_the_cache() -> None:
+    workflow = _load(WORKFLOWS / "dev-image-cache.yml")
+    assert workflow[True] == {"push": {"branches": ["main"]}}
+    assert workflow["concurrency"] == {
+        "group": "${{ github.workflow }}-${{ github.sha }}",
+        "cancel-in-progress": False,
+    }
+    assert workflow["permissions"] == {"contents": "read"}
+    assert workflow["name"] == "Main Push"
+    assert list(workflow["jobs"]) == ["dev_image", "secrets"]
+    job = workflow["jobs"]["dev_image"]
     assert job["name"] == "Prime dev image cache"
-    assert job["if"] == "${{ github.event_name == 'push' }}"
     assert job["timeout-minutes"] == 20
     assert job["permissions"] == {"contents": "read"}
-    assert "needs" not in job
+    assert "needs" not in job and "if" not in job
     assert job["steps"][0]["with"] == {"persist-credentials": False}
     assert job["steps"][-1]["with"] == {"mode": "prime"}
-    for key, other in jobs.items():
-        needs = other.get("needs", [])
-        assert "dev_image" not in ([needs] if isinstance(needs, str) else needs), key
+    primes = [
+        path.name
+        for path in WORKFLOWS.glob("*.yml")
+        for other in _load(path)["jobs"].values()
+        for step in other.get("steps", [])
+        if step.get("with") == {"mode": "prime"}
+    ]
+    assert primes == ["dev-image-cache.yml"]
+
+
+def test_every_push_to_main_is_still_scanned_for_secrets() -> None:
+    job = _load(WORKFLOWS / "dev-image-cache.yml")["jobs"]["secrets"]
+    assert job["name"] == "Main secrets scan"
+    assert job["needs"] == "dev_image"
+    assert job["if"] == "${{ !cancelled() }}"
+    assert job["permissions"] == {"contents": "read"}
+    assert job["steps"][0]["with"] == {
+        "persist-credentials": False,
+        "fetch-depth": 0,
+    }
+    assert job["steps"][1]["with"] == {"mode": "restore"}
+    scan = job["steps"][-1]
+    assert scan["run"] == "make test-secrets"
+    assert scan["env"] == {
+        "GITLEAKS_LOG_OPTS": (
+            "${{ github.event.before != '0000000000000000000000000000000000000000'"
+            " && format('--diff-merges=separate {0}..{1}', github.event.before,"
+            " github.sha) || '' }}"
+        )
+    }
+    assert all("if" not in step for step in job["steps"])
+
+
+@pytest.mark.parametrize("name", ["pr-checks.yml", "pr-heavy.yml"])
+def test_pull_request_checks_do_not_repeat_on_a_push_to_main(name: str) -> None:
+    assert "push" not in _load(WORKFLOWS / name)[True]
+
+
+def test_dependabot_opens_one_grouped_pull_request_per_ecosystem() -> None:
+    config = _load(ROOT / ".github/dependabot.yml")
+    ecosystems = [update["package-ecosystem"] for update in config["updates"]]
+    assert sorted(ecosystems) == sorted(set(ecosystems))
+    for update in config["updates"]:
+        eco = update["package-ecosystem"]
+        assert update["groups"] == {eco: {"patterns": ["*"]}}, eco
+        assert update["schedule"] == {"interval": "weekly"}, eco
 
 
 def test_dev_image_action_pins_caches_and_never_uses_restore_keys() -> None:
@@ -237,36 +340,248 @@ def test_mutation_is_not_a_github_job() -> None:
         assert "test-mutation" not in path.read_text(encoding="utf-8"), path.name
 
 
-def _run_coverage_gate(script: str, **results: str) -> int:
-    return subprocess.run(
-        ["bash", "-c", script],
-        env={"PATH": os.environ["PATH"], **results},
-        capture_output=True,
-        check=False,
-    ).returncode
+def _group(*names: str) -> str:
+    outputs = " || ".join(f"needs.changes.outputs.{n} == 'true'" for n in names)
+    return f"needs.changes.result != 'success' || {outputs}"
 
 
-def test_coverage_fails_unless_every_measured_suite_passed() -> None:
-    job = _load(WORKFLOWS / "pr-checks.yml")["jobs"]["coverage"]
-    gate = job["steps"][0]
-    assert gate["env"] == {
-        "UNIT_RESULT": "${{ needs.unit.result }}",
-        "POLICY_RESULT": "${{ needs.policy.result }}",
+@pytest.mark.parametrize("key", sorted(JOINED_JOBS))
+def test_joined_job_runs_every_check_as_its_own_step(key: str) -> None:
+    name, groups, checks = JOINED_JOBS[key]
+    job = _load(WORKFLOWS / "pr-checks.yml")["jobs"][key]
+    assert job["name"] == name
+    assert _job_names()[name] == 1
+    assert job["needs"] == "changes"
+    expected = f"!cancelled() && ({_group(*groups)})" if groups else "!cancelled()"
+    assert job["if"] == f"${{{{ {expected} }}}}"
+    assert "continue-on-error" not in str(job)
+    steps = job["steps"]
+    start = next(i for i, s in enumerate(steps) if s.get("run") == "make start")
+    assert steps[start]["id"] == "start" and "if" not in steps[start]
+    by_command = {
+        step["run"]: step
+        for step in steps[start + 1 :]
+        if step.get("run", "").startswith("make ")
     }
-    assert "if" not in gate and "continue-on-error" not in gate
-    passed = dict.fromkeys(gate["env"], "success")
-    assert _run_coverage_gate(gate["run"], **passed) == 0
-    for name in passed:
-        for result in ("failure", "cancelled", "skipped", ""):
-            assert _run_coverage_gate(gate["run"], **{**passed, name: result}) != 0
+    assert list(by_command) == [command for command, _ in checks]
+    for command, group in checks:
+        condition = AFTER_START + (f" && ({_group(group)})" if group else "")
+        assert by_command[command]["if"] == f"${{{{ {condition} }}}}", command
 
 
-def test_coverage_uses_only_data_uploaded_by_the_run() -> None:
-    steps = _load(WORKFLOWS / "pr-checks.yml")["jobs"]["coverage"]["steps"]
-    names = [step.get("name") for step in steps]
-    clean = names.index("Remove coverage data from the checkout")
-    assert steps[clean]["run"] == "rm -f .coverage .coverage.*"
-    assert names[clean + 1 :] == ["Download coverage data", "Enforce combined coverage"]
+def test_every_former_security_check_is_a_step_of_a_required_job() -> None:
+    jobs = _load(WORKFLOWS / "pr-checks.yml")["jobs"]
+    by_name = {job.get("name"): job for job in jobs.values()}
+    for old, (name, command) in FORMER_SECURITY_CHECKS.items():
+        assert name in REQUIRED_CONTEXTS, old
+        assert command in [s.get("run") for s in by_name[name]["steps"]], old
+
+
+def test_python_tests_job_measures_coverage_without_any_artifact() -> None:
+    """The combined gate reads the data the two suites of the same job wrote."""
+    job = _load(WORKFLOWS / "pr-checks.yml")["jobs"]["python_tests"]
+    assert job["timeout-minutes"] == 60
+    assert job["env"]["PULUMI_BACKEND_URL"] == "file:///workspace/.pulumi-backend"
+    assert "artifact" not in str(job["steps"])
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    for suite in ("unit", "policy"):
+        recipe = makefile.split(f"\ntest-{suite}:", 1)[1].split("\n\n", 1)[0]
+        # A committed data file never reaches the combined gate.
+        assert f"rm -f .coverage.{suite} .coverage.{suite}.*" in recipe
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pr-checks.yml",
+        "pr-heavy.yml",
+        "platform-ci.yml",
+        "codeql.yml",
+        "service-publish-selftest.yml",
+    ],
+)
+def test_only_a_replaced_pull_request_run_is_cancelled(name: str) -> None:
+    concurrency = _load(WORKFLOWS / name)["concurrency"]
+    assert (
+        concurrency["cancel-in-progress"]
+        == "${{ github.event_name == 'pull_request' }}"
+    )
+    assert "github.event.pull_request.number || github.sha" in concurrency["group"]
+
+
+NIGHTLY = "nightly-clusters.yml"
+# Nightly job -> the pull request job whose steps it repeats.
+NIGHTLY_TWINS = {
+    "cluster": "pr-heavy.yml",
+    "bundle": "platform-ci.yml",
+    "install": "platform-ci.yml",
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "job", "clusters"),
+    [
+        ("pr-heavy.yml", "cluster", ["k3d"]),
+        ("platform-ci.yml", "install", ["k3d", "k3d-unenforced"]),
+        (NIGHTLY, "cluster", ["kind"]),
+        (NIGHTLY, "install", ["kind"]),
+    ],
+)
+def test_kind_runs_at_night_and_k3d_on_pull_requests(
+    name: str, job: str, clusters: list[str]
+) -> None:
+    strategy = _load(WORKFLOWS / name)["jobs"][job]["strategy"]
+    assert strategy["matrix"] == {"cluster": clusters}
+
+
+@pytest.mark.parametrize("key", sorted(NIGHTLY_TWINS))
+def test_nightly_jobs_repeat_the_steps_of_the_pull_request_jobs(key: str) -> None:
+    """The steps read the cluster from the matrix, so they must be identical."""
+    nightly = _load(WORKFLOWS / NIGHTLY)["jobs"][key]
+    source = _load(WORKFLOWS / NIGHTLY_TWINS[key])["jobs"][key]
+    assert nightly["steps"] == source["steps"]
+    for field in ("runs-on", "timeout-minutes", "env"):
+        assert nightly.get(field) == source.get(field), field
+    assert nightly["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.parametrize(
+    "name", ["pr-checks.yml", "pr-heavy.yml", "platform-ci.yml", "codeql.yml"]
+)
+def test_no_dispatch_can_leave_a_skipped_required_check(name: str) -> None:
+    """A skipped required check counts as passed, so none may be skipped by hand."""
+    workflow = _load(WORKFLOWS / name)
+    assert "workflow_dispatch" not in workflow[True]
+    if name != "codeql.yml":
+        assert "schedule" not in workflow[True]
+
+
+def _check_names(path: Path) -> set[str]:
+    """Job names as GitHub reports them, with the cluster matrix filled in."""
+    names: set[str] = set()
+    for key, job in _load(path)["jobs"].items():
+        name = str(job.get("name", key))
+        matrix = job.get("strategy", {}).get("matrix", {})
+        values = [v for values in matrix.values() for v in values]
+        names |= {name}
+        names |= {re.sub(r"\$\{\{ matrix\.\w+ \}\}", str(v), name) for v in values}
+    return names
+
+
+def test_no_nightly_job_shares_a_name_with_a_pull_request_job() -> None:
+    """A dispatched nightly run must not report under the name of a PR check."""
+    nightly = _check_names(WORKFLOWS / NIGHTLY)
+    assert {"Nightly client bundle", "Nightly install on kind"} <= nightly
+    assert "Nightly Argo CD e2e (kind)" in nightly
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        triggers = _load(path)[True]
+        if "pull_request" in triggers:
+            assert not nightly & _check_names(path), path.name
+
+
+def test_nightly_workflow_cannot_satisfy_a_pull_request_check() -> None:
+    workflow = _load(WORKFLOWS / NIGHTLY)
+    assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+    assert workflow[True]["schedule"] == [{"cron": "50 0 * * *"}]
+    assert workflow["permissions"] == {}
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    names = {job.get("name") for job in workflow["jobs"].values()}
+    assert not names & set(REQUIRED_CONTEXTS)
+    jobs = workflow["jobs"]
+    assert list(jobs) == ["dispatch-guard", "nightly_gate", *NIGHTLY_TWINS]
+    for key in ("cluster", "bundle"):
+        assert jobs[key]["needs"] == ["dispatch-guard", "nightly_gate"]
+        assert "needs.nightly_gate.outputs.run == 'true'" in jobs[key]["if"]
+    assert jobs["install"]["needs"] == ["dispatch-guard", "bundle"]
+
+
+def test_nightly_gate_is_read_only_and_guarded() -> None:
+    job = _load(WORKFLOWS / NIGHTLY)["jobs"]["nightly_gate"]
+    assert job["needs"] == "dispatch-guard"
+    assert job["permissions"] == {"actions": "read"}
+    assert job["if"].startswith(
+        "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+    )
+    assert job["timeout-minutes"] == 5
+    assert job["outputs"] == {"run": "${{ steps.gate.outputs.run }}"}
+    (step,) = job["steps"]
+    assert "${{" not in step["run"]
+    assert (
+        f"actions/workflows/{NIGHTLY}/runs?event=schedule&status=success" in step["run"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("event", "gh", "expected"),
+    [
+        ("schedule", "echo aaaa", "false"),
+        ("schedule", "echo bbbb", "true"),
+        ("schedule", "echo", "true"),
+        # A failed API call must not silence the nightly run.
+        ("schedule", "echo aaaa; exit 1", "true"),
+        ("workflow_dispatch", "echo aaaa", "true"),
+    ],
+)
+def test_nightly_gate_runs_only_when_main_changed(
+    tmp_path: Path, event: str, gh: str, expected: str
+) -> None:
+    fake = tmp_path / "gh"
+    fake.write_text(f"#!/bin/sh\n{gh}\n", encoding="utf-8")
+    fake.chmod(0o755)
+    output = tmp_path / "output"
+    step = _load(WORKFLOWS / NIGHTLY)["jobs"]["nightly_gate"]["steps"][0]
+    subprocess.run(
+        ["bash", "-c", step["run"]],
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "REPO": "owner/repo",
+            "EVENT_NAME": event,
+            "GITHUB_SHA": "aaaa",
+            "GITHUB_OUTPUT": str(output),
+        },
+        check=True,
+        capture_output=True,
+    )
+    assert output.read_text(encoding="utf-8") == f"run={expected}\n"
+
+
+def test_a_green_run_closes_the_failure_issue() -> None:
+    alert = _load(WORKFLOWS / "nightly-failure-alert.yml")
+    watched = alert[True]["workflow_run"]["workflows"]
+    assert _load(WORKFLOWS / NIGHTLY)["name"] in watched
+    jobs = alert["jobs"]
+    job = jobs["resolve"]
+    assert job["permissions"] == {"issues": "write"}
+    assert job["timeout-minutes"] == 5
+    run = "github.event.workflow_run"
+    condition = " ".join(job["if"].split())
+    head = f"{run}.conclusion == 'success' && {run}.event == 'schedule' && "
+    assert condition.startswith(head)
+    listed = re.fullmatch(
+        r"contains\(fromJSON\('(\[.*\])'\), github\.event\.workflow_run\.path\)",
+        condition.removeprefix(head),
+    )
+    assert listed
+    daily = {Path(path).name for path in json.loads(listed.group(1))}
+    assert daily == {
+        "k8s-edge-spike.yml",
+        "canary-e2e.yml",
+        "r2-backup-inventory.yml",
+        NIGHTLY,
+    }
+    # A green release run starts no job: they end hundreds of times a day.
+    for name in daily:
+        workflow = _load(WORKFLOWS / name)
+        assert workflow["name"] in watched, name
+        assert "schedule" in workflow[True], name
+    script = job["steps"][0]["run"]
+    assert "${{" not in script
+    assert 'title="Nightly failed: ${WORKFLOW_NAME}"' in script
+    assert '--author "app/github-actions"' in script
+    assert 'select(.title == \\"${title}\\")' in script
+    assert '[[ "${existing}" =~ ^[0-9]+$ ]]' in script
+    assert 'gh issue close "${existing}" --comment' in script
+    assert "${RUN_URL}" in script
 
 
 def test_dev_image_restore_failure_is_soft() -> None:

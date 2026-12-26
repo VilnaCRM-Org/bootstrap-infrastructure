@@ -108,8 +108,9 @@ Ruff and Ty as fast Rust-based quality gates.
 
 CI checks run inside the Docker workspace and are grouped by trigger profile. Required check names are job names, so they do not change when a job moves between files:
 
-- `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
-- `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the offline run of the pre-apply guard) and the Argo CD e2e matrix, which runs only when a path it tests changes. Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
+- `pr-checks.yml` ("PR Checks") runs on every push of a pull request. It holds one shared `Detect changes` job and the fast jobs: unit, policy and coverage; Python static checks (structural, Ruff, Ty, maintainability, architecture, dependency hygiene); security scans (secrets, dependency audit, Bandit) and Dependency Review; workflow and file lint (Actionlint, Yamllint, Hadolint); the Bats CLI suite; platform checks and the library chart.
+- `dev-image-cache.yml` ("Main Push") primes the cached dev image on a push to `main` and scans every commit of the push with Gitleaks.
+- `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the offline run of the pre-apply guard) and the Argo CD e2e: on k3d for a pull request, when a path it tests changes (`nightly-clusters.yml` runs it on kind). Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
 - `canary-e2e.yml` runs the measured canary of the website on k3d nightly and by `workflow_dispatch`, about an hour, never on pull requests (see [Canary run](platform-tree.md#canary-run)).
 - `k8s-edge-spike.yml` runs the informational k3d edge harness on the host nightly and by `workflow_dispatch`, never on pull requests; a failed nightly run opens an issue through `nightly-failure-alert.yml`; it is not a required check (see [k3d edge harness](edge-spike.md)).
@@ -135,7 +136,7 @@ What the owner and AI agents may read in a cluster, and the emergency access wit
 The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it. [Automatic releases](automatic-releases.md) has the settings for releases without a person, and [Test gates](test-gates.md) the gates that are still off.
 
 The signature check of images in the cluster (prepared, off) is in [Image signatures](image-signatures.md), the check without internet access in [Offline signatures](offline-signatures.md).
-The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).
+The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). The runbooks for PostgreSQL are [restore](runbooks/postgres-restore.md) and [upgrade](runbooks/postgres-upgrade.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).
 
 The zone settings (Always Use HTTPS, TLS 1.2 floor), the Free managed WAF
 ruleset and the read-only probe are in
@@ -184,8 +185,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - Use `make ci-pr` to run the whole non-mutation pull-request battery locally (GitHub splits it into jobs), including the prerequisite check, image build, security scans, and policy suite.
 - Execute `make ci` to run the full local battery, which adds mutation (never run on GitHub), including the prerequisite check, image build, and mutation suite.
 - Run `make report-quality` or `make nightly-quality` when you want the scheduled maintainability, dead-code, docstring, and SBOM reports locally.
-- GitHub Actions runs the targets of `make ci-pr` as separate jobs; the `Local Battery` job of `pr-heavy.yml` runs only the guard (`make ci-guardrails`). Mutation runs only locally through `make ci`.
-- The security jobs of `PR Checks` expose their focused Make entrypoints as dedicated CI checks.
+- GitHub Actions runs the targets of `make ci-pr` as steps of the joined jobs; the `Local Battery` job of `pr-heavy.yml` runs only the guard (`make ci-guardrails`). Mutation runs only locally through `make ci`.
+- The `Security scans` job of `PR Checks` runs each focused security Make entrypoint as its own step.
 
 ## Kubernetes Platform
 
@@ -224,6 +225,8 @@ Continuous integration runs automatically on every pull request. You can also va
   list of all experiments. All of it is off.
 - [Flag events](flag-events.md) describes the way of an evaluation into Kafka and the A/B analysis that ends a harmful
   experiment. All of it is off.
+- [In-cluster databases](databases.md) describes PostgreSQL with CloudNativePG: logins, Pooler,
+  sizing, backups, the owner steps and the switch-on order. It is off in every environment.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.

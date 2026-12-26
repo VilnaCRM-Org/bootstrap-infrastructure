@@ -141,5 +141,5 @@ The rules for flag files, the kill and the registry have unit tests with a fake 
 | `make ci-pr` | `make test`, plus the image build, the security scans and the guard run |
 | `make ci` | `make ci-pr`, plus the mutation tests |
 
-GitHub runs the parts of `make ci-pr` as separate jobs.
+GitHub runs the targets of `make ci-pr` as steps of the joined jobs.
 [CI architecture](ci-architecture.md) describes them.

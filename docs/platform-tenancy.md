@@ -205,9 +205,10 @@ acceptance) is not done yet: [how to measure it](vilna-service-chart.md#measure-
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
-(shared: `edge`, `observability`, `kube-system`). Data-plane class namespaces get
-the `-test` suffix in the test env (`flags-test`, `kafka-test`, `valkey-test`,
-`databases-test`, `api-gateway-test`).
+(shared: `databases`, `edge`, `observability`, `kube-system`). Data-plane class
+namespaces get the `-test` suffix in the test env (`flags-test`, `kafka-test`,
+`valkey-test`, `api-gateway-test`). `databases` has none: it is the namespace of an
+add-on, which has the same name in every cluster, and each cluster has one environment.
 
 ## Egress classes and pod labels
 
@@ -221,7 +222,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `kafka` | `vilna.io/egress-kafka: "true"` | `kafka[-test]` 9093 |
 | `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379, 26379 (Sentinel) |
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
-| `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
+| `databases` | `vilna.io/egress-databases: "true"` | `databases` 5432 |
 | `mail` | `vilna.io/egress-mail: "true"` | `mail-test` 1025, 8025: the [mail catcher](backend-launch.md#the-mail-catcher). In prod `mail`, which does not exist |
 | `logs` | `vilna.io/egress-logs: "true"` | `logs` 9428, the [log store](backend-launch.md#the-log-store) of the cluster, shared by both environments as `observability` is. Only `api-gateway` has it |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |

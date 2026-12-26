@@ -172,7 +172,7 @@ catalog) with the pinned helm and applies rules TN001-TN017 to the catalog, the
 render, the tenant AppProjects and the ApplicationSets `tenancy` and `services`.
 `scripts/platform_tenancy.py projects [--write]` prints or writes the AppProjects
 and kustomization entries derived from the catalog, so a new tenant is one
-catalog file plus one command. The `static` job (`Platform tree checks`) of `PR Checks` runs both
+catalog file plus one command. The `platform` job (`Platform checks`) of `PR Checks` runs both
 targets.
 
 | Rule | Fails when |
@@ -269,10 +269,11 @@ listings and Argo CD pod logs are written to
 `.artifacts/platform-tree/<run-name>/`. Secrets are never dumped. CI uploads
 that dir as the `platform-tree-<cluster>` artifact.
 
-The `Platform tree checks` job (`.github/workflows/pr-checks.yml`) runs
-`make test-platform-tree` for every pull request and every push to `main`. The
-`Argo CD e2e` matrix (`.github/workflows/pr-heavy.yml`) runs the e2e on both k3d
-and kind. It skips draft pull requests.
+The `Platform checks` job (`.github/workflows/pr-checks.yml`) runs
+`make test-platform-tree` for every pull request that changes the platform. The `Argo CD e2e` job (`.github/workflows/pr-heavy.yml`)
+runs the e2e on k3d for a pull request and skips drafts.
+`.github/workflows/nightly-clusters.yml` runs it on kind on `main` (see
+[Nightly runs](ci-architecture.md#nightly-runs)).
 
 ## Canary run
 
@@ -360,7 +361,7 @@ noted.
 5. On kind it prints `e2e: netpol probes skipped on kind (enforcement proof runs
    on k3d with kube-router)`. On k3d it runs the NetworkPolicy matrix (T2-T11):
    - Stand-in namespaces (`tenancy-open`, `edge`, `observability`, `flags-test`,
-     `kafka-test`, `kafka`, `valkey-test`, `databases-test`) are created when
+     `kafka-test`, `kafka`, `valkey-test`, `databases`) are created when
      absent, each with a listener pod from the pinned probe image
      (`build_images.netpol-probe`, UID 65534, PSA `restricted`).
    - External stand-in: a Docker network on the first free `/28` of TEST-NET-2
@@ -464,7 +465,7 @@ and prod**, and the website needs none of them. The local e2e runs all four.
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
   `observability`, in test and prod also those of `user-service`, `notification-service` and
-  `core-service`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
+  `core-service`, in `local` also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
   in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
   must exist: without one of them the controller does not start, and nothing unseals.
 - **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.

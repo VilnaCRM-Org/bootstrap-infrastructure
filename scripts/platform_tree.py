@@ -119,6 +119,15 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
         }
     ),
+    "databases": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+        }
+    ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
     # Only to ask whose token a service has sent (tokenreviews).
     "api-gateway-access": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
@@ -167,6 +176,8 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
 # `api-gateway-access` writes the rights of the gateway in its own namespaces and in
 # those of the services behind it.
+# `databases` puts one sealed password into those of user-service
+# (ADDON_FOREIGN_OBJECTS).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
 # namespace only in test (TEST_NAMESPACE_ADDONS).
@@ -184,12 +195,16 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
             for suffix in ("", "-test")
         ),
     ),
+    "argo-rollouts": ("website", "website-test"),
+    "argo-rollouts-crm": ("crm", "crm-test"),
+    "databases": ("user-service", "user-service-test"),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
         "cert-manager",
         "crm",
         "crm-test",
+        "databases",
         "edge",
         "kafka",
         "kafka-test",
@@ -203,6 +218,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "sealed-secrets": (
         "kube-system",
         "cert-manager",
+        "databases",
         "observability",
         *(
             f"{service}{suffix}"
@@ -223,6 +239,12 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
             "NetworkPolicy/api-gateway-test/egress-api-server",
         }
     ),
+    "databases": frozenset(
+        {
+            "SealedSecret/user-service/pg-role-users",
+            "SealedSecret/user-service-test/pg-role-users",
+        }
+    ),
 }
 # Add-ons that write into `<dir>-test` in test, because platform/tenancy sends the pods
 # of `<service>-test` there. In every other environment they write into `<dir>`.
@@ -235,6 +257,7 @@ RBAC_PINNED = (
     "api-gateway-secrets",
     "cert-manager",
     "cluster-view",
+    "databases",
     "edge",
     "observability",
     "policy-controller",

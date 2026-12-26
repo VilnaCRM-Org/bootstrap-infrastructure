@@ -55,28 +55,17 @@ the content of a secret into an issue.
 
 ## CI Troubleshooting
 
-Run the local command of the failed check:
+Run the local command of the failed check. The failed step of a joined job names the
+one target to run:
 
-- `Structural` -> `make test-pulumi && make test-dispatch-guards`
-- `Policy` -> `make test-policy`
-- `Ruff` -> `make test-ruff`
-- `Ty` -> `make test-ty`
-- `Maintainability` -> `make test-maintainability`
-- `Architecture` -> `make test-architecture`
-- `Dependency Hygiene` -> `make test-dependency-hygiene`
-- `Unit` -> `make test-unit`
-- `Coverage` -> `make test-unit && make test-policy && make test-coverage`
+- `Unit, policy and coverage` -> `make test-unit && make test-policy && make test-coverage`
+- `Python static checks` -> `make test-pulumi && make test-dispatch-guards && make test-quality`
+- `Security scans` -> `make test-security`
+- `Workflow and file lint` -> `make test-actionlint && make test-yaml && make test-dockerfile`
 - `Run Bats Tests` -> `make test-cli`
 - `Local Battery` -> `make ci-guardrails`
-- `Secrets Scan` -> `make test-secrets`
-- `Dependency Audit` -> `make test-deps-security`
-- `Bandit` -> `make test-bandit`
-- `Actionlint` -> `make test-actionlint`
-- `Yamllint` -> `make test-yaml`
-- `Hadolint` -> `make test-dockerfile`
-- `Platform tree checks` -> `make test-platform-tree && make test-platform-tenancy`
+- `Platform checks` -> `make test-platform-tree && make test-platform-tenancy && make test-platform-versions`
 - `Lint and test library chart` -> `make test-library-chart`
-- `Validate pins and render diff` -> `make test-platform-versions`
 - `CodeQL` and `Dependency Review` -> GitHub-native only
 
 If the local command passes, the fault is probably in the workflow file.
