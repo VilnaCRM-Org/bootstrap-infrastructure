@@ -13,7 +13,7 @@ Reads that worked are ignored. An event that no rule knows is reported, because 
 product of Cloudflare must not go unseen.
 
 A flood of calls can make the log longer than one run may read. Then the changes that
-were read are reported all the same, with a row that says the log was cut.
+were read are reported all the same, and the text says that the log was cut.
 
 Exit codes: 0 done, 1 the log could not be read, 2 usage.
 """
@@ -25,6 +25,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -43,6 +44,8 @@ ACCOUNT = re.compile(r"[0-9a-f]{32}")
 EVENT_ID = re.compile(r"[A-Za-z0-9-]{8,64}")
 PAGE_SIZE = 100
 MAX_PAGES = 300
+# The job may take 10 minutes. What was read must be written before that.
+MAX_SECONDS = 360
 MAX_ROWS = 200
 
 # The first rule that fits names the kind. It is looked for in the product and the type
@@ -161,7 +164,10 @@ def read_log(
         "limit": str(PAGE_SIZE),
     }
     count, events = 0, []
+    end = time.monotonic() + MAX_SECONDS
     for number in range(MAX_PAGES):
+        if time.monotonic() > end:
+            break
         address = f"{API.format(account=account)}?{urllib.parse.urlencode(query)}"
         try:
             found, cursor = read_page(fetch(address))
@@ -195,8 +201,12 @@ def report(events: Sequence[Mapping[str, str]], seen: str, run_url: str) -> str:
     new = [event for event in events if event["id"] not in known]
     if not new:
         return ""
+    cut = CUT in new
     lines = [
-        f"The audit log of the Cloudflare account has {len(new)} new changes or",
+        "**The log was not read to its end**, so more events can be missing here.\n"
+        if cut
+        else "",
+        f"The audit log of the Cloudflare account has {len(new) - cut} new changes or",
         "refused calls.",
         "",
         "Did you or a pipeline of ours do each of them? If not, follow",
@@ -209,7 +219,8 @@ def report(events: Sequence[Mapping[str, str]], seen: str, run_url: str) -> str:
     ]
     # Refused calls last: whoever makes many of them must not push a change out.
     rows = sorted(
-        new, key=lambda event: (event["kind"].startswith(REFUSED), event["time"])
+        (event for event in new if event != CUT),
+        key=lambda event: (event["kind"].startswith(REFUSED), event["time"]),
     )
     lines += [
         f"| {event['time']} | {event['kind']} | {event['action']} | `{event['id']}` |"
@@ -217,7 +228,7 @@ def report(events: Sequence[Mapping[str, str]], seen: str, run_url: str) -> str:
     ]
     if len(rows) > MAX_ROWS:
         lines += ["", f"{len(rows) - MAX_ROWS} more events are only in the audit log."]
-    return "\n".join([*lines, "", f"Run: {run_url}", ""])
+    return "\n".join([*lines, "", f"Run: {run_url}", ""]).lstrip()
 
 
 def main(argv: Sequence[str] | None = None, now: datetime | None = None) -> int:

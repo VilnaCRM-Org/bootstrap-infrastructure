@@ -29,7 +29,7 @@ struct World {
     address: String,
     seen: Seen,
     issues: Arc<Mutex<Vec<Value>>>,
-    /// Paths that answer 500.
+    /// Paths and methods that answer 500.
     broken: Arc<Mutex<Vec<&'static str>>>,
     /// New issues do not show in the list yet.
     slow_list: Arc<Mutex<bool>>,
@@ -62,45 +62,46 @@ fn world() -> World {
             let last = path.rsplit('/').next().unwrap();
             let sent = || serde_json::from_str::<Value>(&body).unwrap();
             let mut issues = issues.lock().unwrap();
-            let (status, answer) = if broken.lock().unwrap().iter().any(|part| path.contains(part))
-            {
-                (500, "a secret text of the server".to_owned())
-            } else if path == "/app" {
-                (200, json!({"slug": "made-up-app"}).to_string())
-            } else if path.ends_with("/access_tokens") {
-                (201, json!({"token": "made-up"}).to_string())
-            } else if path == "/api/v1/query" {
-                (200, RESULT.to_owned())
-            } else if path == "/select/logsql/query" {
-                (200, logs.lock().unwrap().to_owned())
-            } else if last == "dispatches" {
-                (204, String::new())
-            } else if last == "comments" {
-                (201, "{}".to_owned())
-            } else if method == "GET" && last == "issues" {
-                let open = url.contains("state=open");
-                let hidden = *slow.lock().unwrap();
-                let list: Vec<_> = issues
-                    .iter()
-                    .filter(|issue| !hidden && (!open || issue["state"] == "open"))
-                    .collect();
-                (200, json!(list).to_string())
-            } else if method == "POST" && last == "issues" {
-                let new = sent();
-                let issue = json!({
-                    "number": issues.len() + 1, "state": "open", "title": new["title"],
-                    "body": new["body"], "labels": [{"name": new["labels"][0]}],
-                    "user": {"login": "made-up-app[bot]"},
-                });
-                issues.push(issue.clone());
-                (201, issue.to_string())
-            } else {
-                let issue = &mut issues[last.parse::<usize>().unwrap() - 1];
-                if method == "PATCH" {
-                    issue["body"] = sent()["body"].clone();
-                }
-                (200, issue.to_string())
-            };
+            let (status, answer) =
+                if broken.lock().unwrap().iter().any(|part| path.contains(part) || method == *part)
+                {
+                    (500, "a secret text of the server".to_owned())
+                } else if path == "/app" {
+                    (200, json!({"slug": "made-up-app"}).to_string())
+                } else if path.ends_with("/access_tokens") {
+                    (201, json!({"token": "made-up"}).to_string())
+                } else if path == "/api/v1/query" {
+                    (200, RESULT.to_owned())
+                } else if path == "/select/logsql/query" {
+                    (200, logs.lock().unwrap().to_owned())
+                } else if last == "dispatches" {
+                    (204, String::new())
+                } else if last == "comments" {
+                    (201, "{}".to_owned())
+                } else if method == "GET" && last == "issues" {
+                    let open = url.contains("state=open");
+                    let hidden = *slow.lock().unwrap();
+                    let list: Vec<_> = issues
+                        .iter()
+                        .filter(|issue| !hidden && (!open || issue["state"] == "open"))
+                        .collect();
+                    (200, json!(list).to_string())
+                } else if method == "POST" && last == "issues" {
+                    let new = sent();
+                    let issue = json!({
+                        "number": issues.len() + 1, "state": "open", "title": new["title"],
+                        "body": new["body"], "labels": [{"name": new["labels"][0]}],
+                        "user": {"login": "made-up-app[bot]"},
+                    });
+                    issues.push(issue.clone());
+                    (201, issue.to_string())
+                } else {
+                    let issue = &mut issues[last.parse::<usize>().unwrap() - 1];
+                    if method == "PATCH" {
+                        issue["body"] = sent()["body"].clone();
+                    }
+                    (200, issue.to_string())
+                };
             let _ = request.respond(Response::from_string(answer).with_status_code(status));
         }
     });
@@ -169,7 +170,7 @@ fn group(status: &str, labels: Value) -> Vec<u8> {
 
 fn errors(status: &str) -> Vec<u8> {
     let labels = json!({"alertname": "ErrorBudgetBurnFast", "service": "website",
-        "namespace": "website-test", "node": "node-7"});
+        "namespace": "observability", "node": "node-7", "alertgroup": "errors"});
     group(status, labels)
 }
 
@@ -387,7 +388,7 @@ fn a_rule_of_another_service_kills_nothing() {
     assert!(bridge.metrics().contains("alert_bridge_failures_total{target=\"kill\"} 1"));
     assert_eq!(world.count("POST", "/dispatches"), 0);
     let (title, body) = world.issue(1);
-    assert_eq!(title, "[test] FlagGuardrailBroken: crm-test");
+    assert_eq!(title, "[test] FlagGuardrailBroken (rule of crm-test)");
     assert!(body.contains("the rule belongs to another service than the flag"));
 }
 
@@ -497,6 +498,26 @@ fn a_comment_that_failed_is_sent_again() {
 }
 
 #[test]
+fn a_comment_is_not_repeated_while_the_edit_fails() {
+    let world = world();
+    let bridge = bridge(&world, "edit", false);
+    for status in ["firing", "resolved"] {
+        bridge.alerts(&errors(status)).unwrap();
+    }
+    world.broken.lock().unwrap().push("PATCH");
+    for _ in 0..3 {
+        assert!(bridge.alerts(&errors("firing")).is_err());
+    }
+    world.broken.lock().unwrap().clear();
+    bridge.alerts(&errors("firing")).unwrap();
+    assert_eq!(world.count("POST", "/comments"), 1);
+    // The next time tells them again.
+    bridge.alerts(&errors("resolved")).unwrap();
+    bridge.alerts(&errors("firing")).unwrap();
+    assert_eq!(world.count("POST", "/comments"), 2);
+}
+
+#[test]
 fn an_issue_of_somebody_else_holds_no_state() {
     let world = world();
     let forged = |label: &str, key: &str| {
@@ -535,7 +556,7 @@ fn a_rule_of_another_service_gets_an_issue_of_its_own_and_no_logs() {
         "namespace": "crm-test"});
     bridge.alerts(&group("firing", labels)).unwrap();
     let (title, body) = world.issue(1);
-    assert_eq!(title, "[test] ErrorBudgetBurnFast: crm-test");
+    assert_eq!(title, "[test] ErrorBudgetBurnFast (rule of crm-test)");
     assert!(body.contains("so there are no logs"));
     assert_eq!(world.count("POST", "/select/logsql/query"), 0);
 }
@@ -551,6 +572,9 @@ fn a_flood_of_new_issues_stops() {
     let error = "more than 20 new issues in an hour".to_owned();
     assert_eq!(results[20], Err(Trouble::Later(error)));
     assert_eq!(world.issues.lock().unwrap().len(), 20);
+    // The flood of one namespace leaves room for the others.
+    let platform = json!({"alertname": "NodeDiskLow", "namespace": "observability"});
+    bridge.alerts(&group("firing", platform)).unwrap();
 }
 
 #[test]
@@ -580,4 +604,49 @@ fn an_unknown_drill_is_refused() {
     let world = world();
     let result = bridge(&world, "name", false).drill(br#"{"drill":"mine","passed":true}"#);
     assert_eq!(result, Err(Trouble::Bad("this drill may not report".to_owned())));
+}
+
+#[test]
+fn a_rule_of_a_service_reaches_no_issue_of_others() {
+    for (theirs, foreign) in [
+        (
+            json!({"alertname": "FlagGuardrailBroken", "service": "crm", "flag": "crm.hero",
+                "namespace": "observability"}),
+            json!({"alertname": "FlagGuardrailBroken", "service": "website", "flag": "crm.hero",
+                "namespace": "website-test"}),
+        ),
+        (
+            json!({"alertname": "ServerErrors", "service": "crm", "namespace": "observability"}),
+            json!({"alertname": "ServerErrors", "service": "website", "flag": "crm",
+                "namespace": "website-test"}),
+        ),
+        (
+            json!({"alertname": "NodeDiskLow", "namespace": "observability"}),
+            json!({"alertname": "NodeDiskLow", "namespace": "website-test"}),
+        ),
+        (
+            json!({"alertname": "NodeDiskLow", "namespace": "observability"}),
+            json!({"alertname": "NodeDiskLow"}),
+        ),
+        (
+            json!({"alertname": "TunnelDown", "namespace": "crm-test"}),
+            json!({"alertname": "TunnelDown", "namespace": "website-test"}),
+        ),
+        (
+            json!({"alertname": "ServerErrors", "service": "website", "namespace": "observability"}),
+            json!({"alertname": "ServerErrors", "service": "website", "namespace": "website-test"}),
+        ),
+        (
+            json!({"alertname": "ServerErrors", "service": "website", "namespace": "website-test"}),
+            json!({"alertname": "ServerErrors", "service": "crm", "namespace": "website-test"}),
+        ),
+    ] {
+        let world = world();
+        let bridge = bridge(&world, "reach", false);
+        bridge.alerts(&group("firing", theirs)).unwrap();
+        bridge.alerts(&group("firing", foreign.clone())).unwrap();
+        bridge.alerts(&group("resolved", foreign.clone())).unwrap();
+        assert_eq!(world.issues.lock().unwrap().len(), 2, "{foreign}");
+        assert!(world.issue(1).1.contains("**It fires.**"), "{foreign}");
+    }
 }

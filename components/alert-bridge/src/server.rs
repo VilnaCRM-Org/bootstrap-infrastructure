@@ -108,6 +108,7 @@ impl Bridge {
         });
         let now = Timestamp::now();
         let entry = Entry {
+            origin: group.origin(),
             label: issue::ALERT,
             key: group.key(&self.environment),
             title: group.title(&self.environment),
@@ -145,6 +146,7 @@ impl Bridge {
         // Before the issue: the alert must also fire when GitHub is away.
         lock(&self.numbers).drills.set(&report.drill, !report.passed, now.as_second());
         let entry = Entry {
+            origin: "drills",
             label: issue::DRILL,
             key: report.key(&self.environment),
             title: format!("[{}] Restore drill: {}", self.environment, report.drill),

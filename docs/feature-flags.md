@@ -131,7 +131,7 @@ protects the ladder. Its linter accepts the example above and refuses it without
 | No flag is loaded | The default in the code | `FlagsNotLoaded` |
 
 While `FlagsStale` fires, a kill of a flag has no effect, also in the 6 minutes before it
-fires. So the kill within 2 minutes (ADR-39) holds only while the relay can read every file.
+fires. So the kill within 2 minutes, the target of ADR-39, is possible only while the relay can read every file.
 Repair the file, or [turn the relay off](#turn-off) for all services. Read the log of the
 container `relay`: it names the file and the error. A restart of the container resets the age once,
 so the alert may come up to 5 minutes later.

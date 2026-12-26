@@ -4,12 +4,15 @@
 use std::collections::BTreeMap;
 
 use jiff::Timestamp;
+use regex::{NoExpand, Regex};
 use serde::Deserialize;
 
 use crate::{Result, evidence, evidence::PUBLIC_LABELS, is_name, kill, redact};
 
 /// More alerts of one group are only counted.
 const MAX_ALERTS: usize = 10;
+/// Labels that are not shown, and whose values are ordinary words of our own rules.
+const HARMLESS: [&str; 3] = ["namespace", "alertgroup", "action"];
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -66,28 +69,42 @@ impl Group {
         first.filter(|_| self.alerts.iter().all(|alert| alert.label(label) == first))
     }
 
-    /// The flag, else the service, else the namespace of the rule, which vmalert sets. The
-    /// name of a flag holds the one of its service.
+    /// The namespace of the rule, which vmalert sets.
+    pub fn origin(&self) -> &str {
+        self.shared("namespace").unwrap_or("no-namespace")
+    }
+
+    /// The flag of the service, else the service.
     fn subject(&self, environment: &str) -> Option<&str> {
-        match self.service(environment) {
-            Some(service) => self.shared("flag").or(Some(service)),
-            None if self.alerts[0].label("service").is_some() => self.shared("namespace"),
-            None => None,
-        }
+        let service = self.service(environment)?;
+        let own =
+            |flag: &&str| flag.strip_prefix(service).is_some_and(|rest| rest.starts_with('.'));
+        self.shared("flag").filter(own).or(Some(service))
     }
 
     pub fn firing(&self) -> Vec<&Alert> {
         self.alerts.iter().filter(|alert| alert.status == Status::Firing).collect()
     }
 
+    /// A rule that a service brought has its namespace in the key, so it never reaches the
+    /// issue of the platform or of another service, whatever its labels say.
     pub fn key(&self, environment: &str) -> String {
-        let parts = [Some(environment), Some(self.name()), self.subject(environment)];
-        parts.into_iter().flatten().collect::<Vec<_>>().join("/")
+        let mut key = format!("{environment}/{}", self.name());
+        if self.origin() != kill::PLATFORM {
+            key += &format!("/rule:{}", self.origin());
+        }
+        key + &self.subject(environment).map(|name| format!("/{name}")).unwrap_or_default()
     }
 
     pub fn title(&self, environment: &str) -> String {
-        let subject = self.subject(environment).map(|name| format!(": {name}")).unwrap_or_default();
-        format!("[{environment}] {}{subject}", self.name())
+        let mut title = format!("[{environment}] {}", self.name());
+        if let Some(subject) = self.subject(environment) {
+            title += &format!(": {subject}");
+        }
+        if self.origin() != kill::PLATFORM {
+            title += &format!(" (rule of {})", self.origin());
+        }
+        title
     }
 
     /// What fires, for the code block of the issue.
@@ -118,7 +135,7 @@ impl Alert {
 
     /// The text without the values of labels that are not public, such as the name of a node.
     fn without_private(&self, text: &str) -> String {
-        let public = |name: &str| PUBLIC_LABELS.contains(&name) || name == "namespace";
+        let public = |name: &str| PUBLIC_LABELS.contains(&name) || HARMLESS.contains(&name);
         let shown: Vec<_> =
             self.labels.iter().filter(|(name, _)| public(name)).map(|(_, value)| value).collect();
         let mut hidden: Vec<_> = self
@@ -129,7 +146,17 @@ impl Alert {
             .collect();
         // The longest first, because one value can be a part of another.
         hidden.sort_by_key(|(value, _)| std::cmp::Reverse(value.len()));
-        hidden.iter().fold(text.to_owned(), |text, (value, name)| text.replace(*value, name))
+        hidden.iter().fold(text.to_owned(), |text, (value, name)| {
+            // Whole words only: `node-7` is not in `node-70`.
+            let edge = |found: Option<char>| {
+                if found.is_some_and(|c| c.is_ascii_alphanumeric()) { r"\b" } else { "" }
+            };
+            let (first, last) = (edge(value.chars().next()), edge(value.chars().next_back()));
+            Regex::new(&format!("{first}{}{last}", regex::escape(value)))
+                .map_or(name.clone(), |word| {
+                    word.replace_all(&text, NoExpand(name.as_str())).into_owned()
+                })
+        })
     }
 
     pub fn wants_kill(&self) -> bool {

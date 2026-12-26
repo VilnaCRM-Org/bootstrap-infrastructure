@@ -16,7 +16,7 @@ const WORKFLOW: &str = "flag-kill.yml";
 const REST: Duration = Duration::from_secs(600);
 
 /// The rules of the platform may name every service.
-const PLATFORM: &str = "observability";
+pub const PLATFORM: &str = "observability";
 
 /// The namespaces of a service are `<name>` in prod and `<name>-test` in test.
 pub fn namespace(service: &str, environment: &str) -> String {

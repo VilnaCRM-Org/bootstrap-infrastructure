@@ -2,7 +2,7 @@
 //! the last state, so that a restart of this program forgets nothing.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
 };
 
@@ -43,6 +43,8 @@ impl Mark {
 
 /// What [`put`] writes. `body` gets the mark and is the text below it.
 pub struct Entry<'a> {
+    /// The namespace that caused it. Each has its own limit of new issues.
+    pub origin: &'a str,
     pub label: &'a str,
     pub key: String,
     pub title: String,
@@ -59,10 +61,13 @@ pub struct Entry<'a> {
 #[derive(Default)]
 pub struct Known {
     issues: BTreeMap<String, Issue>,
-    created: Vec<Instant>,
+    /// When new issues opened, for each origin.
+    created: BTreeMap<String, Vec<Instant>>,
+    /// Issues whose followers were told, while the new state is not written yet.
+    told: BTreeSet<String>,
 }
 
-/// More new issues in one hour than this are a wrong rule, not news.
+/// More new issues of one origin in an hour than this are a wrong rule, not news.
 const MAX_NEW: usize = 20;
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -87,8 +92,9 @@ pub fn put(app: &App, token: &Token, known: &mut Known, entry: &Entry) -> Result
         let mark =
             Mark { key: entry.key.clone(), bad: entry.bad, times: entry.bad.into(), at: entry.at };
         let body = format!("{}\n{}", mark.line(), (entry.body)(&mark, None));
-        known.created.retain(|at| at.elapsed() < HOUR);
-        if known.created.len() >= MAX_NEW {
+        let created = known.created.entry(entry.origin.to_owned()).or_default();
+        created.retain(|at| at.elapsed() < HOUR);
+        if created.len() >= MAX_NEW {
             return Err(format!("more than {MAX_NEW} new issues in an hour"));
         }
         let issue = app.create(token, &entry.title, &body, entry.label)?;
@@ -97,7 +103,7 @@ pub fn put(app: &App, token: &Token, known: &mut Known, entry: &Entry) -> Result
         }
         let number = issue.number;
         known.issues.insert(entry.key.clone(), issue);
-        known.created.push(Instant::now());
+        created.push(Instant::now());
         return Ok(Some(number));
     };
     let old = Mark::read(&issue);
@@ -110,10 +116,12 @@ pub fn put(app: &App, token: &Token, known: &mut Known, entry: &Entry) -> Result
     };
     let body = (entry.body)(&mark, issue.body.as_deref());
     // Before the edit, which writes the new state: a comment that fails is then sent again.
-    if again {
+    if again && !known.told.contains(&entry.key) {
         app.comment(token, issue.number, entry.again)?;
+        known.told.insert(entry.key.clone());
     }
     app.edit(token, issue.number, &format!("{}\n{body}", mark.line()))?;
+    known.told.remove(&entry.key);
     known.issues.insert(entry.key.clone(), issue.clone());
     Ok(Some(issue.number))
 }

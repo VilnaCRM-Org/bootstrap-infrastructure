@@ -35,8 +35,8 @@ buckets from outside every day.
    with a reviewed plan. For a bucket see [R2 buckets](r2-buckets.md).
 5. Make new tokens for everything that the credential could read ([tokens](cloudflare-access.md#tokens)).
 
-**The issue says that the log was not read to its end:** somebody made more than 30,000 calls in 26 hours, or Cloudflare stopped
-answering. This can be an attempt to hide a change, so read the whole log in the dashboard. The row comes back every hour until
+**The issue says that the log was not read to its end:** somebody made more than 30,000 calls in 26 hours, or Cloudflare was slow or
+stopped answering. This can be an attempt to hide a change, so read the whole log in the dashboard. The issue comes back every hour until
 the log is short enough.
 
 A refused call that comes again and again is usually a token of ours that has run out.

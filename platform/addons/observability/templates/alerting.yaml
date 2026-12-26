@@ -78,7 +78,7 @@ spec:
           continue: true
         - matchers: [action!="flag-kill", alertname!="AlertsReachNobody"]
           receiver: issues
-          # A rule of one service that names another one gets an issue of its own.
+          # The bridge writes one issue for each namespace of a rule.
           group_by: [alertname, namespace, service]
           repeat_interval: 12h
           continue: true

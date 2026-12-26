@@ -40,9 +40,10 @@ an issue**: a person does that, with the cause. After that the next alert opens 
   more in `bridge.json`. **This finds only patterns that it knows.** A new kind of name in a summary can still pass;
 - shows no line of a log, only counts with a level from a fixed list. `logs.lines: true` adds the last 10 lines. Use it only with a private repository.
 
-An issue counts only when the App itself opened it, so nobody can put a made-up state into it. A rule of one service that names
-another service gets an issue under its own namespace, without the counts of the logs. More than 20 new issues in an hour are
-refused, and `AlertBridgeFails` fires.
+An issue counts only when the App itself opened it, so nobody can put a made-up state into it. A rule that a service
+brought has its namespace in the title and an issue of its own, so it cannot end the alert of the platform or of another
+service. More than 20 new issues in an
+hour for one namespace are refused, and `AlertBridgeFails` fires.
 
 ## A broken guardrail stops a flag
 
@@ -108,7 +109,7 @@ Two Apps, each with one key. The program asks for a token that is limited to one
 This table follows from the permissions of GitHub as we know them and was not tried. GitHub has no right for one workflow only.
 
 The second right is much stronger. Every workflow that can be started by hand checks who started it
-([dispatch guards](dispatch-guards.md)), and those that change prod admit no App. The guard does not stop the rest of the table.
+([dispatch guards](dispatch-guards.md)), and `promote.yml` and `service-rollback.yml` admit no App. `flag-kill.yml` does, on purpose. The guard does not stop the rest of the table.
 Without the second App the bridge only writes the issue, and a person starts the kill. This is an owner decision.
 
 The name of the second App is fixed, because `flag-kill.yml` admits only it. Pull request 927 plans `vilna-dispatch` with

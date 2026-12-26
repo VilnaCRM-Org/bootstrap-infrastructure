@@ -161,6 +161,18 @@ def test_a_flood_of_reads_hides_no_change(monkeypatch: pytest.MonkeyPatch) -> No
     assert "not read to its end" in audit.report(events, text, RUN)
 
 
+def test_a_slow_log_is_cut_before_the_job_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = iter([0.0, 1.0, audit.MAX_SECONDS + 1.0])
+    monkeypatch.setattr(audit.time, "monotonic", lambda: next(clock))
+    page = {"result": [{"id": "change-0001"}], "result_info": {"cursor": "again"}}
+    count, events = audit.read_log(lambda _url: page, ACCOUNT, NOW, NOW)
+    assert (count, len(events), events[-1]) == (1, 2, audit.CUT)
+    minutes = JOBS["read"]["timeout-minutes"]
+    assert audit.MAX_SECONDS + 60 < minutes * 60
+
+
 def test_a_later_page_that_fails_keeps_what_was_read(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -174,6 +186,15 @@ def test_a_later_page_that_fails_keeps_what_was_read(
     assert written[-1] == audit.CUT
     errors = capsys.readouterr().err
     assert "page 2 could not be read" in errors and "secret-name" not in errors
+
+
+def test_many_changes_do_not_push_out_the_cut() -> None:
+    change = {"kind": "other", "action": "update", "time": "2026-12-26 01:00 UTC"}
+    events = [{**change, "id": f"event-{n:04}"} for n in range(audit.MAX_ROWS + 5)]
+    text = audit.report([*events, dict(audit.CUT)], "", RUN)
+    assert text.startswith("**The log was not read to its end**")
+    assert f"has {audit.MAX_ROWS + 5} new changes" in text
+    assert "5 more events are only in the audit log" in text
 
 
 def test_many_refused_calls_do_not_push_out_a_change() -> None:

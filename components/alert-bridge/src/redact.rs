@@ -32,7 +32,7 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
     let new = |text: &str| Regex::new(text).expect("the pattern is constant");
     let block = "[A-Z0-9 ]*PRIVATE KEY";
     // `%3D` is an escaped `=`.
-    let separator = r#"(?:\\*["'])?(?:\s?(?:[:=]|%3[AaDd])\s?|\sis\s)"#;
+    let separator = r#"(?:\\*["'])?(?:\s?(?:=>|[:=]|%3[AaDd])\s?|\sis\s)"#;
     Rules {
         colour: new(r"\x1b\[[0-9;]*m|\p{Cf}"),
         first: vec![
@@ -58,7 +58,7 @@ static RULES: LazyLock<Rules> = LazyLock::new(|| {
             (new(&format!(r"(?i)\b[\w-]+\.(?:{NAMESPACES})\b")), "[host]"),
             (new(r"(^|\D)\d{1,3}(?:-\d{1,3}){3}\b"), "${1}[address]"),
         ],
-        long: new(r"(^|\W)([0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)"),
+        long: new(r"(^|[\W_])([0-9A-Fa-f:]*:[0-9A-Fa-f:.]+)"),
         short: new(r"\d{1,3}(?:\.\d{1,3}){3}"),
         run: new("[A-Za-z0-9+/]{40,}={0,2}"),
     }
@@ -80,8 +80,8 @@ pub fn clean(text: &str) -> String {
         // belong to the sentence, and the first one to the word before.
         let text = &found[2];
         let short = text.trim_end_matches([':', '.']);
-        let tries = [text, short, text.strip_prefix(':').unwrap_or(text)];
-        let tries = tries.into_iter().chain(short.strip_prefix(':'));
+        let after = |text: &'_ str| text.find(':').map_or(0, |place| place + 1);
+        let tries = [text, short, &text[after(text)..], &short[after(short)..]];
         match tries.into_iter().find(|text| text.parse::<Ipv6Addr>().is_ok()) {
             Some(address) => found[0].replace(address, "[address]"),
             None => found[0].to_owned(),
