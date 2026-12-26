@@ -5,8 +5,7 @@ The order of all steps until the CRM app answers on `https://app.vilnacrmtest.co
 [crm#417](https://github.com/VilnaCRM-Org/crm/issues/417) and was merged switched off on 2026-12-24. Tick a step only when you
 saw what the column "Must be seen" says. Otherwise stop.
 
-**Where we are, 2026-12-25, 22:30 Asia/Tbilisi.** The CRM answers on `app.vilnacrmtest.com`, and its second release waits in
-`deploy/prod`. Next is step 13. Do the open steps in the order of the numbers.
+**Where we are, 2026-12-26, 00:00 Asia/Tbilisi.** The CRM serves in test and in prod. Open is the uptime check of step 15.
 Times without a date in this table are from 2026-12-24.
 
 | Step | State | Seen |
@@ -19,9 +18,11 @@ Times without a date in this table are from 2026-12-24.
 | 7 | Done for test | Merged on 2026-12-25 at 19:20 ([bootstrap-infrastructure#919](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/919)), after the first release |
 | 8 | Done | The first release, [crm#457](https://github.com/VilnaCRM-Org/crm/pull/457), was merged on 2026-12-25 at 19:14. `https://app.vilnacrmtest.com/version.json` names its commit `eeb5353e`, and a missing file under `/static/` gives 404 with `no-store` twice |
 | 9 | Done | [crm#458](https://github.com/VilnaCRM-Org/crm/pull/458) set `missingChunksNotCached: true`. The second release, [crm#459](https://github.com/VilnaCRM-Org/crm/pull/459), was merged on 2026-12-25 at 21:24 and promoted: `deploy/prod` names `1d6113dd` |
-| 10 | Merged, checks open | One update in the prod apply, then merged on 2026-12-25 at 22:23 ([bootstrap-infrastructure#942](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/942)). A missing file under `/static/` on `app.vilnacrm.com` gives 404 with `no-store`, never from the cache. **Look at the Applications of step 10 in the cluster view before step 13** |
+| 10 | Done | One update in the prod apply, then merged on 2026-12-25 at 22:23 ([bootstrap-infrastructure#942](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/942)). A missing file under `/static/` on `app.vilnacrm.com` gives 404 with `no-store`, never from the cache |
 | 11, 12 | Done | The variable is deleted, and `deploy/prod` of `crm` exists since 2026-12-25 |
-| 13 | In progress | Two pull requests: first `deploy.prod: true`, then the holding page off `app` |
+| 13 | Done | [bootstrap-infrastructure#944](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/944) was merged on 2026-12-25 at 23:08, and the owner saw `crm-prod` Synced and Healthy. [bootstrap-infrastructure#945](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/945) was merged at 23:37. **The CRM serves since 23:38**: 20 of 20 answers of `/version.json` name `1d6113dd`, and a missing file under `/static/` gives 404 with `no-store` twice |
+| 14 | Done | The variable is set again, and the [run](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51838101089) of 23:41 gave the verdict healthy. The tag names the commit of `deploy/prod`, not the release: `prod/healthy-b91b3b7c…` |
+| 15 | In progress | The [site probe](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51838106143) finds every host ok. That run is red for another reason, the late state backup ([bootstrap-infrastructure#943](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/943)). Open: `uptime-check.yml` in `crm` |
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The website serves in prod since 2026-12-23, 23:33 Asia/Tbilisi ([Website launch](website-launch.md)). Before part 3 its
@@ -122,8 +123,8 @@ Do not stop between 11 and 14: nobody watches the CRM in prod in that time.
 | 10 | Claude, owner approves | Steps 5 and 6 for prod, one pull request: `/pulumi prod up`, then the merge on the same day. The apply is refused while an open issue has the label `contabo-drift-test`. The merge restarts Traefik in prod, so read [Before the merge of step 10](#before-the-merge-of-step-10) | The preview has 1 update, `edge-cache-static-no-store`, and nothing else. After the merge the website answers during the restart of Traefik, and `app` still shows the holding page. In the cluster view `namespaces`, `tenancy-crm`, `argo-rollouts-crm`, `edge` and `observability` are Synced and Healthy after about 10 minutes, and `argo-rollouts-crm` has two running pods on two nodes. Do not go on to step 11 before that. The next commit on `main`, of any content, starts a failed sync again | As there |
 | 11 | Owner | `gh variable delete CRM_PROMOTION_AUTOMATION_ENABLED -R VilnaCRM-Org/bootstrap-infrastructure` while no CRM run is in progress. The text `false` is not enough. The website keeps its own switch | `gh variable list -R VilnaCRM-Org/bootstrap-infrastructure` does not show it | Set it again, but not before 14 |
 | 12 | Claude | `git ls-remote https://github.com/VilnaCRM-Org/crm deploy/prod` | One line. **Without it do not go on** | Nothing changes |
-| 13 | Claude, owner merges | Only when the cache rule of step 10 is applied: pull request B for prod. DNS and the tunnel already lead `app` to the cluster since the launch of the website | The checks of step 8 on `app.vilnacrm.com`. **Use [two pull requests](#pull-request-b-serve)**: the second one 10 minutes after the first. The pods show only in the cluster view, so prepare the commit of the way back before the second one, and merge it at once when a check fails | [Holding page back](#holding-page-back) |
-| 14 | Owner | Set the variable again and start **Promote** with `service=crm` | The tag `prod/healthy-<commit>` in `crm` after about five minutes | [After a failed first release](#after-a-failed-first-release) |
+| 13 | Claude, owner merges | Only when the cache rule of step 10 is applied: pull request B for prod. DNS and the tunnel already lead `app` to the cluster since the launch of the website | The checks of step 8 on `app.vilnacrm.com`. **Use [two pull requests](#pull-request-b-serve)**: the second one at least 10 minutes after the first, when the pods of the CRM are Healthy. The pods show only in the cluster view, so prepare the commit of the way back before the second one, and merge it at once when a check fails | [Holding page back](#holding-page-back) |
+| 14 | Owner | Set the variable again and start **Promote** with `service=crm` | The tag `prod/healthy-<commit of deploy/prod>` in `crm` after about five minutes | [After a failed first release](#after-a-failed-first-release) |
 | 15 | Claude | Start **Contabo Site Probe**. Add an `uptime-check.yml` to `crm` for `https://app.vilnacrm.com`, like the one of `website` | Green | Remove the workflow |
 
 ### Before the merge of step 10
@@ -186,7 +187,8 @@ One new commit, never a revert of pull request B:
 
 1. `parked: false` and `app.<zone>` in `hostnames` of the holding page, and its check on the uptime page.
 2. In the edge values take the namespace of the CRM out of the listener `app`, out of `loadNamespaces` and out of
-   `kubernetesGateway.namespaces`. Traefik restarts once.
+   `kubernetesGateway.namespaces`. Traefik restarts once, which can abort a canary of the website:
+   [Restart Traefik](edge.md#restart-traefik).
 3. In the same commit the chart tests that compare the committed values. For test these are "the committed test page is parked, so
    its pods run and it has no route" of the holding page, and "the test Gateway serves the test hosts and admits website-test" and
    "the entry point of the load is on in test" of the edge.
@@ -235,7 +237,7 @@ Nothing older exists, so the workflow cannot go back by itself.
 | Every canary, from the second release on | About 10 minutes for each analysis step, and the pauses of the chart | No. It measures the new version |
 | Step 9, soak of the first promotion | 30 minutes in test, in three looks 15 minutes apart | No. Later promotions need 2 hours |
 | Step 9, no other release after the second one | About an hour after its canary | No. A new release starts the soak again |
-| Step 13, between the two pull requests | 10 minutes | Yes, with one pull request, but then visitors can see a 404 |
+| Step 13, between the two pull requests | At least 10 minutes, until the pods of the CRM are Healthy | Yes, with one pull request, but then visitors can see a 404 |
 | Step 14, watch of prod | At least 5 minutes, at most an hour | No |
 | After "Holding page back" | About 10 minutes until the check | Yes, repeat the check until it passes |
 | After a bad canary | 20 minutes before the next release ([why](vilna-service-chart.md#the-next-version-after-a-bad-one)) | No |
@@ -260,9 +262,25 @@ The full quota and the controller together are below 7 percent of the CPU and 3 
 The plan for the whole platform is 21.4 GB of 72 GB. These are requests from files, not a measurement. The limits of the CRM
 chart must stay within the quota, also with the pods of a canary.
 
+## What Cloudflare adds to the pages of prod
+
+Seen on 2026-12-25, only in the zone `vilnacrm.com`, not in `vilnacrmtest.com`:
+
+- **An inline script in every HTML page**, directly before `</body>`: `window.__CF$cv$params` with a new request id each time, which
+  loads `/cdn-cgi/challenge-platform/scripts/jsd/main.js`. So two answers of the same page are never equal, and
+  `check-deployed-site.mjs` of `crm` reported six wrong pages. It was a false alarm: without the script all seven pages have the
+  same hash as in test. The check must leave out exactly this script.
+- **The script of Web Analytics**, `static.cloudflareinsights.com/beacon.min.js`, only for a request that looks like a browser.
+
+The Content-Security-Policy of the CRM allows only its own scripts, so a browser blocks both and writes two errors to the console.
+The app works. Neither script does its work on `app`. The code does not manage these two settings of the zone: to keep or to
+switch them off is a decision of the owner in the Cloudflare dashboard, and it also counts for the website.
+
 ## Not proven yet
 
-- The second controller runs in test since step 6, but no canary of the CRM has run. In prod it starts with step 10.
+- The first canary of the CRM ran in test on 2026-12-25 with the second release: from 21:28 to 21:34 both versions answered, and
+  at 21:36 only the new one. In prod no canary of the CRM has run: the first release there had nothing older to compare with.
 - The expressions of `promote.yml` were checked by unit tests, not on GitHub. Look at the first run of each schedule: the
   name of the run names the service.
-- Whether the oldest route wins in Traefik.
+- Whether the oldest route wins in Traefik. The source of v3.8.3 says so. It is not recorded here what `app` answered between
+  the two merges of step 13.
