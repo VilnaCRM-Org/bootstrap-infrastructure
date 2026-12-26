@@ -9,8 +9,9 @@ name: Nightly Failure Alert
 # release workflows, where a newer waiting run replaces an older one every day. Only an
 # issue that this workflow's bot opened is reused. The name of a run is its `run-name`,
 # for example `Promote crm`, so each service has its own issue and the conditions below
-# use the path. A green run under the same event conditions closes the open
-# issue of the same title, so no issue stays open after the fault is gone.
+# use the path. A green scheduled run of a daily workflow closes the open issue of
+# the same title, so no issue stays open after the fault is gone. A release issue
+# is closed by hand.
 on:
   workflow_run:
     workflows:
@@ -72,11 +73,11 @@ jobs:
 
   resolve:
     name: Close the failure issue
+    # Daily workflows only: a green release run happens hundreds of times a day.
     if: >-
       github.event.workflow_run.conclusion == 'success'
-      && (github.event.workflow_run.event == 'schedule'
-      || (github.event.workflow_run.event == 'workflow_run'
-      && github.event.workflow_run.path == '.github/workflows/promote.yml'))
+      && github.event.workflow_run.event == 'schedule'
+      && contains(fromJSON('[".github/workflows/k8s-edge-spike.yml", ".github/workflows/canary-e2e.yml", ".github/workflows/r2-backup-inventory.yml", ".github/workflows/nightly-clusters.yml"]'), github.event.workflow_run.path)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

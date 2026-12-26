@@ -1,0 +1,38 @@
+name: Dev Image Cache
+
+# Builds the dev image of a new main commit and saves it, so that pull request
+# runs load it instead of building it. It is its own workflow because PR Checks
+# does not run on a push to main (issue #951).
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  dev_image:
+    name: Prime dev image cache
+    # Only main pushes write the cache; pull requests only read it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Prime cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: prime

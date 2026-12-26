@@ -25,7 +25,7 @@ jobs:
   # Every workflow with workflow_dispatch starts with the guard
   # (docs/dispatch-guards.md). It passes every other event at once.
   dispatch-guard:
-    name: Dispatch Guard
+    name: Nightly dispatch guard
     permissions: {}
     uses: ./.github/workflows/dispatch-guard.yml
     with:
@@ -65,7 +65,7 @@ jobs:
           echo "run=${run}" >> "${GITHUB_OUTPUT}"
 
   cluster:
-    name: Argo CD e2e (${{ matrix.cluster }})
+    name: Nightly Argo CD e2e (${{ matrix.cluster }})
     needs: [dispatch-guard, nightly_gate]
     if: >-
       needs.nightly_gate.outputs.run == 'true'
@@ -135,7 +135,7 @@ jobs:
           retention-days: 7
 
   bundle:
-    name: Client bundle
+    name: Nightly client bundle
     needs: [dispatch-guard, nightly_gate]
     if: >-
       needs.nightly_gate.outputs.run == 'true'
@@ -178,7 +178,7 @@ jobs:
           retention-days: 7
 
   install:
-    name: Install on ${{ matrix.cluster }}
+    name: Nightly install on ${{ matrix.cluster }}
     needs: [dispatch-guard, bundle]
     if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
     runs-on: ubuntu-24.04

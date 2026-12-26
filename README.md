@@ -2,8 +2,7 @@
 
 [![SWUbanner](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://supportukrainenow.org/)
 
-[![PR Checks](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml)
-[![PR Heavy Suites](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml)
+[![Nightly Clusters](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/nightly-clusters.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/nightly-clusters.yml)
 
 This repository holds the servers, the Kubernetes platform and the release automation of
 VilnaCRM, as code.

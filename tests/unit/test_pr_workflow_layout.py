@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -184,18 +185,44 @@ def test_draft_stubs_stay_first_and_checkout_second() -> None:
 
 
 def test_dev_image_job_primes_the_cache_and_nothing_needs_it() -> None:
-    jobs = _load(WORKFLOWS / "pr-checks.yml")["jobs"]
-    job = jobs["dev_image"]
+    workflow = _load(WORKFLOWS / "dev-image-cache.yml")
+    assert workflow[True] == {"push": {"branches": ["main"]}}
+    assert workflow["concurrency"] == {
+        "group": "${{ github.workflow }}-${{ github.sha }}",
+        "cancel-in-progress": False,
+    }
+    assert workflow["permissions"] == {"contents": "read"}
+    assert list(workflow["jobs"]) == ["dev_image"]
+    job = workflow["jobs"]["dev_image"]
     assert job["name"] == "Prime dev image cache"
-    assert job["if"] == "${{ github.event_name == 'push' }}"
     assert job["timeout-minutes"] == 20
     assert job["permissions"] == {"contents": "read"}
-    assert "needs" not in job
+    assert "needs" not in job and "if" not in job
     assert job["steps"][0]["with"] == {"persist-credentials": False}
     assert job["steps"][-1]["with"] == {"mode": "prime"}
-    for key, other in jobs.items():
-        needs = other.get("needs", [])
-        assert "dev_image" not in ([needs] if isinstance(needs, str) else needs), key
+    primes = [
+        path.name
+        for path in WORKFLOWS.glob("*.yml")
+        for other in _load(path)["jobs"].values()
+        for step in other.get("steps", [])
+        if step.get("with") == {"mode": "prime"}
+    ]
+    assert primes == ["dev-image-cache.yml"]
+
+
+@pytest.mark.parametrize("name", ["pr-checks.yml", "pr-heavy.yml"])
+def test_pull_request_checks_do_not_repeat_on_a_push_to_main(name: str) -> None:
+    assert "push" not in _load(WORKFLOWS / name)[True]
+
+
+def test_dependabot_opens_one_grouped_pull_request_per_ecosystem() -> None:
+    config = _load(ROOT / ".github/dependabot.yml")
+    ecosystems = [update["package-ecosystem"] for update in config["updates"]]
+    assert sorted(ecosystems) == sorted(set(ecosystems))
+    for update in config["updates"]:
+        eco = update["package-ecosystem"]
+        assert update["groups"] == {eco: {"patterns": ["*"]}}, eco
+        assert update["schedule"] == {"interval": "weekly"}, eco
 
 
 def test_dev_image_action_pins_caches_and_never_uses_restore_keys() -> None:
@@ -339,7 +366,16 @@ def test_python_tests_job_measures_coverage_without_any_artifact() -> None:
         assert f"rm -f .coverage.{suite} .coverage.{suite}.*" in recipe
 
 
-@pytest.mark.parametrize("name", ["pr-checks.yml", "pr-heavy.yml", "platform-ci.yml"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "pr-checks.yml",
+        "pr-heavy.yml",
+        "platform-ci.yml",
+        "codeql.yml",
+        "service-publish-selftest.yml",
+    ],
+)
 def test_only_a_replaced_pull_request_run_is_cancelled(name: str) -> None:
     concurrency = _load(WORKFLOWS / name)["concurrency"]
     assert (
@@ -380,7 +416,7 @@ def test_nightly_jobs_repeat_the_steps_of_the_pull_request_jobs(key: str) -> Non
     nightly = _load(WORKFLOWS / NIGHTLY)["jobs"][key]
     source = _load(WORKFLOWS / NIGHTLY_TWINS[key])["jobs"][key]
     assert nightly["steps"] == source["steps"]
-    for field in ("name", "runs-on", "timeout-minutes", "env"):
+    for field in ("runs-on", "timeout-minutes", "env"):
         assert nightly.get(field) == source.get(field), field
     assert nightly["permissions"] == {"contents": "read"}
 
@@ -394,6 +430,29 @@ def test_no_dispatch_can_leave_a_skipped_required_check(name: str) -> None:
     assert "workflow_dispatch" not in workflow[True]
     if name != "codeql.yml":
         assert "schedule" not in workflow[True]
+
+
+def _check_names(path: Path) -> set[str]:
+    """Job names as GitHub reports them, with the cluster matrix filled in."""
+    names: set[str] = set()
+    for key, job in _load(path)["jobs"].items():
+        name = str(job.get("name", key))
+        matrix = job.get("strategy", {}).get("matrix", {})
+        values = [v for values in matrix.values() for v in values]
+        names |= {name}
+        names |= {re.sub(r"\$\{\{ matrix\.\w+ \}\}", str(v), name) for v in values}
+    return names
+
+
+def test_no_nightly_job_shares_a_name_with_a_pull_request_job() -> None:
+    """A dispatched nightly run must not report under the name of a PR check."""
+    nightly = _check_names(WORKFLOWS / NIGHTLY)
+    assert {"Nightly client bundle", "Nightly install on kind"} <= nightly
+    assert "Nightly Argo CD e2e (kind)" in nightly
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        triggers = _load(path)[True]
+        if "pull_request" in triggers:
+            assert not nightly & _check_names(path), path.name
 
 
 def test_nightly_workflow_cannot_satisfy_a_pull_request_check() -> None:
@@ -471,14 +530,26 @@ def test_a_green_run_closes_the_failure_issue() -> None:
     assert job["permissions"] == {"issues": "write"}
     assert job["timeout-minutes"] == 5
     run = "github.event.workflow_run"
-    conditions = (
-        f"({run}.event == 'schedule' || ({run}.event == 'workflow_run' && "
-        f"{run}.path == '.github/workflows/promote.yml'))"
+    condition = " ".join(job["if"].split())
+    head = f"{run}.conclusion == 'success' && {run}.event == 'schedule' && "
+    assert condition.startswith(head)
+    listed = re.fullmatch(
+        r"contains\(fromJSON\('(\[.*\])'\), github\.event\.workflow_run\.path\)",
+        condition.removeprefix(head),
     )
-    assert " ".join(job["if"].split()) == (
-        f"{run}.conclusion == 'success' && {conditions}"
-    )
-    assert " ".join(jobs["alert"]["if"].split()).endswith(f"&& {conditions}")
+    assert listed
+    daily = {Path(path).name for path in json.loads(listed.group(1))}
+    assert daily == {
+        "k8s-edge-spike.yml",
+        "canary-e2e.yml",
+        "r2-backup-inventory.yml",
+        NIGHTLY,
+    }
+    # A green release run starts no job: they end hundreds of times a day.
+    for name in daily:
+        workflow = _load(WORKFLOWS / name)
+        assert workflow["name"] in watched, name
+        assert "schedule" in workflow[True], name
     script = job["steps"][0]["run"]
     assert "${{" not in script
     assert 'title="Nightly failed: ${WORKFLOW_NAME}"' in script

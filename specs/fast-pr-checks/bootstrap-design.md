@@ -30,7 +30,8 @@ stays directly before `make start`.
 | `platform` (Platform checks) | platform tree checks, validate pins and render diff | not required |
 
 Unchanged: `changes`, `bats_tests` (Run Bats Tests, about 1 minute), `lint-and-test` (builds the
-`charts` image), `comment` (now needs `platform`), `dependency_review`, `dev_image` (push only).
+`charts` image), `comment` (now needs `platform`), `dependency_review`. `dev_image` moves to `dev-image-cache.yml`
+(push to `main` only), and `pr-checks.yml` has no `push` trigger (FR7).
 
 D2. **Coverage does not queue a second time.** The combined coverage runs as a step in the same job
 after the unit and policy suites. It uses the coverage data that the two suites just wrote, so no
@@ -40,8 +41,9 @@ D3. **The security job runs on every pull request, drafts included.** It needs `
 group of its python steps and runs with `if: ${{ !cancelled() }}`. Gitleaks always runs.
 
 D4. **Cancel only replaced pull request runs.** `pr-checks.yml`, `pr-heavy.yml` and `platform-ci.yml` use
-`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. Runs on `main` are never cancelled, and
-the nightly workflow cancels nothing.
+`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. `codeql.yml` and `service-publish-selftest.yml` use
+the same rule and key a push by its commit. Runs on `main` are never cancelled, and the nightly workflow
+cancels nothing.
 
 D5. **kind moves to the nightly run at 00:50 UTC (04:50 Tbilisi), in its own workflow file.**
 - `pr-heavy.yml`: a ready pull request runs `Argo CD e2e (k3d)` only. It has no `push` trigger: nothing
@@ -60,8 +62,12 @@ passed. So no workflow that holds a required job has `workflow_dispatch`, and no
 would skip it (`codeql.yml` keeps its weekly schedule, on which its required jobs run).
 
 D6. **Failure issue closes after a green run (FR8).** `nightly-failure-alert.yml` also watches `Nightly
-Clusters`. A new `resolve` job closes the open issue of the same title, opened by this
-bot, with a link to the green run, when the watched run succeeds under the same event conditions.
+Clusters`. A `resolve` job closes the open issue of the same title, opened by this bot, with a link to the
+green run, when a scheduled run of `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 Backup Inventory` or
+`Nightly Clusters` succeeds. A green `Release PR` or `Promote` run starts no job (about 570 runs a day).
+
+FR7: nothing reads the `PR Checks` results on `main` (no release, deployment or script), so it runs on
+pull requests only. FR9: Dependabot opens one grouped pull request per ecosystem and week.
 
 D7. **Kept as they are:** the draft behaviour from issue #257 (draft stubs first in the required heavy
 jobs, `Detect changes` fail-open), bats on pull requests, mutation local only, CodeQL,
@@ -81,7 +87,10 @@ names stay.
 
 ## Expected after
 
-A ready pull request with every group on runs about 24 jobs: PR Checks 10, PR Heavy
-Suites 3, CodeQL 2, Service Publish Self-test 6, Platform CI 3 (when its paths change). kind leaves the
-pull request (about 15.5 minutes), and about 12 setup overheads of about 0.5 minute leave with the
-joined jobs.
+A ready pull request that touches `.github/**` (all groups): PR Checks 10, PR Heavy Suites 3, CodeQL 2,
+Service Publish Self-test 6, Platform CI 3 (only when its paths change) = 24. kind leaves the pull request
+(about 15.5 minutes), and about 12 setup overheads of about 0.5 minute leave with the joined jobs.
+
+Open for the owner: a pin bump in `platform/versions.yaml` also starts Messaging drills (2), the library
+chart publish test (1) and the service publish library test (1), so 28 jobs, above the 25 of NFR3. Those
+workflows are not changed here.

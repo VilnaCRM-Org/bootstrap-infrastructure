@@ -11,7 +11,7 @@ Every pin is exact, carries a content digest or checksum, and records when it
 was released and when it was adopted.
 
 The `Validate platform pins` step of the `Platform checks` job
-(`.github/workflows/pr-checks.yml`) validates the pin file on every pull request and on pushes to `main`, renders
+(`.github/workflows/pr-checks.yml`) validates the pin file on every pull request that changes the platform, renders
 each add-on for `test` and `prod`, runs `kubeconform`, and posts the rendered
 difference against the base revision as one sticky pull request comment.
 
@@ -370,9 +370,9 @@ mismatch exits 3 and installs nothing.
 
 ## Pull request behaviour
 
-- Triggers are `pull_request` and `push` to `main`; there is no
-  `pull_request_target` and no manual trigger.
-- The `validate` job has read-only contents access. It uploads `diff.md` and
+- The only trigger is `pull_request`; there is no `pull_request_target` and no manual
+  trigger.
+- The `platform` job has read-only contents access. It uploads `diff.md` and
   `report.json` as the `platform-versions-diff` artifact and writes the job
   summary, with findings HTML-escaped.
 - The `comment` job has only `pull-requests: write`, never checks out code, and

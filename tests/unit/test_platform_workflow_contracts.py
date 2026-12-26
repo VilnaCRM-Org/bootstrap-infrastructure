@@ -43,10 +43,9 @@ def steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return job["steps"]
 
 
-def test_c50_triggers_are_pull_request_and_push_main_only() -> None:
+def test_c50_triggers_are_pull_request_only() -> None:
     triggers = load_workflow()[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] is None
     assert "pull_request_target" not in WORKFLOW.read_text(encoding="utf-8")
 
@@ -441,12 +440,11 @@ def load_library_workflow() -> dict[Any, Any]:
     return {**workflow, "jobs": {"lint-and-test": workflow["jobs"]["lint-and-test"]}}
 
 
-def test_library_chart_triggers_are_pull_request_and_push_main_only() -> None:
+def test_library_chart_triggers_are_pull_request_only() -> None:
     workflow = load_library_workflow()
     assert workflow["name"] == "PR Checks"
     triggers = workflow[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] is None
     text = LIBRARY_WORKFLOW.read_text(encoding="utf-8")
     assert "pull_request_target" not in text

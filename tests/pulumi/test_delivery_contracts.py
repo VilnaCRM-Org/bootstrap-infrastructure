@@ -532,8 +532,7 @@ def test_ci_workflows_use_guardrails_and_shared_bootstrap() -> None:
         )
         triggers = _triggers(workflow)
 
-        if workflow_name == "pr-checks.yml":
-            assert triggers["push"]["branches"] == ["main"]
+        assert "push" not in triggers
         assert "pull_request" in triggers
         # actions: read lets the dev image restore check the PR cache scope
         # in the consolidated PR workflows (#257 security review F1).
@@ -640,18 +639,17 @@ def test_template_sync_workflows_keep_guardrails() -> None:
     )
 
 
-def test_bats_workflow_runs_on_push_and_pull_request() -> None:
+def test_bats_workflow_runs_on_pull_requests() -> None:
     """Keep the CLI regression suite aligned with other local-only checks."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
     )
     triggers = _triggers(workflow)
 
-    assert triggers["push"]["branches"] == ["main"]
     assert "pull_request" in triggers
 
 
-def test_quality_workflow_runs_quality_gates_on_push_and_pull_request() -> None:
+def test_quality_workflow_runs_quality_gates_on_pull_requests() -> None:
     """Keep the blocking Python quality gates wired into CI."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
@@ -665,7 +663,6 @@ def test_quality_workflow_runs_quality_gates_on_push_and_pull_request() -> None:
     )
     static_runs = _run_lines(jobs["python_static"]["steps"])
 
-    assert triggers["push"]["branches"] == ["main"]
     assert "pull_request" in triggers
     for target in (
         "make test-ruff",
@@ -678,7 +675,7 @@ def test_quality_workflow_runs_quality_gates_on_push_and_pull_request() -> None:
     assert "make test-coverage" in _run_lines(jobs["python_tests"]["steps"])
 
 
-def test_policy_workflow_runs_on_push_and_pull_request() -> None:
+def test_policy_workflow_runs_on_pull_requests() -> None:
     """Keep the tests of the pre-apply guard wired into the PR check surface."""
     workflow = yaml.safe_load(
         (WORKFLOWS_DIR / "pr-checks.yml").read_text(encoding="utf-8")
@@ -686,7 +683,6 @@ def test_policy_workflow_runs_on_push_and_pull_request() -> None:
     triggers = _triggers(workflow)
     steps = workflow["jobs"]["python_tests"]["steps"]
 
-    assert triggers["push"]["branches"] == ["main"]
     assert "pull_request" in triggers
     assert "make test-policy" in _run_lines(steps)
 

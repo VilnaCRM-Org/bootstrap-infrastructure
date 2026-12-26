@@ -6,10 +6,9 @@ name: PR Checks
 # names are bare job names, so moving a job between workflow files does not
 # rename its check. Heavy suites live in pr-heavy.yml so marking a PR ready does
 # not re-run these jobs.
+# It does not run on a push to main: nothing reads its result there, and the
+# pull request has just proven it (dev-image-cache.yml primes the image).
 on:
-  push:
-    branches:
-      - main
   pull_request:
 
 concurrency:
@@ -396,21 +395,3 @@ jobs:
       - name: Lint Dockerfile
         if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.docker == 'true') }}
         run: make test-dockerfile
-
-  dev_image:
-    name: Prime dev image cache
-    # Only main pushes write the cache; pull requests only read it.
-    if: ${{ github.event_name == 'push' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          persist-credentials: false
-
-      - name: Prime cached dev image
-        uses: ./.github/actions/dev-image
-        with:
-          mode: prime

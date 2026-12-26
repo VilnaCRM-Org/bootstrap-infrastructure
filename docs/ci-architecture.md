@@ -16,7 +16,8 @@ Docker-backed pull request checks use the same Docker workspace and the same
 
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
-| `pr-checks.yml` | The targets of [Joined jobs](#joined-jobs), `make test-cli`, `make test-library-chart` | The fast per-push jobs (unit, policy and coverage, Python static checks, security scans, file lint, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
+| `pr-checks.yml` | The targets of [Joined jobs](#joined-jobs), `make test-cli`, `make test-library-chart` | The fast per-push jobs (unit, policy and coverage, Python static checks, security scans, file lint, Bats, platform checks) behind one shared `Detect changes` job. Pull requests only |
+| `dev-image-cache.yml` | `make build` | Primes the dev image cache on a push to `main` ([Dev image cache](#dev-image-cache)) |
 | `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e, with the draft semantics below; also runs on `ready_for_review`. On a pull request the e2e runs on k3d, and only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`); `nightly-clusters.yml` runs it on kind |
 | `platform-ci.yml` | `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Installs the client bundle on throwaway clusters ([client install](client-install.md)): k3d and k3d without network policy, on pull requests |
 | `nightly-clusters.yml` | `make test-platform-cluster`, `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Nightly Clusters: the Argo CD e2e and the client install on kind, see [Nightly runs](#nightly-runs) |
@@ -112,8 +113,10 @@ without renaming a check. Reusable workflows are not used for this because
 they rename checks to `caller / job`. The per-push pull request jobs are
 grouped by trigger profile:
 
-- `pr-checks.yml` ("PR Checks"): `push` to `main` and `pull_request` with the
-  default types. One `Detect changes` job gates the fast jobs.
+- `pr-checks.yml` ("PR Checks"): `pull_request` with the default types. One
+  `Detect changes` job gates the fast jobs. It does not run on a push to `main`:
+  no release, deployment or script reads its result there, and the ruleset makes
+  the pull request prove the merged tree first.
 - `pr-heavy.yml` ("PR Heavy Suites"): adds `ready_for_review`, so the heavy
   suites run on the same head when a draft is marked ready. It has its own
   `Detect changes` job, skipped on drafts. The fast jobs stay out of it so
@@ -154,7 +157,7 @@ the Makefile are unchanged, so local runs use the developer's Docker cache.
   The digest comes from the pinned `ARG BASE_IMAGE` line. The ISO week forces a
   weekly rebuild so unpinned apt packages pick up security updates. Matching is
   exact, with no `restore-keys`, so a stale image is never used.
-- Only the `dev_image` job in `pr-checks.yml` writes (`prime` mode). It runs
+- Only the `dev_image` job of `dev-image-cache.yml` writes (`prime` mode). It runs
   only for a `push` to `main`, and it runs `make build` and saves only on a
   cache miss. Pull requests never write, so every trusted entry was built from
   reviewed `main` code.
@@ -193,7 +196,7 @@ Rules:
   workflow that produces a required check: a check that never reports blocks
   merge, while a job skipped by `if:` reports `skipped` and satisfies it. Job
   `name:` values stay unchanged.
-- Only `pull_request` events may skip. `push` to main, `merge_group`,
+- Only `pull_request` events may skip. A `push`, `merge_group`,
   `schedule`, `workflow_dispatch`, a missing base or head SHA and any failed or
   empty diff enable every group.
 - A change under `.github/`, `Makefile`, `docker-compose*.yml`, `Dockerfile*`,
@@ -228,7 +231,7 @@ on the same head SHA. To get the full run, mark the PR ready for review.
   a draft event fails again. To clear it, mark the PR ready (or toggle draft
   and ready) or push a new commit. Fast checks (unit, policy and coverage, Python static
   checks, security scans, file lint, CodeQL, Bats, platform checks) still run on
-  every push, and `PR Checks` on `push` to `main` is unaffected.
+  every push of the pull request.
 
 ### Nightly runs
 

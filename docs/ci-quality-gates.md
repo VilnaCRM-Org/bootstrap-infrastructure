@@ -18,7 +18,7 @@ The guards for servers, clusters and releases are in [CI guardrails](ci-guardrai
 | `Coverage` | `Unit, policy and coverage` | `make test-coverage` | Combined branch coverage of the `Unit` and `Policy` data; it does not run the tests again |
 | `Local Battery` | its own | `make ci-guardrails` | The pre-apply guard on good and bad previews |
 | `Run Bats Tests` | its own | `make test-cli` | The Make targets |
-| `Secrets Scan` | `Security scans` | `make test-secrets` | Gitleaks on tracked Git content: all commits of a pull request, the last commit on `main` |
+| `Secrets Scan` | `Security scans` | `make test-secrets` | Gitleaks on tracked Git content: all commits of a pull request |
 | `Dependency Audit` | `Security scans` | `make test-deps-security` | `pip-audit --strict` |
 | `Bandit` | `Security scans` | `make test-bandit` | Security lint for Python |
 | `Actionlint` | `Workflow and file lint` | `make test-actionlint` | Workflow syntax |
