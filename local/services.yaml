@@ -79,4 +79,4 @@ services:
     chart: deploy/chart
     build:
       dockerfile: Dockerfile
-    needs: [databases, kafka, valkey, flags]
+    needs: [databases, valkey]

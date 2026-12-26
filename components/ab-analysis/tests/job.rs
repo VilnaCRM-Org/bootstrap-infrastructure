@@ -562,7 +562,7 @@ fn the_kill_is_a_dispatch_of_flag_kill() {
     assert_eq!(headers["authorization"], "Bearer ghs_stub");
     assert_eq!(
         body,
-        json!({"ref": "main", "inputs": {
+        json!({"ref": "refs/heads/main", "inputs": {
             "repository": "website", "experiment": "website.new-banner",
             "environment": "prod", "reason": "Broken guardrail: error-rate."
         }})

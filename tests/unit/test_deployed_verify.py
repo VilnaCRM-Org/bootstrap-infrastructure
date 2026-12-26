@@ -24,7 +24,7 @@ from release_pr import RefusedError  # noqa: E402
 A, B = ("a" * 40, "b" * 40)
 HEAD, PROD = ("c" * 40, "d" * 40)
 DIGEST = "sha256:" + "1" * 64
-TOKEN = "shadow-token-value"
+TOKEN = "0123456789abcdef" * 4
 HOSTS = {*SITES["website"]["test"], dv.RELAYS["test"]}
 
 
@@ -39,6 +39,9 @@ def test_the_suites_are_the_targets_of_the_caller() -> None:
         "check-deployed-content-prod-safe",
         "test-deployed-e2e-prod-safe",
     ]
+    # The same behind the token: a suite that ignores it would pass without the canary.
+    assert dv.suites('["a"]', "test", shadow=True) == ["a-shadow"]
+    assert dv.suites('["a"]', "prod", shadow=True) == ["a-shadow-prod-safe"]
 
 
 @pytest.mark.parametrize(
@@ -122,7 +125,8 @@ def test_prod_follows_its_own_branch(tmp_path: Path, served: list[Any]) -> None:
 
 @pytest.mark.usefixtures("github", "served")
 def test_the_target_host_must_be_one_of_the_service(tmp_path: Path) -> None:
-    assert plan(tmp_path, "--target-host", "www.vilnacrmtest.com")[0] == 0
+    code, text = plan(tmp_path, "--target-host", "www.vilnacrmtest.com")
+    assert code == 0 and "url=https://www.vilnacrmtest.com\n" in text
     assert plan(tmp_path, "--target-host", "example.com") == (1, "")
 
 
@@ -163,6 +167,7 @@ def test_github_never_gets_the_token(
     argv += ["--suites", '["one"]', "--github-output", str(tmp_path / "output")]
     assert dv.main(argv, env={"SHADOW_TOKEN": TOKEN}, opener=opener) == 0
     assert openers["github"] is opener and openers["site"] is not opener
+    assert 'suites=["one-shadow"]' in (tmp_path / "output").read_text()
 
 
 @pytest.mark.usefixtures("github", "served")
@@ -300,11 +305,31 @@ def test_the_token_is_found_wherever_it_is_and_never_printed(
         "log.txt": f"header {TOKEN}",
         "a.har": har(OWN, [{"name": "x-vilna-shadow", "value": TOKEN}]),
         "b.zip": packed(a__txt=TOKEN),
+        "upper.txt": TOKEN.upper(),
+        "utf16.txt": TOKEN.encode("utf-16-le"),
+        "utf16be.txt": TOKEN.encode("utf-16-be"),
+        **{
+            f"base64-{before}-{after}.txt": base64.b64encode(
+                b"x" * before + TOKEN.encode() + b"y" * after
+            )
+            for before in range(5)
+            for after in range(3)
+        },
     }.items():
         assert scan(tmp_path, name, content) == 1, name
     text = capsys.readouterr()
     assert "holds the shadow token" in text.err
     assert TOKEN not in text.err + text.out
+
+
+@pytest.mark.parametrize("token", [TOKEN + "\n", TOKEN[:-1], TOKEN.upper()])
+def test_a_broken_token_is_refused_and_never_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], token: str
+) -> None:
+    assert scan(tmp_path, "log.txt", "nothing", token=token) == 1
+    text = capsys.readouterr()
+    assert "must be 64 characters" in text.err
+    assert token.strip() not in text.err + text.out
 
 
 def test_a_report_that_cannot_be_read_is_refused(

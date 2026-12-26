@@ -52,6 +52,7 @@ languages:
     - quay.io/jetstack/cert-manager-acmesolver
     - quay.io/mittwald/kubernetes-replicator
     - docker.io/bitnami/sealed-secrets-controller
+    - docker.io/axllent/mailpit
     - docker.io/cloudflare/cloudflared
     - docker.io/grafana/k6
     - docker.io/prom/alertmanager

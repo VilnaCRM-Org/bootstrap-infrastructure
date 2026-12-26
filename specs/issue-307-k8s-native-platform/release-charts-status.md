@@ -86,7 +86,7 @@ change (`3d3cca4`). After it only this file changed.
 | Review | Round 1 | Round 2 | Round 3 | Round 4 |
 | --- | --- | --- | --- | --- |
 | Code | Fail: 3 blocking, 5 small | Pass, 2 small conditions | Pass, 4 small conditions | Pass |
-| Security | Fail: 1 blocking, 3 small | Pass, 1 small condition | Pass, 3 small conditions | Pass, one note for the merge with #927, now below |
+| Security | Fail: 1 blocking, 3 small | Pass, 1 small condition | Pass, 3 small conditions | Pass, one note for the merge with the kill of S37.13, now done |
 | Requirements | Fail: 3 gaps of 42 criteria | No gap: 16 pass, 26 partial | The same, 2 rows to correct | No gap. It waits for the decisions above and the first runs on the pull request |
 
 The partial criteria wait for a decision above, another repository, or what their row names.

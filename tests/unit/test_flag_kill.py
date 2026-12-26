@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -444,6 +445,14 @@ def test_the_inputs_reach_the_scripts_only_through_the_environment() -> None:
     assert set(inputs) == set(fp.INPUTS)
     assert all(item["required"] for item in inputs.values())
     assert sorted(inputs["repository"]["options"]) == rp.catalog_services(ROOT)
+    # The step before the token of the App knows the same services.
+    steps = {step.get("name"): step for step in JOBS["open"]["steps"]}
+    run = steps["Refuse a run without a known service"]["run"]
+    for name in [*rp.catalog_services(ROOT), "evil", ""]:
+        code = subprocess.run(
+            ["bash", "-c", run], env={"REPOSITORY": name}, check=False
+        ).returncode
+        assert (code == 0) is (name in rp.catalog_services(ROOT)), name
     assert DOCUMENT["env"] == {
         name.upper(): "${{ inputs." + name + " }}" for name in fp.INPUTS
     }

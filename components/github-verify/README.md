@@ -10,7 +10,7 @@ One Go program with two jobs for the canary of a service (S37.4):
 `install <file>` copies the program to a file. The init container uses it, because the image has
 no shell.
 
-Everything is **off**. The add-ons `argo-rollouts` and `argo-rollouts-crm` render it only with
+Everything is **off**. The add-ons `argo-rollouts` and `argo-rollouts-<service>` render it only with
 `verify.enabled: true`.
 
 ## Results
@@ -135,7 +135,7 @@ Steps, after both decisions:
    environmentBindings:
      - name: inconclusive-reaper
        role: Role/inconclusive-reaper
-       account: argo-rollouts/inconclusive-reaper # or argo-rollouts-crm/inconclusive-reaper
+       account: argo-rollouts/inconclusive-reaper # or argo-rollouts-<service>/inconclusive-reaper
        namespaces: [website-test] # serviceNamespace of the add-on
    ```
 

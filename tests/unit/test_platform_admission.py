@@ -834,6 +834,12 @@ def test_the_smoke_policy_names_what_the_library_chart_renders() -> None:
     seconds = re.search(r"activeDeadlineSeconds: (\d+)", job)
     assert seconds and f"activeDeadlineSeconds <= {seconds[1]}" in policy
     assert "priorityClassName == 'vilna-test'" in policy
+    # The Rollout of the gateway has not the name of its namespace, nor has its smoke.
+    helpers = (ROOT / ADDON / "templates/_helpers.tpl").read_text(encoding="utf-8")
+    named = helpers.split('define "admission-policies.isSmoke"')[1]
+    workload = 'include "admission-policies.workload" .'
+    assert f"{{{{ {workload} }}}} + '-smoke'" in named
+    assert f"{{{{- {workload} | nindent 8 }}}} + '-smoke'" in policy
 
 
 def test_the_longest_load_is_that_of_the_library_chart() -> None:

@@ -274,9 +274,9 @@ If the extension of the relay never comes, `qaContext` in test stays the only wa
 
 | Not there yet | What it means today |
 | --- | --- |
-| The relay in the clusters (S9.4), and the flag files of `website` and `crm` | Nothing to kill and an empty list |
+| The relay in the clusters (S9.6), and the flag files of `website` and `crm` | Nothing to kill and an empty list |
 | The Apps `vilna-dispatch` and `vilna-hook-relay` ([QA hooks](qa-hooks.md)) | Only the two maintainers can start a kill |
-| `alert-bridge` (S9.7) | No alert starts a kill by itself |
+| `alert-bridge` (S9.4) | No alert starts a kill by itself |
 | A notice in Slack | Only the issue tells about a kill that is not merged |
 | The availability record (S36.44) | No flag goes above 5 percent |
 | The header for a variant (OQ-VARIANT) | [`qaContext`](#force-a-variant) in test |

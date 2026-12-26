@@ -48,7 +48,7 @@ impl Killer for GitHub {
         let reason: String = request.reason.chars().take(MAX_REASON).collect();
         let path =
             format!("/repos/{ORGANISATION}/{PLATFORM}/actions/workflows/flag-kill.yml/dispatches");
-        let body = json!({"ref": "main", "inputs": {
+        let body = json!({"ref": "refs/heads/main", "inputs": {
             "repository": request.repository,
             "experiment": request.experiment,
             "environment": request.environment,

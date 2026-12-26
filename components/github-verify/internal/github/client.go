@@ -119,7 +119,7 @@ func (c *Client) Dispatch(ctx context.Context, repository string, inputs map[str
 		return err
 	}
 	path := "/repos/" + repository + "/actions/workflows/" + contract.CallerWorkflow + "/dispatches"
-	body := map[string]any{"ref": contract.CallerRef, "inputs": inputs}
+	body := map[string]any{"ref": contract.CallerFullRef, "inputs": inputs}
 	return c.call(ctx, http.MethodPost, path, auth, "the dispatch", body, nil, 1)
 }
 

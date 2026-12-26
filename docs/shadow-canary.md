@@ -62,7 +62,7 @@ request -> Traefik -> route <name>-shadow -> Middleware shadow-guard    -> canar
 
 | Name in `shadow.tokens` | Holder | Class | Where the holder keeps it |
 | --- | --- | --- | --- |
-| `verify-shadow` | The verification workflow | shadow | Secret `VERIFY_SHADOW_TOKEN` of the environment `deployed-verify` in each service repository |
+| `verify-shadow` | The verification workflow | shadow | Secret `VERIFY_SHADOW_TOKEN` of the environments `deployed-verify` (test) and `deployed-verify-prod` in each service repository |
 | `qa-agents-shadow` | The QA agents | shadow | Environment `qa-agents` of the repository `qa-hooks` |
 | `qa-agents-synthetic` | The QA agents | synthetic | Environment `qa-agents` of the repository `qa-hooks` |
 
@@ -88,7 +88,7 @@ appears in no command line, no chat and no file in Git.
    kubeseal --raw --cert <cert.pem> --namespace edge --name shadow-guard --from-file=verify-shadow.token
    ```
 
-3. Give the holder the same value. `gh` reads it from the file:
+3. Give the holder the same value. `gh` reads it from the file. For the token of prod write `--env deployed-verify-prod`:
 
    ```bash
    gh secret set VERIFY_SHADOW_TOKEN --repo VilnaCRM-Org/website --env deployed-verify < verify-shadow.token
@@ -151,8 +151,9 @@ Three things go into the same pull request, or CI is red:
 - **The RBAC and the projects**, where a step names them.
 
 1. **Before the start.** The [caller](examples/deployed-verify.yml) of `deployed-verify.yml` runs in the service
-   repository, `DEPLOYED_VERIFY_ENABLED` is `true` there, and the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
-   signed. Version 0.10.0 of the library chart is published ([how](service-publish.md)).
+   repository, `DEPLOYED_VERIFY_ENABLED` is `true` there, each of its suites has a target with the end `-shadow` that
+   sends the token ([why](test-gates.md#suites-against-the-deployed-site-s373-s362-s365)), and the owner has created the App `vilna-dispatch`. The image `github-verify` is published and
+   signed. Version 0.12.0 of the library chart is published ([how](service-publish.md)).
 2. **Sealed Secrets for `edge`.** Do step 1 of the [switch-on order](platform-tree.md#switch-on-order) first, if it is
    off. Then add `edge` in one pull request to
    - `ADDON_EXTRA_NAMESPACES["sealed-secrets"]` in `scripts/platform_tree.py`, a code change with a review,
@@ -192,12 +193,15 @@ Three things go into the same pull request, or CI is red:
 5. **Metrics.** `shadow: true` for the service in the add-on `observability`. Tests are then counted apart from visitors.
 6. **Cloudflare.** Add a cache rule that bypasses the cache for every request with one of the two headers. The routes
    answer `no-store`, but only the rule stops an answer that is **already** in the cache. Without it a test could see the
-   old version. This is a new Pulumi change: `pulumi/clusters/_edge_cache.py` has only rules for answers today.
+   old version. This is a new Pulumi change. Put the rule into the ruleset of `pulumi/clusters/_edge_cdn.py`, because a zone has
+   one ruleset for each phase, and add it to the pre-apply guard, which allows only the exact rules.
 7. **Admission.** Add the namespace to `images.smokeNamespaces` in `platform/addons/admission-policies/values-<env>.yaml`,
    for example `smokeNamespaces: [website-test]`. Else the cluster refuses the smoke Job and the release is aborted
    ([Admission policies](admission-policies.md#the-smoke-job-of-the-shadow-canary)).
-8. **Service.** Pin version 0.10.0 of the library chart, the older ones refuse these values. Then in the values of the
-   service:
+8. **Service.** Pin version 0.12.0 of the library chart, the older ones refuse these values. Time the suites first: the
+   plugin waits `verify.deadlineMinutes`, 20 by default, and **a later answer aborts the release**. The workflow runs three
+   suites at a time. If they need longer, name fewer suites in the caller or raise the deadline. Then in the values of
+   the service:
 
    ```yaml
    vilna-service:
@@ -228,8 +232,8 @@ grep -rlFf verify-shadow.token <folder with logs, HAR files, traces and reports>
 Expected: no output. Collect the logs of Traefik, of the guard and of the service, the artifacts of the run and the
 texts of the issues of `qa-finding`. A hit is a leak: revoke the token first, then find the cause.
 
-Traefik keeps no access log and sends no traces today. Whoever turns one of them on must first make sure that it drops
-these headers.
+Traefik keeps no access log and sends no traces today. The access log that [Edge and logs](edge-and-logs.md) prepares drops every
+header that is not on its list, so also these. Whoever turns traces on must first make sure that they drop them too.
 
 ## The host `api`
 
@@ -265,7 +269,8 @@ the edge.
 - The traffic of the tests is **not** part of the canary analysis: a few test requests must not hide or cause a wrong
   error rate of visitors. The result of the tests counts through `github-verify`. This departs from S37.16.
 - `promote.yml` refuses a release that has the shadow canary on in prod and not in test.
-- S37.6 also wants the status `deploy/verify` from test. It comes with S36.2. Until then this rule and the canary that a
+- S37.6 also wants the status `deploy/verify` from test. It is built and off: `DEPLOY_STATUS_ENABLED`, and
+  `DEPLOYED_VERIFY_REQUIRED` as the gate ([Test gates](test-gates.md)). Until they are on, this rule and the canary that a
   person saw in test are the gate.
 - The guard is always asked, also while no canary runs. S37.5 wants the header removed then. A wrong token gets 403 at
   any time, and visitors send none.

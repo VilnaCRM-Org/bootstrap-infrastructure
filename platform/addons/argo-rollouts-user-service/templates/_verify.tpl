@@ -3,7 +3,7 @@ The metric plugin github-verify and the reaper of inconclusive pauses (S37.4,
 components/github-verify). Off by default. The upstream chart cannot take its lists from
 a template, so an environment that sets verify.enabled repeats them in its values, and
 the render fails until they are exactly the ones below. tests/values/verify.yaml is a
-complete example. The file is the same in both Rollouts add-ons; a unit test compares them.
+complete example. The file is the same in all Rollouts add-ons; a unit test compares them.
 */}}
 {{- define "verify.image" -}}
 {{- $v := .Values.verify -}}

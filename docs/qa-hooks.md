@@ -20,7 +20,7 @@ Nothing here is switched on.
 | Repository `qa-hooks` | It exists with the ruleset and the environments ([record of S37.2](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/728)). It has no hook workflow | The owner merges the [hook files](#the-hook-files) |
 | The three Apps | Do not exist | The owner decides that they are created, and [creates them](#create-the-apps) |
 | QA tokens | Do not exist | S37.5: the owner creates and seals them |
-| No rate limit for synthetic traffic | Not proven | S36.8 has to build the rate limit first |
+| No rate limit for synthetic traffic | Not possible with the prepared rule: a rule of the Free plan sees only the path, no token | The [decision](../specs/issue-307-k8s-native-platform/edge-logs-status.md#proposals-for-the-owner) 15 of the owner |
 | `deployed-verify.yml`, profile `prod` | Built, off. It has no list of untested services | The callers in the service repositories ([Test gates](test-gates.md)) |
 | Synthetic tenants and the refusal in the gateway | Contract only | user-service (S14.14) and api-gateway-service (S16.14) |
 
@@ -41,6 +41,9 @@ Nothing here is switched on.
 - **What the guard does not stop.** With `actions: write` an App can also start an old scheduled run again, cancel runs
   and switch a workflow off, for example `flag-kill.yml`. The guard judges only a start by hand. This follows from the
   permissions of GitHub and was not tried. The key of `vilna-dispatch` lies in the cluster, so decide with this in mind.
+- **Two programs share the key of `vilna-dispatch`:** `github-verify` and `ab-analysis`. Each asks only for the token that it
+  needs, but whoever takes the key from one of them can use all rights of the App. Before the second one is switched on, the owner
+  accepts this or creates an App of its own for it.
 - An App has the same permissions wherever it is installed. The hook files narrow each token to one repository and one permission.
 
 ## Tokens
@@ -49,9 +52,9 @@ One token for each holder and class. Each can be changed or revoked alone ([Shad
 
 | Holder | Class | Header | What it does |
 | --- | --- | --- | --- |
-| `verify` | shadow | `x-vilna-shadow` | Reaches the canary. It lives in the environment `deployed-verify` of each caller repository, never in `qa-hooks` |
+| `verify` | shadow | `x-vilna-shadow` | Reaches the canary. It lives in the environments `deployed-verify` and `deployed-verify-prod` of each caller repository, never in `qa-hooks` |
 | `qa-agents` | shadow | `x-vilna-shadow` | Reaches the canary, and forces a variant together with `x-vilna-variant` |
-| `qa-agents` | synthetic | `x-vilna-synthetic` | Reaches the stable release. No rate limit, not in the error budget. It never reaches the canary |
+| `qa-agents` | synthetic | `x-vilna-synthetic` | Reaches the stable release. Not in the error budget. No rate limit while the rule is off; with it 333 requests in 10 seconds from one address, as for everybody. It never reaches the canary |
 
 The environment `qa-agents` of `qa-hooks` holds only the two QA tokens and the synthetic accounts. No cluster credential
 and no cloud credential belongs there.
@@ -133,7 +136,9 @@ The contract for a backend (S37.17). No backend has it yet.
 5. In prod the accounts of the QA agents are read-only: their role refuses a write, also without the gateway. A person creates them.
 6. Data of the synthetic tenant is not in reports, invoices or messages to real people.
 
-A service without a synthetic tenant is listed as **untested** in a run with the profile `prod`. It never counts as passed.
+A service without a synthetic tenant is to be listed as **untested** in a run with the profile `prod`, and never counts as passed.
+This is a contract too: nothing makes the list yet. It belongs to the reusable workflow `deployed-verify.yml`, with the first
+backend that has API suites.
 
 ### The refusal test
 

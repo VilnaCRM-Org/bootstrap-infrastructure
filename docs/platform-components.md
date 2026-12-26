@@ -4,6 +4,7 @@
 
 | Component | Version | Licence | In the client bundle |
 | --- | --- | --- | --- |
+| `docker.io/axllent/mailpit` | v1.34.1 | MIT | no: Mail catcher of our own test cluster |
 | `docker.io/bitnami/sealed-secrets-controller` | 0.41.2 | Apache-2.0 | yes |
 | `docker.io/cloudflare/cloudflared` | 2026.12.0 | Apache-2.0 | yes |
 | `docker.io/grafana/k6` | 1.8.3 | AGPL-3.0-only | no: Synthetic load of our own website, off in the chart vilna-service by default |
@@ -40,6 +41,7 @@ The licence is that of the program, not of every package in its image.
 
 | Component | Language | Reason |
 | --- | --- | --- |
+| `docker.io/axllent/mailpit` | Go | - |
 | `docker.io/bitnami/sealed-secrets-controller` | Go | - |
 | `docker.io/cloudflare/cloudflared` | Go | - |
 | `docker.io/grafana/k6` | Go | - |

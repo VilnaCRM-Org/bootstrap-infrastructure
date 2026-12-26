@@ -46,14 +46,19 @@ only says so, and the publish goes on.
 2. runs each make target of `suites` in a job of its own, with the address in `SITE_URL`;
 3. refuses to publish a report that holds the shadow token, or that shows the header
    `x-vilna-shadow`, `x-vilna-synthetic` or `x-vilna-variant` on a foreign host. It reads HAR
-   files, traces, JSON files and the zip files in them. It finds headers only beside a `url`, and the token only in
-   plain text. It refuses gzip, bzip2, xz and zstd files and does not
+   files, traces, JSON files and the zip files in them. It finds headers only beside a `url`, and the token as
+   plain text, in UTF-16 and in base64. It refuses gzip, bzip2, xz and zstd files and does not
    recognise other packed formats;
 4. asks the site again, so that a result never mixes two releases.
 
 With `profile: prod` every target gets the end `-prod-safe`, for example
 `test-deployed-e2e-prod-safe`. A repository without such a target fails; it never runs a spec
 without the tag `@prod-safe`. `flags.` of the same environment is the only relay host.
+
+With `shadow: true` every target gets the end `-shadow`, in prod `-shadow-prod-safe`. **Such a target
+must send `SHADOW_TOKEN` as the header `x-vilna-shadow` with every request to the origin of `SITE_URL`,
+and to no other.** The plain target would test the version of the visitors and pass without
+having seen the canary, so a repository without the twin fails.
 
 ### Switch it on for a service
 
@@ -65,8 +70,9 @@ without the tag `@prod-safe`. `flags.` of the same environment is the only relay
    its only check for a deployed site today is `check-deployed-site`. The output of Memlab is in
    the log of its job, unless the target writes it to a file.
 3. Only for a [shadow canary](shadow-canary.md), whose plugin starts the caller with
-   `shadow_token_secret: VERIFY_SHADOW_TOKEN`: first create the environment `deployed-verify`, which the
-   website has already, with the branch rule `main` and the secret `VERIFY_SHADOW_TOKEN`. Without the rule GitHub would give the token
+   `shadow_token_secret: VERIFY_SHADOW_TOKEN`: write the targets with the end `-shadow` first. Then create the
+   environments `deployed-verify` for test, which the website has already, and `deployed-verify-prod`, each
+   with the branch rule `main` and the secret `VERIFY_SHADOW_TOKEN` with the token of that environment. Without the rule GitHub would give the token
    to the code of any branch, and so would a secret of the repository. Keep the block
    `secrets:` of the example, or the token arrives empty.
 4. Set `DEPLOYED_VERIFY_ENABLED` and start it once by hand.
@@ -123,7 +129,7 @@ of the rulesets to its app (GitHub Actions).
 
 ## Content of a canary and of prod (S36.4, S36.6)
 
-* The library chart 0.10.0 has `contentSmoke`: a read-only k6 Job that looks for a marker text and
+* The library chart 0.12.0 has `contentSmoke`: a read-only k6 Job that looks for a marker text and
   for headers on the pages of the synthetic load. One bad answer aborts the Rollout. See
   [the chart](vilna-service-chart.md#content-smoke-s362-s364).
 * After a promotion the job `watch` asks prod every 30 seconds which commit it serves and goes

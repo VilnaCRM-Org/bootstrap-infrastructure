@@ -183,7 +183,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:46f217c91e0e95f2a23e60f331364d2c99b9dc8c35fa48092018531a3b555de4
+      digest: sha256:9fbfb7ea0f8d00a787c3146c5777e93d677a5a9bc40b7fcc7783e6ff759240de
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -285,7 +285,7 @@ addons:
       path: platform/addons/argo-rollouts
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts
       version: 2.43.12
-      digest: sha256:c115330c8c5553f9a76343a542da2faed60b6a063a50332d935100a18433f312
+      digest: sha256:4dbe4dc3fd928f8e15a19ca923adab5b58f42e7a81498c927232ef52e20d7160
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -305,7 +305,7 @@ addons:
       path: platform/addons/argo-rollouts-crm
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-crm
       version: 2.43.12
-      digest: sha256:07b4c44489e9d5606a5cfb2d6d5296bf22ffed98a42029d0205e1a37d2dfb332
+      digest: sha256:baf5113d70112c45e5e482b171ddadc3d3f294334900c2f19025626d1a2ce5d8
     released: 2026-11-18
     adopted: 2026-12-22
     images:
@@ -325,7 +325,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:28f1a5539e0e5d395a6037d18a0df5bf76b4b0bdff31062200a17f69a6ab0c45
+      digest: sha256:375d8c32a469bd57933f8a5b18dfe347a85ffbff332c81d617a9df09d2cfd0f2
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -344,7 +344,7 @@ addons:
       path: platform/addons/argo-rollouts-core-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-core-service
       version: 2.43.12
-      digest: sha256:15353c4d285c43addc32a6b1a6e042043f7a9a9379de9c0cabcf6d680cce0b56
+      digest: sha256:355875b7e3765dbdc789ce5abb8e57682c3c2a1f9b5eb96fb47ef1c9f10f784d
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -363,7 +363,7 @@ addons:
       path: platform/addons/argo-rollouts-notification-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-notification-service
       version: 2.43.12
-      digest: sha256:aae18ccf90fb3a521ecaf342b45aa228aea93b750a96423a01eedb1a7047dfa2
+      digest: sha256:c73a87ddb31a88fab86aa40588a63baa0060b4743bff31745bbfc9a4a1f83a96
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -382,7 +382,7 @@ addons:
       path: platform/addons/argo-rollouts-user-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-user-service
       version: 2.43.12
-      digest: sha256:6ad3722170b9d63bff362d2222dad136618eb8a86cde2fef16a584a9e010fc9d
+      digest: sha256:442088d41f84086be9d4944fe7d82c94b84100ef4f8e1809364f7acb50762050
     released: 2026-11-18
     adopted: 2026-12-23
     images:

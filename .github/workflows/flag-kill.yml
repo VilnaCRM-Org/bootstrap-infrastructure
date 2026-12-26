@@ -137,7 +137,11 @@ jobs:
           path: ${{ runner.temp }}/plan
       # Without a repository the token would reach every one of the App.
       - name: Refuse a run without a known service
-        run: '[[ "$REPOSITORY" == website || "$REPOSITORY" == crm ]]'
+        run: |
+          case "$REPOSITORY" in
+            website|crm|user-service|notification-service|core-service|api-gateway-service) ;;
+            *) echo "::error::the repository is not a service with flags"; exit 1 ;;
+          esac
       - name: Mint a token for this one repository
         id: app
         uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3

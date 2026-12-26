@@ -538,9 +538,10 @@ tests:
                 has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
                 'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
                 object.spec.template.metadata.labels['app.kubernetes.io/name'] ==
+                (request.namespace in ['api-gateway', 'api-gateway-test'] ? 'iam-gateway' :
                 (request.namespace.endsWith('-test') ?
                 request.namespace.substring(0, size(request.namespace) - 5) :
-                request.namespace) + '-smoke' &&
+                request.namespace)) + '-smoke' &&
                 !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
   - it: leaves exactly the smoke Job to the other policy
     values: [../values-test.yaml]

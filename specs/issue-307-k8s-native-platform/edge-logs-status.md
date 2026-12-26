@@ -116,3 +116,7 @@ existing token gets a new right. The names of the rights are those of the dashbo
     Every other program writes to its own output.
 14. **S16.15: the gateway shortens the address of the visitor before it sends a decision**, and does
     so before the edge passes that address on.
+15. **S36.8 against S37.15: the tests are limited like everybody.** S37.15 wants no rate limit for
+    requests with a QA token. A rate limit of the Free plan may look at the path only, so it cannot
+    see the token. Recommended: accept the limit for the tests, because 333 requests in
+    10 seconds from one address is more than they need. The other way is to leave `rateLimit` off.

@@ -108,6 +108,6 @@ negated, so every Job of Argo Rollouts is judged by exactly one of them.
 has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
 'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
 object.spec.template.metadata.labels['app.kubernetes.io/name'] ==
-{{ include "admission-policies.serviceName" . }} + '-smoke' &&
+{{ include "admission-policies.workload" . }} + '-smoke' &&
 !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
 {{- end }}

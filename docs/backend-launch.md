@@ -29,7 +29,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects |
 | Sealed Secrets | The namespaces of three services are listed. The add-on is still off |
 | Observability, edge | They render the same objects as before |
-| Library chart `vilna-service` | Version 0.10.0 with the egress classes `mail` and `logs` is published and signed by the existing workflow. No service uses it before its own pull request |
+| Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed by the existing workflow. No service uses it before its own pull request |
 | `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. No new schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
@@ -122,9 +122,9 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart, then Platform makes the policy require it | open, before the [metrics](#switch-on-the-metrics) |
 | `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | open |
 | Promotion to prod: `promote.yml` and `service-rollback.yml` probe `/version.json` from outside. No backend has it, and three have no public host | Platform, before prod. The scripts already find the tenant `api-gateway` of the repository `api-gateway-service` | open, not needed for test |
-| Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | open, in no pull request. Until then the gateway has no route to a service. core-service only after its issues are closed |
+| Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | ready in the library chart, off ([Route registration](route-registration.md)). The client and the gateway that accepts the token are open. Until then the gateway has no route to a service. core-service only after its issues are closed |
 | Time of the arm64 build: emulated, with a limit of 60 minutes, never timed | Each service times it. Platform offers a native runner if it is too slow | open |
-| Tests against the deployed service and the status `deploy/verify` | [#926](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/926) | open, not needed for the first deploy |
+| Tests against the deployed service and the status `deploy/verify` | Platform: [Test gates](test-gates.md). The service adds the caller and its suites | ready, off; not needed for the first deploy |
 | Somebody who gets the alerts. Today nobody does ([who sees an alert](observability.md#who-sees-an-alert)) | Owner | open |
 | The release check accepts the version commits of a Rust repository | Platform | ready: `Cargo.toml` and `Cargo.lock` |
 
@@ -182,7 +182,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections, and leaves the way for its password open | open |
 | ConfigMap `iam-database-ca` with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third entry in `authorities` of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
-| Log store at `victoria-logs.logs.svc:9428` | The class `logs` is ready, no tenant may use it yet. [The rest](#the-log-store): [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
+| Log store at `victoria-logs.logs.svc:9428` | The class `logs` is ready, no tenant may use it yet. [The rest](#the-log-store): the store of [Edge and logs](edge-and-logs.md) is switched on, then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
 | Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; 902 expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | open |
@@ -243,12 +243,11 @@ The services go one after the other, because each needs something of the one bef
 | 3 | notification-service | It reads the topic of user-service | No step 10, no mail catcher. `scrapePorts: [8080]` in step 8 |
 | 4 | api-gateway | Its routes lead to the three others | [Its own steps](#the-gateway-in-test) |
 
-**Merge this preparation last**: 906, 905, 902, 904, then this one. It has the most conflicts with them, among others in
-`scripts/platform_tree.py`, `platform/rbac/sealed-secrets.yaml` and the rules for kube-state-metrics, and every merge needs
-new digests in `platform/versions.yaml`. The library chart must also grow in this order: 905 makes 0.8.1, 902 makes 0.9.0,
-this one makes 0.10.0, and **a published version never changes**. If this one is merged first, 0.10.0 has neither Kafka nor
-the new database namespace, and 902 and 905 must take 0.11.0 or higher. [#926](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/926) and [#927](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/927) also have
-0.9.0 now: only one pull request may publish a version, each later one takes the next free one, and this one the highest.
+**The library chart and the open pull requests.** This preparation came to `main` together with the test gates, the shadow
+canary, the logs, the local cluster and the release stories, and its library chart is 0.12.0. [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) carries 0.8.1
+and [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) 0.9.0. **A published version never changes, and one that is lower misses what the higher one
+has.** So whichever of the two is merged after 0.12.0 takes the next free number above it. 0.12.0 has neither Kafka nor the new
+database namespace. Every merge needs new digests in `platform/versions.yaml`.
 Only step 4 needs this preparation: the namespace
 `user-service-test` must exist before 905 gets the sealed copy of the password.
 
@@ -259,7 +258,7 @@ Only step 4 needs this preparation: the namespace
 | 3 | Claude, owner merges | Two pull requests: `argo-rollouts-user-service` and `mail-test` with `enabled: true` in `platform/addons/namespaces/values-test.yaml`, then `enabled: true` in `values-test.yaml` of both add-ons | Both are Healthy | `enabled: false` in the add-ons |
 | 4 | Owner, Claude | Data, each with its own runbook: [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) with the sealed copy of the password for `user-service-test`; Kafka and Valkey of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902), and with them `kafka-ca` and `valkey-ca` through `authorities`; flags of [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) | `pg-role-users` and `kafka-ca` are in `user-service-test` | The runbook of each |
 | 5 | Claude, owner merges | `kafka: true` possible: lift TN001 and create the second Application `user-service-test-kafka` ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902), "Turn it on", step 7) | The checks accept `kafka: true` | Revert |
-| 6 | Maintainer of the service, owner | In the service: the templates get their real names, library chart 0.10.0, topics, users and ACLs under `kafka`, the R2 bucket and its token, all values sealed, the CA of Valkey, the name of the flag relay, publishing switched on. Then the rulesets and the App, as steps 2 to 4 of the [CRM launch](crm-launch.md#part-1-before-the-first-release) | `platform-readiness.py --env test` of user-service passes, and image and chart are published and signed | Nothing runs yet |
+| 6 | Maintainer of the service, owner | In the service: the templates get their real names, the first version of the library chart that has [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902), topics, users and ACLs under `kafka`, the R2 bucket and its token, all values sealed, the CA of Valkey, the name of the flag relay, publishing switched on. Then the rulesets and the App, as steps 2 to 4 of the [CRM launch](crm-launch.md#part-1-before-the-first-release) | `platform-readiness.py --env test` of user-service passes, and image and chart are published and signed | Nothing runs yet |
 | 7 | Owner | Baseline: the reviewed commit of `main` of the service and the mergers, in `scripts/_release_origin.py` | A manual run of `Release PR` for the service does not say `has no reviewed first commit` | Revert |
 | 8 | Claude, owner merges | [Metrics and alerts](#switch-on-the-metrics) (for notification-service also `scrapePorts: [8080]`), and `user-service-test` on the [status page](status-page.md), or nobody sees the result of step 9 | `up` is 1 for the controller, and the page lists the namespace | Revert |
 | 9 | Claude, then owner | `deploy.test: true` and `kafka: true` in the tenant. After that merge the first release: `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure -f service=user-service` | The pods are ready, and the Job `smoke` reads its mails from the catcher. **The Job `k6-smoke` fails this once**, because its OAuth client cannot exist before the tables do | `deploy.test: false` stops updates and keeps what runs; revert `release.yaml` in the service |
@@ -286,15 +285,15 @@ After its [decision](#decision-secrets-of-the-gateway) and the open rows of its 
 ### The log store
 
 The chart of the gateway pushes its access log to the store, and `iam-control` reads it back; without the store it does not
-become ready. The address is `http://victoria-logs.logs.svc:9428`, from [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), and each
+become ready. The address is `http://victoria-logs.logs.svc:9428`, from [Edge and logs](edge-and-logs.md), and each
 cluster has its own store with this name. The class `logs` of the tenancy and of the library chart leads there.
 
 **The store has no login.** Who reaches 9428 can read each line of the cluster, the audit lines too, and write lines in the
-name of another service. A pushed line also bypasses the collector of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), which keeps only the
-listed fields, shortens client addresses and feeds the archive. So #925 admits no push from a program. The proposal, one of
+name of another service. A pushed line also bypasses the collector, which keeps only the
+listed fields, shortens client addresses and feeds the archive. So the store admits no push from a program. The proposal, one of
 the [owner decisions](#owner-decisions):
 
-- The gateway writes its access log to its own output, in the form of `docs/edge-and-logs.md` of #925.
+- The gateway writes its access log to its own output, in the form of [Edge and logs](edge-and-logs.md).
 - Only `iam-control` reads the store: in test directly, in prod only through a proxy with a login that shows it the lines
   of the gateway (`vmauth`). The proxy does not exist yet.
 
@@ -302,11 +301,11 @@ What is missing for test:
 
 1. TN009 refuses a policy of a test namespace that leads to `logs`, as it does for every namespace that is not in
    `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`. The exception is part of the decision. It mixes no data, because
-   test and prod are two clusters. The change is in the text of pull request 910: `logs` in that list, and `logs` instead of
+   test and prod are two clusters. The change is [below](#the-two-exceptions): `logs` in that list, and `logs` instead of
    `observability` in the tenant `api-gateway`. The same change removes the fixture
    `TN009-test-selects-log-store.yaml`, which states the refusal. **`egress` of a tenant knows no environment**, so prod gets the way out too,
    and there only the policy of the store is in between.
-2. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) is merged and its store is on, by its own runbook. The runbook needs an exception of its
+2. The store is on, by [its own runbook](edge-and-logs.md). The runbook needs an exception of its
    own: PT014 must accept the Pod Security level `privileged` for the namespace `logs`.
 3. The policy `victoria-logs` of that chart admits one more peer on 9428, **only in the values of test**:
 
@@ -321,7 +320,7 @@ What is missing for test:
 
 4. In api-gateway-service: the access log goes to the output instead of `accessLog.pushUrl`, `accessLog.queryUrl` gets the
    new address, and `logs` replaces `observability` in the classes of `iam-control` (`_helpers.tpl`). `iam-gateway` needs
-   neither of the two (`values.yaml`). It needs library chart 0.10.0. **The lines then
+   neither of the two (`values.yaml`). It needs library chart 0.12.0 or higher. **The lines then
    have the form of the collector.** Only a JSON line with `audit_event` on the top level counts as a line of the gateway
    and goes to the archive, and only with the listed fields. So the output must follow that contract, and the query of
    `iam-control` must match it, or it finds nothing.
@@ -379,8 +378,8 @@ not exist, and PT017 refuses the add-on there.
 | Two logins for `core` and for `gateway` instead of one | Yes, in [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905): a break-in into a service cannot change its tables. Take the names of the services | Step 4 of core-service |
 | First reviewed commit and the people who may merge, for each service | The commit of `main` that switches on the publishing, after a review of the whole repository; `@Kravalg` alone | Step 7 |
 | Plain HTTP between edge and gateway (ADR 0040 of api-gateway-service) | Accept: as for every service. The network policy admits only the edge | The gateway in test |
-| May user-service run its CronJob `user-service-reap`? | Yes, exactly this one: its name, its schedule and `concurrencyPolicy: Forbid`, only in its two namespaces. The other way is a loop in one of its workers. The change is in the text of pull request 910 | Step 9 |
-| How the gateway uses the [log store](#the-log-store), which has no login and holds the audit lines of the cluster | It writes to its own output, as proposal 13 of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) says, and does not push. `iam-control` reads: in test directly, with the exception to TN009; in prod only through a proxy with a login. If you want the push instead, #925 must admit it and its lines have no filter and no archive | The gateway in test |
+| May user-service run its CronJob `user-service-reap`? | Yes, exactly this one: its name, its schedule and `concurrencyPolicy: Forbid`, only in its two namespaces. The other way is a loop in one of its workers. The change is [below](#the-two-exceptions) | Step 9 |
+| How the gateway uses the [log store](#the-log-store), which has no login and holds the audit lines of the cluster | It writes to its own output, as [proposal 13](../specs/issue-307-k8s-native-platform/edge-logs-status.md#proposals-for-the-owner) says, and does not push. `iam-control` reads: in test directly, with the exception to TN009; in prod only through a proxy with a login. If you want the push instead, the store must admit it and its lines have no filter and no archive | The gateway in test |
 | Header with the client address | `CF-Connecting-IP`, believed only from the pods of the edge, after Traefik drops what does not come from the tunnel (open point 1 of ADR-52) | The public name |
 | Who may reach `api` in test | Only the team, through Cloudflare Access | The public name |
 
@@ -393,3 +392,40 @@ not exist, and PT017 refuses the add-on there.
 - The load of a canary of the gateway and its Job on a cluster. The policy `vilna-tenancy-load-jobs` was evaluated with the CEL
   library against the Job that the chart of the gateway renders: it is admitted in the two namespaces of the gateway only.
 - The rights of `api-gateway-access` and of option 1 with the running gateway. It cannot read a Secret through the API yet.
+
+## The two exceptions
+
+Both wait for the [owner](#owner-decisions). They are not in the code.
+
+**The CronJob of user-service**, in `platform/addons/admission-policies/templates/load-jobs.yaml`, before `variables:`:
+
+```diff
++  {{- if $cron }}
++  # The reaper of user-service, only as it is reviewed. The image policy judges its pods.
++  matchConditions:
++    - name: not-the-reaper-of-user-service
++      expression: >-
++        !(request.namespace in ['user-service', 'user-service-test'] &&
++        object.metadata.name == 'user-service-reap' &&
++        object.spec.schedule == '*/5 * * * *' &&
++        has(object.spec.concurrencyPolicy) && object.spec.concurrencyPolicy == 'Forbid')
++  {{- end }}
+```
+
+Tried with the CEL library: it lets this CronJob pass, and not one in another namespace, with another name, each minute, or
+without `Forbid`. Every CronJob but the load is refused today, so the first sync of user-service fails without it.
+
+**The way of the gateway to the log store.** TN009 refuses a policy of a test namespace that leads to a namespace that is not
+known as shared:
+
+```diff
+--- a/scripts/platform_tenancy.py
+-SHARED_NAMESPACES = frozenset({"edge", "observability", "kube-system"})
++SHARED_NAMESPACES = frozenset({"edge", "logs", "observability", "kube-system"})
+--- a/platform/tenancy/tenants/api-gateway.yaml
+-  egress: [observability, databases, kafka, valkey]
++  egress: [databases, kafka, valkey, logs]
+```
+
+Tried on a copy: the tenancy check is clean with it. The same change removes the fixture `TN009-test-selects-log-store.yaml`,
+records the render of the tenant again and adds the rows of the cluster test.

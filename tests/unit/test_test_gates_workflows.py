@@ -122,7 +122,11 @@ def test_no_job_gets_more_than_it_needs() -> None:
 def test_only_these_steps_can_see_the_token_and_only_on_demand() -> None:
     users = []
     for job in VERIFY["jobs"].values():
-        assert job["environment"] == "${{ inputs.shadow && 'deployed-verify' || '' }}"
+        # Test and prod have different tokens, so each has an environment of its own.
+        assert job["environment"] == (
+            "${{ inputs.shadow && (inputs.profile == 'prod' && 'deployed-verify-prod'"
+            " || 'deployed-verify') || '' }}"
+        )
         for name, item in steps(job).items():
             if "secrets." in str(item):
                 users.append(name)
@@ -252,6 +256,7 @@ def test_the_caller_is_off_by_default_and_found_by_its_correlation_id() -> None:
     document = caller()
     assert document["jobs"]["guard"]["if"] == "vars.DEPLOYED_VERIFY_ENABLED == 'true'"
     assert document["jobs"]["verify"]["needs"] == "guard"
+    assert "github.ref == 'refs/heads/main'" in document["jobs"]["verify"]["if"]
     assert document["run-name"].startswith("${{ inputs.correlation_id ||")
     group = document["concurrency"]["group"]
     # Two runs by hand never share a group, so neither stops the other.

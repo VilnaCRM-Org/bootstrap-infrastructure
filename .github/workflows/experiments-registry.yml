@@ -20,6 +20,7 @@ defaults:
 jobs:
   dispatch-guard:
     name: Dispatch Guard
+    if: vars.EXPERIMENTS_REGISTRY_ENABLED == 'true'
     permissions: {}
     uses: ./.github/workflows/dispatch-guard.yml
     with:

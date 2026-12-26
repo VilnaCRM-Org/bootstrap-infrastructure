@@ -194,7 +194,7 @@ func TestTheDispatchIsTheOnlyWriteAndHasTheContract(t *testing.T) {
 		t.Fatalf("writes %v", writes)
 	}
 	got, _ := json.Marshal(s.hub.Requests("/dispatches")[0].Body)
-	expected, _ := json.Marshal(map[string]any{"ref": "main", "inputs": map[string]string{
+	expected, _ := json.Marshal(map[string]any{"ref": "refs/heads/main", "inputs": map[string]string{
 		"target_host": "vilnacrmtest.com", "shadow_token_secret": "SHADOW_TOKEN",
 		"image_digest": "sha256:" + strings.Repeat("a", 64), "rollout": "website",
 		"profile": "test", "correlation_id": id(m),

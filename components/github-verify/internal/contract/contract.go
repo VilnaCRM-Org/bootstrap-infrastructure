@@ -11,6 +11,8 @@ const (
 	// dispatch every workflow of the repository, so an analysis must not choose one.
 	CallerWorkflow = "deployed-verify.yml"
 	CallerRef      = "main"
+	// CallerFullRef starts the branch: a tag may be called `main` too.
+	CallerFullRef = "refs/heads/" + CallerRef
 
 	InputTargetHost        = "target_host"
 	InputShadowTokenSecret = "shadow_token_secret"

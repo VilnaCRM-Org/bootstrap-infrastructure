@@ -61,13 +61,17 @@ jobs:
 
   verify:
     needs: guard
-    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    # The full name of the branch: a tag may be called `main` too.
+    if: >-
+      github.ref == 'refs/heads/main'
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     permissions:
       contents: read
     uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/deployed-verify.yml@<COMMIT>
     with:
       # The targets that the website has already. Its .github/actions/deployed-verify-setup
       # installs Node.js, Bun and the Playwright image, as deployed-site-suites.yml does.
+      # For a shadow canary each target also needs a twin with the end `-shadow`.
       suites: >-
         ["check-deployed-content", "test-deployed-e2e", "test-deployed-lighthouse-desktop",
         "test-deployed-lighthouse-mobile", "test-deployed-memory-leak", "test-deployed-load"]
@@ -86,7 +90,8 @@ jobs:
         .lighthouseci
         src/test/load/results
     # Only read for a shadow canary. Without this block the token would arrive empty.
-    # The value lives only in the environment `deployed-verify`, never in the repository.
+    # The value lives only in the environments `deployed-verify` (test) and
+    # `deployed-verify-prod`, never in the repository. Each has the token of its own.
     secrets:
       VERIFY_SHADOW_TOKEN: ${{ secrets.VERIFY_SHADOW_TOKEN }}
 

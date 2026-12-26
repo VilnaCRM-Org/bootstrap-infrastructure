@@ -27,7 +27,7 @@ spec:
     # The ConfigMap with the k6 script (vilna-service.smokename of the library chart).
     - name: script
       expression: >-
-        {{- include "admission-policies.serviceName" . | nindent 8 }} + '-smoke'
+        {{- include "admission-policies.workload" . | nindent 8 }} + '-smoke'
   validations:
     - expression: >-
         !has(variables.pod.initContainers) && variables.pod.containers.size() == 1 &&

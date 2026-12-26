@@ -10,7 +10,7 @@
 | 6 | Mailpit without volume, relay, page or egress | It is a test tool, and the smallest one that has SMTP and an API | A mail service on the internet: test mails would leave the cluster |
 | 7 | The labels of the metrics change in the VMAgent | The operator v0.76.0 drops a rule in a ServiceMonitor that writes the enforced namespace label, silently | A change of the queries in each service |
 | 8 | The edge lines of `api` are a test value file | A change of the live values restarts Traefik, and an unused listener is an open door | A listener without a route |
-| 9 | Library chart 0.10.0 for the class `mail` | A published version never changes, and pull request 902 uses 0.9.0 | 0.9.0 too: Git would merge both without a conflict |
+| 9 | Library chart 0.10.0 for the class `mail` (0.12.0 since it was joined with the other drafts) | A published version never changes, and pull request 902 uses 0.9.0 | 0.9.0 too: Git would merge both without a conflict |
 | 10 | The Rust check compares parsed files and the bytes outside the version lines | The bot changes `Cargo.toml` and `Cargo.lock`. A dependency change must still need a person | Accept every change of the two files |
 | 11 | `small` for all four | The new chart of the gateway fits, its old manifests do not. Its size is provisional until S16.10 | A larger quota for numbers that nobody measured |
 | 12 | A policy refuses `metricRelabelings` in service namespaces | With `labelmap` a service could write metrics in the name of another one, and no service needs the field | A rule for each dangerous action: a new action would pass |

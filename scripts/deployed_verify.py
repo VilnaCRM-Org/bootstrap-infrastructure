@@ -43,6 +43,10 @@ MAX_SUITES = 20
 # A target with this end runs only the specs with the tag @prod-safe. The name is asked
 # for instead of a filter, so a repository without such specs fails and never runs all.
 PROD_SUFFIX = "-prod-safe"
+# The same for a shadow canary: the target must send the token, or it would test the
+# version of the visitors and pass without having seen the canary.
+SHADOW_SUFFIX = "-shadow"
+TOKEN_RE = re.compile(r"[0-9a-f]{64}")
 PAUSE = 60
 # The relay of the flags is an own host of the same environment (epic E37).
 RELAYS = {"test": "flags.vilnacrmtest.com", "prod": "flags.vilnacrm.com"}
@@ -73,7 +77,7 @@ class LeakError(Exception):
 # ---------------------------------------------------------------------- plan
 
 
-def suites(text: str, profile: str) -> list[str]:
+def suites(text: str, profile: str, shadow: bool = False) -> list[str]:
     """Return the make targets to run; refuse anything that is not a list of names."""
     try:
         names = json.loads(text)
@@ -85,7 +89,8 @@ def suites(text: str, profile: str) -> list[str]:
         raise RefusedError("a suite must be one make target of [a-z0-9_-]")
     if len(set(names)) != len(names):
         raise RefusedError("a suite is named twice")
-    return [name + PROD_SUFFIX for name in names] if profile == "prod" else names
+    end = SHADOW_SUFFIX if shadow else ""
+    return [name + end + (PROD_SUFFIX if profile == "prod" else "") for name in names]
 
 
 def expected(
@@ -144,8 +149,8 @@ def await_commit(
         left -= PAUSE
 
 
-def _plan(args: argparse.Namespace, github: GitHub, site: Opener) -> None:
-    names = suites(args.suites, args.profile)
+def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) -> None:
+    names = suites(args.suites, args.profile, shadow)
     record = expected(github, args.service, args.profile, args.commit)
     if record is None and not args.digest:
         print(f"{args.profile} has no release of {args.service}; nothing to verify")
@@ -157,9 +162,10 @@ def _plan(args: argparse.Namespace, github: GitHub, site: Opener) -> None:
     if args.target_host not in {"", *hosts}:
         raise RefusedError(f"the target host is no host of {args.service}")
     await_commit(site, hosts, record.source_sha, args.wait * 60, time.sleep)
-    print(f"{hosts[0]} serves {record.source_sha}, image {record.image_digest}")
+    host = args.target_host or hosts[0]
+    print(f"{host} serves {record.source_sha}, image {record.image_digest}")
     values = {"suites": json.dumps(names), "commit": record.source_sha}
-    _output(args.github_output, {**values, "url": f"https://{hosts[0]}"})
+    _output(args.github_output, {**values, "url": f"https://{host}"})
 
 
 def _output(path: Path, values: Mapping[str, str]) -> None:
@@ -252,9 +258,24 @@ def _packed(name: str, data: bytes) -> Iterator[tuple[str, bytes]]:
         yield from _members(f"{name}#{number}", inner)
 
 
+def _holds(data: bytes, token: str) -> bool:
+    """Return whether the token is there: as text in any case, in UTF-16 or base64."""
+    text, lower = token.encode(), data.lower()
+    # Without its last byte the form of UTF-16 fits both byte orders.
+    if any(form in lower for form in (text, token.encode("utf-16-le")[:-1])):
+        return True
+    # Base64 packs three bytes into four characters, so a text has three forms. The
+    # first and the last characters depend on the neighbours and are left out.
+    for shift in range(3):
+        packed = base64.b64encode(bytes(shift) + text)
+        if packed[-(-shift * 8 // 6) : (shift + len(text)) * 8 // 6] in data:
+            return True
+    return False
+
+
 def inspect(name: str, data: bytes, token: str, allowed: set[str], depth: int) -> None:
     """Raise when one file holds the token or shows a header that left our hosts."""
-    if token and token.encode() in data:
+    if token and _holds(data, token):
         raise LeakError(f"{name} holds the shadow token")
     if name.lower().endswith(LOGS):
         for document in _documents(name.lower(), data):
@@ -322,10 +343,13 @@ def _parser() -> argparse.ArgumentParser:
 def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Opener) -> None:
     hosts = SITES[args.service][args.profile]
     token = env.get("SHADOW_TOKEN", "")
+    if token and not TOKEN_RE.fullmatch(token):
+        # A line break in it would end in a traceback that shows the token.
+        raise RefusedError("the shadow token must be 64 characters of 0-9 and a-f")
     # GitHub is asked without the token of the site.
     site = shadowed(opener, token)
     if args.command == "plan":
-        _plan(args, GitHub(env.get("GH_TOKEN", ""), opener), site)
+        _plan(args, GitHub(env.get("GH_TOKEN", ""), opener), site, bool(token))
     elif args.command == "check":
         await_commit(site, hosts, args.commit, 120, time.sleep, strict=True)
     else:

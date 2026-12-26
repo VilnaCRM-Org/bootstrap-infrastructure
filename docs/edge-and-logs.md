@@ -57,7 +57,9 @@ contabo-clusters:edgeProtection:
    seq 600 | xargs -P 50 -I{} curl -s -o /dev/null -w '%{http_code}\n' https://vilnacrmtest.com/ | sort | uniq -c
    ```
 
-   An office or a mobile network with one address for many people counts as one client.
+   An office or a mobile network with one address for many people counts as one client. **So does a test:** the
+   rule can exempt no token, so the load suite of `deployed-verify.yml` and the QA agents must stay below 333
+   requests in 10 seconds from one address.
 
 ```yaml
 contabo-clusters:edgeCdn:

@@ -1280,7 +1280,7 @@ cosign on the runner.
 | Version | Digest | State |
 | --- | --- | --- |
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
-| 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one; 0.10.0 is published by the merge that adds it, and its digest comes here after that |
+| 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one; 0.12.0 is published by the merge that adds it, and its digest comes here after that |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
