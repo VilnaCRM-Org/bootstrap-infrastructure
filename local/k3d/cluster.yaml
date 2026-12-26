@@ -25,11 +25,19 @@ registries:
     image: ${REGISTRY_IMAGE}
   # Images built here keep their name ghcr.io/vilnacrm-org/<service>@sha256:..., which the
   # admission policies require. The node asks the local registry first and then GHCR.
+  # The public registry of AWS, where Argo CD gets Redis, often refuses a shared address
+  # such as a GitHub runner (429). The node first asks two others for the same digest.
   config: |
     mirrors:
       ghcr.io:
         endpoint:
           - http://${NAME}-registry:5000
+      ecr-public.aws.com:
+        endpoint:
+          - https://mirror.gcr.io
+          - https://registry-1.docker.io
+        rewrite:
+          "^docker/library/": library/
 options:
   k3d:
     wait: true

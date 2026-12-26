@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -192,6 +193,18 @@ def test_the_published_name_follows_the_platform(
     values = lc.service_values(service, DIGEST, "")
     image = values["vilna-service"]["image"]["repository"]
     assert image == "ghcr.io/vilnacrm-org/website-service"
+
+
+def test_redis_has_another_source_with_the_same_name() -> None:
+    cluster = yaml.safe_load((ROOT / lc.CLUSTER_FILE).read_text("utf-8"))
+    mirrors = yaml.safe_load(cluster["registries"]["config"])["mirrors"]
+    values = yaml.safe_load((ROOT / "platform/addons/argocd/values.yaml").read_text())
+    host, path = values["argo-cd"]["redis"]["image"]["repository"].split("/", 1)
+    [(prefix, target)] = mirrors[host]["rewrite"].items()
+    assert re.sub(prefix, target, path) == "library/redis"
+    # k3d replaces a variable in this file, so a group like $1 would become empty.
+    assert "$" not in prefix + target
+    assert all(url.startswith("https://") for url in mirrors[host]["endpoint"])
 
 
 def test_allow_host_changes_only_the_list_of_hosts(tmp_path: Path) -> None:
