@@ -22,7 +22,8 @@ and helm-unittest 1.3.0 pins (adopted 2026-12-17) and the cluster tools kubectl
 1.34.13, k3d 5.9.0 with node image `rancher/k3s:v1.34.13-k3s1`, and kind 0.33.0
 with node image `kindest/node:v1.34.11` (adopted 2026-12-17). Checksums come
 from the official release files. The node images run Kubernetes 1.34, the
-minor of `tools.kubeconform.kubernetes_version`.
+minor of `tools.kubeconform.kubernetes_version`. `tilt` 0.38.0 (adopted 2026-12-23) is only
+for the [local cluster](local-cluster.md).
 
 The `addons` block holds `argocd`: the local umbrella chart
 `platform/addons/argocd` (upstream `argo-cd` 10.20.2, released 2026-11-30) with
@@ -226,9 +227,9 @@ uv run python scripts/platform_versions.py install-tools --pins platform/version
 ```
 
 `install-tools` installs `helm,kubeconform` by default; `--only` takes a comma
-list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d`, `kind` and `cloudflared` (an unknown name
-exits 2). The `ci` subcommand and `make test-platform-versions` install only
-helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d,
+list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d`, `kind`, `cloudflared` and
+`tilt` (an unknown name exits 2). The `ci` subcommand and `make test-platform-versions` install only
+helm and kubeconform. helm, kubeconform and tilt are release archives; kubectl, k3d,
 kind and cloudflared are plain binaries. Every download is verified against the pinned
 sha256 for the running architecture before it is written to `<dest>/bin` (or,
 for `helm-unittest`, `<dest>/helm-plugins/unittest/`).

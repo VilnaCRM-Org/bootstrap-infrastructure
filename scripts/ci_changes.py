@@ -45,6 +45,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "platform": (
         "platform/**",
         "charts/**",
+        "local/**",
+        "Tiltfile",
+        "tests/fixtures/local/**",
         "scripts/platform_*.py",
         "scripts/_script_support.py",
         "tests/charts/**",

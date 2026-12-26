@@ -1,0 +1,7 @@
+# A service for the tests of the local cluster: its chart has a hook Job like a migration.
+schemaVersion: 1
+services:
+  probe-svc:
+    repository: VilnaCRM-Org/probe-svc
+    path: tests/fixtures/local/probe
+    enabled: true
