@@ -41,6 +41,10 @@ spec:
     - expression: >-
         variables.images.all(i, i in variables.before ||
         i in {{ $listed | toJson | replace "\"" "'" }}
+        {{- if and $service $images.routes.images }} ||
+        (i in {{ $images.routes.images | toJson | replace "\"" "'" }} &&
+        {{- include "admission-policies.hasRouteLabel" "object" | nindent 8 }})
+        {{- end }}
         {{- if $service }} ||
         (i.startsWith(variables.own) &&
         i.substring(size(variables.own)).matches('^[0-9a-f]{64}$'))

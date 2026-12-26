@@ -219,3 +219,57 @@ platformObjects:
 # read-only Role and mounts its ServiceAccount token (S7.3).
 peerDiscovery:
   enabled: false
+# The migration of the database before each release, a PreSync hook of Argo CD (S7.5).
+# `expand` only adds. `contract` takes away what `removes` names, in a later release.
+# `codeNeeds` lists what this release and the one before it still use, because the one
+# before it serves during the canary and after a rollback. The render fails on an overlap.
+migration:
+  enabled: false
+  phase: expand
+  command: []
+  removes: []
+  codeNeeds: []
+  # Whole Secrets as environment variables. They must exist before the first release.
+  envFromSecrets: []
+  egress:
+    classes: [databases]
+    external: false
+  # Retries of one Job. Argo CD repeats a failed sync, and the Job with it.
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+# Consumers of a queue without a port, each a Deployment of its own (S7.5).
+# - name: mailer
+#   command: [bin/console, messenger:consume, mail]
+#   replicas: 1
+#   maxReplicas: 1        # above `replicas` the HPA scales on CPU between the two
+#   egress: {classes: [kafka], external: false}
+#   envFromSecrets: []
+#   terminationGracePeriodSeconds: 60
+#   resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+workers: []
+# The flags as a file in the ConfigMap `<name>-flags`, for a cluster without our flag relay.
+flagsConfigMap:
+  enabled: false
+  flags: {}
+# Registers the routes of the service in the API gateway as the last canary step (S7.7).
+# `image` holds the client of the gateway; `routes` is deploy/routes/<service>.json.
+routeRegister:
+  enabled: false
+  image: {}
+  command: []
+  gatewayUrl: http://api-gateway.api-gateway.svc.cluster.local:8081
+  audience: api-gateway
+  routes: {}
+  activeDeadlineSeconds: 300
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi

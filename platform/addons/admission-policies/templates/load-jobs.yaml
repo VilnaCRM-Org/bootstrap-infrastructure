@@ -45,6 +45,12 @@ spec:
       expression: >-
         !{{ include "admission-policies.isSmoke" $ | nindent 8 | trim }}
     {{- end }}
+    {{- if $.Values.images.routes.images }}
+    # route-jobs.yaml judges these.
+    - name: not-route-register
+      expression: >-
+        !{{ include "admission-policies.hasRouteLabel" "object.spec.template" | nindent 8 | trim }}
+    {{- end }}
   {{- end }}
   variables:
     - name: pod

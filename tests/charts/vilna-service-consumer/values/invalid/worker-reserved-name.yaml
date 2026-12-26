@@ -1,0 +1,14 @@
+# expect-error: at '/workers/0/name'
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  workers:
+    - name: canary
+      command: [bin/console, "messenger:consume", mail]
+      replicas: 2
+      egress: {classes: [kafka], external: true}
+      resources: &small
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 256Mi}

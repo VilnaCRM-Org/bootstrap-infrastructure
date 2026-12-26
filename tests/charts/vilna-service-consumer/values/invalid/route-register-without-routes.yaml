@@ -1,0 +1,12 @@
+# expect-error: vilna-service: routeRegister.enabled needs routeRegister.routes
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  routeRegister:
+    enabled: true
+    image:
+      repository: ghcr.io/vilnacrm-org/api-gateway-service
+      digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    command: [gateway-routes, apply]

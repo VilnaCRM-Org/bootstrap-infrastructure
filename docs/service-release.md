@@ -334,7 +334,7 @@ that is not wanted. If a promotion writes at the same moment, one of the two fai
 | Does not touch `deploy/chart/release.yaml` | Passes |
 | Adds the file as the placeholder of a new service | Passes |
 | Opened by `vilna-release`: one commit, one changed file `release.yaml` with mode 100644, a newer release, and signed artifacts of exactly the commit that it names | Passes |
-| Opened by `vilna-release`: one commit to one existing file `deploy/flags/<env>.yaml`, and `main` requires `flags / Flags lint` | Passes. That check lets only the [kill of a flag](experiments.md#the-exception-for-a-kill) through |
+| Opened by `vilna-release`: one commit to one existing file `deploy/flags/<env>.yaml`, and `main` requires `flags / Flags lint` | Passes. That check lets only the [kill of a flag](experiments.md#the-exception-for-a-kill) through. The flag file on `main` must still be the one that the commit started from, else an old kill could switch a flag on |
 | Anything else that touches the file, or from `vilna-release` anything else at all | Fails |
 
 Author, committer and the "verified" mark of a commit are not used: GitHub signs a squash merge with the name of the author

@@ -1,0 +1,11 @@
+# expect-error: vilna-service: workers, migration and routeRegister cannot be combined with platformObjects.enabled
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  migration:
+    enabled: true
+    command: [migrate]
+  platformObjects:
+    enabled: true

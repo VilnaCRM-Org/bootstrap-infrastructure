@@ -105,6 +105,7 @@ the placeholder.
 | `signing-key` | `auto` | `auto`, `secret` or `ephemeral`. See "Signing". |
 | `expect-signing-key-failure` | `false` | Self-test mode: needs `target: local`, `signing-key: secret` and `expect-build-failure: false`. |
 | `quality-target` | `""` | Make target of the caller that must pass on the exact commit before anything is built. See [Test gates](test-gates.md#quality-target-before-the-publish-s361). |
+| `smoke-target` | empty | A stage of the Dockerfile with the smoke test, see [Smoke test](#smoke-test-on-both-platforms). |
 | `expect-critical-finding` | `false` | Self-test mode: needs `target: local` and `expect-build-failure: false`. |
 
 Secrets: `COSIGN_PRIVATE_KEY` (the encrypted cosign key, PEM) and `COSIGN_PASSWORD`.
@@ -236,6 +237,37 @@ or push to GHCR. The `local` target pushes to a pinned `registry` container on
 `127.0.0.1:5000`, addressed as `localhost:5000` everywhere in the job, and the image
 is discarded with the runner. `expect-build-failure: true` together with
 `target: ghcr` fails in the first step.
+
+## Smoke test on both platforms
+
+With `smoke-target` the build has two parts (S24.2):
+
+1. The stage `smoke-target` is built for `linux/amd64` and `linux/arm64`, into the cache only.
+   Its `RUN` steps are the smoke test.
+2. Only when both passed, the image is built from the last stage and pushed.
+
+So a test that fails on one platform leaves nothing to push or sign.
+
+```dockerfile
+FROM release AS smoke
+ARG TARGETARCH
+RUN case "$TARGETARCH" in arm64) port=8081 ;; *) port=8080 ;; esac; \
+    /app/server --port "$port" & \
+    case "$TARGETARCH" in arm64) port=8081 ;; *) port=8080 ;; esac; \
+    sleep 2 && wget -qO- "http://127.0.0.1:$port/healthz/live"
+
+FROM release
+```
+
+- The published image is always the **last** stage, so the smoke test must be an earlier one. The
+  workflow refuses anything else. It also refuses a heredoc (`<<`) in such a Dockerfile, because a line of
+  its text could look like a stage.
+- Let the test take its port from `TARGETARCH`: both platforms may run at the same time on
+  one network.
+- Without the input the build is the same as before.
+
+`tests/fixtures/arm64/` has an example for each base image that we use, and
+`arm64-images.yml` starts them on a real arm64 runner (S24.1).
 
 ## Vulnerability gate
 
@@ -711,12 +743,13 @@ registry together with the fixture chart `tests/fixtures/service-publish/chart`
 `arm64-fails` job builds a fixture that fails on `linux/arm64`; the
 workflow succeeds only if the plain build log shows the fixture step failing on
 `linux/arm64` and finishing on `linux/amd64`, and the local registry has no
-repository for the image. The `key-missing` job asks for `signing-key: secret`
+repository for the image. The `arm64-smoke-fails` job proves the same for a
+[smoke test](#smoke-test-on-both-platforms) that fails on `linux/arm64` only. The `key-missing` job asks for `signing-key: secret`
 without secrets and `expect-signing-key-failure: true`: it must stop green with
 `signing-key=missing` and no digest, signatures or chart, which proves AC2. The
 `critical-finding` job builds an image that only names a package with a critical
 vulnerability; the gate must stop it, and nothing may be signed. The `assert` job checks the
-outputs of all four. `signatures` must be `key+keyless` on
+outputs of the jobs that have some. `signatures` must be `key+keyless` on
 this repository's pushes and same-repository pull requests; `key` is also accepted
 for fork pull requests, Dependabot and forks of this repository, which get no usable
 OIDC identity.
@@ -805,8 +838,8 @@ newer commit of this repository.
   rotation), S20.1 (`ui-toolkit` needs the environment secrets too).
 - Vulnerability gating belongs to S6.7.
 - arm64 runs through BuildKit's built-in emulator on an amd64 runner, which is slow
-  for large services. A native runner build with the same no-partial-push rule is
-  S24.2.
+  for large services. S24.2 kept it, because one build for both platforms is what makes a
+  partial push impossible.
 - Provenance `mode=max` records build arguments, so callers must not pass secrets in
   `build-args`.
 

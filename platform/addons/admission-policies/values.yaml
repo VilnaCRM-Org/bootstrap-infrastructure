@@ -127,6 +127,14 @@ images:
   smokeNamespaces: []
   # Anything else that may run beside a service.
   services: []
+  # The client that registers the routes of a service in the API gateway (S7.7 of
+  # issue #307). Prepared only: while `images` is empty nothing here applies, and the
+  # policies refuse the Job. An entry admits exactly this image, in exactly the Job of the
+  # library chart (templates/route-jobs.yaml), in every service namespace. `command` is
+  # the only one that it may start; empty means the entry point of the image.
+  routes:
+    images: []
+    command: []
   holdingPage:
     # platform/addons/holding-page, image.
     - ghcr.io/static-web-server/static-web-server:2.44.3@sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717

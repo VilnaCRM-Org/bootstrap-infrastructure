@@ -1,0 +1,112 @@
+suite: migration, workers and flags (S7.5)
+templates:
+  - templates/all.yaml
+tests:
+  - it: renders none of them by default
+    values: [../values/valid/minimal.yaml]
+    asserts:
+      # ServiceAccount, Service, Rollout and PodDisruptionBudget of the service.
+      - hasDocuments: {count: 4}
+  - it: gives each worker a Deployment and an HPA, and a budget when it can have two pods
+    values: [../values/valid/workers.yaml]
+    asserts:
+      - hasDocuments: {count: 11}
+      - containsDocument: {kind: Deployment, apiVersion: apps/v1, name: user-service-mailer, any: true}
+      - containsDocument: {kind: Deployment, apiVersion: apps/v1, name: user-service-indexer, any: true}
+      - containsDocument: {kind: PodDisruptionBudget, apiVersion: policy/v1, name: user-service-mailer, any: true}
+      - containsDocument: {kind: PodDisruptionBudget, apiVersion: policy/v1, name: user-service-indexer, any: true}
+  - it: runs a worker with a fixed number of pods beside the service and not behind it
+    values: [../values/valid/minimal.yaml]
+    set: &fixed
+      vilna-service.config: {APP_ENV: "prod$(HOME)"}
+      vilna-service.workers:
+        - name: mailer
+          command: [consume, mail]
+          replicas: 2
+          egress: {classes: [kafka], external: true}
+          envFromSecrets: [mail]
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - equal: {path: spec.strategy.rollingUpdate, value: {maxUnavailable: 0, maxSurge: 1}}
+      - equal: {path: spec.selector.matchLabels, value: {app.kubernetes.io/name: website-mailer, app.kubernetes.io/instance: RELEASE-NAME}}
+      - isSubset: {path: spec.template.metadata.labels, content: {app.kubernetes.io/name: website-mailer, vilna.io/egress-kafka: "true", vilna.io/egress: external}}
+      - equal: {path: 'spec.template.spec.containers[0].env', value: [{name: APP_ENV, value: "prod$$(HOME)"}]}
+      - equal: {path: 'spec.template.spec.containers[0].envFrom', value: [{secretRef: {name: mail}}]}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+  - it: bounds the HPA of a fixed worker to that number
+    values: [../values/valid/minimal.yaml]
+    set: *fixed
+    documentSelector: {path: kind, value: HorizontalPodAutoscaler}
+    asserts:
+      - equal: {path: spec.minReplicas, value: 2}
+      - equal: {path: spec.maxReplicas, value: 2}
+      - equal: {path: spec.scaleTargetRef, value: {apiVersion: apps/v1, kind: Deployment, name: website-mailer}}
+      - equal: {path: 'spec.metrics[0].resource.name', value: cpu}
+  - it: gives a worker with one pod no budget, which would only block a drain
+    values: [../values/valid/minimal.yaml]
+    set:
+      vilna-service.workers:
+        - {name: single, command: [consume], replicas: 1, resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}}
+    asserts:
+      - containsDocument: {kind: PodDisruptionBudget, apiVersion: policy/v1, name: website-single, any: true}
+        not: true
+  - it: leaves the number of a scaled worker to its HPA, or Argo CD would reset it
+    values: [../values/valid/minimal.yaml]
+    set:
+      vilna-service.workers:
+        - name: indexer
+          command: [consume, index]
+          replicas: 1
+          maxReplicas: 4
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notExists: {path: spec.replicas}
+      - notExists: {path: 'spec.template.spec.containers[0].env'}
+      - notExists: {path: 'spec.template.spec.containers[0].envFrom'}
+  - it: migrates before the release, with the image of the release
+    values: [../values/valid/migration-expand.yaml]
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal: {path: metadata.name, value: user-service-migrate}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook"]', value: PreSync}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook-delete-policy"]', value: BeforeHookCreation}
+      - equal: {path: spec.backoffLimit, value: 0}
+      - equal: {path: spec.template.spec.restartPolicy, value: Never}
+      - equal: {path: spec.template.spec.priorityClassName, value: vilna-prod}
+      # Neither the ConfigMap nor the ServiceAccount of a first release exists yet.
+      - equal: {path: 'spec.template.spec.containers[0].env', value: [{name: APP_ENV, value: prod}]}
+      - equal: {path: 'spec.template.spec.containers[0].envFrom', value: [{secretRef: {name: user-service-database}}]}
+      - notExists: {path: spec.template.spec.serviceAccountName}
+      - isSubset: {path: spec.template.metadata.labels, content: {app.kubernetes.io/name: user-service-migrate, vilna.io/egress-databases: "true"}}
+  - it: takes a column away when no running release needs it
+    values: [../values/valid/migration-contract.yaml]
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal: {path: 'metadata.annotations["vilna.io/migration-phase"]', value: contract}
+  - it: refuses to take a column away in the release whose code needs it
+    values: [../values/invalid/migration-contract-with-old-code.yaml]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: migration.removes takes "users.email" away, which migration.codeNeeds still names; expand first, and contract only when no running release needs it'
+  - it: refuses a migration that calls itself expand and removes something
+    values: [../values/invalid/migration-expand-removes.yaml]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'vilna-service: migration.phase expand must not remove anything, and migration.removes names users.email; remove it in a later release with the phase contract'
+  - it: writes the flags as one file
+    values: [../values/valid/flags-config-map.yaml]
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: metadata.name, value: user-service-flags}
+      - equal:
+          path: 'data["flags.yaml"]'
+          value: |
+            user-service.new-login:
+              defaultRule:
+                variation: "off"
+              variations:
+                "off": false
+                "on": true

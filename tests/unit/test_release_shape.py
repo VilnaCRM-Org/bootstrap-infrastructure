@@ -316,6 +316,9 @@ def without_flags_on_main(api: Api) -> None:
         (lambda a: a.trees[HEAD].pop(FLAGS), "ordinary file"),
         (lambda a: a.put(FLAGS, "new", "120000"), "ordinary file"),
         (without_flags_on_main, "exists already"),
+        # The branch starts at an old commit, and main has another flag file by now.
+        (lambda a: a.trees[MAIN].update({FLAGS: ("100644", "x")}), "changed on main"),
+        (lambda a: a.trees[MAIN].pop(FLAGS), "changed on main"),
     ],
 )
 def test_the_app_may_do_nothing_but_one_kill(

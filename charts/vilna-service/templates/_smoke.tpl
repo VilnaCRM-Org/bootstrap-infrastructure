@@ -7,7 +7,7 @@ admission policy allows no other Job. Read-only: the script knows only GET, and 
 can name another method.
 */}}
 
-{{/* VS36 and VS37. */}}
+{{/* VS48 and VS49. */}}
 {{- define "vilna-service.validatesmoke" -}}
 {{- $v := .v -}}
 {{- if $v.contentSmoke.enabled -}}

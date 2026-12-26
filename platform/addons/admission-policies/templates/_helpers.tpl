@@ -67,6 +67,17 @@ pod reaches the entry point `load` of the edge (platform/tenancy, platform/addon
 {{- end }}
 
 {{/*
+Whether a pod or pod template is one of the route registration (S7.7), as CEL. One with the
+label of the load too is judged as the load.
+*/}}
+{{- define "admission-policies.hasRouteLabel" -}}
+(has({{ . }}.metadata) && has({{ . }}.metadata.labels) &&
+'app.kubernetes.io/component' in {{ . }}.metadata.labels &&
+{{ . }}.metadata.labels['app.kubernetes.io/component'] == 'route-register' &&
+!('vilna.io/egress-synthetic-load' in {{ . }}.metadata.labels))
+{{- end }}
+
+{{/*
 Every image that a pod names, as a CEL list. The argument is the variable with the pod.
 */}}
 {{- define "admission-policies.podImages" -}}

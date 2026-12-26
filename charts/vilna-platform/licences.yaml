@@ -38,3 +38,42 @@ images:
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}
   prometheus-operator-crds: {licence: Apache-2.0, bundle: true}
+# The main language of each component (S4.7, NFR-32). Go and Rust need nothing more; the
+# programs named in ACCEPTED of scripts/_component_languages.py are the accepted others.
+# Everything else needs a `reason` in `language_exceptions`. The page
+# docs/platform-components.md is written from this file by `platform_bundle.py table`.
+languages:
+  Go:
+    - quay.io/argoproj/argocd
+    - quay.io/argoproj/argo-rollouts
+    - quay.io/jetstack/cert-manager-controller
+    - quay.io/jetstack/cert-manager-webhook
+    - quay.io/jetstack/cert-manager-cainjector
+    - quay.io/jetstack/cert-manager-acmesolver
+    - quay.io/mittwald/kubernetes-replicator
+    - docker.io/bitnami/sealed-secrets-controller
+    - docker.io/cloudflare/cloudflared
+    - docker.io/grafana/k6
+    - docker.io/prom/alertmanager
+    - docker.io/traefik
+    - docker.io/victoriametrics/operator
+    - docker.io/victoriametrics/victoria-metrics
+    - docker.io/victoriametrics/vmagent
+    - docker.io/victoriametrics/vmalert
+    - docker.io/victoriametrics/vmalert-tool
+    - ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
+    - ghcr.io/sigstore/policy-controller/policy-controller
+    - ghcr.io/skyhook-io/radar
+    - ghcr.io/twin/gatus
+    - registry.k8s.io/kube-state-metrics/kube-state-metrics
+  Rust:
+    - ghcr.io/static-web-server/static-web-server
+  C:
+    - docker.io/nginxinc/nginx-unprivileged
+    - ecr-public.aws.com/docker/library/redis
+  Python:
+    - docker.io/library/python
+language_exceptions:
+  ecr-public.aws.com/docker/library/redis: Argo CD needs a Redis and is tested with this one; only a cache on our own clusters
+  docker.io/nginxinc/nginx-unprivileged: Proxy in front of the uptime page of our own services; not in the bundle
+  docker.io/library/python: Runs the small status page of our own test cluster; not in the bundle

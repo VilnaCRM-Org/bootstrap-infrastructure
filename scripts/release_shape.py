@@ -34,7 +34,7 @@ from _flag_change import (
     one_flag_file,
     requires_flags_lint,
 )
-from _release_change import Change, ChangeError
+from _release_change import Change, ChangeError, files
 from _release_http import GitHub, HttpError, default_opener
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
@@ -88,7 +88,7 @@ class Shape:
         change = Change(self.github, self.repo, main, head)
         record = None
         if ours and change.names & set(FLAG_PATHS.values()):
-            self._kill(change)
+            self._kill(change, main)
         elif ours:
             record = self._release(change, main)
         elif RELEASE_PATH in change.names:
@@ -102,11 +102,17 @@ class Shape:
         if not new or change.release_text() != placeholder(self.service):
             raise RefusedError(f"only {RELEASE_BOT} may change {RELEASE_PATH}")
 
-    def _kill(self, change: Change) -> None:
-        """Leave the content of a flag file to the other required check."""
-        one_flag_file(change)
-        path = f"repos/{self.repo}/rules/branches/main?per_page=100"
-        if not requires_flags_lint(self.github.call("GET", path)):
+    def _kill(self, change: Change, main: str) -> None:
+        """Leave the content of a flag file to the other required check.
+
+        That check compares with the commit that the kill starts from. When ``main`` has
+        another file by now, the kill of an old one could switch a flag on.
+        """
+        path = one_flag_file(change)
+        if files(self.github, self.repo, main).get(path) != change.before[path]:
+            raise RefusedError(f"{path} changed on main; make the kill again")
+        rules = f"repos/{self.repo}/rules/branches/main?per_page=100"
+        if not requires_flags_lint(self.github.call("GET", rules)):
             raise RefusedError(f"{self.repo} does not require {FLAGS_CHECK[0]}")
 
     def _release(self, change: Change, main: str) -> ReleaseRecord:

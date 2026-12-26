@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import _route_job_cases as routes
 import platform_tenancy as tpt
 import platform_tree as pt
 
@@ -590,6 +591,21 @@ def _hygiene_cases() -> Iterator[Case]:
         yield Case(f"Pod outside Pod Security with {what}", policy, item)
 
 
+def _exempt_cases() -> Iterator[Case]:
+    """The add-ons run outside the service namespaces, where the pod rules do not judge.
+
+    So each rule that platform/addon-exemptions.yaml may name has a pod that breaks it.
+    """
+    secure = pod(OWN_IMAGE)["spec"]["containers"][0]["securityContext"]
+    root = {**secure, "runAsNonRoot": False, "runAsUser": 0}
+    for rule, item in (
+        ("requests", _changed_pod("argocd", resources={})),
+        ("non-root", _changed_pod(OTHER_NAMESPACE, securityContext=root)),
+        ("read-only-root", _writable(OTHER_NAMESPACE)),
+    ):
+        yield Case(f"add-on: Pod with an exemption from {rule}", "", item)
+
+
 def _data_cases() -> Iterator[Case]:
     """Argo CD applies no Secret with data; another account and an empty one pass."""
     at = DATA_NAMESPACE
@@ -788,6 +804,34 @@ def _job_cases() -> Iterator[Case]:
             yield Case(name, JOB_POLICY, item, ROLLOUTS_USER)
 
 
+def _route_cases() -> Iterator[Case]:
+    """The Job of the route registration (S7.7), and near misses of it."""
+    for what, item in routes.admitted():
+        yield Case(f"Job of {what}", "", item, ROLLOUTS_USER)
+    for what, item in routes.refused(OWN_IMAGE):
+        name = f"Job of the route registration with {what}"
+        yield Case(name, routes.ROUTE_POLICY, item, ROLLOUTS_USER)
+    # It judges these Jobs whoever creates them.
+    foreign = routes.route_job({"image": FOREIGN_IMAGE})
+    yield Case("Route Job of another account", routes.ROUTE_POLICY, foreign)
+    # Argo Rollouts has no Role in prod on the disposable clusters.
+    yield Case("Route Job in prod", "", routes.prod_job())
+    for what, item in routes.prod_refused():
+        yield Case(f"Route Job in prod with {what}", routes.ROUTE_POLICY, item)
+    # Without the component the Job belongs to the policy of the load, and with both
+    # labels too. So no Job of Argo Rollouts is judged by neither.
+    plain = routes.route_job(labels={routes.COMPONENT: "other"})
+    yield Case("Route Job without its component", JOB_POLICY, plain, ROLLOUTS_USER)
+    both = routes.route_job(labels={tpt.LOAD_LABEL: "true"})
+    yield Case("Route Job with the label of the load", JOB_POLICY, both, ROLLOUTS_USER)
+    unset = routes.route_job(labels={tpt.LOAD_LABEL: "false"})
+    name = "Route Job with another value of that label"
+    yield Case(name, JOB_POLICY, unset, ROLLOUTS_USER)
+    yield Case("Pod of the route registration", "", routes.route_pod(), JOB_CONTROLLER)
+    other = routes.route_pod(labels={routes.COMPONENT: "other"})
+    yield Case("Pod with the client of the gateway alone", IMAGE_POLICY, other)
+
+
 def _job_of_cron() -> dict[str, Any]:
     """Return a Job as the CronJob controller of Kubernetes creates it."""
     job = hourly_job()
@@ -845,9 +889,11 @@ def cases() -> list[Case]:
         _image_cases,
         _load_label_cases,
         _hygiene_cases,
+        _exempt_cases,
         _data_cases,
         _platform_image_cases,
         _job_cases,
+        _route_cases,
         _cron_cases,
     )
     return [case for kind in kinds for case in kind()]

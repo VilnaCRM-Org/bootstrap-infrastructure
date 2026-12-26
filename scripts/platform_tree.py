@@ -444,12 +444,13 @@ _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Applicatio
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # PT012 lets the files with the Roles of the controllers and of the two readers name the
 # API group of the Rollouts CRDs, and only as the apiGroups of a rule; PT015 pins the
-# resources and verbs of these rules. The two Job policies may name the label that
+# resources and verbs of these rules. The three Job policies may name the label that
 # Argo Rollouts sets on the pods of an analysis Job.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
+ROUTE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/route-jobs.yaml"
 _ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
@@ -461,6 +462,7 @@ _ARGO_EXEMPT = {
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
     LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
     SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
+    ROUTE_JOBS_FILE: _ARGO_RUN_LABEL,
 }
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]

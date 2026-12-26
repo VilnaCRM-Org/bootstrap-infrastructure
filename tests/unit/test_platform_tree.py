@@ -2519,7 +2519,9 @@ def test_pt012_only_reviewed_rbac_files_may_name_the_api_group(tree: Path) -> No
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
 
 
-@pytest.mark.parametrize("path", [pt.LOAD_JOBS_FILE, pt.SMOKE_JOBS_FILE])
+@pytest.mark.parametrize(
+    "path", [pt.LOAD_JOBS_FILE, pt.SMOKE_JOBS_FILE, pt.ROUTE_JOBS_FILE]
+)
 def test_pt012_a_job_policy_may_name_only_the_label_of_a_run(
     tree: Path, path: str
 ) -> None:

@@ -8,15 +8,17 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.10.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.12.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
 PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
-absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.10.0 adds the egress
-classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)), `contentSmoke`
-(S36.2, S36.4) and the shadow canary (S37.7), the last two off by default. 0.9.0 is kept for
-the Kafka declaration of pull request 902.
+absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.12.0 adds, all off by
+default, the egress classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)),
+`contentSmoke` (S36.2, S36.4), the shadow canary (S37.7), a migration Job, workers and a
+flags ConfigMap (S7.5) and the route registration (S7.7). 0.8.1 and 0.9.0 are the numbers of
+pull requests 905 and 902; 0.10.0 and 0.11.0 were never published. A published version never
+changes, so whichever of the two is merged after 0.12.0 takes a higher number.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -134,6 +136,10 @@ must name the current library version.
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
 | `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `mail`, `logs`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
+| `migration` | object | yes | Off. `phase` is `expand` or `contract`, `command`, `removes`, `codeNeeds`, `envFromSecrets`, `egress`, `resources`. See [Migrations](#migrations). Rules VS53 to VS56. |
+| `workers` | array | yes | Default empty, at most 20. `name`, `command`, `replicas`, `resources` are required; `maxReplicas`, `egress`, `envFromSecrets`, `terminationGracePeriodSeconds` are optional. See [Workers](#workers). Rules VS50 to VS52. |
+| `flagsConfigMap` | object | yes | Off. `flags` becomes the file `flags.yaml`. See [Flags in a ConfigMap](#flags-in-a-configmap). |
+| `routeRegister` | object | yes | Off. `image`, `command`, `gatewayUrl`, `audience`, `routes`, `resources`. See [Route registration](#route-registration-s77). Rules VS57 to VS60 and VS62. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
 | `configFiles` | array | yes | Default `[]`. Up to 16 entries `{key, mountPath}`, no other field. `key` follows the `config` key pattern and must be a key of `config` (VS18). `mountPath` follows the `runtimeConfig.mountPath` pattern: absolute, no `..` or `.` segment, and not under `/tmp`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr` or `/var`. See [Config files](#config-files-s714). |
@@ -234,6 +240,10 @@ tests select them by kind, not by position.
 | AnalysisTemplate `error-rate`, `latency-p95`, `restarts` | Only with `analysis.enabled`. Their names do not contain the service name, because a namespace holds one service. |
 | HTTPRoute `<name>-synthetic`, ConfigMap `<name>-load`, AnalysisTemplate `synthetic-load` | Only with `syntheticLoad.enabled`. |
 | CronJob `<name>-load` | Only with `syntheticLoad.continuous`. |
+| Job `<name>-migrate` | Only with `migration.enabled`. Hook `PreSync` of Argo CD. |
+| Deployment, HorizontalPodAutoscaler and PodDisruptionBudget `<name>-<worker>` | For each entry of `workers`. The budget only when the worker may have 2 or more pods. |
+| ConfigMap `<name>-flags` | Only with `flagsConfigMap.enabled`. |
+| ConfigMap `<name>-routes`, AnalysisTemplate `route-register` | Only with `routeRegister.enabled`. |
 | ServiceMonitor, PrometheusRule | `monitoring.coreos.com/v1`, only with `metrics.serviceMonitor.enabled` and `prometheusRule.enabled`. |
 
 The pod meets the admission baseline: digest-pinned image, resource requests,
@@ -394,15 +404,28 @@ word. The effective container port is `containerPort`, or `port` when
 | VS33 | With `syntheticLoad.enabled` no `httpRoute.parentRefs` entry names the Gateway `syntheticLoad.gateway`. A public entry needs no `sectionName`. | `httpRoute.parentRefs must not name the Gateway %s/%s of syntheticLoad; the route of the visitors would count as load` |
 | VS34 | `canary.fastRollbackMinutes` needs `canary.trafficRouting.enabled`. | `canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests` |
 | VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`, and `analysis.latencyCapSeconds` is at least `analysis.maxLatencyFactor` times `analysis.latencyFloorSeconds`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` or `analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds` |
-| VS36 | `contentSmoke.enabled` needs `syntheticLoad.enabled`. | `contentSmoke.enabled needs syntheticLoad.enabled; it uses its Gateway and its script` |
-| VS37 | With `contentSmoke.enabled` an analysis step after the last `setWeight` has the template `content-smoke`. | `contentSmoke.enabled needs a step in canary.steps after the last setWeight whose analysis has the template content-smoke; without it nobody reads the result` |
 | VS43 | `canary.shadow.enabled` needs `canary.trafficRouting.enabled`. | `canary.shadow.enabled needs canary.trafficRouting.enabled; without it a canary pod gets requests of visitors at once` |
 | VS44 | `canary.shadow.enabled` and `platformObjects.enabled` are not both true. | `canary.shadow.enabled cannot be combined with platformObjects.enabled; the guard of the routes is part of platform/tenancy` |
 | VS45 | `canary.shadow.host` is one of `httpRoute.hostnames` and not a wildcard. | `canary.shadow.host %q must be one of httpRoute.hostnames and not a wildcard` |
 | VS46 | `canary.shadow.enabled` and `canary.analysis` are not both set. A background analysis would measure before the canary has visitors. | `canary.shadow.enabled cannot be combined with canary.analysis; it would measure the canary before it has visitors, so put the templates into canary.steps` |
 | VS47 | With `canary.shadow.enabled` a rule has at most 12 `requestHeaders.remove` and 15 `responseHeaders.set` entries besides the internal headers and `Cache-Control`. | `with canary.shadow.enabled a rule of httpRoute may have at most 12 requestHeaders.remove and 15 responseHeaders.set entries; the chart adds its own, and the Gateway API allows 16` |
+| VS48 | `contentSmoke.enabled` needs `syntheticLoad.enabled`. | `contentSmoke.enabled needs syntheticLoad.enabled; it uses its Gateway and its script` |
+| VS49 | With `contentSmoke.enabled` an analysis step after the last `setWeight` has the template `content-smoke`. | `contentSmoke.enabled needs a step in canary.steps after the last setWeight whose analysis has the template content-smoke; without it nobody reads the result` |
+| VS50 | `<name>-<worker>` has at most 63 characters. | `workers[%d].name gives the name %q, which is longer than 63 characters` |
+| VS51 | Each worker name is used once. | `workers[%d].name %q is used more than once` |
+| VS52 | `workers[].maxReplicas` is at least `replicas`. | `workers[%d].maxReplicas (%d) must be at least replicas (%d)` |
+| VS53 | With `migration.enabled` the name has at most 55 characters. | `name %q is too long for the migration Job; use at most 55 characters` |
+| VS54 | `phase: expand` has no `removes`. | `migration.phase expand must not remove anything, and migration.removes names %s; remove it in a later release with the phase contract` |
+| VS55 | `phase: contract` has `removes`. | `migration.phase contract must name in migration.removes what it takes away` |
+| VS56 | No entry of `removes` is in `codeNeeds`. | `migration.removes takes %q away, which migration.codeNeeds still names; expand first, and contract only when no running release needs it` |
+| VS57 | With `routeRegister.enabled` the name has at most 48 characters. | `name %q is too long for the route registration; use at most 48 characters` |
+| VS58 | `routeRegister.routes` is not empty. | `routeRegister.enabled needs routeRegister.routes, the content of deploy/routes/<service>.json` |
+| VS59 | `routeRegister.image` is set. | `routeRegister.enabled needs routeRegister.image with repository and digest` |
+| VS60 | `serviceAccount.create` is true. | `routeRegister.enabled needs serviceAccount.create true; the gateway trusts the ServiceAccount of the service, never the namespace default` |
+| VS61 | `workers`, `migration` and `routeRegister` are not used with `platformObjects.enabled`. | `workers, migration and routeRegister cannot be combined with platformObjects.enabled; the network policies of the chart do not cover their pods` |
+| VS62 | `routeRegister.gatewayUrl` does not name the gateway of the other environment. | `routeRegister.gatewayUrl %q is the gateway of the other environment; namespace %q needs the one in %s` |
 
-VS38 to VS42 are reserved for open pull requests.
+VS36 to VS42 are reserved for the Kafka declaration of pull request 902.
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -424,7 +447,7 @@ objects and only labels the pods:
 - The egress labels are reserved: `commonLabels` rejects any key `vilna.io/egress`
   or `vilna.io/egress-*`, so a label cannot be set around the `egress` values.
 - The route-register Job label `vilna.io/egress-gateway-control` belongs to the
-  Job template of S7.7 and is not rendered yet.
+  Job of the [route registration](#route-registration-s77).
 
 A client cluster without `platform/tenancy` sets `platformObjects.enabled: true`.
 The library then also renders, for this service's pods only (selector labels):
@@ -1064,7 +1087,7 @@ test shares only Cloudflare with prod. Measure again when they share the main cl
 
 A k6 Job that looks for a text and for headers on the pages of the synthetic load. One bad
 answer fails the analysis, so the Rollout aborts and stable keeps all visitors. It is off by
-default and needs version 0.10.0:
+default and needs version 0.12.0:
 
 ```yaml
 vilna-service:
@@ -1092,6 +1115,93 @@ vilna-service:
   pages of both versions: release a new text first, and change the marker with a later release.
 - The Job needs a free place in the quota of the namespace and has 10 minutes. A Job that cannot
   start fails the analysis too: the smoke never passes without an answer.
+
+## Migrations, workers and flags (S7.5)
+
+The Argo CD project of a service (`platform/projects/<service>.yaml`) lists the kinds that it
+may write. Before a service uses a migration or a worker, `batch` `Job` or `apps` `Deployment` must be on
+that list; `website` and `crm` have neither.
+
+### Migrations
+
+```yaml
+vilna-service:
+  migration:
+    enabled: true
+    phase: expand
+    command: [bin/console, "doctrine:migrations:migrate", --no-interaction]
+    codeNeeds: [users.email, users.email_new]
+    envFromSecrets: [user-service-database]
+```
+
+Argo CD runs the Job before it applies anything else of the release. When the Job fails, the
+release stops and the old version goes on. During the canary and after a rollback, old and
+new code use the same database, so a release may only **add**:
+
+| Release | `phase` | What it does |
+| --- | --- | --- |
+| 1 | `expand` | Adds `users.email_new`. The code writes both columns |
+| 2 | `expand` | Moves the data. The code needs only `users.email_new` |
+| 3 | `contract` | `removes: [users.email]`. No release that may still run needs it |
+
+`codeNeeds` names what the code of this release reads or writes. A `contract` that removes
+one of these entries does not render (VS56). **The chart compares only these two lists.** It
+does not read the migration, and it does not know the release before. So wait with release 3
+until nobody would go back to release 1.
+
+- The Job is a hook, so it runs before the ConfigMap and the ServiceAccount of the release exist. It gets
+  the values of `config` directly and uses the ServiceAccount `default` without a token.
+- The Secrets of `envFromSecrets` must exist before the first release.
+- **A migration must be safe to run again.** The Job itself does not retry (`backoffLimit: 0`), but
+  Argo CD repeats a failed sync up to five times within about three minutes. Each time a new Job
+  replaces the failed one, and its log is gone. So use a transaction, or steps that look
+  first (`ADD COLUMN IF NOT EXISTS`).
+
+### Workers
+
+Each entry of `workers` is a Deployment `<name>-<worker>` with the image, `config` and
+security settings of the service, and without a port or a Service.
+
+- **Fixed number:** without `maxReplicas` the HPA has the same lower and upper bound, `replicas`.
+- **Scaled:** with a higher `maxReplicas` the HPA scales on 70 % CPU between the two, and
+  the Deployment has no `replicas`, or Argo CD would reset the number.
+- A worker that may have 2 or more pods gets a PodDisruptionBudget.
+- **Workers have no canary.** They change to the new version when the canary of the service
+  starts. So a message that the new version writes must be readable by the old one, and the other way round.
+- A worker must finish or give back its message within `terminationGracePeriodSeconds`
+  (default 60).
+
+### Flags in a ConfigMap
+
+`flagsConfigMap` writes `flags` as `flags.yaml` into the ConfigMap `<name>-flags`, in the
+format of GO Feature Flag. Write `on` and `off` in quotes: YAML reads them as true and false
+without, so the chart refuses variations with the names `true` and `false`. It is for a client cluster whose flag relay reads a ConfigMap.
+On our clusters the relay is planned to read `deploy/flags/` of the service from GitHub, so it stays off there.
+
+## Route registration (S7.7)
+
+With `routeRegister.enabled` the canary ends with two more steps: `setWeight: 100` and an
+analysis whose only metric is a Job. The Job starts the client of the API gateway with the
+file `deploy/routes/<service>.json` (`routes`). So a new route appears when every canary step
+has passed, and a failed Job aborts the release.
+
+The client gets `ROUTE_SERVICE`, `ROUTE_FILE`, `ROUTE_GATEWAY_URL` and `ROUTE_TOKEN_FILE`.
+The token is that of the ServiceAccount of the service, valid for 10 minutes and only for the
+audience `api-gateway`, the only one that the chart accepts. A change of the routes alone also runs the canary, because the pods
+have a checksum of the file.
+
+`gatewayUrl` must be the gateway of the same environment: in a namespace that ends in `-test`
+the chart refuses the one in `api-gateway`, which is the default, and elsewhere the one in
+`api-gateway-test` (VS62). The pods of the Job do not get `commonLabels`, because the admission
+policy admits only the labels of the chart.
+
+**Not usable on our clusters yet.** The client does not exist, and the admission policies
+refuse the Job until its image is listed. [Route registration](route-registration.md) has the
+contract of the client and the steps to switch it on. Argo Rollouts runs no steps for the
+first version of a service, so register its first routes by hand or release a second one.
+
+A rollback runs the steps of the older version, with its older routes. With
+`canary.fastRollbackMinutes` above 0 it skips them, and the newer routes stay.
 
 ## Publish and consume the library chart (S7.11)
 
@@ -1176,10 +1286,10 @@ A published version never changes. A service moves to a newer one with a pull re
 its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
 of the edge.
 
-### Upgrade from 0.8.0 to 0.10.0
+### Upgrade from 0.8.0 to 0.12.0
 
-Pin the new version and its digest. Nothing else changes until `canary.shadow.enabled` or
-`contentSmoke.enabled` is set, or a tenant gets the egress class `mail`.
+Pin the new version and its digest. Everything new is off, and then the manifests are the
+same as with 0.8.0. 0.12.0 is published when it is on `main`.
 
 ### Upgrade from 0.7.0 to 0.8.0
 
@@ -1543,6 +1653,7 @@ check and its source path (for LC007 and LC011, the real `render/` directory und
 | LC011 | Runs after LC007. In every render that LC006 wrote, each `HTTPRoute` backendRef to a core Service (`kind` `Service` or absent, `group` `""` or absent) must match a `v1` Service of the same name and namespace (the route's namespace when unset) in the same render with that port number. Otherwise: `HTTPRoute <name> backendRef <service>:<port> has no matching Service port`. A render that is not YAML is a finding. |
 | LC008 | Each `values/invalid/*.yaml` has the header, fails to render, and its error contains the header text. Any other file in `values/invalid/` is a finding. |
 | LC009 | `helm unittest` passes on the staged consumer. |
+| LC013 | Runs after LC012. In every render each workload that may have two or more pods, also through its HPA, has exactly one PodDisruptionBudget that lets a pod leave (`scripts/service_render_rules.py`, FR-37). |
 | LC010 | The alias guard works: the staged `tests/charts/vilna-service-aliased-consumer` (its dependency has `alias: web`) fails `helm template` with `must not use an alias` for each `values/invalid/*.yaml`, even when those values also carry invalid top-level `vilna-service:` values. |
 
 ### Exit codes
