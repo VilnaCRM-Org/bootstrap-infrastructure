@@ -24,6 +24,8 @@ defaults:
 jobs:
   dispatch-guard:
     name: Dispatch Guard
+    # No runner starts while the switch is off.
+    if: vars.MAIL_RELAY_USAGE_ENABLED == 'true'
     permissions: {}
     uses: ./.github/workflows/dispatch-guard.yml
     with:

@@ -156,7 +156,7 @@ impl Bridge {
                 let mut text =
                     state_line(mark, "The last drill failed", "The last drill passed", now);
                 block(&mut text, "Report", &report.shown());
-                finish(text, "docs/runbooks/postgresql-restore.md")
+                finish(text, "docs/runbooks/postgres-restore.md")
             },
             again: "The restore drill failed. The text above has the report.",
         };
