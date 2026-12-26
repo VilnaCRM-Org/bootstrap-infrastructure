@@ -1,0 +1,66 @@
+# `vector test` cases of files/blocks.yaml (make test-platform-logs). Everything is made up.
+tests:
+  - name: an answer gives one good poll and one line for each event
+    inputs:
+      - insert_at: answers
+        type: log
+        log_fields:
+          message: '{"data":{"viewer":{"zones":[{"firewallEventsAdaptive":[{"action":"block","clientCountryName":"RU","clientRequestHTTPHost":"App.example.test","clientRequestHTTPMethodName":"GET","datetime":"2026-12-24T10:00:00Z","edgeResponseStatus":403,"rayName":"8f1c2d3e4f5a6b7c","ruleId":"r1","rulesetId":"s1","sampleInterval":4,"source":"firewallCustom","clientIP":"MARKER"}]}]}},"errors":null}'
+    outputs:
+      - extract_from: good_answers
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {"poll": true})
+      - extract_from: events
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {
+                "time": "2026-12-24T10:00:00Z", "host": "app.example.test", "method": "GET",
+                "status": 403, "country": "RU", "trace_id": "8f1c2d3e4f5a6b7c",
+                "action": "block", "source": "firewallCustom", "rule": "r1", "ruleset": "s1",
+                "requests": 4
+              })
+  - name: a host and a method that a client made up do not go on
+    inputs:
+      - insert_at: answers
+        type: log
+        log_fields: {message: '{"data":{"viewer":{"zones":[{"firewallEventsAdaptive":[{"action":"block","clientRequestHTTPHost":"<b>MARKER","clientRequestHTTPMethodName":"get MARKER","datetime":"2026-12-24T10:00:01Z","source":"ratelimit"}]}]}}}'}
+    outputs:
+      - extract_from: events
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {
+                "time": "2026-12-24T10:00:01Z", "host": "other", "method": "other",
+                "action": "block", "source": "ratelimit", "requests": 1
+              })
+  - name: a request that went on is no block
+    inputs:
+      - insert_at: answers
+        type: log
+        log_fields: {message: '{"data":{"viewer":{"zones":[{"firewallEventsAdaptive":[{"action":"skip","datetime":"2026-12-24T10:00:02Z"},{"action":"managed_challenge_interactive_solved","datetime":"2026-12-24T10:00:03Z"}]}]}}}'}
+    no_outputs_from: [events]
+  - name: an answer without events is a good poll
+    inputs:
+      - insert_at: answers
+        type: log
+        log_fields: {message: '{"data":{"viewer":{"zones":[{"firewallEventsAdaptive":[]}]}}}'}
+    outputs:
+      - extract_from: good_answers
+        conditions:
+          - type: vrl
+            source: .poll == true
+  - name: a refused query is no good poll
+    inputs:
+      - insert_at: answers
+        type: log
+        log_fields: {message: '{"data":null,"errors":[{"message":"unknown field"}]}'}
+    no_outputs_from: [good_answers, events]
+  - name: a zone that the token cannot read is no good poll
+    inputs:
+      - insert_at: answers
+        type: log
+        log_fields: {message: '{"data":{"viewer":{"zones":[]}}}'}
+    no_outputs_from: [good_answers, events]

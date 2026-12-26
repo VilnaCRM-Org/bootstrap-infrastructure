@@ -1,0 +1,462 @@
+# `vector test` cases of files/collect.yaml (make test-platform-logs). Every address, name
+# and credential here is made up.
+tests:
+  - name: an access line keeps host, status, trace id and country, and nothing else
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
+          message: '2026-12-24T10:00:00.123456789Z stdout F {"RequestHost":"App.example.test","RequestMethod":"GET","DownstreamStatus":502,"OriginStatus":0,"Duration":12345678,"DownstreamContentSize":11,"RouterName":"r@kubernetesgateway","request_Cf-Ray":"8f1c2d3e4f5a6b7c-FRA","request_Cf-Ipcountry":"DE","RequestPath":"/reset/MARKER?token=MARKER","ClientAddr":"203.0.113.9:1","ClientHost":"203.0.113.9","request_Authorization":"Bearer MARKERMARKER","request_Cookie":"s=MARKER"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {
+                "timestamp": t'2026-12-24T10:00:00.123456789Z',
+                "kind": "edge", "node": "node-test", "namespace": "edge", "pod": "traefik-7d9",
+                "container": "traefik", "stream": "stdout", "message": "request",
+                "host": "app.example.test", "method": "GET", "status": 502, "origin_status": 0,
+                "duration_ms": 12.3, "bytes": 11, "router": "r@kubernetesgateway",
+                "trace_id": "8f1c2d3e4f5a6b7c-FRA", "country": "DE"
+              })
+  - name: a program line keeps its trace id and loses credentials and addresses
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/crm-test_crm-1_0a1b/crm/0.log
+          message: '2026-12-24T10:00:00Z stderr F {"level":"ERROR","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","msg":"login failed","password":"MARK\"ER","authorization":"Bearer MARKERMARKER","url":"postgres://user:MARKER@db/x?access_token=MARKER&a=1","ip":"203.0.113.9","ip6":"2001:db8:1:2:3:4:5:6","mail":"jane.doe@example.test"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.kind, "app")
+              assert_eq!(.level, "error")
+              assert_eq!(.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736")
+              text = string!(.message)
+              assert!(contains(text, "login failed"), text)
+              assert!(contains(text, "203.0.x.x"), text)
+              assert!(contains(text, "2001:db8:x"), text)
+              for_each(["MARK", "ER\"", "203.0.113", "3:4:5", "jane", "user:"]) -> |_i, bad| {
+                assert!(!contains(text, bad), text)
+              }
+              true
+  - name: plain text loses credentials and addresses too
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F GET /x?api_key=MARKER1&b=2 from 198.51.100.7 and 2001:db8::7 and 2a02::beef:7 traceId=4bf92f3577b34da6a3ce929d0e0e4736 Authorization: Basic TUFSS0VSCg== jwt eyJhbGciOi.eyJzdWIiOi.MARKER token: MARKER2 ghp_MARKERMARKER took 12:30:45'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736")
+              text = string!(.message)
+              assert!(contains(text, "GET /x?api_key=[secret]&b=2 from 198.51.x.x"), text)
+              assert!(contains(text, "took 12:30:45"), text)
+              for_each(["MARKER", "TUFS", "db8::7", "beef", "eyJ", ".100.7"]) -> |_i, bad| {
+                assert!(!contains(text, bad), text)
+              }
+              true
+  - name: "cut: quoted keys of Python and Node"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F {''password'': ''MARKER1 x'', ''x-api-key'': ''MARKER2'', ''n'': 7} end'
+    outputs: &cut
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(string!(.message), "marker", case_sensitive: false), string!(.message))
+  - name: "cut: a cookie header"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F Cookie: a=MARKER1; session=MARKER2; csrf=MARKER3'
+    outputs: *cut
+  - name: "cut: header lists in JSON"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F {"set-cookie":["a=MARKER1","session=MARKER2; Path=/"],"X-Api-Key":["MARKER3"],"n":7}'
+    outputs: *cut
+  - name: "cut: a token scheme"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F Authorization: Token MARKER1 MARKER2'
+    outputs: *cut
+  - name: "cut: a quoted token scheme"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F Authorization: ApiKey "MARKER1"'
+    outputs: *cut
+  - name: "cut: a PHP array"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F ["password" => "MARKER1", ''db_pass'' => ''MARKER2'', "n" => 7]'
+    outputs: *cut
+  - name: "cut: an escaped database address"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F "dsn":"postgres:\/\/user:MARKER1@db\/x"'
+    outputs: *cut
+  - name: "cut: a mail address in a URL"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F GET /reset?email=marker1%40example.test&code=MARKER2&n=7'
+    outputs: *cut
+  - name: "cut: a value with a space"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F password=''MARKER1 MARKER2'' n=7'
+    outputs: *cut
+  - name: "cut: an option of a command"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F run --password MARKER1 --n 7'
+    outputs: *cut
+  - name: "cut: keys with a known prefix"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F sk_live_MARKER-MARKER glpat-MARKER1MARKER hvs.MARKER1MARKER SG.MARKER-MARKER.MARKER2 SENDGRID_API_KEY=SG.MARKER-MARKER.MARKER2'
+    outputs: *cut
+  - name: "cut: an object as value"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F {"token":{"value":"MARKER1"},"mail":"marker1\u0040example.test"}'
+    outputs: *cut
+  - name: "cut: session ids"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F PHPSESSID=MARKER1 session_id: MARKER2 pwd=MARKER3 X-Amz-Signature=MARKER4'
+    outputs: *cut
+  - name: "cut: mail settings of Node"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F {"smtp":{"host":"mail","auth":{"user":"a","pass":"MARKER1"}}}'
+    outputs: *cut
+  - name: "cut: mail settings without quotes"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F auth: { user: ''a'', pass: ''MARKER1'' } pass=MARKER2'
+    outputs: *cut
+  - name: "cut: named keys"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F ENCRYPTION_KEY=MARKER1 APP_KEY=base64:MARKER2 privateKey: MARKER3 {"private_key":"MARKER4","jwt-key":"MARKER5"}'
+    outputs: *cut
+  - name: an ordinary line stays as it is
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/3.log
+          message: '2026-12-24T10:00:00Z stdout F {"level":"x; made up","msg":"GET /shop?page=2 passed in 12 ms, react@18.2.0, 3 of 4 items","code":200}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.message, s'{"level":"x; made up","msg":"GET /shop?page=2 passed in 12 ms, react@18.2.0, 3 of 4 items","code":200}')
+              assert!(!exists(.level))
+  - name: an access line drops texts of a client that do not look right
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"RequestHost":"mail me@example.test","RequestMethod":"secret-1","DownstreamStatus":404,"request_Cf-Ray":"jane@example.test","request_Cf-Ipcountry":"password"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.kind, "edge")
+              assert_eq!(.status, 404)
+              assert!(!exists(.host) && !exists(.method) && !exists(.trace_id) && !exists(.country))
+  - name: a program in another namespace cannot pass for an access line
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/crm_traefik-1_0a1b/traefik/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"RequestHost":"app.example.test"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: assert_eq!(.kind, "app")
+  - name: an audit line keeps who, what and when, and loses the command line and addresses
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: '{"auditID":"a-1","level":"Request","stage":"ResponseComplete","requestURI":"/api/v1/namespaces/crm/pods/p/exec?command=psql&command=MARKER","verb":"create","user":{"username":"jane","groups":["g"],"extra":{"authentication.kubernetes.io/credential-id":["MARKER"]}},"impersonatedUser":{"username":"bob"},"sourceIPs":["203.0.113.9"],"userAgent":"kubectl/v1","objectRef":{"resource":"pods","subresource":"exec","namespace":"crm","name":"p","apiVersion":"v1"},"responseStatus":{"code":101,"message":"MARKER"},"requestObject":{"kind":"Role"},"responseObject":{"x":"MARKER"},"requestReceivedTimestamp":"2026-12-24T10:00:00.000001Z"}'
+    outputs:
+      - extract_from: audit_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {
+                "kind": "audit", "timestamp": t'2026-12-24T10:00:00.000001Z', "node": "node-test",
+                "message": "create pods", "audit_id": "a-1", "level": "Request", "user": "jane",
+                "acting_as": "bob", "verb": "create", "path": "/api/v1/namespaces/crm/pods/p/exec",
+                "resource": "pods", "subresource": "exec", "namespace": "crm", "name": "p",
+                "status": 101, "agent": "kubectl/v1", "change": "{\"kind\":\"Role\"}"
+              })
+  - name: a long change and the path behind a proxy are cut, and the line arrives
+    inputs:
+      - insert_at: audit_lines
+        type: vrl
+        source: |-
+          note = "xxxxxxxxxx"
+          note = replace(note, "x", "xxxxxxxxxx")
+          note = replace(note, "x", "xxxxxxxxxx")
+          note = replace(note, "x", "xxxxxxxxxx")
+          note = replace(note, "x", "xxxxxxxxxx")
+          .message = encode_json({
+            "requestURI": "/api/v1/namespaces/crm/services/crm:80/proxy/reset/MARKER",
+            "verb": "get",
+            "requestReceivedTimestamp": "2026-12-24T10:00:00Z",
+            "requestObject": {"note": note}
+          })
+    outputs:
+      - extract_from: audit_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.path, "/api/v1/namespaces/crm/services/crm:80/proxy")
+              assert!(length(string!(.change)) < 30010)
+  - name: program lines do not go to the archive
+    inputs:
+      - insert_at: archived
+        type: log
+        log_fields: {kind: app, message: x}
+    no_outputs_from: [archived]
+  - name: a broken audit line stops nothing
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields: {message: '{"half'}
+    no_outputs_from: [audit_lines]
+  - name: a blocked request keeps rule and country, with the time of Cloudflare
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","host":"app.example.test","method":"GET","status":403,"country":"RU","trace_id":"8f1c2d3e4f5a6b7c","action":"block","source":"firewallCustom","rule":"r1","ruleset":"s1","requests":1,"clientIP":"MARKER"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {
+                "timestamp": t'2026-12-24T10:00:00Z', "kind": "block", "node": "node-test",
+                "namespace": "logs", "pod": "edge-blocks-7d9", "container": "edge-blocks",
+                "stream": "stdout", "message": "blocked", "host": "app.example.test",
+                "method": "GET", "status": 403, "country": "RU", "trace_id": "8f1c2d3e4f5a6b7c",
+                "action": "block", "source": "firewallCustom", "rule": "r1", "ruleset": "s1",
+                "requests": 1
+              })
+  - name: another pod cannot write a block line
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","action":"block"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: assert_eq!(.kind, "app")
+  - name: a sign-in event keeps the fields of the contract only, each in its form
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service-test_u-1_0a1b/php/0.log
+          message: '2026-12-24T10:00:00Z stderr F {"audit_event":"sign_in","outcome":"failed","reason":"wrong_password","user_id":"0192F0C1-0000-7000-8000-000000000001","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","source_address":"203.0.113.9","operation":"SignIn","email":"MARKER","password":"MARKER"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(., {
+                "timestamp": t'2026-12-24T10:00:00Z', "kind": "auth", "node": "node-test",
+                "namespace": "user-service-test", "pod": "u-1", "container": "php",
+                "stream": "stderr", "message": "sign_in", "event": "sign_in",
+                "outcome": "failed", "reason": "wrong_password", "operation": "SignIn",
+                "user_id": "0192f0c1-0000-7000-8000-000000000001",
+                "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "source_net": "203.0.0.0/16"
+              })
+  - name: a gateway decision loses every value in another form
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/api-gateway_g-1_0a1b/gateway/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"audit_event":"access MARKER","outcome":"MARKER 1","reason":"MARKER@example.test","user_id":"MARKER@example.test","trace_id":"MARKER","source_address":"2001:db8:1:2::7","operation":"MARKER {x}"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert_eq!(.kind, "gateway")
+              assert_eq!(.event, "invalid")
+              assert_eq!(.source_net, "2001:db8::/32")
+              assert!(!contains(encode_json(.), "MARKER"), encode_json(.))
+              assert!(!contains(encode_json(.), "db8:1"), encode_json(.))
+  - name: another namespace cannot write a sign-in event
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/website_web-1_0a1b/web/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"audit_event":"sign_in"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: assert_eq!(.kind, "app")
+  - name: "cut: the password of a role in SQL"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"record":{"message":"statement: create role a login password ''MARKER1'';"}}'
+    outputs: *cut
+  - name: the lines of every audit kind go to the archive
+    inputs:
+      - insert_at: archived
+        type: log
+        log_fields: {kind: auth, message: x}
+    outputs:
+      - extract_from: archived
+        conditions:
+          - type: vrl
+            source: assert_eq!(.kind, "auth")
+  - name: "cut: other forms of a password in SQL"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-24T10:00:00Z stdout F alter role a password $$MARKER1$$'
+    outputs: *cut
+  - name: "cut: an escape string of a password in SQL"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-24T10:00:00Z stdout F alter role a password E''MARKER1'' x'
+    outputs: *cut
+  - name: a value of another type does not get into the archive
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/logs_edge-blocks-7d9_0a1b/edge-blocks/0.log
+          message: '2026-12-24T10:05:00Z stdout F {"time":"2026-12-24T10:00:00Z","rule":{"x":"MARKER"},"action":["MARKER"],"status":"MARKER","country":"M ARKER"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(includes(["block", "edge"], .kind))
+              assert!(!contains(encode_json(.), "MARKER"), encode_json(.))
+  - name: another type in an access line does not get into the archive
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/edge_traefik-7d9_0a1b/traefik/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"RequestHost":"a.test","DownstreamStatus":{"x":"MARKER"},"RouterName":["MARKER"]}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(includes(["block", "edge"], .kind))
+              assert!(!contains(encode_json(.), "MARKER"), encode_json(.))
+  - name: an IPv4 address in its IPv6 form keeps its network
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/user-service_u-1_0a1b/php/0.log
+          message: '2026-12-24T10:00:00Z stdout F {"audit_event":"sign_in","source_address":"::ffff:203.0.113.9"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: assert_eq!(.source_net, "203.0.0.0/16")
+  - name: an escaped path of an audit line is cut
+    inputs:
+      - insert_at: audit_lines
+        type: vrl
+        source: |-
+          .message = encode_json({
+            "requestURI": "/api/v1/namespaces/crm/services/crm:80/%70roxy/reset/MARKER",
+            "verb": "get", "requestReceivedTimestamp": "2026-12-24T10:00:00Z"
+          })
+    outputs:
+      - extract_from: audit_lines
+        conditions:
+          - type: vrl
+            source: assert_eq!(.path, "/api/v1/namespaces/crm/services/crm:80/%...")

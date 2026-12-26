@@ -1,0 +1,120 @@
+suite: logs
+values: [../values.yaml, ../values-prod.yaml]
+set: {enabled: true}
+release: {name: logs, namespace: logs}
+tests:
+  - it: renders nothing with the values of the chart
+    values: [../values.yaml]
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: keeps logs for 3 days in prod
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: -retentionPeriod=3d}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+  - it: keeps logs for 2 days in test
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: -retentionPeriod=2d}
+  - it: a longer retention fails the render
+    template: templates/store.yaml
+    set: {store.retention: 30d}
+    asserts:
+      - failedTemplate: {errorPattern: "a longer copy belongs in the archive"}
+  - it: another namespace fails the render
+    template: templates/store.yaml
+    release: {namespace: other}
+    asserts:
+      - failedTemplate: {errorPattern: "the alerts name the namespace logs"}
+  - it: the collector reads the node without a capability or a token and writes only its own directory
+    template: templates/collector.yaml
+    documentSelector: {path: kind, value: DaemonSet}
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal:
+          path: "spec.template.spec.containers[0].securityContext"
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      - lengthEqual: {path: spec.template.spec.volumes, count: 4}
+      - equal: {path: "spec.template.spec.volumes[1].hostPath.path", value: /var/log/pods}
+      - equal: {path: "spec.template.spec.volumes[2].hostPath.path", value: /var/log/kubernetes/audit}
+      - equal: {path: "spec.template.spec.volumes[3].hostPath.path", value: /var/lib/vector-logs}
+      - equal: {path: "spec.template.spec.containers[0].volumeMounts[1]", value: {name: pods, mountPath: /var/log/pods, readOnly: true}}
+      - equal: {path: "spec.template.spec.containers[0].volumeMounts[2]", value: {name: audit, mountPath: /var/log/kubernetes/audit, readOnly: true}}
+      - lengthEqual: {path: "spec.template.spec.containers[0].env", count: 1}
+  - it: without the archive nothing leaves the cluster
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: vector}
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 2}
+      - notMatchRegexRaw: {pattern: ipBlock}
+  - it: the archive needs the address of the account
+    template: templates/store.yaml
+    set: {archive.enabled: true}
+    asserts:
+      - failedTemplate: {errorPattern: "archive.endpoint must be"}
+  - it: the archive writes to the locked bucket with the credentials of the Secret
+    template: templates/collector.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    set: {archive: {enabled: true, endpoint: "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com", encryptedAccessKeyId: AgA, encryptedSecretAccessKey: AgB}}
+    asserts:
+      - matchRegex: {path: 'data["archive.yaml"]', pattern: "bucket: log-archive\n    key_prefix: \"logs/{{ kind }}/%Y/%m/%d/\""}
+      - matchRegex: {path: 'data["archive.yaml"]', pattern: "endpoint: https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com\n"}
+      - notMatchRegex: {path: 'data["archive.yaml"]', pattern: "ARCHIVE_"}
+  - it: the archive needs its sealed token
+    template: templates/archive-token.yaml
+    set: {archive: {enabled: true, endpoint: "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"}}
+    asserts:
+      - failedTemplate: {errorPattern: "archive.encryptedAccessKeyId is required"}
+  - it: the sealed token becomes the Secret of the collector
+    template: templates/archive-token.yaml
+    set: {archive: {enabled: true, endpoint: "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com", encryptedAccessKeyId: AgA, encryptedSecretAccessKey: AgB}}
+    asserts:
+      - isKind: {of: SealedSecret}
+      - equal: {path: metadata.name, value: log-archive-r2}
+      - equal: {path: spec.encryptedData, value: {access-key-id: AgA, secret-access-key: AgB}}
+  - it: only the collector and the metrics scraper reach the store
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: victoria-logs}
+    asserts:
+      - lengthEqual: {path: spec.ingress, count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+      - notExists: {path: spec.egress}
+  - it: without its switch there is no pod that asks Cloudflare
+    template: templates/edge-blocks.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the reader of the blocks needs the zone
+    template: templates/edge-blocks.yaml
+    set: {blocks: {enabled: true, encryptedToken: AgC}}
+    asserts:
+      - failedTemplate: {errorPattern: "blocks.zoneId must be the zone id"}
+  - it: the reader of the blocks needs its sealed token
+    template: templates/edge-blocks.yaml
+    set: {blocks: {enabled: true, zoneId: 0123456789abcdef0123456789abcdef}}
+    asserts:
+      - failedTemplate: {errorPattern: "blocks.encryptedToken is required"}
+  - it: the reader of the blocks runs once, without root, with its zone and its token
+    template: templates/edge-blocks.yaml
+    set: {blocks: {enabled: true, zoneId: 0123456789abcdef0123456789abcdef, encryptedToken: AgC}}
+    asserts:
+      - hasDocuments: {count: 7}
+      - matchRegex: {path: 'data["blocks.yaml"]', pattern: 'zoneTag:\\"0123456789abcdef0123456789abcdef\\"'}
+        documentSelector: {path: kind, value: ConfigMap}
+      - equal: {path: spec.encryptedData, value: {token: AgC}}
+        documentSelector: {path: kind, value: SealedSecret}
+      - equal: {path: spec.replicas, value: 1}
+        documentSelector: {path: kind, value: Deployment}
+      - equal: {path: spec.strategy.type, value: Recreate}
+        documentSelector: {path: kind, value: Deployment}
+      - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+        documentSelector: {path: kind, value: Deployment}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+        documentSelector: {path: kind, value: Deployment}
+      - lengthEqual: {path: spec.egress, count: 2}
+        documentSelector: {path: kind, value: NetworkPolicy}
+      - contains: {path: "spec.egress[1].to[0].ipBlock.except", content: 10.0.0.0/8}
+        documentSelector: {path: kind, value: NetworkPolicy}

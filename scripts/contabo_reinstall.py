@@ -1815,6 +1815,7 @@ def _node_spec(
         sealing_fingerprint=str(config.sealing_key_fingerprint),
         repo_url=REPO_URL,
         repo_revision=repo_revision,
+        api_audit=config.api_audit,
     )
 
 

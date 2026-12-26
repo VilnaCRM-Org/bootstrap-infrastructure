@@ -27,7 +27,7 @@ COVERAGE_OPTS            ?= --cov=./pulumi --cov-report=term-missing
 UNIT_COVERAGE_INCLUDE    ?= pulumi/*,scripts/*
 UNIT_COVERAGE_OPTS       ?= $(COVERAGE_OPTS) --cov=./scripts
 # The guard in front of every apply of pulumi/clusters, and its offline run.
-POLICY_TESTS             ?= tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_guard_battery.py tests/unit/test_contabo_clusters_zero_trust_program.py
+POLICY_TESTS             ?= tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_guard_battery.py tests/unit/test_contabo_clusters_zero_trust_program.py tests/unit/test_contabo_clusters_edge_switches_program.py
 POLICY_COVERAGE_INCLUDE  ?= scripts/contabo_preapply_guard.py,scripts/contabo_guard_battery.py
 TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,scripts/*
 BRANCH_COVERAGE_MIN      ?= 100
@@ -131,6 +131,11 @@ CLUSTER ?= k3d
 # proxyImage of platform/addons/uptime-page (issue 475); a unit test compares them.
 UPTIME_PROXY_IMAGE = docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
 
+# The images of charts/platform-logs/values.yaml and of the observability rules.
+VECTOR_IMAGE = ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+PLATFORM_LOGS = charts/platform-logs
+
+.PHONY: test-platform-logs
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
 test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
@@ -140,11 +145,21 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and 
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py' --fail-under=100
 
+test-platform-logs: ## Run the pipeline and the alerts of the prepared log chart in Vector and vmalert-tool, without a network.
+	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
+		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
+		-v "$(CURDIR)/tests/fixtures/platform/logs/token:/etc/cloudflare:ro" \
+		$(VECTOR_IMAGE) test /logs/files/blocks.yaml /logs/tests/blocks.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files='/logs/tests/alerts*.yaml'
+
 test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; test the proxy of the uptime page in its image; check the enabled edge render (ED001-ED010).
+	$(MAKE) test-platform-logs
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests))
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) $(PLATFORM_LOGS)
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/rules.yaml \
 		--tests tests/fixtures/platform/observability/services_test.yaml

@@ -1,0 +1,103 @@
+# `vmalert-tool unittest` cases of files/alerts.yaml (make test-platform-logs).
+rule_files: [../files/alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - name: all is well
+    interval: 1m
+    input_series:
+      - series: up{namespace="logs",job="vector",pod="v1"}
+        values: 1x120
+      - series: up{namespace="logs",job="victoria-logs",pod="s"}
+        values: 1x120
+      - series: vector_component_discarded_events_total{namespace="logs",pod="v1",component_id="store",intentional="false"}
+        values: 5x120
+      - series: vector_component_received_event_bytes_total{namespace="logs",pod="v1",component_id="audit_lines"}
+        values: 0+600000x120
+      - series: vector_buffer_size_events{namespace="logs",pod="v1",component_id="archive"}
+        values: 40x120
+      - series: vector_component_sent_events_total{namespace="logs",pod="v1",component_id="archive"}
+        values: 0+10x120
+    alert_rule_test: &none
+      - {eval_time: 110m, groupname: logs, alertname: LogCollectorDown, exp_alerts: []}
+      - {eval_time: 110m, groupname: logs, alertname: LogStoreDown, exp_alerts: []}
+      - {eval_time: 110m, groupname: logs, alertname: LogLinesDropped, exp_alerts: []}
+      - {eval_time: 110m, groupname: logs, alertname: ApiAuditVolumeHigh, exp_alerts: []}
+      - {eval_time: 110m, groupname: logs, alertname: LogArchiveStuck, exp_alerts: []}
+  - name: one collector and the store are down, lines are lost, the bucket is away
+    interval: 1m
+    input_series:
+      - series: up{namespace="logs",job="vector",pod="v1"}
+        values: 0x120
+      - series: up{namespace="logs",job="vector",pod="v2"}
+        values: 1x120
+      - series: up{namespace="logs",job="victoria-logs",pod="s"}
+        values: 0x120
+      - series: vector_component_discarded_events_total{namespace="logs",pod="v2",component_id="audit_lines",intentional="false"}
+        values: 0+1x120
+      - series: vector_buffer_discarded_events_total{namespace="logs",pod="v2",component_id="store",intentional="true"}
+        values: 0+5x120
+      - series: vector_component_received_event_bytes_total{namespace="logs",pod="v2",component_id="audit_lines"}
+        values: 0+700000x120
+      - series: vector_buffer_size_events{namespace="logs",pod="v2",component_id="archive"}
+        values: 0+10x120
+      - series: vector_component_sent_events_total{namespace="logs",pod="v2",component_id="archive"}
+        values: 7x120
+    alert_rule_test:
+      - eval_time: 9m
+        groupname: logs
+        alertname: LogCollectorDown
+        exp_alerts: []
+      - eval_time: 11m
+        groupname: logs
+        alertname: LogCollectorDown
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: logs, job: vector, pod: v1}
+            exp_annotations: &down
+              summary: Logs of a node are not collected. The programs go on.
+              description: Vector does not answer. It reads on from its last position when it is back, as long as the node still has the files uncompressed.
+      - eval_time: 11m
+        groupname: logs
+        alertname: LogStoreDown
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: logs, job: victoria-logs, pod: s}
+            exp_annotations: {summary: "Logs cannot be searched, and new lines are lost for the search."}
+      - eval_time: 40m
+        groupname: logs
+        alertname: LogLinesDropped
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: v2, component_id: store}
+            exp_annotations: {summary: The collector drops lines at store.}
+          - exp_labels: {severity: warning, pod: v2, component_id: audit_lines}
+            exp_annotations: {summary: The collector drops lines at audit_lines.}
+      - eval_time: 110m
+        groupname: logs
+        alertname: ApiAuditVolumeHigh
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: v2}
+            exp_annotations: {summary: The API server writes more audit lines than the node has room for.}
+      - eval_time: 110m
+        groupname: logs
+        alertname: LogArchiveStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, pod: v2}
+            exp_annotations: {summary: Lines wait on the disk of the node and do not reach the locked bucket.}
+  - name: a quiet node sends one line after hours without any
+    interval: 1m
+    input_series:
+      - series: vector_buffer_size_events{namespace="logs",pod="v1",component_id="archive"}
+        values: 0x100 1x15 0x30
+      - series: vector_component_sent_events_total{namespace="logs",pod="v1",component_id="archive"}
+        values: 5x115 6x30
+    alert_rule_test:
+      - {eval_time: 115m, groupname: logs, alertname: LogArchiveStuck, exp_alerts: []}
+      - {eval_time: 118m, groupname: logs, alertname: LogArchiveStuck, exp_alerts: []}
+  - name: no collector at all
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 11m
+        groupname: logs
+        alertname: LogCollectorDown
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: logs, job: vector}
+            exp_annotations: *down

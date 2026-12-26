@@ -1,0 +1,26 @@
+# Turns on one JSON line per request (docs/edge-and-logs.md), on top of an environment's
+# values. By default Traefik also writes the path with its query string and the client
+# address, so only the fields named here pass, and the render fails for any other one.
+traefik:
+  accessLog:
+    enabled: true
+    format: json
+    fields:
+      defaultMode: drop
+      names:
+        StartUTC: keep
+        RequestHost: keep
+        RequestMethod: keep
+        DownstreamStatus: keep
+        DownstreamContentSize: keep
+        OriginStatus: keep
+        Duration: keep
+        RouterName: keep
+      headers:
+        defaultMode: drop
+        names:
+          # The ray id is the trace id of a request: Cloudflare shows the same one.
+          Cf-Ray: keep
+          Cf-Ipcountry: keep
+      queryParameters:
+        defaultMode: drop

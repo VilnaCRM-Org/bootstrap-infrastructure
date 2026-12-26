@@ -1,0 +1,125 @@
+{{- if .Values.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vector
+  labels:
+    {{- include "logs.collectorLabels" . | nindent 4 }}
+data:
+  collect.yaml: |
+    {{- .Files.Get "files/collect.yaml" | nindent 4 }}
+  {{- if .Values.archive.enabled }}
+  archive.yaml: |
+    {{- include "logs.archiveConfig" . | nindent 4 }}
+  {{- end }}
+---
+# One pod per node. It reads the log files of the node, which belong to root, so it runs
+# as root, but without any capability, with a read-only root and without a token for the
+# Kubernetes API. The namespace needs the Pod Security level privileged for the hostPath
+# volumes.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: vector
+  labels:
+    {{- include "logs.collectorLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "logs.collectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "logs.collectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s%s" (.Files.Get "files/collect.yaml") (include "logs.archiveConfig" .) (toJson .Values.archive) | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vector
+          image: {{ include "logs.image" .Values.image }}
+          args: [--config-dir, /etc/vector]
+          env:
+            - name: VECTOR_NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            {{- if .Values.archive.enabled }}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.archive.secretName }}
+                  key: access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.archive.secretName }}
+                  key: secret-access-key
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: 9598
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+          resources:
+            {{- toYaml .Values.collector.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vector
+              readOnly: true
+            - name: pods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: audit
+              mountPath: /var/log/kubernetes/audit
+              readOnly: true
+            - name: data
+              mountPath: /vector-data-dir
+      volumes:
+        - name: config
+          configMap:
+            name: vector
+        - name: pods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        # Empty until the node was reinstalled with `apiAudit: true`.
+        - name: audit
+          hostPath:
+            path: /var/log/kubernetes/audit
+            type: DirectoryOrCreate
+        # Read positions and the queue of the archive outlive the pod.
+        - name: data
+          hostPath:
+            path: /var/lib/vector-logs
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vector
+  labels:
+    {{- include "logs.collectorLabels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "logs.collectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9598
+      targetPort: metrics
+{{- end }}
