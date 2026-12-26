@@ -22,7 +22,7 @@ Each row has the legacy evidence (`repository:path:line`), a verdict and the sto
 - **missing, fixed by**: the first plan had nothing. The named story adds it.
 - **accepted exception**: the loss is a decision of the owner (P-D7) and not a defect. The row names the story that records it and the step that verifies it.
 
-Evidence paths start with a short name for the legacy repository or bundle that holds the file (for example GWS, GWB, ORG, INFRA). Audit ids (PLT, CRM, WEB, US, GW, TPL) are kept in the capability cell. A row that merges several audit rows lists all their ids and all their evidence.
+Evidence paths start with a short name for the legacy repository or bundle that holds the file (for example GWS, GWB, ORG, INFRA). Paths without one are in this repository, as it was before the AWS code was removed. Read them with `git show 538c3de:<path>`; the removed specs are listed in [Retired AWS platform](../retired-aws-platform/README.md). Audit ids (PLT, CRM, WEB, US, GW, TPL) are kept in the capability cell. A row that merges several audit rows lists all their ids and all their evidence.
 
 ## Summary
 
@@ -258,6 +258,17 @@ The hosting decision (strategy §10.6) moves the platform from AWS EC2 to Contab
 | PM-155 | Canary analysis and SLO signals [GW-P-31]                                                                                                                           | none                                                                                                                                                                                                                                                                                                                                                                                                                                                             | better                                  | S7.4, S8.9, S9.9       |
 | PM-156 | Alert delivery with evidence [GW-P-32]                                                                                                                              | none (Alloy/Loki only ship logs: GWS/deploy/platform/alloy/daemonset.yaml:4)                                                                                                                                                                                                                                                                                                                                                                                     | better                                  | S9.4                   |
 | PM-157 | Post-merge visibility of deployment state [TPL-P-47]                                                                                                                | none (only the step summary: TPL/scripts/publish_pulumi_preview_summary.py:34-56)                                                                                                                                                                                                                                                                                                                                                                                | better                                  | S8.4, S9.4             |
+
+Each old alarm and what replaces it (T36.11.3). The rules are in `platform/addons/observability/templates/traffic.yaml`; the [status](e9-e36-status.md) names the differences.
+
+| Old alarm | Row | Alert now |
+| --- | --- | --- |
+| 5xx rate above 1 percent for 1 minute | PM-133, PM-143 | `ServerErrors`: the same share, over 5 minutes, and at least 5 errors |
+| Origin latency above 200 ms | PM-133, PM-143 | `SlowResponses`: p95 above 0.25 seconds for 5 minutes |
+| Requests flood, 1000 a minute | PM-134 | `TrafficFlood`: the same rate, over 5 minutes |
+| Requests anomaly against the days before | PM-135 | `TrafficDrop` for the lower side, `TrafficFlood` for the upper side |
+| Country block, high-rate block | PM-134 | None yet, waits for S36.8 |
+| Scanning, bots, blocked and allowed anomaly | PM-134, PM-135 | None yet, waits for S36.7 |
 
 ### 7. Previews and sandboxes
 

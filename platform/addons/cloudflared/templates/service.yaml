@@ -1,0 +1,18 @@
+{{- if .Values.enabled }}
+# The metrics, for vmagent only: the NetworkPolicy admits nobody else. Headless, because
+# each connector is a target of its own.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cloudflared-metrics
+  labels:
+    {{- include "cloudflared.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "cloudflared.selector" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 2000
+      targetPort: metrics
+{{- end }}

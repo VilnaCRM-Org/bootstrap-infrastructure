@@ -111,6 +111,24 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_event_envelope.py \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
 
+PLATFORM_REMOVAL_APPROVED ?= false
+
+.PHONY: test-platform-guardrails
+test-platform-guardrails: ## Check RBAC reasons, stateful objects and critical findings of the add-on renders (GR001-GR005); run make test-platform-versions first.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only trivy
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_guardrails.py check \
+		--approved "$(PLATFORM_REMOVAL_APPROVED)"
+
+.PHONY: report-owners
+report-owners: ## Write the requests by owner and the cost ledger total to .artifacts/evidence/owners.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py render \
+		--pins platform/versions.yaml --out .artifacts/evidence-render
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_evidence.py owners \
+		--render-dir .artifacts/evidence-render --out .artifacts/evidence/owners
+
 # The same image as VMALERT_TOOL_IMAGE of the observability rules (S9.2).
 ANALYSIS_VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
 
@@ -124,10 +142,11 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	docker run --rm --network none -v "$(CURDIR)/.artifacts/platform-library-chart/queries:/rules:ro" \
 		$(ANALYSIS_VMALERT_TOOL_IMAGE) unittest --files=/rules/analysis_test.yaml
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py tests/unit/test_platform_event_envelope.py tests/unit/test_platform_messaging.py tests/unit/test_platform_messaging_e2e.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py tests/unit/test_platform_flags.py tests/unit/test_platform_budget.py tests/unit/test_platform_event_envelope.py tests/unit/test_platform_messaging.py tests/unit/test_platform_messaging_e2e.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 OBSERVABILITY_RULES = .artifacts/observability
+OBSERVABILITY_TESTS = services_test.yaml alerts_test.yaml drop_test.yaml
 VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
 CLUSTER ?= k3d
 # proxyImage of platform/addons/uptime-page (issue 475); a unit test compares them.
@@ -140,18 +159,18 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and 
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
 		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_budget.py,scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; test the proxy of the uptime page in its image; check the enabled edge render (ED001-ED010).
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED010).
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests))
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) charts/restore-drill
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/rules.yaml \
-		--tests tests/fixtures/platform/observability/services_test.yaml
+		--tests $(OBSERVABILITY_TESTS:%=tests/fixtures/platform/observability/%)
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES):/rules:ro" $(VMALERT_TOOL_IMAGE) \
-		unittest --files=/rules/services_test.yaml
+		unittest $(OBSERVABILITY_TESTS:%=--files=/rules/%)
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/local/rules.yaml \
 		--tests tests/fixtures/platform/observability/certificates_test.yaml
@@ -166,6 +185,17 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	docker run --rm --network none -v "$(CURDIR)/platform/addons/uptime-page/files:/etc/uptime-page:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/uptime-page:/test:ro" --read-only --cap-drop ALL \
 		--user 65532:65532 --tmpfs /tmp:size=4m,mode=1777 --entrypoint sh $(UPTIME_PROXY_IMAGE) /test/proxy_test.sh
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules --addon flags \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/flags/rules.yaml \
+		--tests tests/fixtures/platform/observability/flags_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/flags:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/flags_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values tests/fixtures/platform/observability/messaging-values.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_budget.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
@@ -229,6 +259,10 @@ contabo-network-check: ## Probe the public node addresses from nodeCidrs with TC
 	for item in $$CHECK_ADDRESS; do set -- "$$@" --address "$$item"; done; \
 	if [ -n "$$CHECK_OUTPUT" ]; then set -- "$$@" --output "$$CHECK_OUTPUT"; fi; \
 	uv run python scripts/contabo_network_check.py "$$@"
+
+.PHONY: test-runbooks
+test-runbooks: ## Check the runbook inventory, owners, drill dates, links and named commands (S22.4); prints what was never tried live.
+	uv run python scripts/runbook_inventory.py
 
 comma := ,
 

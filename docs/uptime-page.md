@@ -397,5 +397,9 @@ namespace nor the volume claim (`Prune=false`), and it leaves the last objects a
 namespace by hand after the merge. This deletes the history for good:
 
 ```bash
+kubectl --context <cluster-context> annotate namespace uptime-page vilna.io/delete-approved=true
+```
+
+```bash
 kubectl --context <cluster-context> delete namespace uptime-page
 ```

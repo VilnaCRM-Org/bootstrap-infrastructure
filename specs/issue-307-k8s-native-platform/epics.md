@@ -2158,6 +2158,7 @@ As a platform maintainer, I want switches for storage class, exposure mode, DNS,
 - **Given** each switch set to its non-default value, **When** rendered, **Then** the output passes `kubeconform`
 - **Given** a switch that enables cloud credentials in a default install, **When** rendered, **Then** the fixture fails
 - Amended (#453), 2026-12-23: `charts/vilna-platform/switches.yaml` has every switch, and CI renders each choice and installs three of them. The HTTP-01 issuer and TLS at the edge need more rights than the pinned RBAC gives and are not offered yet. Backup S3 (S2.5), messaging (S7.6) and the flags retriever (S9.6) have no component yet and are marked `pending`; this story is finished when they have one
+- Amended (#453), 2026-12-25: the flags retriever came with S9.6 and has its choices. Backup S3, messaging, HTTP-01 and TLS at the edge are open
 
 **Verification:** Matrix test in CI
 
@@ -5323,6 +5324,7 @@ As a platform maintainer, I want tests in the same workflow that a denied connec
 - **Given** the installed chart, **When** the tests run, **Then** all three pass
 - **Given** the provision Job changing state on the second run, **When** the test runs, **Then** it fails
 - Amended (#607), 2026-12-23: only the denial test is there. `kafka-provision` and the flag relay wait for S27.4 and S9.6, so this story stays open
+- Amended (#607), 2026-12-25: the flag relay came with S9.6, and `platform-ci.yml` now asks it for a flag. Only `kafka-provision` is open
 
 **Verification:** CI
 
@@ -6172,7 +6174,7 @@ As a platform maintainer, I want the platform, PostgreSQL and PgBouncer memory m
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P0 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (D1 and D3 are product-owner decisions)
 
-As a product owner, I want the cost ledger file, budget alerts to email and the D1 and D3 decisions recorded, so that P0 exit can prove the ledger total is at or under $125 per month including VAT with no AWS line.
+As a product owner, I want the cost ledger file and the D1 and D3 decisions recorded, so that P0 exit can prove the ledger total is at or under $125 per month including VAT with no AWS line.
 
 **Acceptance criteria:**
 
@@ -6184,7 +6186,7 @@ As a product owner, I want the cost ledger file, budget alerts to email and the 
   re-check with the measured figures
 - Amended by the owner, 2026-12-23 ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)): the budget alert email is dropped, because AWS is gone. The story and its verification need no budget alert and no test email. The ledger, its tests and the decisions D1 and D3 stay.
 
-**Verification:** Ledger script tests; budget alert test email received
+**Verification:** Ledger script tests
 
 **Depends on:** S30.4
 
@@ -8994,13 +8996,13 @@ As a platform maintainer, I want the repository and environment secrets and vari
 
 **Acceptance criteria:**
 
-- **Given** the pipeline run, **When** it ends, **Then** a workflow of another repository reads a secret and a variable that the pipeline wrote
 - **Given** a secret that cannot be minted (a root credential), **When** the stage runs, **Then** it is left alone and listed as a human step
 - **Given** a secret value, **When** the logs are scanned, **Then** it appears nowhere
-- **Given** the existing GitHub-side resources of `github-ci-bootstrap` and `governance` whose S3 state is gone, **When** `pulumi import` runs into the new Pulumi Cloud stacks, **Then** the preview shows a zero diff, and the empty `pulumi/` project is retired
+- **Given** the GitHub stacks of the time with AWS (`github-ci-bootstrap` and `governance`) and the old project in `pulumi/`, **When** the story closes, **Then** they are retired and not imported, and `pulumi/` holds only `clusters` and `state-backend`
 - Amended by the owner, 2026-12-23 ([decision](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)): the proof that a workflow of another repository reads a secret that the pipeline wrote is dropped, with the cross-repository run of the verification. The website does not need it. The other criteria stay.
+- Amended by the owner, 2026-12-23 ([decision 10c](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738)): the old stacks are not imported with a zero diff. This gives up the proof of an empty preview. #898 removed the old project, and the test `test_pulumi_holds_only_the_two_live_projects` keeps it away.
 
-**Verification:** Cross-repository workflow run; log scan
+**Verification:** Log scan; `tests/pulumi/test_project_structure.py`
 
 **Depends on:** S39.7, S1.4, S3.7
 

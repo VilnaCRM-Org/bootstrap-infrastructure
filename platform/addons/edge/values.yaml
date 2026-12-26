@@ -37,8 +37,8 @@ hostPortPolicy:
   # Cluster-wide: hostPort only for 80 and 443, only in this namespace. List the
   # live pods named in docs/edge.md before the first enable.
   enabled: true
-  # Reviewed exemptions, for example a node exporter on the node network:
-  #   - {namespace: observability, daemonSet: node-exporter, ports: [9100]}
+  # Reviewed exemptions, for example an agent on the node network:
+  #   - {namespace: example, daemonSet: example-agent, ports: [9200]}
   # A pod passes only when the DaemonSet controller creates it for exactly this
   # DaemonSet, so no label or name that a workload sets for itself is enough.
   exemptions: []

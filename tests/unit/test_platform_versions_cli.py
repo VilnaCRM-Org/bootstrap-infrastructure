@@ -2006,3 +2006,46 @@ def test_ci_reports_pv015_in_the_check_stage(tmp_path: Path) -> None:
     assert _ci(root, out, FakeRunner(), None) == 1
     findings = _report(out)["findings"]
     assert {item["rule"] for item in findings} == {"PV015"}
+
+
+@pytest.mark.parametrize(
+    ("machine", "arch", "bits"),
+    [("x86_64", "linux-amd64", "64bit"), ("aarch64", "linux-arm64", "ARM64")],
+)
+def test_install_tools_installs_trivy_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine: str, arch: str, bits: str
+) -> None:
+    monkeypatch.setattr(pv, "_machine", lambda: machine)
+    blob = make_tarball("trivy", b"scanner")
+    pins = tmp_path / "versions.yaml"
+    digest = hashlib.sha256(blob).hexdigest()
+    pins.write_text(
+        yaml.safe_dump(
+            {"tools": {"trivy": {"version": "1.2.3", "sha256": {arch: digest}}}}
+        )
+    )
+    monkeypatch.setattr(pv, "_tool_pins", lambda *_a: load_yaml(pins)["tools"])
+    url = (
+        "https://github.com/aquasecurity/trivy/releases/download/v1.2.3/"
+        f"trivy_1.2.3_Linux-{bits}.tar.gz"
+    )
+    deps = pv.Deps(lambda: TODAY, FakeRunner(), FakeOpener({url: blob}))
+    pv.install_tools(pins, tmp_path / "t", deps, pv.parse_only("trivy"))
+    assert (tmp_path / "t/bin/trivy").read_bytes() == b"scanner"
+    assert "trivy" not in pv.DEFAULT_INSTALL_TOOLS
+
+
+def load_yaml(path: Path) -> dict[str, dict[str, object]]:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_the_script_runs_isolated_like_the_publish_workflows() -> None:
+    """``python3 -I`` hides scripts/, so the script may import no module of it."""
+    script = ROOT / "scripts/platform_versions.py"
+    result = subprocess.run(
+        [sys.executable, "-I", str(script), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

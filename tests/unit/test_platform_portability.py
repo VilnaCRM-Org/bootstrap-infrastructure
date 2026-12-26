@@ -31,6 +31,7 @@ class World:
         self.calls: list[list[str]] = []
         self.policy_controller = 0
         self.route = True
+        self.flag = '{"key":"website.example","value":false,"reason":"STATIC"}'
         self.refuse_all = False
         self.refusal = "ValidatingAdmissionPolicy 'vilna-tenancy-images' denied request"
 
@@ -49,16 +50,21 @@ class World:
             for item in sent["items"]:
                 if item["kind"] == "NetworkPolicy":
                     self.policy = item["spec"]["ingress"]
-        if "traefik.edge" in line:
-            return result(out="reached" if self.route else "404")
         if " exec " in line:
-            return result(out="reached\n") if self._open() else result(1)
+            return self._answer(line)
         if "--dry-run=server" in argv:
             return result(1, err="turn on exactly one component per release")
         if "upgrade" in argv and argv[argv.index("--install") + 1] == pp.TWICE[0]:
             self.policy_controller += 1
             return result(int(self.policy_controller == 1), err="no endpoints")
         return result(out="10.0.0.1")
+
+    def _answer(self, line: str) -> SimpleNamespace:
+        if "traefik.edge" in line:
+            return result(out="reached" if self.route else "404")
+        if "flags.flags" in line:
+            return result(out=self.flag)
+        return result(out="reached\n") if self._open() else result(1)
 
     def _open(self) -> bool:
         if self.network == "broken" or self.policy is None:
@@ -164,6 +170,25 @@ def test_a_request_must_reach_a_service(tmp_path: Path) -> None:
     world.route = False
     with pytest.raises(pp.PortabilityError, match="no request reaches"):
         pp.route(cluster(world), "image")
+
+
+def test_a_service_must_get_a_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    world = World()
+    pp.evaluates(cluster(world), "image")
+    assert "gets the value of a flag" in capsys.readouterr().out
+    ask = next(call[-1] for call in world.calls if "flags.flags" in call[-1])
+    assert f"Content-Length: {len(pp.FLAG_BODY)}" in ask
+    world.flag = '{"errorCode":"FLAG_NOT_FOUND","key":"website.example"}'
+    with pytest.raises(pp.PortabilityError, match="gets no flag"):
+        pp.evaluates(cluster(world), "image")
+
+
+def test_the_flag_and_the_label_are_those_of_the_charts() -> None:
+    values = yaml.safe_load((ROOT / pb.CHART / "example-values.yaml").read_text())
+    definitions = values["flags"]["retriever"]["definitions"][pp.SERVICE]
+    assert yaml.safe_load(definitions)[pp.FLAG]["defaultRule"] == {"variation": "off"}
+    policy = ROOT / pb.ADDONS / "flags/templates/networkpolicy.yaml"
+    assert 'vilna.io/egress-flags: "true"' in policy.read_text()
 
 
 def test_a_foreign_image_must_be_refused() -> None:

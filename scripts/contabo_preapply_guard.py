@@ -162,7 +162,12 @@ ZT_UPTIME_SETTING_KEYS = frozenset({"enabled", "tunnelId"})
 ZT_TUNNEL_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ZT_UPTIME_RECORD = "zt-dns-uptime-page"
 ZT_UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
-PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
+PUBLIC_SETTING_KEYS = frozenset(
+    {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
+)
+# Loss of the prod site (issue 645), an independent copy as well.
+STAND_IN_ZONES = frozenset({"vilnacrm.com"})
+STAND_IN_TARGET_STACK = "main"
 # The status page of the test cluster (issue 384), an independent copy as well.
 ZT_STATUS_KEY = "status-page"
 ZT_STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
@@ -961,6 +966,10 @@ class StackConfig:
     public_hosts: tuple[str, ...] = ()
     public_serve: bool = False
     public_edge: str | None = None
+    # ``publicHosts.standInFor`` (test stack) and ``standInTunnel`` (prod stack) of
+    # docs/runbooks/site-loss.md; both None in normal times.
+    stand_in_for: str | None = None
+    stand_in_tunnel: str | None = None
     # ``zeroTrust.statusPage.enabled`` (issue 384); refused for the prod stack.
     status_page: bool = False
     # Team of ``zeroTrust.statusPage.teamDomain``: the connector checks the login too.
@@ -1242,7 +1251,7 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_cache_enabled=_edge_cache_enabled(config),
         edge_cache_app=_edge_cache_app(config),
         cluster_rebuild=_parse_rebuild(config, stack, label),
-        **_parse_public_hosts(config, label),
+        **_parse_public_hosts(config, stack, label),
         **_parse_status_page(config, stack, label),
         **_parse_cluster_view(config, label),
         **_parse_uptime_page(config, stack, label),
@@ -1281,7 +1290,33 @@ def _public_host_keys(hosts: object, label: str) -> tuple[str, ...]:
     )
 
 
-def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+def _parse_stand_in(raw: Mapping[str, Any], stack: str, label: str) -> dict[str, Any]:
+    """Return the stand-in fields (issue 645); refuse them on the wrong stack.
+
+    They are checked while the public hosts are off too, as the program does.
+    """
+    prod = stack == STAND_IN_TARGET_STACK
+    zone, tunnel_id = raw.get("standInFor"), raw.get("standInTunnel")
+    if zone is not None and (
+        prod or not isinstance(zone, str) or zone not in STAND_IN_ZONES
+    ):
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.standInFor is only for the test cluster "
+            f"and must be one of {sorted(STAND_IN_ZONES)}"
+        )
+    if tunnel_id is not None and not (
+        prod and isinstance(tunnel_id, str) and ZT_TUNNEL_ID.fullmatch(tunnel_id)
+    ):
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.standInTunnel is only for the prod "
+            "cluster and must be a tunnel id"
+        )
+    return {"stand_in_for": zone, "stand_in_tunnel": tunnel_id}
+
+
+def _parse_public_hosts(
+    config: Mapping[str, Any], stack: str, label: str
+) -> dict[str, Any]:
     """Return the ``publicHosts`` fields of a stack config (issue 416).
 
     Unknown keys are refused even while the switches are off (a typo such as
@@ -1293,6 +1328,7 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
     ``"true"`` is deliberately off here, exactly as it is in the program.
     """
     raw = _public_settings(config, label)
+    stand_in = _parse_stand_in(raw, stack, label)
     if raw.get("enabled") is not True:
         if raw.get("serve") is True:
             raise GuardInputError(
@@ -1311,6 +1347,7 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
         "public_hosts": keys,
         "public_serve": serve,
         "public_edge": edge if serve else None,
+        **stand_in,
     }
 
 
@@ -2293,11 +2330,11 @@ def _zt_policy_expected(config: StackConfig) -> dict[Any, _Expected]:
     return {(ZT_ACCESS_POLICY_TYPE, "zt-policy-admins"): _Expected(inputs)}
 
 
-def _zt_public_rules(config: StackConfig) -> list[dict[str, str]]:
+def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
     """Return the ingress rules of the declared public hosts, in match order."""
     edge = str(config.public_edge)
     zone = config.zone_name
-    rules = [
+    rules: list[dict[str, Any]] = [
         {
             "hostname": f"{PUBLIC_KEYS[key]}{zone}",
             "service": edge,
@@ -2309,6 +2346,16 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, str]]:
         flags = f"flags.{zone}"
         rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
         rules.append({"hostname": flags, **ZT_CATCH_ALL})
+    if config.stand_in_for is not None:
+        rules.extend(
+            {
+                "hostname": f"{PUBLIC_KEYS[key]}{config.stand_in_for}",
+                "service": edge,
+                "originRequest": {"httpHostHeader": f"{PUBLIC_KEYS[key]}{zone}"},
+            }
+            for key in config.public_hosts
+            if key != "flags"
+        )
     return rules
 
 
@@ -2317,6 +2364,11 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
     if not _is_committed(config.zone_id):
         return {}
     tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-{config.stack}-ingress")
+    content = ZT_SLOT
+    refs: tuple[_Ref, ...] = (_Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),)
+    if config.stand_in_tunnel is not None:
+        # The target is the committed id of the stand-in, so nothing is a reference.
+        content, refs = config.stand_in_tunnel + TUNNEL_CNAME_SUFFIX, ()
     return {
         (DNS_RECORD_TYPE, f"zt-dns-public-{key}"): _Expected(
             {
@@ -2325,9 +2377,9 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
                 "type": "CNAME",
                 "ttl": 1,
                 "proxied": True,
-                "content": ZT_SLOT,
+                "content": content,
             },
-            (_Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),),
+            refs,
         )
         for key in config.public_hosts
     }

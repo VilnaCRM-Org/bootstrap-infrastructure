@@ -18,5 +18,6 @@ dependencies:
   - {name: cloudflared, version: 0.1.0, condition: cloudflared.enabled}
   - {name: observability, version: 0.69.0, condition: observability.enabled}
   - {name: argo-rollouts, version: 2.43.12, condition: argo-rollouts.enabled}
+  - {name: flags, version: 0.1.0, condition: flags.enabled}
   - {name: admission-policies, version: 0.1.0, condition: admission-policies.enabled}
   - {name: policy-controller, version: 0.1.0, condition: policy-controller.enabled}

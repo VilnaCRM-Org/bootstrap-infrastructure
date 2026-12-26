@@ -43,7 +43,8 @@ spec:
   remoteWrite:
     - url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428/api/v1/write
   extraArgs:
-    remoteWrite.maxDiskUsagePerURL: 256MiB
+    # vmagent raises anything lower to 512 MiB and 128 bytes.
+    remoteWrite.maxDiskUsagePerURL: 513MiB
   resources:
     {{- toYaml .Values.agent.resources | nindent 4 }}
   configReloaderResources:

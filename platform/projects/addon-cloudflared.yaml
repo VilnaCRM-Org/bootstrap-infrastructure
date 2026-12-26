@@ -1,6 +1,6 @@
 # Project of the add-on Application `cloudflared` (in-cluster tunnel connector,
-# issue 751). It may write only a Deployment, a PodDisruptionBudget and a
-# NetworkPolicy in the cloudflared namespace, which first boot creates. It has no
+# issue 751). It may write only a Deployment, a PodDisruptionBudget, a NetworkPolicy and
+# the Service of its metrics in the cloudflared namespace, which first boot creates. It has no
 # cluster-scoped kinds, and Argo CD's own objects are blacklisted so the add-on
 # cannot create projects or Applications and widen its own privileges.
 apiVersion: argoproj.io/v1alpha1
@@ -16,6 +16,8 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: cloudflared
   namespaceResourceWhitelist:
+    - group: ''
+      kind: Service
     - group: apps
       kind: Deployment
     - group: policy

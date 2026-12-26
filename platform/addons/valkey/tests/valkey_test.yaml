@@ -94,3 +94,13 @@ tests:
     template: templates/statefulsets.yaml
     asserts:
       - failedTemplate: {errorPattern: does not fit clientEnv}
+  - it: only the history, which has a volume, is kept by Argo CD
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    asserts:
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: 'Prune=false,Delete=false'}
+        template: templates/statefulsets.yaml
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
+      - notExists: {path: metadata.annotations}
+        template: templates/statefulsets.yaml
+        documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey}

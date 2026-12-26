@@ -74,6 +74,7 @@ tests:
     template: templates/statefulset.yaml
     asserts:
       - equal: {path: spec.persistentVolumeClaimRetentionPolicy, value: {whenDeleted: Retain, whenScaled: Retain}}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: 'Prune=false,Delete=false'}
       - equal: {path: 'spec.volumeClaimTemplates[0].spec.resources.requests.storage', value: 20Gi}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
       - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}

@@ -14,6 +14,8 @@ namespaces:
     enabled: false
   edge:
     enabled: false
+  flags:
+    enabled: false
   holding-page:
     enabled: false
   # The environment of test uses the namespaces with `-test` (docs/kafka.md, docs/valkey.md).

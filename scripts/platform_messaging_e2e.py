@@ -813,6 +813,8 @@ def restore_drill(run: Run, chart: Path) -> None:
     run.shell("user-service", KAFKA_CLIENT, f"{script} > {outbox_file()}")
     before = int(run.shell("user-service", KAFKA_CLIENT, count)[1].split()[-1])
     start = run.now()
+    approval = "vilna.io/delete-approved=true"
+    run.kube.run("annotate", "statefulset", "-n", KAFKA, "kafka", approval)
     run.kube.run("delete", "statefulset", "-n", KAFKA, "kafka")
     claims = [f"data-kafka-{number}" for number in range(3)]
     run.kube.run("delete", "pvc", "-n", KAFKA, *claims)

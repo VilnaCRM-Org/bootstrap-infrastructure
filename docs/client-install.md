@@ -3,8 +3,8 @@
 For a client who runs VilnaCRM without us (S7.9, S7.10, S23.4; issues 452, 453 and 609). It uses
 only Helm and `kubectl`. Nothing of our hosting (Contabo, Cloudflare, Pulumi) is needed.
 
-**State:** the bundle has the shared components of the platform. Databases, Kafka, Valkey and
-feature flags are not in it yet; the switch table marks what is missing.
+**State:** the bundle has the shared components of the platform. Databases, Kafka and Valkey
+are not in it yet; the switch table marks what is missing.
 
 ## Checklist
 
@@ -53,8 +53,9 @@ refuses anything else. Install them in this order:
 | `edge` | Traefik and the Gateway API, the only way in | yes |
 | `replicator` | Copies ConfigMaps from `cert-manager` to `edge`. It copies no Secret, so no certificate | no |
 | `cloudflared` | Connector of a Cloudflare Tunnel | only with that tunnel |
-| `observability` | VictoriaMetrics and Alertmanager | recommended |
+| `observability` | VictoriaMetrics, Alertmanager and node metrics. `observability.nodes.count` is the number of your nodes. The dashboards are off by default (`observability.dashboards.enabled`) | recommended |
 | `argo-rollouts` | Canary releases | only if a service uses them |
+| `flags` | GO Feature Flag relay: answers which features are on. Only pods with the label `vilna.io/egress-flags: "true"` in a namespace with `vilna.io/tier: service` and `vilna.io/env` equal to `flags.environment` reach it | only if a service uses flags. Without it, also remove `flags` from the lists of `observability` in the values |
 | `admission-policies` | Refuses pods that break the rules of the platform | recommended |
 | `policy-controller` | Checks the signature of the images of the services | optional |
 
@@ -117,6 +118,13 @@ To update, run the same commands with the new bundle, the definitions first. To 
 Do not uninstall `cert-manager`, `sealed-secrets` or `argo-rollouts` while something uses them: with
 the definitions go all their objects.
 
+With `admission-policies: Deny` the cluster refuses to delete the definitions of `edge` and `monitoring-crds`
+and the namespaces of `namespaces`, and `helm uninstall` stops halfway. Approve each of them before, for example:
+
+```bash
+kubectl annotate crd <name> vilna.io/delete-approved=true
+```
+
 ## Test that NetworkPolicy works
 
 ```bash
@@ -170,7 +178,7 @@ The values go below the name of the component, for example `edge.edge.mode`. Eve
 | `tls-issuer` | None | `cloudflare-dns01`: `cert-manager.issuers.cloudflareDns01`, needs a sealed token. `private-ca`: `cert-manager.issuers.privateCa.enabled: true`, for a closed network. HTTP-01 is not yet there: `cert-manager` has no right to create its solver |
 | `storage-class` | The default class of the cluster | `named`: `observability.metrics.storageClass` |
 | `signatures` | Off | `warn` or `enforce`: install `policy-controller` with `policy-controller.mode`. Needs access to `ghcr.io` and Sigstore; in a closed network check each image before you mirror it |
-| `admission-policies` | `Audit`: only warns | `Deny`: `mode`, `images.mode` and `hygiene.mode` below `admission-policies`. `mode` alone leaves the others on `Audit`. `images.mode: Deny` also refuses every CronJob in a service namespace, except our synthetic load in a namespace that ends in `-test` |
+| `admission-policies` | `Audit`: only warns | `Deny`: `mode`, `images.mode`, `hygiene.mode` and `statefulDelete.mode` below `admission-policies`. `mode` alone leaves the others on `Audit`. `images.mode: Deny` also refuses every CronJob in a service namespace, except our synthetic load in a namespace that ends in `-test` |
 | `platform-images` | `Audit`: only warns | `Deny`: `admission-policies.platformImages.mode: Deny` refuses an image without a digest in **every** namespace except `kube-system`. A network or storage plugin with images by tag, for example in `calico-system`, then cannot start again after a restart, and the node has no network. Choose it only when no warning is left. If the plugin can name its image by digest, do that: it then needs no exception. Only an image by digest that comes from ECR or also has the tag `latest` goes into `platformImages.exemptions`. If the plugin allows no digest, its namespace goes into `platformImages.systemNamespaces`. The policy then checks no image there and gives no warning, so list only a namespace that holds nothing but the plugin and where only cluster administrators can create pods |
 | `edge-tls` | None: end TLS in your load balancer or CDN | Not yet there. The certificate would have to be copied to `edge`, which needs a component that reads every Secret |
 | `registry` | Public registries | `mirror`: see below |
@@ -180,8 +188,8 @@ The values go below the name of the component, for example `edge.edge.mode`. Eve
 | `cloud-credentials` | None | No component needs an identity of a cloud |
 | `autoscaler` | None | Install your own if you need it |
 | `backup-s3` | None | Not yet there. It will take any S3 store; SeaweedFS (Apache-2.0) is the one we recommend to run yourself |
-| `messaging` | None | Not yet there (Kafka) |
-| `flags-retriever` | None | Not yet there (feature flags) |
+| `messaging` | None | Not yet there: Kafka is not in the bundle |
+| `flags-retriever` | `configmap`: the flag files are in `flags.retriever.definitions` | `github`: `flags.retriever.kind: github` with `sources`, `definitions: null` and `tokenSecret`, a Secret in the namespace `flags` whose key `token` holds a GitHub token that may only read these files |
 
 ## Your own registry
 
@@ -212,7 +220,7 @@ only that place.
 CI installs the example values on kind, and `exposure: hostPort` with `admission-policies: Deny`
 and `platform-images: Deny` on k3d, both on amd64. A request goes through the edge to a service, over the internal
 Service and not over the port of the node, and a foreign image must be refused.
-Only rendered, never run: `cloudflared`, `serviceLB`, `storage-class`, the issuers, `signatures: enforce`,
+Only rendered, never run: `cloudflared`, `flags-retriever: github`, `serviceLB`, `storage-class`, the issuers, `signatures: enforce`,
 arm64, an update from one bundle to the next, and managed clusters. The mirror was tried once by hand.
 
 ## Licences

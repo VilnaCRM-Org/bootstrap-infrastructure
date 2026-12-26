@@ -1,10 +1,11 @@
 # Restore the cluster state from an etcd snapshot
 
-For a k3s cluster with embedded etcd, ours or that of a client (S23.5). Other distributions have
-their own way; only the first two sections apply to them.
+For the k3s cluster of a client, with embedded etcd (S23.5). Our own servers have no shell and
+therefore another runbook. Other distributions have their own way; only the first two sections
+apply to them.
 
-**Not exercised yet.** The commands come from the documentation of k3s. The drill on a scratch
-server is S29.2. Try it on a scratch server before you need it.
+**Not exercised yet.** The commands come from the documentation of k3s. Try them on a scratch server
+before you need them.
 
 ## What a snapshot is
 

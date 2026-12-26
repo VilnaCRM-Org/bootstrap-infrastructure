@@ -78,3 +78,55 @@ def test_another_number_of_servers_is_refused(
     path.write_text(json.dumps(ledger), "utf-8")
     assert cost.main(["--directory", str(directory)]) == 1
     assert "declare 4 servers, not 3" in capsys.readouterr().out
+
+
+def _ledger(**more: object) -> dict[str, object]:
+    return json.loads((cost.CLUSTERS / cost.LEDGER).read_text("utf-8")) | more
+
+
+def _compare(
+    tmp_path: Path, head: Path, base: dict[str, object], capsys: object
+) -> tuple[int, str]:
+    folder = tmp_path / "base"
+    folder.mkdir(exist_ok=True)
+    (folder / cost.LEDGER).write_text(json.dumps(base), "utf-8")
+    code = cost.main(["--directory", str(head), "--base", str(folder)])
+    return code, capsys.readouterr().out  # type: ignore[attr-defined]
+
+
+def test_a_new_server_shows_its_monthly_delta(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, text = _compare(tmp_path, cost.CLUSTERS, _ledger(servers=3), capsys)
+    assert code == 0
+    assert "| monthly term, as ordered | 71.33 | 93.22 | +21.90 |" in text
+    assert "Internet egress: 0.00 EUR a month" in text and "Within 125 USD." in text
+    assert "No difference" not in text
+
+
+def test_no_delta_reminds_of_the_ledger_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, text = _compare(tmp_path, cost.CLUSTERS, _ledger(), capsys)
+    assert code == 0 and "No difference in `cost-ledger.json`." in text
+
+
+def test_a_delta_over_the_cap_fails_even_when_it_raises_the_cap(
+    tmp_path: Path, directory: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _ledger(servers=5, capUsd=500)
+    head["scenarios"]["new term"] = head["scenarios"]["12-month term"]  # type: ignore[index]
+    (directory / cost.LEDGER).write_text(json.dumps(head), "utf-8")
+    code, text = _compare(tmp_path, directory, _ledger(), capsys)
+    assert code == 1 and "Over the cap of 125 USD." in text
+    assert "| new term | 0.00 |" in text
+
+
+def test_a_dropped_price_scenario_fails(
+    tmp_path: Path, directory: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _ledger(servers=30, scenarios={})
+    assert cost.scenario_lines(head) == ([], True)
+    (directory / cost.LEDGER).write_text(json.dumps(head), "utf-8")
+    code, text = _compare(tmp_path, directory, _ledger(), capsys)
+    assert code == 1 and "these prices are gone: 12-month term, monthly term" in text

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: flags
+description: GO Feature Flag relay proxy (epic E28, issue 331). Reads flag files from git and answers OFREP requests of services in the cluster. Local chart without an upstream; disabled until a service has a flag file.
+type: application
+version: 0.1.0
+appVersion: 1.59.1

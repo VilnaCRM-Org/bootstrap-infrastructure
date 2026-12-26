@@ -1,0 +1,214 @@
+# The reviewed reasons of the guardrail gates GR001, GR002 and GR004
+# (docs/platform-guardrails.md, scripts/platform_guardrails.py). An add-on object that
+# needs an entry fails CI without one, and an entry that nothing needs fails it too
+# (GR005). A change here is a security decision: a maintainer reviews it.
+#
+# platform/rbac/ pins the exact rules of most add-ons (PT015). This file says why.
+
+# allow: cluster-wide, wildcard, escalation, secret-read (every Secret of the scope),
+# named-secret-read (only the Secrets of resourceNames), foreign-role:<ClusterRole>,
+# binds:<role kind>/<role>:<subject> (each subject, for an add-on that PT015 does not pin).
+rbac:
+  - addon: argocd
+    object: ClusterRole/argocd-application-controller
+    allow: [cluster-wide, wildcard, secret-read]
+    reason: >-
+      Argo CD applies every kind of every add-on and service. What an Application may
+      write is limited by its AppProject (platform/projects), not by this role.
+  - addon: argocd
+    object: Role/argocd-application-controller
+    allow: [secret-read]
+    reason: Reads the cluster and repository Secrets of Argo CD in its own namespace.
+  - addon: argocd
+    object: Role/argocd-applicationset-controller
+    allow: [secret-read]
+    reason: Reads the repository Secret of the GitHub App in its own namespace.
+  - addon: argocd
+    object: Role/argocd-notifications-controller
+    allow: [secret-read, named-secret-read]
+    reason: Watches the Secrets of its own namespace for the notification token.
+  - addon: argocd
+    object: Role/argocd-redis-secret-init
+    allow: [named-secret-read]
+    reason: The init Job checks whether the generated Redis password already exists.
+  - addon: argocd
+    object: ClusterRoleBinding/argocd-application-controller
+    allow:
+      - binds:ClusterRole/argocd-application-controller:ServiceAccount/argocd/argocd-application-controller
+    reason: The controller gets its own role. Nobody else may be in this binding.
+  - addon: argocd
+    object: RoleBinding/argocd-application-controller
+    allow:
+      - binds:Role/argocd-application-controller:ServiceAccount/argocd/argocd-application-controller
+    reason: The component gets its own role in its own namespace.
+  - addon: argocd
+    object: RoleBinding/argocd-applicationset-controller
+    allow:
+      - binds:Role/argocd-applicationset-controller:ServiceAccount/argocd/argocd-applicationset-controller
+    reason: The component gets its own role in its own namespace.
+  - addon: argocd
+    object: RoleBinding/argocd-notifications-controller
+    allow:
+      - binds:Role/argocd-notifications-controller:ServiceAccount/argocd/argocd-notifications-controller
+    reason: The component gets its own role in its own namespace.
+  - addon: argocd
+    object: RoleBinding/argocd-redis-secret-init
+    allow:
+      - binds:Role/argocd-redis-secret-init:ServiceAccount/argocd/argocd-redis-secret-init
+    reason: The component gets its own role in its own namespace.
+  - addon: argocd
+    object: RoleBinding/argocd-repo-server
+    allow:
+      - binds:Role/argocd-repo-server:ServiceAccount/argocd/argocd-repo-server
+    reason: The component gets its own role in its own namespace.
+  - addon: argocd
+    object: RoleBinding/observability-scrape
+    allow:
+      - binds:Role/observability-scrape:ServiceAccount/observability/vmagent
+    reason: vmagent finds the metrics of Argo CD (docs/observability.md). It reads no Secret.
+  - addon: argocd
+    object: RoleBinding/status-page-reader
+    allow:
+      - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
+    reason: The status page reads the state of the Applications (docs/status-page.md).
+  - addon: [argo-rollouts, argo-rollouts-crm]
+    object: Role/argo-rollouts-controller
+    allow: [named-secret-read]
+    reason: Reads only its own notification Secret, by name.
+  - addon: cert-manager
+    object: ClusterRole/cert-manager-approve
+    allow: [cluster-wide]
+    reason: The resource signers has no namespace. The role has no right on a Secret.
+  - addon: cert-manager
+    object: ClusterRole/cert-manager-cainjector
+    allow: [cluster-wide]
+    reason: >-
+      Writes the certificate authority into the two webhook configurations, which have
+      no namespace. The role has no right on a Secret.
+  - addon: cert-manager
+    object: ClusterRole/cert-manager-webhook
+    allow: [cluster-wide]
+    reason: >-
+      Creates SubjectAccessReviews, which have no namespace. The role has no right on
+      a Secret.
+  - addon: cert-manager
+    object: Role/cert-manager
+    allow: [secret-read]
+    reason: Stores account keys and certificates as Secrets, only in its own namespace.
+  - addon: cert-manager
+    object: Role/cert-manager-cainjector
+    allow: [secret-read]
+    reason: Watches the Secret with the webhook authority in its own namespace.
+  - addon: cert-manager
+    object: Role/cert-manager-webhook
+    allow: [named-secret-read]
+    reason: Reads and renews the authority of its own webhook, by name.
+  - addon: cluster-view
+    object: ClusterRole/cluster-view
+    allow: [cluster-wide]
+    reason: >-
+      The view of the owner and of the AI agents shows all namespaces (issue 375). It
+      reads only: no Secret, no ConfigMap, no log and no write.
+  - addon: edge
+    object: ClusterRole/edge-traefik-cluster
+    allow: [cluster-wide]
+    reason: >-
+      GatewayClasses and Namespaces have no namespace. The role has no right on a
+      Secret.
+  - addon: edge
+    object: ClusterRole/edge-traefik-test
+    allow: [cluster-wide, secret-read]
+    reason: &traefik >-
+      Applies only in a namespace whose owner binds it (docs/edge.md). Traefik loads no
+      route until it can list Secrets there, and RBAC cannot narrow a list.
+  - addon: edge
+    object: ClusterRole/edge-traefik-prod
+    allow: [cluster-wide, secret-read]
+    reason: *traefik
+  - addon: holding-page
+    object: RoleBinding/edge-traefik
+    allow:
+      - foreign-role:edge-traefik-test
+      - foreign-role:edge-traefik-prod
+      - binds:ClusterRole/edge-traefik-test:ServiceAccount/edge/traefik
+      - binds:ClusterRole/edge-traefik-prod:ServiceAccount/edge/traefik
+    reason: Lets Traefik route to the page. The add-on edge defines the role.
+  - addon: observability
+    object: Role/victoria-metrics-operator
+    allow: [secret-read]
+    reason: The operator generates the configuration Secrets of its own namespace.
+  - addon: observability
+    object: Role/vmagent-config
+    allow: [named-secret-read]
+    reason: The sidecar reloads the generated configuration, one Secret by name.
+  - addon: observability
+    object: Role/vmalertmanager-config
+    allow: [named-secret-read]
+    reason: The sidecar reloads the generated configuration, one Secret by name.
+  - addon: policy-controller
+    object: ClusterRole/policy-controller
+    allow: [cluster-wide]
+    reason: >-
+      Webhook configurations, CRDs and image policies have no namespace. It changes webhooks
+      and CRDs only by name, but every image policy and trust root. It has no right on a Secret.
+  - addon: policy-controller
+    object: Role/policy-controller
+    allow: [secret-read]
+    reason: Watches the certificate of its own webhook, only in its own namespace.
+  - addon: replicator
+    object: ClusterRole/replicator-read
+    allow: [cluster-wide]
+    reason: >-
+      The replicator lists each kind over all namespaces and has no option for less.
+      The role has no right on a Secret.
+  - addon: sealed-secrets
+    object: Role/kube-system/sealed-secrets-key
+    allow: [secret-read, named-secret-read]
+    reason: Finds the sealing key by a label, and RBAC cannot narrow a list to a label.
+  - addon: sealed-secrets
+    object: Role/cert-manager/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: &unseal Compares and updates the unsealed Secret in this one namespace.
+  - addon: sealed-secrets
+    object: Role/observability/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+
+# Stateful objects without `Prune=false,Delete=false`. A name may end in `*`.
+stateful:
+  - addon: cert-manager
+    object: CustomResourceDefinition/*
+    reason: >-
+      The custom resources come from git and the certificates are issued again. Open:
+      add the options in the add-on.
+  - addon: edge
+    object: CustomResourceDefinition/*
+    reason: The Traefik custom resources hold no data and no route uses them.
+  - addon: sealed-secrets
+    object: CustomResourceDefinition/*
+    reason: >-
+      The SealedSecrets come from git. The unsealed Secrets are owned by them and are
+      created again. Open: add the options in the add-on.
+  - addon: observability
+    object: VMSingle/metrics
+    reason: >-
+      Metrics have a short retention and the operator never deletes the volume claim.
+      Open: add the options in the add-on.
+
+# Trivy findings of severity CRITICAL, by check id.
+scan:
+  - addon: argocd
+    scan: KSV-0044
+    reason: The wildcard role of the application controller; see rbac above.
+  - addon: argocd
+    scan: KSV-0046
+    reason: The wildcard role of the application controller; see rbac above.
+  - addon: cert-manager
+    scan: KSV-0114
+    reason: The cainjector writes its two own webhook configurations; see rbac above.
+  - addon: edge
+    scan: KSV-0041
+    reason: Traefik lists Secrets only where a namespace owner binds it; see rbac above.
+  - addon: policy-controller
+    scan: KSV-0114
+    reason: Writes the authority into its three own webhook configurations; see rbac above.

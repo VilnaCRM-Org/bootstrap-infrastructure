@@ -3,6 +3,7 @@ templates:
   - templates/pods.yaml
   - templates/tenancy-secrets.yaml
   - templates/platform-images.yaml
+  - templates/stateful-delete.yaml
 tests:
   - it: renders nothing with the base values
     asserts:
@@ -80,3 +81,15 @@ tests:
     set: {enabled: true, platformImages.exemptions: ["public.ecr.aws/x/y:1"]}
     asserts:
       - failedTemplate: {}
+  - it: judges the deletion of what Argo CD must keep
+    values: [../values-prod.yaml]
+    template: templates/stateful-delete.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: vilna-stateful-delete}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - notExists: {path: spec.matchConstraints.namespaceSelector}
+      - lengthEqual: {path: spec.matchConditions, count: 2}
+      - matchRegex:
+          path: 'spec.validations[0].expression'
+          pattern: vilna.io/delete-approved

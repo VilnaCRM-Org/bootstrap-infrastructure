@@ -17,6 +17,7 @@ from test_platform_tree_support import ROOT, load, pt
 pa = importlib.import_module("platform_admission")
 tpt = importlib.import_module("platform_tenancy")
 ce = importlib.import_module("platform_canary_e2e")
+pg = importlib.import_module("platform_guardrails")
 HELM = shutil.which("helm")
 ADDON = "platform/addons/admission-policies"
 # Reviewed older k6 images: image -> the library chart version that still runs it. When
@@ -77,6 +78,7 @@ class Cluster:
         self.without_role = {"website"}
         self.relabel = pa.IMAGE_POLICY
         self.debug = pa.IMAGE_POLICY
+        self.keeps = True
         self.namespaces = ["website", "website-test"]
         self.ending: set[str] = set()
         self.left_out = ["holding-page", "kube-system"]
@@ -160,6 +162,10 @@ class Cluster:
         return self.answer(self.debug if foreign else "", "Pod")
 
     def dry_run(self, argv: list[str], text: str | None) -> tuple[int, str]:
+        if pa.KEPT_NAMESPACE in argv:
+            annotated = " ".join(self.calls)
+            free = not self.keeps or pa.APPROVED in annotated
+            return self.answer("" if free else pa.STATEFUL_POLICY, "Namespace")
         if text is None:
             bad = f"{tpt.LOAD_LABEL}=true" in argv
             return self.answer(self.relabel if bad else "", "Pod")
@@ -237,6 +243,8 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
     policies |= {pa.PLATFORM_IMAGE_POLICY}
     policies |= {pa.CRON_POLICY}
+    policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
+    policies |= {pa.PLATFORM_IMAGE_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 
@@ -455,6 +463,7 @@ def test_what_could_block_a_running_service_only_warns_in_test_and_prod() -> Non
         want = "Deny" if env == "local" else "Audit"
         assert values["hygiene"]["mode"] == want
         assert values["platformImages"]["mode"] == want
+        assert values["statefulDelete"]["mode"] == want
         # Only kind needs a second namespace whose images nobody checks.
         left_out = ["local-path-storage"] if env == "local" else []
         assert values["platformImages"]["systemNamespaces"] == left_out
@@ -842,6 +851,29 @@ def test_a_foreign_debug_container_that_gets_in_fails_the_e2e(capsys: Any) -> No
     want = "error: a debug container with a foreign image: expected a refusal"
     assert want in capsys.readouterr().err
     assert "delete pod admission-probe" in cluster.calls[-2]
+
+
+def test_a_deletion_that_nobody_approved_fails_the_e2e(capsys: Any) -> None:
+    cluster = Cluster()
+    cluster.keeps = False
+    assert cluster.main("e2e") == 1
+    assert "the deletion of a kept Namespace: expected" in capsys.readouterr().err
+    assert pa.KEPT_NAMESPACE not in cluster.namespaces
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_policy_judges_the_kinds_of_the_guardrails() -> None:
+    (policy, _binding) = [
+        doc
+        for doc in helm_docs(
+            str(ROOT / ADDON), "-f", f"{ROOT / ADDON}/values-prod.yaml"
+        )
+        if doc["metadata"]["name"] == pa.STATEFUL_POLICY
+    ]
+    rules = policy["spec"]["matchConstraints"]["resourceRules"]
+    judged = {(r["apiGroups"][0], name) for r in rules for name in r["resources"]}
+    kinds = pg.STATEFUL_KINDS | {("apps", "StatefulSet")}
+    assert judged == {(group, f"{kind.lower()}s") for group, kind in kinds}
 
 
 def test_the_debug_containers_are_only_tried_as_a_dry_run(capsys: Any) -> None:

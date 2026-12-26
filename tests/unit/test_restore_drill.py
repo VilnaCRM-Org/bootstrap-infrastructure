@@ -1,0 +1,417 @@
+"""Tests of the restore drill script (charts/restore-drill, issues 603 and 604)."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import runpy
+import sys
+import urllib.error
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+FILES = Path(__file__).resolve().parents[2] / "charts/restore-drill/files/restore-drill"
+SPEC = importlib.util.spec_from_file_location("rd", FILES / "restore_drill.py")
+assert SPEC and SPEC.loader
+rd: Any = importlib.util.module_from_spec(SPEC)
+sys.modules["rd"] = rd  # the dataclasses look their module up
+SPEC.loader.exec_module(rd)
+
+LSN = 100 * rd.SEGMENT
+PATH = "/apis/postgresql.cnpg.io/v1/namespaces/databases/clusters"
+NAME = "pg-drill-latest"
+LABELS = {"app.kubernetes.io/name": "restore-drill"}
+
+
+def write(
+    work: Path,
+    label: str,
+    tables: dict[str, tuple[int, int]],
+    *,
+    database: str = "core",
+    lsn: int = LSN,
+    smoke: str = "t",
+    extra: tuple[str, ...] = (),
+    done: bool = True,
+) -> None:
+    lines = [f"lsn\t{lsn}", f"smoke\t{smoke}", *extra]
+    lines += [
+        f"table\t{name}\t{rows}\t{total}" for name, (rows, total) in tables.items()
+    ]
+    path = work / label / f"{database}.tsv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([*lines, *(["done"] if done else [])]) + "\n")
+
+
+def three(work: Path, restored: dict[str, tuple[int, int]], **options: Any) -> None:
+    """The source holds t1 without a change, and t2 that grows during the drill."""
+    write(work, rd.SOURCE, {"public.t1": (3, 7), "public.t2": (1, 1)})
+    write(work, rd.RESTORED, restored, **options)
+    write(work, rd.SOURCE_AFTER, {"public.t1": (3, 7), "public.t2": (2, 5)})
+
+
+# ---------------------------------------------------------------------- comparison
+
+
+def test_equal_tables_pass_and_a_moving_table_is_only_looked_for(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    three(tmp_path, {"public.t1": (3, 7), "public.t2": (9, 9)}, lsn=LSN - rd.SEGMENT)
+    assert rd.judge(tmp_path, ["core"], alone=False)
+    out = capsys.readouterr().out
+    assert out == "PASS core: 2 tables, 12 rows, 1 equal to the source\n"
+
+
+@pytest.mark.parametrize(
+    ("restored", "options", "problem"),
+    [
+        ({"public.t1": (2, 7), "public.t2": (1, 1)}, {}, "t1 differs: 2 rows, the"),
+        ({"public.t1": (3, 8), "public.t2": (1, 1)}, {}, "t1 differs: 3 rows, the"),
+        ({"public.t2": (1, 1)}, {}, "public.t1 is missing"),
+        ({"public.t1": (3, 7)}, {}, "public.t2 is missing"),
+        (
+            {"public.t1": (3, 7), "public.t2": (1, 1)},
+            {"lsn": LSN - rd.SEGMENT - 1},
+            "bytes of WAL behind",
+        ),
+        (
+            {"public.t1": (3, 7), "public.t2": (1, 1)},
+            {"smoke": "f"},
+            "smoke query did not give t",
+        ),
+        (
+            {"public.t1": (3, 7), "public.t2": (1, 1)},
+            {"extra": ("unreadable\tpublic.x",)},
+            "no right to read public.x",
+        ),
+        ({}, {"done": False}, "restored database cannot be read"),
+    ],
+)
+def test_a_difference_fails_the_database(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    restored: dict[str, tuple[int, int]],
+    options: dict[str, Any],
+    problem: str,
+) -> None:
+    three(tmp_path, restored, **options)
+    assert not rd.judge(tmp_path, ["core"], alone=False)
+    out = capsys.readouterr().out
+    assert out.startswith("FAIL core:")
+    assert problem in out
+
+
+@pytest.mark.parametrize(
+    ("before", "found", "after", "reported"),
+    [
+        ((50, 1), (0, 0), (51, 2), True),
+        ((50, 1), (49, 3), (51, 2), False),
+        ((0, 0), (0, 0), (1, 2), False),
+        ((50, 1), (0, 0), (0, 0), False),
+    ],
+)
+def test_a_busy_table_that_came_back_empty_is_reported(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    before: tuple[int, int],
+    found: tuple[int, int],
+    after: tuple[int, int],
+    reported: bool,
+) -> None:
+    rows = zip((rd.SOURCE, rd.RESTORED, rd.SOURCE_AFTER), (before, found, after))
+    for label, busy in rows:
+        write(tmp_path, label, {"busy": busy, "quiet": (1, 1)})
+        write(tmp_path, label, {"busy": busy}, database="users")
+    assert rd.judge(tmp_path, ["core"], alone=False)
+    assert ("note: busy came back empty" in capsys.readouterr().out) is reported
+    rd.judge(tmp_path, ["core", "users"], alone=False)
+    assert ("FAIL users" in capsys.readouterr().out) is reported
+
+
+def test_a_database_without_a_quiet_table_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for label, total in ((rd.SOURCE, 1), (rd.RESTORED, 2), (rd.SOURCE_AFTER, 3)):
+        write(tmp_path, label, {"a": (1, total)})
+    assert not rd.judge(tmp_path, ["core"], alone=False)
+    assert "no content was compared" in capsys.readouterr().out
+
+
+def test_a_table_dropped_during_the_drill_is_no_problem(tmp_path: Path) -> None:
+    write(tmp_path, rd.SOURCE, {"a": (1, 1), "b": (1, 1)})
+    write(tmp_path, rd.RESTORED, {"a": (1, 1)})
+    write(tmp_path, rd.SOURCE_AFTER, {"a": (1, 1)})
+    assert rd.judge(tmp_path, ["core"], alone=False)
+
+
+def test_an_unreachable_source_or_database_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, rd.RESTORED, {"a": (1, 1)})
+    assert not rd.judge(tmp_path, ["core", "users"], alone=False)
+    out = capsys.readouterr().out
+    assert "FAIL core" in out
+    assert "FAIL users" in out
+    assert "the source database cannot be read" in out
+
+
+def test_one_failed_database_fails_the_drill(tmp_path: Path) -> None:
+    for database, total in (("core", 7), ("users", 8)):
+        for label in (rd.SOURCE, rd.SOURCE_AFTER):
+            write(tmp_path, label, {"a": (3, 7)}, database=database)
+        write(tmp_path, rd.RESTORED, {"a": (3, total)}, database=database)
+    assert not rd.judge(tmp_path, ["core", "users"], alone=False)
+    assert rd.judge(tmp_path, ["core"], alone=False)
+
+
+def test_a_drill_that_checked_nothing_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for label in (rd.SOURCE, rd.RESTORED, rd.SOURCE_AFTER):
+        write(tmp_path, label, {})
+    assert not rd.judge(tmp_path, ["core"], alone=False)
+    assert "the drill proves nothing" in capsys.readouterr().out
+
+
+def test_an_old_target_is_judged_on_its_own(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(tmp_path, rd.RESTORED, {"a": (4, 1)})
+    assert rd.judge(tmp_path, ["core"], alone=True)
+    assert "PASS core: 1 tables, 4 rows, 1 read" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------- the cluster
+
+
+class Cluster:
+    """A Kubernetes API with one scratch cluster."""
+
+    def __init__(self, tmp_path: Path) -> None:
+        self.clock = datetime(2026, 12, 23, 12, tzinfo=UTC).timestamp()
+        self.existing: dict[str, Any] | None = None
+        self.calls: list[tuple[str, str, Any]] = []
+        self.create_status = 201
+        self.ready_after = 2
+        self.stuck = False
+        self.work = tmp_path / "work"
+        self.work.mkdir()
+        self.file = tmp_path / "cluster.json"
+        manifest = {
+            "metadata": {"name": NAME, "namespace": "databases", "labels": LABELS},
+            "spec": {"bootstrap": {"recovery": {"source": "pg"}}},
+        }
+        self.file.write_text(json.dumps(manifest))
+        self.drill = rd.Drill(self.api, lambda: self.clock, self.sleep)
+
+    def sleep(self, seconds: float) -> None:
+        self.clock += seconds
+
+    def api(self, method: str, path: str, body: Any) -> tuple[int, dict[str, Any]]:
+        self.calls.append((method, path, body))
+        if method == "POST":
+            if self.create_status == 201:
+                self.existing = body
+            return self.create_status, {}
+        assert path == f"{PATH}/{NAME}"
+        if self.existing is None:
+            return 404, {}
+        if method == "DELETE":
+            assert body == {"propagationPolicy": "Foreground"}
+            self.existing = self.existing if self.stuck else None
+            return 200, {}
+        self.ready_after -= 1
+        ready = "True" if self.ready_after < 0 else "False"
+        status = {
+            "phase": "Setting up",
+            "conditions": [{"type": "Ready", "status": ready}],
+        }
+        return 200, {**self.existing, "status": status}
+
+    def main(self, command: str, *extra: str) -> int:
+        paths = [f"--work={self.work}", f"--cluster={self.file}"]
+        return rd.main([command, *paths, *extra], self.drill)
+
+    def restore(self, *extra: str) -> dict[str, Any]:
+        assert self.main("restore", "--settle-seconds=90", "--minutes=1", *extra) == 0
+        return json.loads((self.work / "restore.json").read_text())
+
+    def created(self) -> dict[str, Any]:
+        (body,) = [body for method, _, body in self.calls if method == "POST"]
+        return body
+
+
+@pytest.fixture
+def cluster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Cluster:
+    monkeypatch.setenv("POD_NAME", "drill-1")
+    monkeypatch.setenv("POD_UID", "uid-1")
+    return Cluster(tmp_path)
+
+
+def test_restore_waits_for_the_archive_and_ties_the_cluster_to_the_pod(
+    cluster: Cluster,
+) -> None:
+    start = cluster.clock
+    assert cluster.restore() == {"seconds": 2 * rd.POLL_SECONDS}
+    assert cluster.clock == start + 90 + 2 * rd.POLL_SECONDS
+    body = cluster.created()
+    assert body["metadata"]["ownerReferences"][0]["uid"] == "uid-1"
+    assert "recoveryTarget" not in body["spec"]["bootstrap"]["recovery"]
+
+
+def test_restore_of_an_old_target_does_not_wait(cluster: Cluster) -> None:
+    cluster.restore("--age-hours=335")
+    recovery = cluster.created()["spec"]["bootstrap"]["recovery"]
+    assert recovery["recoveryTarget"] == {"targetTime": "2026-12-09 13:00:00+00"}
+
+
+def test_restore_removes_a_leftover_of_an_earlier_drill(cluster: Cluster) -> None:
+    cluster.existing = {"metadata": {"labels": LABELS}}
+    assert "seconds" in cluster.restore()
+    assert [method for method, _, _ in cluster.calls[:3]] == ["GET", "DELETE", "GET"]
+
+
+@pytest.mark.parametrize(
+    ("setup", "reason"),
+    [
+        ({"create_status": 403}, "was refused (status 403)"),
+        ({"ready_after": 10**6}, "no restored cluster after 1 minutes: Setting up"),
+        ({"existing": {"metadata": {}}}, "or not of the drill"),
+        (
+            {"existing": {"metadata": {"labels": LABELS}}, "stuck": True},
+            "is still there",
+        ),
+    ],
+)
+def test_a_failed_restore_leaves_its_reason_for_the_verdict(
+    cluster: Cluster,
+    capsys: pytest.CaptureFixture[str],
+    setup: dict[str, Any],
+    reason: str,
+) -> None:
+    for key, value in setup.items():
+        setattr(cluster, key, value)
+    assert reason in cluster.restore()["error"]
+    assert cluster.main("verdict", "core") == 1
+    assert "restore drill FAILED" in capsys.readouterr().out
+
+
+def test_verdict_passes_and_deletes_the_scratch_cluster(
+    cluster: Cluster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster.restore()
+    three(cluster.work, {"public.t1": (3, 7), "public.t2": (1, 1)})
+    assert cluster.main("verdict", "core") == 0
+    assert cluster.existing is None
+    out = capsys.readouterr().out
+    assert "restored in 10 seconds" in out
+    assert out.endswith("restore drill passed\n")
+
+
+def test_verdict_fails_when_the_scratch_cluster_stays(
+    cluster: Cluster, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cluster.restore()
+    write(cluster.work, rd.RESTORED, {"a": (1, 1)})
+    cluster.stuck = True
+    assert cluster.main("verdict", "--alone", "core") == 1
+    assert "delete it by hand" in capsys.readouterr().out
+
+
+# ----------------------------------------------------------------- by hand and effects
+
+
+def test_check_reads_both_clusters_with_the_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The real collect.sh with a fake psql; the second database is unreachable."""
+    psql = tmp_path / "bin/psql"
+    psql.parent.mkdir()
+    psql.write_text(
+        '#!/bin/sh\necho "$@" >> "$CALLS"\n'
+        'case "$*" in *--dbname=gone*) exit 2;; esac\n'
+        '[ "$PGPASSWORD" = pw ] || exit 3\n'
+        "printf 'lsn\\t5\\nsmoke\\tt\\ntable\\tpublic.a\\t1\\t2\\ndone\\n'\n"
+    )
+    psql.chmod(0o755)
+    calls = tmp_path / "calls"
+    monkeypatch.setenv("PATH", f"{psql.parent}:/usr/bin:/bin")
+    monkeypatch.setenv("CALLS", str(calls))
+    monkeypatch.setenv("ATTEMPTS", "1")
+    for name in ("core", "gone"):
+        (tmp_path / "logins" / name).mkdir(parents=True)
+        (tmp_path / "logins" / name / "username").write_text(f"{name}-user")
+        (tmp_path / "logins" / name / "password").write_text("pw")
+    argv = ["check", "--source=127.0.0.1:5001", "--restored=127.0.0.1:5002"]
+    argv += [f"--logins={tmp_path / 'logins'}"]
+    assert rd.main([*argv, "core"]) == 0
+    assert "PASS core: 1 tables" in capsys.readouterr().out
+    lines = calls.read_text().splitlines()
+    assert ["--port=5001" in line for line in lines] == [True, False, True]
+    assert all("--username=core-user" in line and "pw" not in line for line in lines)
+    assert rd.main([*argv, "core", "gone"]) == 1
+    assert "FAIL gone" in capsys.readouterr().out
+
+
+def test_api_client_sends_the_token_and_reports_errors_as_a_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "token").write_text("abc")
+    monkeypatch.setattr(rd, "TOKEN_DIR", tmp_path)
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.0.0.1")
+    monkeypatch.setattr(rd.ssl, "create_default_context", lambda cafile: cafile)
+    seen = []
+
+    class Response:
+        status = 201
+
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return b'{"a": 1}'
+
+    def respond(request: Any, timeout: int, context: str) -> Response:
+        seen.append((request.full_url, request.data, request.headers["Authorization"]))
+        return Response()
+
+    monkeypatch.setattr(rd.urllib.request, "urlopen", respond)
+    monkeypatch.setattr(rd, "Drill", lambda api, now, sleep: api)
+    monkeypatch.setattr(rd, "run_verdict", lambda api, args: api("POST", "/x", {})[0])
+    assert rd.main(["verdict", "--work=w", "--cluster=c", "core"]) == 0
+    api = rd.cluster_api()
+    assert api("GET", "/x", None) == (201, {"a": 1})
+    assert seen == [
+        ("https://10.0.0.1/x", b"{}", "Bearer abc"),
+        ("https://10.0.0.1/x", None, "Bearer abc"),
+    ]
+
+    def fail(error: Exception) -> Any:
+        def call(*_: Any, **__: Any) -> None:
+            raise error
+
+        return call
+
+    naps: list[float] = []
+    monkeypatch.setattr(rd.time, "sleep", naps.append)
+    refused = urllib.error.HTTPError("u", 409, "conflict", {}, None)  # type: ignore[arg-type]
+    for error, status in ((refused, 409), (OSError("no route"), 0)):
+        monkeypatch.setattr(rd.urllib.request, "urlopen", fail(error))
+        assert api("GET", "/x", None) == (status, {})
+    assert len(naps) == rd.API_ATTEMPTS
+
+
+def test_the_command_line_names_what_is_missing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["restore_drill.py"])
+    with pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(FILES / "restore_drill.py"), run_name="__main__")
+    assert exit_info.value.code == 2
+    assert "restore,verdict,check" in capsys.readouterr().err

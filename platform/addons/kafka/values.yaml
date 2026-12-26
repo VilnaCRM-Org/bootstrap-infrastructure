@@ -15,6 +15,10 @@ clientEnv: prod
 # 1 or 3. Three brokers replicate every topic three times and need two replicas in sync
 # for a write with acks=all; one broker keeps one copy.
 replicas: 1
+# Argo CD never prunes or deletes the StatefulSet of the brokers (docs/admission-policies.md,
+# "Deleting what holds data"). Turned off, it stays until a person deletes it.
+annotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false
 # 22 characters of base64url, from `kafka-storage.sh random-uuid`. It never changes after
 # the first start. No secret.
 clusterId: ""

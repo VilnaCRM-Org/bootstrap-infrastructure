@@ -1,0 +1,76 @@
+# vmalert-tool tests of the alert TrafficDrop. They cover days, so they evaluate every 15
+# minutes and have a file of their own; the other alerts are in alerts_test.yaml.
+rule_files:
+  - rules.yaml
+evaluation_interval: 15m
+tests:
+  - name: traffic below a quarter of the same hour of every day before
+    interval: 5m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x700
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: 0+50x600 30000+5x100
+    alert_rule_test:
+      - eval_time: 48h
+        groupname: website-traffic
+        alertname: TrafficDrop
+        exp_alerts: []
+      - eval_time: 52h
+        groupname: website-traffic
+        alertname: TrafficDrop
+        exp_alerts:
+          - exp_labels: {service: website, severity: warning}
+            exp_annotations: {summary: "website gets less than 25 percent of the requests of the same hour on the days before."}
+
+  - name: a day with a peak alone is no reference
+    interval: 5m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x700
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: 0+5x288 1440+50x288 15840+5x124
+    alert_rule_test:
+      - eval_time: 52h
+        groupname: website-traffic
+        alertname: TrafficDrop
+        exp_alerts: []
+
+  - name: a site that is always quiet has no drop
+    interval: 5m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x700
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: 0+10x600 6000x100
+    alert_rule_test:
+      - eval_time: 54h
+        groupname: website-traffic
+        alertname: TrafficDrop
+        exp_alerts: []
+
+  - name: no drop is claimed while Traefik is not measured
+    interval: 5m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x600 0x100
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: 0+50x600 _x100
+    alert_rule_test:
+      - eval_time: 54h
+        groupname: website-traffic
+        alertname: TrafficDrop
+        exp_alerts: []
+
+  - name: a new store with one day before, which had a peak
+    interval: 5m
+    input_series:
+      - series: 'up{namespace="observability",job="traefik-metrics"}'
+        values: 1x700
+      - series: 'traefik_router_requests_total{namespace="observability",code="200",router="httproute-website-test-website-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}'
+        values: _x250 0+50x100 5000+5x350
+    alert_rule_test:
+      - eval_time: 50h
+        groupname: website-traffic
+        alertname: TrafficDrop
+        exp_alerts: []

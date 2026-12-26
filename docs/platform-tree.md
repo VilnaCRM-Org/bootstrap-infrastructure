@@ -21,7 +21,7 @@ platform/
 │       └── values-{local,test,prod}.yaml
 │   ├── namespaces/                  # creates the namespaces of the other add-ons
 │   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
-│   ├── observability/               # VictoriaMetrics and vmagent (see observability.md)
+│   ├── observability/               # metrics, alerts, node-exporter and Perses (see observability.md)
 │   ├── kafka/                       # event bus, off (see kafka.md)
 │   ├── valkey/                      # cache and history, off (see valkey.md)
 │   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
@@ -48,8 +48,8 @@ Every manifest names the canonical repository
 Argo CD runs in core mode (strategy §3.3): no API server, UI or Dex. The
 application controller, repo server, ApplicationSet controller, notifications
 controller and Redis each run one replica in every environment. The CRDs are
-kept when the release is removed (`crds.keep` and the `Delete=false` sync
-option), so deleting the `argocd` Application never deletes every Application.
+kept when the release is removed (`crds.keep` and the sync options
+`Prune=false,Delete=false`), so deleting the `argocd` Application never deletes every Application.
 
 ## Projects
 
@@ -185,14 +185,15 @@ targets.
 | PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't patch exactly the ApplicationSets `addons` (to `values-<env>.yaml`) and `services` (to the switch, name and revision of its environment). A root Application must have exactly the keys `apiVersion`, `kind`, `metadata` (`name`, `namespace` only), `spec` (`project`, `source`, `destination`, `syncPolicy` only), source `repoURL`, `targetRevision`, `path`, destination `server`, `namespace`, and the fixed `syncPolicy`. Inline `kustomize`, `directory`, `helm`, `sources` or any other key fails. |
 | PT007 | A manifest names another repository URL or a revision other than `main`. The `sourceRepos` of a tenant project (a name derived from a `platform/tenancy/tenants/<name>.yaml` file stem) are the OCI chart repository and are skipped here; `platform_tenancy.py check` (TN011) pins them exactly. ApplicationSet `services` reads the service repositories and is skipped too; TN015 pins the whole object. |
 | PT008 | A project is not named `platform-root`, `addon-<dir>`, `platform-tenancy` or a tenant project derived from the catalog (`<name>`, `<name>-test` and, for `kafka: true`, `<name>-kafka`, `<name>-test-kafka`), uses a glob character (`* ? [ ] { } !`) in any string except its description or a `Namespace` kind outside `platform-tenancy` and `addon-namespaces` (the only projects that may hold it, the latter only by exact name, see PT014), has destinations other than exactly its own namespace on the in-cluster server (extra namespaces only via `ADDON_EXTRA_NAMESPACES`), or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. The root and add-on rules apply first, so a tenant file whose stem collides with an `addon-*` project name still gets the add-on rules. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
-| PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. For a local chart without upstream the base and each environment's merged `image.repository`, `image.tag` and `image.digest` must equal a pinned image, so pin drift fails even while the add-on is disabled. Only the add-on `namespaces` may have no image. |
+| PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Prune=false,Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. For a local chart without upstream the base and each environment's merged `image.repository`, `image.tag` and `image.digest` must equal a pinned image, so pin drift fails even while the add-on is disabled. Only the add-on `namespaces` may have no image. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
 | PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons`, `services` and `tenancy` (`platform_tenancy.py` checks the shape of `tenancy` with TN013 and of `services` with TN015), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
 | PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
 | PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` or `ADDON_EXTRA_NAMESPACES` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace or, outside its own namespace, anything but these RBAC objects. Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
-| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts`, `argo-rollouts-crm`, `status-page` and `cluster-view` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid` and `kafka-tenant.yaml` there the annotation `argocd.argoproj.io/tracking-id`) also fails. |
+| PT012 | A kustomization under `platform/projects`, `platform/applicationsets` or `platform/root/<env>` has a key other than `apiVersion`, `kind`, `resources` (overlays also `patches`, whose entries have only `target` and `patch`), or its `resources` differ from the local files (a URL, `..` or an extra entry fails). A file in `projects/` that is not an AppProject, one in `applicationsets/` that is not an ApplicationSet, an unexpected file under `platform/root`, or an `argoproj.io` object elsewhere under `platform/` (only vendored subcharts under `platform/addons/<dir>/charts/` and the Helm templates under `platform/tenancy/templates/` are excepted, the latter because `platform_tenancy.py check` validates their render; the argocd `templates/` is not, because bootstrap applies its render directly; the `templates/` of every other add-on is exempt from YAML parsing but is scanned as text, and any `argoproj.io`, `AppProject`, `Application` or `ApplicationSet` in it also fails; only `templates/rbac.yaml` of `argo-rollouts`, `argo-rollouts-crm`, `status-page` and `cluster-view` may have the line `- apiGroups: [argoproj.io]`, whose rules PT015 pins, and `load-jobs.yaml` of `admission-policies` the label `analysisrun.argoproj.io/uid`, and `stateful-delete.yaml` there the annotation `argocd.argoproj.io/sync-options`, and `kafka-tenant.yaml` there the annotation `argocd.argoproj.io/tracking-id`) also fails. |
 | PT017 | A part of the status page or of the uptime page is on in the merged prod values: `enabled` of `status-page` or `uptime-page`, one of their namespaces, `statusPage.enabled` or `uptimePage.enabled` of `cloudflared`, or `argo-cd.statusPageReader.enabled` of `argocd` (`TEST_ONLY_SWITCHES`). A switch that is set must be a literal `false`; `null`, `0` and `"false"` fail. |
+| PT018 | With `check --helm <helm>`: an add-on, rendered with `enabled=true` for test or prod, brings a node autoscaler (an image or an API group of one). The cluster grows only by a reviewed stack change: [Grow rule](runbooks/grow-rule.md). A HorizontalPodAutoscaler is allowed. |
 
 ## Local end-to-end run
 
@@ -430,7 +431,8 @@ To add a namespace, in one pull request:
 Both Applications sync at the same time. If the add-on comes first, its sync
 fails and Argo CD retries it (five times, 5 seconds doubling), by which time the
 namespace exists. Turning an entry off or removing it leaves the live namespace
-in place; delete it by hand when it is empty.
+in place; delete it by hand when it is empty, with an
+[approval](admission-policies.md#deleting-what-holds-data).
 
 An add-on that needs another namespace, such as `kube-system`, sets it in its
 chart values and lists it in `ADDON_EXTRA_NAMESPACES` and in its project.
@@ -513,7 +515,7 @@ those of the environment, for example `values-test.yaml`.
 | Step | Change | Check |
 | --- | --- | --- |
 | 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
-| 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs only step 1 | A test alert arrives |
+| 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs step 1 and the reviewed change of the checks that is named there | A test alert arrives |
 | 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
 | 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |
@@ -680,7 +682,8 @@ and queries that succeed. Not covered: header routes and the features in the tab
    Application stays OutOfSync because of the kept CRDs.
 3. Leave the entry in `platform/addons/namespaces` on, or accept that the
    `namespaces` Application stays OutOfSync: the Namespace has `Prune=false`, so no
-   sync removes it. Delete it by hand when it is empty.
+   sync removes it. Delete it by hand when it is empty, with an
+   [approval](admission-policies.md#deleting-what-holds-data).
 
 ### If the first sync fails
 
@@ -765,13 +768,14 @@ annotation and a `charts/` directory; PT009 and PT012 apply as described above.
 `platform/addons/cloudflared` is the first such add-on (issue 751). It is enabled
 in test and prod, where first boot created the tunnel token Secret; `local` sets
 `enabled: false` and renders nothing. Its project
-`addon-cloudflared` allows only Deployment, PodDisruptionBudget and NetworkPolicy
+`addon-cloudflared` allows only Deployment, Service, PodDisruptionBudget and NetworkPolicy
 in the `cloudflared` namespace, which first boot creates. Its helm-unittest suite
 (`platform/addons/cloudflared/tests`) runs in `make test-platform-tenancy` with
 the pinned helm and helm-unittest. The NetworkPolicy allows kube-dns, tunnel
 egress and TCP 8000 to the Traefik pods of namespace `edge`. With
 `statusPage.enabled` it also allows TCP 8080 to the pods of `status-page`, and with
-`uptimePage.enabled` or `clusterView.enabled` to those of `uptime-page` or `cluster-view`. Kubelet
+`uptimePage.enabled` or `clusterView.enabled` to those of `uptime-page` or `cluster-view`. It admits only vmagent, to the
+metrics Service on TCP 2000. Kubelet
 probes rely on k3s kube-router accepting node-local sources.
 
 `platform/addons/holding-page` is the second plain local chart (issue 772,
@@ -784,12 +788,17 @@ Deployment, PodDisruptionBudget, NetworkPolicy, RoleBinding and Gateway API
 test cluster behind Cloudflare Access, on only in test and refused in prod (PT017). Its project may write only a Role and RoleBinding outside its own namespace, and
 PT015 pins them; see [status page](status-page.md).
 
-`platform/addons/uptime-page` is the fourth (issue 475): the public uptime page, on only in
+`platform/addons/flags` is the fourth (issue 331): the relay for feature flags, off
+everywhere. Its project `addon-flags` allows ConfigMap, Service, Deployment,
+NetworkPolicy, ServiceMonitor and PrometheusRule in the `flags` namespace, and no route
+or RBAC; see [feature flags](feature-flags.md).
+
+`platform/addons/uptime-page` is the fifth (issue 475): the public uptime page, on only in
 test and refused in prod (PT017). Its project allows ConfigMap, Service, Deployment,
 NetworkPolicy and PersistentVolumeClaim in its own namespace, and no RBAC; see
 [uptime page](uptime-page.md).
 
-`platform/addons/cluster-view` is the fifth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
+`platform/addons/cluster-view` is the sixth (issue 375): the read-only cluster view for the admins and their agents behind Cloudflare
 Access, on in test and in prod. Its project allows Deployment, Service, ServiceAccount and NetworkPolicy in its own
 namespace, and one ClusterRole with its binding, which PT015 pins; see [looking into the clusters](kube-access.md).
 

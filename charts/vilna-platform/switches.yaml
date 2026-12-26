@@ -72,6 +72,7 @@ switches:
           mode: Deny
           images: {mode: Deny}
           hygiene: {mode: Deny}
+          statefulDelete: {mode: Deny}
   # Also judges what the client runs beside the platform, such as a network plugin.
   platform-images:
     default: Audit
@@ -95,4 +96,16 @@ switches:
   autoscaler: {default: none, choices: {}}
   backup-s3: {default: none, choices: {}, pending: "S2.5 and S2.6 (databases)"}
   messaging: {default: none, choices: {}, pending: "S7.10 (Kafka is not in the bundle)"}
-  flags-retriever: {default: none, choices: {}, pending: "S9.6 (feature flags)"}
+  flags-retriever:
+    default: configmap
+    choices:
+      github:
+        component: flags
+        values:
+          retriever:
+            kind: github
+            tokenSecret: flags-github
+            sources:
+              - {repository: client/website, branch: main, path: deploy/flags/prod.yaml}
+            # Removes the flag files of the values file.
+            definitions: null

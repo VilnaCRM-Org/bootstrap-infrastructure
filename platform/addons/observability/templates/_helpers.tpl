@@ -26,8 +26,11 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if ne (toJson $names) (toJson $operator.watchNamespaces) -}}
 {{- fail (printf "victoria-metrics-operator.watchNamespaces must be exactly %s" (toJson $names)) -}}
 {{- end -}}
-{{- if ne (toString .Values.alertmanager.receiver) "none" -}}
-{{- fail "alertmanager.receiver must be set to none, the only receiver so far" -}}
+{{- if not (has (toString .Values.alertmanager.receiver) (list "none" "slack")) -}}
+{{- fail "alertmanager.receiver must be set to none or slack" -}}
+{{- end -}}
+{{- if and (eq .Values.alertmanager.receiver "slack") (not (regexMatch "^#[a-z0-9_-]+$" .Values.alertmanager.slack.channel)) -}}
+{{- fail "alertmanager.receiver slack needs slack.channel such as #alerts" -}}
 {{- end -}}
 {{- $services := list -}}
 {{- range .Values.services -}}
@@ -47,6 +50,26 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if not (regexMatch "^[1-9][0-9]*d$" (toString .Values.metrics.retention)) -}}
 {{- fail "metrics.retention must be a number of days such as 7d" -}}
 {{- end -}}
+{{- if and (or .Values.alertmanager.heartbeat.enabled .Values.alertmanager.testAlert) (not .Values.services) -}}
+{{- fail "alertmanager.heartbeat and testAlert need at least one entry in services, which brings the rules" -}}
+{{- end -}}
+{{- end -}}
+
+{{/* `true` when the namespace is in `targets`, else empty. */}}
+{{- define "observability.hasTarget" -}}
+{{- range .root.Values.targets }}{{ if eq .namespace $.namespace }}true{{ end }}{{ end -}}
+{{- end -}}
+
+{{/* The Secrets with the addresses of the receivers, as a JSON list. */}}
+{{- define "observability.receiverSecrets" -}}
+{{- $names := list -}}
+{{- if .Values.alertmanager.heartbeat.enabled -}}
+{{- $names = append $names .Values.alertmanager.heartbeat.secretName -}}
+{{- end -}}
+{{- if eq .Values.alertmanager.receiver "slack" -}}
+{{- $names = append $names .Values.alertmanager.slack.secretName -}}
+{{- end -}}
+{{- toJson $names -}}
 {{- end -}}
 
 {{/* metrics.storage in bytes. */}}
@@ -100,4 +123,29 @@ so the result is absent and never 0.
 */}}
 {{- define "observability.errorRatio" -}}
 (sum(rate({{ .metric }}{ {{- .selector }},code=~"5.."}[{{ .window }}])) or vector(0)) / (sum(rate({{ .metric }}{ {{- .selector }}}[{{ .window }}])) > 0)
+{{- end -}}
+
+{{/*
+A dashboard of Perses from the short form in `dashboards/`: rows of panels, each with a
+unit and its queries. Four panels share the 24 columns of a row, two per line.
+*/}}
+{{- define "observability.dashboard" -}}
+{{- $panels := dict -}}
+{{- $layouts := list -}}
+{{- range $r, $row := .source.rows -}}
+{{- $items := list -}}
+{{- range $p, $panel := $row.panels -}}
+{{- $queries := list -}}
+{{- range $panel.queries -}}
+{{- $plugin := dict "kind" "PrometheusTimeSeriesQuery" "spec" (dict "query" .expr "seriesNameFormat" .legend) -}}
+{{- $queries = append $queries (dict "kind" "TimeSeriesQuery" "spec" (dict "plugin" $plugin)) -}}
+{{- end -}}
+{{- $chart := dict "kind" "TimeSeriesChart" "spec" (dict "legend" (dict "position" "bottom") "yAxis" (dict "min" 0 "format" (dict "unit" $panel.unit))) -}}
+{{- $key := printf "r%dp%d" $r $p -}}
+{{- $_ := set $panels $key (dict "kind" "Panel" "spec" (dict "display" (dict "name" $panel.title) "plugin" $chart "queries" $queries)) -}}
+{{- $items = append $items (dict "x" (mul 12 (mod $p 2)) "y" (mul 8 (div $p 2)) "width" 12 "height" 8 "content" (dict "$ref" (printf "#/spec/panels/%s" $key))) -}}
+{{- end -}}
+{{- $layouts = append $layouts (dict "kind" "Grid" "spec" (dict "display" (dict "title" $row.title "collapse" (dict "open" true)) "items" $items)) -}}
+{{- end -}}
+{{- toYaml (dict "kind" "Dashboard" "metadata" (dict "name" .name "project" "platform") "spec" (dict "display" (dict "name" .source.title) "duration" "6h" "refreshInterval" "1m" "panels" $panels "layouts" $layouts)) -}}
 {{- end -}}
