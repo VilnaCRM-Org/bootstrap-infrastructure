@@ -2248,7 +2248,7 @@ LIVE_KINDS = (
 )
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
-    ("t24-kafka.yaml", "fixture-t24-kafka"),
+    ("t24-kafka.yaml", "fixture-t24-test-kafka"),
 )
 ESCAPE_KINDS = (
     "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"

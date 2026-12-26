@@ -607,7 +607,7 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
     assert (
         "e2e: namespace identity labels select one namespace per tenant and env" in out
     )
-    assert "fixture-t18 rejected" in out and "fixture-t24-kafka synced" in out
+    assert "fixture-t18 rejected" in out and "fixture-t24-test-kafka synced" in out
     assert "e2e: admission privileged pod rejected" in out
     artifact = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
     assert artifact[0] == (
@@ -870,7 +870,7 @@ def test_a_project_case_that_syncs_fails(env: Env, capsys: Any) -> None:
 def test_a_positive_control_that_never_syncs_fails(env: Env, capsys: Any) -> None:
     env.lab.synced = {"fixture-t24-ns"}
     assert env.run() == 1
-    assert "fixture-t24-kafka did not sync" in capsys.readouterr().err
+    assert "fixture-t24-test-kafka did not sync" in capsys.readouterr().err
 
 
 def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None:

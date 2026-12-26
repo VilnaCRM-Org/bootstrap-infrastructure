@@ -413,6 +413,24 @@ def test_the_e2e_covers_every_service_with_a_declaration() -> None:
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+def test_the_tenancy_drill_syncs_the_job_of_the_library(tmp_path: Path) -> None:
+    """The policy vilna-kafka-tenant admits no other Job, so an old copy fails there."""
+    chart = tmp_path / "consumer"
+    shutil.copytree(ROOT / "tests/charts/vilna-service-consumer", chart)
+    library = chart / "charts" / "vilna-service"
+    shutil.copytree(ROOT / "charts/vilna-service", library, dirs_exist_ok=True)
+    values = ROOT / "tests/fixtures/platform/messaging/notification-service.yaml"
+    argv = ["helm", "template", "x", str(chart), "--namespace", "kafka-test"]
+    argv += ["--values", str(values)]
+    text = subprocess.run(argv, check=True, capture_output=True, text=True).stdout
+    text = text.replace("notification-service", "fixture-t24")
+    jobs = [i for i in yaml.safe_load_all(text) if i and i["kind"] == "Job"]
+    fixture = load("tests/fixtures/platform/tenancy/src/t24-kafka/job.yaml")
+    assert fixture["metadata"]["name"] == jobs[0]["metadata"]["name"]
+    assert fixture["spec"] == {**jobs[0]["spec"], "suspend": True}
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
     argv = ["helm", "template", "kafka", str(KAFKA), "--set", "enabled=true"]
     argv += ["--values", str(KAFKA / "values-prod.yaml")]
