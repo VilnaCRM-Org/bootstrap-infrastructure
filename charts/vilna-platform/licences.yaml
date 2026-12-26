@@ -33,6 +33,11 @@ images:
   docker.io/nginxinc/nginx-unprivileged: {licence: BSD-2-Clause, bundle: false, reason: "Uptime page of our own services"}
   ghcr.io/twin/gatus: {licence: Apache-2.0, bundle: false, reason: "Uptime page of our own services"}
   ghcr.io/skyhook-io/radar: {licence: Apache-2.0, bundle: false, reason: "Read-only view of our own clusters"}
+  ghcr.io/cloudnative-pg/cloudnative-pg: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/postgresql: {licence: PostgreSQL, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/pgbouncer: {licence: ISC, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar: {licence: Apache-2.0 AND GPL-3.0-only, bundle: false, reason: "Databases of our own backend services; it contains Barman"}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}
