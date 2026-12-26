@@ -1,0 +1,17 @@
+# expect-error: vilna-service: kafka.acls: user-service on topic iam.events.v1: a topic of another service needs the pattern literal
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  kafka:
+    enabled: true
+    topics:
+      - {name: user.events.v1, partitions: 3}
+    users:
+      - {name: user-service, producerByteRate: 10485760, consumerByteRate: 10485760}
+    acls:
+      - {user: user-service, type: topic, name: iam.events.v1, pattern: prefixed, operations: [Read]}
+    sealedUsers:
+      platform: {user-service: AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA}
+      service: {}

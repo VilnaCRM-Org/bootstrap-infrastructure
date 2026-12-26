@@ -17,7 +17,7 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 | S22.1 (#602) Manual restore drill, measured RTO | Waits, then needs live | #905 and the first backup in test. Then one run of the drill by hand gives the time ([PostgreSQL restore](../../docs/runbooks/postgresql-restore.md)) |
 | S22.2 (#603) Drill check script | Done | `restore_drill.py check` compares two clusters: rows, checksum and a smoke query for each database. An unreachable one fails. 100 % branch coverage, tried against PostgreSQL 19 |
 | S22.3 (#604) Weekly CronJob | Code done, off | The chart `charts/restore-drill`, both drills (newest state, and 13 days 23 hours). Tried on k3d with the chart of #905. Open: the move into the add-on after #905, the switch, and the issue and page for a failed drill (S9.11, #478) |
-| S22.4 (#605) Runbook inventory | Code done | [Inventory](../../docs/runbooks/README.md) and `make test-runbooks`; the unit tests fail on a dead link, a missing owner or an unknown command. Open: Kafka comes with #902, and no runbook has a live drill date |
+| S22.4 (#605) Runbook inventory | Code done | [Inventory](../../docs/runbooks/README.md) and `make test-runbooks`; the unit tests fail on a dead link, a missing owner or an unknown command. Open: no runbook has a live drill date |
 
 ## E29 k3s operations (#332)
 
@@ -29,7 +29,7 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 | S29.4 (#641) Node-loss drill on prod | Needs live or owner | A person stops real servers. With the data services it waits for #902 and #905 |
 | S29.5 (#642) k3s upgrade | Code done | [Runbook](../../docs/runbooks/k3s-upgrade.md); upgrade and both ways back tried. Open: the first live upgrade of test. Possible now: a record of an upgrade, so that a server can join afterwards (RI016). Prod must wait for it. Proposed: no controller for four servers |
 | S29.6 (#643) Grow rule | Code done | [Runbook](../../docs/runbooks/grow-rule.md), a fourth server joined and left in containers, and CI refuses an autoscaler (PT018). The criterion names the test cluster, but a second server there would be bought |
-| S29.7 (#644) Kafka failure drill | Waits | #902, whose session owns it |
+| S29.7 (#644) Kafka failure drill | Done on k3d, live open | [Record](../issue-330-kafka-valkey/story-record.md) (S27.5). Open: Kafka is off, so no drill on a live cluster |
 | S29.8 (#645) Site-loss runbook | Code done | [Runbook](../../docs/runbooks/site-loss.md) with the records and the order. Open: new servers with new ids (see S29.3), the move of the services to a restored database, and the time of the rebuild from S1.13 (#394), which was not measured |
 
 ## E38 Hosting on Contabo (#367)

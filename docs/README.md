@@ -194,6 +194,10 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Platform tenancy](platform-tenancy.md) describes the tenant catalog, the
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
+- [Kafka](kafka.md) describes the event bus, who owns which topic, the event
+  envelope and the drills. It is off in test and prod.
+- [Valkey](valkey.md) describes the cache and the notification history. It is
+  off in test and prod.
 - [Observability](observability.md) describes the metrics store, where request
   metrics come from, every alert, the dashboards, the memory budget and how to enable it.
 - [Platform guardrails](platform-guardrails.md) describes the gates for RBAC, stateful objects,

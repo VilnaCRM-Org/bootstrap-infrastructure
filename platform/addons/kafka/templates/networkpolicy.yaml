@@ -1,0 +1,85 @@
+{{- if .Values.enabled }}
+# Everything is denied but these paths. The pods of the services also need the label
+# vilna.io/egress-kafka (platform/tenancy). Kubelet probes come from the node, which
+# kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kafka.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              vilna.io/tier: service
+              vilna.io/env: {{ .Values.clientEnv }}
+          podSelector:
+            matchLabels:
+              vilna.io/egress-kafka: "true"
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kafka-provision
+      ports:
+        - protocol: TCP
+          port: 9093
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.selector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9094
+        - protocol: TCP
+          port: 9095
+  egress:
+    {{- include "kafka.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.selector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9094
+        - protocol: TCP
+          port: 9095
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-provision
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kafka-provision
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "kafka.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.selector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9093
+{{- end }}

@@ -1,0 +1,73 @@
+# vmalert-tool tests of platform/addons/observability/templates/messaging.yaml with
+# messaging-values.yaml: three brokers that need two, and a cache of two that needs one.
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: one lost broker is a warning after 10 minutes, two are critical after one (S27.5)
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="kube-state-metrics"}
+        values: 1x120
+      - series: kube_pod_status_ready{namespace="observability",exported_namespace="kafka",exported_pod="kafka-0",condition="true"}
+        values: 1x120
+      - series: kube_pod_status_ready{namespace="observability",exported_namespace="kafka",exported_pod="kafka-1",condition="true"}
+        values: 1x20 0x100
+      - series: kube_pod_status_ready{namespace="observability",exported_namespace="kafka",exported_pod="kafka-2",condition="true"}
+        values: 1x50 0x70
+      # A pod of another namespace never counts.
+      - series: kube_pod_status_ready{namespace="website",exported_namespace="kafka",exported_pod="kafka-9",condition="true"}
+        values: 1x120
+      - series: kube_pod_status_ready{namespace="observability",exported_namespace="valkey",exported_pod="valkey-0",condition="true"}
+        values: 1x120
+      - series: kube_pod_status_ready{namespace="observability",exported_namespace="valkey",exported_pod="valkey-1",condition="true"}
+        values: 1x120
+    alert_rule_test:
+      - {eval_time: 18m, groupname: messaging, alertname: MessagingPodNotReady, exp_alerts: []}
+      - {eval_time: 45m, groupname: messaging, alertname: MessagingUnavailable, exp_alerts: []}
+      - eval_time: 45m
+        groupname: messaging
+        alertname: MessagingPodNotReady
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: kafka, workload: kafka}
+            exp_annotations:
+              summary: Fewer than 3 pods of kafka/kafka are ready for 10 minutes. One more loss may stop it.
+      - eval_time: 60m
+        groupname: messaging
+        alertname: MessagingUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: kafka, workload: kafka}
+            exp_annotations:
+              summary: Fewer than 2 pods of kafka/kafka are ready, so it refuses writes.
+
+  - name: pods that are gone count as not ready, but a silent exporter gives no false alarm
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="kube-state-metrics"}
+        values: 1x30 0x30
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: messaging
+        alertname: MessagingUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: kafka, workload: kafka}
+            exp_annotations:
+              summary: Fewer than 2 pods of kafka/kafka are ready, so it refuses writes.
+          - exp_labels: {severity: critical, namespace: valkey, workload: valkey}
+            exp_annotations:
+              summary: Fewer than 1 pods of valkey/valkey are ready, so it refuses writes.
+      - {eval_time: 45m, groupname: messaging, alertname: MessagingUnavailable, exp_alerts: []}
+
+  - name: a pod in a restart loop is reported
+    interval: 1m
+    input_series:
+      - series: kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="valkey",exported_pod="valkey-0",container="valkey"}
+        values: 0+1x30
+    alert_rule_test:
+      - eval_time: 20m
+        groupname: messaging
+        alertname: MessagingPodRestarts
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: valkey, workload: valkey}
+            exp_annotations:
+              summary: A pod of valkey/valkey restarted more than 3 times in an hour.

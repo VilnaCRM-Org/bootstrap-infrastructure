@@ -1,0 +1,4 @@
+# The entries of prod for the day when Kafka and Valkey are on (docs/kafka.md, "Turn it on").
+messaging:
+  - {namespace: kafka, name: kafka, replicas: 3, minReady: 2}
+  - {namespace: valkey, name: valkey, replicas: 2, minReady: 1}

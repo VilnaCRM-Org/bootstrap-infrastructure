@@ -55,6 +55,7 @@
     "edge": "platform",
     "flags": "platform",
     "holding-page": "platform",
+    "kafka": "platform",
     "monitoring-crds": "platform",
     "namespaces": "platform",
     "observability": "platform",
@@ -62,6 +63,7 @@
     "replicator": "platform",
     "sealed-secrets": "platform",
     "status-page": "platform",
-    "uptime-page": "platform"
+    "uptime-page": "platform",
+    "valkey": "platform"
   }
 }

@@ -1,0 +1,46 @@
+{{- if and .Values.enabled .Values.messaging }}
+# Kafka and Valkey (docs/kafka.md, docs/valkey.md): how many of their pods are ready. The
+# probes ask the port of the clients, so a ready pod serves. Replicas that are out of sync
+# and the use of memory need metrics of the servers, which nothing exports yet.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: messaging
+spec:
+  groups:
+    - name: messaging
+      rules:
+        {{- range .Values.messaging }}
+        {{- $pods := printf "namespace=\"observability\",exported_namespace=\"%s\",exported_pod=~\"%s-[0-9]+\"" .namespace .name }}
+        {{- $ready := printf "(count(kube_pod_status_ready{%s,condition=\"true\"} == 1) or vector(0))" $pods }}
+        {{- $measured := "and on () max(up{namespace=\"observability\",job=\"kube-state-metrics\"}) == 1" }}
+        - alert: MessagingUnavailable
+          expr: {{ printf "%s < %d %s" $ready (int .minReady) $measured | toJson }}
+          for: 1m
+          labels:
+            namespace: {{ .namespace }}
+            workload: {{ .name }}
+            severity: critical
+          annotations:
+            summary: Fewer than {{ .minReady }} pods of {{ .namespace }}/{{ .name }} are ready, so it refuses writes.
+        {{- if gt (int .replicas) (int .minReady) }}
+        - alert: MessagingPodNotReady
+          expr: {{ printf "%s < %d %s" $ready (int .replicas) $measured | toJson }}
+          for: 10m
+          labels:
+            namespace: {{ .namespace }}
+            workload: {{ .name }}
+            severity: warning
+          annotations:
+            summary: Fewer than {{ .replicas }} pods of {{ .namespace }}/{{ .name }} are ready for 10 minutes. One more loss may stop it.
+        {{- end }}
+        - alert: MessagingPodRestarts
+          expr: {{ printf "max(increase(kube_pod_container_status_restarts_total{%s}[1h])) > 3" $pods | toJson }}
+          labels:
+            namespace: {{ .namespace }}
+            workload: {{ .name }}
+            severity: warning
+          annotations:
+            summary: A pod of {{ .namespace }}/{{ .name }} restarted more than 3 times in an hour.
+        {{- end }}
+{{- end }}

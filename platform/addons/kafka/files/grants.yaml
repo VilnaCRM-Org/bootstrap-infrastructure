@@ -1,0 +1,38 @@
+# Who owns which names in Kafka, and who may read a topic of somebody else. The
+# kafka-provision Job refuses everything that is not here (docs/kafka.md, "Names").
+# Rendered into the ConfigMap kafka-grants. Two owners never share a name or a prefix.
+owners:
+  user-service:
+    topicPrefixes: [user.]
+    # Without a version in its name, because the service already uses it.
+    topics: [notifications]
+    users: [user-service]
+    groupPrefixes: [user-service]
+  core-service:
+    topicPrefixes: [core.]
+    users: [core-service]
+    groupPrefixes: [core-service]
+  api-gateway-service:
+    topicPrefixes: [iam.]
+    users: [iam-control, iam-gateway, iam-gateway-bootstrap, iam-control-probe]
+    groupPrefixes: [iam-]
+    transactionalPrefixes: [iam-]
+  notification-service:
+    topicPrefixes: [notification.]
+    users: [notification-service]
+    groupPrefixes: [notification-]
+# Read access to a topic of another service. `operations` is a subset of Read and
+# Describe, never more; `consumer` is the user and `group` the consumer group.
+grants:
+  - consumer: notification-service
+    topic: iam.events.v1
+    operations: [Read, Describe]
+    group: notification-history
+  - consumer: notification-service
+    topic: notifications
+    operations: [Read, Describe]
+    group: notification-history
+  - consumer: iam-control
+    topic: user.events.v1
+    operations: [Read, Describe]
+    group: iam-control-user-events

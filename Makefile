@@ -104,9 +104,11 @@ test-policy: ## Test the Contabo pre-apply guard, which every apply must pass, a
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='$(POLICY_COVERAGE_INCLUDE)' --fail-under=100
 
 .PHONY: test-platform-versions
-test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform.
+test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform; check the event envelope of contracts/ and that it changes only additively.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py ci \
 		--repo-root . --output-dir .artifacts/platform-versions \
+		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_event_envelope.py \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
 
 PLATFORM_REMOVAL_APPROVED ?= false
@@ -140,7 +142,7 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	docker run --rm --network none -v "$(CURDIR)/.artifacts/platform-library-chart/queries:/rules:ro" \
 		$(ANALYSIS_VMALERT_TOOL_IMAGE) unittest --files=/rules/analysis_test.yaml
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py tests/unit/test_platform_flags.py tests/unit/test_platform_budget.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py tests/unit/test_platform_flags.py tests/unit/test_platform_budget.py tests/unit/test_platform_event_envelope.py tests/unit/test_platform_messaging.py tests/unit/test_platform_messaging_e2e.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 OBSERVABILITY_RULES = .artifacts/observability
@@ -157,9 +159,9 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and 
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
 		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_budget.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_budget.py,scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED010).
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED010).
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
@@ -174,6 +176,12 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 		--tests tests/fixtures/platform/observability/certificates_test.yaml
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/local:/rules:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/rules/certificates_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env prod --out $(OBSERVABILITY_RULES)/messaging/rules.yaml \
+		--values tests/fixtures/platform/observability/messaging-values.yaml \
+		--tests tests/fixtures/platform/observability/messaging_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/messaging:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/messaging_test.yaml
 	docker run --rm --network none -v "$(CURDIR)/platform/addons/uptime-page/files:/etc/uptime-page:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/uptime-page:/test:ro" --read-only --cap-drop ALL \
 		--user 65532:65532 --tmpfs /tmp:size=4m,mode=1777 --entrypoint sh $(UPTIME_PROXY_IMAGE) /test/proxy_test.sh
@@ -183,7 +191,7 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/flags:/rules:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/rules/flags_test.yaml
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
-		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values tests/fixtures/platform/observability/messaging-values.yaml
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_budget.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
@@ -197,6 +205,10 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind, or canary for the measured canary on k3d (about an hour).
 	uv run python ./scripts/platform_tree.py e2e --cluster $(if $(filter canary,$(CLUSTER)),k3d --canary,$(CLUSTER))
+
+.PHONY: test-platform-messaging
+test-platform-messaging: ## Run the drills of Kafka and Valkey on a disposable k3d cluster with three nodes (needs Docker and about 6 GB of memory; see docs/kafka.md).
+	uv run python ./scripts/platform_messaging_e2e.py
 
 test-ruff: ## Run Ruff lint and format checks against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi scripts tests

@@ -71,7 +71,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. Open: an owner label on the workloads of the add-ons. In most upstream charts it can only be set together with the label of the pods, so it would restart pods of prod: for a pull request of its own. The cost-center label is a proposed drop |
 | S36.40 (#722) Cost delta | Done | This pull request: the monthly difference on pull requests that change `pulumi/clusters`, with the cap enforced. Owner: confirm that Contabo charges no egress |
 | S36.41 (#723) Reviewer for prod | Waits | `user-service` and the gateway |
-| S36.42 (#724) Valkey TLS and AUTH | Waits | The session on Valkey |
+| S36.42 (#724) Valkey TLS and AUTH | Code done, off | [Valkey](../../docs/valkey.md) requires TLS and a password for each user. Open: the owner turns it on |
 | S36.43 (#725) PostgreSQL audit log | Waits | The session on databases, and S9.3 |
 | S36.44 (#726) Availability record | Waits | The databases and the signature of the owner |
 

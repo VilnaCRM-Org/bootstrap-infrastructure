@@ -3,6 +3,7 @@ templates:
   - templates/alerting.yaml
   - templates/certificates.yaml
   - templates/kube-state-metrics.yaml
+  - templates/messaging.yaml
   - templates/metrics.yaml
   - templates/networkpolicy.yaml
   - templates/rbac.yaml
@@ -357,3 +358,38 @@ tests:
     template: templates/rules.yaml
     asserts:
       - failedTemplate: {errorMessage: metrics.storage must be a whole number of Gi such as 10Gi}
+  - it: without messaging there is no alert about Kafka or Valkey
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/messaging.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: messaging gives kube-state-metrics a Role there and brings the alerts
+    values: [../values.yaml, ../values-prod.yaml, ../../../../tests/fixtures/platform/observability/messaging-values.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --namespaces=website,crm,kafka,valkey
+        template: templates/kube-state-metrics.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --metric-allowlist=kube_pod_container_status_restarts_total,kube_pod_status_ready
+        template: templates/kube-state-metrics.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 6}
+        template: templates/messaging.yaml
+  - it: messaging refuses an impossible number of ready pods
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/metrics.yaml
+    set:
+      messaging: [{namespace: kafka, name: kafka, replicas: 1, minReady: 2}]
+    asserts:
+      - failedTemplate: {errorPattern: minReady of kafka/kafka must be between 1 and replicas}
+  - it: messaging needs kube-state-metrics
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/metrics.yaml
+    set:
+      services: []
+      messaging: [{namespace: kafka, name: kafka, replicas: 1, minReady: 1}]
+    asserts:
+      - failedTemplate: {errorPattern: messaging needs an entry in services}

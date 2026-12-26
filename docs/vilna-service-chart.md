@@ -8,12 +8,13 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.8.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.9.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
-PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), and 0.8.0 adds
-absolute limits for a canary and `canary.fastRollbackMinutes`.
+PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
+absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.9.0 adds
+`kafka` (S7.6).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -123,6 +124,14 @@ must name the current library version.
 | `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
+| `kafka` | object | yes | Default `enabled: false`. See [Topics, users and ACLs in Kafka](#topics-users-and-acls-in-kafka-s76). Rules VS36 to VS42. |
+| `kafka.image` | object | yes | `repository` and `digest` of the add-on Kafka. The admission policy admits only this one. |
+| `kafka.topicPrefixes`, `.legacyTopics` | arrays | yes | Beginnings of the topic names (empty: the name without `-service` and a dot), and topics that have no version in their name. |
+| `kafka.topics[]` | array | yes | `name`, `partitions` (1 to 99) and `config`, a map of strings with the allowed topic settings. |
+| `kafka.users[]` | array | yes | `name`, `producerByteRate` and `consumerByteRate` in bytes per second and broker. |
+| `kafka.acls[]` | array | yes | `user`, `type` (`topic`, `group`, `transactional-id`, `cluster`), `name`, `pattern` (`literal` or `prefixed`) and `operations`. |
+| `kafka.grants` | array | yes | Only for a check before a release, see below. |
+| `kafka.sealedUsers.platform`, `.service` | objects | yes | Output of `kubeseal`, one key per user, for the namespace of Kafka and for that of the service. |
 | `config` | object | no | Up to 100 keys. Keys match `^[A-Za-z_][A-Za-z0-9_]{0,127}$`. Values are strings of at most 4096 characters; a YAML number such as `WORKERS: 4` is rejected, so quote it. Default empty. |
 | `configFiles` | array | yes | Default `[]`. Up to 16 entries `{key, mountPath}`, no other field. `key` follows the `config` key pattern and must be a key of `config` (VS18). `mountPath` follows the `runtimeConfig.mountPath` pattern: absolute, no `..` or `.` segment, and not under `/tmp`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/usr` or `/var`. See [Config files](#config-files-s714). |
 | `runtimeConfig` | object | yes | `enabled`, `command`, `env`, `mountPath`, `sizeLimit` and `resources` are required once set (all defaulted). See [Web services](#web-services-runtime-config-and-httproute). |
@@ -381,6 +390,13 @@ word. The effective container port is `containerPort`, or `port` when
 | VS33 | With `syntheticLoad.enabled` no `httpRoute.parentRefs` entry names the Gateway `syntheticLoad.gateway`. A public entry needs no `sectionName`. | `httpRoute.parentRefs must not name the Gateway %s/%s of syntheticLoad; the route of the visitors would count as load` |
 | VS34 | `canary.fastRollbackMinutes` needs `canary.trafficRouting.enabled`. | `canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests` |
 | VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`, and `analysis.latencyCapSeconds` is at least `analysis.maxLatencyFactor` times `analysis.latencyFloorSeconds`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` or `analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds` |
+| VS36 | In the namespaces `kafka` and `kafka-test`, `kafka.enabled` is true. | `the namespace %q belongs to Kafka; only a chart with kafka.enabled may be installed there` |
+| VS37 | With `kafka.enabled`, `name` has at most 50 characters. | `name %q is too long for the objects provision-<name> and kafka-user-<name>` |
+| VS38 | No topic and no user is declared twice. | `kafka.topics: %s is declared twice` or `kafka.users: %s is declared twice` |
+| VS39 | A topic begins with a prefix of the service and is named `<context>.<stream>.v<major>`, with `.retry` or `.dlq` after it if needed. `legacyTopics` are excepted. | `kafka.topics: %s does not begin with a prefix of %s (%s)` or `kafka.topics: %s must be named ...` |
+| VS40 | There is at least one user. A user has the name of the service or begins with one of its prefixes, and has a key in `sealedUsers.platform`. | `kafka.users is empty; ...`, `kafka.users: %s does not begin with a prefix of %s` or `kafka.sealedUsers.platform has no password of %s` |
+| VS41 | An ACL names a declared user and only operations that its type allows. On a topic of another service only a literal `Read` and `Describe`, and with `kafka.grants` only what is granted. | `kafka.acls: %s on %s %s: ...` |
+| VS42 | An ACL of the type `cluster` has the name `kafka-cluster` and the pattern `literal`. | `kafka.acls: %s on %s %s: the name must be kafka-cluster and the pattern literal` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -1007,6 +1023,44 @@ Copy the report into issue 476.
 own measurement with the same commands. And test and prod run on two clusters today, so the load of
 test shares only Cloudflare with prod. Measure again when they share the main cluster.
 
+## Topics, users and ACLs in Kafka (S7.6)
+
+A service that uses [Kafka](kafka.md) declares its topics, users and ACLs in its own chart.
+Argo CD installs the chart a second time in the namespace `kafka` (test: `kafka-test`). There
+the library renders only three objects: the ConfigMap with the declaration, the SealedSecret
+`kafka-user-<name>` with the passwords, and the Job `provision-<name>`, which applies them in
+every sync. In the namespace of the service nothing changes, except that
+`kafka.sealedUsers.service` adds the SealedSecret with the same passwords for the pods.
+
+```yaml
+vilna-service:
+  name: user-service
+  egress: {classes: [kafka]}
+  kafka:
+    enabled: true
+    topics:
+      - name: user.events.v1
+        partitions: 3
+        config: {retention.ms: "1209600000"}
+    users:
+      - {name: user-service, producerByteRate: 10485760, consumerByteRate: 10485760}
+    acls:
+      - {user: user-service, type: topic, name: user., pattern: prefixed, operations: [Read, Write, Describe]}
+      - {user: user-service, type: group, name: user-service, pattern: prefixed, operations: [Read]}
+    sealedUsers:
+      platform: {user-service: AgB...}
+      service: {user-service: AgC...}
+```
+
+The rules VS36 to VS42 find a mistake early. They are no protection, because a service can
+change its own chart: the Job compares every line with
+`platform/addons/kafka/files/grants.yaml`, and the admission policy `vilna-kafka-tenant`
+admits no other Job. To see before a release whether a foreign topic is granted, pass the key
+`grants` of that file as `kafka.grants`.
+
+The real catalog refuses `kafka: true` (TN001) until Kafka is switched on, so no service can
+use this in test or prod yet.
+
 ## Publish and consume the library chart (S7.11)
 
 `.github/workflows/library-chart-publish.yml` publishes the library to
@@ -1085,9 +1139,10 @@ cosign on the runner.
 | --- | --- | --- |
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
+| 0.9.0 | In the summary of the publish job after the merge | Adds `kafka` |
 
 A published version never changes. A service moves to a newer one with a pull request of
-its own. The website needs 0.8.0: with 0.7.0 its synthetic load does not fit the Gateway
+its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway
 of the edge.
 
 ### Upgrade from 0.7.0 to 0.8.0
@@ -1106,6 +1161,12 @@ of the edge.
 5. Leave `canary.fastRollbackMinutes` at 0.
 
 With the analysis and the load off, the manifests are the same as with 0.7.0.
+
+### Upgrade from 0.8.0 to 0.9.0
+
+Pin the version and its digest. Nothing else changes: with `kafka.enabled: false`, the
+default, the manifests are the same as with 0.8.0, except for the label `helm.sh/chart`. The
+class `valkey` of `platformObjects` also opens port 26379, for Sentinel.
 
 ### Deferred
 

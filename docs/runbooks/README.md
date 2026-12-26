@@ -22,7 +22,7 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | Sealing key custody and rotation | [cluster-secrets.md](../cluster-secrets.md#custody-record) | `@Kravalg` | never | never |
 | First-serve rollback | [release-drills.md](../release-drills.md#drill-3-rollback-during-a-canary) | `@Kravalg` | never | never |
 | Close-out | [m-web-closing.md](../m-web-closing.md) | `@Kravalg` | never | never |
-| Kafka restore | not written: comes with `docs/kafka.md` of #902 | `@Kravalg` | never | never |
+| Kafka restore | [kafka.md](../kafka.md#recovery) | `@Kravalg` | never | never |
 | Client install | [client-install.md](../client-install.md) | `@Kravalg` | never | 2026-12-23 |
 | etcd restore, cluster of a client | [etcd-restore.md](etcd-restore.md) | `@Kravalg` | never | never |
 | Sealing key, cluster of a client | [sealing-key.md](sealing-key.md) | `@Kravalg` | never | never |

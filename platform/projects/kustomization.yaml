@@ -18,6 +18,8 @@ resources:
   - addon-replicator.yaml
   - addon-holding-page.yaml
   - addon-status-page.yaml
+  - addon-kafka.yaml
+  - addon-valkey.yaml
   - addon-uptime-page.yaml
   - addon-cluster-view.yaml
   - platform-tenancy.yaml
