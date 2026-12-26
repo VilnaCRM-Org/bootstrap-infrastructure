@@ -445,7 +445,7 @@ yourself. Neither path has been tested on a client cluster yet.
 The class table in `templates/_networkpolicy.tpl` equals `classes` in
 `platform/tenancy/values.yaml`; `tests/unit/test_vilna_service_egress_table.py`
 fails when the two differ. In `env: test` every class namespace except
-`observability` gets the `-test` suffix, as in the tenancy chart.
+`observability` and `databases` gets the `-test` suffix, as in the tenancy chart.
 
 With `peerDiscovery.enabled` the library renders a Role with `get`, `list` and
 `watch` on `endpointslices` of `discovery.k8s.io`, and a RoleBinding to the
@@ -470,6 +470,7 @@ default `prod` would open the production data namespaces.
 Put the service chart two directories below the checkout root, next to the
 library, for example `services/website/`. The `file://` path below is relative
 to the service chart directory, so it then resolves to `charts/vilna-service`.
+Its `version` must be the one of that chart, or Helm refuses it.
 
 `Chart.yaml`:
 
@@ -481,7 +482,7 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: vilna-service
-    version: 0.8.0
+    version: 0.9.1
     repository: file://../../charts/vilna-service
 ```
 

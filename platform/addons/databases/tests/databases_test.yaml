@@ -162,6 +162,12 @@ tests:
     template: templates/secrets.yaml
     asserts:
       - failedTemplate: {errorPattern: "sealed value sse-key of Secret backup-s3 is required"}
+  - it: a key that an environment removes is missed too
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {backup.encryptedCredentials: {sse-key: null}}
+    template: templates/secrets.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "sealed value sse-key of Secret backup-s3 is required"}
   - it: prod does not start without backups
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
     set: {cluster.allowFirstRelease: true, backup.enabled: false}
