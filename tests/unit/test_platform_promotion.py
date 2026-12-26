@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -9,10 +10,12 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import platform_promotion as pp
-from scripts import platform_tree as tree
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import platform_promotion as pp  # noqa: E402
+import platform_tree as tree  # noqa: E402
+
 NOW = datetime(2027, 1, 10, 12, tzinfo=UTC)
 COMMIT = "a" * 40
 CONSUMERS = ["crm-test/crm", "website-test/website"]

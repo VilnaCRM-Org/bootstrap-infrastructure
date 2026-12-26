@@ -234,7 +234,8 @@ when nothing was written to it for 24 hours. The node keeps one rotated containe
 
 The [owner decided](backend-launch.md#owner-decisions) on 2026-12-26: the gateway writes its decisions to its own output and
 does not push to the store. Only `iam-control` reads the store, in test directly. In prod it needs a proxy with a login,
-which does not exist yet, so the rule names only the namespace `api-gateway-test`, which prod does not have.
+which does not exist yet. **Never set the switch in prod**: the namespace `api-gateway-test` exists there too, and the store
+has no login. A test of the chart holds that it is off there.
 
 | Order | Who | What |
 | --- | --- | --- |

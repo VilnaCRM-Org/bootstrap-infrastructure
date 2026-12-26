@@ -49,8 +49,15 @@ MAX_FILE = 256 * 1024 * 1024
 MAX_UNPACKED = 1024 * 1024 * 1024
 MAX_FILES = 100_000
 MAX_DEPTH = 4
-# bzip2, xz and zstd.
-UNSUPPORTED = (b"BZh", b"\xfd7zXZ", b"\x28\xb5\x2f\xfd")
+# bzip2, xz, zstd, 7z, RAR and the old format of xz.
+UNSUPPORTED = (
+    b"BZh",
+    b"\xfd7zXZ",
+    b"\x28\xb5\x2f\xfd",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!\x1a\x07",
+    b"\x5d\x00\x00",
+)
 UNREADABLE = (
     zipfile.BadZipFile,
     zlib.error,

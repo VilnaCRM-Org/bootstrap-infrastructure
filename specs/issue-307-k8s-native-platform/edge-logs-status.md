@@ -34,7 +34,7 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | S36.13 buckets | delete denied inside the period | partly | locks of 400 and 30 days in code since S1.5. They stop every token for objects, but a holder of the account-wide R2 admin token can remove a lock, so "including an administrator" cannot be met on R2; the delete attempt is an owner step in prod (`docs/r2-buckets.md`), because the test stack has no locked bucket | 0 |
 | | plan shows period and token scope | partly | period yes; the token is made by hand | 0 |
 | | shorter period fails the check | met | the pre-apply guard allows only the exact period | 0 |
-| S36.15 archive | each kind in the bucket, counts equal | partly | edge, block, gateway, auth and audit prepared; 500 of 500 edge and 927 of 927 audit lines against a local S3 server. user-service still has to write its lines (S14.18) by the contract in `docs/edge-and-logs.md`. The gateway sends its decisions to the store, not through the collector, so they do not reach the bucket yet (S16.15). Needs a token right (below) | inside Vector |
+| S36.15 archive | each kind in the bucket, counts equal | partly | edge, block, gateway, auth and audit prepared; 500 of 500 edge and 927 of 927 audit lines against a local S3 server. user-service still has to write its lines (S14.18) by the contract in `docs/edge-and-logs.md`. The gateway must write its decisions to its own output (S16.15, proposal 13); today it does not. Needs a token right (below) | inside Vector |
 | | bucket away: queue on disk, alert | prepared | 2000 of 2000 lines after an outage and a restart; alert tested | 0; up to 512 MiB of disk |
 | | line from a year ago can be found | prepared | runbook tried with made-up lines | 0 |
 | S36.16 audit | secret read gives a line | prepared, with less content than the story asks (proposal 8) | tried in k3s v1.34.13; in the bucket only after S36.15 is on | 0 seen (M) |
@@ -111,8 +111,8 @@ existing token gets a new right. The names of the rights are those of the dashbo
     its own output, and only `iam-control` reads: in test directly, with a network rule that is off now, in prod
     only through a small proxy with a login, which does not exist yet.
     Every other program writes to its own output.
-14. **S16.15: the gateway shortens the address of the visitor before it sends a decision**, and does
-    so before the edge passes that address on.
+14. **S16.15: settled by proposal 13.** The collector shortens the address of the visitor in the
+    decisions of the gateway, so the gateway writes the full one, by the contract.
 15. **S36.8 against S37.15: the tests are limited like everybody.** S37.15 wants no rate limit for
     requests with a QA token. A rate limit of the Free plan may look at the path only, so it cannot
     see the token. Recommended: accept the limit for the tests, because 333 requests in

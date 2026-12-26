@@ -80,7 +80,8 @@ def test_what_cannot_be_searched_fails(
     report.write_bytes(b"\x1f\x8bbroken")
     assert leaks(tmp_path) == 1
     assert "cannot be opened" in capsys.readouterr().err
-    for data in (bz2.compress(TOKEN), lzma.compress(TOKEN), b"\x28\xb5\x2f\xfd"):
+    old = lzma.compress(TOKEN, lzma.FORMAT_ALONE)
+    for data in (bz2.compress(TOKEN), lzma.compress(TOKEN), old, *check.UNSUPPORTED):
         report.write_bytes(data)
         assert leaks(tmp_path) == 1
         assert "unpack this format first" in capsys.readouterr().err

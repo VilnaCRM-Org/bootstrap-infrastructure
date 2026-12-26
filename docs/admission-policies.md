@@ -199,7 +199,8 @@ asks for it ([Platform tenancy](platform-tenancy.md#the-load-all-the-time)).
 user-service has the CronJob `user-service-reap`. `vilna-tenancy-load-cronjobs` does not judge it
 when all of this holds, and refuses it otherwise: the namespace is `user-service` or `user-service-test`, the name is exact,
 `schedule` is `*/5 * * * *`, and `concurrencyPolicy` is `Forbid`, so that at most one Job runs. The image policy judges its
-pods. The policy does not look into the pod, so a review of user-service must. The owner approved this one exception on
+pods. The policy does not look into the pod, nor at `parallelism` and `activeDeadlineSeconds`: a Job that hangs holds back
+every later run. So a review of user-service must. The owner approved this one exception on
 2026-12-26; another CronJob needs a decision of its own.
 
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach

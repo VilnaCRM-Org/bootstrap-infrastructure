@@ -269,7 +269,7 @@ EDGE_WHITELIST = [
     {"group": "policy", "kind": "PodDisruptionBudget"},
 ]
 # Only the test project of a tenant with ``continuousTest`` gets it. The admission
-# policy vilna-tenancy-load-cronjobs admits no other CronJob than the synthetic load.
+# policy vilna-tenancy-load-cronjobs admits the synthetic load and one of user-service.
 CRONJOB = {"group": "batch", "kind": "CronJob"}
 # More kinds for the gateway: the Jobs of its migration and bootstrap, and its metrics
 # and alerts. None of them creates a Secret (ED009). Its Roles belong to the platform

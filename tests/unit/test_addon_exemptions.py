@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -10,9 +11,11 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import addon_exemptions as ex
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import addon_exemptions as ex  # noqa: E402
+
 SAFE = {
     "name": "agent",
     "securityContext": {"runAsNonRoot": True, "readOnlyRootFilesystem": True},

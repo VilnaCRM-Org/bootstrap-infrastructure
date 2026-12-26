@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -10,9 +11,11 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import k3s_upgrades as ku
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import k3s_upgrades as ku  # noqa: E402
+
 TODAY = date(2027, 3, 1)
 MINORS = {"1.35": date(2026, 1, 1), "1.36": date(2027, 2, 1)}
 SNAPSHOT = "pre-upgrade-main-1-1769212800"

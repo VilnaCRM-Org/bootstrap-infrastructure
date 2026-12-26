@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -10,9 +11,11 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import arm64_images as arm
-
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import arm64_images as arm  # noqa: E402
+
 IMAGE = f"docker.io/a/b:1@sha256:{'a' * 64}"
 BOTH = ("amd64", "arm64")
 

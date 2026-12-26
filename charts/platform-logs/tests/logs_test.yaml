@@ -97,6 +97,12 @@ tests:
     asserts:
       - hasDocuments: {count: 3}
       - notMatchRegexRaw: {pattern: gateway}
+  # The owner wants a proxy with a login in prod (docs/edge-and-logs.md). Do not remove this.
+  - it: in prod the gateway has no way to the store
+    template: templates/networkpolicy.yaml
+    values: [../values-prod.yaml]
+    asserts:
+      - notMatchRegexRaw: {pattern: gateway}
   - it: with its switch only iam-control in test reaches the store
     template: templates/networkpolicy.yaml
     documentSelector: {path: metadata.name, value: victoria-logs-gateway}
