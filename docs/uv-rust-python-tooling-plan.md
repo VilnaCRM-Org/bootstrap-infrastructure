@@ -8,7 +8,7 @@ This document records the implemented Python tooling changes from
 - Poetry was removed from the active Python workflow.
 - `uv` now owns dependency locking, syncing, and command execution.
 - `uv.lock` is committed and used by the Docker image and local development.
-- Ruff and Ty were added as dedicated CI checks and `make` targets.
+- Ruff and Ty were added as CI checks and `make` targets; they now run as steps of the `Python static checks` job.
 
 ## Runtime model
 
