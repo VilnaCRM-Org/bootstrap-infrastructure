@@ -176,7 +176,8 @@ the Makefile are unchanged, so local runs use the developer's Docker cache.
 - A loaded image must carry the expected tag. If load or inspect fails, the
   step removes the partial image, emits a warning and continues, so the cache
   can save time but never fail a job. `dev_image` is not a required check and
-  no job needs it.
+  no pull request job needs it; `Main secrets scan` waits for it but runs
+  whatever its result is.
 
 ### Change-based job skipping
 

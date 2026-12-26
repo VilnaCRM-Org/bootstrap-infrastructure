@@ -184,7 +184,7 @@ def test_draft_stubs_stay_first_and_checkout_second() -> None:
         assert steps[1]["uses"].startswith("actions/checkout@"), key
 
 
-def test_dev_image_job_primes_the_cache_and_nothing_needs_it() -> None:
+def test_dev_image_job_primes_the_cache() -> None:
     workflow = _load(WORKFLOWS / "dev-image-cache.yml")
     assert workflow[True] == {"push": {"branches": ["main"]}}
     assert workflow["concurrency"] == {

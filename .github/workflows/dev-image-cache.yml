@@ -2,8 +2,8 @@ name: Main Push
 
 # Runs on every push to main, because PR Checks runs on pull requests only
 # (issue #951). It builds and saves the dev image of the new commit, so that
-# pull request runs load it instead of building it, and it scans the new commit
-# for secrets, so that a direct push by a ruleset bypass actor is still scanned.
+# pull request runs load it instead of building it, and it scans every commit of
+# the push for secrets, so that a direct push by a ruleset bypass actor is still scanned.
 on:
   push:
     branches:
