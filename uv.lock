@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.11.*"
 
 [[package]]
@@ -473,37 +473,25 @@ sdist = { url = "https://files.pythonhosted.org/packages/d7/a5/bbbc3b74a94fbdbd7
 
 [[package]]
 name = "grimp"
-version = "3.14"
+version = "3.21"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/63/46/79764cfb61a3ac80dadae5d94fb10acdb7800e31fecf4113cf3d345e4952/grimp-3.14.tar.gz", hash = "sha256:645fbd835983901042dae4e1b24fde3a89bf7ac152f9272dd17a97e55cb4f871", size = 830882, upload-time = "2025-12-10T17:55:01.287Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c7/83/00c33951789de4a5ed1663e3131efb88f599e32e7d3e1af7b19308599871/grimp-3.21.tar.gz", hash = "sha256:90c00c3cd0e734395d96e28fe28998d57c47706b64983a3cdcadaab10cd2af55", size = 837739, upload-time = "2026-12-11T15:20:03.017Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/31/d4a86207c38954b6c3d859a1fc740a80b04bbe6e3b8a39f4e66f9633dfa4/grimp-3.14-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:f1c91e3fa48c2196bf62e3c71492140d227b2bfcd6d15e735cbc0b3e2d5308e0", size = 2185572, upload-time = "2025-12-10T17:53:41.287Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/61/ed4cba5bd75d37fe46e17a602f616619a9e4f74ad8adfcf560ce4b2a1697/grimp-3.14-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:c6291c8f1690a9fe21b70923c60b075f4a89676541999e3d33084cbc69ac06a1", size = 2118002, upload-time = "2025-12-10T17:53:18.546Z" },
-    { url = "https://files.pythonhosted.org/packages/77/6a/688f6144d0b207d7845bd8ab403820a83630ce3c9420cbbc7c9e9282f9c0/grimp-3.14-cp311-cp311-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:0ec312383935c2d09e4085c8435780ada2e13ebef14e105609c2988a02a5b2ce", size = 2283939, upload-time = "2025-12-10T17:52:06.228Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/98/4c540de151bf3fd58d6d7b3fe2269b6a6af6c61c915de1bc991802bfaff8/grimp-3.14-cp311-cp311-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:4f43cbf640e73ee703ad91639591046828d20103a1c363a02516e77a66a4ac07", size = 2233693, upload-time = "2025-12-10T17:52:18.938Z" },
-    { url = "https://files.pythonhosted.org/packages/3e/7b/84b4b52b6c6dd5bf083cb1a72945748f56ea2e61768bbebf87e8d9d0ef75/grimp-3.14-cp311-cp311-manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:2a93c9fddccb9ff16f5c6b5fca44227f5f86cba7cffc145d2176119603d2d7c7", size = 2389745, upload-time = "2025-12-10T17:53:00.659Z" },
-    { url = "https://files.pythonhosted.org/packages/a7/33/31b96907c7dd78953df5e1ce67c558bd6057220fa1203d28d52566315a2e/grimp-3.14-cp311-cp311-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:5653a2769fdc062cb7598d12200352069c9c6559b6643af6ada3639edb98fcc3", size = 2569055, upload-time = "2025-12-10T17:52:33.556Z" },
-    { url = "https://files.pythonhosted.org/packages/b2/24/ce1a8110f3d5b178153b903aafe54b6a9216588b5bff3656e30af43e9c29/grimp-3.14-cp311-cp311-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:071c7ddf5e5bb7b2fdf79aefdf6e1c237cd81c095d6d0a19620e777e85bf103c", size = 2358044, upload-time = "2025-12-10T17:52:47.545Z" },
-    { url = "https://files.pythonhosted.org/packages/05/7f/16d98c02287bc99884843478b9a68b04a2ef13b5cb8b9f36a9ca7daea75b/grimp-3.14-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7e01b7a4419f535b667dfdcb556d3815b52981474f791fb40d72607228389a31", size = 2310304, upload-time = "2025-12-10T17:53:09.679Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/8c/0fde9781b0f6b4f9227d485685f48f6bcc70b95af22e2f85ff7f416cbfc1/grimp-3.14-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:c29682f336151d1d018d0c3aa9eeaa35734b970e4593fa396b901edca7ef5c79", size = 2463682, upload-time = "2025-12-10T17:53:49.185Z" },
-    { url = "https://files.pythonhosted.org/packages/51/cb/2baff301c2c2cc2792b6e225ea0784793ca587c81b97572be0bad122cfc8/grimp-3.14-cp311-cp311-musllinux_1_2_armv7l.whl", hash = "sha256:a5c4fd71f363ea39e8aab0630010ced77a8de9789f27c0acdd0d7e6269d4a8ef", size = 2500573, upload-time = "2025-12-10T17:54:03.899Z" },
-    { url = "https://files.pythonhosted.org/packages/96/69/797e4242f42d6665da5fe22cb250cae3f14ece4cb22ad153e9cd97158179/grimp-3.14-cp311-cp311-musllinux_1_2_i686.whl", hash = "sha256:766911e3ba0b13d833fdd03ad1f217523a8a2b2527b5507335f71dca1153183d", size = 2503005, upload-time = "2025-12-10T17:54:32.993Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/45/da1a27a6377807ca427cd56534231f0920e1895e16630204f382a0df14c5/grimp-3.14-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:154e84a2053e9f858ae48743de23a5ad4eb994007518c29371276f59b8419036", size = 2515776, upload-time = "2025-12-10T17:54:47.962Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/8d/b918a29ce98029cd7a9e33a584be43a93288d5283fb7ccef5b6b2ba39ede/grimp-3.14-cp311-cp311-win32.whl", hash = "sha256:3189c86c3e73016a1907ee3ba9f7a6ca037e3601ad09e60ce9bf12b88877f812", size = 1873189, upload-time = "2025-12-10T17:55:11.872Z" },
-    { url = "https://files.pythonhosted.org/packages/90/d7/2327c203f83a25766fbd62b0df3b24230d422b6e53518ff4d1c5e69793f1/grimp-3.14-cp311-cp311-win_amd64.whl", hash = "sha256:201f46a6a4e5ee9dfba4a2f7d043f7deab080d1d84233f4a1aee812678c25307", size = 2014277, upload-time = "2025-12-10T17:55:04.144Z" },
-    { url = "https://files.pythonhosted.org/packages/65/cc/dbc00210d0324b8fc1242d8e857757c7e0b62ff0fc0c1bc8dcc42342da85/grimp-3.14-pp311-pypy311_pp73-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:7c8a8aab9b4310a7e69d7d845cac21cf14563aa0520ea322b948eadeae56d303", size = 2284804, upload-time = "2025-12-10T17:52:16.379Z" },
-    { url = "https://files.pythonhosted.org/packages/80/89/851d3d345342e9bcec3fe85d3997db29501fa59f958c1566bf3e24d9d7d9/grimp-3.14-pp311-pypy311_pp73-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:d781943b27e5875a41c8f9cfc80f8f0a349f864379192b8c3faa0e6a22593313", size = 2235176, upload-time = "2025-12-10T17:52:30.795Z" },
-    { url = "https://files.pythonhosted.org/packages/58/78/5f94702a8d5c121cafcdc9664de34c34f19d0d91a1127bf3946a2631f7a3/grimp-3.14-pp311-pypy311_pp73-manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:9630d4633607aff94d0ac84b9c64fef1382cdb05b00d9acbde47f8745e264871", size = 2391258, upload-time = "2025-12-10T17:53:06.906Z" },
-    { url = "https://files.pythonhosted.org/packages/e9/a2/df8c79de5c9e227856d048cc1551c4742a5f97660c40304ac278bd48607f/grimp-3.14-pp311-pypy311_pp73-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:7cb00e1bcca583668554a8e9e1e4229a1d11b0620969310aae40148829ff6a32", size = 2571443, upload-time = "2025-12-10T17:52:43.853Z" },
-    { url = "https://files.pythonhosted.org/packages/f0/21/747b7ed9572bbdc34a76dfec12ce510e80164b1aa06d3b21b34994e5f567/grimp-3.14-pp311-pypy311_pp73-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:3389da4ceaaa7f7de24a668c0afc307a9f95997bd90f81ec359a828a9bd1d270", size = 2357767, upload-time = "2025-12-10T17:52:57.84Z" },
-    { url = "https://files.pythonhosted.org/packages/0c/e6/485c5e3b64933e71f72f0cc45b0d7130418a6a5a13cedc2e8411bd76f290/grimp-3.14-pp311-pypy311_pp73-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:cd7a32970ef97e42d4e7369397c7795287d84a736d788ccb90b6c14f0561d975", size = 2309069, upload-time = "2025-12-10T17:53:15.203Z" },
-    { url = "https://files.pythonhosted.org/packages/31/bd/12024a8cba1c77facc1422a7b48cd0d04c252fc9178fd6f99dc05a8af57b/grimp-3.14-pp311-pypy311_pp73-musllinux_1_2_aarch64.whl", hash = "sha256:fd1278623fa09f62abc0fd8a6500f31b421a1fd479980f44c2926020a0becf02", size = 2466429, upload-time = "2025-12-10T17:54:00.286Z" },
-    { url = "https://files.pythonhosted.org/packages/ee/7f/0e5977887e1c8f00f84bb4125217534806ffdcef9cf52f3580aa3b151f4b/grimp-3.14-pp311-pypy311_pp73-musllinux_1_2_armv7l.whl", hash = "sha256:9cfa52c89333d3d8fe9dc782529e888270d060231c3783e036d424044671dde0", size = 2501190, upload-time = "2025-12-10T17:54:30.107Z" },
-    { url = "https://files.pythonhosted.org/packages/42/6b/06acb94b6d0d8c7277bb3e33f93224aa3be5b04643f853479d3bf7b23ace/grimp-3.14-pp311-pypy311_pp73-musllinux_1_2_i686.whl", hash = "sha256:48a5be4a12fca6587e6885b4fc13b9e242ab8bf874519292f0f13814aecf52cc", size = 2503440, upload-time = "2025-12-10T17:54:44.444Z" },
-    { url = "https://files.pythonhosted.org/packages/5b/4d/2e531370d12e7a564f67f680234710bbc08554238a54991cd244feb61fb6/grimp-3.14-pp311-pypy311_pp73-musllinux_1_2_x86_64.whl", hash = "sha256:3fcc332466783a12a42cd317fd344c30fe734ba4fa2362efff132dc3f8d36da7", size = 2516525, upload-time = "2025-12-10T17:54:58.987Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/86/121f99bc3eee06953b2dc01c3a2f4bc23d377a1b07ddd7d1c168ad34fc18/grimp-3.21-cp311-cp311-macosx_10_12_x86_64.whl", hash = "sha256:61a2da145c7e516fbaace762552321ee5886cb593863a19d289e5615e860506a", size = 2159585, upload-time = "2026-12-11T15:17:47.916Z" },
+    { url = "https://files.pythonhosted.org/packages/85/ce/9fddb3b220554214a10b9923e59cabb2410ee0baea32b7b1b30bd42e7b92/grimp-3.21-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:f5551757f20981d03febfb04cbe538c7468165ebd9c5cfbe403702439992f586", size = 2119415, upload-time = "2026-12-11T15:17:49.578Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/1e/7f393ebe2c8c3279fe926a0051139fbcf2cf12a48ce218899ad4ec0d1a5e/grimp-3.21-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:0616e4416184032f5d449282197c029804e6b88f0697ce2177df945af2da32d0", size = 2294786, upload-time = "2026-12-11T15:17:50.894Z" },
+    { url = "https://files.pythonhosted.org/packages/6f/1b/592b408fc735418ad5f8b010cf9b9760ffffb82c537fafb6a8ab0f9c9a91/grimp-3.21-cp311-cp311-manylinux2014_armv7l.manylinux_2_17_armv7l.whl", hash = "sha256:a8584c98b4ae05f4addfd5f24b0d390810d86c4aefd256b9151d6f575e4912bf", size = 2235440, upload-time = "2026-12-11T15:17:52.259Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/70/7d0b2275c6317cb43c65624be4663572363b07f4e169c2e3066a53858b9c/grimp-3.21-cp311-cp311-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:d4c257ebe3d21eca483ecae53676ea3eceaedd9f6f3fe19df8448ef5899e7d38", size = 2381336, upload-time = "2026-12-11T15:17:53.921Z" },
+    { url = "https://files.pythonhosted.org/packages/12/68/f0be33be6d20cfdec090828e6e2261c53257b2bc2b9ded28d46c898f5a20/grimp-3.21-cp311-cp311-manylinux2014_ppc64le.manylinux_2_17_ppc64le.whl", hash = "sha256:1f1d3c940da85ae4b7f74eeffb60dc4b0365185d96837963e5d7c4bd61fa86dd", size = 2646985, upload-time = "2026-12-11T15:17:55.198Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/cf/2cbcf15ecc9e5155a19afbf35bae0d0ac9c6e8a7c0be6c6f6e70facffd86/grimp-3.21-cp311-cp311-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:52d0141389968c7347447803d9fab8862ba96abaff8f8a48143e3e402a5c9e74", size = 2375860, upload-time = "2026-12-11T15:17:56.786Z" },
+    { url = "https://files.pythonhosted.org/packages/42/b6/13c9b72669bbc825f7f5e44489fafd22fbec04caaa27fc79bc9186f49c5d/grimp-3.21-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:0d30cab041aeb15e2e3d9db2bcdc25df6d64a1192c6613f6816c770d1f23e72f", size = 2302910, upload-time = "2026-12-11T15:17:58.27Z" },
+    { url = "https://files.pythonhosted.org/packages/65/64/ed49570064b5ee16b89e479197f792da13b3f0b4df327a6b852f7400fafb/grimp-3.21-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:b866a7d90c48f742192747c44603abbd8fe64263e9ab6220791379db99bec7aa", size = 2473139, upload-time = "2026-12-11T15:17:59.649Z" },
+    { url = "https://files.pythonhosted.org/packages/03/b0/2bfd75ecd4cdf17f6215856dd1fce3366eab3fcf3cc68ed39ff221d0ceac/grimp-3.21-cp311-cp311-musllinux_1_2_armv7l.whl", hash = "sha256:c6ba352d9759204dfacf04aa6d70b219bedbd9f91653160b709a43334bbd2445", size = 2509675, upload-time = "2026-12-11T15:18:01.085Z" },
+    { url = "https://files.pythonhosted.org/packages/d6/0c/613301c32f19b5dd5617b7bab3f101e2d987368d355eb10a2057351d3b65/grimp-3.21-cp311-cp311-musllinux_1_2_i686.whl", hash = "sha256:11fc41aa2372e77e916d6b2fe8046822a61b97e0784b6e756b87d2576e3212d9", size = 2544400, upload-time = "2026-12-11T15:18:02.324Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/d4/8cc4ecc5b3c6d1f19e92038b98e5ecc075e3a98b5819ce0f3bbade6395f4/grimp-3.21-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:fd181b833e43a6426f24a80988d0eea60bca8a9d31ccebac007d1b306ec35fc8", size = 2561218, upload-time = "2026-12-11T15:18:03.697Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/95/53bbafd2512367784581778cff1904007a85dfcf316cf542b48984f25889/grimp-3.21-cp311-cp311-win32.whl", hash = "sha256:d91779dc21299a4440aa3c13c28dc69098eb2d4c56dabb2e3bd6d5d89b034183", size = 1886996, upload-time = "2026-12-11T15:18:05.113Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/e8/f0adb60ca44d8232cbd3ce6713ac997c376a6b88486ba86e2422c79a4ae0/grimp-3.21-cp311-cp311-win_amd64.whl", hash = "sha256:eb6e247276c2aeb3a3f3b281a3d6137eec8e711de827220726fa48f1c4dc22f2", size = 2014207, upload-time = "2026-12-11T15:18:06.352Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/d3/40104ff06850d8b77b1ee5e80641e4e7903dffe27f1117cadb45a0d72eae/grimp-3.21-cp311-cp311-win_arm64.whl", hash = "sha256:443c479f914175d4784d7fc5dc9e6728822346b85e907c75a71bddd02b2fd0b4", size = 1936436, upload-time = "2026-12-11T15:18:07.963Z" },
 ]
 
 [[package]]
@@ -538,17 +526,16 @@ wheels = [
 
 [[package]]
 name = "import-linter"
-version = "2.11"
+version = "2.17"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "grimp" },
     { name = "rich" },
-    { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ba/66/55b697a17bb15c6cb88d97d73716813f5427281527b90f02cc0a600abc6e/import_linter-2.11.tar.gz", hash = "sha256:5abc3394797a54f9bae315e7242dc98715ba485f840ac38c6d3192c370d0085e", size = 1153682, upload-time = "2026-03-06T12:11:38.198Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/77/e1/2b459e6666297634e1f6461a51851eb50f64e571f4351cb4ad51fad312d5/import_linter-2.17.tar.gz", hash = "sha256:74a4640c96b71965624d296508c3274655d3e4c2593c27b8330dd0570ebd6886", size = 1423183, upload-time = "2026-11-18T11:33:10.54Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e9/aa/2ed2c89543632ded7196e0d93dcc6c7fe87769e88391a648c4a298ea864a/import_linter-2.11-py3-none-any.whl", hash = "sha256:3dc54cae933bae3430358c30989762b721c77aa99d424f56a08265be0eeaa465", size = 637315, upload-time = "2026-03-06T12:11:36.599Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/45/baf897d969b4e19d9e063ffb13bc12346b1af6b36e1774841d16d84cf3cc/import_linter-2.17-py3-none-any.whl", hash = "sha256:0e23a0b646bd422c0aaafdf6bfbb129563a055c1968edb3109c8811a32d98802", size = 652153, upload-time = "2026-11-18T11:33:09.13Z" },
 ]
 
 [[package]]
