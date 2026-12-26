@@ -34,6 +34,10 @@ SECRET_NAMES = (
     "oauth2pass",
 )
 HEX_32 = re.compile(r"[0-9a-f]{32}")
+# How long a login of the cluster view lasts: a duration, although its name has "token".
+RESOURCES = ("deployment", "resources")
+LIFETIME_PLACE = ("oauthConfiguration", "grant", "accessTokenLifetime")
+DURATION = re.compile(r"[1-9][0-9]{0,3}[smh]")
 
 
 def _encrypted(node: Mapping[str, Any]) -> bool:
@@ -73,6 +77,16 @@ def _secret_name(path: tuple[str, ...]) -> bool:
     return any(part in name for name in names for part in SECRET_NAMES)
 
 
+def _login_lifetime(path: tuple[str, ...], text: str) -> bool:
+    """Return True for a plain duration such as ``15m`` at that place of a resource."""
+    return (
+        path[:2] == RESOURCES
+        and path[4:] == LIFETIME_PLACE
+        and path[3] in PROPERTY_BAGS
+        and bool(DURATION.fullmatch(text))
+    )
+
+
 def _reasons(
     path: tuple[str, ...], text: str, known: Mapping[str, str]
 ) -> Iterator[str]:
@@ -81,7 +95,9 @@ def _reasons(
     if "PRIVATE KEY-----" in text:
         yield "private key block"
     # A number under such a name is the id of a stored secret, not its value.
-    if text and not text.isdigit() and _secret_name(path):
+    if not text or text.isdigit() or not _secret_name(path):
+        return
+    if not _login_lifetime(path, text):
         yield "plain value under a secret name"
 
 
