@@ -16,7 +16,7 @@ policy, whoever sends it.
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
-| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
+| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load), and [one of user-service](#the-cronjob-of-user-service) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -150,13 +150,13 @@ A Job that is refused does not abort a canary: it stays without data and waits.
 
 In test a service may have the same load [all the
 time](vilna-service-chart.md#the-load-all-the-time-in-test). That is a CronJob, and it is the only
-one that a service namespace may have. `vilna-tenancy-load-cronjobs` judges every CronJob,
+one that a service namespace may have, apart from [one of user-service](#the-cronjob-of-user-service). `vilna-tenancy-load-cronjobs` judges every CronJob,
 whoever sends it. It comes from the same template as the policy above, so all checks of the
 pod in the table above hold for `spec.jobTemplate` too. It also asks for:
 
 | Field | Must be |
 | --- | --- |
-| Namespace | Ends in `-test`. So prod refuses every CronJob |
+| Namespace | Ends in `-test`. So prod refuses every CronJob of the load |
 | Name | `<service>-load`, so there is only one |
 | `schedule` | `0 * * * *` |
 | `activeDeadlineSeconds` of the Job | At most 3720: the 61 minutes of the library chart and one minute. So at most two load pods of the CronJob run at once |
@@ -170,6 +170,14 @@ the load, so `vilna-tenancy-load-jobs` judges that Job as well, and `vilna-tenan
 admits its pod, because the Job controller creates it. The CronJob is the second gate. The first
 one is the project of the service: it lists the kind only for test, and only when the tenant
 asks for it ([Platform tenancy](platform-tenancy.md#the-load-all-the-time)).
+
+### The CronJob of user-service
+
+user-service has the CronJob `user-service-reap`. `vilna-tenancy-load-cronjobs` does not judge it
+when all of this holds, and refuses it otherwise: the namespace is `user-service` or `user-service-test`, the name is exact,
+`schedule` is `*/5 * * * *`, and `concurrencyPolicy` is `Forbid`, so that at most one Job runs. The image policy judges its
+pods. The policy does not look into the pod, so a review of user-service must. The owner approved this one exception on
+2026-12-26; another CronJob needs a decision of its own.
 
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
 the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images

@@ -12,6 +12,7 @@ cluster:
 sharedNamespaces:
   - edge
   - observability
+  - logs
 classes:
   observability:
     namespace: observability

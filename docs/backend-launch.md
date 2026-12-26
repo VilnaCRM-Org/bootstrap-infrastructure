@@ -14,9 +14,9 @@ them still needs and from whom, and the order in which they are switched on in t
 | Service | Covered here, switched off | Waits for |
 | --- | --- | --- |
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; its templates and sealed values; first reviewed commit |
-| notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to write `notifications`, Valkey history; merge of its pull request, its templates and sealed values; first reviewed commit |
+| notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its templates and sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets | [Decision about its secrets](#decision-secrets-of-the-gateway) and code for it; databases, Kafka, Valkey, log store; first reviewed commit |
+| api-gateway | Tenant, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets | Code for its [secrets](#decision-secrets-of-the-gateway) and its access log; databases, Kafka, Valkey, log store; first reviewed commit |
 
 ## What the merge does
 
@@ -42,11 +42,11 @@ with the public keys of the tokens. Its namespace has a route, and Traefik v3.8.
 routes. The owner accepted that only while no Secret is there ([ADR-52](edge.md#access-of-traefik)). Taking this right from
 Traefik does not work: without it, it loads no route at all.
 
-**Recommendation: option 1.** Its platform side is ready and off. Options 2 and 3 are not built.
+**The owner chose option 1 on 2026-12-26.** Its platform side is ready and off. Options 2 and 3 are not built.
 
 | Option | How | Risk and cost |
 | --- | --- | --- |
-| **1. A namespace only for the secrets (recommended)** | Sealed Secrets opens them in the namespace `api-gateway-secrets`, without a route. A Role there lets each account of the gateway `get` its own Secrets by name. The gateway reads them at its start and keeps them in memory | ADR-52 stays as it is, and the edge can read none of them. The gateway needs the API server anyway, for `tokenreviews`. Work in api-gateway-service: code that reads a password through the API instead of `secretKeyRef`, in the gateway, the control part and both Jobs. A new password needs a restart. If the API server is down, no new gateway pod starts |
+| **1. A namespace only for the secrets (chosen)** | Sealed Secrets opens them in the namespace `api-gateway-secrets`, without a route. A Role there lets each account of the gateway `get` its own Secrets by name. The gateway reads them at its start and keeps them in memory | ADR-52 stays as it is, and the edge can read none of them. The gateway needs the API server anyway, for `tokenreviews`. Work in api-gateway-service: code that reads a password through the API instead of `secretKeyRef`, in the gateway, the control part and both Jobs. A new password needs a restart. If the API server is down, no new gateway pod starts |
 | 2. A small proxy in front | The route and a proxy without secrets are in a namespace of their own. The proxy sends everything to the gateway, whose namespace Traefik no longer sees | ADR-52 stays too, and the gateway does not change. But every API request passes one more part, which needs pods, updates, limits and the address of the client |
 | 3. Accept it | The owner extends ADR-52: Traefik may read the Secrets of the gateway | No work. Whoever takes over Traefik, the part next to the internet, has the TLS key of the gateway and its passwords for the database, Valkey and Kafka. The network policies keep Traefik itself away from these, so a second broken-into pod is needed to use them. The keys for signing tokens are not there; the gateway has only the public ones |
 
@@ -70,7 +70,7 @@ What api-gateway-service must change: read the Secrets through the API; accounts
 `vilna.io/egress-api-server: "true"` on their pods. The Jobs are PreSync hooks, so at the first sync their accounts and the
 ConfigMap with the public keys must be hooks of an earlier wave, or the Jobs become Sync hooks.
 
-Switch it on, after the decision, in this order:
+Switch it on in this order:
 
 1. One pull request makes the namespace: `api-gateway-secrets` with `enabled: true` in
    `platform/addons/namespaces/values-test.yaml`.
@@ -117,7 +117,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Values sealed for the cluster, with `kubeseal`. The checks of user-service and core-service stop the publishing while a placeholder is left | Owner, after Sealed Secrets runs | open |
 | `kafka: true` in the tenant | Platform, after [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka). That pull request brings the admission control and leaves two things for later: to lift TN001, and a second Application `<service>-test-kafka` | open |
 | Topics, users, ACLs and sealed Kafka passwords, declared under `kafka` of the library chart | The service, with a library version that has [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open: all four charts use 0.8.0. core-service needs none yet; its planned topics `customer.*` do not have the prefix `core.` that 902 grants |
-| ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902): the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed | open, after the [decision](#owner-decisions) where the certificates come from |
+| ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902): the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed | open. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
 | `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart, then Platform makes the policy require it | open, before the [metrics](#switch-on-the-metrics) |
 | `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | open |
@@ -148,7 +148,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Host `api`, so that a client reaches it | Platform, [with the gateway](#the-host-api) | ready, not published |
 | OAuth client for the smoke test. It can be added only after the first migration made the tables | Owner, with SQL | open, [step 10](#order-in-test) |
 | Archive of the audit log for 400 days | Not planned | open |
-| CronJob `user-service-reap`, every 5 minutes. The policy `vilna-tenancy-load-cronjobs` refuses every CronJob but the load, in test and in prod, so **the first sync fails** | Platform, after the [owner](#owner-decisions) agreed to the exception | open, before step 9 |
+| CronJob `user-service-reap`, every 5 minutes | Platform | ready: the policy `vilna-tenancy-load-cronjobs` [excepts exactly this one](admission-policies.md#the-cronjob-of-user-service) |
 
 ### notification-service
 
@@ -157,7 +157,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Sealed Secrets, AD005, metrics of its pods | Platform | ready, as above |
 | Its metrics on 8080 are scraped: `scrapePorts: [8080]` in its tenant. The port also serves the API, so it stays closed to the monitoring until then | Platform, at the switch-on | [step 8](#order-in-test) |
 | Read right on `notifications` and on `iam.events.v1`, group `notification-history` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open, granted there |
-| Write right on `notifications`: notification-service writes `notification.unread-count` to it, and core-service writes too | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open: 902 gives the topic to user-service, and a grant there never gives Write. Both services also declare the topic as their own; one must stop |
+| No write right on `notifications`: [the owner decided](#owner-decisions) that only user-service writes it. Today notification-service writes `notification.unread-count` to it, and core-service writes too | core-service declares a topic of its own with its worker; notification-service reads both and finds another place for its unread count. Neither declares `notifications` | open, in both services |
 | Secret `kafka-user-notification-service` | notification-service, sealed in its chart. 902 names the key like the user, `notification-service`; its chart reads the key `password`. One must change | open |
 | Secret `valkey-notification-service` for the history, `valkey-history.valkey-test.svc.cluster.local:6379` with TLS | Owner seals it; the login is in [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
 | Library chart: variables from Secrets, a CA volume, `minReadySeconds`, an analysis argument with `podTemplateHashValue`, metrics on the HTTP port | Platform. In no pull request yet. Until then the service needs templates of its own | open |
@@ -168,21 +168,21 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 
 | Need | Who delivers it | State |
 | --- | --- | --- |
-| Where its secrets live | Owner | [open](#decision-secrets-of-the-gateway); the platform side of option 1 is ready |
+| Where its secrets live: [option 1](#decision-secrets-of-the-gateway) | api-gateway-service reads them through the API | open; the platform side is ready |
 | Tenant name and repository name told apart, or no release is possible | Platform | ready |
 | Way to the services on 8080 and back | Platform | ready, `egress-services`. The pods of the load do not have it |
 | Host `api` on the edge | Platform | ready, [not published](#the-host-api) |
 | The load of a canary: `api-gateway-test` in `loadNamespaces`, Jobs with the name `iam-gateway-load` | Platform | ready. The checks add the gateway to the load together with its host |
 | Recording rules `service:*` for `iam-gateway` | Platform | ready, [step 5 of the metrics](#switch-on-the-metrics) |
-| Plain HTTP on 8080 between edge and gateway | Both | ready. Its ADR 0040 waits for the [owner](#owner-decisions) |
-| Header with the address of the client. Until then all clients share the limits of one edge pod, so the host must not be published | [Owner](#owner-decisions), with open point 1 of ADR-52 | open |
+| Plain HTTP on 8080 between edge and gateway | Both | ready. The [owner](#owner-decisions) accepts its ADR 0040 |
+| Header with the address of the client. Until then all clients share the limits of one edge pod, so the host must not be published | Platform, as [decided](#owner-decisions), with open point 1 of ADR-52 | open |
 | Its project may write Job, ServiceMonitor and PrometheusRule, still no Secret, Role or RoleBinding | Platform | ready. Then the chart sets `platformGrants.monitoring`, `migrate.enabled` and `bootstrap.enabled` |
 | Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections, and leaves the way for its password open | open |
 | ConfigMap `iam-database-ca` with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third entry in `authorities` of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
-| Log store at `victoria-logs.logs.svc:9428` | The class `logs` is ready, no tenant may use it yet. [The rest](#the-log-store): [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
+| Log store at `victoria-logs.logs.svc:9428` | The tenant may go there, class `logs`. [The rest](#the-log-store): [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
 | Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; 902 expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | open |
@@ -239,7 +239,7 @@ The services go one after the other, because each needs something of the one bef
 | | Service | Why here | Different from the steps below |
 | --- | --- | --- | --- |
 | 1 | user-service | It signs the tokens and writes the events that the others read | |
-| 2 | core-service | It needs only the databases, Valkey and the public key of user-service | No steps 5 and 10, no mail catcher, no Kafka |
+| 2 | core-service | It needs only the databases, Valkey and the public key of user-service | No steps 5 and 10, no mail catcher, no Kafka. Its own topic comes with its worker |
 | 3 | notification-service | It reads the topic of user-service | No step 10, no mail catcher. `scrapePorts: [8080]` in step 8 |
 | 4 | api-gateway | Its routes lead to the three others | [Its own steps](#the-gateway-in-test) |
 
@@ -272,7 +272,7 @@ gateway also stops the tests that use its tenant with `kafka: true` until step 5
 
 ### The gateway in test
 
-After its [decision](#decision-secrets-of-the-gateway) and the open rows of its table, and when the three services run:
+After the open rows of its table, and when the three services run:
 
 1. Steps 3, 5, 6 and 7 with `argo-rollouts-api-gateway`, [option 1](#option-1-in-detail) and the [log store](#the-log-store).
 2. `enabled: true` in `platform/addons/api-gateway-access/values-test.yaml`. It writes nothing in a namespace of its own, so
@@ -291,24 +291,22 @@ cluster has its own store with this name. The class `logs` of the tenancy and of
 
 **The store has no login.** Who reaches 9428 can read each line of the cluster, the audit lines too, and write lines in the
 name of another service. A pushed line also bypasses the collector of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), which keeps only the
-listed fields, shortens client addresses and feeds the archive. So #925 admits no push from a program. The proposal, one of
-the [owner decisions](#owner-decisions):
+listed fields, shortens client addresses and feeds the archive. So #925 admits no push from a program. The
+[owner decided](#owner-decisions):
 
 - The gateway writes its access log to its own output, in the form of `docs/edge-and-logs.md` of #925.
 - Only `iam-control` reads the store: in test directly, in prod only through a proxy with a login that shows it the lines
   of the gateway (`vmauth`). The proxy does not exist yet.
 
+The tenant `api-gateway` has the class `logs`, and `logs` is in `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`, because
+one store serves a cluster. It mixes no data: test and prod are two clusters. **`egress` of a tenant knows no environment**, so
+prod gets the way out too, and there only the policy of the store is in between.
+
 What is missing for test:
 
-1. TN009 refuses a policy of a test namespace that leads to `logs`, as it does for every namespace that is not in
-   `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`. The exception is part of the decision. It mixes no data, because
-   test and prod are two clusters. The change is in the text of pull request 910: `logs` in that list, and `logs` instead of
-   `observability` in the tenant `api-gateway`. The same change removes the fixture
-   `TN009-test-selects-log-store.yaml`, which states the refusal. **`egress` of a tenant knows no environment**, so prod gets the way out too,
-   and there only the policy of the store is in between.
-2. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) is merged and its store is on, by its own runbook. The runbook needs an exception of its
+1. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) is merged and its store is on, by its own runbook. The runbook needs an exception of its
    own: PT014 must accept the Pod Security level `privileged` for the namespace `logs`.
-3. The policy `victoria-logs` of that chart admits one more peer on 9428, **only in the values of test**:
+2. The policy `victoria-logs` of that chart admits one more peer on 9428, **only in the values of test**:
 
    ```yaml
    - namespaceSelector:
@@ -319,7 +317,7 @@ What is missing for test:
          vilna.io/egress-logs: "true"
    ```
 
-4. In api-gateway-service: the access log goes to the output instead of `accessLog.pushUrl`, `accessLog.queryUrl` gets the
+3. In api-gateway-service: the access log goes to the output instead of `accessLog.pushUrl`, `accessLog.queryUrl` gets the
    new address, and `logs` replaces `observability` in the classes of `iam-control` (`_helpers.tpl`). `iam-gateway` needs
    neither of the two (`values.yaml`). It needs library chart 0.10.0. **The lines then
    have the form of the collector.** Only a JSON line with `audit_event` on the top level counts as a line of the gateway
@@ -372,6 +370,8 @@ not exist, and PT017 refuses the add-on there.
 
 ## Owner decisions
 
+**The owner took every recommendation on 2026-12-26.** The table stays as the record of what was decided.
+
 | Decision | Recommendation | Needed before |
 | --- | --- | --- |
 | Where the secrets of the gateway live | [Option 1](#decision-secrets-of-the-gateway): a namespace of their own | The work in api-gateway-service |
@@ -379,10 +379,12 @@ not exist, and PT017 refuses the add-on there.
 | Two logins for `core` and for `gateway` instead of one | Yes, in [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905): a break-in into a service cannot change its tables. Take the names of the services | Step 4 of core-service |
 | First reviewed commit and the people who may merge, for each service | The commit of `main` that switches on the publishing, after a review of the whole repository; `@Kravalg` alone | Step 7 |
 | Plain HTTP between edge and gateway (ADR 0040 of api-gateway-service) | Accept: as for every service. The network policy admits only the edge | The gateway in test |
-| May user-service run its CronJob `user-service-reap`? | Yes, exactly this one: its name, its schedule and `concurrencyPolicy: Forbid`, only in its two namespaces. The other way is a loop in one of its workers. The change is in the text of pull request 910 | Step 9 |
-| How the gateway uses the [log store](#the-log-store), which has no login and holds the audit lines of the cluster | It writes to its own output, as proposal 13 of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) says, and does not push. `iam-control` reads: in test directly, with the exception to TN009; in prod only through a proxy with a login. If you want the push instead, #925 must admit it and its lines have no filter and no archive | The gateway in test |
+| May user-service run its CronJob `user-service-reap`? | Yes, exactly this one: its name, its schedule and `concurrencyPolicy: Forbid`, only in its two namespaces. The other way is a loop in one of its workers. Done | Step 9 |
+| How the gateway uses the [log store](#the-log-store), which has no login and holds the audit lines of the cluster | It writes to its own output, as proposal 13 of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) says, and does not push. `iam-control` reads: in test directly; in prod only through a proxy with a login | The gateway in test |
 | Header with the client address | `CF-Connecting-IP`, believed only from the pods of the edge, after Traefik drops what does not come from the tunnel (open point 1 of ADR-52) | The public name |
 | Who may reach `api` in test | Only the team, through Cloudflare Access | The public name |
+| Who writes the Kafka topic `notifications`? | Only user-service. core-service gets a topic of its own, and notification-service reads both | notification-service in test |
+| How a service behind the gateway goes to prod without a public version page | By the digest of its image and a smoke test | Prod |
 
 ## Not proven yet
 

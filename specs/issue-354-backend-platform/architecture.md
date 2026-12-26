@@ -20,3 +20,5 @@
 | 16 | A Role names each Secret and has only `get` | An account of the gateway reads its own Secrets. Nobody can list them | One Role for the whole namespace |
 | 17 | 8081 only in `scrapePorts`, and only for the gateway | `iam-control` has its metrics on its control port. In `ingress.ports` it would open the control API to the edge | Lift the rule for the port |
 | 18 | The metrics switch-on is a test value file, like the lines of `api` | It is rendered and compared with what runs on each pull request, so it cannot get old unseen | Lines in the documentation |
+| 19 | One CronJob, `user-service-reap`, is excepted by name, schedule and `concurrencyPolicy` (owner, 2026-12-26) | Its first sync would fail. Every other CronJob stays refused | A list of allowed CronJobs in the values |
+| 20 | `logs` is a shared namespace, and only the gateway has the class (owner, 2026-12-26) | A cluster has one log store. The gateway loses the way to the metrics store, which it does not need | A class in `observability`: the store of pull request 925 is not there |
