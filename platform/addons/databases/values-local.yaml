@@ -1,4 +1,4 @@
-# The e2e turns this on in its own copy of the repository, with keys that it makes.
+# No e2e turns this on yet: it needs sealed keys and an object store.
 enabled: false
 # The k3d and kind servers get an address from a Docker network.
 apiServer:

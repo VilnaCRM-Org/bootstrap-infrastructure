@@ -5,6 +5,7 @@ which is kept in the history only: one throwaway k3d node, a local S3 store
 with TLS and SSE-C, made-up rows (3 databases of 20,000 rows), `values-test.yaml`, PostgreSQL 18.7 and
 19.0, CloudNativePG 1.31.0, plugin-barman-cloud 0.16.0. One run did all steps, 13:18 to 13:37 UTC, and
 ended with `DRILL-DONE`. Nothing ran on the real servers or against R2.
+The chart was the one of commit `06512719`; [later changes](#changes-after-the-drill) are not in it.
 
 | Step | Proven | Evidence |
 | --- | --- | --- |
@@ -56,7 +57,26 @@ normal checkpoint, and PostgreSQL spreads it over 0.9 of `checkpoint_timeout` (5
 - `pg_isready` of the probes causes most of the login lines: 709 of 786 lines in six minutes are
   connection lines. Story S9.3 should drop those in the collector.
 
+## Changes after the drill
+
+The reviews changed the chart afterwards. The drill was not repeated with these changes:
+
+| Change | Tested since |
+| --- | --- |
+| The checksum of the restore check takes the whole row. Before, a table with a column `t` was compared by that column only | On 2026-12-26 the script ran against two throwaway PostgreSQL 17 servers with TLS and such a table: `PASSED` with equal data, `FAIL` after one changed value |
+| The name of the check Job also follows its image and the list of databases | Chart render only |
+| The restored copy writes the same audit log as `pg` | Chart tests only |
+| `pg_stat_statements.track_utility` is off, so that the view keeps no password | Chart tests only |
+
+The next drill must show an audit line of the copy, and no password in `pg_stat_statements`.
+
 ## Not proven
+
+- A time near the end of the retention window (S2.8), and the RTO and RPO on the rehearsal node
+  (S22.1).
+- Load with k6 during the loss of a pod, and the loss of a Pooler pod (S38.6).
+- A test that anybody can repeat with one command: the script is only in the history, and no e2e
+  turns the add-on on.
 
 - Nothing with R2, sealed values, real data sizes, or the Contabo nodes; no RTO or RPO for prod.
 - Three instances: whether a Pending one also blocks the replacement of a primary when another

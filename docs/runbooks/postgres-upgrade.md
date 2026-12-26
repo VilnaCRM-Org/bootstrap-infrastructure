@@ -11,7 +11,9 @@ archive of 18.
 ## Before
 
 1. The gate is met: 19.1 or later is released and CloudNativePG supports it.
-2. The same upgrade has passed on test, with the same images.
+2. The same upgrade has passed with the same images outside prod. Test starts on 19 and cannot go
+   back to 18, so use a throwaway cluster that starts on 18, as in the
+   [drill](../../specs/issue-328-databases-spike/drill-record.md).
 3. A [restore drill](postgres-restore.md) of the newest state has passed today.
 4. A base backup of 18 is completed, and no alert `DatabaseArchiveLag` is firing. The way back
    needs both.

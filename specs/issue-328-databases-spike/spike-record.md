@@ -38,7 +38,7 @@ failures are the result.
 The first runs used the manifests of the vendors. The last ones used
 `platform/addons/databases` as it was before the reviews, with its own RBAC and network
 policies, plain Secrets and one more policy for the local store. The helper scripts are
-not committed; S25.1 and S25.2 ask for them in the repository, so the maintainers accept that
+not committed; S25.1, S25.2 and S25.3 ask for them in the repository, so the maintainers accept that
 difference when they close these stories.
 
 ## E25: cluster, logins, Pooler, sizing
@@ -211,6 +211,7 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 | pgBackRest 2.59.2 and the Dalibo plugin on 19 | The newest published sidecar has 2.59.1 and refuses 19.0 |
 | Namespace `databases-test` | `databases` in both clusters; the environment is the cluster |
 | The bucket holds a pgBackRest repository; `scripts/r2_backup_rules.py` and `docs/r2-buckets.md` expect that layout | Barman writes `<server>/base` and `<server>/wals`; both need a change after the decision |
+| The replicator copies the passwords to the services (FR-13, S2.3) | It would have to read every Secret of the cluster. The owner seals the password a second time for the namespace of the service |
 | S2.2: prod pod on the node labelled `vilna.io/data=true` | Written for one data node; with three instances the anti-affinity decides |
 
 ## Not proven

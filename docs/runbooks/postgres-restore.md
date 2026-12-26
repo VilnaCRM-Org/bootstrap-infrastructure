@@ -49,7 +49,7 @@ tag.
 
 The copy gets the present passwords of the services, also for a time before a change of them.
 
-What has been proven, with the times, is in the
+What has been proven, with the times, and what changed after the drill, is in the
 [drill record](../../specs/issue-328-databases-spike/drill-record.md).
 
 ## Real loss

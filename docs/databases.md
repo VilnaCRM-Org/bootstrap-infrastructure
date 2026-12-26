@@ -112,7 +112,7 @@ Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
 **Both clusters have room, the group "data" of the plan does not at full load.** The plan has a
 peak of 25 GB with 7.0 GB of node overhead (measured on 2026-12-17; the table in
 `architecture.md` still has 3.1 GB and a peak of 21 GB). If every part of this add-on reached
-its limit, prod would need about 3.3 GB more, 28 of 48 GB; with Kafka and Valkey
+its limit, prod would need about 3.8 GB more, 29 of 48 GB; with Kafka and Valkey
 ([Kafka](kafka.md#memory)) at their limits too it would need 5.3 GB more, about 30 of 48 GB.
 Test would need about 11 of 24 GB: 2.3 GB of overhead, 3.0 GB of platform, 1.95 GB of apps and
 3.9 GB for the limits of all data.
