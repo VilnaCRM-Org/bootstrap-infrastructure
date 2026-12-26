@@ -66,8 +66,8 @@ drill is [`locked-restore`](runbooks/live-drills.md#locked-restore).
 
 ## A copy outside Cloudflare
 
-The locked copy does not help when the Cloudflare account is lost. S36.14 asks for a weekly copy on the disk of the test server. **We
-recommend an encrypted disk of the owner instead:** the drills wipe the test server, and a token for the prod backups must not be on it. Once
+The locked copy does not help when the Cloudflare account is lost. S36.14 asks for a weekly copy on the disk of the test server. **The
+owner chose an encrypted disk of their own instead:** the drills wipe the test server, and a token for the prod backups must not be on it. Once
 a week, into a new folder:
 
 ```bash
