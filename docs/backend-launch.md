@@ -8,8 +8,8 @@ them still needs and from whom, and the order in which they are switched on in t
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
   (`300322e`, `docs/helm-chart.md` and `docs/service-release.md`) and core-service (`ad348e6`, `docs/platform.md`), and from
   [notification-service#68](https://github.com/VilnaCRM-Org/notification-service/pull/68) (`bc6181e`), which is not merged.
-- Names and ports of the stores are those of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka, Valkey), [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) and [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases). None of
-  them is merged.
+- Kafka and Valkey ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)) are merged and off ([Kafka](kafka.md), [Valkey](valkey.md)). Names and ports of the flags
+  and the databases are those of [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) and [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905), which are not merged.
 
 | Service | Covered here, switched off | Waits for |
 | --- | --- | --- |
@@ -115,9 +115,9 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Chart in `deploy/chart`, signed image and chart | The service | api-gateway-service and core-service have a complete chart. The templates of user-service and notification-service are still `.yaml.txt`, so they render nothing. Nothing is published |
 | Publishing switched on: `USER_SERVICE_PUBLISH_ENABLED`, `NOTIFICATION_SERVICE_PUBLISH_ENABLED`, `CORE_SERVICE_PUBLISH_ENABLED`, `API_GATEWAY_PUBLISH_ENABLED`, the environment `publish` with its signing key | Owner | open |
 | Values sealed for the cluster, with `kubeseal`. The checks of user-service and core-service stop the publishing while a placeholder is left | Owner, after Sealed Secrets runs | open |
-| `kafka: true` in the tenant | Platform, after [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka). That pull request brings the admission control and leaves two things for later: to lift TN001, and a second Application `<service>-test-kafka` | open |
-| Topics, users, ACLs and sealed Kafka passwords, declared under `kafka` of the library chart | The service, with a library version that has [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open: all four charts use 0.8.0. core-service needs none yet; its planned topics `customer.*` do not have the prefix `core.` that 902 grants |
-| ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902): the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed | open. The [certificates](#owner-decisions) come from a private authority on each cluster |
+| `kafka: true` in the tenant | Platform. The admission control is there. Two things are left: to lift TN001, and a second Application `<service>-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7). **That of the gateway must be named `api-gateway-service-test-kafka`**, not after its tenant: the grants and the policy `vilna-kafka-tenant` know it by the name of its chart | open |
+| Topics, users, ACLs and sealed Kafka passwords, declared under `kafka` of the library chart | The service, with library chart 0.9.0 or higher | open: all four charts use 0.8.0. core-service needs none yet; its planned topics `customer.*` do not have the prefix `core.` that the grants give it |
+| ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | Platform: the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed for them | ready, `authorities` is empty. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
 | `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart, then Platform makes the policy require it | open, before the [metrics](#switch-on-the-metrics) |
 | `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | open |
@@ -139,8 +139,8 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | `kube_pod_owner`, `kube_pod_status_ready`, `kube_deployment_status_replicas_available` and the restarts, with plain `namespace` and `pod` | Platform | ready, [`workloads`](observability.md#metrics-of-the-pods) |
 | Its ServiceMonitors and alerts are read, 9090 and 9091 scraped | Platform, at the switch-on | [step 8](#order-in-test) |
 | PostgreSQL 19, database and login `users`: `pg-pooler.databases.svc:5432` for the service, `pg-rw.databases.svc:5432` for the migration, Secret `pg-role-users` in its namespace | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases) | open. 905 also changes the class `databases`: one namespace `databases` on each cluster, as user-service expects |
-| Kafka user `user-service` at `kafka.kafka-test.svc:9093`, the topics `user.events.v1`, `.retry`, `.dlq` and `notifications` | user-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | open |
-| Valkey login with the keys `us:*`, 100 MB, no early eviction | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open. The whole instance has `maxmemory: 100mb` there |
+| Kafka user `user-service` at `kafka.kafka-test.svc:9093`, the topics `user.events.v1`, `.retry`, `.dlq` and `notifications` | user-service declares them, the [grants](kafka.md#names) permit them | open, in user-service |
+| Valkey login with the keys `us:*`, 100 MB, no early eviction | Platform | ready, [off](valkey.md). All services share the 100 MB of the store |
 | Flag relay `flags.flags-test.svc:1031` | [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) | open. Decided in 904: one namespace `flags` on each cluster. Its switch-on sets `shared: true` for the class here and in the library chart; user-service must then use `flags.flags.svc:1031`. 904 must also list `deploy/flags/test.yaml` of user-service in `retriever.sources` |
 | R2 bucket `user-service-avatars-test` and its token | Owner | open |
 | Mail relay `smtp-relay.brevo.com:587` | Owner, only for prod | open |
@@ -156,10 +156,10 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | --- | --- | --- |
 | Sealed Secrets, AD005, metrics of its pods | Platform | ready, as above |
 | Its metrics on 8080 are scraped: `scrapePorts: [8080]` in its tenant. The port also serves the API, so it stays closed to the monitoring until then | Platform, at the switch-on | [step 8](#order-in-test) |
-| Read right on `notifications` and on `iam.events.v1`, group `notification-history` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open, granted there |
+| Read right on `notifications` and on `iam.events.v1`, group `notification-history` | Platform | ready, in the [grants](kafka.md#names) |
 | No write right on `notifications`: [the owner decided](#owner-decisions) that only user-service writes it. Today notification-service writes `notification.unread-count` to it, and core-service writes too | core-service declares a topic of its own with its worker; notification-service reads both and finds another place for its unread count. Neither declares `notifications` | open, in both services |
-| Secret `kafka-user-notification-service` | notification-service, sealed in its chart. 902 names the key like the user, `notification-service`; its chart reads the key `password`. One must change | open |
-| Secret `valkey-notification-service` for the history, `valkey-history.valkey-test.svc.cluster.local:6379` with TLS | Owner seals it; the login is in [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
+| Secret `kafka-user-notification-service` | notification-service, sealed in its chart. The library chart names the key like the user, `notification-service`; its chart reads the key `password`. One must change | open |
+| Secret `valkey-notification-service` for the history, `valkey-history.valkey-test.svc.cluster.local:6379` with TLS | Owner seals it; the login is in the add-on [Valkey](valkey.md#keys) | open |
 | Library chart: variables from Secrets, a CA volume, `minReadySeconds`, an analysis argument with `podTemplateHashValue`, metrics on the HTTP port | Platform. In no pull request yet. Until then the service needs templates of its own | open |
 | Its smoke test must not be a Job of Argo Rollouts: the policy for load Jobs refuses it | notification-service: run it after the sync, as user-service does | open |
 | Address of the CRM for CORS | CRM launch | open |
@@ -179,13 +179,13 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Its project may write Job, ServiceMonitor and PrometheusRule, still no Secret, Role or RoleBinding | Platform | ready. Then the chart sets `platformGrants.monitoring`, `migrate.enabled` and `bootstrap.enabled` |
 | Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
-| Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
+| Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections, and leaves the way for its password open | open |
-| ConfigMap `iam-database-ca` with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third entry in `authorities` of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
+| ConfigMap `iam-database-ca` with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third entry in `authorities` of `platform/tenancy/values.yaml` | open |
 | Log store at `victoria-logs.logs.svc:9428` | The tenant may go there, class `logs`. [The rest](#the-log-store): [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
-| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; 902 expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | open |
+| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them | open, in api-gateway-service |
 | Size | Platform | ready, [`small` holds it](#does-it-fit). Provisional: S16.10 measures it |
 
 ### core-service
@@ -196,7 +196,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Port 9090 for the monitoring, the classes `databases` and `valkey` | Platform | ready. `kafka` and 9464 follow with its worker |
 | Its security blockers: the issues 330, 332, 335, 343 and 344 of core-service | core-service | fixed on `main`; the owner closes the issues. **The gateway gets no route to it before** |
 | Database `core` with two logins: `core-db-migrate` owns the schema, `core-service` only reads and writes rows, only reads `doctrine_migration_versions` and has a `statement_timeout`, for example 5 s | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `core` | open |
-| Valkey user with the keys `cs:*` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
+| Valkey user with the keys `cs:*` | Platform | ready, [off](valkey.md) |
 | Public key of user-service as a JSON Web Key Set in its values | user-service, then core-service | open |
 | `forwardCredentials: true` for it in the gateway, or every request gets 401 | api-gateway-service | open |
 | A test account, so that its gate can read data. The gate works without it, but reads no data | Platform, with user-service | open |
@@ -230,7 +230,7 @@ and 905. Prod is judged with one node down. The limits of the plan are 60 percen
 - user-service fits `small`: at its peak 300m, 352 MiB, limits of 960 MiB in test, and 525m, 768 MiB, 1,920 MiB in prod. In
   test only 64 MiB of limits are left.
 - The plan counts all test apps together with 1.95 GB. The quotas allow 6 GiB of limits for the six services in test.
-- cert-manager and the replicator are not in the sum, about 0.15 GB. #902 needs both.
+- cert-manager and the replicator are not in the sum, about 0.15 GB. Kafka and Valkey need both.
 
 ## Order in test
 
@@ -243,12 +243,10 @@ The services go one after the other, because each needs something of the one bef
 | 3 | notification-service | It reads the topic of user-service | No step 10, no mail catcher. `scrapePorts: [8080]` in step 8 |
 | 4 | api-gateway | Its routes lead to the three others | [Its own steps](#the-gateway-in-test) |
 
-**Merge this preparation last**: 906, 905, 902, 904, then this one. It has the most conflicts with them, among others in
+**Merge this preparation after** 906, 905 and 904. It has conflicts with them, among others in
 `scripts/platform_tree.py`, `platform/rbac/sealed-secrets.yaml` and the rules for kube-state-metrics, and every merge needs
-new digests in `platform/versions.yaml`. The library chart must also grow in this order: 905 makes 0.8.1, 902 makes 0.9.0,
-this one makes 0.10.0, and **a published version never changes**. If this one is merged first, 0.10.0 has neither Kafka nor
-the new database namespace, and 902 and 905 must take 0.11.0 or higher. [#926](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/926) and [#927](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/927) also have
-0.9.0 now: only one pull request may publish a version, each later one takes the next free one, and this one the highest.
+new digests in `platform/versions.yaml`. **A published version of the library chart never changes**: `main` has 0.9.0 with
+Kafka, this one makes 0.10.0, and each later pull request, 905 too, must take a higher number.
 Only step 4 needs this preparation: the namespace
 `user-service-test` must exist before 905 gets the sealed copy of the password.
 
@@ -257,8 +255,8 @@ Only step 4 needs this preparation: the namespace
 | 1 | Owner | Merge the platform preparation | `tenancy-user-service` and every other Application are Synced and Healthy. **The namespaces exist now**, which steps 2 and 4 need | Revert. The empty namespaces stay |
 | 2 | Claude, owner merges | Sealed Secrets on in test ([order](platform-tree.md#switch-on-order)). All namespaces of `additionalNamespaces` must exist, or the controller does not start | The Application is Healthy | `createController: false`, never `enabled: false` |
 | 3 | Claude, owner merges | Two pull requests: `argo-rollouts-user-service` and `mail-test` with `enabled: true` in `platform/addons/namespaces/values-test.yaml`, then `enabled: true` in `values-test.yaml` of both add-ons | Both are Healthy | `enabled: false` in the add-ons |
-| 4 | Owner, Claude | Data, each with its own runbook: [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) with the sealed copy of the password for `user-service-test`; Kafka and Valkey of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902), and with them `kafka-ca` and `valkey-ca` through `authorities`; flags of [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) | `pg-role-users` and `kafka-ca` are in `user-service-test` | The runbook of each |
-| 5 | Claude, owner merges | `kafka: true` possible: lift TN001 and create the second Application `user-service-test-kafka` ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902), "Turn it on", step 7) | The checks accept `kafka: true` | Revert |
+| 4 | Owner, Claude | Data, each with its own runbook: [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) with the sealed copy of the password for `user-service-test`; [Kafka](kafka.md#turn-it-on) and [Valkey](valkey.md#turn-it-on), and with them `kafka-ca` and `valkey-ca` through `authorities`; flags of [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) | `pg-role-users` and `kafka-ca` are in `user-service-test` | The runbook of each |
+| 5 | Claude, owner merges | `kafka: true` possible: lift TN001 and create the second Application `user-service-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7) | The checks accept `kafka: true` | Revert |
 | 6 | Maintainer of the service, owner | In the service: the templates get their real names, library chart 0.10.0, topics, users and ACLs under `kafka`, the R2 bucket and its token, all values sealed, the CA of Valkey, the name of the flag relay, publishing switched on. Then the rulesets and the App, as steps 2 to 4 of the [CRM launch](crm-launch.md#part-1-before-the-first-release) | `platform-readiness.py --env test` of user-service passes, and image and chart are published and signed | Nothing runs yet |
 | 7 | Owner | Baseline: the reviewed commit of `main` of the service and the mergers, in `scripts/_release_origin.py` | A manual run of `Release PR` for the service does not say `has no reviewed first commit` | Revert |
 | 8 | Claude, owner merges | [Metrics and alerts](#switch-on-the-metrics) (for notification-service also `scrapePorts: [8080]`), and `user-service-test` on the [status page](status-page.md), or nobody sees the result of step 9 | `up` is 1 for the controller, and the page lists the namespace | Revert |
@@ -377,7 +375,7 @@ another session, which passed them on.
 | Decision | Recommendation | Needed before |
 | --- | --- | --- |
 | Where the secrets of the gateway live | [Option 1](#decision-secrets-of-the-gateway): a namespace of their own | The work in api-gateway-service |
-| Where the certificates of Kafka, Valkey and the databases come from | A private authority of cert-manager on each cluster; its public certificate goes into `authorities` ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)) | Step 4 |
+| Where the certificates of Kafka, Valkey and the databases come from | A private authority of cert-manager on each cluster; its public certificate goes into `authorities` of `platform/tenancy/values.yaml` | Step 4 |
 | Two logins for `core` and for `gateway` instead of one | Yes, in [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905): a break-in into a service cannot change its tables. Take the names of the services | Step 4 of core-service |
 | First reviewed commit and the people who may merge, for each service | The commit of `main` that switches on the publishing, after a review of the whole repository; `@Kravalg` alone | Step 7 |
 | Plain HTTP between edge and gateway (ADR 0040 of api-gateway-service) | Accept: as for every service. The network policy admits only the edge | The gateway in test |

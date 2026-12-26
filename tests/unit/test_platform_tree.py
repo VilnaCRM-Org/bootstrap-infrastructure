@@ -2780,3 +2780,17 @@ def test_pt015_covers_every_addon_with_an_extra_namespace(
         "Role/website/controller differs from the render"
         for env in pt.ENVIRONMENTS
     ]
+
+
+def test_an_addon_renders_with_more_values_files() -> None:
+    calls: list[list[str]] = []
+
+    def runner(argv: Any, **_options: Any) -> Any:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "kind: X\n", "")
+
+    extra = [Path("more.yaml"), Path("last.yaml")]
+    text = pt.render_enabled_addon(ROOT, "kafka", "test", "helm", runner, extra)
+    assert text == "kind: X\n"
+    tail = ["--values", "more.yaml", "--values", "last.yaml", "--set", "enabled=true"]
+    assert calls[0][-6:] == tail

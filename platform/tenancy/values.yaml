@@ -26,7 +26,8 @@ classes:
     ports: [9093]
   valkey:
     namespace: valkey
-    ports: [6379]
+    # 26379 is Sentinel, which names the primary of the cache (docs/valkey.md).
+    ports: [6379, 26379]
   valkey-history:
     namespace: valkey
     ports: [6379, 16379]
@@ -54,6 +55,12 @@ classes:
       - 192.168.0.0/16
       - 169.254.0.0/16
       - 100.64.0.0/10
+# Public certificates of the private authorities of the stores, in PEM. A service whose
+# egress reaches the store gets the one of its environment as the ConfigMap `<store>-ca`
+# with the key `ca.crt`. Empty: no ConfigMap. Never a private key (TN017).
+authorities:
+  kafka: {test: "", prod: ""}
+  valkey: {test: "", prod: ""}
 sizes:
   small:
     test:
