@@ -1,6 +1,6 @@
 # Upgrade PostgreSQL from 18 to 19 in place
 
-For stories S2.9 (dry run on test) and S2.11 (prod). Only needed when prod data moved to 18
+For stories S2.9 (dry run outside prod) and S2.11 (prod). Only needed when prod data moved to 18
 because 19.1 was not out ([the rule](../databases.md#postgresql-19-in-prod)). If prod started on
 19, record S2.11 as not applicable.
 

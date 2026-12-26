@@ -77,7 +77,6 @@ The next drill must show an audit line of the copy, and no password in `pg_stat_
 - Load with k6 during the loss of a pod, and the loss of a Pooler pod (S38.6).
 - A test that anybody can repeat with one command: the script is only in the history, and no e2e
   turns the add-on on.
-
 - Nothing with R2, sealed values, real data sizes, or the Contabo nodes; no RTO or RPO for prod.
 - Three instances: whether a Pending one also blocks the replacement of a primary when another
   standby can take over.
