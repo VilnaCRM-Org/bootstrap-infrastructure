@@ -835,7 +835,7 @@
       "properties": {
         "classes": {
           "type": "array",
-          "maxItems": 7,
+          "maxItems": 9,
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -847,6 +847,7 @@
               "valkey-history",
               "databases",
               "mail",
+              "logs",
               "gateway-control"
             ]
           }

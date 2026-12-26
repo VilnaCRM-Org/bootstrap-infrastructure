@@ -29,7 +29,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects |
 | Sealed Secrets | The namespaces of three services are listed. The add-on is still off |
 | Observability, edge | They render the same objects as before |
-| Library chart `vilna-service` | Version 0.10.0 with the egress class `mail` is published and signed by the existing workflow. No service uses it before its own pull request |
+| Library chart `vilna-service` | Version 0.10.0 with the egress classes `mail` and `logs` is published and signed by the existing workflow. No service uses it before its own pull request |
 | `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. No new schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
@@ -182,7 +182,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections, and leaves the way for its password open | open |
 | ConfigMap `iam-database-ca` with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third entry in `authorities` of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
-| Log store. The chart expects `vlsingle-logs.observability.svc:9428`. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) prepares `victoria-logs.logs.svc:9428`, outside the add-ons, and admits only its collector. Without a store `iam-control` does not become ready | Platform, after [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925): the chart in `platform/addons/logs`, a network class to `logs`, an ingress rule for the gateway. Then api-gateway-service changes the address | open, before the gateway |
+| Log store at `victoria-logs.logs.svc:9428` | The class `logs` is ready, no tenant may use it yet. [The rest](#the-log-store): [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
 | Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; 902 expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | open |
@@ -274,7 +274,7 @@ gateway also stops the tests that use its tenant with `kafka: true` until step 5
 
 After its [decision](#decision-secrets-of-the-gateway) and the open rows of its table, and when the three services run:
 
-1. Steps 3, 5, 6 and 7 with `argo-rollouts-api-gateway`, and [option 1](#option-1-in-detail).
+1. Steps 3, 5, 6 and 7 with `argo-rollouts-api-gateway`, [option 1](#option-1-in-detail) and the [log store](#the-log-store).
 2. `enabled: true` in `platform/addons/api-gateway-access/values-test.yaml`. It writes nothing in a namespace of its own, so
    it needs none.
 3. The [host](#the-host-api) on the edge without the public name. The canary analysis needs it, because the load enters there.
@@ -282,6 +282,34 @@ After its [decision](#decision-secrets-of-the-gateway) and the open rows of its 
 5. `syntheticLoad: {test: true, prod: false}` and `deploy.test: true` in its tenant, then the first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
+
+### The log store
+
+The gateway writes its access log to the store and `iam-control` reads it back. The address is
+`http://victoria-logs.logs.svc:9428`, from [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), and each
+cluster has its own store with this name. The class `logs` of the tenancy and of the library chart leads there. What is still missing:
+
+1. TN009 refuses a policy of a test namespace that leads to `logs`, as it does for every namespace that is not in
+   `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`. That is an exception to a check, so it is one of the
+   [owner decisions](#owner-decisions). It mixes no data, because test and prod are two clusters. The change is in the text of pull request 910: `logs` in that list, and
+   `logs` instead of `observability` in the tenant `api-gateway`.
+2. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) is merged and its store is on, by its own runbook. The chart then is in `platform/addons/logs`.
+3. The policy `victoria-logs` of that chart admits one more peer on 9428. In prod the namespace is `api-gateway`:
+
+   ```yaml
+   - namespaceSelector:
+       matchLabels:
+         kubernetes.io/metadata.name: api-gateway-test
+     podSelector:
+       matchLabels:
+         vilna.io/egress-logs: "true"
+   ```
+
+4. In api-gateway-service: `accessLog.pushUrl` and `accessLog.queryUrl` get the new address, and `logs` replaces
+   `observability` in both lists of classes (`values.yaml` and `_helpers.tpl`). It needs library chart 0.10.0.
+
+**The store has no login.** Who reaches 9428 can read each line of the cluster, the audit lines too, and write lines in the
+name of another service. This is an owner decision too.
 
 ### Switch on the metrics
 
@@ -337,6 +365,7 @@ not exist, and PT017 refuses the add-on there.
 | First reviewed commit and the people who may merge, for each service | The commit of `main` that switches on the publishing, after a review of the whole repository; `@Kravalg` alone | Step 7 |
 | Plain HTTP between edge and gateway (ADR 0040 of api-gateway-service) | Accept: as for every service. The network policy admits only the edge | The gateway in test |
 | May user-service run its CronJob `user-service-reap`? | Yes, exactly this one: its name, its schedule and `concurrencyPolicy: Forbid`, only in its two namespaces. The other way is a loop in one of its workers. The change is in the text of pull request 910 | Step 9 |
+| May the gateway reach the [log store](#the-log-store), which has the same name in both clusters and no login? | Test: yes, with `logs` in the shared namespaces. Prod: only through a proxy that shows the gateway its own lines (`vmauth`), because the store holds the audit lines of the cluster | The gateway in test |
 | Header with the client address | `CF-Connecting-IP`, believed only from the pods of the edge, after Traefik drops what does not come from the tunnel (open point 1 of ADR-52) | The public name |
 | Who may reach `api` in test | Only the team, through Cloudflare Access | The public name |
 

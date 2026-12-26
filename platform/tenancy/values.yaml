@@ -37,6 +37,11 @@ classes:
   mail:
     namespace: mail
     ports: [1025, 8025]
+  # The log store victoria-logs of pull request 925, one for each cluster.
+  logs:
+    namespace: logs
+    shared: true
+    ports: [9428]
   gateway-control:
     namespace: api-gateway
     ports: [8081]
