@@ -162,7 +162,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:4b457880b6b0cf00a8b65c8b01a4700d4944bf3ca543b92e1539f4d13a5f813f
+      digest: sha256:c8cfdaf9331c216c6f3ce0c69592d4b8328c7eca27516c010913c2cb56e996ba
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -232,7 +232,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:347345a381a8864019c7a418c2268edecdd2aedea6013615b02b1949d2d5a137
+      digest: sha256:a0e55469e9beec954484ecc2d95b3a20f4d3e0fc28abbfc13ba6a7c0afc8cd4c
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -270,6 +270,40 @@ addons:
         # renovate: datasource=docker depName=quay.io/mittwald/kubernetes-replicator addon=replicator
         tag: v2.12.6
         digest: sha256:454b19e4db4e036e50e18753904cc768d31de40b7613ecf926890810409a98b1
+  databases:
+    chart:
+      name: cloudnative-pg
+      source: local
+      path: platform/addons/databases
+      # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
+      version: 0.30.0
+      digest: sha256:bcb2be8d290426584c3b3b1d1ca578f1d428e772c663a0973d588f229a79c7bf
+    # CloudNativePG 1.31.0, the youngest part.
+    released: 2026-12-10
+    adopted: 2026-12-24
+    images:
+      - name: ghcr.io/cloudnative-pg/cloudnative-pg
+        # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/cloudnative-pg addon=databases
+        tag: 1.31.0
+        digest: sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e
+      # One pin for every environment (docs/databases.md, "PostgreSQL 19 in prod").
+      - name: ghcr.io/cloudnative-pg/postgresql
+        # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/postgresql addon=databases
+        tag: 19.0-202612070809-minimal-trixie
+        digest: sha256:e0e62f175db53e4aa6b019b83c3999bb3db6ff04feb9325b7e311b59873c0c23
+      - name: ghcr.io/cloudnative-pg/pgbouncer
+        # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/pgbouncer addon=databases
+        tag: 1.26.1-202611251233-trixie
+        digest: sha256:9f648625e11f67f5171f1edd31648c7d02a1a4a5e1b8adf7d4a9db30dce8c22b
+      # files/objectstores-crd.yaml of the add-on must be of the same release.
+      - name: ghcr.io/cloudnative-pg/plugin-barman-cloud
+        # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/plugin-barman-cloud addon=databases
+        tag: v0.16.0
+        digest: sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882
+      - name: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar
+        # renovate: datasource=docker depName=ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar addon=databases
+        tag: v0.16.0
+        digest: sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
   argo-rollouts:
     chart:
       name: argo-rollouts
@@ -328,7 +362,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:eb04a2ffdcae1b4cc5cd1db52c257aabd0fd30baaa3a9c9dc1faa925a96359fb
+      digest: sha256:528fc863b324f40f25df7a80b987833f496c3054456bad9f29aadf1157644d15
     released: 2026-11-27
     adopted: 2026-12-22
     images:

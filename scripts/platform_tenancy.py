@@ -68,7 +68,7 @@ CHART_NAME = "vilna-tenancy"
 KINDS = ("Namespace", "NetworkPolicy", "ResourceQuota", "LimitRange", "RoleBinding")
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
-SHARED_NAMESPACES = frozenset({"edge", "observability", "kube-system"})
+SHARED_NAMESPACES = frozenset({"databases", "edge", "observability", "kube-system"})
 PEER_KEYS = frozenset({"podSelector", "namespaceSelector", "ipBlock"})
 TENANT_KEYS = frozenset(
     {"name", "team", "ingress", "scrapePorts", "egress", "kafka", "gateway", "size"}
@@ -207,7 +207,7 @@ CLASSES: dict[str, dict[str, Any]] = {
     "kafka": {"namespace": "kafka", "ports": [9093]},
     "valkey": {"namespace": "valkey", "ports": [6379]},
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
-    "databases": {"namespace": "databases", "ports": [5432]},
+    "databases": {"namespace": "databases", "shared": True, "ports": [5432]},
     "gateway-control": {"namespace": GATEWAY_NAME, "ports": [CONTROL_PORT]},
     "external": {
         "ports": [443, 587],
@@ -2061,7 +2061,7 @@ PODS: dict[str, Pod] = {
         ("kafka-t", "kafka-test", "kafka", {}, (9093,)),
         ("kafka-p", "kafka", "kafka", {}, (9093,)),
         ("valkey", "valkey-test", "valkey", {}, (6379, 16379)),
-        ("db", "databases-test", "db", {}, (5432,)),
+        ("db", "databases", "db", {}, (5432,)),
         ("gw-t", "api-gateway-test", "gw", {}, (8080, 8081)),
         ("gw-p", "api-gateway", "gw", {}, (8080, 8081)),
         ("none", "probe-svc-test", "none", {}, (8080,)),
@@ -2088,7 +2088,7 @@ STANDIN_NAMESPACES = (
     "kafka-test",
     "kafka",
     "valkey-test",
-    "databases-test",
+    "databases",
 )
 EXTERNAL_KEY = "ext"
 LINK_LOCAL_KEY = "ll"

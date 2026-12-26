@@ -1,0 +1,114 @@
+{{- if and .Values.enabled .Values.backup.enabled }}
+{{ .Files.Get "files/objectstores-crd.yaml" }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: barman-cloud
+---
+# The operator finds a plugin by the label and the annotations of its Service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: barman-cloud
+  labels:
+    {{- include "databases.pluginLabels" . | nindent 4 }}
+    cnpg.io/pluginName: barman-cloud.cloudnative-pg.io
+  annotations:
+    cnpg.io/pluginClientSecret: barman-cloud-client-tls
+    cnpg.io/pluginServerSecret: barman-cloud-server-tls
+    cnpg.io/pluginPort: "9090"
+spec:
+  selector:
+    {{- include "databases.pluginLabels" . | nindent 4 }}
+  ports:
+    - name: grpc
+      port: 9090
+      targetPort: 9090
+---
+# As in the chart plugin-barman-cloud 0.9.0, with the watch limited to this namespace.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: barman-cloud
+  labels:
+    {{- include "databases.pluginLabels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.plugin.instances }}
+  # Every pod answers; only the leader reconciles.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "databases.pluginLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "databases.pluginLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: barman-cloud
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              {{- include "databases.pluginLabels" . | nindent 14 }}
+          matchLabelKeys: [pod-template-hash]
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: barman-cloud
+          image: {{ include "databases.image" .Values.plugin.image }}
+          args:
+            - operator
+            - --server-cert=/server/tls.crt
+            - --server-key=/server/tls.key
+            - --client-cert=/client/tls.crt
+            - --server-address=:9090
+            - --leader-elect
+            - --log-level=info
+          env:
+            - name: WATCH_NAMESPACE
+              value: {{ .Release.Namespace }}
+            - name: SIDECAR_IMAGE
+              value: {{ include "databases.image" .Values.plugin.sidecarImage }}
+          ports:
+            - name: grpc
+              containerPort: 9090
+          readinessProbe:
+            tcpSocket:
+              port: 8081
+            initialDelaySeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8081
+            initialDelaySeconds: 10
+          resources:
+            {{- toYaml .Values.plugin.resources | nindent 12 }}
+          securityContext:
+            {{- include "databases.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: server
+              mountPath: /server
+              readOnly: true
+            - name: client
+              mountPath: /client
+              readOnly: true
+      volumes:
+        - name: server
+          secret:
+            secretName: barman-cloud-server-tls
+        # Only the certificate: the key belongs to the operator.
+        - name: client
+          secret:
+            secretName: barman-cloud-client-tls
+            items:
+              - key: tls.crt
+                path: tls.crt
+{{- end }}

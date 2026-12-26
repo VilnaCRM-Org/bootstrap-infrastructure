@@ -33,6 +33,11 @@ images:
   docker.io/nginxinc/nginx-unprivileged: {licence: BSD-2-Clause, bundle: false, reason: "Uptime page of our own services"}
   ghcr.io/twin/gatus: {licence: Apache-2.0, bundle: false, reason: "Uptime page of our own services"}
   ghcr.io/skyhook-io/radar: {licence: Apache-2.0, bundle: false, reason: "Read-only view of our own clusters"}
+  ghcr.io/cloudnative-pg/cloudnative-pg: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/postgresql: {licence: PostgreSQL, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/pgbouncer: {licence: ISC, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
+  ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar: {licence: Apache-2.0 AND GPL-3.0-only, bundle: false, reason: "Databases of our own backend services; it contains Barman"}
 # Definitions without an image.
 charts:
   gateway-api: {licence: Apache-2.0, bundle: true}
@@ -60,6 +65,8 @@ languages:
     - docker.io/victoriametrics/vmagent
     - docker.io/victoriametrics/vmalert
     - docker.io/victoriametrics/vmalert-tool
+    - ghcr.io/cloudnative-pg/cloudnative-pg
+    - ghcr.io/cloudnative-pg/plugin-barman-cloud
     - ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi
     - ghcr.io/sigstore/policy-controller/policy-controller
     - ghcr.io/skyhook-io/radar
@@ -68,11 +75,15 @@ languages:
   Rust:
     - ghcr.io/static-web-server/static-web-server
   C:
+    - ghcr.io/cloudnative-pg/postgresql
+    - ghcr.io/cloudnative-pg/pgbouncer
     - docker.io/nginxinc/nginx-unprivileged
     - ecr-public.aws.com/docker/library/redis
   Python:
+    - ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar
     - docker.io/library/python
 language_exceptions:
   ecr-public.aws.com/docker/library/redis: Argo CD needs a Redis and is tested with this one; only a cache on our own clusters
   docker.io/nginxinc/nginx-unprivileged: Proxy in front of the uptime page of our own services; not in the bundle
   docker.io/library/python: Runs the small status page of our own test cluster; not in the bundle
+  ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar: Barman makes the backups of PostgreSQL, and pgBackRest does not support 19 yet; databases of our own services only

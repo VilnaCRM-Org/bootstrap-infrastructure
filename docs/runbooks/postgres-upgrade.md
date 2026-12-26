@@ -1,0 +1,48 @@
+# Upgrade PostgreSQL from 18 to 19 in place
+
+For stories S2.9 (dry run on test) and S2.11 (prod). Only needed when prod data moved to 18
+because 19.1 was not out ([the rule](../databases.md#postgresql-19-in-prod)). If prod started on
+19, record S2.11 as not applicable.
+
+The operator runs `pg_upgrade` when the major version of the image changes. The services are down
+until it has finished. No restore crosses the upgrade: a time before it needs the image and the
+archive of 18.
+
+## Before
+
+1. The gate is met: 19.1 or later is released and CloudNativePG supports it.
+2. The same upgrade has passed on test, with the same images.
+3. A [restore drill](postgres-restore.md) of the newest state has passed today.
+4. A base backup of 18 is completed, and no alert `DatabaseArchiveLag` is firing. The way back
+   needs both.
+5. The owner has approved the time. Tell the users of the services.
+6. The services have stopped writing two minutes before the merge. The last seconds of 18 do not
+   reach its archive: the upgrade keeps them, but the way back from `pg-18` does not have them. A
+   segment leaves after at most one minute (`archive_timeout`).
+
+## Upgrade
+
+One pull request with:
+
+- `cluster.image` (`tag`, `digest`) of 19 in `values-<env>.yaml`;
+- `backup.schedule` about one hour after the merge, because version 19 has no backup until then;
+- the digest in `platform/versions.yaml`.
+
+After the merge the operator stops the instances, upgrades the primary and makes the standbys new.
+
+## After
+
+1. The cluster is Ready, and every service answers its readiness probe.
+2. The first base backup in the archive `pg-19` is completed. Until then there is no way to
+   restore anything written after the upgrade.
+3. A restore drill of the newest state passes. `kubectl get backup` does not list the backups of
+   18 any more; their files are still in `pg-18`.
+4. Put `backup.schedule` back.
+5. Delete the archive `pg-18` by hand after the retention time; nothing expires it.
+
+## Way back
+
+If `pg_upgrade` itself fails, the operator leaves the data of 18 in place: set the image back to
+18. If a check fails after 19 has started, there is no way back in place. Restore the last time
+before the upgrade from `pg-18` ([Real loss](postgres-restore.md#real-loss)); everything written
+since then is lost. So check quickly, and tell the owner first.

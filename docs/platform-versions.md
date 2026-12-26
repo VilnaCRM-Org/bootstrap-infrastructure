@@ -179,7 +179,7 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV001 | Schema: unknown key, wrong type, `schema_version` other than 1, or `chart.upstream` other than `false` or used with a source other than `local`. |
 | PV002 | Add-on key is not lowercase `[a-z0-9-]` of at most 63 characters. |
 | PV003 | Chart version is not an exact `x.y.z` (optional `v` prefix); ranges, `latest`, partials and pre-releases are refused. |
-| PV004 | Image tag is floating (`latest`, `v1`, `1.x`, `1.2`). |
+| PV004 | Image tag is floating (`latest`, `v1`, `1.x`, `1.2`). PostgreSQL has no third number, so its tag must name the build: `19.0-202612070809-minimal-trixie`. |
 | PV005 | Digest is not lowercase `sha256:` plus 64 hex characters, or is missing. |
 | PV006 | A date is not a real ISO date, `released` is after `adopted`, or `adopted` is in the future (UTC). |
 | PV007 | Adopted fewer than 14 days after release. |

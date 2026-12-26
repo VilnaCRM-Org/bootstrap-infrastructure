@@ -358,7 +358,7 @@ objects:
         - to:
             - namespaceSelector:
                 matchLabels:
-                  kubernetes.io/metadata.name: databases-test
+                  kubernetes.io/metadata.name: databases
           ports:
             - protocol: TCP
               port: 5432

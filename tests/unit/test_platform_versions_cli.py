@@ -580,6 +580,23 @@ def test_u34_unpinned_or_unlisted_rendered_images_fail_pv020(
     assert "PV020" in err and image in err
 
 
+@pytest.mark.parametrize(
+    ("image", "code"), [(IMAGE_REF, 0), ("ghcr.io/x/postgresql:19.0", 1)]
+)
+def test_the_image_of_a_database_cluster_must_be_pinned(
+    tmp_path: Path, image: str, code: int
+) -> None:
+    root = make_repo(tmp_path)
+    runner = FakeRunner()
+    runner.helm_stdout = (
+        "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\n"
+        f"spec:\n  imageName: {image}\n"
+    )
+    argv = ["render", "--pins", fixture_pins(root), "--out", str(tmp_path / "o")]
+    argv += ["--repo-root", str(root)]
+    assert run_main(argv, runner=runner) == code
+
+
 def test_u34_pinned_image_in_a_list_kind_passes(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     runner = FakeRunner()

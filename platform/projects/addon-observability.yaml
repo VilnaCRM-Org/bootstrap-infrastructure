@@ -26,6 +26,8 @@ spec:
     - server: https://kubernetes.default.svc
       namespace: crm-test
     - server: https://kubernetes.default.svc
+      namespace: databases
+    - server: https://kubernetes.default.svc
       namespace: edge
     - server: https://kubernetes.default.svc
       namespace: website

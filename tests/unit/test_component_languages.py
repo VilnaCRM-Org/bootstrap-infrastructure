@@ -73,5 +73,5 @@ def test_the_table_and_the_images_must_agree(table: dict[str, Any]) -> None:
 
 def test_a_table_without_exceptions_is_read(table: dict[str, Any]) -> None:
     del table["language_exceptions"]
-    assert len(cl.problems(table)) == 3
+    assert len(cl.problems(table)) == 4
     assert "| Python | - |" in cl.page(table, VERSIONS)

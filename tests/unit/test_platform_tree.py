@@ -2708,6 +2708,17 @@ def test_pt015_only_pinned_rbac_in_another_namespace(
     ]
 
 
+def test_pt015_a_reviewed_object_may_go_into_another_namespace(
+    monkeypatch: pytest.MonkeyPatch, pinned: Path
+) -> None:
+    allowed = {"argo-rollouts": frozenset({"SealedSecret/website/extra"})}
+    monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
+    extra = foreign("SealedSecret", "website")
+    assert rbac_messages(pinned, role(["list"]), extra) == []
+    other = foreign("SealedSecret", "website-test")
+    assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+
+
 @pytest.mark.parametrize("namespace", [None, "argo-rollouts"])
 def test_pt015_other_kinds_stay_free_in_the_own_namespace(
     pinned: Path, namespace: str | None

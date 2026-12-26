@@ -57,7 +57,10 @@ REDACTED = "<redacted>"
 RENOVATE_GROUP_PREFIX = "platform addon "
 
 _CHART_VERSION = re.compile(r"v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", re.ASCII)
-_IMAGE_TAG = re.compile(r"v?\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?", re.ASCII)
+# MAJOR.MINOR.PATCH, or the MAJOR.MINOR of PostgreSQL with the time of its build.
+_IMAGE_TAG = re.compile(
+    r"(v?\d+\.\d+\.\d+|\d+\.\d+-\d{12})(-[0-9A-Za-z][0-9A-Za-z.-]*)?", re.ASCII
+)
 _TOOL_VERSION = re.compile(r"\d+\.\d+\.\d+", re.ASCII)
 _KUBERNETES_VERSION = re.compile(r"1\.(?P<minor>\d+)\.\d+", re.ASCII)
 _NODE_IMAGE_TAG = re.compile(
@@ -1541,6 +1544,8 @@ def _collect_images(node: Any) -> list[str]:
     for key, value in node.items():
         if key in _CONTAINER_KEYS and isinstance(value, list):
             found.extend(_container_images(value))
+        if key == "imageName" and isinstance(value, str):  # Cluster of CloudNativePG
+            found.append(value)
         found.extend(_collect_images(value))
     return found
 

@@ -30,6 +30,9 @@ spec:
       name: cluster-view
     - group: ''
       kind: Namespace
+      name: databases
+    - group: ''
+      kind: Namespace
       name: edge
     - group: ''
       kind: Namespace

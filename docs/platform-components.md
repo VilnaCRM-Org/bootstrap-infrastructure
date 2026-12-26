@@ -19,6 +19,11 @@
 | `docker.io/victoriametrics/vmalert-tool` | v1.157.0 | Apache-2.0 | no: Runs the rule tests in CI |
 | `ecr-public.aws.com/docker/library/redis` | 8.6.4-alpine | RSALv2 OR SSPL-1.0 OR AGPL-3.0-only | no: Cache of our own Argo CD; Redis 8 has no permissive licence |
 | `ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi` | v0.18.0 | Apache-2.0 | yes |
+| `ghcr.io/cloudnative-pg/cloudnative-pg` | 1.31.0 | Apache-2.0 | no: Databases of our own backend services |
+| `ghcr.io/cloudnative-pg/pgbouncer` | 1.26.1-202611251233-trixie | ISC | no: Databases of our own backend services |
+| `ghcr.io/cloudnative-pg/plugin-barman-cloud` | v0.16.0 | Apache-2.0 | no: Databases of our own backend services |
+| `ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar` | v0.16.0 | Apache-2.0 AND GPL-3.0-only | no: Databases of our own backend services; it contains Barman |
+| `ghcr.io/cloudnative-pg/postgresql` | 19.0-202612070809-minimal-trixie | PostgreSQL | no: Databases of our own backend services |
 | `ghcr.io/sigstore/policy-controller/policy-controller` | v0.15.1 | Apache-2.0 | yes |
 | `ghcr.io/skyhook-io/radar` | 1.23.1 | Apache-2.0 | no: Read-only view of our own clusters |
 | `ghcr.io/static-web-server/static-web-server` | 2.44.3 | MIT OR Apache-2.0 | no: Holding and status page of our own domains |
@@ -54,6 +59,11 @@ The licence is that of the program, not of every package in its image.
 | `docker.io/victoriametrics/vmalert-tool` | Go | - |
 | `ecr-public.aws.com/docker/library/redis` | C | Argo CD needs a Redis and is tested with this one; only a cache on our own clusters |
 | `ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi` | Go | - |
+| `ghcr.io/cloudnative-pg/cloudnative-pg` | Go | - |
+| `ghcr.io/cloudnative-pg/pgbouncer` | C | - |
+| `ghcr.io/cloudnative-pg/plugin-barman-cloud` | Go | - |
+| `ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar` | Python | Barman makes the backups of PostgreSQL, and pgBackRest does not support 19 yet; databases of our own services only |
+| `ghcr.io/cloudnative-pg/postgresql` | C | - |
 | `ghcr.io/sigstore/policy-controller/policy-controller` | Go | - |
 | `ghcr.io/skyhook-io/radar` | Go | - |
 | `ghcr.io/static-web-server/static-web-server` | Rust | - |

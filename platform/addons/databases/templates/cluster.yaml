@@ -1,0 +1,228 @@
+{{- if and .Values.enabled .Values.cluster.enabled }}
+{{- $cluster := .Values.cluster }}
+{{- $backup := .Values.backup }}
+{{- if and (regexMatch "^[0-9]+[.]0-" $cluster.image.tag) (not $cluster.allowFirstRelease) }}
+{{- fail "cluster.image is the first release of a major version; wait for the next one (docs/databases.md)" }}
+{{- end }}
+{{- if and (not $backup.enabled) (gt (int $cluster.instances) 1) }}
+{{- fail "backup.enabled must stay true for a cluster with standbys" }}
+{{- end }}
+{{- if and (gt (int $cluster.synchronousStandbys) 0) (ne $cluster.antiAffinity "required") }}
+{{- fail "cluster.antiAffinity must stay required where a commit waits for a standby" }}
+{{- end }}
+{{- if ge (int $cluster.synchronousStandbys) (int $cluster.instances) }}
+{{- fail "cluster.synchronousStandbys must be less than cluster.instances" }}
+{{- end }}
+# One cluster holds the databases of all services. Its annotations keep it, with its
+# volumes, when a switch is turned off by mistake.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg
+  annotations:
+    {{- toYaml $.Values.annotations.cluster | nindent 4 }}
+spec:
+  instances: {{ $cluster.instances }}
+  imageName: {{ include "databases.image" $cluster.image }}
+  enableSuperuserAccess: false
+  # With one instance it would block every drain of the node.
+  enablePDB: {{ gt (int $cluster.instances) 1 }}
+  bootstrap:
+    initdb:
+      dataChecksums: true
+      # Not used: every service has its own database below.
+      database: app
+      owner: app
+  storage:
+    {{- toYaml $cluster.storage | nindent 4 }}
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: {{ $cluster.antiAffinity }}
+    topologyKey: kubernetes.io/hostname
+  resources:
+    {{- toYaml $cluster.resources | nindent 4 }}
+  postgresql:
+    {{- if gt (int $cluster.synchronousStandbys) 0 }}
+    synchronous:
+      method: any
+      number: {{ $cluster.synchronousStandbys }}
+      dataDurability: required
+    {{- end }}
+    # No password and no data without TLS. The rules of the operator come first.
+    pg_hba:
+      - hostnossl all all all reject
+    parameters:
+      io_method: worker
+      # A segment that is not full is archived within a minute, so little can be lost.
+      archive_timeout: 60s
+      wal_compression: "on"
+      pg_stat_statements.track: top
+      log_min_duration_statement: 500ms
+      # Who connects, and every change of a role or a table (S36.43).
+      log_connections: authorization
+      log_statement: ddl
+      # Slow statements without their bind values: those can be customer data. A value that
+      # a service writes into the text of a statement is still logged.
+      log_parameter_max_length: "0"
+      log_parameter_max_length_on_error: "0"
+      {{- toYaml $cluster.parameters | nindent 6 }}
+  {{- if $backup.enabled }}
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: pg
+        # An own archive per major version: after an upgrade the new server would write over
+        # the segments that the backups of the old one need.
+        serverName: pg-{{ regexFind "^[0-9]+" $cluster.image.tag }}
+  {{- end }}
+{{- range $name, $database := .Values.databases }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: DatabaseRole
+metadata:
+  name: {{ $name }}
+  annotations:
+    {{- toYaml $.Values.annotations.role | nindent 4 }}
+spec:
+  cluster:
+    name: pg
+  name: {{ $name }}
+  login: true
+  connectionLimit: {{ include "databases.connections" (dict "database" $database "pooler" $.Values.pooler) }}
+  password:
+    mode: secret
+    secret: {{ $name }}-login
+---
+# The operator revokes CONNECT from PUBLIC, so only the owner gets in.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: {{ $name }}
+  annotations:
+    {{- toYaml $.Values.annotations.database | nindent 4 }}
+spec:
+  cluster:
+    name: pg
+  name: {{ $name }}
+  owner: {{ $name }}
+{{- end }}
+---
+# PgBouncer in transaction mode. A service that needs a session (advisory locks, LISTEN)
+# uses the Service `pg-rw` instead.
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: pg-pooler
+  annotations:
+    {{- toYaml $.Values.annotations.user | nindent 4 }}
+spec:
+  cluster:
+    name: pg
+  type: rw
+  instances: {{ .Values.pooler.instances }}
+  # No extra pod during a rollout: its connections would exceed the limits of the logins.
+  deploymentStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  pgbouncer:
+    poolMode: transaction
+    parameters:
+      {{- toYaml .Values.pooler.parameters | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pg-pooler
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              cnpg.io/poolerName: pg-pooler
+      containers:
+        - name: pgbouncer
+          image: {{ include "databases.image" .Values.pooler.image }}
+          resources:
+            {{- toYaml .Values.pooler.resources | nindent 12 }}
+---
+# The metrics of every instance, for vmagent of the add-on observability.
+apiVersion: v1
+kind: Service
+metadata:
+  name: pg-metrics
+  labels:
+    app.kubernetes.io/name: pg-metrics
+spec:
+  clusterIP: None
+  selector:
+    cnpg.io/cluster: pg
+    cnpg.io/podRole: instance
+  ports:
+    - name: metrics
+      port: 9187
+      targetPort: 9187
+{{- if $backup.enabled }}
+---
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: pg
+  annotations:
+    {{- toYaml $.Values.annotations.store | nindent 4 }}
+spec:
+  retentionPolicy: {{ $backup.retention }}
+  configuration:
+    destinationPath: s3://{{ required "backup.bucket is required" $backup.bucket }}/
+    endpointURL: {{ required "backup.endpoint is required (docs/databases.md)" $backup.endpoint }}
+    s3Credentials:
+      accessKeyId:
+        name: backup-s3
+        key: id
+      secretAccessKey:
+        name: backup-s3
+        key: secret
+      sseCustomerKey:
+        name: backup-s3
+        key: sse-key
+    wal:
+      compression: gzip
+      maxParallel: 2
+    data:
+      compression: gzip
+      # Else PostgreSQL spreads the checkpoint before a backup over 0.9 x checkpoint_timeout,
+      # and every backup waits up to 4.5 minutes. shared_buffers is all that it can write.
+      immediateCheckpoint: true
+  instanceSidecarConfiguration:
+    env:
+      - name: AWS_DEFAULT_REGION
+        value: auto
+      # The plugin documents both for stores other than AWS S3.
+      - name: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required
+    resources:
+      {{- toYaml $backup.resources | nindent 6 }}
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: pg-daily
+  annotations:
+    {{- toYaml $.Values.annotations.user | nindent 4 }}
+spec:
+  cluster:
+    name: pg
+  schedule: {{ $backup.schedule | quote }}
+  # The first backup right away: without one, no point in time can be restored.
+  immediate: true
+  backupOwnerReference: self
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io
+{{- end }}
+{{- end }}

@@ -1,0 +1,354 @@
+# In-cluster databases
+
+One CloudNativePG cluster `pg` per environment holds the databases of all services
+(epic E2). The add-on is `platform/addons/databases`. It is **off in every environment**;
+the [owner steps](#owner-steps) and the [switch-on order](#switch-on-order) turn it on. The
+measurements behind the settings are in the
+[spike record](../specs/issue-328-databases-spike/spike-record.md).
+
+| Part | Test | Prod |
+| --- | --- | --- |
+| Operator, CloudNativePG 1.31.0 | 1 pod | 2 pods on different nodes |
+| Barman Cloud plugin 0.16.0 | 1 pod | 2 pods on different nodes |
+| Cluster `pg`, PostgreSQL 19 | 1 instance | 3 instances, one per node; a commit waits for one standby |
+| Pooler `pg-pooler`, PgBouncer 1.26 | 1 pod | 2 pods |
+| Backups to R2 | `backups-pg-rehearsal`, 3 days | `backups-pg`, 14 days |
+
+Two switches: `enabled` is the operator with the plugin, `cluster.enabled` everything that
+needs a sealed value: the cluster, the databases, the logins, the Pooler and the backups.
+
+> **Never turn a switch back off where the cluster holds data.** Argo CD prunes what no
+> longer renders. The cluster and everything it needs carry `Prune=false`. The CRDs of CloudNativePG come from its chart with
+> `helm.sh/resource-policy: keep`, and Argo CD reads that as `Delete=false` only. A manual
+> sync with prune after `enabled: false` therefore deletes the CRDs, every Cluster and its
+> volumes.
+
+## Databases and logins
+
+Each entry of `databases` in `values.yaml` makes one database and one login with the same
+name. The login owns the database. The operator revokes `CONNECT` from `PUBLIC`, so no login
+gets into another database. No service receives a superuser: `enableSuperuserAccess` is
+`false`.
+
+A new service needs one entry, its password and its namespace. Its pods need the label
+`vilna.io/egress-databases: "true"`: the network policies admit only labelled pods of the
+namespaces that the map names.
+
+The password is the Secret `<name>-login` (`username`, `password`) in `databases`. How it
+reaches the service:
+
+| Service | Way | State |
+| --- | --- | --- |
+| user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs the namespace and Sealed Secrets in it |
+| core-service | The same way, with `databases.core.copy`, its namespaces in the AppProject and in `ADDON_FOREIGN_OBJECTS` (PT015) | Follows with its move to PostgreSQL |
+| api-gateway | **Open.** Its namespace has routes, so Traefik reads its Secrets (ADR-52), and Sealed Secrets may not work there | Needs a decision, for example Traefik without that right |
+
+Do not add `api-gateway` to `additionalNamespaces` as a shortcut: the password would then be
+readable by the proxy that faces the internet. The replicator is no way either: it would have
+to read every Secret of the cluster, the sealing key included.
+
+**Change of the password of user-service.** Make all three sealed forms in one run (owner
+step 4) and merge the two values of this add-on and the `DATABASE_URL` of user-service close
+together. The operator sets the new password at once; until user-service has restarted with
+the new `DATABASE_URL`, its new connections fail. Plan a short interruption.
+Step 4 also prints new values for `core` and `gateway`: discard them, or their passwords change
+too.
+
+## Pooler
+
+| Service | Address | Why |
+| --- | --- | --- |
+| core, users | `pg-pooler.databases.svc:5432` | Transaction mode, native prepared statements work |
+| gateway | `pg-rw.databases.svc:5432` | Advisory locks and `LISTEN` need a session |
+| migrations of every service | `pg-rw.databases.svc:5432` | They take an advisory lock |
+
+All use `sslmode=require`; the cluster and the Pooler are set to refuse a connection without
+TLS. In transaction mode a session lock stays on the server connection after the client has
+left: the spike measured that a lock taken through the Pooler blocked the next direct session.
+Never point the gateway or a migration at it.
+
+`pgbouncer.parameters` keeps the contract of user-service: 200 prepared statements per
+client, a wait of at most 5 seconds for a connection, and the four tracked settings
+(`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
+`plan_cache_mode`). `server_login_retry: 1` lets the Pooler follow a failover within about
+a second of the new primary.
+
+## Connection and memory sizing
+
+```bash
+uv run python ./scripts/platform_databases.py size
+```
+
+`make test-platform-tree` runs it too. It adds up the limits of the logins, which are the
+direct connections plus 25 per Pooler pod, and the memory at `max_connections`: 3 MiB per
+connection (2.5 MB measured), `shared_buffers`, `work_mem` for 16 queries and the autovacuum
+workers. Over a limit it fails and names the service to shrink.
+
+| | core | gateway | users | Sum with reserve | Memory |
+| --- | --- | --- | --- | --- | --- |
+| Test | 30 | 30 | 30 | 100 of 150 | 962 of 1,024 MiB |
+| Prod | 55 | 30 | 55 | 150 of 150 | 962 of 1,024 MiB |
+
+Prod is full. A fourth service, or a third Pooler pod, needs a larger memory limit first.
+
+Memory of the add-on per environment:
+
+| | Requests | Limits |
+| --- | --- | --- |
+| Test (one node) | 0.7 GiB | 1.9 GiB |
+| Prod (three nodes) | 2.0 GiB | 5.1 GiB |
+
+Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
+
+| | Test | Prod |
+| --- | --- | --- |
+| Plan for all data of the environment | 1.85 GB | 5.5 GB, also for Kafka and Valkey |
+| Left of it at the requests of this add-on | 1.1 GB | 3.3 GB |
+| Left of it at the limits | nothing, 0.2 GB over | nothing |
+| Memory of the cluster | 24 GB | 72 GB, 48 GB with one node down |
+
+**Both clusters have room, the group "data" of the plan does not at full load.** The plan has a
+peak of 25 GB with 7.0 GB of node overhead (measured on 2026-12-17; the table in
+`architecture.md` still has 3.1 GB and a peak of 21 GB). If every part of this add-on reached
+its limit, prod would need about 3.3 GB more, 28 of 48 GB. Test would need about 11 of 24 GB:
+2.3 GB of overhead, 3.0 GB of platform, 1.85 GB of data, 1.95 GB of apps and 2.0 GB for this
+add-on on top. Kafka and Valkey must count with the limits above.
+
+## Failure behaviour
+
+Measured with three instances, two Pooler pods and a client that writes every 0.2 seconds.
+These runs used the network policies as they were before the reviews. With the final ones only
+the forced deletion was repeated: 25 s on both paths, and one more Pooler error after that.
+
+| Failure of the primary | Direct writes back after | Through the Pooler |
+| --- | --- | --- |
+| Pod deleted | 16 s | 19 s |
+| Pod deleted by force | 25 s | 35 s |
+| Node stopped | 78 s | 79 s |
+| Node stopped, the only plugin pod on it | **no failover until the node came back** | same |
+
+The last line is why prod runs two plugin pods. The operator asks the plugin during every
+reconciliation and does nothing without an answer.
+
+The same happens when the only CoreDNS pod is on the lost node: the operator cannot resolve
+the plugin. k3s runs one CoreDNS pod. Give prod a second one before `cluster.enabled`.
+
+## Backups and point-in-time restore
+
+The Barman Cloud plugin archives every WAL segment, at least one per minute while something
+is written, and takes a base backup every day at 01:15 UTC and right after the start. It
+needs no elevated right: it works in the namespace `databases` only.
+
+Every object is encrypted with a key of ours (`sse-key` in the Secret `backup-s3`, SSE-C). R2
+uses the key for the request and does not keep it, so another token that can read the bucket
+gets nothing ([R2 buckets](r2-buckets.md), R2). It does not protect against Cloudflare itself.
+**Without the key no backup can be restored**, so it is in the escrow (owner step 2). Never
+change it in place: old objects would become unreadable. A new key needs a new
+`destinationPath`, and the old key stays in the escrow until the old archive has expired. To
+restore from that archive, make a second ObjectStore with the old key and path.
+
+The database can delete its own backups, because its token may write to the bucket and the
+bucket has no lock. Before prod data moves, the copy to `backups-copy-locked` must work. That
+copy does not exist yet. Reading an encrypted object needs the key, so the job that copies has
+to hold it: run it in the cluster or in a protected environment, never in a workflow that
+every branch can start, and restore from the copy once.
+
+A restore never touches `pg`. `restore.enabled: true` makes a second cluster, `pg-restore`,
+from the archive, at the newest state or at `restore.targetTime`, and a Job that counts the rows
+of every service database and compares them with `pg`. How to run the drill and what to do after a
+real loss: [Restore PostgreSQL](runbooks/postgres-restore.md). A target before the first base
+backup fails with `no target backup found`, and the new cluster stays empty.
+
+`serverName` is `pg-` and the major version that wrote the backup; each major version has its own
+archive.
+
+## Audit log
+
+PostgreSQL writes to the log of its pod (S36.43):
+
+| Event | Setting |
+| --- | --- |
+| Every login that is let in, with user, database and address | `log_connections: authorization` |
+| Every `CREATE`, `ALTER`, `DROP`, `GRANT` and change of a role | `log_statement: ddl` |
+| Every statement above 500 ms | `log_min_duration_statement: 500ms` |
+
+Bind values are never logged. Never write a password into a statement: `ALTER ROLE … PASSWORD
+'…'` would be logged with it. Passwords change only through the sealed Secret; the operator
+hides its own statement.
+
+The log stays on the node until the collector of story S9.3 exists. Its Vector route is the open
+part of S36.43.
+
+## Alerts
+
+`platform/addons/observability/templates/databases.yaml`, on once `databases` is a target:
+
+| Alert | Fires when |
+| --- | --- |
+| `DatabaseArchiveLag` | A WAL segment waits and none has left for 5 minutes |
+| `DatabaseBackupFailed` | The newest failed base backup is newer than the newest good one |
+| `DatabaseBackupTooOld` | The newest base backup is older than 26 hours |
+| `DatabaseStandbyMissing` | Fewer synchronous standbys than a commit waits for |
+| `MetricsSourceMissing` | No instance reports that it is up |
+
+`DatabaseArchiveLag` counts the waiting segments. When the object store does not answer, the
+archive command hangs for about five minutes. Until then `failed_count` stays 0 and the
+condition `ContinuousArchiving` stays `True`, so neither can carry the alert.
+
+## PostgreSQL 19 in prod
+
+The plan lets prod start on PostgreSQL 19 only when 19.1 is out and CloudNativePG 1.31 is
+stable. On 2026-12-24 the second is true and the first is not: 19.0 is the only release. The
+chart enforces it: a tag `X.0-...` renders only with `cluster.allowFirstRelease: true`, which
+test and local have and prod does not.
+
+If prod data must move before 19.1, set in `values-prod.yaml`:
+
+```yaml
+cluster:
+  image:
+    tag: 18.7-202612070809-minimal-trixie
+    digest: sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
+```
+
+A later change of the tag to 19 makes the operator run `pg_upgrade` in place; the services are
+down meanwhile ([Upgrade PostgreSQL](runbooks/postgres-upgrade.md)). The chart then writes to a new archive, `pg-19`, and `pg-18` stays as it is:
+
+1. In the same pull request set `backup.schedule` to about an hour after the merge. Until that
+   base backup is completed, version 19 has nothing to restore from.
+2. A point in time before the upgrade needs the image of 18 and `serverName: pg-18`. No restore
+   crosses the upgrade.
+3. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
+
+4. `kubectl get backup` no longer lists the backups of 18. The plugin deletes the `Backup` objects
+   that are not in the new archive. The files in `pg-18` stay, and a restore reads them.
+
+The [drill](../specs/issue-328-databases-spike/drill-record.md) did this with one instance,
+restored from both archives, and lost no row.
+
+## Scale-out path
+
+Do nothing below 300 transactions per second. That is about half of the 660 that the spike
+measured through the Pooler with three instances on a developer computer, before the wait for a
+connection grew; the servers have not been measured. No service is near it today: none uses `pg`
+yet. Above it, or when clients wait at the Pooler or memory reaches its limit for a week, take
+the first step that removes the cause:
+
+1. **A slow statement.** Fix it: the audit log names statements above 500 ms.
+2. **A bigger instance.** `cluster.resources` and `cluster.parameters`; `platform_databases.py
+   size` checks them. The instances restart one by one.
+3. **Reads on a standby.** Prod has two. A service reads from `pg-ro.databases.svc:5432` where it
+   may see data that is some milliseconds old. This add-on has no Pooler for it yet.
+4. **A cluster of its own** for the service that causes the load. Its database moves by a dump or by
+   logical replication.
+5. **Citus**, only when one table no longer fits on one node. It needs another image and a new
+   review of the licence (AGPL-3.0).
+
+Test has one node, and two instances never share a node by default, so `cluster.instances: 2`
+alone leaves the second one Pending. **While it is Pending the operator does not replace `pg-1`:**
+in the drill the database stayed down after the loss of that pod. So a dry run takes two changes:
+
+1. Set `cluster.antiAffinity: preferred` alone. `pg-1` restarts. Wait until the cluster is Ready.
+   The running pod keeps its old rule until then, and that rule also keeps other pods away.
+2. Set `cluster.instances: 2` and wait for the standby.
+
+Then set both back in one change. The operator deletes the volume of the second instance.
+
+If the second instance is already Pending, `preferred` does not help any more. Set `instances: 1`,
+and then an operator with cluster access deletes the claim and the pod of `pg-2`, and nothing of
+`pg-1`:
+
+```bash
+kubectl -n databases delete pvc pg-2 --wait=false
+```
+
+```bash
+kubectl -n databases delete pod pg-2 --wait=false
+```
+
+## Owner steps
+
+No pull request and no agent does these. `kubeseal --raw` prints a value that is safe to
+commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as in
+[Platform tree](platform-tree.md), and run everything once per environment.
+
+1. Create the R2 token `cnpg-backup-<env>` with Object Read & Write for the one bucket
+   `backups-pg-rehearsal` (test) or `backups-pg` (prod); issue 803. Seal its two halves. The
+   input stays invisible:
+
+   ```bash
+   (set -o pipefail; read -rsp 'Value, then Enter: ' v; echo; printf %s "$v" | kubeseal --raw --scope strict --namespace databases --name backup-s3 --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+   Run it once for the access key ID (`backup.encryptedCredentials.id`) and once for the
+   secret access key (`backup.encryptedCredentials.secret`).
+2. Make the key that encrypts the backups. Set `ESCROW_DIR` to the folder of
+   [Cluster secrets](cluster-secrets.md), outside the repository. The first command writes it only in encrypted form,
+   into the escrow folder, and asks twice for a passphrase; use the one of the escrow. The
+   second one seals it for `backup.encryptedCredentials.sse-key`:
+
+   ```bash
+   (set -eo pipefail; umask 077; [ ! -e "$ESCROW_DIR/backup-sse-key-test.enc" ] || { echo "The key exists; do not replace it"; exit 1; }; openssl rand -base64 32 | tr -d '\n' | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -out "$ESCROW_DIR/backup-sse-key-test.enc")
+   ```
+
+   ```bash
+   (set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ESCROW_DIR/backup-sse-key-test.enc" | kubeseal --raw --scope strict --namespace databases --name backup-s3 --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+   Both custodians get a copy of the file. Use an own key for prod (`-prod`).
+3. Make the two certificate pairs by which the operator and the plugin know each other. They
+   are valid for 10 years and protect nothing outside the namespace:
+
+   ```bash
+   (set -eo pipefail; umask 077; d=$(mktemp -d -p /dev/shm); trap 'rm -rf "$d"' EXIT; for s in server:barman-cloud:serverAuth client:barman-cloud-client:clientAuth; do IFS=: read -r side name use <<< "$s"; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 3650 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" -addext "extendedKeyUsage=$use" -keyout "$d/$side.key" -out "$d/$side.crt"; for f in crt key; do echo "plugin.encryptedTls.$side.$f:"; kubeseal --raw --scope strict --namespace databases --name "barman-cloud-$side-tls" --cert sealing-test.crt --from-file="$d/$side.$f"; echo; done; done)
+   ```
+
+4. Make and seal the passwords. Nothing prints a password itself, and nobody can read it
+   later, so every sealed form of one password comes from the same run:
+
+   ```bash
+   (set -eo pipefail; seal() { kubeseal --raw --scope strict --namespace "$1" --name "$2" --cert sealing-test.crt --from-file=/dev/stdin; echo; }; for name in core gateway users; do p=$(openssl rand -hex 24); echo "databases.$name.encryptedPassword:"; printf %s "$p" | seal databases "$name-login"; [ "$name" = users ] || continue; echo "databases.users.copy.encryptedPassword:"; printf %s "$p" | seal user-service-test pg-role-users; echo "user-service, sealedSecrets.secret.encryptedData.DATABASE_URL:"; printf 'postgres://users:%s@pg-pooler.databases.svc:5432/users?sslmode=require' "$p" | seal user-service-test user-service; done)
+   ```
+
+   For prod take `sealing-prod.crt` and the namespace `user-service`.
+5. Decide how the gateway gets its password ([Databases and logins](#databases-and-logins)).
+   Then make and seal `databases.gateway.encryptedPassword` again, together with the copy:
+   nobody can read the first one. The same holds for `databases.core.encryptedPassword` when
+   core-service moves to PostgreSQL.
+6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
+   record.
+
+## Switch-on order
+
+One pull request per step, test completely before prod. Refresh the digests in
+`platform/versions.yaml` each time.
+
+| Step | Change | Check |
+| --- | --- | --- |
+| 0. Sealed Secrets | It is off in test and prod today, and without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
+| 1. Namespace | `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with the Roles that `local` has in `platform/rbac/sealed-secrets.yaml`. The list replaces the default, so repeat `cert-manager` and `observability`; test and prod share one block of Roles, so give test its own while prod waits | Both Applications are Healthy |
+| 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
+| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
+| 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
+| 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster | The rows of the chosen time |
+| 6. Services | For user-service, whose namespace must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
+
+In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
+tries again every 30 seconds; the message goes away when the login is there.
+
+## Open risk
+
+The operator may patch its own two webhook configurations. Kubernetes limits that right to the
+objects, not to their content, so somebody who takes over the operator pod could point a
+webhook at other kinds of objects in the whole cluster. The operator needs the right to renew
+its certificate. The owner has not accepted this risk yet; `enabled: true` in prod does.
+
+## Upgrades
+
+- **Plugin:** `platform/versions.yaml`, both images in `values.yaml` and
+  `files/objectstores-crd.yaml` (indented for yamllint) change together; a unit test compares
+  them. A new sidecar
+  image restarts the instances one by one, the primary last.
+- **Operator:** read the release notes for the next minor. Version 1.31 supports Kubernetes
+  1.35 to 1.37 and lists 1.34, which the clusters run, as tested only.
+- **PostgreSQL minor release:** a new tag and digest; standbys first, then the primary.

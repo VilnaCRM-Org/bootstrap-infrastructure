@@ -56,6 +56,7 @@ EXCLUDED = {
     "cluster-view": "a read-only view of our own clusters behind our own login",
     "argo-rollouts-crm": "a copy of argo-rollouts for one more service of our own",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
+    "databases": "the databases of our own backend services",
     "holding-page": "only for our own domains",
     "status-page": "only for our own test cluster",
 }
