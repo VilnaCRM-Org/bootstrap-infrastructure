@@ -188,7 +188,7 @@ The values go below the name of the component, for example `edge.edge.mode`. Eve
 | `cloud-credentials` | None | No component needs an identity of a cloud |
 | `autoscaler` | None | Install your own if you need it |
 | `backup-s3` | None | Not yet there. It will take any S3 store; SeaweedFS (Apache-2.0) is the one we recommend to run yourself |
-| `messaging` | None | Kafka is not in the bundle |
+| `messaging` | None | Not yet there: Kafka is not in the bundle |
 | `flags-retriever` | `configmap`: the flag files are in `flags.retriever.definitions` | `github`: `flags.retriever.kind: github` with `sources`, `definitions: null` and `tokenSecret`, a Secret in the namespace `flags` whose key `token` holds a GitHub token that may only read these files |
 
 ## Your own registry

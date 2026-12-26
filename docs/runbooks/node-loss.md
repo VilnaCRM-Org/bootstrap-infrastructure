@@ -91,8 +91,9 @@ For a server whose disk or hardware is lost. It gets the same name and the same 
    `importId` replaces a protected server in the Pulumi state, and the preview guard refuses that for every server. It needs a
    reviewed procedure that first takes the lost server out of the state. That procedure is not written; until then prod
    stays on two servers.
-6. The pods with local volumes start empty and copy the data from the other members. [Kafka](../kafka.md) and
-   [Valkey](../valkey.md) describe this, for PostgreSQL the pull request
+6. A pod with a local volume waits until a person deletes its volume claim. Then it starts empty and copies the data from the
+   other members: [Kafka](../kafka.md#recovery). If the primary of the Valkey history was lost,
+   [promote the replica](../valkey.md#promote-the-history) first. For PostgreSQL see the pull request
    [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (`docs/databases.md`).
 
 ## Test
@@ -104,7 +105,7 @@ Test is one server. If it is lost, nobody but us sees it. Reinstall it with `rol
 ## Data pods: one per server
 
 PostgreSQL, Kafka and Valkey must never have two pods on one server, else one lost server takes the majority. The
-add-ons demand it with a required anti-affinity (`kubernetes.io/hostname`) and test it in the render. To see it:
+add-ons Kafka and Valkey, and the open pull request for PostgreSQL, demand it with a required anti-affinity (`kubernetes.io/hostname`) and test it in the render. To see it:
 
 ```bash
 kubectl get pods -n databases -o wide

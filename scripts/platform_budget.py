@@ -36,7 +36,8 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # Argo Rollouts 268 (plan 70), cloudflared 134 (100), edge 210 (200) and Sealed Secrets,
 # still off (40). The plan does not know holding-page, status-page, uptime-page,
 # cluster-view and the second controller argo-rollouts-crm, which gets what the
-# first one has.
+# first one has. Kafka and Valkey are still off: three brokers request 3221 (plan 2400),
+# the pods of Valkey 587 (600).
 SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,
@@ -44,6 +45,7 @@ SHARES = {
     "cert-manager": 120,
     "cloudflared": 135,
     "edge": 210,
+    "kafka": 3225,
     "observability": 800,
     "replicator": 30,
     "sealed-secrets": 70,
@@ -51,6 +53,7 @@ SHARES = {
     "status-page": 140,
     "uptime-page": 45,
     "cluster-view": 105,
+    "valkey": 600,
 }
 # Add-ons whose pods may set no request. Their share is the least that counts for them.
 WITHOUT_REQUESTS = frozenset({"argocd"})

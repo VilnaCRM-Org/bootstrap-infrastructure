@@ -191,6 +191,8 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/flags:/rules:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/rules/flags_test.yaml
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values tests/fixtures/platform/observability/messaging-values.yaml
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_budget.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
