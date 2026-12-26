@@ -27,75 +27,75 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-      - name: provision
-        image: docker.io/apache/kafka@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
-        imagePullPolicy: IfNotPresent
-        command:
-        - /bin/bash
-        - /provision/bin/provision.sh
-        env:
-        - name: SERVICE
-          value: fixture-t24
-        resources:
-          requests:
-            cpu: 100m
-            memory: 256Mi
-          limits:
-            memory: 512Mi
-        securityContext:
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          runAsNonRoot: true
-          capabilities:
-            drop:
-            - ALL
-        volumeMounts:
-        - name: bin
-          mountPath: /provision/bin
-          readOnly: true
-        - name: grants
-          mountPath: /provision/grants
-          readOnly: true
-        - name: declaration
-          mountPath: /provision/declaration
-          readOnly: true
-        - name: users
-          mountPath: /provision/users
-          readOnly: true
-        - name: admin
-          mountPath: /provision/admin
-          readOnly: true
-        - name: tls
-          mountPath: /provision/tls
-          readOnly: true
-        - name: tmp
-          mountPath: /tmp
+        - name: provision
+          image: docker.io/apache/kafka@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - /provision/bin/provision.sh
+          env:
+            - name: SERVICE
+              value: fixture-t24
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: bin
+              mountPath: /provision/bin
+              readOnly: true
+            - name: grants
+              mountPath: /provision/grants
+              readOnly: true
+            - name: declaration
+              mountPath: /provision/declaration
+              readOnly: true
+            - name: users
+              mountPath: /provision/users
+              readOnly: true
+            - name: admin
+              mountPath: /provision/admin
+              readOnly: true
+            - name: tls
+              mountPath: /provision/tls
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
-      - name: bin
-        configMap:
-          name: kafka-provision
-      - name: grants
-        configMap:
-          name: kafka-grants
-      - name: declaration
-        configMap:
-          name: provision-fixture-t24
-      - name: users
-        secret:
-          secretName: kafka-user-fixture-t24
-          defaultMode: 288
-      - name: admin
-        secret:
-          secretName: kafka-admin
-          defaultMode: 288
-      - name: tls
-        secret:
-          secretName: kafka-tls
-          defaultMode: 288
-          items:
-          - key: ca.crt
-            path: ca.crt
-      - name: tmp
-        emptyDir:
-          medium: Memory
-          sizeLimit: 16Mi
+        - name: bin
+          configMap:
+            name: kafka-provision
+        - name: grants
+          configMap:
+            name: kafka-grants
+        - name: declaration
+          configMap:
+            name: provision-fixture-t24
+        - name: users
+          secret:
+            secretName: kafka-user-fixture-t24
+            defaultMode: 288
+        - name: admin
+          secret:
+            secretName: kafka-admin
+            defaultMode: 288
+        - name: tls
+          secret:
+            secretName: kafka-tls
+            defaultMode: 288
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
