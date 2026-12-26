@@ -1,14 +1,23 @@
-{{- if and .Values.enabled .Values.services }}
+{{- if and .Values.enabled (or .Values.services .Values.workloads) }}
 {{- $namespaces := list }}
 {{- range .Values.services }}
 {{- $namespaces = append $namespaces .namespace }}
 {{- end }}
+{{- $namespaces = concat $namespaces .Values.workloads }}
+{{- $resources := ternary "pods,deployments" "pods" (not (empty .Values.workloads)) }}
+{{- $metrics := list "kube_pod_container_status_restarts_total" }}
+{{- if .Values.workloads }}
+{{- $metrics = concat $metrics (list "kube_pod_owner" "kube_pod_status_ready" "kube_deployment_status_replicas_available") }}
+{{- end }}
 {{- range .Values.messaging }}
 {{- $namespaces = append $namespaces .namespace }}
+{{- $metrics = append $metrics "kube_pod_status_ready" }}
 {{- end }}
 {{- $namespaces = $namespaces | uniq }}
-# Container restarts, and with `messaging` the readiness of pods; no other metric is
-# taken from it. It reads Pods of the service and messaging namespaces and nothing else.
+{{- $metrics = $metrics | uniq }}
+# Container restarts, with `messaging` also the readiness of pods, and with `workloads` more.
+# It reads Pods of these namespaces, and Deployments only with `workloads`: it lists each
+# resource in every namespace it is given, so the right is the same in all of them.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -24,6 +33,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [list, watch]
+  {{- if $.Values.workloads }}
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [list, watch]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -82,9 +96,9 @@ spec:
           image: {{ .repository }}:{{ .tag }}
           {{- end }}
           args:
-            - --resources=pods
+            - --resources={{ $resources }}
             - --namespaces={{ join "," $namespaces }}
-            - --metric-allowlist=kube_pod_container_status_restarts_total{{ if .Values.messaging }},kube_pod_status_ready{{ end }}
+            - --metric-allowlist={{ join "," $metrics }}
           ports:
             - name: http
               containerPort: 8080

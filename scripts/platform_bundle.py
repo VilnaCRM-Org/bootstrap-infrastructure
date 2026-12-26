@@ -52,10 +52,22 @@ SIGNERS = "platform/signing/workflow-commits.txt"
 EXCLUDED = {
     "uptime-page": "watches the public addresses of our own services",
     "cluster-view": "a read-only view of our own clusters behind our own login",
-    "argo-rollouts-crm": "a copy of argo-rollouts for one more service of our own",
+    **{
+        f"argo-rollouts-{service}": "a copy of argo-rollouts for one of our services"
+        for service in (
+            "api-gateway",
+            "core-service",
+            "crm",
+            "notification-service",
+            "user-service",
+        )
+    },
+    "api-gateway-access": "rights of our own API gateway",
+    "api-gateway-secrets": "sealed values of our own API gateway",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
     "holding-page": "only for our own domains",
     "kafka": "the event bus of our own backend services",
+    "mail-test": "a mail catcher only for our own test cluster",
     "status-page": "only for our own test cluster",
     "valkey": "the cache of our own backend services",
 }

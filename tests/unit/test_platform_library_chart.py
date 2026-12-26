@@ -1566,7 +1566,7 @@ def test_library_version_matches_every_consumer_dependency() -> None:
     version = yaml.safe_load((LIBRARY / "Chart.yaml").read_text(encoding="utf-8"))[
         "version"
     ]
-    assert version == "0.9.0"
+    assert version == "0.10.0"
     for name in ("vilna-service-consumer", "vilna-service-aliased-consumer"):
         chart = yaml.safe_load(
             (ROOT / "tests/charts" / name / "Chart.yaml").read_text(encoding="utf-8")

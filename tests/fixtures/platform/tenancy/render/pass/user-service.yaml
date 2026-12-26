@@ -1,0 +1,568 @@
+# Recorded `helm template` render of the user-service tenant, wrapped in a plain mapping
+# so manifest scanners do not treat the quotas and limits as live manifests.
+tenant: user-service
+objects:
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: user-service
+      labels:
+        vilna.io/service: user-service
+        vilna.io/env: prod
+        vilna.io/team: platform
+        vilna.io/tier: service
+        policy.sigstore.dev/include: 'true'
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  - apiVersion: v1
+    kind: Namespace
+    metadata:
+      name: user-service-test
+      labels:
+        vilna.io/service: user-service
+        vilna.io/env: test
+        vilna.io/team: platform
+        vilna.io/tier: service
+        policy.sigstore.dev/include: 'true'
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/audit: restricted
+        pod-security.kubernetes.io/warn: restricted
+      annotations:
+        argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny
+      namespace: user-service
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+        - Egress
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-dns
+      namespace: user-service
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-same-namespace
+      namespace: user-service
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+        - Egress
+      ingress:
+        - from:
+            - podSelector: {}
+      egress:
+        - to:
+            - podSelector: {}
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: ingress-api-gateway
+      namespace: user-service
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: api-gateway
+          ports:
+            - protocol: TCP
+              port: 8080
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: ingress-observability
+      namespace: user-service
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: observability
+          ports:
+            - protocol: TCP
+              port: 9090
+            - protocol: TCP
+              port: 9091
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-databases
+      namespace: user-service
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-databases: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: databases
+          ports:
+            - protocol: TCP
+              port: 5432
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-kafka
+      namespace: user-service
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-kafka: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kafka
+          ports:
+            - protocol: TCP
+              port: 9093
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-valkey
+      namespace: user-service
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-valkey: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: valkey
+          ports:
+            - protocol: TCP
+              port: 6379
+            - protocol: TCP
+              port: 26379
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-flags
+      namespace: user-service
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-flags: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: flags
+          ports:
+            - protocol: TCP
+              port: 1031
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-external
+      namespace: user-service
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress: external
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except:
+                  - 10.0.0.0/8
+                  - 172.16.0.0/12
+                  - 192.168.0.0/16
+                  - 169.254.0.0/16
+                  - 100.64.0.0/10
+                  - 85.190.234.133/32
+                  - 185.177.116.94/32
+                  - 212.90.121.155/32
+                  - 217.76.61.160/32
+          ports:
+            - protocol: TCP
+              port: 443
+            - protocol: TCP
+              port: 587
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-mail
+      namespace: user-service
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-mail: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: mail
+          ports:
+            - protocol: TCP
+              port: 1025
+            - protocol: TCP
+              port: 8025
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: default-deny
+      namespace: user-service-test
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+        - Egress
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-dns
+      namespace: user-service-test
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+              podSelector:
+                matchLabels:
+                  k8s-app: kube-dns
+          ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: allow-same-namespace
+      namespace: user-service-test
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+        - Egress
+      ingress:
+        - from:
+            - podSelector: {}
+      egress:
+        - to:
+            - podSelector: {}
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: ingress-api-gateway
+      namespace: user-service-test
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: api-gateway-test
+          ports:
+            - protocol: TCP
+              port: 8080
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: ingress-observability
+      namespace: user-service-test
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: observability
+          ports:
+            - protocol: TCP
+              port: 9090
+            - protocol: TCP
+              port: 9091
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-databases
+      namespace: user-service-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-databases: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: databases-test
+          ports:
+            - protocol: TCP
+              port: 5432
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-kafka
+      namespace: user-service-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-kafka: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kafka-test
+          ports:
+            - protocol: TCP
+              port: 9093
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-valkey
+      namespace: user-service-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-valkey: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: valkey-test
+          ports:
+            - protocol: TCP
+              port: 6379
+            - protocol: TCP
+              port: 26379
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-flags
+      namespace: user-service-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-flags: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: flags-test
+          ports:
+            - protocol: TCP
+              port: 1031
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-external
+      namespace: user-service-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress: external
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except:
+                  - 10.0.0.0/8
+                  - 172.16.0.0/12
+                  - 192.168.0.0/16
+                  - 169.254.0.0/16
+                  - 100.64.0.0/10
+                  - 85.190.234.133/32
+                  - 185.177.116.94/32
+                  - 212.90.121.155/32
+                  - 217.76.61.160/32
+          ports:
+            - protocol: TCP
+              port: 443
+            - protocol: TCP
+              port: 587
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-mail
+      namespace: user-service-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-mail: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: mail-test
+          ports:
+            - protocol: TCP
+              port: 1025
+            - protocol: TCP
+              port: 8025
+  - apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: tenancy
+      namespace: user-service
+    spec:
+      hard:
+        requests.cpu: '1'
+        requests.memory: 1Gi
+        limits.memory: 2Gi
+        requests.storage: 20Gi
+        persistentvolumeclaims: '4'
+        requests.ephemeral-storage: 2Gi
+        limits.ephemeral-storage: 4Gi
+        count/configmaps: '40'
+        count/secrets: '40'
+        count/services: '10'
+        count/jobs.batch: '20'
+        pods: '20'
+        services.loadbalancers: '0'
+        services.nodeports: '0'
+  - apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: deny-platform-priority
+      namespace: user-service
+    spec:
+      hard:
+        pods: '0'
+      scopeSelector:
+        matchExpressions:
+          - scopeName: PriorityClass
+            operator: In
+            values:
+              - vilna-platform
+              - system-cluster-critical
+              - system-node-critical
+  - apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: tenancy
+      namespace: user-service-test
+    spec:
+      hard:
+        requests.cpu: 500m
+        requests.memory: 512Mi
+        limits.memory: 1Gi
+        requests.storage: 5Gi
+        persistentvolumeclaims: '2'
+        requests.ephemeral-storage: 1Gi
+        limits.ephemeral-storage: 2Gi
+        count/configmaps: '20'
+        count/secrets: '20'
+        count/services: '10'
+        count/jobs.batch: '10'
+        pods: '10'
+        services.loadbalancers: '0'
+        services.nodeports: '0'
+  - apiVersion: v1
+    kind: ResourceQuota
+    metadata:
+      name: deny-other-priority
+      namespace: user-service-test
+    spec:
+      hard:
+        pods: '0'
+      scopeSelector:
+        matchExpressions:
+          - scopeName: PriorityClass
+            operator: NotIn
+            values:
+              - vilna-test
+  - apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: tenancy
+      namespace: user-service
+    spec:
+      limits:
+        - type: Container
+          defaultRequest:
+            cpu: 50m
+            memory: 64Mi
+            ephemeral-storage: 64Mi
+          default:
+            memory: 256Mi
+            ephemeral-storage: 256Mi
+          max:
+            memory: 2Gi
+            ephemeral-storage: 2Gi
+  - apiVersion: v1
+    kind: LimitRange
+    metadata:
+      name: tenancy
+      namespace: user-service-test
+    spec:
+      limits:
+        - type: Container
+          defaultRequest:
+            cpu: 50m
+            memory: 64Mi
+            ephemeral-storage: 64Mi
+          default:
+            memory: 256Mi
+            ephemeral-storage: 256Mi
+          max:
+            memory: 1Gi
+            ephemeral-storage: 1Gi

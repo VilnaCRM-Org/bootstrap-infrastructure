@@ -8,13 +8,13 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.9.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.10.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
 PrometheusRule (S7.4), 0.7.0 added the synthetic load (S9.9), 0.8.0 added
-absolute limits for a canary and `canary.fastRollbackMinutes`, and 0.9.0 adds
-`kafka` (S7.6).
+absolute limits for a canary and `canary.fastRollbackMinutes`, 0.9.0 added `kafka` (S7.6), and
+0.10.0 adds the egress classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)).
 
 The library has no cloud, cluster or registry dependency. Everything here runs
 locally.
@@ -121,7 +121,7 @@ must name the current library version.
 | `resources` | object | yes | `requests` and `limits` are required. |
 | `resources.requests` | object | yes | `cpu` and `memory` are required. Default `100m` and `128Mi`. |
 | `resources.limits` | object | yes | `memory` is required (a container always has a memory limit); `cpu` is optional. Default memory `256Mi`, no CPU limit. |
-| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
+| `egress` | object | yes | `classes` (unique, each one of `observability`, `flags`, `kafka`, `valkey`, `valkey-history`, `databases`, `mail`, `logs`, `gateway-control`) and `external` (boolean). Default none. See [Network isolation](#network-isolation-s73). |
 | `platformObjects` | object | yes | Off-by-default chart-owned Namespace, ResourceQuota, LimitRange and NetworkPolicies: `enabled`, `env` (`prod` or `test`), `ingress.from` (`edge` or `api-gateway`), `ingress.scrape`, `nodeCidrs`, `quota`, `limitRange`. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `kafka` | object | yes | Default `enabled: false`. See [Topics, users and ACLs in Kafka](#topics-users-and-acls-in-kafka-s76). Rules VS36 to VS42. |
@@ -943,7 +943,7 @@ same as that of a canary: for the website in test 120 requests a minute.
 2. The [admission policy](admission-policies.md#the-cronjob-of-the-load) that admits this one CronJob
    only.
 
-In prod the project does not list the kind, the policy refuses every CronJob, and the chart refuses
+In prod the project does not list the kind, the policy refuses the CronJob of the load, and the chart refuses
 `continuous` outside a namespace that ends in `-test`.
 
 **How the website turns it on.** Only after both gates are merged and synced in test. Before that,
@@ -1140,6 +1140,7 @@ cosign on the runner.
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
 | 0.9.0 | In the summary of the publish job after the merge | Adds `kafka` |
+| 0.10.0 | In the summary of the publish job after the merge | Adds the egress classes `mail` and `logs` |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway
@@ -1167,6 +1168,11 @@ With the analysis and the load off, the manifests are the same as with 0.7.0.
 Pin the version and its digest. Nothing else changes: with `kafka.enabled: false`, the
 default, the manifests are the same as with 0.8.0, except for the label `helm.sh/chart`. The
 class `valkey` of `platformObjects` also opens port 26379, for Sentinel.
+
+### Upgrade from 0.9.0 to 0.10.0
+
+Pin the version and its digest. Nothing else changes: the egress classes `mail` and `logs` are new, and a chart that does
+not name them renders the same manifests, except for the label `helm.sh/chart`.
 
 ### Deferred
 
@@ -1251,7 +1257,7 @@ helm template website . --namespace website \
 | AD002 | pod or container keys outside the allowlist (`sysctls`, `seLinuxOptions`, `windowsOptions`, `runtimeClassName`, `shareProcessNamespace` and so on), or values that are not restricted: `allowPrivilegeEscalation` not false, `capabilities.drop` without `ALL`, added capabilities, `privileged`, `procMount` other than `Default`, `appArmorProfile` or an AppArmor annotation other than runtime default or localhost, `runAsUser: 0`, `runAsNonRoot` not exactly true or a seccomp profile other than `RuntimeDefault` or `Localhost`. The container value wins when set, else the pod value counts |
 | AD003 | `hostNetwork`, `hostPID`, `hostIPC`, `hostUsers: true`, `hostPort`, a volume type outside `configMap`, `downwardAPI`, `emptyDir`, `persistentVolumeClaim`, `projected` and `secret`, or a projected source other than `configMap`, `downwardAPI` and `secret` (no service account token) |
 | AD004 | a container without a memory limit |
-| AD005 | any (apiVersion, kind) pair outside an allowlist of the library's own kinds. Cluster-scoped kinds such as RuntimeClass and ClusterRole, Argo CD kinds and the tenancy kinds Namespace, ResourceQuota, LimitRange and NetworkPolicy are denied; `List` documents are expanded first |
+| AD005 | any (apiVersion, kind) pair outside an allowlist of the library's own kinds and SealedSecret, whose values only the controller of the cluster can open. A plain Secret is denied. The check does not know the service: Argo CD refuses a SealedSecret of a service with a route at the sync. Cluster-scoped kinds such as RuntimeClass and ClusterRole, Argo CD kinds and the tenancy kinds Namespace, ResourceQuota, LimitRange and NetworkPolicy are denied; `List` documents are expanded first |
 | AD006 | an object outside the release namespace (a namespaced object with another namespace) |
 | AD007 | RBAC outside the allowlist: a Role may grant only get, list and watch on `discovery.k8s.io` `endpointslices`; any wildcard, `nonResourceURLs`, `resourceNames` or other tuple is denied. A RoleBinding must name a `Role` present in the same render and bind only ServiceAccounts of the release namespace |
 | AD008 | a `priorityClassName` other than `vilna-prod`, `vilna-batch` and `vilna-test` |

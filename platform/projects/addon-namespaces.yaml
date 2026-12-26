@@ -18,10 +18,25 @@ spec:
   clusterResourceWhitelist:
     - group: ''
       kind: Namespace
+      name: api-gateway-secrets
+    - group: ''
+      kind: Namespace
       name: argo-rollouts
     - group: ''
       kind: Namespace
       name: argo-rollouts-crm
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-api-gateway
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-core-service
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-notification-service
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-user-service
     - group: ''
       kind: Namespace
       name: cert-manager
@@ -40,6 +55,9 @@ spec:
     - group: ''
       kind: Namespace
       name: kafka-test
+    - group: ''
+      kind: Namespace
+      name: mail-test
     - group: ''
       kind: Namespace
       name: observability

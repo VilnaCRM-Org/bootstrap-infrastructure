@@ -13,9 +13,25 @@ spec:
     - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
   destinations:
     - server: https://kubernetes.default.svc
+      namespace: api-gateway
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway-test
+    - server: https://kubernetes.default.svc
+      namespace: core-service
+    - server: https://kubernetes.default.svc
+      namespace: core-service-test
+    - server: https://kubernetes.default.svc
       namespace: crm
     - server: https://kubernetes.default.svc
       namespace: crm-test
+    - server: https://kubernetes.default.svc
+      namespace: notification-service
+    - server: https://kubernetes.default.svc
+      namespace: notification-service-test
+    - server: https://kubernetes.default.svc
+      namespace: user-service
+    - server: https://kubernetes.default.svc
+      namespace: user-service-test
     - server: https://kubernetes.default.svc
       namespace: website
     - server: https://kubernetes.default.svc

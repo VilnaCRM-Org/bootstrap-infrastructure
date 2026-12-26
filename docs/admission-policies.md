@@ -9,14 +9,15 @@ policy, whoever sends it.
 | `vilna-tenancy-rbac` | A RoleBinding that names a ClusterRole other than `view`. A Role that uses `*` in `apiGroups` or `resources`. A Role that may change `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`. A RoleBinding with any subject other than a ServiceAccount of the same namespace: no group (such as `system:authenticated`), no user and no foreign ServiceAccount |
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
-| `vilna-route-secrets` | Every Secret in `holding-page`, `website`, `website-test`, `crm` and `crm-test` |
+| `vilna-route-secrets` | Every Secret in `holding-page` and in both namespaces of `website`, `crm` and `api-gateway` |
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
+| `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. One that chooses the address or the request of the scrape: `relabelings`, `params`, `proxyUrl`, another namespace, a path other than `/metrics` and `/metrics/app`, or an interval under 15 s. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
 | `vilna-kafka-tenant` | In `kafka` and `kafka-test`: every object of a service that is not its declaration, its sealed passwords or the Job of the library chart, see [kafka-provision](#kafka-provision) |
-| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
+| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load), and [one of user-service](#the-cronjob-of-user-service) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -34,9 +35,13 @@ subject must all match, and the namespace too when the entry names some:
 
 | RoleBinding | Role | Only subject |
 | --- | --- | --- |
-| `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
+| `edge-traefik`, only in the namespaces of `routeSecrets` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
 | `argo-rollouts-workloads`, only in `website` and `website-test` | Role of the same name | `argo-rollouts/argo-rollouts` |
 | `argo-rollouts-workloads`, only in `crm` and `crm-test` | Role of the same name | `argo-rollouts-crm/argo-rollouts-crm` |
+| `argo-rollouts-workloads`, only in the two namespaces of each backend service | Role of the same name | `argo-rollouts-<service>/argo-rollouts-<service>` |
+| `gateway-endpointslices`, only in the namespaces of the three services of the same environment | Role of the same name | `api-gateway/iam-gateway` or `api-gateway-test/iam-gateway` ([rights of the gateway](backend-launch.md#rights-at-the-kubernetes-api)) |
+| `sealed-secrets-unseal`, only for user-service, notification-service and core-service | Role of the same name | `sealed-secrets/sealed-secrets-controller` |
+| `observability-operator`, `observability-scrape`, for the same three and the gateway | Role of the same name | `observability/victoria-metrics-operator`, `observability/vmagent` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
@@ -68,7 +73,7 @@ catalog. The policy does not cover the namespace `edge` itself.
 
 | Namespace | Admitted images |
 | --- | --- |
-| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services` |
+| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services`. In test that list has Schemathesis by digest, in prod nothing. `<service>` is the repository, so it is `api-gateway-service` in the namespace `api-gateway` |
 | `holding-page` | The list `images.holdingPage` |
 
 **The policy checks names and digests. It checks no signature.** It stops a pod with an image
@@ -114,7 +119,7 @@ What runs there, from the charts on 2026-12-22:
 Argo Rollouts may create and delete Jobs in the namespace of the website, for the
 [synthetic load](vilna-service-chart.md#synthetic-load-s99) of a canary. RBAC cannot look
 into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the account
-`argo-rollouts/argo-rollouts`, or `argo-rollouts-crm/argo-rollouts-crm` of the CRM, creates in a
+`argo-rollouts/argo-rollouts`, or `argo-rollouts-<service>/argo-rollouts-<service>`, creates in a
 service namespace, and every Job of anybody whose
 pods have the label of the load. It admits the Job only when:
 
@@ -125,7 +130,7 @@ pods have the label of the load. It admits the Job only when:
 | Images | Listed in `images.load`. No init container |
 | `automountServiceAccountToken` | `false`, written out |
 | `serviceAccountName` | Empty or `default` |
-| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script. So no Secret, no projected token, no `hostPath` |
+| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script (for the gateway `iam-gateway-load`, the name of its Rollout, here and in the label below). So no Secret, no projected token, no `hostPath` |
 | `command`, `args` | No `command`, and exactly the arguments of the library chart. No hooks and no probes, because they could start another program |
 | Mount paths | `/load` and `/tmp`, so nothing replaces a file of the image |
 | Environment | Only the variables of the library chart, as plain values, with `K6_AUTO_EXTENSION_RESOLUTION: "false"`. So no other `K6_*`, no `valueFrom`, no `envFrom`. No pull Secret |
@@ -146,13 +151,13 @@ A Job that is refused does not abort a canary: it stays without data and waits.
 
 In test a service may have the same load [all the
 time](vilna-service-chart.md#the-load-all-the-time-in-test). That is a CronJob, and it is the only
-one that a service namespace may have. `vilna-tenancy-load-cronjobs` judges every CronJob,
+one that a service namespace may have, apart from [one of user-service](#the-cronjob-of-user-service). `vilna-tenancy-load-cronjobs` judges every CronJob,
 whoever sends it. It comes from the same template as the policy above, so all checks of the
 pod in the table above hold for `spec.jobTemplate` too. It also asks for:
 
 | Field | Must be |
 | --- | --- |
-| Namespace | Ends in `-test`. So prod refuses every CronJob |
+| Namespace | Ends in `-test`. So prod refuses every CronJob of the load |
 | Name | `<service>-load`, so there is only one |
 | `schedule` | `0 * * * *` |
 | `activeDeadlineSeconds` of the Job | At most 3720: the 61 minutes of the library chart and one minute. So at most two load pods of the CronJob run at once |
@@ -166,6 +171,14 @@ the load, so `vilna-tenancy-load-jobs` judges that Job as well, and `vilna-tenan
 admits its pod, because the Job controller creates it. The CronJob is the second gate. The first
 one is the project of the service: it lists the kind only for test, and only when the tenant
 asks for it ([Platform tenancy](platform-tenancy.md#the-load-all-the-time)).
+
+### The CronJob of user-service
+
+user-service has the CronJob `user-service-reap`. `vilna-tenancy-load-cronjobs` does not judge it
+when all of this holds, and refuses it otherwise: the namespace is `user-service` or `user-service-test`, the name is exact,
+`schedule` is `*/5 * * * *`, and `concurrencyPolicy` is `Forbid`, so that at most one Job runs. The image policy judges its
+pods. The policy does not look into the pod, so a review of user-service must. The owner approved this one exception on
+2026-12-26; another CronJob needs a decision of its own.
 
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
 the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
@@ -217,7 +230,7 @@ of the open pull requests #842, #843 and #848:
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
 | Role and RoleBinding `status-page-reader` in `holding-page`, `website-test` and `crm-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
-| vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces |
+| vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces. In those of the backend services Sealed Secrets and the metrics store get reviewed bindings ([Backend launch](backend-launch.md)) |
 
 The e2e tries these bindings and near misses of each, and the Job of the load with near
 misses in the name of Argo Rollouts. It tries the CronJob of the load with the same near misses.

@@ -109,3 +109,27 @@ def test_no_rules_or_a_failed_render_fails(
     assert run_rules(tmp_path, "kind: Service\n", code) == expected
     assert "error: " in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+# Ports that also serve an API, so a tenant opens them only together with its metrics.
+OPENED_LATER = {"notification-service-test": {8080}, "api-gateway-test": {8081}}
+
+
+def test_the_prepared_backend_values_keep_what_runs_and_match_the_tenants() -> None:
+    now = load(ADDON / "values-test.yaml")
+    later = load(ADDON / "tests/values/backend.yaml")
+    for key, items in (
+        ("targets", now["targets"]),
+        ("services", now["services"]),
+    ):
+        assert all(item in later[key] for item in items), key
+    clients = later["metrics"]["clients"]
+    assert all(item in clients for item in now["metrics"]["clients"])
+    assert later[OPERATOR]["watchNamespaces"] == ["observability", *later["watch"]]
+    ports = {item["namespace"]: set(item["ports"]) for item in later["targets"]}
+    for namespace in later["watch"]:
+        service = namespace.removesuffix("-test")
+        file = ROOT / f"platform/tenancy/tenants/{service}.yaml"
+        opened = set(load(file)["tenant"]["scrapePorts"])
+        assert ports[namespace] == opened | OPENED_LATER.get(namespace, set())
+        assert ports[f"argo-rollouts-{service}"] == {8090}

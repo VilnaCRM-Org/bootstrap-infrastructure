@@ -1,0 +1,47 @@
+# Project of the add-on Application `argo-rollouts-api-gateway`, the controller of
+# the service api-gateway. It may write no cluster-scoped object: the add-on argo-rollouts owns
+# the CRDs. Its destinations are its own namespace and the api-gateway namespaces, where the
+# controller has one Role. The RBAC objects are pinned in
+# platform/rbac/argo-rollouts-api-gateway.yaml (PT015). It may not write a Secret or a
+# Namespace. Argo CD's own objects are blacklisted.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-argo-rollouts-api-gateway
+  namespace: argocd
+spec:
+  description: Add-on argo-rollouts-api-gateway (platform/addons/argo-rollouts-api-gateway)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argo-rollouts-api-gateway
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway-test
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ''
+      kind: ConfigMap
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: ServiceAccount
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

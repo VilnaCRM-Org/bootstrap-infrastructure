@@ -24,6 +24,12 @@ on:
         options:
           - website
           - crm
+          # Refused until the reviewed baseline and the mergers of the service are in
+          # scripts/_release_origin.py (docs/backend-launch.md).
+          - user-service
+          - notification-service
+          - core-service
+          - api-gateway-service
       source-sha:
         description: A published commit of main to release instead of the newest one.
         type: string

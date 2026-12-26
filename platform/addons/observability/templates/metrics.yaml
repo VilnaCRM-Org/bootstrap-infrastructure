@@ -40,6 +40,16 @@ spec:
     deny: true
   enforcedNamespaceLabel: namespace
   overrideHonorLabels: true
+  {{- if .Values.workloads }}
+  # Not in the ServiceMonitor: the operator drops a relabeling there that writes the
+  # enforced label. `namespace` comes last, because it ends the match of the others.
+  inlineRelabelConfig:
+    {{- range $label := list "pod" "container" "namespace" }}
+    - if: {{ printf "{job=\"kube-state-metrics\",namespace=\"observability\",exported_namespace=~\"%s\",exported_%s!=\"\"}" (join "|" $.Values.workloads) $label | squote }}
+      sourceLabels: [exported_{{ $label }}]
+      targetLabel: {{ $label }}
+    {{- end }}
+  {{- end }}
   remoteWrite:
     - url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428/api/v1/write
   extraArgs:

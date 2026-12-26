@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import importlib
 import json
@@ -255,6 +256,26 @@ def with_crm(docs: Any, env: str) -> Any:
 
 
 @pytest.mark.parametrize("env", ["test", "prod"])
+def test_only_the_gateway_may_own_the_host_of_the_api(env: str) -> None:
+    host, owner = f"api.{pe.ZONES[env]}", pe.GATEWAYS[env]
+    # Without the listener the host has no rule, as today.
+    assert "edge/api" not in pe._want_listeners(documents(env), env, False, False)
+
+    def with_api(name: str, *owners: str) -> Any:
+        docs = documents(env)
+        listeners = spec(docs, "Gateway")["listeners"]
+        listeners.append(copy.deepcopy(listeners[0]))
+        listeners[-1] |= {"name": "api", "hostname": name}
+        admit(docs, "api", *owners)
+        return "".join(pe._owner_problems(docs, env, False, False))
+
+    assert with_api(host, owner) == ""
+    assert "listener edge/api must admit only" in with_api(host, pe.WEBSITES[env])
+    assert "listener edge/api must admit only" in with_api(host, owner, pe.HOLDING)
+    assert "listener edge/api must be HTTP" in with_api("api.example.com", owner)
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
 def test_the_crm_may_own_the_host_of_the_app(env: str) -> None:
     assert rules_of(with_crm(documents(env), env), env) == set()
     assert rules_of(with_crm(tls_documents(env), env), env, tls=True) == set()
@@ -284,6 +305,18 @@ def test_the_crm_may_use_the_load_only_after_the_handover(env: str) -> None:
     assert rules_of(docs, env, load=True) == {"ED004", "ED008"}
     docs = load_for_both(load_documents(env))
     assert {"ED004", "ED008"} <= rules_of(docs, env, load=True)
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_gateway_gets_the_load_together_with_its_host(env: str) -> None:
+    owner, website = pe.GATEWAYS[env], pe.WEBSITES[env]
+    docs = documents(env)
+    assert pe._load_owners(docs, env) == [website]
+    listeners = spec(docs, "Gateway")["listeners"]
+    listeners.append(copy.deepcopy(listeners[0]))
+    listeners[-1] |= {"name": "api", "hostname": f"api.{pe.ZONES[env]}"}
+    admit(docs, "api", owner)
+    assert pe._load_owners(docs, env) == sorted([website, owner])
 
 
 @pytest.mark.parametrize("name", ["apex", "www"])
@@ -1030,7 +1063,7 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert pe.main(argv, pe.Deps(cluster)) == 0
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
-        *[("edge", "values-test.yaml")] * 3,
+        *[("edge", "values-test.yaml")] * 4,
         ("holding-page", "values-test.yaml"),
         *[("edge", "values-prod.yaml")] * 3,
         ("holding-page", "values-prod.yaml"),
@@ -1046,6 +1079,9 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     # Test has the load on, so the render without it must turn it off.
     plain = [item for item in cluster.switches if item and "providers" not in item]
     assert plain == values * 2
+    # Test once more with the prepared host of the gateway, and prod without it.
+    prepared = cluster.switches[3]["providers"]["kubernetesGateway"]["namespaces"]
+    assert "api-gateway-test" in prepared
     https = cluster.switches[2]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True

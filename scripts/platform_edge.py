@@ -39,6 +39,8 @@ WEB_PORT = 8000
 LOAD_PORT = 8001
 TLS_PORT = 8443
 TLS_VALUES = f"{CHART}/tests/values/origin-tls.yaml"
+# The host of the gateway in test: prepared, and in no values file of a cluster.
+API_VALUES = f"{CHART}/tests/values/api-host.yaml"
 TLS_SECRET = "origin-tls"  # nosec B105 - the name of a Secret
 TLS_FLOOR = {"minVersion": "VersionTLS12", "alpnProtocols": ["h2", "http/1.1"]}
 LOAD = "load"
@@ -64,7 +66,15 @@ CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
 API_PORT = 6443
 HOLDING = "holding-page"
-ROUTE_NAMESPACES = {HOLDING, "crm", "crm-test", "website", "website-test"}
+GATEWAYS = {"test": "api-gateway-test", "prod": "api-gateway"}
+ROUTE_NAMESPACES = {
+    HOLDING,
+    "crm",
+    "crm-test",
+    "website",
+    "website-test",
+    *GATEWAYS.values(),
+}
 SECRETS = {
     ("", "Secret"),
     ("bitnami.com", "SealedSecret"),
@@ -287,7 +297,10 @@ def _with_crm(docs: Docs, env: str, owner: str) -> list[str]:
 
 
 def _load_owners(docs: Docs, env: str) -> list[str]:
-    return _with_crm(docs, env, WEBSITES[env])
+    """The website, and the CRM and the gateway as soon as each owns its host."""
+    owners = _with_crm(docs, env, WEBSITES[env])
+    api = _admitted(_listeners(docs).get("edge/api", {}))
+    return sorted([*owners, *({GATEWAYS[env]} & set(api))])
 
 
 def _load_ingress(docs: Docs, env: str, load: bool) -> list[dict[str, Any]]:
@@ -429,6 +442,9 @@ def _want_listeners(
         "edge/app": (f"app.{zone}", _with_crm(docs, env, HOLDING)),
         "edge/www": (f"www.{zone}", ["holding-page", website]),
     }
+    # Optional until the launch of the gateway; only the gateway may ever own it.
+    if "edge/api" in _listeners(docs):
+        hosts["edge/api"] = (f"api.{zone}", [GATEWAYS[env]])
     want: dict[str, tuple[str, int, str | None, list[str]]] = {
         name: ("HTTP", WEB_PORT, *rest) for name, rest in hosts.items()
     }
@@ -598,6 +614,10 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
             found += findings(env, docs, pin, project, load)
         docs = render(helm, root, env, ADDON, runner, _tls_values(root))
         found += findings(env, docs, pin, project, tls=True)
+        if env == "test":
+            api = pt._merge(_plain_values(True), pt._load_yaml_file(root / API_VALUES))
+            docs = render(helm, root, env, ADDON, runner, api)
+            found += findings(env, docs, pin, project, load=True)
         page = render(helm, root, env, HOLDING, runner)
         found += [
             pt.Finding("ED009", HOLDING, f"render[{env}]", f"{kind} is not allowed")
