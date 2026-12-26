@@ -1,6 +1,7 @@
 # Drill record: restore, upgrade and audit log
 
-Run on 2026-12-26 with [`drill/drill.sh`](drill/README.md): one throwaway k3d node, a local S3 store
+Run on 2026-12-26 with [`drill.sh`](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/blob/065127197048b961eb6e734531c498c2644245cc/specs/issue-328-databases-spike/drill/drill.sh),
+which is kept in the history only: one throwaway k3d node, a local S3 store
 with TLS and SSE-C, made-up rows (3 databases of 20,000 rows), `values-test.yaml`, PostgreSQL 18.7 and
 19.0, CloudNativePG 1.31.0, plugin-barman-cloud 0.16.0. One run did all steps, 13:18 to 13:37 UTC, and
 ended with `DRILL-DONE`. Nothing ran on the real servers or against R2.
