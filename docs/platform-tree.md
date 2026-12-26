@@ -272,8 +272,9 @@ that dir as the `platform-tree-<cluster>` artifact.
 The `Platform checks` job (`.github/workflows/pr-checks.yml`) runs
 `make test-platform-tree` for every pull request and every push to `main` that
 changes the platform. The `Argo CD e2e` job (`.github/workflows/pr-heavy.yml`)
-runs the e2e on k3d for a pull request and skips drafts. It runs on kind at
-night on `main` (see [Nightly runs](ci-architecture.md#nightly-runs)).
+runs the e2e on k3d for a pull request and skips drafts.
+`.github/workflows/nightly-clusters.yml` runs it on kind on `main` (see
+[Nightly runs](ci-architecture.md#nightly-runs)).
 
 ## Canary run
 

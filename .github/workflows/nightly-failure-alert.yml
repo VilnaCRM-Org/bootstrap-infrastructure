@@ -19,8 +19,7 @@ on:
       - R2 Backup Inventory
       - Release PR
       - Promote
-      - PR Heavy Suites
-      - Platform CI
+      - Nightly Clusters
     types: [completed]
 
 concurrency:

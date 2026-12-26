@@ -392,17 +392,13 @@ def test_required_heavy_checks_fail_on_drafts_and_run_when_ready():
     workflow = _workflow(HEAVY)
     assert _pr_types(workflow) == PR_TYPES
     changes_if = workflow["jobs"]["changes"]["if"]
-    assert changes_if.startswith(
-        "github.event_name == 'pull_request' && " + DRAFT_GUARD
-    )
+    assert changes_if == "${{ " + DRAFT_GUARD + " }}"
     for key, check in REQUIRED_DEFERRED.items():
         job = workflow["jobs"][key]
         assert job["name"] == check
         # No draft guard on the job: a skipped job would report as passing.
         assert "draft" not in job["if"], key
-        assert job["if"].startswith("${{ !cancelled() && "), key
-        assert "github.event_name == 'pull_request'" in job["if"], key
-        assert "(needs.changes.result != 'success' || " in job["if"], key
+        assert job["if"].startswith("${{ !cancelled() && (needs.changes.result"), key
         stub = job["steps"][0]
         assert stub["if"] == "${{ github.event.pull_request.draft }}", key
         assert stub["run"].rstrip().endswith("exit 1"), key
@@ -440,13 +436,7 @@ def test_fast_checks_still_run_on_every_draft_push():
         assert "ready_for_review" not in text, name
     # The fast jobs must never move into the draft-aware heavy workflow.
     heavy_keys = set(_workflow(HEAVY)["jobs"])
-    assert heavy_keys == {
-        "dispatch-guard",
-        "nightly_gate",
-        "changes",
-        "local_battery",
-        "cluster",
-    }
+    assert heavy_keys == {"changes", "local_battery", "cluster"}
 
 
 def test_mutation_edge_spike_and_canary_never_run_on_pull_requests():

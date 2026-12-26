@@ -4,8 +4,8 @@ name: Platform CI
 # throwaway kind and k3d clusters, and proves that the denial test finds a cluster whose
 # network plugin enforces nothing. No secret and no write permission. Skipped on a draft,
 # like the Argo CD e2e; `ready_for_review` runs it on the same head.
-# Issue #951: a pull request installs on k3d only. kind runs at night on main
-# (00:50 UTC, 04:50 in Tbilisi).
+# Issue #951: a pull request installs on k3d only; kind runs at night in
+# nightly-clusters.yml, which repeats the steps of both jobs.
 
 on:
   pull_request:
@@ -25,13 +25,9 @@ on:
       - scripts/platform_rolling_restart.py
       - scripts/platform_versions.py
       - .github/workflows/platform-ci.yml
-  schedule:
-    - cron: "50 0 * * *"
-  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  # A new push replaces the run of a pull request; a nightly run always ends.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -41,56 +37,9 @@ defaults:
     shell: bash
 
 jobs:
-  # Every workflow with workflow_dispatch starts with the guard
-  # (docs/dispatch-guards.md). It passes every other event at once.
-  dispatch-guard:
-    name: Dispatch Guard
-    permissions: {}
-    uses: ./.github/workflows/dispatch-guard.yml
-    with:
-      allowlist: Kravalg,dmytrocraft
-
-  # A scheduled run goes on only when main changed since the last green
-  # scheduled run of this workflow. A run by hand always goes on.
-  nightly_gate:
-    name: Nightly gate
-    needs: dispatch-guard
-    if: >-
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-    outputs:
-      run: ${{ steps.gate.outputs.run }}
-    steps:
-      - name: Compare main with the last green scheduled run
-        id: gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          run=true
-          runs="repos/${REPO}/actions/workflows/platform-ci.yml/runs?event=schedule&status=success&per_page=1"
-          # A failed API call leaves run=true, so the nightly run still happens.
-          if [ "${EVENT_NAME}" = "schedule" ] &&
-            last="$(gh api "${runs}" --jq '.workflow_runs[0].head_sha // ""')" &&
-            [ "${last}" = "${GITHUB_SHA}" ]; then
-            run=false
-          fi
-          echo "run=${run}" >> "${GITHUB_OUTPUT}"
-
   bundle:
     name: Client bundle
-    needs: [dispatch-guard, nightly_gate]
-    if: >-
-      ${{ !cancelled() && needs.dispatch-guard.result == 'success'
-      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
-      && !github.event.pull_request.draft
-      && (github.event_name == 'pull_request' || needs.nightly_gate.outputs.run == 'true') }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -130,13 +79,7 @@ jobs:
 
   install:
     name: Install on ${{ matrix.cluster }}
-    needs: [dispatch-guard, bundle]
-    # nightly_gate is skipped on a pull request; without a status function that
-    # skipped ancestor would skip this job too.
-    if: >-
-      ${{ !cancelled() && needs.dispatch-guard.result == 'success'
-      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
-      && needs.bundle.result == 'success' }}
+    needs: bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -144,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cluster: ${{ fromJSON(github.event_name == 'pull_request' && '["k3d","k3d-unenforced"]' || '["kind"]') }}
+        cluster: [k3d, k3d-unenforced]
     env:
       CLUSTER: ${{ matrix.cluster }}
       KUBECONFIG_FILE: ${{ github.workspace }}/.artifacts/platform-ci/kubeconfig

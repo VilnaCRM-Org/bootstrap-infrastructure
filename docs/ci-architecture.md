@@ -17,11 +17,12 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
 | `pr-checks.yml` | The targets of [Joined jobs](#joined-jobs), `make test-cli`, `make test-library-chart` | The fast per-push jobs (unit, policy and coverage, Python static checks, security scans, file lint, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
-| `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e, with the draft semantics below; also runs on `ready_for_review`. On a pull request the e2e runs on k3d, and only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`); at [night](#nightly-runs) it runs on kind |
-| `platform-ci.yml` | `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Installs the client bundle on throwaway clusters ([client install](client-install.md)): k3d and k3d without network policy on a pull request, kind at [night](#nightly-runs) |
+| `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e, with the draft semantics below; also runs on `ready_for_review`. On a pull request the e2e runs on k3d, and only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`); `nightly-clusters.yml` runs it on kind |
+| `platform-ci.yml` | `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Installs the client bundle on throwaway clusters ([client install](client-install.md)): k3d and k3d without network policy, on pull requests |
+| `nightly-clusters.yml` | `make test-platform-cluster`, `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Nightly Clusters: the Argo CD e2e and the client install on kind, see [Nightly runs](#nightly-runs) |
 | `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
 | `canary-e2e.yml` | `make test-platform-cluster CLUSTER=canary` | Canary E2E (k3d), about an hour, nightly and by `workflow_dispatch` only. Run it by hand on the branch before a merge that changes the analysis, the Rollout templates or the load (see [Canary run](platform-tree.md#canary-run)) |
-| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 Backup Inventory`, `PR Heavy Suites` or `Platform CI` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out. A later green run of the same title closes the issue |
+| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 Backup Inventory` or `Nightly Clusters` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out. A later green run of the same title closes the issue |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `messaging-e2e.yml` | `make test-platform-messaging` | Messaging drills (k3d), the drills of [Kafka](kafka.md#drills) and Valkey, about half an hour. Runs on pull requests that change the two add-ons and by `workflow_dispatch`. Not a required check |
@@ -84,8 +85,8 @@ checks.
 Every pull-request-oriented validation workflow uses a concurrency group based on
 the workflow name and PR number or ref. That prevents multiple stale runs from
 contending on the same branch after rapid pushes. `pr-checks.yml`, `pr-heavy.yml`
-and `platform-ci.yml` cancel only a replaced pull request run; a run on `main`, a
-scheduled run and a run by hand are never cancelled.
+and `platform-ci.yml` cancel only a replaced pull request run; a run on `main` is
+never cancelled, and `nightly-clusters.yml` cancels nothing.
 
 ### Timeouts
 
@@ -97,7 +98,7 @@ still remain bounded.
 
 Validation workflows use `contents: read`. `pr-checks.yml` and `pr-heavy.yml`
 also hold read-only `actions: read` so the dev image restore can list the pull
-request cache scope (see "Dev image cache"). The `Nightly gate` jobs hold only
+request cache scope (see "Dev image cache"). The `Nightly gate` job holds only
 `actions: read`, to read the last green scheduled run. Release and synchronization workflows
 ask for broader access only where automation actually needs to write tags,
 releases, or pull requests.
@@ -128,7 +129,7 @@ grouped by trigger profile:
   `library-chart-publish-test.yml` runs the same helper for real on pull
   requests against a throwaway registry with no secrets and `contents: read`.
   `platform-ci.yml` installs the client bundle on throwaway k3d clusters for a
-  pull request (with `paths`) and on kind at night, with no secrets; it skips drafts
+  pull request (with `paths`), with no secrets; it skips drafts
   ([docs/client-install.md](client-install.md)).
 - The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
   the dev-image action or its cache.
@@ -231,13 +232,22 @@ on the same head SHA. To get the full run, mark the PR ready for review.
 
 ### Nightly runs
 
-`pr-heavy.yml` and `platform-ci.yml` run at 00:50 UTC (04:50 in Tbilisi) on `main`,
-with `kind` only (issue #951). Their `Nightly gate` job lets a scheduled run go on
-only when `main` changed since the last green scheduled run of the same workflow;
-a failed API call lets it go on. A run by hand (`gh workflow run pr-heavy.yml`)
-always goes on, and is limited to the [dispatch allowlist](dispatch-guards.md).
-`Local Battery` runs on pull requests only. `kind` faults are therefore found the
-next morning, through the issue of `nightly-failure-alert.yml`, not before a merge.
+`nightly-clusters.yml` ("Nightly Clusters") runs at 00:50 UTC (04:50 in Tbilisi) on
+`main`, with `kind` only (issue #951): the Argo CD e2e, the client bundle and the
+install on kind. Its `Nightly gate` job lets a scheduled run go on only when `main`
+changed since the last green scheduled run of this workflow; a failed API call lets
+it go on. A run by hand (`gh workflow run nightly-clusters.yml`) always goes on, and
+is limited to the [dispatch allowlist](dispatch-guards.md). `kind` faults are
+therefore found the next morning, through the issue of `nightly-failure-alert.yml`,
+not before a merge.
+
+The nightly jobs repeat the steps of the jobs of `pr-heavy.yml` and
+`platform-ci.yml`; a contract test fails when they differ, so change both.
+
+The nightly run is a separate file on purpose. A `schedule` or `workflow_dispatch`
+trigger must never report a required job as skipped, because GitHub counts a skipped
+required check as passed. So `pr-checks.yml` and `pr-heavy.yml` have neither trigger,
+and `codeql.yml` has a schedule only, on which its required jobs run.
 
 ## Local Parity
 

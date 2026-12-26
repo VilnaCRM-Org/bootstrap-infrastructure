@@ -40,21 +40,27 @@ D3. **The security job runs on every pull request, drafts included.** It needs `
 group of its python steps and runs with `if: ${{ !cancelled() }}`. Gitleaks always runs.
 
 D4. **Cancel only replaced pull request runs.** `pr-checks.yml`, `pr-heavy.yml` and `platform-ci.yml` use
-`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. Runs on `main`, scheduled runs and
-manual runs are never cancelled.
+`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. Runs on `main` are never cancelled, and
+the nightly workflow cancels nothing.
 
-D5. **kind moves to the nightly run at 00:50 UTC (04:50 Tbilisi).**
-- `pr-heavy.yml`: a ready pull request runs `Argo CD e2e (k3d)` only. The `schedule` (`50 0 * * *`) and
-  `workflow_dispatch` runs run `Argo CD e2e (kind)` only. A push to `main` runs no cluster job: nothing
+D5. **kind moves to the nightly run at 00:50 UTC (04:50 Tbilisi), in its own workflow file.**
+- `pr-heavy.yml`: a ready pull request runs `Argo CD e2e (k3d)` only. It has no `push` trigger: nothing
   reads that result, and the pull request has just proven k3d.
-- `platform-ci.yml`: a ready pull request installs on `k3d` and `k3d-unenforced`. The nightly run builds
-  the bundle and installs on `kind`.
-- A `nightly_gate` job (`actions: read`) lets the scheduled run go on only when `main` changed since the
+- `platform-ci.yml`: a ready pull request installs on `k3d` and `k3d-unenforced`.
+- `nightly-clusters.yml` ("Nightly Clusters"): `schedule` (`50 0 * * *`) and `workflow_dispatch`, with the
+  dispatch guard. It runs the Argo CD e2e, the client bundle and the install on `kind`. It never cancels
+  and has no required job name. A contract test keeps its steps equal to the pull request jobs.
+- Its `nightly_gate` job (`actions: read`) lets the scheduled run go on only when `main` changed since the
   last green scheduled run of the same workflow. A manual run always goes on.
-- On non-pull-request events, `Local Battery` and the other pull request jobs do not run.
 
-D6. **Failure issue closes after a green run (FR8).** `nightly-failure-alert.yml` also watches `PR Heavy
-Suites` and `Platform CI`. A new `resolve` job closes the open issue of the same title, opened by this
+Decision (2026-12-26): the nightly triggers are not added to `pr-heavy.yml` and `platform-ci.yml`. A
+manual dispatch of `pr-heavy.yml` on a pull request branch, or a failed dispatch guard, would leave a
+skipped `Local Battery` check run on the pull request head, and a skipped required check counts as
+passed. So no workflow that holds a required job has `workflow_dispatch`, and none has a `schedule` that
+would skip it (`codeql.yml` keeps its weekly schedule, on which its required jobs run).
+
+D6. **Failure issue closes after a green run (FR8).** `nightly-failure-alert.yml` also watches `Nightly
+Clusters`. A new `resolve` job closes the open issue of the same title, opened by this
 bot, with a link to the green run, when the watched run succeeds under the same event conditions.
 
 D7. **Kept as they are:** the draft behaviour from issue #257 (draft stubs first in the required heavy
@@ -75,7 +81,7 @@ names stay.
 
 ## Expected after
 
-A ready pull request that touches `.github/**` (all groups) runs about 24 jobs: PR Checks 10, PR Heavy
+A ready pull request with every group on runs about 24 jobs: PR Checks 10, PR Heavy
 Suites 3, CodeQL 2, Service Publish Self-test 6, Platform CI 3 (when its paths change). kind leaves the
 pull request (about 15.5 minutes), and about 12 setup overheads of about 0.5 minute leave with the
 joined jobs.

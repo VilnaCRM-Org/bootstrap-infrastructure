@@ -349,31 +349,71 @@ def test_only_a_replaced_pull_request_run_is_cancelled(name: str) -> None:
     assert "github.event.pull_request.number || github.ref" in concurrency["group"]
 
 
+NIGHTLY = "nightly-clusters.yml"
+# Nightly job -> the pull request job whose steps it repeats.
+NIGHTLY_TWINS = {
+    "cluster": "pr-heavy.yml",
+    "bundle": "platform-ci.yml",
+    "install": "platform-ci.yml",
+}
+
+
 @pytest.mark.parametrize(
-    ("name", "job", "on_pull_request", "at_night"),
+    ("name", "job", "clusters"),
     [
-        ("pr-heavy.yml", "cluster", '["k3d"]', '["kind"]'),
-        ("platform-ci.yml", "install", '["k3d","k3d-unenforced"]', '["kind"]'),
+        ("pr-heavy.yml", "cluster", ["k3d"]),
+        ("platform-ci.yml", "install", ["k3d", "k3d-unenforced"]),
+        (NIGHTLY, "cluster", ["kind"]),
+        (NIGHTLY, "install", ["kind"]),
     ],
 )
 def test_kind_runs_at_night_and_k3d_on_pull_requests(
-    name: str, job: str, on_pull_request: str, at_night: str
+    name: str, job: str, clusters: list[str]
 ) -> None:
+    strategy = _load(WORKFLOWS / name)["jobs"][job]["strategy"]
+    assert strategy["matrix"] == {"cluster": clusters}
+
+
+@pytest.mark.parametrize("key", sorted(NIGHTLY_TWINS))
+def test_nightly_jobs_repeat_the_steps_of_the_pull_request_jobs(key: str) -> None:
+    """The steps read the cluster from the matrix, so they must be identical."""
+    nightly = _load(WORKFLOWS / NIGHTLY)["jobs"][key]
+    source = _load(WORKFLOWS / NIGHTLY_TWINS[key])["jobs"][key]
+    assert nightly["steps"] == source["steps"]
+    for field in ("name", "runs-on", "timeout-minutes", "env"):
+        assert nightly.get(field) == source.get(field), field
+    assert nightly["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.parametrize(
+    "name", ["pr-checks.yml", "pr-heavy.yml", "platform-ci.yml", "codeql.yml"]
+)
+def test_no_dispatch_can_leave_a_skipped_required_check(name: str) -> None:
+    """A skipped required check counts as passed, so none may be skipped by hand."""
     workflow = _load(WORKFLOWS / name)
-    triggers = workflow[True]
-    assert set(triggers) == {"pull_request", "schedule", "workflow_dispatch"}
-    assert triggers["schedule"] == [{"cron": "50 0 * * *"}]
-    assert workflow["jobs"][job]["strategy"]["matrix"]["cluster"] == (
-        "${{ fromJSON(github.event_name == 'pull_request' && "
-        f"'{on_pull_request}' || '{at_night}') }}}}"
-    )
+    assert "workflow_dispatch" not in workflow[True]
+    if name != "codeql.yml":
+        assert "schedule" not in workflow[True]
 
 
-@pytest.mark.parametrize("name", ["pr-heavy.yml", "platform-ci.yml"])
-def test_nightly_gate_is_read_only_and_guarded(name: str) -> None:
-    jobs = _load(WORKFLOWS / name)["jobs"]
-    assert next(iter(jobs)) == "dispatch-guard"
-    job = jobs["nightly_gate"]
+def test_nightly_workflow_cannot_satisfy_a_pull_request_check() -> None:
+    workflow = _load(WORKFLOWS / NIGHTLY)
+    assert set(workflow[True]) == {"schedule", "workflow_dispatch"}
+    assert workflow[True]["schedule"] == [{"cron": "50 0 * * *"}]
+    assert workflow["permissions"] == {}
+    assert workflow["concurrency"]["cancel-in-progress"] is False
+    names = {job.get("name") for job in workflow["jobs"].values()}
+    assert not names & set(REQUIRED_CONTEXTS)
+    jobs = workflow["jobs"]
+    assert list(jobs) == ["dispatch-guard", "nightly_gate", *NIGHTLY_TWINS]
+    for key in ("cluster", "bundle"):
+        assert jobs[key]["needs"] == ["dispatch-guard", "nightly_gate"]
+        assert "needs.nightly_gate.outputs.run == 'true'" in jobs[key]["if"]
+    assert jobs["install"]["needs"] == ["dispatch-guard", "bundle"]
+
+
+def test_nightly_gate_is_read_only_and_guarded() -> None:
+    job = _load(WORKFLOWS / NIGHTLY)["jobs"]["nightly_gate"]
     assert job["needs"] == "dispatch-guard"
     assert job["permissions"] == {"actions": "read"}
     assert job["if"].startswith(
@@ -383,10 +423,11 @@ def test_nightly_gate_is_read_only_and_guarded(name: str) -> None:
     assert job["outputs"] == {"run": "${{ steps.gate.outputs.run }}"}
     (step,) = job["steps"]
     assert "${{" not in step["run"]
-    assert f"actions/workflows/{name}/runs?event=schedule&status=success" in step["run"]
+    assert (
+        f"actions/workflows/{NIGHTLY}/runs?event=schedule&status=success" in step["run"]
+    )
 
 
-@pytest.mark.parametrize("name", ["pr-heavy.yml", "platform-ci.yml"])
 @pytest.mark.parametrize(
     ("event", "gh", "expected"),
     [
@@ -399,18 +440,15 @@ def test_nightly_gate_is_read_only_and_guarded(name: str) -> None:
     ],
 )
 def test_nightly_gate_runs_only_when_main_changed(
-    tmp_path: Path, name: str, event: str, gh: str, expected: str
+    tmp_path: Path, event: str, gh: str, expected: str
 ) -> None:
     fake = tmp_path / "gh"
     fake.write_text(f"#!/bin/sh\n{gh}\n", encoding="utf-8")
     fake.chmod(0o755)
     output = tmp_path / "output"
+    step = _load(WORKFLOWS / NIGHTLY)["jobs"]["nightly_gate"]["steps"][0]
     subprocess.run(
-        [
-            "bash",
-            "-c",
-            _load(WORKFLOWS / name)["jobs"]["nightly_gate"]["steps"][0]["run"],
-        ],
+        ["bash", "-c", step["run"]],
         env={
             "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
             "REPO": "owner/repo",
@@ -427,8 +465,7 @@ def test_nightly_gate_runs_only_when_main_changed(
 def test_a_green_run_closes_the_failure_issue() -> None:
     alert = _load(WORKFLOWS / "nightly-failure-alert.yml")
     watched = alert[True]["workflow_run"]["workflows"]
-    for name in ("pr-heavy.yml", "platform-ci.yml"):
-        assert _load(WORKFLOWS / name)["name"] in watched, name
+    assert _load(WORKFLOWS / NIGHTLY)["name"] in watched
     jobs = alert["jobs"]
     job = jobs["resolve"]
     assert job["permissions"] == {"issues": "write"}

@@ -230,7 +230,7 @@ def load_static_job() -> dict[str, Any]:
 def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
     workflow = yaml.safe_load(PLATFORM_CI.read_text(encoding="utf-8"))
     triggers = workflow[True]
-    assert set(triggers) == {"pull_request", "schedule", "workflow_dispatch"}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] == {
         "types": ["opened", "synchronize", "reopened", "ready_for_review"]
     }
@@ -239,10 +239,7 @@ def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
     assert workflow["concurrency"] == load_workflow()["concurrency"]
     text = PLATFORM_CI.read_text(encoding="utf-8")
     assert "pull_request_target" not in text
-    # The only token is the read-only one of the nightly gate.
-    assert "secrets." not in text and text.count("github.token") == 1
-    gate = workflow["jobs"]["nightly_gate"]
-    assert gate["steps"][0]["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "secrets." not in text and "github.token" not in text
 
 
 def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
@@ -264,22 +261,13 @@ def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
 def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
     job = load_platform_ci()["jobs"]["cluster"]
     assert "permissions" not in job
-    assert " ".join(job["if"].split()) == (
-        "${{ !cancelled() && needs.dispatch-guard.result == 'success'"
-        " && (github.event_name != 'workflow_dispatch'"
-        " || github.triggering_actor == github.actor)"
-        " && !github.event.pull_request.draft"
-        " && ((github.event_name == 'pull_request'"
+    assert job["if"] == (
+        "${{ !cancelled() && !github.event.pull_request.draft"
         " && (needs.changes.result != 'success'"
-        " || needs.changes.outputs.cluster == 'true'))"
-        " || needs.nightly_gate.outputs.run == 'true') }}"
+        " || needs.changes.outputs.cluster == 'true') }}"
     )
-    assert job["needs"] == ["dispatch-guard", "nightly_gate", "changes"]
     assert job["timeout-minutes"] == 25
-    matrix = {
-        "cluster": "${{ fromJSON(github.event_name == 'pull_request' && "
-        "'[\"k3d\"]' || '[\"kind\"]') }}"
-    }
+    matrix = {"cluster": ["k3d"]}
     assert job["strategy"] == {"fail-fast": False, "matrix": matrix}
     assert steps(job)[0]["with"] == {"persist-credentials": False}
     gate = next(s for s in steps(job) if s.get("run") == "make test-platform-cluster")
