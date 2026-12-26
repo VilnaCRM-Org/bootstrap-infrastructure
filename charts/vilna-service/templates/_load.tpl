@@ -88,6 +88,9 @@ metadata:
   labels:
     {{- include "vilna-service.labels" . | nindent 4 }}
 data:
+  {{- if .v.contentSmoke.enabled }}
+  {{- include "vilna-service.smokescript" . | nindent 2 }}
+  {{- else }}
   load.js: |
     import exec from 'k6/execution';
     import http from 'k6/http';
@@ -117,6 +120,7 @@ data:
         timeout: '10s',
       });
     }
+  {{- end }}
 {{- end -}}
 {{- end -}}
 

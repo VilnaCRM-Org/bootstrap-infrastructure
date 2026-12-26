@@ -354,6 +354,8 @@ class Publisher:
     auto_merge: bool = False
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    # Name the checks of the released commit in the pull request (S36.1).
+    link_checks: bool = False
 
     def open(self, plan: Plan) -> str:
         """Open the release pull request; return what was done."""
@@ -535,11 +537,18 @@ class Publisher:
                 "title": title,
                 "head": branch,
                 "base": "main",
-                "body": _body(record, stale),
+                "body": _body(record, stale) + self._checks(repo, record),
                 "maintainer_can_modify": False,
             },
         )
         return int(created["number"])
+
+    def _checks(self, repo: str, record: ReleaseRecord) -> str:
+        """Return the link to the quality target and the publish of the commit."""
+        if not self.link_checks:
+            return ""
+        page = f"https://github.com/{repo}/commit/{record.source_sha}/checks"
+        return f"\nThe quality target and the publish of the commit: {page}\n"
 
     def _verify(self, repo: str, number: int, base: str, record: ReleaseRecord) -> str:
         """Return the head; close the pull request unless it is exactly the release.
@@ -644,6 +653,7 @@ def _parser() -> argparse.ArgumentParser:
     opening.add_argument("--plan", type=Path, required=True)
     opening.add_argument("--bot", required=True)
     opening.add_argument("--auto-merge", default="")
+    opening.add_argument("--link-checks", default="")
     return parser
 
 
@@ -746,7 +756,12 @@ def _dispatch(
     if not github.token:
         raise RefusedError("GH_TOKEN is not set")
     if args.command == "open":
-        publisher = Publisher(github, args.bot, args.auto_merge == "true")
+        publisher = Publisher(
+            github,
+            args.bot,
+            args.auto_merge == "true",
+            link_checks=args.link_checks == "true",
+        )
         text = args.plan.read_text(encoding="utf-8")
         print(publisher.open(Plan(**unseal(text, env, time.time()))))
         return

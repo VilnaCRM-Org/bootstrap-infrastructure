@@ -112,6 +112,15 @@ syntheticLoad:
       memory: 64Mi
     limits:
       memory: 128Mi
+# Looks for a text and headers on the pages of syntheticLoad.paths before a canary ends
+# (S36.2, S36.4). It needs syntheticLoad and an analysis step with the template content-smoke.
+contentSmoke:
+  enabled: false
+  marker: ""
+  # Lower-case names of headers that every page must have.
+  headers: []
+  # So many, because the canary answers only a part of them.
+  requests: 100
 # Own alerts of the service. vmalert sets their namespace label.
 prometheusRule:
   enabled: false

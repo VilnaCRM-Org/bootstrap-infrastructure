@@ -54,6 +54,11 @@ on:
         type: boolean
         required: false
         default: false
+      quality-target:
+        description: Make target of the caller that must pass on the exact commit before anything is built.
+        type: string
+        required: false
+        default: ""
       expect-critical-finding:
         description: Self-test mode; the vulnerability gate must stop the image before it is signed (local target only).
         type: boolean
@@ -118,8 +123,50 @@ env:
   LIBRARY_SIGNER: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
 
 jobs:
+  # S36.1 (issue 683). Runs code of the caller, so it has no environment, no secret and no
+  # token that writes. Without a target it does nothing, or fails when the caller has set its
+  # variable QUALITY_TARGET_REQUIRED. The job always runs: GitHub also skips the later jobs of
+  # a caller behind a skipped job, and nobody would notice.
+  quality:
+    name: Quality target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check the declared target
+        env:
+          REQUIRED: ${{ vars.QUALITY_TARGET_REQUIRED }}
+          TARGET: ${{ inputs.quality-target }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TARGET" && "$REQUIRED" != true ]]; then
+            echo "The caller declares no quality target"
+            exit 0
+          fi
+          if [[ -z "$TARGET" ]]; then
+            echo "::error::the caller of service-publish.yml must set the input quality-target"
+            exit 1
+          fi
+          if [[ ! "$TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+            echo "::error::quality-target must be one make target of [a-z0-9_-]"
+            exit 1
+          fi
+      - name: Check out the exact commit
+        if: inputs.quality-target != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run the target
+        if: inputs.quality-target != ''
+        env:
+          TARGET: ${{ inputs.quality-target }}
+        run: make "$TARGET"
+
   publish:
     name: Build, attest and push
+    needs: quality
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Only a real publish enters the caller's environment `publish`, which holds the signing

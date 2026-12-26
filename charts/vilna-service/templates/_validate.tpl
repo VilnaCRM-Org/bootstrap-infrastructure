@@ -1,5 +1,5 @@
 {{/*
-Cross-field rules that JSON Schema cannot express (VS01 to VS35). The first
+Cross-field rules that JSON Schema cannot express (VS01 to VS37). The first
 failure stops the render. Every message names the key path and the values.
 */}}
 {{- define "vilna-service.validate" -}}
@@ -140,6 +140,7 @@ failure stops the render. Every message names the key path and the values.
 {{- end -}}
 {{- include "vilna-service.validateanalysis" . -}}
 {{- include "vilna-service.validateload" . -}}
+{{- include "vilna-service.validatesmoke" . -}}
 {{- if and $v.metrics.serviceMonitor.enabled (not $v.metrics.enabled) -}}
 {{- fail "vilna-service: metrics.serviceMonitor.enabled needs metrics.enabled; there is no metrics port to scrape" -}}
 {{- end -}}

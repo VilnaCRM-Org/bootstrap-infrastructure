@@ -54,7 +54,10 @@ one consumer is the edge pass of the nightly `drift` job of
 Issue 438 adds the environment `release` (`main` only, no reviewer) with one secret,
 `RELEASE_APP_PRIVATE_KEY`, the key of the App `vilna-release`. Its consumers are
 the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.yml` and the job
-`rollback` of `service-rollback.yml`. The repository variables `RELEASE_APP_CLIENT_ID`,
+`rollback` of `service-rollback.yml`, and the job `write` of `deploy-status.yml`, which is off
+today. The environment `cross-service-e2e` (`main` only) does not exist yet; it will hold
+`E2E_CLIENT_ID` and `E2E_CLIENT_SECRET` for the job `suite` of `cross-service-e2e.yml`. The
+variables of these gates are in [Test gates](test-gates.md#switches). The repository variables `RELEASE_APP_CLIENT_ID`,
 `RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE`, `PROMOTION_AUTOMATION_ENABLED` and
 `CRM_PROMOTION_AUTOMATION_ENABLED` are not secret. See
 [service-release.md](service-release.md) and [automatic-releases.md](automatic-releases.md).

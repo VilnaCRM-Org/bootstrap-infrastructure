@@ -17,6 +17,10 @@ soak, after another commit; its canary analysis is on in test and prod; every co
 to it was merged by a trusted person; its artifacts carry the signatures of the trusted
 build. Only the soak of the very first promotion is shorter.
 
+Two more gates are off until the owner names a service in a repository variable: the
+suites of the release against the test site have passed (``DEPLOYED_VERIFY_REQUIRED``),
+and so has the cross-service suite (``CROSS_SERVICE_E2E_REQUIRED``).
+
 A branch is resolved to its commit once, because GitHub accepts a tag of the same name.
 """
 
@@ -43,6 +47,14 @@ from _release_signatures import run as run_command
 from _run_plan import PlanError, seal
 from _site_probe import SITES, StateError, observe
 from _soak import SoakError, Stretch, advance, dump, load, soaked
+from _verification import (
+    PENDING,
+    SUCCESS,
+    Verdict,
+    cross_service,
+    deployed,
+    required,
+)
 from prod_branch import (
     PROD_BRANCH,
     ProdBranch,
@@ -155,6 +167,9 @@ class Selector:
     github: GitHub
     verifier: Verifier
     service: str
+    # The gates that the owner has switched on for this service.
+    verify: bool = False
+    e2e: bool = False
 
     @property
     def releases(self) -> Releases:
@@ -243,8 +258,26 @@ class Selector:
         sha = seen.release.source_sha
         canary = self._canary_gap(sha)
         young = soaked(seen.stretches, sha, self._soak(seen.prod), seen.now)
-        compared = any(item.commit != sha for item in seen.stretches)
-        return young or canary, bool(young) and compared and not canary
+        if young or canary:
+            compared = any(item.commit != sha for item in seen.stretches)
+            return young or canary, bool(young) and compared and not canary
+        suites = self._suites(seen)
+        return suites.gap, suites.state == PENDING
+
+    def _suites(self, seen: Seen) -> Verdict:
+        """Judge the suites that the owner requires; asked only after the soak."""
+        verdict = Verdict(SUCCESS, "")
+        if self.verify:
+            commit = self._release_commit(seen)
+            verdict = deployed(self.github, self.releases.repo, commit, seen.now)
+        if self.e2e and not verdict.gap:
+            since = seen.stretches[-1].since
+            verdict = cross_service(self.github, since, seen.now)
+        return verdict
+
+    def _release_commit(self, seen: Seen) -> str:
+        """Return the commit of ``main`` that names the current release."""
+        return self.releases.history(seen.main, strict=False)[0][0]
 
     def check_test(self, seen: Seen, release: ReleaseRecord) -> None:
         """Fail the run when the rollout of the current release in test does not end.
@@ -258,7 +291,7 @@ class Selector:
             for item in seen.stretches
         ):
             return
-        commit = self.releases.history(seen.main, strict=False)[0][0]
+        commit = self._release_commit(seen)
         found = self.github.call("GET", f"repos/{self.releases.repo}/commits/{commit}")
         merged = datetime.fromisoformat(found["commit"]["committer"]["date"])
         minutes = (seen.now - int(merged.timestamp())) // 60
@@ -402,7 +435,12 @@ def _wait_for(
 
 
 def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
-    selector = Selector(github, Verifier(args.root, world.runner), args.service)
+    verify, e2e = (
+        required(world.env.get(name, ""), args.service, SITES)
+        for name in ("DEPLOYED_VERIFY_REQUIRED", "CROSS_SERVICE_E2E_REQUIRED")
+    )
+    verifier = Verifier(args.root, world.runner)
+    selector = Selector(github, verifier, args.service, verify, e2e)
     seen, gap = _wait_for(args, world, selector)
     release = seen.release
     if release is None or gap:

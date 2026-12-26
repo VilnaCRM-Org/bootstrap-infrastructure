@@ -52,6 +52,8 @@ jobs:
     with:
       context: tests/fixtures/service-publish/ok
       target: local
+      # A target of this repository that needs nothing (S36.1).
+      quality-target: help
       # The fixture chart is named like this repository; a renamed fork publishes no chart.
       chart: ${{ github.event.repository.name == 'bootstrap-infrastructure' && 'tests/fixtures/service-publish/chart' || '' }}
       # The fixture fails to build without both values.
