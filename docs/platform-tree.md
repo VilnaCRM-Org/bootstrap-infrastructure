@@ -170,7 +170,7 @@ catalog) with the pinned helm and applies rules TN001-TN016 to the catalog, the
 render, the tenant AppProjects and the ApplicationSets `tenancy` and `services`.
 `scripts/platform_tenancy.py projects [--write]` prints or writes the AppProjects
 and kustomization entries derived from the catalog, so a new tenant is one
-catalog file plus one command. The `static` job (`Platform tree checks`) of `PR Checks` runs both
+catalog file plus one command. The `platform` job (`Platform checks`) of `PR Checks` runs both
 targets.
 
 | Rule | Fails when |
@@ -267,10 +267,11 @@ listings and Argo CD pod logs are written to
 `.artifacts/platform-tree/<run-name>/`. Secrets are never dumped. CI uploads
 that dir as the `platform-tree-<cluster>` artifact.
 
-The `Platform tree checks` job (`.github/workflows/pr-checks.yml`) runs
-`make test-platform-tree` for every pull request and every push to `main`. The
-`Argo CD e2e` matrix (`.github/workflows/pr-heavy.yml`) runs the e2e on both k3d
-and kind. It skips draft pull requests.
+The `Platform checks` job (`.github/workflows/pr-checks.yml`) runs
+`make test-platform-tree` for every pull request and every push to `main` that
+changes the platform. The `Argo CD e2e` job (`.github/workflows/pr-heavy.yml`)
+runs the e2e on k3d for a pull request and skips drafts. It runs on kind at
+night on `main` (see [Nightly runs](ci-architecture.md#nightly-runs)).
 
 ## Canary run
 

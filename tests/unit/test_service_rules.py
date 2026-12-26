@@ -240,13 +240,19 @@ def test_the_service_workflow_takes_the_checks_from_main() -> None:
 
 def test_platform_ci_has_no_right_and_skips_drafts() -> None:
     document = workflow("platform-ci.yml")
-    assert list(document[True]) == ["pull_request"]
+    assert list(document[True]) == ["pull_request", "schedule", "workflow_dispatch"]
     assert document["permissions"] == {}
     jobs = document["jobs"]
     assert "draft" in jobs["bundle"]["if"]
-    assert jobs["install"]["needs"] == "bundle"
-    for job in jobs.values():
-        assert job["permissions"] == {"contents": "read"}
+    assert jobs["install"]["needs"] == ["dispatch-guard", "bundle"]
+    # nightly_gate is skipped on a pull request: only a status function lets the
+    # install follow a bundle with a skipped ancestor.
+    assert "!cancelled()" in jobs["install"]["if"]
+    assert "needs.bundle.result == 'success'" in jobs["install"]["if"]
+    for key in ("bundle", "install"):
+        assert jobs[key]["permissions"] == {"contents": "read"}
+    assert jobs["nightly_gate"]["permissions"] == {"actions": "read"}
+    assert jobs["dispatch-guard"]["permissions"] == {}
     assert "secrets." not in str(document)
 
 

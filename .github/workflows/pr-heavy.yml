@@ -4,17 +4,21 @@ name: PR Heavy Suites
 # that fails at once, so the check can never pass before the real suite ran. The
 # informational Argo CD e2e matrix skips on drafts and Detect changes is skipped
 # on drafts. `ready_for_review` runs the real suites on the same head SHA.
+# Issue #951: a pull request runs the e2e on k3d only. kind runs at night on main
+# (00:50 UTC, 04:50 in Tbilisi). A push to main runs nothing here, because the
+# pull request has just proven it.
 # Mutation testing is not part of GitHub CI: it runs locally through `make ci`.
 on:
-  push:
-    branches:
-      - main
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  schedule:
+    - cron: "50 0 * * *"
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A new push replaces the run of a pull request; a nightly run always ends.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -26,9 +30,54 @@ permissions:
   actions: read
 
 jobs:
+  # Every workflow with workflow_dispatch starts with the guard
+  # (docs/dispatch-guards.md). It passes every other event at once.
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  # A scheduled run goes on only when main changed since the last green
+  # scheduled run of this workflow. A run by hand always goes on.
+  nightly_gate:
+    name: Nightly gate
+    needs: dispatch-guard
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+    steps:
+      - name: Compare main with the last green scheduled run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          run=true
+          runs="repos/${REPO}/actions/workflows/pr-heavy.yml/runs?event=schedule&status=success&per_page=1"
+          # A failed API call leaves run=true, so the nightly run still happens.
+          if [ "${EVENT_NAME}" = "schedule" ] &&
+            last="$(gh api "${runs}" --jq '.workflow_runs[0].head_sha // ""')" &&
+            [ "${last}" = "${GITHUB_SHA}" ]; then
+            run=false
+          fi
+          echo "run=${run}" >> "${GITHUB_OUTPUT}"
+
   changes:
     name: Detect changes
-    if: ${{ !github.event.pull_request.draft }}
+    needs: dispatch-guard
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -55,8 +104,12 @@ jobs:
         run: python3 scripts/ci_changes.py
 
   local_battery:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.bats == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.yaml == 'true') }}
+    needs: [dispatch-guard, changes]
+    if: >-
+      ${{ !cancelled() && needs.dispatch-guard.result == 'success'
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+      && github.event_name == 'pull_request'
+      && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.bats == 'true' || needs.changes.outputs.docker == 'true' || needs.changes.outputs.yaml == 'true') }}
     name: Local Battery
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -89,17 +142,21 @@ jobs:
         run: make ci-guardrails
 
   cluster:
-    needs: changes
-    if: ${{ !cancelled() && !github.event.pull_request.draft && (needs.changes.result != 'success' || needs.changes.outputs.cluster == 'true') }}
+    needs: [dispatch-guard, nightly_gate, changes]
+    if: >-
+      ${{ !cancelled() && needs.dispatch-guard.result == 'success'
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+      && !github.event.pull_request.draft
+      && ((github.event_name == 'pull_request'
+      && (needs.changes.result != 'success' || needs.changes.outputs.cluster == 'true'))
+      || needs.nightly_gate.outputs.run == 'true') }}
     name: Argo CD e2e (${{ matrix.cluster }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        cluster:
-          - k3d
-          - kind
+        cluster: ${{ fromJSON(github.event_name == 'pull_request' && '["k3d"]' || '["kind"]') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:

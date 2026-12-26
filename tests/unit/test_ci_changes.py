@@ -354,10 +354,13 @@ def test_service_publish_fixture_group():
 
 
 def test_never_skipped_security_jobs_are_not_gated():
-    security = yaml.safe_load((WORKFLOWS[0].parent / "pr-checks.yml").read_text())
-    for key in ("secrets", "dependency_review"):
-        assert "needs.changes" not in str(security["jobs"][key].get("if", ""))
-        assert "changes" not in security["jobs"][key].get("needs", [])
+    checks = yaml.safe_load((WORKFLOWS[0].parent / "pr-checks.yml").read_text())
+    review = checks["jobs"]["dependency_review"]
+    assert "needs" not in review and "needs.changes" not in str(review["if"])
+    scans = checks["jobs"]["security"]
+    assert scans["if"] == "${{ !cancelled() }}"
+    gitleaks = next(s for s in scans["steps"] if s.get("run") == "make test-secrets")
+    assert "needs.changes" not in gitleaks["if"]
     codeql = yaml.safe_load((WORKFLOWS[0].parent / "codeql.yml").read_text())
     assert "changes" not in codeql["jobs"]
 
@@ -389,13 +392,17 @@ def test_required_heavy_checks_fail_on_drafts_and_run_when_ready():
     workflow = _workflow(HEAVY)
     assert _pr_types(workflow) == PR_TYPES
     changes_if = workflow["jobs"]["changes"]["if"]
-    assert changes_if == "${{ " + DRAFT_GUARD + " }}"
+    assert changes_if.startswith(
+        "github.event_name == 'pull_request' && " + DRAFT_GUARD
+    )
     for key, check in REQUIRED_DEFERRED.items():
         job = workflow["jobs"][key]
         assert job["name"] == check
         # No draft guard on the job: a skipped job would report as passing.
         assert "draft" not in job["if"], key
-        assert job["if"].startswith("${{ !cancelled() && (needs.changes.result"), key
+        assert job["if"].startswith("${{ !cancelled() && "), key
+        assert "github.event_name == 'pull_request'" in job["if"], key
+        assert "(needs.changes.result != 'success' || " in job["if"], key
         stub = job["steps"][0]
         assert stub["if"] == "${{ github.event.pull_request.draft }}", key
         assert stub["run"].rstrip().endswith("exit 1"), key
@@ -409,7 +416,7 @@ def test_informational_heavy_jobs_skip_on_drafts():
         assert DRAFT_GUARD in workflow["jobs"][key]["if"], name
     checks = _workflow(CHECKS)["jobs"]
     assert "if" not in checks["changes"]
-    assert DRAFT_GUARD not in checks["static"]["if"]
+    assert DRAFT_GUARD not in checks["platform"]["if"]
 
 
 def test_fast_checks_still_run_on_every_draft_push():
@@ -417,7 +424,7 @@ def test_fast_checks_still_run_on_every_draft_push():
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["pull_request"] is None
     jobs = workflow["jobs"]
-    assert {"unit", "ruff", "actionlint", "static", "structural"} <= set(jobs)
+    assert {"python_tests", "python_static", "file_lint", "platform"} <= set(jobs)
     # Platform CI makes clusters, so it waits for ready_for_review like the heavy one.
     deferred = {HEAVY, "platform-ci.yml"}
     per_push = []
@@ -433,7 +440,13 @@ def test_fast_checks_still_run_on_every_draft_push():
         assert "ready_for_review" not in text, name
     # The fast jobs must never move into the draft-aware heavy workflow.
     heavy_keys = set(_workflow(HEAVY)["jobs"])
-    assert heavy_keys == {"changes", "local_battery", "cluster"}
+    assert heavy_keys == {
+        "dispatch-guard",
+        "nightly_gate",
+        "changes",
+        "local_battery",
+        "cluster",
+    }
 
 
 def test_mutation_edge_spike_and_canary_never_run_on_pull_requests():
@@ -443,37 +456,6 @@ def test_mutation_edge_spike_and_canary_never_run_on_pull_requests():
         workflow = _workflow(name)
         triggers = workflow.get("on", workflow.get(True))
         assert set(triggers) == {"schedule", "workflow_dispatch"}, name
-
-
-def test_coverage_combines_the_data_of_unit_and_policy():
-    checks = _workflow(CHECKS)["jobs"]
-    assert set(checks["coverage"]["needs"]) == {"changes", "unit", "policy"}
-    runs = [s.get("run", "") for s in checks["coverage"]["steps"]]
-    assert "make test-coverage" in runs
-    for forbidden in ("make test-unit", "make test-policy"):
-        assert not any(forbidden in run for run in runs)
-    for job, name in (
-        ("unit", "coverage-unit"),
-        ("policy", "coverage-policy"),
-    ):
-        uploads = [
-            s
-            for s in checks[job]["steps"]
-            if s.get("uses", "").startswith("actions/upload-artifact@")
-        ]
-        assert [u["with"]["name"] for u in uploads] == [name], job
-        assert uploads[0]["with"]["include-hidden-files"] is True
-        assert uploads[0]["with"]["if-no-files-found"] == "error"
-    download = next(
-        s
-        for s in checks["coverage"]["steps"]
-        if s.get("uses", "").startswith("actions/download-artifact@")
-    )
-    assert download["with"] == {
-        "pattern": "coverage-*",
-        "merge-multiple": True,
-        "path": ".",
-    }
 
 
 def test_local_battery_runs_only_what_no_other_job_runs():
@@ -486,7 +468,7 @@ def test_local_battery_runs_only_what_no_other_job_runs():
     covered = " ".join(
         s.get("run", "") for job in checks.values() for s in job.get("steps", [])
     )
-    # Everything `make ci-pr` runs besides the guardrails has its own job.
+    # Everything `make ci-pr` runs besides the guardrails has its own step.
     for target in (
         "test-pulumi",
         "test-dispatch-guards",

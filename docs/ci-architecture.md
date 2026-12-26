@@ -10,16 +10,18 @@ Docker-backed pull request checks use the same Docker workspace and the same
 - short feedback loops for structural and unit checks
 - slow suites kept out of pull requests: mutation testing runs only locally (`make ci`), the k3d Edge Spike and the measured canary run nightly
 - safe defaults: least privilege, cancellable duplicates, bounded run time
+- few jobs per pull request: the organization shares 20 concurrent jobs, so short checks share a job and `kind` runs at night
 
 ## Workflow Matrix
 
 | Workflow | Primary command | Purpose |
 | --- | --- | --- |
-| `pr-checks.yml` | `make test-pulumi`, `make test-dispatch-guards`, `make test-policy`, `make test-unit`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene`, `make test-coverage`, `make test-secrets`, `make test-deps-security`, `make test-bandit`, `make test-actionlint`, `make test-yaml`, `make test-dockerfile`, `make test-cli`, `make test-platform-tree`, `make test-library-chart`, `make test-platform-versions` | The fast per-push jobs (structural, policy, unit, Python quality, security, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
-| `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e matrix, with the draft semantics below; also runs on `ready_for_review`. The e2e matrix runs only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`) |
+| `pr-checks.yml` | The targets of [Joined jobs](#joined-jobs), `make test-cli`, `make test-library-chart` | The fast per-push jobs (unit, policy and coverage, Python static checks, security scans, file lint, Bats, platform checks) behind one shared `Detect changes` job, plus `dev_image` which primes the dev image cache |
+| `pr-heavy.yml` | `make ci-guardrails`, `make test-platform-cluster` | Local Battery (the offline run of the pre-apply guard) and the Argo CD e2e, with the draft semantics below; also runs on `ready_for_review`. On a pull request the e2e runs on k3d, and only when a path it tests changes (`cluster` group of `scripts/ci_changes.py`); at [night](#nightly-runs) it runs on kind |
+| `platform-ci.yml` | `scripts/platform_bundle.py`, `scripts/platform_portability.py` | Installs the client bundle on throwaway clusters ([client install](client-install.md)): k3d and k3d without network policy on a pull request, kind at [night](#nightly-runs) |
 | `k8s-edge-spike.yml` | `make test-edge-spike` | Edge Spike (k3d), nightly and by `workflow_dispatch` only |
 | `canary-e2e.yml` | `make test-platform-cluster CLUSTER=canary` | Canary E2E (k3d), about an hour, nightly and by `workflow_dispatch` only. Run it by hand on the branch before a merge that changes the analysis, the Rollout templates or the load (see [Canary run](platform-tree.md#canary-run)) |
-| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)` or `R2 Backup Inventory` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out |
+| `nightly-failure-alert.yml` | `gh issue` | Opens or updates one issue when a scheduled `Edge Spike (k3d)`, `Canary E2E (k3d)`, `R2 Backup Inventory`, `PR Heavy Suites` or `Platform CI` run fails, times out or is cancelled, or when an automatic `Release PR` or `Promote` run fails or times out. A later green run of the same title closes the issue |
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
@@ -35,25 +37,29 @@ The ruleset of `main` requires these check names. It is the only guard of the li
 an administrator changes the ruleset and this list together. A test compares the list
 with the job names of the workflows.
 
-- `Actionlint`
-- `Architecture`
-- `Bandit`
 - `CodeQL (actions)`
 - `CodeQL (python)`
-- `Coverage`
-- `Dependency Audit`
-- `Dependency Hygiene`
 - `Dependency Review`
-- `Hadolint`
 - `Local Battery`
-- `Maintainability`
-- `Policy`
-- `Ruff`
+- `Python static checks`
 - `Run Bats Tests`
-- `Secrets Scan`
-- `Structural`
-- `Ty`
-- `Yamllint`
+- `Security scans`
+- `Unit, policy and coverage`
+- `Workflow and file lint`
+
+### Joined jobs
+
+Short checks of the same tool chain share one job (issue #951), with one step per
+check. Each check step runs when `make start` succeeded and its change group is on,
+also after an earlier check failed, so one run shows every failure.
+
+| Job | Steps |
+| --- | --- |
+| `Unit, policy and coverage` | `make test-unit`, `make test-policy`, `make test-coverage` |
+| `Python static checks` | `make test-pulumi`, `make test-dispatch-guards`, `make test-ruff`, `make test-ty`, `make test-maintainability`, `make test-architecture`, `make test-dependency-hygiene` |
+| `Security scans` | `make test-secrets` (always), `make test-deps-security`, `make test-bandit` |
+| `Workflow and file lint` | `make test-actionlint`, `make test-yaml`, `make test-dockerfile` |
+| `Platform checks` (not required) | `make test-platform-tree`, `make test-platform-tenancy`, `make test-platform-versions` |
 
 ## Shared Controls
 
@@ -76,7 +82,9 @@ checks.
 
 Every pull-request-oriented validation workflow uses a concurrency group based on
 the workflow name and PR number or ref. That prevents multiple stale runs from
-contending on the same branch after rapid pushes.
+contending on the same branch after rapid pushes. `pr-checks.yml`, `pr-heavy.yml`
+and `platform-ci.yml` cancel only a replaced pull request run; a run on `main`, a
+scheduled run and a run by hand are never cancelled.
 
 ### Timeouts
 
@@ -88,7 +96,8 @@ still remain bounded.
 
 Validation workflows use `contents: read`. `pr-checks.yml` and `pr-heavy.yml`
 also hold read-only `actions: read` so the dev image restore can list the pull
-request cache scope (see "Dev image cache"). Release and synchronization workflows
+request cache scope (see "Dev image cache"). The `Nightly gate` jobs hold only
+`actions: read`, to read the last green scheduled run. Release and synchronization workflows
 ask for broader access only where automation actually needs to write tags,
 releases, or pull requests.
 
@@ -106,7 +115,8 @@ grouped by trigger profile:
 - `pr-heavy.yml` ("PR Heavy Suites"): adds `ready_for_review`, so the heavy
   suites run on the same head when a draft is marked ready. It has its own
   `Detect changes` job, skipped on drafts. The fast jobs stay out of it so
-  `ready_for_review` does not re-run them.
+  `ready_for_review` does not re-run them. It has no `push` trigger: a push to
+  `main` would only repeat what the pull request has just proven.
 - `service-publish-selftest.yml` stays separate because its jobs hold
   `packages: write` and `id-token: write`. `codeql.yml` has no
   `Detect changes` job. `k8s-edge-spike.yml` uses workflow-level `paths` and
@@ -116,8 +126,8 @@ grouped by trigger profile:
   ([docs/vilna-service-chart.md](vilna-service-chart.md)).
   `library-chart-publish-test.yml` runs the same helper for real on pull
   requests against a throwaway registry with no secrets and `contents: read`.
-  `platform-ci.yml` installs the client bundle on throwaway kind and k3d
-  clusters, also with `paths`, no secrets and `contents: read`; it skips drafts
+  `platform-ci.yml` installs the client bundle on throwaway k3d clusters for a
+  pull request (with `paths`) and on kind at night, with no secrets; it skips drafts
   ([docs/client-install.md](client-install.md)).
 - The `contabo-*.yml` deploy workflows use none of these workflows, jobs,
   the dev-image action or its cache.
@@ -186,7 +196,7 @@ Rules:
   empty diff enable every group.
 - A change under `.github/`, `Makefile`, `docker-compose*.yml`, `Dockerfile*`,
   `pyproject.toml`, `uv.lock` or `scripts/ci_changes.py` enables every group.
-- `Secrets Scan`, `Dependency Review` and the CodeQL jobs never skip.
+- The Gitleaks step of `Security scans`, `Dependency Review` and the CodeQL jobs never skip.
 - The unit suite reads `docs/`, `specs/`, `platform/` and `charts/`, so those
   paths enable the `python` group. A pull request that only touches other
   files (for example `CHANGELOG.md`) skips every gated job. When a new gated
@@ -206,18 +216,27 @@ on the same head SHA. To get the full run, mark the PR ready for review.
   the real job is created, which can take minutes under runner contention. A
   failed check cannot let a merge through, and the real run replaces it. The
   `Detect changes` job in `pr-heavy.yml` is skipped on drafts.
-- The informational `Argo CD e2e (k3d)` and `Argo CD e2e (kind)`
-  jobs are not required checks, so drafts skip them with
-  `!github.event.pull_request.draft` in their `if:`.
+- The informational `Argo CD e2e (k3d)` job is not a required check, so drafts
+  skip it with `!github.event.pull_request.draft` in its `if:`.
 - On a draft PR, CI is "green" when every check passes except that
   stub. A PR-finishing flow therefore runs to fast-check green on the draft,
   marks the PR ready, and then waits for the full required set on the same
   head before its final review gate.
 - "Re-run jobs" replays the original event, so re-running a stub that ran for
   a draft event fails again. To clear it, mark the PR ready (or toggle draft
-  and ready) or push a new commit. Fast checks (unit, structural, policy, Python quality including
-  coverage, security scans, CodeQL, Bats, platform tree checks) still run on
-  every push, and `push` to `main` is unaffected.
+  and ready) or push a new commit. Fast checks (unit, policy and coverage, Python static
+  checks, security scans, file lint, CodeQL, Bats, platform checks) still run on
+  every push, and `PR Checks` on `push` to `main` is unaffected.
+
+### Nightly runs
+
+`pr-heavy.yml` and `platform-ci.yml` run at 00:50 UTC (04:50 in Tbilisi) on `main`,
+with `kind` only (issue #951). Their `Nightly gate` job lets a scheduled run go on
+only when `main` changed since the last green scheduled run of the same workflow;
+a failed API call lets it go on. A run by hand (`gh workflow run pr-heavy.yml`)
+always goes on, and is limited to the [dispatch allowlist](dispatch-guards.md).
+`Local Battery` runs on pull requests only. `kind` faults are therefore found the
+next morning, through the issue of `nightly-failure-alert.yml`, not before a merge.
 
 ## Local Parity
 
@@ -225,9 +244,9 @@ The repository intentionally avoids workflow-only logic for the core validation
 battery.
 
 - `make test` is the fast inner-loop command for the prerequisite sanity check, structural tests, policy, quality, repo hygiene, unit, coverage, and CLI checks.
-- `make ci-pr` runs the whole non-mutation pull-request battery locally in one go. GitHub runs the same targets as separate jobs; `Local Battery` runs only `make ci-guardrails`, because every other target of `make ci-pr` is a job of its own: Structural, Policy, Ruff, Ty, Maintainability, Architecture, Dependency Hygiene, Actionlint, Yamllint, Hadolint, Unit, Coverage, Run Bats Tests, Secrets Scan, Dependency Audit and Bandit.
+- `make ci-pr` runs the whole non-mutation pull-request battery locally in one go. GitHub runs the same targets as steps of the [joined jobs](#joined-jobs) and in `Run Bats Tests`; `Local Battery` runs only `make ci-guardrails`, because every other target of `make ci-pr` runs there.
 - `make ci` is the full local superset, including the mutation suite. Mutation runs only locally; no GitHub workflow runs it.
-- `Coverage` does not re-run the suites: it downloads the coverage data the `Unit` and `Policy` jobs uploaded and runs `make test-coverage` (the 100% gates of each suite stay in those jobs and in the combined gate).
+- The combined coverage does not re-run the suites: `make test-coverage` reads the data that the unit and policy steps of the same job wrote (the 100% gates of each suite stay in those steps and in the combined gate).
 - `make report-quality` mirrors the scheduled quality-report workflow locally.
 - `make start` prepares the Docker-backed workspace before CI-style checks or manual Docker sessions.
 - `make doctor` provides a quick prerequisite check before developers start

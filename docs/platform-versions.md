@@ -10,8 +10,8 @@ and for the tools and images of the reusable image-publish workflow (`syft`,
 Every pin is exact, carries a content digest or checksum, and records when it
 was released and when it was adopted.
 
-The `Validate pins and render diff` job (`.github/workflows/pr-checks.yml`)
-validates the pin file on every pull request and on pushes to `main`, renders
+The `Validate platform pins` step of the `Platform checks` job
+(`.github/workflows/pr-checks.yml`) validates the pin file on every pull request and on pushes to `main`, renders
 each add-on for `test` and `prod`, runs `kubeconform`, and posts the rendered
 difference against the base revision as one sticky pull request comment.
 
@@ -319,7 +319,7 @@ Do this for each tool bump.
 
 `install-tools` installs the tools named by `--only` (default
 `helm,kubeconform`); add `helm-unittest` to get the plugin. The `ci` command
-installs only `helm` and `kubeconform`, so the `Validate pins and render diff` job (PR Checks) never
+installs only `helm` and `kubeconform`, so the `Platform checks` job (PR Checks) never
 downloads the plugin. `make test-library-chart` installs `helm`, `kubeconform`
 and `helm-unittest`.
 Every requested download is sha256-verified before anything is written, so a

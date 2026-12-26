@@ -1,0 +1,81 @@
+# Story S4, bootstrap-infrastructure: design (issue #951)
+
+## Measured before
+
+Pull request #902, head `adcf5611`, every change group on: **42 jobs, 99.6 machine minutes**.
+The largest parts are Unit (15.0), Argo CD e2e kind (11.4) and k3d (11.3), Platform tree
+checks (8.6), and Platform CI on k3d (7.5) and on kind (4.1). Messaging drills (16.2) exist only on
+that branch and are out of scope. 22 PR Checks jobs take about 1 minute each; most of that is
+setup (checkout, image restore, `make start`), not the check.
+
+The active rule is the `main` ruleset (id 13906584). It is strict and has 19 required names:
+
+Ruff, Ty, Maintainability, Architecture, Structural, Dependency Hygiene, Coverage, Local Battery,
+Run Bats Tests, Secrets Scan, Dependency Audit, Bandit, Dependency Review, Actionlint, Yamllint,
+Hadolint, Policy, CodeQL (python), CodeQL (actions).
+
+## Decisions
+
+D1. **Joined jobs in `pr-checks.yml`.** Checks of the same tool chain share one job, with one step per
+check. Every check step after setup has `if: ${{ !cancelled() && steps.start.outcome == 'success' &&
+<its change group> }}`, so all checks run and each failing one is visible. The cached image restore
+stays directly before `make start`.
+
+| New job (name) | Checks, one step each | Replaces required names |
+| --- | --- | --- |
+| `python_tests` (Unit, policy and coverage) | unit suite, policy suite, combined coverage | Policy, Coverage (Unit was not required) |
+| `python_static` (Python static checks) | structural with the dispatch-guard check, ruff, ty, maintainability, architecture, dependency hygiene | Structural, Ruff, Ty, Maintainability, Architecture, Dependency Hygiene |
+| `security` (Security scans) | gitleaks (always), dependency audit, bandit (python group) | Secrets Scan, Dependency Audit, Bandit |
+| `file_lint` (Workflow and file lint) | actionlint and yamllint (yaml group), hadolint (docker group) | Actionlint, Yamllint, Hadolint |
+| `platform` (Platform checks) | platform tree checks, validate pins and render diff | not required |
+
+Unchanged: `changes`, `bats_tests` (Run Bats Tests, about 1 minute), `lint-and-test` (builds the
+`charts` image), `comment` (now needs `platform`), `dependency_review`, `dev_image` (push only).
+
+D2. **Coverage does not queue a second time.** The combined coverage runs as a step in the same job
+after the unit and policy suites. It uses the coverage data that the two suites just wrote, so no
+second job and no artifact download are needed. The threshold and the make target do not change.
+
+D3. **The security job runs on every pull request, drafts included.** It needs `changes` only for the
+group of its python steps and runs with `if: ${{ !cancelled() }}`. Gitleaks always runs.
+
+D4. **Cancel only replaced pull request runs.** `pr-checks.yml`, `pr-heavy.yml` and `platform-ci.yml` use
+`cancel-in-progress: ${{ github.event_name == 'pull_request' }}`. Runs on `main`, scheduled runs and
+manual runs are never cancelled.
+
+D5. **kind moves to the nightly run at 00:50 UTC (04:50 Tbilisi).**
+- `pr-heavy.yml`: a ready pull request runs `Argo CD e2e (k3d)` only. The `schedule` (`50 0 * * *`) and
+  `workflow_dispatch` runs run `Argo CD e2e (kind)` only. A push to `main` runs no cluster job: nothing
+  reads that result, and the pull request has just proven k3d.
+- `platform-ci.yml`: a ready pull request installs on `k3d` and `k3d-unenforced`. The nightly run builds
+  the bundle and installs on `kind`.
+- A `nightly_gate` job (`actions: read`) lets the scheduled run go on only when `main` changed since the
+  last green scheduled run of the same workflow. A manual run always goes on.
+- On non-pull-request events, `Local Battery` and the other pull request jobs do not run.
+
+D6. **Failure issue closes after a green run (FR8).** `nightly-failure-alert.yml` also watches `PR Heavy
+Suites` and `Platform CI`. A new `resolve` job closes the open issue of the same title, opened by this
+bot, with a link to the green run, when the watched run succeeds under the same event conditions.
+
+D7. **Kept as they are:** the draft behaviour from issue #257 (draft stubs first in the required heavy
+jobs, `Detect changes` fail-open), bats on pull requests, mutation local only, CodeQL,
+`service-publish-selftest.yml` (its jobs hold `packages: write` and `id-token: write`), every threshold and
+test.
+
+## Required checks after the change
+
+Keep: Local Battery, Run Bats Tests, Dependency Review, CodeQL (python), CodeQL (actions).
+Remove (14): Ruff, Ty, Maintainability, Architecture, Structural, Dependency Hygiene, Coverage, Policy,
+Secrets Scan, Dependency Audit, Bandit, Actionlint, Yamllint, Hadolint.
+Add (4): Unit, policy and coverage; Python static checks; Security scans; Workflow and file lint.
+
+Every old required security check maps to a required job: Secrets Scan, Dependency Audit and Bandit to
+Security scans; Actionlint (workflow audit) to Workflow and file lint; Dependency Review and both CodeQL
+names stay.
+
+## Expected after
+
+A ready pull request that touches `.github/**` (all groups) runs about 24 jobs: PR Checks 10, PR Heavy
+Suites 3, CodeQL 2, Service Publish Self-test 6, Platform CI 3 (when its paths change). kind leaves the
+pull request (about 15.5 minutes), and about 12 setup overheads of about 0.5 minute leave with the
+joined jobs.
