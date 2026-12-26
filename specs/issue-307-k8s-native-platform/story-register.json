@@ -1,7 +1,7 @@
 {
   "asOf": "2026-12-26",
   "commits": [
-    "bootstrap-infrastructure@ef01c2b7dfc2be37f8c7de85abb21c637f96a81c",
+    "bootstrap-infrastructure@036cfaf8e260906fcd76efee54c4fb06645e1bb3",
     "website@33fc6a156e6f8a6b44ad432e61f102a992ed7133",
     "crm@34f0ee1c869cb3d7b634ee19b8f6514d33026bcf",
     "user-service@5c71305659f0eab1fb243db47fb81fa397776450",
