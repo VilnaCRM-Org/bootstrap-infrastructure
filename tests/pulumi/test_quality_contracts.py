@@ -68,6 +68,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_cluster_secrets_github",
         "_cluster_secrets_keys",
         "_cluster_secrets_store",
+        "cloud_sdk_gate",
         "cluster_secrets",
         "contabo_cloud_init",
         "contabo_drift",
@@ -80,7 +81,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "contabo_state_backend",
         "k3s_first_boot",
         "library_chart_publish",
+        "offline_signatures",
         "platform_admission",
+        "platform_bundle",
         "platform_canary_e2e",
         "platform_chart_admission",
         "platform_chart_admission_cases",
@@ -90,13 +93,17 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_library_chart",
         "platform_library_chart_crd",
         "platform_observability",
+        "platform_portability",
+        "platform_rolling_restart",
         "platform_rollouts_smoke",
         "platform_secrets_e2e",
         "platform_services",
         "platform_tenancy",
         "platform_tree",
         "platform_versions",
+        "template_sync_rules",
         "r2_backup_rules",
+        "_bundle_images",
         "_canary_gate",
         "_deploy_switch",
         "_holds",
@@ -141,9 +148,9 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         assert sources <= scripts, name
         assert set(contract["forbidden_modules"]) <= scripts | outside, name
     platform = contracts["Platform checks do not reach into hosting or release code"]
-    assert {f"scripts.{name}" for name in scripts if name.startswith("platform_")} == (
-        set(platform["source_modules"])
-    )
+    checks = {name for name in scripts if name.startswith("platform_")}
+    checks |= {"_bundle_images"}
+    assert {f"scripts.{name}" for name in checks} == set(platform["source_modules"])
     assert data["tool"]["vulture"]["min_confidence"] == 80
     assert data["tool"]["vulture"]["paths"] == ["pulumi", "scripts"]
 

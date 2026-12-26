@@ -3,6 +3,7 @@ enabled: true
 replicas: 1
 edgeRole: edge-traefik-test
 zone: vilnacrmtest.com
-# The website serves the apex and www (docs/holding-page.md, "Hand over to the website").
-hostnames:
-  - app.vilnacrmtest.com
+# The website serves the apex and www, the CRM app. The page keeps running without a route
+# (docs/holding-page.md, "When no host is left for the page").
+hostnames: []
+parked: true

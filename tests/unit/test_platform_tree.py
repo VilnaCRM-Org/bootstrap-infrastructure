@@ -2509,11 +2509,12 @@ def test_pt015_an_environment_without_pins_allows_no_rbac(pinned: Path) -> None:
     assert len(rbac_messages(pinned, role(["list"]))) == 1
 
 
-def test_pt012_only_the_rollouts_rbac_may_name_the_api_group(tree: Path) -> None:
+def test_pt012_only_four_rbac_files_may_name_the_api_group(tree: Path) -> None:
     rule = "rules:\n  - apiGroups: [argoproj.io]\n    resources: [rollouts]\n"
     write(tree, pt.ARGO_RBAC_FILE, rule)
     write(tree, pt.CRM_RBAC_FILE, rule)
     write(tree, pt.STATUS_RBAC_FILE, rule)
+    write(tree, pt.VIEW_RBAC_FILE, rule)
     write(tree, f"{ROLLOUTS}/templates/other.yaml", rule)
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
 
@@ -2562,8 +2563,8 @@ def test_the_controller_of_the_crm_is_a_copy_of_the_first() -> None:
     for env in pt.ENVIRONMENTS:
         want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"))
         got = load(ROOT, f"{crm}/values-{env}.yaml")
-        # On only in test until part 3 of docs/crm-launch.md.
-        assert got == {**want, "enabled": env == "test"}, env
+        # On in both live environments (docs/crm-launch.md, steps 6 and 10).
+        assert got == {**want, "enabled": env != "local"}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
         # The namespace may come first, never the add-on.
         space = spaces["namespaces"].get("argo-rollouts-crm", {"enabled": False})

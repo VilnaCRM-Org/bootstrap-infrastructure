@@ -12,6 +12,9 @@
 # What runs in the clusters
 /platform/                                       @Kravalg
 
+# What clients get with each release
+/charts/vilna-platform/                          @Kravalg
+
 # Automation, gates and the image that they run in
 /scripts/                                        @Kravalg
 /.github/actions/                                @Kravalg
@@ -30,3 +33,6 @@
 /tests/unit/test_contabo_guard_battery.py        @Kravalg
 /tests/unit/test_contabo_preapply_guard.py       @Kravalg
 /tests/unit/test_contabo_stack.py                @Kravalg
+
+# Hard limits of what the cluster view and the AI agents may read (#375)
+/tests/unit/test_cluster_view.py                 @Kravalg

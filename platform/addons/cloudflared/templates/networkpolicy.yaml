@@ -81,4 +81,17 @@ spec:
         - protocol: TCP
           port: 8080
     {{- end }}
+    {{- if .Values.clusterView.enabled }}
+    # The cluster view, not through Traefik for the same reason.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cluster-view
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cluster-view
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
 {{- end }}

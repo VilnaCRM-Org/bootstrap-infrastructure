@@ -22,6 +22,10 @@ statusPage:
 # refuses it in prod.
 uptimePage:
   enabled: false
+# The fourth origin: the cluster view (docs/kube-access.md). Switching it off is the fastest
+# way in git to close the view; docs/kube-access.md, "Close the view", has the files.
+clusterView:
+  enabled: false
 resources:
   requests:
     cpu: 50m

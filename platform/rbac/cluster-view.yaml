@@ -1,0 +1,88 @@
+# The exact RBAC that the add-on cluster-view may render, the same in every environment
+# (PT015): what the cluster UI and the AI agents may read. Read only: no Secret, no
+# ConfigMap, no log, no subresource, no write (docs/kube-access.md). Labels and annotations
+# are not compared.
+test: &all
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata: {name: cluster-view}
+    rules:
+      - apiGroups: ['']
+        resources:
+          - events
+          - limitranges
+          - namespaces
+          - nodes
+          - persistentvolumeclaims
+          - persistentvolumes
+          - pods
+          - resourcequotas
+          - services
+        verbs: [get, list, watch]
+      - apiGroups: [events.k8s.io]
+        resources: [events]
+        verbs: [get, list, watch]
+      - apiGroups: [apps]
+        resources: [daemonsets, deployments, replicasets, statefulsets]
+        verbs: [get, list, watch]
+      - apiGroups: [batch]
+        resources: [cronjobs, jobs]
+        verbs: [get, list, watch]
+      - apiGroups: [autoscaling]
+        resources: [horizontalpodautoscalers]
+        verbs: [get, list, watch]
+      - apiGroups: [policy]
+        resources: [poddisruptionbudgets]
+        verbs: [get, list, watch]
+      - apiGroups: [discovery.k8s.io]
+        resources: [endpointslices]
+        verbs: [get, list, watch]
+      - apiGroups: [networking.k8s.io]
+        resources: [ingresses, networkpolicies]
+        verbs: [get, list, watch]
+      - apiGroups: [storage.k8s.io]
+        resources: [storageclasses]
+        verbs: [get, list, watch]
+      - apiGroups: [admissionregistration.k8s.io]
+        resources: [validatingadmissionpolicies, validatingadmissionpolicybindings]
+        verbs: [get, list, watch]
+      - apiGroups: [apiextensions.k8s.io]
+        resources: [customresourcedefinitions]
+        verbs: [get, list, watch]
+      - apiGroups: [metrics.k8s.io]
+        resources: [nodes, pods]
+        verbs: [get, list]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gatewayclasses, gateways, httproutes]
+        verbs: [get, list, watch]
+      - apiGroups: [argoproj.io]
+        resources:
+          - analysisruns
+          - analysistemplates
+          - applications
+          - applicationsets
+          - appprojects
+          - rollouts
+        verbs: [get, list, watch]
+      - apiGroups: [cert-manager.io]
+        resources: [certificaterequests, certificates, issuers]
+        verbs: [get, list, watch]
+      - apiGroups: [monitoring.coreos.com]
+        resources: [prometheusrules, servicemonitors]
+        verbs: [get, list, watch]
+      - apiGroups: [operator.victoriametrics.com]
+        resources: [vmagents, vmalerts, vmsingles]
+        verbs: [get, list, watch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata: {name: cluster-view}
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: cluster-view
+    subjects:
+      - kind: ServiceAccount
+        name: cluster-view
+        namespace: cluster-view
+local: *all
+prod: *all

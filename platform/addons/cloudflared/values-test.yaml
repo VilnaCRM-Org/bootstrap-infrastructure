@@ -5,3 +5,5 @@ statusPage:
   enabled: true
 uptimePage:
   enabled: true
+clusterView:
+  enabled: true

@@ -3,7 +3,8 @@ apiServer:
   cidrs: [10.89.1.1/32]
 environment: test
 gateway:
-  # The holding page owns `app` until crm is deployed (docs/crm-launch.md, step 7).
+  # crm serves `app`. The holding page stays allowed, so that it can come back
+  # (docs/crm-launch.md, "Holding page back").
   listeners:
     apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, website-test]}
     www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}

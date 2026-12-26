@@ -76,6 +76,70 @@ tests:
           - labels: 'service:container_restarts:increase15m{service="website",pod_template_hash="bbbb"}'
             value: 2
 
+  - name: requests of the crm are measured, and none of them counts for the website
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="traefik-metrics"}
+        values: 1x30
+      - series: traefik_router_requests_total{namespace="observability",code="200",router="httproute-crm-test-crm-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+590x30
+      - series: traefik_router_requests_total{namespace="observability",code="502",router="httproute-crm-test-crm-gw-edge-edge-ep-web-0-00112233445566778899@kubernetesgateway"}
+        values: 0+10x30
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-crm-test-crm-gw-edge-edge-ep-web-0-00112233445566778899-svc-crm-test-crm-0@kubernetesgateway"}
+        values: 0+480x30
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-crm-test-crm-gw-edge-edge-ep-web-0-00112233445566778899-svc-crm-test-crm-canary-1@kubernetesgateway"}
+        values: 0+110x30
+      - series: traefik_service_requests_total{namespace="observability",code="502",exported_service="httproute-crm-test-crm-gw-edge-edge-ep-web-0-00112233445566778899-svc-crm-test-crm-canary-1@kubernetesgateway"}
+        values: 0+10x30
+      - series: traefik_service_requests_total{namespace="observability",code="200",exported_service="httproute-crm-test-crm-synthetic-gw-edge-edge-load-ep-load-0-99887766554433221100-svc-crm-test-crm-canary-1@kubernetesgateway"}
+        values: 0+60x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="0.1",exported_service="httproute-crm-test-crm-gw-edge-edge-ep-web-0-00112233445566778899-svc-crm-test-crm-canary-1@kubernetesgateway"}
+        values: 0+120x30
+      - series: traefik_service_request_duration_seconds_bucket{namespace="observability",le="+Inf",exported_service="httproute-crm-test-crm-gw-edge-edge-ep-web-0-00112233445566778899-svc-crm-test-crm-canary-1@kubernetesgateway"}
+        values: 0+120x30
+      - series: kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="crm-test",exported_pod="crm-aaaa-x1y2z",exported_container="crm"}
+        values: 0x19 1x10
+    metricsql_expr_test:
+      - expr: round(service:http_requests:rate5m, 0.01) > 0
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_requests:rate5m{service="crm",revision="all",source="visitors"}'
+            value: 10
+          - labels: 'service:http_requests:rate5m{service="crm",revision="canary",source="synthetic"}'
+            value: 1
+          - labels: 'service:http_requests:rate5m{service="crm",revision="canary",source="visitors"}'
+            value: 2
+          - labels: 'service:http_requests:rate5m{service="crm",revision="stable",source="visitors"}'
+            value: 8
+      - expr: round(service:http_error_ratio:rate5m, 0.0001)
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_error_ratio:rate5m{service="crm",revision="all",source="visitors"}'
+            value: 0.0167
+          - labels: 'service:http_error_ratio:rate5m{service="crm",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_error_ratio:rate5m{service="crm",revision="canary",source="visitors"}'
+            value: 0.0833
+          - labels: 'service:http_error_ratio:rate5m{service="crm",revision="stable",source="visitors"}'
+            value: 0
+      - expr: service:http_errors:increase15m > 0
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_errors:increase15m{service="crm",revision="all",source="visitors"}'
+            value: 150
+          - labels: 'service:http_errors:increase15m{service="crm",revision="canary",source="visitors"}'
+            value: 150
+      - expr: round(service:http_server_request_duration_seconds:p95_5m, 0.001)
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:http_server_request_duration_seconds:p95_5m{service="crm",revision="canary",source="visitors"}'
+            value: 0.095
+      - expr: service:container_restarts:increase15m
+        eval_time: 28m
+        exp_samples:
+          - labels: 'service:container_restarts:increase15m{service="crm",pod_template_hash="aaaa"}'
+            value: 1
+
   - name: counters that do not move are no data
     interval: 1m
     input_series:

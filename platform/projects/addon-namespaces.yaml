@@ -27,6 +27,9 @@ spec:
       name: cert-manager
     - group: ''
       kind: Namespace
+      name: cluster-view
+    - group: ''
+      kind: Namespace
       name: databases
     - group: ''
       kind: Namespace
@@ -37,6 +40,9 @@ spec:
     - group: ''
       kind: Namespace
       name: observability
+    - group: ''
+      kind: Namespace
+      name: policy-controller
     - group: ''
       kind: Namespace
       name: replicator

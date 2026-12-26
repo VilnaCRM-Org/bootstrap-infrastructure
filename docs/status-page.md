@@ -14,7 +14,7 @@ It answers the pending checks of the [edge](edge.md) steps 1 and 2:
 | --- | --- |
 | The Applications `namespaces`, `edge` and `holding-page` are Synced and Healthy | `== Applications` |
 | The Gateway is `Programmed=True` | `== edge`, line `Gateway edge` |
-| The HTTPRoute is `Accepted=True` and `ResolvedRefs=True` | `== holding-page`, line `HTTPRoute holding-page` |
+| The HTTPRoute is `Accepted=True` and `ResolvedRefs=True` | `== website-test` and `== crm-test`, the lines `HTTPRoute`. The holding page has no route while it is parked |
 | The step and the weight of a canary, and why it waits | `== website-test`, line `Rollout website` |
 | The alerts that fire | `== Alerts`, the last part |
 | The cause, when one of them is not true | The lines below it, the Deployments, the pods (state, restarts, last exit) and the newest 30 events |

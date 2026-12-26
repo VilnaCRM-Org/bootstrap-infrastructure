@@ -817,6 +817,11 @@ the Gateway `edge`, without a `sectionName`, and never attaches to `edge-load`.
 | `visitor-errors` | visitors, in any number: it fails when more than `maxVisitorErrors` of them got a 5xx in 15 minutes and their share is above the limit of `error-rate` | no failure, but no success either: `error-rate` still needs the load |
 | `visitor-latency` | visitors, once they reach `minRequestRate` | the same |
 
+Our own probes are visitors by design: no header or user agent exempts a client, so none
+of them can be used to hide errors. They must therefore stay far below `minRequestRate`.
+Today the release watch asks the website about 0.11 times per second while both versions
+answer (20 answers every 180 seconds; in the last 13 minutes of its hour every 30), and the uptime page sends one request a minute per host.
+
 The two visitor metrics are 0 without visitors only while the recording rules
 `service:http_requests:rate5m` and `service:http_errors:increase15m` have a value.
 Those rules are 0 without visitors, and absent when a scrape target of Traefik is down.
@@ -1109,8 +1114,9 @@ With the analysis and the load off, the manifests are the same as with 0.7.0.
 - The k3d half of S7.11 (a minimal render admitted and a `:latest` render denied
   by the live admission policies). Of S6.4 and S6.5 the
   [admission policies](admission-policies.md) are in `platform/`, among them the image
-  list; the signature check and the policies on resource requests and non-root users are
-  not. The offline admission checker below stands in for those until they land.
+  list. The policies on resource requests and non-root users only warn so far, and the
+  [signature check](image-signatures.md) is off. The offline admission checker below stands in
+  for those until they deny.
 - `vilna-platform` ("both charts" of the story) is published with S7.9, the
   umbrella chart. This workflow publishes `vilna-service` only.
 
