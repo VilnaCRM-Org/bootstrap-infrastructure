@@ -36,8 +36,8 @@ surface:
 - `make test-ty`
 - `make test-quality`
 
-Ruff is used for linting and formatting drift checks. Ty is enabled as a
-required check, with a narrow set of explicit ignores in the Makefile.
+Ruff is used for linting and formatting drift checks. Ty runs as a step of
+the required `Python static checks` job, with a narrow set of explicit ignores in the Makefile.
 
 ## CI coverage
 
