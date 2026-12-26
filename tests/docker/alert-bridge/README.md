@@ -23,3 +23,4 @@ of it. vmalert looks every 5 seconds instead of every 30.
 | A failed restore drill | Pass. An issue and the metric `alert_bridge_restore_drill_failed` |
 
 The first run found that the proof itself sent its log line in a form that VictoriaLogs ignores; that is corrected.
+The proof was repeated after each round of the reviews; the last one ran with the code of `2e7fc86` and gave 101 seconds.

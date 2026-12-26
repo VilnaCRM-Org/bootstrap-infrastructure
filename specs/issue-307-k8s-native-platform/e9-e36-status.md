@@ -150,5 +150,6 @@ finding was corrected, except the one accepted below, and nothing of it was ever
 | 2 | `6bb45bc` | 3 findings, 1 blocking | 7 findings, 1 blocking | Read together with the code: 1 finding open |
 | 3 | `00e2383` | 3 findings, all low | With the security review | - |
 | 4 | `f241d39` | With the code review | 3 findings, 1 blocking | - |
+| 5 | `2e7fc86` | With the code review | **Pass**, nothing open | - |
 
-Round 4 read only the corrections of round 3. Known and accepted for now: many different alerts of one service can use up the rate limit of the App for the others.
+Rounds 2 to 5 read only the corrections of the round before. After `2e7fc86` only these records changed. Known and accepted for now: many different alerts of one service can use up the rate limit of the App for the others.
