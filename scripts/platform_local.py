@@ -506,7 +506,10 @@ def start_platform(run: Local, services: Sequence[lc.Service]) -> None:
     # The root Application is the last step of the bootstrap. From then on Argo CD owns
     # its own objects, and a second bootstrap would conflict with it.
     if not _bootstrapped(run):
-        with contextlib.redirect_stdout(sys.stderr):
+        with (
+            contextlib.redirect_stdout(sys.stderr),
+            explained(run, pt.ARGOCD_NAMESPACE),
+        ):
             pt.bootstrap(run.cfg.tree, "local", run.tools["helm"], kube)
     names = ["root", *pt._addon_dirs(run.cfg.tree), *pt._tenancy_apps(run.cfg.tree)]
     _refresh(run, "--all")
@@ -992,9 +995,9 @@ def remove(run: Local, service: lc.Service) -> None:
     run.kube.run(*space, "delete", name, "--ignore-not-found", "--wait=true")
 
 
-def show_failure(run: Local, service: lc.Service) -> None:
-    """Pods, events and the end of the logs of a service that did not start."""
-    space = ("--namespace", service.namespace)
+def show_failure(run: Local, namespace: str) -> None:
+    """Pods, events and the end of the logs of what did not start."""
+    space = ("--namespace", namespace)
     for args in (
         ("get", "pods,jobs", "-o", "wide"),
         ("get", "events", "--sort-by=.lastTimestamp"),
@@ -1004,6 +1007,19 @@ def show_failure(run: Local, service: lc.Service) -> None:
             note(run.kube.run(*space, *args)[-6000:])
         except pt.ToolError as exc:
             note(f"no diagnostics: {exc}")
+
+
+@contextlib.contextmanager
+def explained(run: Local, namespace: str) -> Iterator[None]:
+    """Show the state of ``namespace`` when what runs inside fails there.
+
+    A wait that runs out of time is a ToolError, a failed check is an E2EError.
+    """
+    try:
+        yield
+    except (pt.E2EError, pt.ToolError):
+        show_failure(run, namespace)
+        raise
 
 
 # ------------------------------------------------------------------- results
@@ -1097,11 +1113,8 @@ def _start(run: Local, sources: Sequence[Source]) -> None:
         start_api(run)
     for source in sources:
         with run.phase(source.service.name):
-            try:
+            with explained(run, source.service.namespace):
                 deploy(run, source)
-            except pt.E2EError:
-                show_failure(run, source.service)
-                raise
     with run.phase("hosts"):
         check_hosts(run, services)
 
@@ -1175,11 +1188,8 @@ def cmd_deploy(args: argparse.Namespace, cfg: Config, deps: Deps) -> dict[str, A
     project = cfg.tree / pt.PROJECTS_DIR / f"{source.service.namespace}.yaml"
     if not project.is_file() or GIT_URL not in project.read_text(encoding="utf-8"):
         raise pt.UsageError(f"start it first: make stack-up SERVICES={args.service}")
-    try:
+    with explained(run, source.service.namespace):
         deploy(run, source)
-    except pt.E2EError:
-        show_failure(run, source.service)
-        raise
     if args.print_object:
         space = ("--namespace", source.service.namespace)
         print(run.kube.run(*space, "get", "rollouts", args.service, "-o", "yaml"))

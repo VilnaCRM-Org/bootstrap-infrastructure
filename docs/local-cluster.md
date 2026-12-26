@@ -55,7 +55,7 @@ in a cache beside the cluster:
 | New cluster with the website and the CRM | 2 min 12 s: cluster 17 s, platform 87 s, API 4 s, website 15 s, CRM 10 s | 2.3 GiB |
 | The same cluster again after `make stack-stop` | 1 min 8 s | 1.6 GiB |
 | New cluster with all six services, without the data tier | 3 min 40 s to 4 min 5 s: cluster 15 to 26 s, platform 99 to 138 s, API 4 s, services 88 to 92 s | 2.9 GiB |
-| New cluster with all six services, databases, Kafka, Valkey and flags | 4 min 13 s: cluster 15 s, platform 145 s, API 4 s, services 90 s | 3.8 GiB |
+| New cluster with all six services, databases, Kafka, Valkey and flags | 4 min 13 s to 4 min 43 s: cluster 15 to 26 s, platform 145 to 170 s, API 4 s, services 84 to 90 s | 4.0 GiB |
 
 In the first two rows a second cluster ran beside it, and both images were in the build cache
 of Docker; in an earlier run with more work beside it the first case took 3 min 17 s. In the
