@@ -54,7 +54,7 @@ results of the real code, not of a spike.
 | UUID and list types through the ORM, OAuth adapters (S21.3) | Void | user-service has no ORM any more |
 | 1000 rows by cursor, a bad cursor answers 400 (S21.4) | Works | core-service, `tests/Integration/CustomerLargeCollectionTest.php` and `CustomerMalformedCursorTest.php` |
 | Suites through PgBouncer in transaction mode (S21.5) | user-service passed 742 of 742 in a second run; in the first, 2 of 736 failed, and the record calls that transient. core-service has the target, but no recorded run | user-service, `specs/621-rust-rewrite/evidence/gate-runs.md` |
-| A login of one service is refused by the database of another (S21.5) | Works in k3d, not on main | [pull request 905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905), spike record |
+| A login of one service is refused by the database of another (S21.5) | Works in k3d; the add-on is on main, off | [pull request 905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905), spike record |
 | Migrations go past the Pooler (S21.5) | To be shown with the first backend in test | S14.13, S15.8 |
 
 Estimates: they were asked for so that the owner could decide on scope and time before the moves
@@ -94,7 +94,7 @@ Missing:
 | Figure | Value | Kind |
 | --- | --- | --- |
 | Plan for the whole platform | 17.5 GB steady, 21 GB at peak, on three nodes with 24 GB each | Plan (R27 in [the architecture](architecture.md)) |
-| Sum of the memory requests | Calculated by `scripts/platform_budget.py` in open [pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924) | Requests, not usage |
+| Sum of the memory requests | Calculated by `scripts/platform_budget.py check` | Requests, not usage |
 | One PostgreSQL connection | 2.5 MB | Measured in k3d, pull request 905 |
 | PostgreSQL operator, backup plugin, Pooler, idle | 24 to 32 MB, 18 to 26 MB, 21 to 41 MB | Measured in k3d, pull request 905 |
 | CPU steal, time of an fsync | None | Missing |

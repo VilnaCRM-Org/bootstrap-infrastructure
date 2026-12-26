@@ -104,7 +104,7 @@ With it `platformGrants.endpointSlices` of the chart of the gateway stays off: t
 
 ## Needs of the services
 
-State: **ready** = in this repository, off; **open** = nobody has delivered it; a link = a pull request that is not merged.
+State: **ready** = in this repository, off; **ready, off** = the same, and it needs a switch or a value; **open** = nobody has delivered it; a link = the pull request that brought it.
 
 ### All four
 
@@ -139,8 +139,8 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | `kube_pod_owner`, `kube_pod_status_ready`, `kube_deployment_status_replicas_available` and the restarts, with plain `namespace` and `pod` | Platform | ready, [`workloads`](observability.md#metrics-of-the-pods) |
 | Its ServiceMonitors and alerts are read, 9090 and 9091 scraped | Platform, at the switch-on | [step 8](#order-in-test) |
 | PostgreSQL 19, database and login `users`: `pg-pooler.databases.svc:5432` for the service, `pg-rw.databases.svc:5432` for the migration, Secret `pg-role-users` in its namespace | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases) | ready, off. The class `databases` is one namespace `databases` on each cluster, as user-service expects |
-| Kafka user `user-service` at `kafka.kafka-test.svc:9093`, the topics `user.events.v1`, `.retry`, `.dlq` and `notifications` | user-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | open |
-| Valkey login with the keys `us:*`, 100 MB, no early eviction | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open. The whole instance has `maxmemory: 100mb` there |
+| Kafka user `user-service` at `kafka.kafka-test.svc:9093`, the topics `user.events.v1`, `.retry`, `.dlq` and `notifications` | user-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | The platform side is ready, off; open is the declaration |
+| Valkey login with the keys `us:*`, 100 MB, no early eviction | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | ready, off. The password must be sealed. The whole instance has `maxmemory: 100mb` there |
 | Flag relay `flags.flags-test.svc:1031` | [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) | The relay is ready, off; open is the rest. Decided in 904: one namespace `flags` on each cluster. Its switch-on sets `shared: true` for the class here and in the library chart; user-service must then use `flags.flags.svc:1031`. The add-on `flags` must also list `deploy/flags/test.yaml` of user-service in `retriever.sources` |
 | R2 bucket `user-service-avatars-test` and its token | Owner | open |
 | Mail relay `smtp-relay.brevo.com:587` | Owner, only for prod | open |
@@ -156,10 +156,10 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | --- | --- | --- |
 | Sealed Secrets, AD005, metrics of its pods | Platform | ready, as above |
 | Its metrics on 8080 are scraped: `scrapePorts: [8080]` in its tenant. The port also serves the API, so it stays closed to the monitoring until then | Platform, at the switch-on | [step 8](#order-in-test) |
-| Read right on `notifications` and on `iam.events.v1`, group `notification-history` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open, granted there |
+| Read right on `notifications` and on `iam.events.v1`, group `notification-history` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | ready, off |
 | No write right on `notifications`: [the owner decided](#owner-decisions) that only user-service writes it. Today notification-service writes `notification.unread-count` to it, and core-service writes too | core-service declares a topic of its own with its worker; notification-service reads both and finds another place for its unread count. Neither declares `notifications` | open, in both services |
 | Secret `kafka-user-notification-service` | notification-service, sealed in its chart. 902 names the key like the user, `notification-service`; its chart reads the key `password`. One must change | open |
-| Secret `valkey-notification-service` for the history, `valkey-history.valkey-test.svc.cluster.local:6379` with TLS | Owner seals it; the login is in [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
+| Secret `valkey-notification-service` for the history, `valkey-history.valkey-test.svc.cluster.local:6379` with TLS | Owner seals it; the login is in [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | The login is ready, off; open is the sealed value |
 | Library chart: variables from Secrets, a CA volume, `minReadySeconds`, an analysis argument with `podTemplateHashValue`, metrics on the HTTP port | Platform. In no pull request yet. Until then the service needs templates of its own | open |
 | Its smoke test must not be a Job of Argo Rollouts: the policy for load Jobs refuses it | notification-service: run it after the sync, as user-service does | open |
 | Address of the CRM for CORS | CRM launch | open |
@@ -179,7 +179,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Its project may write Job, ServiceMonitor and PrometheusRule, still no Secret, Role or RoleBinding | Platform | ready. Then the chart sets `platformGrants.monitoring`, `migrate.enabled` and `bootstrap.enabled` |
 | Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
-| Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
+| Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | ready, off. The password must be sealed |
 | Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections, and leaves the way for its password open | open |
 | ConfigMap `iam-database-ca` with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third entry in `authorities` of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
 | Log store at `victoria-logs.logs.svc:9428` | The tenant may go there, class `logs`. [The rest](#the-log-store): the store of [Edge and logs](edge-and-logs.md) is switched on, then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
@@ -196,7 +196,7 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Port 9090 for the monitoring, the classes `databases` and `valkey` | Platform | ready. `kafka` and 9464 follow with its worker |
 | Its security blockers: the issues 330, 332, 335, 343 and 344 of core-service | core-service | fixed on `main`; the owner closes the issues. **The gateway gets no route to it before** |
 | Database `core` with two logins: `core-db-migrate` owns the schema, `core-service` only reads and writes rows, only reads `doctrine_migration_versions` and has a `statement_timeout`, for example 5 s | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `core` | open |
-| Valkey user with the keys `cs:*` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open |
+| Valkey user with the keys `cs:*` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | ready, off. The password must be sealed |
 | Public key of user-service as a JSON Web Key Set in its values | user-service, then core-service | open |
 | `forwardCredentials: true` for it in the gateway, or every request gets 401 | api-gateway-service | open |
 | A test account, so that its gate can read data. The gate works without it, but reads no data | Platform, with user-service | open |

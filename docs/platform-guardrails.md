@@ -109,7 +109,7 @@ The accepted exceptions PM-197 and PM-215 (IAM Access Analyzer) are in the
 
 [`secret-rotation.json`](registers/secret-rotation.json) has a line for each secret that a
 workflow or `cluster-secrets.json` names. `clusterOnly` adds, by hand, what exists only in a
-cluster. A line has the class, the owner and two dates, never a value.
+cluster or in the repository `qa-hooks`. A line has the class, the owner and two dates, never a value.
 
 | Class | Days |
 | --- | --- |

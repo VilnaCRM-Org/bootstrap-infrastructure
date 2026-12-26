@@ -86,7 +86,8 @@ def owner_problems(root: Path) -> Iterator[str]:
 def used_secrets(root: Path) -> set[str]:
     """Return the names that a workflow, a local action or the clusters use.
 
-    ``clusterOnly`` of the register names what exists only inside a cluster.
+    ``clusterOnly`` of the register names what exists only in a cluster or in
+    ``qa-hooks``.
     """
     names = {item["name"] for item in _load(root, CLUSTER_SECRETS)["secrets"]}
     names |= set(_load(root, SECRETS).get("clusterOnly", []))

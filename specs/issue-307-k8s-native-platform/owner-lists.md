@@ -34,7 +34,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E22 | 4 | 1 | 3 | 0 | 0 | 0 | 25 % | 100 % |
 | E23 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
 | E24 | 5 | 0 | 1 | 1 | 3 | 0 | 0 % | 20 % |
-| E25 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
+| E25 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
 | E26 | 4 | 2 | 1 | 0 | 1 | 1 | 50 % | 75 % |
 | E27 | 5 | 0 | 5 | 0 | 0 | 0 | 0 % | 100 % |
 | E28 | 5 | 0 | 4 | 0 | 1 | 0 | 0 % | 80 % |
@@ -50,9 +50,9 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E38 | 12 | 1 | 9 | 0 | 2 | 0 | 8 % | 83 % |
 | E39 | 14 | 2 | 7 | 1 | 4 | 0 | 14 % | 64 % |
 | M-WEB | 61 | 31 | 30 | 0 | 0 | 0 | 50 % | 100 % |
-| All | 385 | 67 | 206 | 50 | 62 | 23 | 17 % | 70 % |
+| All | 385 | 66 | 207 | 50 | 62 | 23 | 17 % | 70 % |
 
-## Issues that can be closed (57)
+## Issues that can be closed (56)
 
 Every criterion is met on `main`, or a recorded decision moved or changed it.
 `uv run python scripts/story_register.py close` prints the commands and
@@ -99,7 +99,6 @@ closes them.
 | S21.2 | [#597](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/597) | Partial unique index and TTL replacement | user-service has the partial unique index and a reaper for pending_two_factor, tested on PostgreSQL 19 in Rust, not with PHPUnit. |
 | S22.2 | [#603](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/603) | Drill check script | restore_drill.py compares two clusters by rows, checksum and a smoke query, with unit tests (#924). |
 | S23.6 | [#611](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/611) | Offline signature verification guide | PR #903 merged the guide and the drill: a mirrored image passes offline, changed images and a foreign key fail; the guide records a pass on 2026-12-23. |
-| S25.3 | [#619](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/619) | Pooler in transaction mode and the gateway's direct session | The spike record is on main: Pooler and direct session cases as expected (#905). |
 | S25.4 | [#620](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/620) | Connection sizing | platform_databases.py size is on main, and the record has the pgbench results (#905). |
 | S26.4 | [#626](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/626) | Envoy Gateway matrix | Closed as not needed by its own second criterion: both earlier candidates passed every blocking criterion (ADR-52, p0-records.md). |
 | S26.5 | [#627](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/627) | Edge ADR and gateway feature list | ADR-52 is accepted by the owner on 2026-12-22 with the edge, a result per criterion and the features for S16.5 and S16.6. |

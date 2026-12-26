@@ -162,8 +162,9 @@ of the owner. The order matters.
    the cluster, with the certificates in `cert-manager` and the replicator that copies them.
    cert-manager, the replicator and sealed-secrets are still off
    ([Platform tree](platform-tree.md)).
-2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Today its
-   `additionalNamespaces` lists only `cert-manager` and `observability`.
+2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Add them to
+   `additionalNamespaces` in its values file of the environment. That list replaces the default, so keep
+   every namespace that is there.
 3. Create the secrets above. A person does this; no key passes through this repository.
 4. Leave `clusterId` in `values-test.yaml` and `values-prod.yaml` as it is. It is not secret,
    and it must never change after the first start.
