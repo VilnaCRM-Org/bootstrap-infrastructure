@@ -285,16 +285,29 @@ After its [decision](#decision-secrets-of-the-gateway) and the open rows of its 
 
 ### The log store
 
-The gateway writes its access log to the store and `iam-control` reads it back. The address is
-`http://victoria-logs.logs.svc:9428`, from [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), and each
-cluster has its own store with this name. The class `logs` of the tenancy and of the library chart leads there. What is still missing:
+The chart of the gateway pushes its access log to the store, and `iam-control` reads it back; without the store it does not
+become ready. The address is `http://victoria-logs.logs.svc:9428`, from [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), and each
+cluster has its own store with this name. The class `logs` of the tenancy and of the library chart leads there.
+
+**The store has no login.** Who reaches 9428 can read each line of the cluster, the audit lines too, and write lines in the
+name of another service. A pushed line also passes by the collector of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925), which keeps only the
+listed fields, shortens client addresses and feeds the archive. So #925 admits no push from a program. The proposal, one of
+the [owner decisions](#owner-decisions):
+
+- The gateway writes its access log to its own output, in the form of `docs/edge-and-logs.md` of #925.
+- Only `iam-control` reads the store: in test directly, in prod only through a proxy with a login that shows it the lines
+  of the gateway (`vmauth`). The proxy does not exist yet.
+
+What is missing for test:
 
 1. TN009 refuses a policy of a test namespace that leads to `logs`, as it does for every namespace that is not in
-   `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`. That is an exception to a check, so it is one of the
-   [owner decisions](#owner-decisions). It mixes no data, because test and prod are two clusters. The change is in the text of pull request 910: `logs` in that list, and
-   `logs` instead of `observability` in the tenant `api-gateway`.
-2. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) is merged and its store is on, by its own runbook. The chart then is in `platform/addons/logs`.
-3. The policy `victoria-logs` of that chart admits one more peer on 9428. In prod the namespace is `api-gateway`:
+   `SHARED_NAMESPACES` of `scripts/platform_tenancy.py`. The exception is part of the decision. It mixes no data, because
+   test and prod are two clusters. The change is in the text of pull request 910: `logs` in that list, and `logs` instead of
+   `observability` in the tenant `api-gateway`. **`egress` of a tenant knows no environment**, so prod gets the way out too,
+   and there only the policy of the store is in between.
+2. [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) is merged and its store is on, by its own runbook. The runbook needs an exception of its
+   own: PT014 must accept the Pod Security level `privileged` for the namespace `logs`.
+3. The policy `victoria-logs` of that chart admits one more peer on 9428, **only in the values of test**:
 
    ```yaml
    - namespaceSelector:
@@ -305,11 +318,9 @@ cluster has its own store with this name. The class `logs` of the tenancy and of
          vilna.io/egress-logs: "true"
    ```
 
-4. In api-gateway-service: `accessLog.pushUrl` and `accessLog.queryUrl` get the new address, and `logs` replaces
-   `observability` in both lists of classes (`values.yaml` and `_helpers.tpl`). It needs library chart 0.10.0.
-
-**The store has no login.** Who reaches 9428 can read each line of the cluster, the audit lines too, and write lines in the
-name of another service. This is an owner decision too.
+4. In api-gateway-service: the access log goes to the output instead of `accessLog.pushUrl`, `accessLog.queryUrl` gets the
+   new address, and `logs` replaces `observability` in the classes of `iam-control` (`_helpers.tpl`). `iam-gateway` needs
+   neither of the two (`values.yaml`). It needs library chart 0.10.0.
 
 ### Switch on the metrics
 
@@ -365,7 +376,7 @@ not exist, and PT017 refuses the add-on there.
 | First reviewed commit and the people who may merge, for each service | The commit of `main` that switches on the publishing, after a review of the whole repository; `@Kravalg` alone | Step 7 |
 | Plain HTTP between edge and gateway (ADR 0040 of api-gateway-service) | Accept: as for every service. The network policy admits only the edge | The gateway in test |
 | May user-service run its CronJob `user-service-reap`? | Yes, exactly this one: its name, its schedule and `concurrencyPolicy: Forbid`, only in its two namespaces. The other way is a loop in one of its workers. The change is in the text of pull request 910 | Step 9 |
-| May the gateway reach the [log store](#the-log-store), which has the same name in both clusters and no login? | Test: yes, with `logs` in the shared namespaces. Prod: only through a proxy that shows the gateway its own lines (`vmauth`), because the store holds the audit lines of the cluster | The gateway in test |
+| How the gateway uses the [log store](#the-log-store), which has no login and holds the audit lines of the cluster | It writes to its own output, as proposal 13 of [#925](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/925) says, and does not push. `iam-control` reads: in test directly, with the exception to TN009; in prod only through a proxy with a login. If you want the push instead, #925 must admit it and its lines have no filter and no archive | The gateway in test |
 | Header with the client address | `CF-Connecting-IP`, believed only from the pods of the edge, after Traefik drops what does not come from the tunnel (open point 1 of ADR-52) | The public name |
 | Who may reach `api` in test | Only the team, through Cloudflare Access | The public name |
 

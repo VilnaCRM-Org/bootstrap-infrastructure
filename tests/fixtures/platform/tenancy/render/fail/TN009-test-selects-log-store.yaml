@@ -1,0 +1,18 @@
+# a test policy leads to the namespace logs, which is not in SHARED_NAMESPACES
+base: api-gateway
+patch:
+  - kind: NetworkPolicy
+    namespace: api-gateway-test
+    name: egress-observability
+    op: set
+    path:
+      - spec
+      - egress
+    value:
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: logs
+        ports:
+          - protocol: TCP
+            port: 9428
