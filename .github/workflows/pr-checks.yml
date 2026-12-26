@@ -202,6 +202,10 @@ jobs:
         if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
         run: make test-ab-analysis
 
+      - name: Test the alert bridge
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
+        run: make test-alert-bridge
+
       - name: Upload report artifact
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

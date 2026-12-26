@@ -115,9 +115,12 @@ The Go and Rust programs under `components/` have their own targets on the host:
   and a C compiler ([README](../components/github-verify/README.md)).
 - `make test-ab-analysis`: the A/B analysis job. It needs `rustup`
   ([README](../components/ab-analysis/README.md)).
+- `make test-alert-bridge`: the program that turns alerts into issues. It needs `rustup`, too.
+  `make prove-alert-bridge` runs it with the real vmalert and Alertmanager, by hand
+  ([record](../tests/docker/alert-bridge/README.md)).
 
-GitHub and the metrics store are stubs. Neither target is part of `make test`, `make ci-pr` or
-`make ci`. GitHub runs both as steps of `Lint and test library chart`, only for a pull request that changes `components/**`.
+GitHub and the metrics store are stubs. None of them is part of `make test`, `make ci-pr` or
+`make ci`. GitHub runs the three tests as steps of `Lint and test library chart`, only for a pull request that changes `components/**`.
 
 `make test-flag-events` runs the pipeline and the alerts of the prepared chart [flag-events](flag-events.md) in Vector and
 vmalert-tool. `make test-platform-tenancy` runs it too.

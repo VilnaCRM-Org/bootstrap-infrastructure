@@ -1,0 +1,147 @@
+# vmalert-tool tests of the parts of the add-on observability that are off (options.yaml).
+# The clock of vmalert-tool starts at 2000-01-01, which is 946684800.
+rule_files:
+  - rules.yaml
+evaluation_interval: 30s
+tests:
+  # ---------------------------------------------------------------- flags (S9.7)
+  - name: a broken guardrail fires after a minute with the labels for the kill
+    interval: 30s
+    input_series:
+      - series: traefik_router_requests_total{namespace="observability",router="httproute-website-website-gw-edge-edge-ep-web-0-0123456789abcdef0123@kubernetesgateway",code="200"}
+        values: 0+90x40
+      - series: traefik_router_requests_total{namespace="observability",router="httproute-website-website-gw-edge-edge-ep-web-0-0123456789abcdef0123@kubernetesgateway",code="500"}
+        values: 0x20 0+10x20
+    alert_rule_test:
+      - {eval_time: 9m, groupname: flag-guardrails, alertname: FlagGuardrailBroken, exp_alerts: []}
+      - eval_time: 14m
+        groupname: flag-guardrails
+        alertname: FlagGuardrailBroken
+        exp_alerts:
+          - exp_labels: {action: flag-kill, flag: website.hero, guardrail: errors, revision: all, service: website, severity: critical, source: visitors}
+            exp_annotations:
+              summary: The guardrail errors of the flag website.hero is broken.
+  - name: a flag without traffic is not killed
+    interval: 30s
+    input_series: []
+    alert_rule_test:
+      - {eval_time: 14m, groupname: flag-guardrails, alertname: FlagGuardrailBroken, exp_alerts: []}
+
+  # ------------------------------------------------------- alert-bridge (S9.4, S9.11)
+  - name: a bridge that works, with a passed drill, is quiet
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="alert-bridge"}
+        values: 1x90
+      - series: alert_bridge_failures_total{namespace="observability",target="issue"}
+        values: 0x90
+      - series: alert_bridge_restore_drill_failed{namespace="observability",drill="latest"}
+        values: 0x90
+      - series: alert_bridge_restore_drill_timestamp_seconds{namespace="observability",drill="latest"}
+        values: 946684800x90
+    alert_rule_test:
+      - {eval_time: 70m, groupname: issues, alertname: AlertBridgeDown, exp_alerts: []}
+      - {eval_time: 70m, groupname: issues, alertname: AlertBridgeFails, exp_alerts: []}
+      - {eval_time: 70m, groupname: issues, alertname: RestoreDrillFailed, exp_alerts: []}
+      - {eval_time: 70m, groupname: issues, alertname: RestoreDrillMissing, exp_alerts: []}
+  - name: a bridge that is away is reported, and says nothing about the drills
+    interval: 30s
+    input_series: []
+    alert_rule_test:
+      - {eval_time: 4m, groupname: issues, alertname: AlertBridgeDown, exp_alerts: []}
+      - eval_time: 6m
+        groupname: issues
+        alertname: AlertBridgeDown
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: alert-bridge does not answer, so no alert becomes an issue and no broken flag is switched off.
+      - {eval_time: 70m, groupname: issues, alertname: RestoreDrillMissing, exp_alerts: []}
+  - name: failures of the bridge and a failed drill are reported
+    interval: 30s
+    input_series:
+      - series: alert_bridge_failures_total{namespace="observability",target="kill"}
+        values: 0x4 1x40
+      - series: alert_bridge_restore_drill_failed{namespace="observability",drill="latest"}
+        values: 1x40
+    alert_rule_test:
+      - eval_time: 10m
+        groupname: issues
+        alertname: AlertBridgeFails
+        exp_alerts:
+          - exp_labels: {severity: critical, target: kill}
+            exp_annotations:
+              summary: alert-bridge cannot do its work (kill). Its log has the reason.
+      - eval_time: 1m
+        groupname: issues
+        alertname: RestoreDrillFailed
+        exp_alerts:
+          - exp_labels: {drill: latest, severity: critical}
+            exp_annotations:
+              summary: The last restore drill latest failed, so the backups may be useless.
+  - name: a drill that never reported is missed after an hour
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="alert-bridge"}
+        values: 1x90
+    alert_rule_test:
+      - {eval_time: 50m, groupname: issues, alertname: RestoreDrillMissing, exp_alerts: []}
+      - eval_time: 70m
+        groupname: issues
+        alertname: RestoreDrillMissing
+        exp_alerts:
+          - exp_labels: {drill: latest, namespace: observability, severity: critical}
+            exp_annotations:
+              summary: The restore drill latest has not reported for 8 days.
+  - name: a drill whose last report is nine days old is missed
+    interval: 1m
+    input_series:
+      - series: up{namespace="observability",job="alert-bridge"}
+        values: 1x90
+      - series: alert_bridge_restore_drill_timestamp_seconds{namespace="observability",drill="latest"}
+        values: 945907200x90
+    alert_rule_test:
+      - eval_time: 70m
+        groupname: issues
+        alertname: RestoreDrillMissing
+        exp_alerts:
+          - exp_labels: {drill: latest, severity: critical}
+            exp_annotations:
+              summary: The restore drill latest has not reported for 8 days.
+
+  # -------------------------------------------------------------------- probes (S9.8)
+  - name: one failed probe is quiet, the third one fires
+    interval: 1m
+    input_series:
+      - series: probe_success{namespace="observability",probe="website"}
+        values: 1x5 0 1x3 0x20
+      - series: probe_success{namespace="observability",probe="website-www"}
+        values: 1x40
+      - series: probe_success{namespace="observability",probe="app"}
+        values: 1x40
+    alert_rule_test:
+      - {eval_time: 7m, groupname: probes, alertname: ProbeFailing, exp_alerts: []}
+      - {eval_time: 11m, groupname: probes, alertname: ProbeFailing, exp_alerts: []}
+      - eval_time: 13m
+        groupname: probes
+        alertname: ProbeFailing
+        exp_alerts:
+          - exp_labels: {probe: website, severity: critical}
+            exp_annotations:
+              summary: The public address website gives no good answer, asked from the cluster through the internet.
+      - {eval_time: 20m, groupname: probes, alertname: MetricsSourceMissing, exp_alerts: []}
+  - name: an address that is not probed is reported
+    interval: 1m
+    input_series:
+      - series: probe_success{namespace="observability",probe="website"}
+        values: 1x40
+      - series: probe_success{namespace="observability",probe="website-www"}
+        values: 1x40
+    alert_rule_test:
+      - eval_time: 15m
+        groupname: probes
+        alertname: MetricsSourceMissing
+        exp_alerts:
+          - exp_labels: {job: probes, namespace: observability, probe: app, severity: warning}
+            exp_annotations:
+              summary: The public address app is not probed.

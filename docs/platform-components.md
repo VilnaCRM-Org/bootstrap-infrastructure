@@ -14,6 +14,7 @@
 | `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Proxy of the uptime page of our own domains |
 | `docker.io/persesdev/perses` | v0.55.1-distroless | Apache-2.0 | yes |
 | `docker.io/prom/alertmanager` | v0.34.2 | Apache-2.0 | yes |
+| `docker.io/prom/blackbox-exporter` | v0.28.0 | Apache-2.0 | yes |
 | `docker.io/prom/node-exporter` | v1.13.1-distroless | Apache-2.0 | yes |
 | `docker.io/traefik` | v3.8.3 | MIT | yes |
 | `docker.io/valkey/valkey` | 9.2.2-alpine3.25 | BSD-3-Clause | no: Cache of our own backend services |
@@ -61,6 +62,7 @@ The licence is that of the program, not of every package in its image.
 | `docker.io/nginxinc/nginx-unprivileged` | C | Proxy in front of the uptime page of our own services; not in the bundle |
 | `docker.io/persesdev/perses` | Go | - |
 | `docker.io/prom/alertmanager` | Go | - |
+| `docker.io/prom/blackbox-exporter` | Go | - |
 | `docker.io/prom/node-exporter` | Go | - |
 | `docker.io/traefik` | Go | - |
 | `docker.io/valkey/valkey` | C | - |

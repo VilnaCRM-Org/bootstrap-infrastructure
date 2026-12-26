@@ -157,6 +157,8 @@ def test_components_run_for_their_own_files_only():
     assert _only(
         ci_changes.classify(["components/a/Dockerfile"]), "components", "docker"
     )
+    # The cases that the status page and the alert bridge share.
+    assert ci_changes.classify(["tests/fixtures/redaction/cases.json"])["components"]
 
 
 def test_platform_change_also_runs_python_contract_tests():
@@ -379,6 +381,7 @@ def test_component_steps_run_only_for_a_pull_request_that_changes_them():
         "make test-library-chart": platform,
         "make test-github-verify": components,
         "make test-ab-analysis": components,
+        "make test-alert-bridge": components,
     }
 
 

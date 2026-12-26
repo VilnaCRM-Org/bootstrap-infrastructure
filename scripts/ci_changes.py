@@ -92,9 +92,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "service_publish": ("tests/fixtures/service-publish/**",),
     # The Go and Rust programs. A change of their Make targets or of their job does
-    # not run them, to save runners. Run `make test-github-verify test-ab-analysis`
-    # by hand then. The format of the registry is part of the unit tests too.
-    "components": ("components/**",),
+    # not run them, to save runners. Run `make test-github-verify
+    # test-ab-analysis test-alert-bridge` by hand then. The format of the
+    # registry is part of the unit tests too.
+    "components": ("components/**", "tests/fixtures/redaction/**"),
 }
 
 # Any of these changing means every group runs.

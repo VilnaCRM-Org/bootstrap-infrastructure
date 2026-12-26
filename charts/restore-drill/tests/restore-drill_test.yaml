@@ -77,3 +77,21 @@ tests:
       - matchRegex: {path: 'data["cluster-latest.json"]', pattern: '"serverName": "pg-19"'}
       - notMatchRegex: {path: 'data["cluster-latest.json"]', pattern: 'isWALArchiver|"plugins"'}
       - matchRegex: {path: 'data["cluster-latest.json"]', pattern: '"name": "pg-drill-latest"'}
+  - it: sends no report until that is turned on
+    values: [restore-drill_on.yaml]
+    asserts:
+      - notMatchRegexRaw: {pattern: alert-bridge}
+  - it: sends the verdict to alert-bridge
+    values: [restore-drill_on.yaml]
+    set: {restoreDrill.report: true}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --drill=latest
+        documentSelector: {path: metadata.name, value: restore-drill-latest}
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --report=http://alert-bridge.alert-bridge.svc:8082/drills
+        documentSelector: {path: metadata.name, value: restore-drill-latest}
+      - equal: {path: "spec.egress[1].ports[0].port", value: 8082}
+        documentSelector: {path: 'spec.podSelector.matchLabels["app.kubernetes.io/name"]', value: restore-drill}

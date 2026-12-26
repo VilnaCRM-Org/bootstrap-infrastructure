@@ -55,6 +55,11 @@ The environments `backup-copy` (`SOURCE_*`, `COPY_*`), `state-copy` (`CUSTODY_*`
 reviewer, because their jobs run on a schedule. They do not exist yet. Each job is off until its repository variable is `true`:
 `BACKUP_COPY_ENABLED` (and `BACKUP_COPY_DATABASES`), `STATE_COPY_ENABLED`, `MAIL_RELAY_USAGE_ENABLED` ([Backup copy](backup-copy.md), [Custody](custody.md), [Mail relay](mail-relay.md)).
 
+Issue 704 adds the read-only token `CLOUDFLARE_AUDIT_READ_TOKEN` (audit logs of the account, nothing
+else), an environment secret of `cloudflare-audit`, which has no reviewer and admits only `main`. Its one
+consumer is the job `read` of `cloudflare-audit.yml`. Neither exists yet, and the variable
+`CLOUDFLARE_AUDIT_ENABLED` keeps the workflow off. See [cloudflare-audit.md](cloudflare-audit.md).
+
 Issue 438 adds the environment `release` (`main` only, no reviewer) with one secret,
 `RELEASE_APP_PRIVATE_KEY`, the key of the App `vilna-release`. Its consumers are
 the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.yml`, the job

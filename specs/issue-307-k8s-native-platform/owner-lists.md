@@ -10,7 +10,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | Epic | Stories | Done | Merged, with a rest | In an open pull request | Not started | Dropped | Done | At least partly on main |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | E0 | 12 | 1 | 10 | 0 | 1 | 1 | 8 % | 91 % |
-| E1 | 14 | 3 | 11 | 0 | 0 | 0 | 21 % | 100 % |
+| E1 | 14 | 4 | 10 | 0 | 0 | 0 | 28 % | 100 % |
 | E2 | 11 | 0 | 8 | 0 | 3 | 0 | 0 % | 72 % |
 | E3 | 4 | 0 | 4 | 0 | 0 | 8 | 0 % | 100 % |
 | E4 | 11 | 4 | 5 | 1 | 1 | 0 | 36 % | 81 % |
@@ -18,7 +18,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E6 | 8 | 4 | 4 | 0 | 0 | 0 | 50 % | 100 % |
 | E7 | 13 | 6 | 5 | 0 | 2 | 0 | 46 % | 84 % |
 | E8 | 11 | 4 | 5 | 0 | 2 | 0 | 36 % | 81 % |
-| E9 | 11 | 2 | 4 | 3 | 2 | 1 | 18 % | 54 % |
+| E9 | 11 | 2 | 4 | 5 | 0 | 1 | 18 % | 54 % |
 | E10 | 5 | 0 | 0 | 5 | 0 | 0 | 0 % | 0 % |
 | E11 | 5 | 0 | 1 | 4 | 0 | 4 | 0 % | 20 % |
 | E12 | 12 | 0 | 2 | 0 | 10 | 0 | 0 % | 16 % |
@@ -38,21 +38,21 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E26 | 4 | 2 | 1 | 0 | 1 | 1 | 50 % | 75 % |
 | E27 | 5 | 0 | 5 | 0 | 0 | 0 | 0 % | 100 % |
 | E28 | 5 | 0 | 4 | 0 | 1 | 0 | 0 % | 80 % |
-| E29 | 8 | 0 | 7 | 0 | 1 | 0 | 0 % | 87 % |
+| E29 | 8 | 1 | 6 | 0 | 1 | 0 | 12 % | 87 % |
 | E30 | 4 | 2 | 1 | 0 | 1 | 2 | 50 % | 75 % |
 | E31 | 5 | 0 | 5 | 0 | 0 | 0 | 0 % | 100 % |
 | E32 | 5 | 2 | 2 | 0 | 1 | 1 | 40 % | 80 % |
 | E33 | 11 | 6 | 4 | 0 | 1 | 1 | 54 % | 90 % |
 | E34 | 4 | 2 | 2 | 0 | 0 | 0 | 50 % | 100 % |
 | E35 | 4 | 0 | 0 | 0 | 4 | 0 | 0 % | 0 % |
-| E36 | 44 | 4 | 24 | 9 | 7 | 0 | 9 % | 63 % |
+| E36 | 44 | 4 | 24 | 12 | 4 | 0 | 9 % | 63 % |
 | E37 | 22 | 0 | 1 | 18 | 3 | 0 | 0 % | 4 % |
-| E38 | 12 | 1 | 9 | 0 | 2 | 0 | 8 % | 83 % |
-| E39 | 14 | 2 | 7 | 1 | 4 | 0 | 14 % | 64 % |
+| E38 | 12 | 1 | 9 | 1 | 1 | 0 | 8 % | 83 % |
+| E39 | 14 | 2 | 7 | 3 | 2 | 0 | 14 % | 64 % |
 | M-WEB | 61 | 31 | 30 | 0 | 0 | 0 | 50 % | 100 % |
-| All | 385 | 66 | 207 | 50 | 62 | 23 | 17 % | 70 % |
+| All | 385 | 68 | 205 | 58 | 54 | 23 | 17 % | 70 % |
 
-## Issues that can be closed (56)
+## Issues that can be closed (58)
 
 Every criterion is met on `main`, or a recorded decision moved or changed it.
 `uv run python scripts/story_register.py close` prints the commands and
@@ -65,6 +65,7 @@ closes them.
 | S1.1 | [#382](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/382) | Pulumi project `pulumi/clusters` skeleton | pulumi/clusters has the stacks main and rehearsal with exact provider pins and a pin guard (#782); unit tests run at 100% branch coverage. |
 | S1.2 | [#383](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/383) | Contabo provider guards and the CrossGuard forbidden-type rule | The type allowlist of contabo_preapply_guard.py refuses EKS, NAT, ECR and RDS and an empty firewall source, with tests; it replaces the policy pack (#782, #887, #898). |
 | S1.5 | [#386](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/386) | R2 buckets and protection | All buckets have protect and retainOnDelete, the named ones have locks, and the guard refuses a delete or replace (#798, #804, #887). |
+| S1.6 | [#387](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/387) | Rehearsal server in a second region | rehearsal-1 runs in the region UK under the same firewall and cloud-init, and its region fee is in the ledger (#782, #797, #806). The owner closed the sold-out case on 2026-12-26 (hosting-recovery-status.md, decision 8). |
 | S4.10 | [#428](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/428) | Edge exposure switch and `hostPort` policy | The hostPort policy is on in test and prod, tunnel mode with ClusterIP is the default, and the edge e2e tries refused pods (#868). |
 | S6.1 | [#436](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/436) | `service-publish.yml`: multi-arch build, SBOM, provenance | PR #784 merged; service-publish.yml builds amd64 and arm64 with SBOM and provenance, and a self-test proves that an arm64 failure pushes nothing; website and crm releases use it. |
 | S6.3 | [#438](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/438) | Release PR writes only `release.yaml` | release-pr.yml opens release PRs that change only release.yaml, as amended by the owner on 2026-12-22; website#607 and crm#459 were made by it. |
@@ -102,6 +103,7 @@ closes them.
 | S25.4 | [#620](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/620) | Connection sizing | platform_databases.py size is on main, and the record has the pgbench results (#905). |
 | S26.4 | [#626](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/626) | Envoy Gateway matrix | Closed as not needed by its own second criterion: both earlier candidates passed every blocking criterion (ADR-52, p0-records.md). |
 | S26.5 | [#627](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/627) | Edge ADR and gateway feature list | ADR-52 is accepted by the owner on 2026-12-22 with the edge, a result per criterion and the features for S16.5 and S16.6. |
+| S29.1 | [#638](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/638) | etcd snapshots to R2 | The nodes send etcd snapshots to R2 (contabo_cloud_init.py), and a daily check fails when the newest is older than 13 hours. The owner accepted the unit test of the alert on 2026-12-26 (hosting-recovery-status.md, decision 8). |
 | S32.3 | [#659](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/659) | Repositories, cursor pagination and `UlidRangeFilter` | Doctrine ORM repositories and UlidRangeFilter are on main; tests cover 1000 customers, 400 for a bad cursor and 409 for a type or status in use. |
 | S32.4 | [#660](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/660) | ODM removal and green suites on PostgreSQL 19 | composer.json has doctrine/orm and no MongoDB package, make forbid-legacy-stack runs in CI, and core-service#436 did not touch the files with the quality thresholds. |
 | S33.2 | [#664](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/664) | Schema design and conventions | The architecture of the rewrite lists every table, and dba-review.md reviews keys and indexes; a test checks that per-user tables have an index led by user_id. |

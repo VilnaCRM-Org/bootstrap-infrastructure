@@ -1,7 +1,7 @@
 # Status of the hosting and recovery stories
 
-State of 2026-12-26, for the branch `claude/epics-hosting-recovery`, which is built on
-[#924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924). The stories are in [epics.md](epics.md). Everything new is **off**.
+State of 2026-12-26, for the branch `claude/epics-hosting-recovery`, joined with the other branches in
+[#948](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/948). The databases (#905) and Kafka (#902) are on `main`, off. The stories are in [epics.md](epics.md). Everything new is **off**.
 Nothing here ran against a real server, bucket or account.
 
 - **Done**: every criterion is met, or closed by a [decision of the owner](#decisions-of-the-owner).
@@ -11,8 +11,8 @@ Nothing here ran against a real server, bucket or account.
 | Story | State | What is there, and what is open |
 | --- | --- | --- |
 | S1.6 (#387) Test server in a second region | Done, by the server that exists | `rehearsal-1` runs in the United Kingdom, prod in the EU, and the cost ledger has it with its region fee. **No new server is needed.** The criterion for a sold-out region is closed by decision 8: the server was ordered by hand and imported. The snapshot of prod is not restored there on purpose (decision 4) |
-| S1.12 (#393) Grow rule and no AWS | Part | Join and leave of a fourth server were tried in containers ([Grow rule](../../docs/runbooks/grow-rule.md)); a unit test shows the one new firewall peer. A new AWS resource is refused by the preview guard. The check of all files for the word is `scripts/close_out.py references` of [#922](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/922); **no pull-request check runs it yet** |
-| S1.13 (#394) Rebuild from git and R2 | Part | Both ways were tried in containers. Open: `etcd-restore`, `rebuild`; the restore of the databases (`disaster-rebuild`) needs #905. No weekly copy of prod is on the test server (decision 3). A missing or wrong sealing key stops the first boot with exit code 3 (unit tests) |
+| S1.12 (#393) Grow rule and no AWS | Part | Join and leave of a fourth server were tried in containers ([Grow rule](../../docs/runbooks/grow-rule.md)); a unit test shows the one new firewall peer. A new AWS resource is refused by the preview guard. The check of all files for the word is `scripts/close_out.py references` ; **no pull-request check runs it yet** |
+| S1.13 (#394) Rebuild from git and R2 | Part | Both ways were tried in containers. Open: `etcd-restore`, `rebuild`; the restore of the databases (`disaster-rebuild`) needs the add-on `databases` to be on. No weekly copy of prod is on the test server (decision 3). A missing or wrong sealing key stops the first boot with exit code 3 (unit tests) |
 | S1.14 (#395) State restore drill | Part | `scripts/custody.py`: nightly signed copy, check of age and signature with an alert, restore with one custodian key. Open: the second custodian, tokens, then the drill `state-restore` |
 | S29.1 (#638) etcd snapshots | Done | The daily inventory was green on 22 to 25 December. The alert for a token without write access is a unit test and was never seen live, which decision 8 accepts |
 | S29.4 (#641) Node loss in prod | Part | Runbook, probe, time and limit of 5 minutes are in the drill `node-loss`. Open: that drill, and the standby, which needs #905. Two servers at once are closed by decision 8 |
@@ -32,10 +32,9 @@ Nothing here ran against a real server, bucket or account.
 
 ## Found on the way
 
-- **The nightly state backup of test fails since 25 December, and it is a false alarm** ([#937](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/937)):
-  the scan took the lifetime of a login (`accessTokenLifetime`) for a secret. Fixed here, with tests. The backup itself was written and
-  restored. The alarm shows that the alert of S39.6 works.
-- Until the fix is on `main`, the job of test stays red, and the copy for the custodians would not run.
+- The nightly state backup of test failed since 25 December as a false alarm
+  ([#937](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/937)): the scan took the lifetime of a login for a secret.
+  [#946](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/946) fixed it on `main`; the fix of this branch was dropped for it.
 
 ## Decisions of the owner
 
@@ -91,12 +90,6 @@ Run in the container on the last code, without Docker Compose:
 
 **Not run:** the `make` targets through Docker Compose, mutation tests, a real preview, and everything live. The local S3 server has no object
 lock, so **the answer of R2 for a locked object is still unknown**. If it is not HTTP 403, `backup-lock` fails and the script needs a change.
-
-### For the merge
-
-- `docs/kube-access.md` is on `main` and not here. Merge `main` before the drills `break-glass` and `rebuild`, then link the page in
-  `live-drills.json` and correct the last sentence of the [runbook inventory](../../docs/runbooks/README.md).
-- [#924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924) itself has conflicts with `main`.
 
 ### Conditions
 

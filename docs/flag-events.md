@@ -43,7 +43,7 @@ The relay fills `.Metadata` only from `gofeatureflag.exporterMetadata` in the co
 
 ## What Kafka needs
 
-[Pull request 902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) brings Kafka. It needs:
+[Kafka](kafka.md) is on `main`, off. It needs:
 
 | Thing | Value |
 | --- | --- |

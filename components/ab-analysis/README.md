@@ -139,7 +139,7 @@ change the number of users.
 
 | Part | Why |
 | --- | --- |
-| Switch it on | It needs Kafka ([pull request 902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)), the relay ([pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924)) and the App `vilna-dispatch`. [Flag events](../../docs/flag-events.md) has the steps |
+| Switch it on | It needs [Kafka](../../docs/kafka.md), the [relay](../../docs/feature-flags.md) and the App `vilna-dispatch`. [Flag events](../../docs/flag-events.md) has the steps |
 | The image | No workflow publishes it with a signature |
 | Licence and language-policy entries (T37.12.4) | The check of S4.7 reads the table of the platform images (`charts/vilna-platform/licences.yaml`). This program has no published image yet, so it has no entry |
 | The statistical method | OQ-ABSTATS. The owner decides |

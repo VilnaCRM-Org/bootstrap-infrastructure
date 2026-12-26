@@ -447,7 +447,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:e46d753a4cbb29c98ad6d7c130c986f686e17b6bd181d2dbd0dc740f2fabd704
+      digest: sha256:cfafa2c1e147df4d8e66d35ec7aa78a7366c8b6a1ec7e0974c898b3b40fb20b0
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -488,6 +488,11 @@ addons:
         # renovate: datasource=docker depName=docker.io/persesdev/perses addon=observability
         tag: v0.55.1-distroless
         digest: sha256:292605f009770f07aa17217e70f877fabbc74858d0af9054d395064e1c411c06
+      # Only with probes.enabled, which every environment has off (S9.8).
+      - name: docker.io/prom/blackbox-exporter
+        # renovate: datasource=docker depName=docker.io/prom/blackbox-exporter addon=observability
+        tag: v0.28.0
+        digest: sha256:e753ff9f3fc458d02cca5eddab5a77e1c175eee484a8925ac7d524f04366c2fc
       # The load Job of the chart vilna-service (syntheticLoad.image, S9.9). It runs in
       # the namespaces of the services and has no signature of ours: the signature check
       # of S6.4 must exempt exactly the digests in images.load of the add-on

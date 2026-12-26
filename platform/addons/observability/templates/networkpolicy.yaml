@@ -63,6 +63,10 @@ spec:
           port: 9093
         - protocol: TCP
           port: 9100
+        {{- if .Values.probes.enabled }}
+        - protocol: TCP
+          port: 9115
+        {{- end }}
     {{- range .Values.targets }}
     - to:
         - namespaceSelector:
@@ -96,6 +100,14 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: perses
+        {{- end }}
+        {{- if .Values.alertmanager.issues.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: alert-bridge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alert-bridge
         {{- end }}
         {{- range .Values.metrics.clients }}
         - namespaceSelector:
@@ -186,6 +198,18 @@ spec:
           port: 9093
   egress:
     {{- include "platform.apiServerEgress" . | nindent 4 }}
+    {{- if .Values.alertmanager.issues.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: alert-bridge
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alert-bridge
+      ports:
+        - protocol: TCP
+          port: 8080
+    {{- end }}
     {{- if fromJsonArray (include "observability.receiverSecrets" .) }}
     - to:
         - ipBlock:

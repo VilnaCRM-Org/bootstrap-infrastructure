@@ -99,6 +99,19 @@ def test_rules_of_every_prometheus_rule_reach_the_file(tmp_path: Path) -> None:
     assert load(tmp_path / "out/some_test.yaml") == {"tests": []}
 
 
+def test_more_values_turn_on_what_is_off(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+
+    def runner(argv: list[str], **_kwargs: Any) -> Any:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, yaml.dump(rule("a")), "")
+
+    argv = ["rules", "--helm", "helm", "--out", str(tmp_path / "rules.yaml")]
+    assert po.main([*argv, "--values", "on.yaml"], pt.Deps(runner=runner)) == 0
+    # After the files of the environment, so that it wins.
+    assert seen[0][-4:] == ["--values", "on.yaml", "--set", "enabled=true"]
+
+
 def test_rules_without_a_tests_file(tmp_path: Path) -> None:
     def runner(argv: list[str], **_kwargs: Any) -> Any:
         text = yaml.safe_dump(rule("a"))

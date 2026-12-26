@@ -120,6 +120,8 @@ known_first_party = [
     "r2_objects",
     "template_sync_rules",
     "r2_backup_rules",
+    "canary_simulation",
+    "cloudflare_audit",
     "_bundle_images",
     "_canary_gate",
     "_deploy_switch",
