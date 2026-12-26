@@ -18,6 +18,11 @@ namespaces:
     enabled: false
   holding-page:
     enabled: false
+  # The environment of test uses the namespaces with `-test` (docs/kafka.md, docs/valkey.md).
+  kafka:
+    enabled: false
+  kafka-test:
+    enabled: false
   observability:
     enabled: false
   policy-controller:
@@ -31,6 +36,10 @@ namespaces:
     enabled: false
   # Only in test as well (docs/uptime-page.md).
   uptime-page:
+    enabled: false
+  valkey:
+    enabled: false
+  valkey-test:
     enabled: false
 # Turning an entry off or removing it never deletes the live namespace.
 annotations:

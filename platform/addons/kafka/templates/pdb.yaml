@@ -1,0 +1,17 @@
+{{- if .Values.enabled }}
+{{- if gt (int .Values.replicas) 1 }}
+# Two of three brokers stay up in a drain, so writes with acks=all go on.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: kafka
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "kafka.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "kafka.selector" . | nindent 6 }}
+{{- end }}
+{{- end }}

@@ -3,9 +3,12 @@
 {{- range .Values.services }}
 {{- $namespaces = append $namespaces .namespace }}
 {{- end }}
+{{- range .Values.messaging }}
+{{- $namespaces = append $namespaces .namespace }}
+{{- end }}
 {{- $namespaces = $namespaces | uniq }}
-# Container restarts, the only metric taken from it. It reads Pods of the service
-# namespaces and nothing else.
+# Container restarts, and with `messaging` the readiness of pods; no other metric is
+# taken from it. It reads Pods of the service and messaging namespaces and nothing else.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -81,7 +84,7 @@ spec:
           args:
             - --resources=pods
             - --namespaces={{ join "," $namespaces }}
-            - --metric-allowlist=kube_pod_container_status_restarts_total
+            - --metric-allowlist=kube_pod_container_status_restarts_total{{ if .Values.messaging }},kube_pod_status_ready{{ end }}
           ports:
             - name: http
               containerPort: 8080

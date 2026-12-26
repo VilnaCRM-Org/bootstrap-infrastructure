@@ -2,7 +2,7 @@
 
 `platform/addons/holding-page` (issue 772, story S39.12) serves one static page
 on the apex, `www` and `app` hosts of an environment's zone until the website
-(and later crm for `app`) takes the host over. It is a plain local chart, like
+(or crm for `app`) takes the host over. It is a plain local chart, like
 `cloudflared`. It is on and parked in test and in prod: its pods run, and no host leads to it.
 
 The page says, in English and Ukrainian, that VilnaCRM is being prepared and
@@ -124,8 +124,8 @@ Steps:
 3. In one reviewed change (the S19.6 promotion), remove the apex and `www`
    hosts from `hostnames` in the holding values of that environment. The route
    updates in place, the website route is the only match from that sync on,
-   and there is no moment without a route. `app` stays on the holding page until
-   crm (P4).
+   and there is no moment without a route. `app` stayed on the holding page until
+   crm took it over on 2026-12-25 ([CRM launch](crm-launch.md)).
 4. Rollback is a new commit that lists the two hosts again (under the conditions
    above). Do not revert a change that also holds `deploy.<env>: true`: without it no
    release and no rollback reaches the environment.

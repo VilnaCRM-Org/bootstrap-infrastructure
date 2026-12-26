@@ -396,7 +396,10 @@ no longer derives the backend URL the saved plan was made for. It uploads only a
   the job `watch` of `contabo-site-probe.yml` checks the age from outside.
 - Before the encryption `scripts/contabo_state_scan.py` looks for unencrypted secrets
   in the export: a private key block, the R2 key or the passphrase, or a plain text under
-  a secret-named input or output. It prints only the place. A finding does not stop the
+  a secret-named input or output. It prints only the place. It accepts two
+  things under such a name: a number, which is the id of a stored secret, and
+  `oauthConfiguration.grant.accessTokenLifetime`, the login time of the cluster view, while
+  it holds a plain duration such as `15m`. A finding does not stop the
   backup; it fails the job after the upload, which opens the issue. The way back: make the
   value a Pulumi secret, run `up`, and rotate the credential.
 

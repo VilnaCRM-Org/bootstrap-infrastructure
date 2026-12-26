@@ -1,0 +1,84 @@
+suite: kafka topics, users and ACLs (S7.6)
+templates:
+  - templates/all.yaml
+values:
+  - ../values/valid/kafka.yaml
+tests:
+  - it: renders the usual objects and no Job in the namespace of the service
+    release:
+      namespace: user-service
+    asserts:
+      - containsDocument: {kind: Rollout, apiVersion: argoproj.io/v1alpha1, any: true}
+        documentSelector: {path: kind, value: Rollout}
+      - hasDocuments: {count: 4}
+  - it: adds the sealed password in the namespace of the service
+    release:
+      namespace: user-service
+    set:
+      vilna-service.kafka.sealedUsers.service:
+        user-service: AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+    documentSelector: {path: kind, value: SealedSecret}
+    asserts:
+      - equal: {path: metadata.name, value: kafka-user-user-service}
+      - equal: {path: metadata.namespace, value: user-service}
+  - it: renders only the declaration, the passwords and the Job in the namespace of Kafka
+    release:
+      namespace: kafka
+    asserts:
+      - hasDocuments: {count: 3}
+  - it: does the same in the test namespace
+    release:
+      namespace: kafka-test
+    asserts:
+      - hasDocuments: {count: 3}
+  - it: writes one line per topic, user and ACL
+    release:
+      namespace: kafka
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - equal: {path: metadata.name, value: provision-user-service}
+      - matchRegex:
+          path: data.declaration
+          pattern: "^topic user.events.v1 3 retention.ms=1209600000\nuser user-service 10485760 10485760\nacl user-service topic literal user.events.v1 Write,Describe\\s*$"
+  - it: runs the Job as a hook of every sync without a token
+    release:
+      namespace: kafka
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - equal: {path: metadata.name, value: provision-user-service}
+      - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook"]', value: Sync}
+      - equal:
+          path: 'metadata.annotations["argocd.argoproj.io/hook-delete-policy"]'
+          value: BeforeHookCreation
+      - equal: {path: spec.template.spec.serviceAccountName, value: kafka-provision}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value: [{name: SERVICE, value: user-service}]
+  - it: refuses a chart without Kafka in the namespace of Kafka
+    release:
+      namespace: kafka
+    set:
+      vilna-service.kafka.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: only a chart with kafka.enabled may be installed there
+  - it: refuses a foreign topic that the grants do not name
+    release:
+      namespace: kafka
+    set:
+      vilna-service.kafka.grants:
+        - {consumer: iam-control, topic: user.events.v1, group: iam-control-user-events, operations: [Read]}
+      vilna-service.kafka.acls:
+        - {user: user-service, type: topic, name: iam.events.v1, pattern: literal, operations: [Read]}
+    asserts:
+      - failedTemplate:
+          errorPattern: grants.yaml does not grant Read
+  - it: refuses an ACL with a wildcard
+    release:
+      namespace: kafka
+    set:
+      vilna-service.kafka.acls:
+        - {user: user-service, type: topic, name: '*', pattern: literal, operations: [Read]}
+    asserts:
+      - failedTemplate: {}

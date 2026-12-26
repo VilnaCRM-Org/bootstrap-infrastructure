@@ -36,6 +36,14 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if ne (len $services) (len ($services | uniq)) -}}
 {{- fail "services must name each service once" -}}
 {{- end -}}
+{{- if and .Values.messaging (not .Values.services) -}}
+{{- fail "messaging needs an entry in services, which turns kube-state-metrics on" -}}
+{{- end -}}
+{{- range .Values.messaging -}}
+{{- if or (lt (int .minReady) 1) (gt (int .minReady) (int .replicas)) -}}
+{{- fail (printf "messaging: minReady of %s/%s must be between 1 and replicas" .namespace .name) -}}
+{{- end -}}
+{{- end -}}
 {{- if not (regexMatch "^[1-9][0-9]*d$" (toString .Values.metrics.retention)) -}}
 {{- fail "metrics.retention must be a number of days such as 7d" -}}
 {{- end -}}

@@ -1,0 +1,164 @@
+{{- if .Values.enabled }}
+{{- range $workload := include "valkey.workloads" . | fromYamlArray }}
+{{- $context := dict "root" $ "name" $workload.name }}
+{{- $history := eq $workload.script "history" }}
+{{- $sentinel := eq $workload.script "sentinel" }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $workload.name }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- include "valkey.labels" $context | nindent 4 }}
+spec:
+  serviceName: {{ $workload.name }}-headless
+  replicas: {{ $workload.replicas }}
+  selector:
+    matchLabels:
+      {{- include "valkey.selector" $context | nindent 6 }}
+  # The pods look for each other at the start.
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  # Time for the copy to the restarted pod before the other one stops.
+  minReadySeconds: {{ ternary 30 0 (gt (int $workload.replicas) 1) }}
+  template:
+    metadata:
+      labels:
+        {{- include "valkey.labels" $context | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+    spec:
+      serviceAccountName: valkey
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: vilna-platform
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if gt (int $workload.replicas) 1 }}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "valkey.selector" $context | nindent 18 }}
+      {{- end }}
+      containers:
+        - name: valkey
+          image: {{ include "valkey.image" $ | quote }}
+          command: [/bin/sh, /etc/valkey/config/{{ $workload.script }}.sh]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: DOMAIN
+              value: {{ $.Values.namespace }}.svc.cluster.local
+            - name: REPLICAS
+              value: {{ $.Values.replicas | quote }}
+          ports:
+            - name: tls
+              containerPort: {{ $workload.port }}
+            {{- if $history }}
+            - name: bus
+              containerPort: 16379
+            {{- end }}
+          # The cache may wait 30 seconds for Sentinel before it listens.
+          startupProbe:
+            tcpSocket:
+              port: tls
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: [/bin/sh, /etc/valkey/config/probe.sh, "{{ $workload.port }}"{{ if $history }}, cluster{{ end }}]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: tls
+            periodSeconds: 10
+            failureThreshold: 6
+          securityContext:
+            {{- include "valkey.securityContext" $ | nindent 12 }}
+          resources:
+            {{- toYaml (ternary $.Values.resources.sentinel $.Values.resources.store $sentinel) | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/valkey/config
+              readOnly: true
+            - name: tls
+              mountPath: /etc/valkey/tls
+              readOnly: true
+            - name: acl
+              mountPath: /etc/valkey/acl
+              readOnly: true
+            - name: run
+              mountPath: /run/valkey
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: valkey
+        - name: tls
+          secret:
+            secretName: {{ $.Values.secrets.tls }}
+            defaultMode: 0440
+        - name: acl
+          secret:
+            secretName: {{ $.Values.secrets.acl }}
+            defaultMode: 0440
+        # The configuration with the password; never on the disk of the node.
+        - name: run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+        {{- if not $history }}
+        # The cache keeps nothing. Replication may write a snapshot here.
+        - name: data
+          emptyDir:
+            sizeLimit: 512Mi
+        {{- end }}
+  {{- if $history }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ $.Values.history.storage.className }}
+        resources:
+          requests:
+            storage: {{ $.Values.history.storage.size }}
+  {{- end }}
+{{- if gt (int $workload.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $workload.name }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- include "valkey.labels" $context | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "valkey.selector" $context | nindent 6 }}
+{{- end }}
+{{- end }}
+{{- end }}

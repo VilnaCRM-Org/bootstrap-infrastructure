@@ -4,6 +4,8 @@ enabled: true
 mode: Deny
 images:
   mode: Deny
+kafkaTenant:
+  enabled: true
 # Prepared only: these two warn until the owner decides on Deny
 # (docs/admission-policies.md, "Warning mode").
 hygiene:

@@ -1,0 +1,49 @@
+# Cache and notification history of the services (docs/valkey.md). Off by default: an
+# environment renders nothing until a reviewed change enables it (docs/valkey.md, "Turn it
+# on").
+enabled: false
+# image repository, tag and digest equal the pin addons.valkey (PT009).
+image:
+  repository: docker.io/valkey/valkey
+  tag: 9.2.2-alpine3.25
+  digest: sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+# Namespace of every object: `valkey` in prod and local, `valkey-test` in test, because
+# platform/tenancy sends the pods of <service>-test there.
+namespace: valkey
+# The label vilna.io/env of the service namespaces that may connect.
+clientEnv: prod
+# Pods of each store, 1 or 2. With 2 the cache also gets three Sentinels, which promote its
+# replica; the replica of the history waits for a person (docs/valkey.md).
+replicas: 1
+# Of each store. A full store refuses writes (noeviction), because an evicted lockout
+# counter would let an attacker go on.
+maxmemory: 100mb
+history:
+  storage: {size: 1Gi, className: local-path}
+# Secrets that must exist first (docs/valkey.md, "Secrets"). The chart never creates one.
+secrets:
+  # One key per user of `users` with the SHA-256 of its password in hex, and the key
+  # `platform` with the password (letters and digits) of replication and Sentinel.
+  acl: valkey-acl
+  # Keys tls.crt, tls.key and ca.crt.
+  tls: valkey-tls
+# One ACL user per service. A user reaches only its own keys; two users never share a
+# prefix, and the render refuses a pattern that is not a literal beginning and one `*`.
+users:
+  cache:
+    - name: user-service
+      keys: [us:*]
+    - name: core-service
+      keys: [cs:*]
+    - name: api-gateway-service
+      keys: [rl:*]
+  history:
+    - name: notification-service
+      keys: [nh:*]
+resources:
+  store:
+    requests: {cpu: 25m, memory: 128Mi}
+    limits: {memory: 256Mi}
+  sentinel:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}

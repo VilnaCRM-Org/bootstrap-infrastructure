@@ -205,7 +205,7 @@ Each subprocess uses `sys.executable`. A unit test in `tests/unit/test_platform_
    | T22b | `platform-tenancy` → NetworkPolicy in `kube-system` | "do not match any of the allowed destinations in project" |
    | T33 | `probe-svc-test` Application with `CreateNamespace=true` and `managedNamespaceMetadata` (PSA `privileged`) | must reach state rejected (`:Namespace is not permitted`), and the full namespace label map stays the tenancy label map; a synced Application is an escalation and fails the run |
    | T23 | `probe-svc-test` → AppProject | "resource argoproj.io:AppProject is not permitted in project" |
-   | T24 | `probe-svc-test` → ConfigMap `tenancy-fixture-ok`; `probe-svc-test-kafka` → Job (suspended), ConfigMap, SealedSecret in `kafka-test` | Synced (positive controls) |
+   | T24 | `probe-svc-test` → ConfigMap `tenancy-fixture-ok`; `probe-svc-test-kafka` → Job (suspended; since S5.3 the one of the library chart), ConfigMap, SealedSecret in `kafka-test` | Synced (positive controls) |
 
    Each rejection must name the expected project (the S4.2 `IN_PROJECT` regex). After all cases, the objects named `fixture-escape-*` must exist nowhere. The `platform-tenancy` cases T22 use fixture Applications whose source is the snapshot (canonical URL rewritten in the snapshot, as in S4.2).
 3. Live admission cases T13 (k3d and kind): fixture PriorityClasses `vilna-test` (1000) and `vilna-prod` (2000) are created when absent; server-side dry-run is not used, real creates are attempted and must be rejected with the PSA, quota or priority message.

@@ -1,0 +1,38 @@
+# Project of the add-on Application `kafka` (issue 330, docs/kafka.md). The cluster of
+# test writes into `kafka-test`, the one of prod into `kafka`; PT015 refuses the other
+# namespace. It has no cluster-scoped kind, no Secret, no Job and no RBAC: the Jobs
+# kafka-provision come from the services (policy vilna-kafka-tenant).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-kafka
+  namespace: argocd
+spec:
+  description: Add-on kafka (platform/addons/kafka)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: kafka
+    - server: https://kubernetes.default.svc
+      namespace: kafka-test
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: StatefulSet
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: policy
+      kind: PodDisruptionBudget
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

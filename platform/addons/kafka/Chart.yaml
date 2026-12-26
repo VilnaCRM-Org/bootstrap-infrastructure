@@ -1,0 +1,6 @@
+apiVersion: v2
+name: kafka
+description: Apache Kafka in KRaft combined mode as a plain StatefulSet, with SCRAM users, deny-by-default ACLs and the kafka-provision Job (issue 330). Local chart without an upstream; disabled in every environment.
+type: application
+version: 0.1.0
+appVersion: 4.3.2

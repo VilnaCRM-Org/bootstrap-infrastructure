@@ -16,7 +16,7 @@ kafka:
   ports: [9093]
 valkey:
   namespace: valkey
-  ports: [6379]
+  ports: [6379, 26379]
 valkey-history:
   namespace: valkey
   ports: [6379, 16379]

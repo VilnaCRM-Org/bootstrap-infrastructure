@@ -39,6 +39,12 @@ spec:
       name: holding-page
     - group: ''
       kind: Namespace
+      name: kafka
+    - group: ''
+      kind: Namespace
+      name: kafka-test
+    - group: ''
+      kind: Namespace
       name: observability
     - group: ''
       kind: Namespace
@@ -55,6 +61,12 @@ spec:
     - group: ''
       kind: Namespace
       name: uptime-page
+    - group: ''
+      kind: Namespace
+      name: valkey
+    - group: ''
+      kind: Namespace
+      name: valkey-test
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

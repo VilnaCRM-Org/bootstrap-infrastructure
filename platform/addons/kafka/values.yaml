@@ -1,0 +1,39 @@
+# Event bus of the services (docs/kafka.md). Off by default: an environment renders
+# nothing until a reviewed change enables it (docs/kafka.md, "Turn it on").
+enabled: false
+# image repository, tag and digest equal the pin addons.kafka (PT009). The GraalVM image
+# apache/kafka-native is refused.
+image:
+  repository: docker.io/apache/kafka
+  tag: 4.3.2
+  digest: sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+# Namespace of every object: `kafka` in prod and local, `kafka-test` in test, because
+# platform/tenancy sends the pods of <service>-test there.
+namespace: kafka
+# The label vilna.io/env of the service namespaces that may connect.
+clientEnv: prod
+# 1 or 3. Three brokers replicate every topic three times and need two replicas in sync
+# for a write with acks=all; one broker keeps one copy.
+replicas: 1
+# 22 characters of base64url, from `kafka-storage.sh random-uuid`. It never changes after
+# the first start. No secret.
+clusterId: ""
+heap: 512m
+storage:
+  # local-path does not enforce the size.
+  size: 20Gi
+  className: local-path
+# Secrets that must exist first (docs/kafka.md, "Secrets"). The chart never creates one.
+secrets:
+  # Key `password` of the user admin, letters and digits only.
+  admin: kafka-admin
+  # Keys tls.crt, tls.key and ca.crt. The subject is exactly CN=kafka.
+  tls: kafka-tls
+# Kafka Connect with an S3 sink (S27.5). The Kafka image has no S3 connector and none is
+# reviewed yet, so the render refuses `true`.
+connectS3Sink:
+  enabled: false
+resources:
+  broker:
+    requests: {cpu: 200m, memory: 1Gi}
+    limits: {memory: 1280Mi}
