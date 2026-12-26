@@ -1,0 +1,103 @@
+{{- if and .Values.enabled .Values.analysis.enabled }}
+{{- $a := .Values.analysis }}
+{{ include "flagEvents.sealed" (dict "name" "flags-analysis-kafka" "namespace" .Release.Namespace "data" (dict "password" $a.encryptedPassword)) }}
+---
+{{ include "flagEvents.sealed" (dict "name" "flags-analysis-github" "namespace" .Release.Namespace "data" $a.encryptedApp) }}
+---
+# The counts and the offsets. A new volume starts with the oldest event of the topic.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ab-analysis
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ $a.storage }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: ab-analysis
+  labels:
+    {{- include "flagEvents.labels" "ab-analysis" | nindent 4 }}
+spec:
+  schedule: {{ $a.schedule | quote }}
+  # Two runs must never share the state.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 200
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            {{- include "flagEvents.labels" "ab-analysis" | nindent 12 }}
+            vilna.io/egress-kafka: "true"
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: ab-analysis
+              image: {{ include "flagEvents.image" $a.image }}
+              args:
+                - --environment
+                - {{ .Values.environment }}
+                - --experiments
+                - {{ $a.registry | quote }}
+                - --events
+                - {{ printf "kafka://%s@%s/%s" $a.user .Values.kafka.broker .Values.kafka.topic | quote }}
+                - --kafka-credentials
+                - /etc/kafka
+                - --state
+                - /state/state.json
+                - --report
+                - /state/report.json
+                - --metrics-url
+                - {{ $a.metricsUrl | quote }}
+                - --credentials
+                - /etc/github
+              resources:
+                {{- toYaml $a.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              volumeMounts:
+                - name: state
+                  mountPath: /state
+                - name: kafka
+                  mountPath: /etc/kafka
+                  readOnly: true
+                - name: github
+                  mountPath: /etc/github
+                  readOnly: true
+          volumes:
+            - name: state
+              persistentVolumeClaim:
+                claimName: ab-analysis
+            - name: kafka
+              projected:
+                defaultMode: 0440
+                sources:
+                  - secret:
+                      name: flags-analysis-kafka
+                  - configMap:
+                      name: flag-events-kafka-ca
+            - name: github
+              secret:
+                secretName: flags-analysis-github
+                defaultMode: 0440
+{{- end }}

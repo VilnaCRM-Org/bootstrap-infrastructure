@@ -18,6 +18,9 @@ on:
       - R2 Backup Inventory
       - Release PR
       - Promote
+      - Runner Minutes
+      - Experiments Registry
+      - Shadow Token Rotation
     types: [completed]
 
 concurrency:

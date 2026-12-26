@@ -2519,11 +2519,14 @@ def test_pt012_only_four_rbac_files_may_name_the_api_group(tree: Path) -> None:
     assert pt012(tree) == [f"PT012 {ROLLOUTS}/templates/other.yaml : {ARGO_MSG}"]
 
 
-def test_pt012_the_job_policy_may_name_only_the_label_of_a_run(tree: Path) -> None:
-    write(tree, pt.LOAD_JOBS_FILE, "k in ['analysisrun.argoproj.io/uid', 'x']\n")
+@pytest.mark.parametrize("path", [pt.LOAD_JOBS_FILE, pt.SMOKE_JOBS_FILE])
+def test_pt012_a_job_policy_may_name_only_the_label_of_a_run(
+    tree: Path, path: str
+) -> None:
+    write(tree, path, "k in ['analysisrun.argoproj.io/uid', 'x']\n")
     assert pt012(tree) == []
-    write(tree, pt.LOAD_JOBS_FILE, "group: argoproj.io\n")
-    assert pt012(tree) == [f"PT012 {pt.LOAD_JOBS_FILE} : {ARGO_MSG}"]
+    write(tree, path, "group: argoproj.io\n")
+    assert pt012(tree) == [f"PT012 {path} : {ARGO_MSG}"]
 
 
 @pytest.mark.parametrize(
@@ -2575,8 +2578,23 @@ def test_the_controller_of_the_crm_is_a_copy_of_the_first() -> None:
     assert got["argo-rollouts"].pop("installCRDs") is False
     assert got == want
     archive = "charts/argo-rollouts-2.43.12.tgz"
-    first, second = ((ROOT / item / archive).read_bytes() for item in (ROLLOUTS, crm))
-    assert first == second
+    for name in (archive, "templates/_verify.tpl", "templates/verify.yaml"):
+        first, second = ((ROOT / item / name).read_bytes() for item in (ROLLOUTS, crm))
+        assert first == second, name
+
+
+@pytest.mark.parametrize("addon", ["argo-rollouts", "argo-rollouts-crm"])
+def test_the_example_of_verify_keeps_what_the_controller_has(addon: str) -> None:
+    chart = f"platform/addons/{addon}"
+    values = load(ROOT, f"{chart}/values.yaml")
+    example = load(ROOT, f"{chart}/tests/values/verify.yaml")
+    assert values["verify"]["enabled"] is False
+    assert example["verify"].keys() == values["verify"].keys()
+    now, then = (item["argo-rollouts"]["controller"] for item in (values, example))
+    assert then.keys() - now.keys() == {"metricProviderPlugins"}
+    # Helm replaces a list as a whole, so the example must repeat what is there.
+    for name in ("initContainers", "volumes", "volumeMounts"):
+        assert then[name][: len(now[name])] == now[name], name
 
 
 def test_the_controller_of_the_crm_has_the_same_rights_in_its_own_namespaces() -> None:

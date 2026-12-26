@@ -53,11 +53,23 @@ one consumer is the edge pass of the nightly `drift` job of
 
 Issue 438 adds the environment `release` (`main` only, no reviewer) with one secret,
 `RELEASE_APP_PRIVATE_KEY`, the key of the App `vilna-release`. Its consumers are
-the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.yml` and the job
-`rollback` of `service-rollback.yml`. The repository variables `RELEASE_APP_CLIENT_ID`,
+the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.yml`, the job
+`rollback` of `service-rollback.yml` and the job `open` of `flag-kill.yml`. The repository variables `RELEASE_APP_CLIENT_ID`,
 `RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE`, `PROMOTION_AUTOMATION_ENABLED` and
 `CRM_PROMOTION_AUTOMATION_ENABLED` are not secret. See
 [service-release.md](service-release.md) and [automatic-releases.md](automatic-releases.md).
+
+`qa-finding.yml` (S37.19) reads `HOOK_RELAY_APP_PRIVATE_KEY`, the key of the App `vilna-hook-relay`, in its job `open`. The key belongs into the
+environment `hook-relay` of the repository `qa-hooks`, which calls the workflow, not into this repository. The variables
+`HOOK_RELAY_APP_CLIENT_ID` and `QA_FINDING_ENABLED` are set there too. The variable `RUNNER_MINUTES_ENABLED` of this repository switches
+`runner-minutes.yml` on. None of them exists yet. See [QA hooks](qa-hooks.md).
+
+`shadow-token-rotation.yml` (S37.5) reads `TOKEN_ROTATION_APP_PRIVATE_KEY` from the environment `shadow-token-rotation`, and
+`flag-kill.yml` the optional repository secret `FLAG_KILL_SLACK_WEBHOOK_URL`. Neither exists. See
+[Shadow canary](shadow-canary.md#rotate-with-the-workflow) and [Experiments](experiments.md#switch-it-on).
+
+The variables `FLAG_KILL_ENABLED` and `EXPERIMENTS_REGISTRY_ENABLED` of this repository switch `flag-kill.yml` and
+`experiments-registry.yml` on. Neither exists yet. See [Experiments](experiments.md#switch-it-on).
 
 The state backend is Cloudflare R2: organization secrets `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `PULUMI_CONFIG_PASSPHRASE` (same visibility and

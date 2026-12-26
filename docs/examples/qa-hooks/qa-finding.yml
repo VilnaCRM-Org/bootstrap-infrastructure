@@ -1,0 +1,49 @@
+name: QA Finding
+
+# Passes a finding of a QA run on to qa-finding-open.yml (S37.15, S37.19).
+# A copy for `.github/workflows/` of the repository qa-hooks (docs/qa-hooks.md, "The hook
+# files"). Replace REPLACE_WITH_SHA with one full commit of main of bootstrap-infrastructure.
+
+on:
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: The finding as JSON, see docs/qa-hooks.md. The run log shows it.
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/dispatch-guard.yml@REPLACE_WITH_SHA
+    with:
+      allowlist: vilna-qa[bot],Kravalg,dmytrocraft
+
+  relay:
+    name: Pass it on as vilna-hook-relay
+    needs: dispatch-guard
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: hook-relay
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.HOOK_RELAY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOOK_RELAY_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: qa-hooks
+          permission-actions: write
+      - name: Start qa-finding-open.yml
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PAYLOAD: ${{ inputs.payload }}
+        run: gh workflow run qa-finding-open.yml --repo VilnaCRM-Org/qa-hooks --ref main -f payload="$PAYLOAD"

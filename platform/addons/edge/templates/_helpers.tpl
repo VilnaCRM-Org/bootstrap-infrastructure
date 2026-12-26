@@ -83,6 +83,49 @@ an option of its own uses; the file provider is the only one that can set it her
 {{- end -}}
 {{- end -}}
 
+{{/*
+Whether the CRD provider of Traefik is on exactly while the guard is, and only for the
+namespaces of the guard. Its one argument makes it work without the right to list nodes;
+the Traefik chart has no value for it.
+*/}}
+{{- define "edge.shadowArguments" -}}
+{{- ternary (list "--providers.kubernetescrd.disableClusterScopeResources=true") list .Values.shadow.enabled | toJson -}}
+{{- end -}}
+
+{{- define "edge.validateShadow" -}}
+{{- $shadow := .Values.shadow -}}
+{{- $crd := .Values.traefik.providers.kubernetesCRD -}}
+{{- if ne (toString $crd.enabled) (toString $shadow.enabled) -}}
+{{- fail "traefik.providers.kubernetesCRD.enabled and shadow.enabled must be equal" -}}
+{{- end -}}
+{{- if $shadow.enabled -}}
+{{- if or (not $shadow.namespaces) (ne (toJson (sortAlpha $shadow.namespaces)) (toJson (sortAlpha ($crd.namespaces | default list)))) -}}
+{{- fail "traefik.providers.kubernetesCRD.namespaces must be shadow.namespaces, and not empty" -}}
+{{- end -}}
+{{- if or $crd.allowCrossNamespace $crd.allowExternalNameServices (ne (toJson $crd.crossProviderNamespaces) (toJson (list ""))) -}}
+{{- fail "traefik.providers.kubernetesCRD must allow no references to other namespaces or providers" -}}
+{{- end -}}
+{{- $routes := include "edge.routeNamespaces" . | fromJsonArray -}}
+{{- range $shadow.namespaces -}}
+{{- if not (has . $routes) -}}
+{{- fail (printf "shadow.namespaces: %s has no listener in gateway.listeners" .) -}}
+{{- end -}}
+{{- end -}}
+{{- $known := list "verify-shadow" "qa-agents-shadow" "qa-agents-synthetic" -}}
+{{- range $name, $token := $shadow.tokens -}}
+{{- if not (has $name $known) -}}
+{{- fail (printf "shadow.tokens.%s is not a known holder and class" $name) -}}
+{{- end -}}
+{{- if and $token.previous (not $token.current) -}}
+{{- fail (printf "shadow.tokens.%s has a previous value without a current one" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (index $shadow.tokens "verify-shadow").current -}}
+{{- fail "shadow.tokens.verify-shadow.current is required" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* CEL test for the reviewed hostPort exemptions; `false` when there is none. */}}
 {{- define "edge.hostPortExemptions" -}}
 false
@@ -120,8 +163,11 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{/* The Traefik chart itself adds the key `default` to this map while it renders. */}}
 {{- $services := omit ($t.service.additionalServices | default dict) "default" "load" -}}
-{{- if or $t.hostNetwork $services $t.additionalArguments $t.extraObjects -}}
-{{- fail "traefik.hostNetwork, additionalArguments, extraObjects and service.additionalServices other than load are not allowed" -}}
+{{- if ne (toJson ($t.additionalArguments | default list)) (include "edge.shadowArguments" .) -}}
+{{- fail (printf "traefik.additionalArguments must be %s" (include "edge.shadowArguments" .)) -}}
+{{- end -}}
+{{- if or $t.hostNetwork $services $t.extraObjects -}}
+{{- fail "traefik.hostNetwork, extraObjects and service.additionalServices other than load are not allowed" -}}
 {{- end -}}
 {{- if $t.api -}}
 {{- fail "traefik.api must be null: the dashboard and the API stay off" -}}
@@ -139,6 +185,7 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{- include "edge.validateLoad" . -}}
 {{- include "edge.validateTls" . -}}
+{{- include "edge.validateShadow" . -}}
 {{- if or ($web.forwardedHeaders).insecure ($web.forwardedHeaders).trustedIPs -}}
 {{- fail "traefik.ports.web.forwardedHeaders must trust nobody" -}}
 {{- end -}}

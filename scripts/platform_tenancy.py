@@ -65,7 +65,14 @@ NAME_LABEL = "kubernetes.io/metadata.name"
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 SYNC_VALUE = "Prune=false,Delete=false"
 CHART_NAME = "vilna-tenancy"
-KINDS = ("Namespace", "NetworkPolicy", "ResourceQuota", "LimitRange", "RoleBinding")
+KINDS = (
+    "Namespace",
+    "NetworkPolicy",
+    "ResourceQuota",
+    "LimitRange",
+    "RoleBinding",
+    "Middleware",
+)
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
 SHARED_NAMESPACES = frozenset({"edge", "observability", "kube-system"})
@@ -79,6 +86,10 @@ LOAD_KEY = "syntheticLoad"
 # there is no such key for prod.
 CONTINUOUS_KEY = "continuousTest"
 LOAD_LABEL = "vilna.io/egress-synthetic-load"
+# Optional: which environments have the routes of the shadow canary (S37.7).
+SHADOW_KEY = "shadow"
+GUARD_ADDRESS = "http://shadow-guard.edge.svc.cluster.local:8000"
+GUARD_HEADERS = {"shadow": "X-Vilna-Shadow", "synthetic": "X-Vilna-Synthetic"}
 LOAD_PORT = 8001
 SIZE_KEYS = frozenset(
     {
@@ -167,6 +178,7 @@ TEMPLATE_FILES = frozenset(
     {
         "_helpers.tpl", "namespaces.yaml", "networkpolicies.yaml",
         "resourcequotas.yaml", "edge-access.yaml", "limitranges.yaml",
+        "shadow.yaml",
     }
 )  # fmt: skip
 TEMPLATE_NAME = re.compile(r"vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*")
@@ -258,6 +270,8 @@ TENANCY_WHITELIST = [
     {"group": "", "kind": "LimitRange"},
     {"group": RBAC_GROUP, "kind": "RoleBinding"},
 ]
+# Only while a tenant has ``shadow``. No service project may write it: Traefik reads it.
+MIDDLEWARE = {"group": "traefik.io", "kind": "Middleware"}
 FAMILY_RULES = (
     ("default-deny", "TN004"),
     ("allow-", "TN004"),
@@ -270,6 +284,7 @@ KIND_RULES = {
     "ResourceQuota": "TN010",
     "LimitRange": "TN010",
     "RoleBinding": "TN006",
+    "Middleware": "TN006",
 }
 
 
@@ -491,6 +506,17 @@ def _load_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
     return []
 
 
+def _shadow_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
+    shadow = tenant.get(SHADOW_KEY, dict.fromkeys(ENVS, False))
+    if not (isinstance(shadow, dict) and set(shadow) == set(ENVS)):
+        return [(f"tenant.{SHADOW_KEY}", "must have prod and test")]
+    if not all(isinstance(value, bool) for value in shadow.values()):
+        return [(f"tenant.{SHADOW_KEY}", "every value must be a boolean")]
+    if any(shadow.values()) and _dig(tenant, "ingress", "from") != "edge":
+        return [(f"tenant.{SHADOW_KEY}", "needs ingress.from edge")]
+    return []
+
+
 def tenant_problems(
     stem: str,
     tenant: Any,
@@ -501,15 +527,16 @@ def tenant_problems(
     if not isinstance(tenant, dict):
         return [("tenant", "must be a mapping")]
     out: list[tuple[str, str]] = []
-    if set(tenant) - {LOAD_KEY, "deploy"} != TENANT_KEYS:
-        keys = f"{sorted(TENANT_KEYS)}, and optionally deploy and {LOAD_KEY}"
+    if set(tenant) - {LOAD_KEY, SHADOW_KEY, "deploy"} != TENANT_KEYS:
+        optional = f"deploy, {LOAD_KEY} and {SHADOW_KEY}"
+        keys = f"{sorted(TENANT_KEYS)}, and optionally {optional}"
         out.append(("tenant", f"keys must be exactly {keys}"))
     out += _name_problems(stem, tenant.get("name"), reserved)
     out += _team_problems(tenant.get("team"))
     out += _ingress_problems(tenant)
     out += _port_problems("tenant.scrapePorts", tenant.get("scrapePorts"), 0)
     out += _egress_problems(tenant.get("egress"))
-    out += _load_problems(tenant)
+    out += _load_problems(tenant) + _shadow_problems(tenant)
     return out + _flag_problems(tenant, sizes) + ps.deploy_problems(tenant)
 
 
@@ -757,6 +784,31 @@ def _load_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
     return [_policy("egress-synthetic-load", _env_ns(tenant["name"], env), spec)]
 
 
+def _guards(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
+    """The question to the token guard of the edge, one per class of token (S37.5)."""
+    if not _dig(tenant, SHADOW_KEY, env):
+        return []
+    return [
+        {
+            "apiVersion": "traefik.io/v1alpha1",
+            "kind": "Middleware",
+            "metadata": {
+                "name": f"{name}-guard",
+                "namespace": _env_ns(tenant["name"], env),
+            },
+            "spec": {
+                "forwardAuth": {
+                    "address": f"{GUARD_ADDRESS}/{name}",
+                    "authRequestHeaders": [header],
+                    "trustForwardHeader": False,
+                    "maxResponseBodySize": 1024,
+                }
+            },
+        }
+        for name, header in GUARD_HEADERS.items()
+    ]
+
+
 def _namespace_object(tenant: Mapping[str, Any], env: str) -> dict[str, Any]:
     labels = {
         "vilna.io/service": tenant["name"],
@@ -860,7 +912,7 @@ def expected_objects(
         found.append(_namespace_object(tenant, env))
         found += _base_policies(namespace, _has_load(tenant, env))
         found += _ingress_policies(tenant, env) + _load_policies(tenant, env)
-        found += _edge_bindings(tenant, env)
+        found += _edge_bindings(tenant, env) + _guards(tenant, env)
         found += [
             _egress_policy(c, namespace, env, node_cidrs) for c in tenant["egress"]
         ]
@@ -1529,11 +1581,15 @@ def _catalog_projects(tenant: Tenant) -> dict[str, dict[str, Any]]:
 def tenancy_project(tenants: Sequence[Tenant]) -> dict[str, Any]:
     """Return the R10 AppProject ``platform-tenancy``."""
     namespaces = sorted(_env_ns(item.name, env) for item in tenants for env in ENVS)
+    guarded = any(_guards(item.data, env) for item in tenants for env in ENVS)
     spec = {
         "sourceRepos": [CANONICAL_REPO],
         "destinations": [_destination(item) for item in namespaces],
         "clusterResourceWhitelist": [{"group": "", "kind": "Namespace"}],
-        "namespaceResourceWhitelist": TENANCY_WHITELIST,
+        "namespaceResourceWhitelist": [
+            *TENANCY_WHITELIST,
+            *([MIDDLEWARE] if guarded else []),
+        ],
     }
     text = "Tenancy objects of catalog tenants (platform/tenancy)"
     return _project(TENANCY_PROJECT, text, spec)

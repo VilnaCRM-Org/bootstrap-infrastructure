@@ -1,0 +1,17 @@
+# The switches of the shadow guard for prod (docs/shadow-canary.md). The ciphertexts are
+# placeholders and open nothing.
+shadow:
+  enabled: true
+  namespaces: [website]
+  replicas: 2
+  tokens:
+    verify-shadow: {current: AgA-verify-current, previous: AgA-verify-previous}
+    qa-agents-shadow: {current: AgA-qa-shadow}
+    qa-agents-synthetic: {current: AgA-qa-synthetic}
+traefik:
+  additionalArguments: [--providers.kubernetescrd.disableClusterScopeResources=true]
+  providers:
+    kubernetesCRD:
+      enabled: true
+      namespaces: [website]
+      crossProviderNamespaces: [""]

@@ -61,6 +61,20 @@ Every image that a pod names, as a CEL list. The argument is the variable with t
 {{- end }}
 
 {{/*
+Whether a Job is the smoke test of the shadow canary, as CEL: in a listed namespace, with
+the name label of the smoke and without the label of the load. Two policies use it, one
+negated, so every Job of Argo Rollouts is judged by exactly one of them.
+*/}}
+{{- define "admission-policies.isSmoke" -}}
+(request.namespace in {{ .Values.images.smokeNamespaces | toJson | replace "\"" "'" }} &&
+has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
+object.spec.template.metadata.labels['app.kubernetes.io/name'] ==
+{{ include "admission-policies.serviceName" . }} + '-smoke' &&
+!('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
+{{- end }}
+
+{{/*
 Every container of the variable `object` that keeps its settings for the whole life of
 the pod, as a CEL list. A debug container is left out: it can set no requests.
 */}}

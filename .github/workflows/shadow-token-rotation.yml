@@ -1,0 +1,148 @@
+name: Shadow Token Rotation
+
+run-name: Shadow tokens ${{ inputs.mode || 'check' }} ${{ inputs.token }} ${{ inputs.environment }}
+
+# S37.5 (issue 731). Each day: fail when a token of the shadow canary is older than 30
+# days. By hand: rotate one token, or end its old value. A maintainer approves every
+# rotation in the environment `shadow-token-rotation`, and merges its pull request while
+# the run waits. See docs/shadow-canary.md. Off until SHADOW_TOKEN_ROTATION_ENABLED is
+# `true`; the App that it needs does not exist yet.
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: rotate makes a new value; retire ends the old one on the second day after; repeat finishes a rotation that failed after the merge, and is for nothing else.
+        required: true
+        type: choice
+        options:
+          - rotate
+          - retire
+          - repeat
+      token:
+        description: Which token.
+        required: true
+        type: choice
+        options:
+          - verify-shadow
+          - qa-agents-shadow
+          - qa-agents-synthetic
+      environment:
+        description: Cluster whose guard accepts the token.
+        required: true
+        type: choice
+        options:
+          - test
+          - prod
+
+permissions: {}
+
+env:
+  UV_VERSION: 0.9.21
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  check:
+    name: Check the age of the tokens
+    needs: dispatch-guard
+    if: vars.SHADOW_TOKEN_ROTATION_ENABLED == 'true' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies
+        run: uv sync --frozen --no-dev
+      - name: Refuse a token older than 30 days
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/shadow_token_rotation.py check | tee -a "$GITHUB_STEP_SUMMARY"
+
+  rotate:
+    name: Change one token
+    needs: dispatch-guard
+    if: vars.SHADOW_TOKEN_ROTATION_ENABLED == 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    # A token of the App lives one hour. The waits are in the script.
+    timeout-minutes: 55
+    # One reviewer; holds the key of the App.
+    environment: shadow-token-rotation
+    concurrency:
+      group: shadow-token-rotation
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      MODE: ${{ inputs.mode }}
+      TOKEN: ${{ inputs.token }}
+      ENVIRONMENT: ${{ inputs.environment }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies
+        run: uv sync --frozen --no-dev
+      - name: Mint a token for the pull request
+        id: here
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.TOKEN_ROTATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TOKEN_ROTATION_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: bootstrap-infrastructure
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Mint a token for the secret of the holder
+        id: holder
+        if: inputs.mode != 'retire'
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.TOKEN_ROTATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TOKEN_ROTATION_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: ${{ inputs.token == 'verify-shadow' && 'website,crm' || 'qa-hooks' }}
+          permission-environments: write
+      # Its output must never go into a file or the summary: it holds the command that
+      # hides the new value in the log.
+      - name: Rotate or retire the token
+        env:
+          GH_TOKEN: ${{ steps.here.outputs.token }}
+          HOLDER_TOKEN: ${{ steps.holder.outputs.token }}
+          SEALING_CERT_PEM: ${{ inputs.environment == 'prod' && vars.SEALING_CERT_PEM_PROD || vars.SEALING_CERT_PEM_TEST }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/shadow_token_rotation.py "$MODE" \
+            --environment "$ENVIRONMENT" --token "$TOKEN"

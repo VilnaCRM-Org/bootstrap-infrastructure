@@ -1,0 +1,73 @@
+name: Flag Kill
+
+# Passes a kill on to flag-kill.yml of bootstrap-infrastructure (S37.13, S37.15).
+# A copy for `.github/workflows/` of the repository qa-hooks (docs/qa-hooks.md, "The hook
+# files"). Replace REPLACE_WITH_SHA with one full commit of main of bootstrap-infrastructure.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Service whose flag file holds the flag.
+        type: choice
+        options:
+          - website
+          - crm
+        required: true
+      experiment:
+        description: Key of the flag, for example website.new-hero.
+        type: string
+        required: true
+      environment:
+        description: Environment of the flag file.
+        type: choice
+        options:
+          - test
+          - prod
+        required: true
+      reason:
+        description: Why it is killed. Everybody can read it in the pull request.
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/dispatch-guard.yml@REPLACE_WITH_SHA
+    with:
+      allowlist: vilna-qa[bot],Kravalg,dmytrocraft
+
+  relay:
+    name: Pass it on as vilna-hook-relay
+    needs: dispatch-guard
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: hook-relay
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.HOOK_RELAY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOOK_RELAY_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: bootstrap-infrastructure
+          permission-actions: write
+      - name: Start flag-kill.yml
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPOSITORY: ${{ inputs.repository }}
+          EXPERIMENT: ${{ inputs.experiment }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          REASON: ${{ inputs.reason }}
+        run: >-
+          gh workflow run flag-kill.yml --repo VilnaCRM-Org/bootstrap-infrastructure --ref main
+          -f repository="$REPOSITORY" -f experiment="$EXPERIMENT"
+          -f environment="$ENVIRONMENT" -f reason="$REASON"

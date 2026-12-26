@@ -774,3 +774,32 @@ def test_a_privileged_pod_with_the_config_mount_is_still_refused() -> None:
     ]
     container(doc)["securityContext"]["privileged"] = True
     assert rules(doc) == ["AD002"]
+
+
+GUARD = {"group": "traefik.io", "kind": "Middleware", "name": "shadow-guard"}
+
+
+@pytest.mark.parametrize("name", ["shadow-guard", "synthetic-guard"])
+def test_the_guards_of_the_shadow_canary_are_admitted(name: str) -> None:
+    doc = cases.base_route()
+    guard = {"type": "ExtensionRef", "extensionRef": {**GUARD, "name": name}}
+    doc["spec"]["rules"][0]["filters"] = [guard]
+    assert rules(doc) == []
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"type": "ExtensionRef", "extensionRef": {**GUARD, "name": "other"}},
+        {"type": "ExtensionRef", "extensionRef": {**GUARD, "name": ["a"]}},
+        {"type": "ExtensionRef", "extensionRef": {**GUARD, "kind": "IngressRoute"}},
+        {"type": "ExtensionRef", "extensionRef": {**GUARD, "group": "x.io"}},
+        {"type": "ExtensionRef", "extensionRef": {**GUARD, "namespace": "edge"}},
+        {"type": "ExtensionRef", "extensionRef": GUARD, "x": 1},
+        {"type": "RequestMirror", "extensionRef": GUARD},
+    ],
+)
+def test_no_other_extension_of_a_route_is_admitted(item: dict[str, Any]) -> None:
+    doc = cases.base_route()
+    doc["spec"]["rules"][0]["filters"] = [item]
+    assert rules(doc) == ["AD010"]

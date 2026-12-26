@@ -5,6 +5,7 @@ templates:
   - templates/route-secrets.yaml
   - templates/images.yaml
   - templates/load-jobs.yaml
+  - templates/smoke-jobs.yaml
 tests:
   - it: renders nothing with the base values
     asserts:
@@ -447,3 +448,46 @@ tests:
     set: {enabled: true, images.mode: "Off"}
     asserts:
       - failedTemplate: {errorPattern: "at '/images/mode'"}
+  - it: has no policy for the smoke Job unless a namespace asks for it
+    values: [../values-prod.yaml]
+    template: templates/smoke-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: judges the smoke Job in the listed namespaces only
+    values: [../values-test.yaml]
+    set: {images.smokeNamespaces: [website-test]}
+    template: templates/smoke-jobs.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: vilna-tenancy-smoke-jobs}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - lengthEqual: {path: spec.validations, count: 9}
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: the-smoke
+              expression: >-
+                (request.namespace in ['website-test'] &&
+                has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+                'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
+                object.spec.template.metadata.labels['app.kubernetes.io/name'] ==
+                (request.namespace.endsWith('-test') ?
+                request.namespace.substring(0, size(request.namespace) - 5) :
+                request.namespace) + '-smoke' &&
+                !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
+  - it: leaves exactly the smoke Job to the other policy
+    values: [../values-test.yaml]
+    set: {images.smokeNamespaces: [website-test]}
+    template: templates/load-jobs.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 2}
+      - equal: {path: "spec.matchConditions[1].name", value: not-the-smoke}
+      - matchRegex: {path: "spec.matchConditions[1].expression", pattern: "^!\\(request\\.namespace in \\['website-test'\\]"}
+  - it: denies a wrong smoke Job
+    values: [../values-prod.yaml]
+    set: {images.smokeNamespaces: [website]}
+    template: templates/smoke-jobs.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}

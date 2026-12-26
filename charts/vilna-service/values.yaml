@@ -57,6 +57,23 @@ canary:
   # of the pods. Needs httpRoute.enabled.
   trafficRouting:
     enabled: false
+  # One canary pod without visitors comes first, and only requests with a valid shadow
+  # token reach it. The verification workflow of the repository and an in-cluster smoke
+  # must both pass before canary.steps begin (S37.4, S37.7). Read docs/shadow-canary.md of
+  # the platform before switching it on: the edge and the namespace come first.
+  shadow:
+    enabled: false
+    # `route` is absent by default and needed with enabled: true. `static` is the only
+    # value: two HTTPRoutes of this chart. The plugin of Argo Rollouts cannot do it safely.
+    # `host` is absent by default: the first of httpRoute.hostnames.
+    verify:
+      # `repository` (owner/name, with deployed-verify.yml on main) is needed.
+      deadlineMinutes: 20
+    # `content` is needed: a text that every answer of `paths` must hold. `digestHeader`
+    # names a header in which the service answers with VILNA_IMAGE_DIGEST.
+    smoke:
+      paths: [/]
+      headers: {}
   steps:
     - setWeight: 20
     - pause:
