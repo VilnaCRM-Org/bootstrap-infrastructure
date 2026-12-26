@@ -108,5 +108,5 @@ or `make ci`; GitHub runs it nightly and on demand only. Run one k3d cluster at 
 | `make ci-pr` | `make test`, plus the image build, the security scans and the guard run |
 | `make ci` | `make ci-pr`, plus the mutation tests |
 
-GitHub runs the parts of `make ci-pr` as separate jobs.
+GitHub runs the targets of `make ci-pr` as steps of the joined jobs.
 [CI architecture](ci-architecture.md) describes them.

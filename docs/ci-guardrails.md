@@ -9,12 +9,12 @@ workflow files in [CI architecture](ci-architecture.md).
 | Guard | Local command | What it stops |
 | --- | --- | --- |
 | `Local Battery` | `make ci-guardrails` | A pre-apply guard that refuses a committed stack file, or that accepts a dangerous preview |
-| `Policy` | `make test-policy` | A change of the guard that its tests do not cover |
-| `Structural` | `make test-pulumi && make test-dispatch-guards` | A workflow without pins, minimal rights, a time limit or the dispatch guard |
-| `Secrets Scan` | `make test-secrets` | A committed secret, in every commit of the pull request |
-| `Bandit`, `CodeQL (python)`, `CodeQL (actions)` | `make test-bandit` | Known unsafe patterns in code and workflows |
-| `Dependency Audit`, `Dependency Review` | `make test-deps-security` | A package with a known vulnerability |
-| `Platform tree checks` | `make test-platform-tree && make test-platform-tenancy` | Too many rights for a tenant, an unpinned chart, a wrong Argo CD project |
+| `Unit, policy and coverage` | `make test-policy` | A change of the guard that its tests do not cover |
+| `Python static checks` | `make test-pulumi && make test-dispatch-guards` | A workflow without pins, minimal rights, a time limit or the dispatch guard |
+| `Security scans` | `make test-secrets` | A committed secret, in every commit of the pull request |
+| `Security scans`, `CodeQL (python)`, `CodeQL (actions)` | `make test-bandit` | Known unsafe patterns in code and workflows |
+| `Security scans`, `Dependency Review` | `make test-deps-security` | A package with a known vulnerability |
+| `Platform checks` | `make test-platform-tree && make test-platform-tenancy` | Too many rights for a tenant, an unpinned chart, a wrong Argo CD project |
 
 The names of the required checks are in
 [CI architecture](ci-architecture.md#required-checks).
@@ -30,7 +30,7 @@ See [Contabo provider](contabo-provider.md).
 
 Two required checks keep the guard itself honest, and both run without a secret:
 
-- `Policy` runs its unit tests and requires 100% line coverage of the guard.
+- `make test-policy` runs its unit tests and requires 100% line coverage of the guard.
 - `Local Battery` runs the real command line of the guard in the CI image,
   `scripts/contabo_guard_battery.py`. The committed stack files and a good preview must
   pass. Each bad preview in `tests/fixtures/contabo_guard/` must be refused for its own

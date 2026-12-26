@@ -31,7 +31,7 @@ visitors could see it. Get the credentials first ([Cloudflare Access](cloudflare
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 1 | `platform/addons/admission-policies/values-prod.yaml`: `mode: Deny` and `images.mode: Deny`. Nothing runs in the service namespaces yet, so this is the safest moment ([Changing an environment to Deny](admission-policies.md#changing-an-environment-to-deny)) | The k3d and kind e2e are green on the head of the pull request |
+| 1 | `platform/addons/admission-policies/values-prod.yaml`: `mode: Deny` and `images.mode: Deny`. Nothing runs in the service namespaces yet, so this is the safest moment ([Changing an environment to Deny](admission-policies.md#changing-an-environment-to-deny)) | The k3d e2e is green on the head of the pull request, and the latest nightly kind e2e is green |
 | 2 | `platform/addons/namespaces/values-prod.yaml`: `enabled: true` for `argo-rollouts`, `edge`, `holding-page` and `observability` | The Application `namespaces` is Synced |
 | 3 | `enabled: true` in `values-prod.yaml` of `edge`, `holding-page` and `argo-rollouts` | [Edge](edge.md#enable), steps 2 and 3: two Traefik pods on two nodes, the Gateway `Programmed`, no answer on ports 80 and 443 of the three nodes |
 | 4 | `enabled: true` in `values-prod.yaml` of `monitoring-crds` and `observability`, and `syntheticLoad.prod: true` in `platform/tenancy/tenants/website.yaml` | [Observability](observability.md#enable) |
