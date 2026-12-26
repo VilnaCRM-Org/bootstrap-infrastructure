@@ -48,6 +48,7 @@ tests:
       - equal: {path: spec.postgresql.parameters.log_min_duration_statement, value: 500ms}
       - equal: {path: spec.postgresql.parameters.log_statement, value: ddl}
       - equal: {path: spec.postgresql.parameters.log_connections, value: authorization}
+      - equal: {path: 'spec.postgresql.parameters["pg_stat_statements.track_utility"]', value: "off"}
   - it: three instances in prod, one per node, and a commit waits for one standby
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
     set: {cluster.allowFirstRelease: true}
@@ -265,6 +266,20 @@ tests:
     asserts:
       - lengthEqual: {path: spec.managed.roles, count: 3}
       - equal: {path: "spec.managed.roles[2]", value: {name: users, ensure: present, login: true, passwordSecret: {name: users-login}}}
+  - it: the copy writes the same audit log
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {restore.enabled: true}
+    template: templates/restore.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - isSubset:
+          path: spec.postgresql.parameters
+          content:
+            log_min_duration_statement: 500ms
+            log_connections: authorization
+            log_statement: ddl
+            log_parameter_max_length: "0"
+            log_parameter_max_length_on_error: "0"
   - it: a base backup does not wait for a spread checkpoint
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     template: templates/cluster.yaml

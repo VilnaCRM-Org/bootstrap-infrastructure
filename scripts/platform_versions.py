@@ -962,6 +962,8 @@ def _image_findings(ctx: Context, path: str, addon: Mapping[Any, Any]) -> list[F
         findings.extend(_digest_findings(ctx, image_path, image))
         if isinstance(image.get("name"), str):
             names.append(_image_key(image))
+            if image["name"] in PER_MAJOR_IMAGES:
+                names.append(f"{image['name']}@{image.get('digest')}")
     findings.extend(
         _finding(ctx, "PV011", _join(path, "images"), f"duplicate image name {name!r}")
         for name in sorted({name for name in names if names.count(name) > 1})
@@ -969,12 +971,12 @@ def _image_findings(ctx: Context, path: str, addon: Mapping[Any, Any]) -> list[F
     return findings
 
 
-def _image_index(addon: Mapping[Any, Any]) -> dict[str, Mapping[Any, Any]]:
-    return {
-        _image_key(image): image
+def _named_images(addon: Mapping[Any, Any]) -> list[Mapping[Any, Any]]:
+    return [
+        image
         for image in _as_list(addon.get("images"))
         if isinstance(image, dict) and isinstance(image.get("name"), str)
-    }
+    ]
 
 
 def _chart_bump_findings(
@@ -998,13 +1000,14 @@ def _chart_bump_findings(
 def _image_bump_findings(
     ctx: Context, path: str, head: Mapping[Any, Any], base: Mapping[Any, Any]
 ) -> list[Finding]:
-    base_images = _image_index(base)
     findings = []
-    for name, image in _image_index(head).items():
-        old = base_images.get(name)
-        if old is None or old.get("tag") == image.get("tag"):
+    for image in _named_images(head):
+        name = image["name"]
+        old = [item for item in _named_images(base) if item["name"] == name]
+        if image.get("tag") in [item.get("tag") for item in old]:
             continue
-        if image.get("digest") is not None and image.get("digest") == old.get("digest"):
+        digest = image.get("digest")
+        if digest is not None and digest in [item.get("digest") for item in old]:
             message = f"image {name!r} tag changed but digest did not"
             findings.append(_finding(ctx, "PV009", path, message))
     return findings

@@ -24,6 +24,18 @@ seccompProfile:
   type: RuntimeDefault
 {{- end -}}
 
+{{/* The audit log (S36.43), the same in `pg` and in a restored copy of its data. */}}
+{{- define "databases.auditParameters" -}}
+log_min_duration_statement: 500ms
+# Who connects, and every change of a role or a table.
+log_connections: authorization
+log_statement: ddl
+# No bind values: those can be customer data. A value in the text of a statement, or in the
+# detail of an error, is still logged (docs/databases.md).
+log_parameter_max_length: "0"
+log_parameter_max_length_on_error: "0"
+{{- end -}}
+
 {{/* Labels by which the policies find the pods of the plugin. */}}
 {{- define "databases.pluginLabels" -}}
 app.kubernetes.io/name: plugin-barman-cloud

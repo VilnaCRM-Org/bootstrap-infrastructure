@@ -57,14 +57,9 @@ spec:
       archive_timeout: 60s
       wal_compression: "on"
       pg_stat_statements.track: top
-      log_min_duration_statement: 500ms
-      # Who connects, and every change of a role or a table (S36.43).
-      log_connections: authorization
-      log_statement: ddl
-      # Slow statements without their bind values: those can be customer data. A value that
-      # a service writes into the text of a statement is still logged.
-      log_parameter_max_length: "0"
-      log_parameter_max_length_on_error: "0"
+      # Else the view keeps the text of a statement that sets a password.
+      pg_stat_statements.track_utility: "off"
+      {{- include "databases.auditParameters" . | nindent 6 }}
       {{- toYaml $cluster.parameters | nindent 6 }}
   {{- if $backup.enabled }}
   plugins:

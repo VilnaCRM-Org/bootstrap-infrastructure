@@ -175,7 +175,13 @@ PostgreSQL writes to the log of its pod (S36.43):
 | Every `CREATE`, `ALTER`, `DROP`, `GRANT` and change of a role | `log_statement: ddl` |
 | Every statement above 500 ms | `log_min_duration_statement: 500ms` |
 
-Bind values are never logged. Never write a password into a statement: `ALTER ROLE … PASSWORD
+The lists of bind values are never logged, but **the log can hold customer data**: the detail of
+an error names the values, for example `Key (email)=(…) already exists` or `Failing row contains
+(…)`. Treat the log as personal data. The collector of S9.3 must drop the fields `detail`,
+`context`, `query` and `internal_query` before the log leaves the node. A restored copy writes
+the same audit log.
+
+Never write a password into a statement: `ALTER ROLE … PASSWORD
 '…'` would be logged with it. Passwords change only through the sealed Secret; the operator
 hides its own statement.
 
@@ -338,7 +344,7 @@ One pull request per step, test completely before prod. Refresh the digests in
 | 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
 | 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster | The rows of the chosen time |
-| 6. Services | For user-service, whose namespace must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
+| 6. Services | For user-service, whose namespace must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet, and that also compares the environment and the type of the copied Secret; a decision whether the AppProject of `databases`, which allows all its kinds in that namespace too, gives the copy to an own Application; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
 
 In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
 tries again every 30 seconds; the message goes away when the login is there.

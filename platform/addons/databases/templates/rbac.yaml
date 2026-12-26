@@ -114,7 +114,8 @@ subjects:
 {{- if .Values.backup.enabled }}
 ---
 # Upstream gives the plugin the Secrets of the whole cluster. It needs those of the object
-# store, which it also passes on to the Role that it writes for the instances.
+# store, which it also passes on to the Role that it writes for the instances. Kubernetes cannot
+# limit list and watch to them, so the plugin can also read the logins of this namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:

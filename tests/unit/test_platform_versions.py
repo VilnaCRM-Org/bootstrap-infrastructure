@@ -478,24 +478,51 @@ def test_u26_duplicate_image_name_fails_pv011(tmp_path: Path) -> None:
     assert rules_of(run_data(tmp_path, data)) == ["PV011"]
 
 
+POSTGRES = {
+    "name": "ghcr.io/cloudnative-pg/postgresql",
+    "tag": "19.0-202612070809-trixie",
+    "digest": IMAGE_DIGEST,
+}
+OTHER_DIGEST = "sha256:" + "d" * 64
+
+
 @pytest.mark.parametrize(
-    ("tag", "rules"),
-    [("18.7-202612070809-trixie", []), ("19.1-202612070809-trixie", ["PV011"])],
+    ("tag", "digest", "rules"),
+    [
+        ("18.7-202612070809-trixie", OTHER_DIGEST, []),
+        ("18.7-202612070809-trixie", IMAGE_DIGEST, ["PV011"]),
+        ("19.1-202612070809-trixie", OTHER_DIGEST, ["PV011"]),
+    ],
 )
 def test_postgresql_has_one_pin_per_major_version(
-    tmp_path: Path, tag: str, rules: list[str]
+    tmp_path: Path, tag: str, digest: str, rules: list[str]
 ) -> None:
     """An upgrade and a restore of a time before it need both versions."""
     data = real_doc()
-    new = {
-        "name": "ghcr.io/cloudnative-pg/postgresql",
-        "tag": "19.0-202612070809-trixie",
-        "digest": IMAGE_DIGEST,
-    }
-    _walk(data, ADDON)["images"] = [new, {**new, "tag": tag}]
+    second = {**POSTGRES, "tag": tag, "digest": digest}
+    _walk(data, ADDON)["images"] = [POSTGRES, second]
     assert rules_of(run_data(tmp_path, data)) == rules
-    flat = pv._flatten_addon(_walk(data, ADDON))
+
+
+def test_the_pin_table_shows_both_major_versions() -> None:
+    old = {**POSTGRES, "tag": "18.7-202612070809-trixie", "digest": OTHER_DIGEST}
+    flat = pv._flatten_addon({"images": [POSTGRES, old]})
     assert flat["image ghcr.io/cloudnative-pg/postgresql 19 digest"] == IMAGE_DIGEST
+    assert flat["image ghcr.io/cloudnative-pg/postgresql 18 digest"] == OTHER_DIGEST
+
+
+@pytest.mark.parametrize(
+    ("digest", "rules"), [(IMAGE_DIGEST, ["PV009"]), (OTHER_DIGEST, [])]
+)
+def test_a_new_major_version_needs_a_new_digest(
+    tmp_path: Path, digest: str, rules: list[str]
+) -> None:
+    base = real_doc()
+    _walk(base, ADDON)["images"] = [POSTGRES]
+    head = copy.deepcopy(base)
+    new = {**POSTGRES, "tag": "20.1-202712070809-trixie", "digest": digest}
+    _walk(head, ADDON)["images"] = [new]
+    assert rules_of(run_data(tmp_path, head, base_data=base)) == rules
 
 
 @pytest.mark.parametrize("key", ["Cert_Manager", "x" * 64, "-bad", "bad-", "", 7])

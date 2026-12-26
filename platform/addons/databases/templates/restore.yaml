@@ -60,6 +60,7 @@ spec:
       - hostnossl all all all reject
     parameters:
       io_method: worker
+      {{- include "databases.auditParameters" . | nindent 6 }}
       {{- toYaml .Values.cluster.parameters | nindent 6 }}
 ---
 apiVersion: v1
