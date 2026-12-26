@@ -179,9 +179,9 @@ of the owner. The order matters.
    sees no deletions. Test this case with a real Argo CD first.
 8. Run the drills again, watch test for a week, and repeat the steps for prod.
 
-**To turn it off again**, set `enabled: false`, then delete the StatefulSet `kafka` by hand with an
-[approval](admission-policies.md#deleting-what-holds-data): Argo CD never deletes it. The same holds for
-`valkey-history`. The volumes stay.
+**To turn it off again**, set `enabled: false`. Argo CD then removes everything except the StatefulSet
+`kafka`, which it never deletes. Its network policies are gone too, so delete it at once, with an
+[approval](admission-policies.md#deleting-what-holds-data). The same holds for `valkey-history`. The volumes stay.
 
 ## Alerts
 
