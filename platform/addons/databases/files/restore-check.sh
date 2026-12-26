@@ -6,9 +6,31 @@ set -uo pipefail
 started=$(date +%s)
 failed=0
 
-ask() { # host database statement
+ask_once() { # host database statement
   PGPASSWORD=$(cat "/logins/$2/password") timeout 600 psql -XAtq -v ON_ERROR_STOP=1 \
     "host=$1 user=$2 dbname=$2 sslmode=require connect_timeout=5" -c "$3"
+}
+
+# The operator restarts the copy once, some seconds after its first answer. psql ends with 2
+# when the connection fails or breaks, and only then the statement runs again. A table that
+# cannot be read ends with another number and fails at once. A password that the operator has not
+# set in the copy yet counts as a failed connection too.
+errors=$(mktemp)
+ask() { # host database statement
+  local begin status out waited=
+  begin=$(date +%s)
+  while :; do
+    out=$(ask_once "$@" 2>"$errors")
+    status=$?
+    if [ "$status" != 2 ] || [ $(($(date +%s) - begin)) -ge "${RETRY_SECONDS:-120}" ]; then
+      cat "$errors" >&2
+      printf '%s' "$out"
+      return "$status"
+    fi
+    [ -n "$waited" ] || echo "$1 $2: waiting: $(tail -1 "$errors")" >&2
+    waited=1
+    sleep 2
+  done
 }
 
 # One line per table: name, rows, and a sum over the rows that does not depend on their order.
@@ -29,7 +51,7 @@ summary() { # host database
 }
 
 first=${DATABASES%% *}
-until ask pg-restore-rw "$first" 'select 1' >/dev/null 2>&1; do
+until ask_once pg-restore-rw "$first" 'select 1' >/dev/null 2>&1; do
   if [ $(($(date +%s) - started)) -gt "$WAIT_SECONDS" ]; then
     echo "FAIL: pg-restore does not answer after $WAIT_SECONDS s"
     exit 1

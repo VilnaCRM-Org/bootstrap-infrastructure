@@ -257,6 +257,20 @@ tests:
       - equal: {path: spec.bootstrap.recovery, value: {source: pg, recoveryTarget: {targetTime: "2026-12-23 21:41:53+00"}}}
       - equal: {path: "spec.externalClusters[0].plugin.parameters", value: {barmanObjectName: pg, serverName: pg-19}}
       - notExists: {path: spec.plugins}
+  - it: the copy has the present passwords, also for a time before a change of them
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    set: {restore.enabled: true}
+    template: templates/restore.yaml
+    documentSelector: {path: kind, value: Cluster}
+    asserts:
+      - lengthEqual: {path: spec.managed.roles, count: 3}
+      - equal: {path: "spec.managed.roles[2]", value: {name: users, ensure: present, login: true, passwordSecret: {name: users-login}}}
+  - it: a base backup does not wait for a spread checkpoint
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/cluster.yaml
+    documentSelector: {path: kind, value: ObjectStore}
+    asserts:
+      - equal: {path: spec.configuration.data, value: {compression: gzip, immediateCheckpoint: true}}
   - it: without a time it restores the newest state
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     set: {restore.enabled: true}

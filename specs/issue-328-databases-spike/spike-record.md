@@ -227,6 +227,7 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
   reviews. With the final ones only a deleted primary was tested.
 - No sealed values: the runs used plain Secrets with the same names.
 - No minor update of the operator.
-- The upgrade from 18 to 19 was checked for its rows and checksums, not for the archive. The
+- The upgrade from 18 to 19 was checked for its rows and checksums, not for the archive; the
+  [drill](drill-record.md) did that later. The
   vendor warns that both versions share one archive; the chart therefore gives each major
   version its own.

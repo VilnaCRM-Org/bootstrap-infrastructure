@@ -16,6 +16,9 @@ archive of 18.
 4. A base backup of 18 is completed, and no alert `DatabaseArchiveLag` is firing. The way back
    needs both.
 5. The owner has approved the time. Tell the users of the services.
+6. The services have stopped writing two minutes before the merge. The last seconds of 18 do not
+   reach its archive: the upgrade keeps them, but the way back from `pg-18` does not have them. A
+   segment leaves after at most one minute (`archive_timeout`).
 
 ## Upgrade
 
@@ -32,7 +35,8 @@ After the merge the operator stops the instances, upgrades the primary and makes
 1. The cluster is Ready, and every service answers its readiness probe.
 2. The first base backup in the archive `pg-19` is completed. Until then there is no way to
    restore anything written after the upgrade.
-3. A restore drill of the newest state passes.
+3. A restore drill of the newest state passes. `kubectl get backup` does not list the backups of
+   18 any more; their files are still in `pg-18`.
 4. Put `backup.schedule` back.
 5. Delete the archive `pg-18` by hand after the retention time; nothing expires it.
 

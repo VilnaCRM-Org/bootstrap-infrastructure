@@ -1,7 +1,9 @@
-import base64, boto3, sys
+# Run from the host of the drill: S3_DIR holds the keys of this run, S3_URL is the store.
+import base64, boto3, os, sys
+from botocore.config import Config
 from botocore.exceptions import ClientError
-r = lambda n: open("/s/" + n).read().strip()
-c = boto3.client("s3", endpoint_url="https://s3.store.svc", region_name="auto", aws_access_key_id=r("id"), aws_secret_access_key=r("secret"), verify="/s/ca.crt")
+r = lambda n: open(os.path.join(os.environ["S3_DIR"], n)).read().strip()
+c = boto3.client("s3", endpoint_url=os.environ["S3_URL"], region_name="auto", aws_access_key_id=r("id"), aws_secret_access_key=r("secret"), verify=os.path.join(os.environ["S3_DIR"], "ca.crt"), config=Config(proxies={}, s3={"addressing_style": "path"}))
 k = base64.b64decode(r("sse-key")); s = dict(SSECustomerAlgorithm="AES256", SSECustomerKey=k)
 def tally(bucket, **a):
     out = {}

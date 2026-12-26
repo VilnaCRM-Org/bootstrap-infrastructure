@@ -22,6 +22,13 @@ host=${target#host=}; host=${host%% *}
 user=${target#*user=}; user=${user%% *}
 [ "$PGPASSWORD" = "password-of-$user" ] || exit 8
 [ -e "$FAKE/$host.$user.down" ] && exit 2
+[ "$statement" = "select 1" ] || echo "$statement" >>"$FAKE/asked"
+if [ -e "$FAKE/$host.$user.restarts" ] && [ "$statement" != "select 1" ]; then
+  rm "$FAKE/$host.$user.restarts"
+  echo "half an answer"
+  exit 2
+fi
+[ -e "$FAKE/$host.$user.broken" ] && [[ $statement != *pg_class* ]] && exit 1
 case $statement in
   "select 1") echo 1 ;;
   *pg_class*) cut -d' ' -f1 "$FAKE/$host.$user" 2>/dev/null || true ;;
@@ -59,6 +66,7 @@ def run(tmp_path: Path):
             "DATABASES": "core users",
             "COMPARE": compare,
             "WAIT_SECONDS": wait,
+            "RETRY_SECONDS": "3",
         }
         return subprocess.run(  # nosec B603 B607
             ["bash", str(script)], env=env, capture_output=True, text=True, timeout=60
@@ -116,3 +124,20 @@ def test_a_copy_that_never_starts_fails(run) -> None:
     done = run({**SAME, "pg-restore-rw.core.down": ""}, wait="1")
     assert done.returncode == 1
     assert "pg-restore does not answer after 1 s" in done.stdout
+
+
+@pytest.mark.parametrize("host", ["pg-restore-rw", "pg-rw"])
+def test_a_restart_during_the_check_is_waited_for(run, host: str) -> None:
+    """The operator restarts the copy once, right after its first answer."""
+    done = run({**SAME, f"{host}.users.restarts": ""})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "half an answer" not in done.stdout
+    assert done.stdout.endswith("PASSED\n")
+
+
+def test_a_table_that_cannot_be_read_fails_at_once(run, tmp_path: Path) -> None:
+    done = run({**SAME, "pg-restore-rw.users.broken": ""})
+    assert done.returncode == 1
+    assert "FAIL: users: the restored copy cannot be read" in done.stdout
+    asked = (tmp_path / "bin/asked").read_text(encoding="utf-8")
+    assert asked.count("from public.accounts t") == 1

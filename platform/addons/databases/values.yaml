@@ -22,6 +22,7 @@ cluster:
   # Commits wait for this number of standbys; 0 with one instance.
   synchronousStandbys: 0
   # `preferred` lets two instances share a node; only for the dry run of docs/databases.md.
+  # Change it before `instances`, never together: else the new instance stays Pending.
   antiAffinity: required
   storage:
     size: 10Gi

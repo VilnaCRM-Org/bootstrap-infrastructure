@@ -193,6 +193,9 @@ spec:
       maxParallel: 2
     data:
       compression: gzip
+      # Else PostgreSQL spreads the checkpoint before a backup over 0.9 x checkpoint_timeout,
+      # and every backup waits up to 4.5 minutes. shared_buffers is all that it can write.
+      immediateCheckpoint: true
   instanceSidecarConfiguration:
     env:
       - name: AWS_DEFAULT_REGION

@@ -220,7 +220,11 @@ down meanwhile ([Upgrade PostgreSQL](runbooks/postgres-upgrade.md)). The chart t
    crosses the upgrade.
 3. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
 
-The spike upgraded a small cluster with one instance and did not test the archive afterwards.
+4. `kubectl get backup` no longer lists the backups of 18. The plugin deletes the `Backup` objects
+   that are not in the new archive. The files in `pg-18` stay, and a restore reads them.
+
+The [drill](../specs/issue-328-databases-spike/drill-record.md) did this with one instance,
+restored from both archives, and lost no row.
 
 ## Scale-out path
 
@@ -241,8 +245,26 @@ the first step that removes the cause:
    review of the licence (AGPL-3.0).
 
 Test has one node, and two instances never share a node by default, so `cluster.instances: 2`
-alone leaves the second one Pending. For a dry run set `cluster.antiAffinity: preferred` with it,
-wait for the standby, and set both back. The operator deletes the volume of the second instance.
+alone leaves the second one Pending. **While it is Pending the operator does not replace `pg-1`:**
+in the drill the database stayed down after the loss of that pod. So a dry run takes two changes:
+
+1. Set `cluster.antiAffinity: preferred` alone. `pg-1` restarts. Wait until the cluster is Ready.
+   The running pod keeps its old rule until then, and that rule also keeps other pods away.
+2. Set `cluster.instances: 2` and wait for the standby.
+
+Then set both back in one change. The operator deletes the volume of the second instance.
+
+If the second instance is already Pending, `preferred` does not help any more. Set `instances: 1`,
+and then an operator with cluster access deletes the claim and the pod of `pg-2`, and nothing of
+`pg-1`:
+
+```bash
+kubectl -n databases delete pvc pg-2 --wait=false
+```
+
+```bash
+kubectl -n databases delete pod pg-2 --wait=false
+```
 
 ## Owner steps
 

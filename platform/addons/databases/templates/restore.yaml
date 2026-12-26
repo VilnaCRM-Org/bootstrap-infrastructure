@@ -37,6 +37,17 @@ spec:
         parameters:
           barmanObjectName: pg
           serverName: pg-{{ regexFind "^[0-9]+" $image.tag }}
+  # A copy of a time before a change of a password has the old one. The check, and a person who
+  # copies rows back, use the present ones.
+  managed:
+    roles:
+      {{- range $name, $_ := .Values.databases }}
+      - name: {{ $name }}
+        ensure: present
+        login: true
+        passwordSecret:
+          name: {{ $name }}-login
+      {{- end }}
   storage:
     {{- toYaml .Values.cluster.storage | nindent 4 }}
   resources:

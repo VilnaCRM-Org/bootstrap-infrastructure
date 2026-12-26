@@ -32,6 +32,7 @@ number of rows and a checksum. It never prints a row.
    | --- | --- |
    | `PASSED` | Every database can be read, and without `compare: false` it is the same as `pg` |
    | `FAIL: <database> differs` | The lines after it name the tables: `<` is `pg`, `>` is the copy |
+   | `waiting: …` | The operator restarts the copy once after its first answer. The Job tries again for two minutes |
    | `FAIL: pg-restore does not answer` | The restore did not finish. The log of the pod `pg-restore-1-full-recovery-…` has the cause |
 
    `no target backup found` there means that the time is before the first base backup or outside
@@ -44,6 +45,11 @@ number of rows and a checksum. It never prints a row.
 
 A time before an upgrade of the major version needs the image of that version in `restore.image`
 (`tag` and `digest`). The archive follows from the tag.
+
+The copy gets the present passwords of the services, also for a time before a change of them.
+
+What has been proven, with the times, is in the
+[drill record](../../specs/issue-328-databases-spike/drill-record.md).
 
 ## Real loss
 
