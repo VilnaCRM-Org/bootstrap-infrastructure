@@ -75,6 +75,9 @@ spec:
         r.apiGroups[0] + '/' + r.resources[0] == '/namespaces' &&
         r.verbs.all(v, v == 'get')))
   validations:
+    # Library charts before 0.14.0 name the Job provision-<service>, without a hash (issue
+    # 923). Remove this name for Jobs when no service pins one of them and no such Job is
+    # left: the policy also refuses the change that removes the finalizer of an old Job.
     - expression: >-
         (variables.application == 'observability' &&
         variables.kind in ['rbac.authorization.k8s.io/roles',
@@ -91,11 +94,14 @@ spec:
         variables.service != '' && (
         (variables.kind in ['/configmaps', 'batch/jobs'] &&
         object.metadata.name == variables.provision) ||
+        (variables.kind == 'batch/jobs' &&
+        object.metadata.name.matches('^' + variables.provision + '-[0-9a-f]{10}$')) ||
         (variables.kind == 'bitnami.com/sealedsecrets' &&
         object.metadata.name == 'kafka-user-' + variables.service))
       message: >-
-        a release other than kafka may write only the ConfigMap and the Job
-        provision-<service> and the SealedSecret kafka-user-<service> of its own service here
+        a release other than kafka may write only the ConfigMap provision-<service>, the Job
+        provision-<service>-<10 hex characters> (with library charts before 0.14.0
+        provision-<service>) and the SealedSecret kafka-user-<service> of its own service here
       reason: Forbidden
     - expression: >-
         variables.kind != 'batch/jobs' || (

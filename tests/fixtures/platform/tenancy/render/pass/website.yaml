@@ -266,7 +266,7 @@ objects:
         count/configmaps: '20'
         count/secrets: '20'
         count/services: '10'
-        count/jobs.batch: '10'
+        count/jobs.batch: '20'
         pods: '10'
         services.loadbalancers: '0'
         services.nodeports: '0'

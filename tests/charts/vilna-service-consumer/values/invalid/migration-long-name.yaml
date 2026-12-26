@@ -1,6 +1,6 @@
-# expect-error: is too long for the migration Job
+# expect-error: is too long for the migration Job <name>-migrate-<10 characters>; use at most 44 characters
 vilna-service:
-  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   image:
     repository: ghcr.io/vilnacrm-org/user-service
     digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
