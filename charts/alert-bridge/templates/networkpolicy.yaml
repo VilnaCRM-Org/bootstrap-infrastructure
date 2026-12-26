@@ -1,0 +1,81 @@
+{{- if .Values.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  labels:
+    {{- include "alert-bridge.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# The program asks nobody for a password, so this is its only access control: an alert can
+# stop a flag. Each port has its own senders. Kubelet probes come from the node, which
+# kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alert-bridge
+  labels:
+    {{- include "alert-bridge.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "alert-bridge.selector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: vmalertmanager}
+      ports:
+        - {protocol: TCP, port: 8080}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: vmagent}
+      ports:
+        - {protocol: TCP, port: 8081}
+    {{- range .Values.drillNamespaces }}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ . }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: restore-drill}
+      ports:
+        - {protocol: TCP, port: 8082}
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: vmsingle}
+      ports:
+        - {protocol: TCP, port: 8428}
+    {{- if .Values.logs.enabled }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: logs}
+      ports:
+        - {protocol: TCP, port: 9428}
+    {{- end }}
+    # api.github.com. NetworkPolicy knows no host names.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.networkPolicy.externalExcept | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 443}
+{{- end }}

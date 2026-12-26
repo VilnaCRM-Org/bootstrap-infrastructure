@@ -23,7 +23,8 @@ kubectl describe nodes | grep -A 8 'Allocated resources'
 `NodeCpuSteal`, `NodeMemoryLow` and `NodeDiskLow` report a node that is short of something now, and `NodeDiskGrow` a disk above
 70 %. The requests need no weekly check: `make test-platform-tenancy` refuses every pull request that would lift them above these
 limits ([numbers](../observability.md#memory)). So when a new add-on or service does not fit, first look for a pod that
-requests far more than it uses. That is cheaper.
+requests far more than it uses. That is cheaper. The same limits as an alert on the live cluster, `RequestsGrow`, are built and
+[off](../observability.md#capacity).
 
 ## Which way
 

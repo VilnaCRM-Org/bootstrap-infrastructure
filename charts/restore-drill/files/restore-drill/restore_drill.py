@@ -10,6 +10,10 @@ the existence is checked. At least one table must have been compared.
 
 Exit codes: 0 every database passed, 1 not, 2 usage. Only the standard library is used,
 and neither a password nor a row is printed.
+
+With ``--report`` the verdict also goes to alert-bridge, which writes it into a public
+issue (docs/alert-bridge.md). So the report names each database and whether it passed;
+how many rows it has, and what is wrong, stays in the log of the Job.
 """
 
 from __future__ import annotations
@@ -132,8 +136,14 @@ def came_back_empty(before: State, restored: State, after: State) -> list[str]:
     ]
 
 
-def judge(work: Path, databases: Sequence[str], alone: bool) -> bool:
-    """Print one line per database, and one per problem; return whether all passed."""
+def judge(
+    work: Path, databases: Sequence[str], alone: bool, lines: list[str] | None = None
+) -> bool:
+    """Print one line per database, and one per problem; return whether all passed.
+
+    ``lines`` gets what a public report may say.
+    """
+    lines = [] if lines is None else lines
     passed, checked = True, 0
     for name in databases:
         restored = read_state(work / RESTORED / f"{name}.tsv")
@@ -144,6 +154,7 @@ def judge(work: Path, databases: Sequence[str], alone: bool) -> bool:
             after = read_state(work / SOURCE_AFTER / f"{name}.tsv")
             problems, equal = compare(before, restored, after)
         rows = sum(count for count, _ in restored.tables.values())
+        lines.append(f"{'FAIL' if problems else 'PASS'} {name}")
         print(
             f"{'FAIL' if problems else 'PASS'} {name}: {len(restored.tables)} tables, "
             f"{rows} rows, {equal} {'read' if alone else 'equal to the source'}"
@@ -155,6 +166,7 @@ def judge(work: Path, databases: Sequence[str], alone: bool) -> bool:
         passed, checked = passed and not problems, checked + equal
     if checked == 0:
         print("FAIL no table was checked, so the drill proves nothing")
+        lines.append("FAIL no table was checked")
     return passed and checked > 0
 
 
@@ -269,21 +281,48 @@ def run_restore(drill: Drill, args: argparse.Namespace) -> bool:
     return True
 
 
+def send(drill: Drill, address: str, report: dict[str, Any]) -> None:
+    """Send the report to alert-bridge. A lost one never changes the verdict.
+
+    The alert RestoreDrillMissing tells about a report that did not arrive.
+    """
+    request = urllib.request.Request(  # noqa: S310  # nosec B310 - from the chart
+        address, data=json.dumps(report).encode(), method="POST"
+    )
+    for _ in range(API_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(request, timeout=90):  # noqa: S310  # nosec B310
+                print("the report was sent")
+                return
+        except OSError as error:
+            reason = type(error).__name__
+            drill.sleep(POLL_SECONDS)
+    print(f"note: the report was not sent ({reason})")
+
+
 def run_verdict(drill: Drill, args: argparse.Namespace) -> bool:
     """Judge the drill, delete the scratch cluster and return whether it passed."""
     result = json.loads((args.work / "restore.json").read_text(encoding="utf-8"))
+    lines: list[str] = []
     if "error" in result:
         print(f"FAIL {result['error']}")
+        lines.append("FAIL the restore")
         passed = False
     else:
         print(f"restored in {result['seconds']} seconds")
-        passed = judge(args.work, args.databases, alone=args.alone)
+        passed = judge(args.work, args.databases, args.alone, lines)
     metadata = json.loads(args.cluster.read_text(encoding="utf-8"))["metadata"]
     try:
         remove(drill, f"{CLUSTERS.format(metadata['namespace'])}/{metadata['name']}")
     except DrillError as error:
         print(f"FAIL {error}")
+        lines.append("FAIL the removal of the scratch cluster")
         passed = False
+    if args.report:
+        report = {"drill": args.drill, "passed": passed, "lines": lines}
+        if "seconds" in result:
+            report["seconds"] = result["seconds"]
+        send(drill, args.report, report)
     print("restore drill passed" if passed else "restore drill FAILED")
     return passed
 
@@ -314,6 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
         item.add_argument("--work", type=Path, required=True)
         item.add_argument("--cluster", type=Path, required=True)
     item.add_argument("--alone", action="store_true", help="there is no source")
+    item.add_argument("--report", default="", help="address of alert-bridge")
+    item.add_argument("--drill", default="", help="the name in the report")
     item.add_argument("databases", nargs="+")
     item = commands.choices["restore"]
     item.add_argument("--age-hours", type=int, default=0)

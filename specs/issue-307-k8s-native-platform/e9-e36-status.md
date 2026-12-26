@@ -16,14 +16,14 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S9.1 (#468) Metrics store | Done | On in test and prod. The issue can be closed |
 | S9.2 (#469) Rules and Alertmanager | Done | The issue can be closed. The receiver is S36.17 |
 | S9.3 (#470) VictoriaLogs and Vector | Waits | For the first backend. The website writes no log that an alert needs |
-| S9.4 (#471) alert-bridge | Waits | S9.3, S37.2 and the App `vilna-dispatch`. It is a Rust service of its own |
+| S9.4 (#471) alert-bridge | Code done, off | [Alert bridge](../../docs/alert-bridge.md): the program, its chart and the route, proven with the real vmalert and Alertmanager against a made-up GitHub. Open: the App of the owner, the published image, the add-on, and one real alert in test. The count of log lines needs the log store of pull request 925 |
 | S9.5 (#472) Interim AWS alert path | Closed | Superseded by ADR-47 |
 | S9.6 (#473) Flag relay and `flags-lint` | Partly done | This pull request: the relay as the add-on `flags`, off ([guide](../../docs/feature-flags.md)). Open: the switch-on, and `flags-lint` in the service repositories |
-| S9.7 (#474) Guardrails and `flag-kill` | Waits | S9.4 and S9.6 |
-| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. The [uptime page](../../docs/uptime-page.md) (pull request 907) asks prod each minute, but from the test cluster at the same provider; it sends no message. Open: a check each minute from outside Contabo (account of the owner), and the k6 probes in the cluster, one request for each route and minute. The removal of EMF belongs to the PHP services |
+| S9.7 (#474) Guardrails and `flag-kill` | Code done, off | The alert `FlagGuardrailBroken` starts `flag-kill.yml` through the bridge, 102 seconds after the first error in the proof. The workflow is in pull request 927. Open: the second App, an owner decision, and one real kill |
+| S9.8 (#475) External probes | Partly done | Outside probe: `Contabo Site Probe`, every 30 minutes, opens an issue. CPU steal: `NodeCpuSteal`, this pull request. The [uptime page](../../docs/uptime-page.md) (pull request 907) asks prod each minute, but from the test cluster at the same provider; it sends no message. Open: a check each minute from outside Contabo (account of the owner), and the switch of the [probes in the cluster](../../docs/observability.md#probes), which are built with the blackbox exporter instead of k6, because the admission policies refuse a CronJob. The removal of EMF belongs to the PHP services |
 | S9.9 (#476) Synthetic load | Partly done | Not touched here, by the task. The load of a canary is merged. Since pull request 898 the platform allows the load all the time in test. Open: the `website` repository must switch it on, then the proof that the rules show it and the proof in the off-peak window |
-| S9.10 (#477) Exposure ladder | Waits | S9.6 |
-| S9.11 (#478) Restore-drill reports | Waits | S9.4 and the databases |
+| S9.10 (#477) Exposure ladder | Mostly done | The [template](../../.github/PULL_REQUEST_TEMPLATE/flag-ladder.md), the [steps](../../docs/feature-flags.md#expose-a-feature) and an example that the linter of pull request 927 accepts, and refuses with a skipped step or without the record. Open: the test in k3d with the relay for a whole ladder, and the signed record of S36.44 |
+| S9.11 (#478) Restore-drill reports | Code done, off | The drill sends its verdict to the bridge, which writes the issue and feeds `RestoreDrillFailed` and `RestoreDrillMissing`. Open: with S9.4, and a real drill |
 | S9.12 (#479) Saturation of the monitoring | Done for the metrics | This pull request: memory, lost data, failing rules and notifications; disk and volume existed. The logs follow with S9.3 |
 
 ## E36 Parity
@@ -35,7 +35,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.3 (#685) Cross-service e2e | Waits | The backends |
 | S36.4 (#686) Prod smoke and content probe | Partly done | `scripts/prod_watch.py` checks the commit that prod serves after a release. The [uptime page](../../docs/uptime-page.md) asks prod each minute for a marker text, but it aborts no canary and sends no message. Open: the smoke Job, and a probe that rolls a canary back |
 | S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
-| S36.6 (#688) Canary signal at low traffic | Partly done | The canary reads the edge and the synthetic load. Without data it pauses, never passes, and fires `CanaryNeedsAttention`. In prod the release workflow ends a canary that is still paused after about an hour: it puts the release before back and holds the next ones, unless the release is itself a rollback or nothing older exists. In test it only pauses. Open: the abort inside the cluster, by the reaper of S37.4; see the decisions |
+| S36.6 (#688) Canary signal at low traffic | Partly done | The canary reads the edge and the synthetic load. Without data it pauses, never passes, and fires `CanaryNeedsAttention`. In prod the release workflow ends a canary that is still paused after about an hour: it puts the release before back and holds the next ones, unless the release is itself a rollback or nothing older exists. In test it only pauses. Open: the abort inside the cluster, by the reaper of S37.4; see the decisions. Visitor latency with little traffic: a [proposal](canary-low-traffic.md) with its simulated false-alarm rate, nothing changed |
 | S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
 | S36.8 (#690) Rate limit and country block | Needed now, needs a decision | Tried in Traefik, measured and withdrawn: its limit forgets a visitor after about 3 seconds of rest and lets the full burst through again, so it cannot hold the 10000 requests in 5 minutes of the story. Both belong to Cloudflare, see below. Until then `TrafficFlood` reports a flood and stops nothing |
 | S36.9 (#691) HTTPS and TLS floor | Closed | |
@@ -51,7 +51,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, and one for the CRM, rendered by the add-on for each entry of `services` and not by the library chart (amendment of ADR-31, accepted on 2026-12-24). A check fails for a deployed service without a dashboard. The duration of a deploy is the time of the sync of Argo CD, without the canary after it. Open: a look at the panel with real data |
 | S36.20 (#702) Previews | Waits | The frontends |
 | S36.21 (#703) Account baseline | Waits | S36.16; the AWS part is a proposed drop |
-| S36.22 (#704) Control-plane alerts | Waits | A receiver (S36.17). The Cloudflare notifications are a change of `pulumi/clusters` of its own |
+| S36.22 (#704) Control-plane alerts | Code done, off | The [Cloudflare audit check](../../docs/cloudflare-audit.md) with replayed, made-up events. The backup alerts are in pull request 905. Open: the read-only token of the owner, and a proof with a real event |
 | S36.23 (#705) Watchdog outside | Prepared, not live | This pull request: the alert `Heartbeat` and its receiver. The sealed address needs the same change of the checks as S36.17. Owner: an account at a monitor, and an uptime check on the website. The [uptime page](../../docs/uptime-page.md) asks prod from the test cluster, but it sends no message now, and an outage of Contabo takes it too |
 | S36.24 (#706) MFA and no static keys | Waits | The owner checks the accounts |
 | S36.25 (#707) Drift of `pulumi/clusters` | Done | Merged. The issue can be closed after a look at its criteria |
@@ -63,7 +63,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.31 (#713) Pins of workflows | Done | This pull request: one rule for workflows, reusable workflows and local actions, and the weekly updates of Dependabot |
 | S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |
 | S36.33 (#715) Runner image on GHCR | Proposed drop | |
-| S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts, node loss, the restore of etcd and PostgreSQL, site loss, k3s upgrade, the grow rule and the [inventory](../../docs/runbooks/README.md) with its check. [A failed certificate](../../docs/runbooks/failed-certificate.md) too. Open: live drills |
+| S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts, node loss, the restore of etcd and PostgreSQL, site loss, k3s upgrade, the grow rule and the [inventory](../../docs/runbooks/README.md) with its check. [A failed certificate](../../docs/runbooks/failed-certificate.md) too. [Promote, hold and roll back](../../docs/runbooks/release.md) and [a stuck application](../../docs/runbooks/stuck-application.md) as well, and the check demands them. Open: three live drills |
 | S36.35 (#717) Security baseline document | Done | This pull request: [the document](../../docs/platform-security-baseline.md), a checklist and a register of the controls with evidence |
 | S36.36 (#718) Rotation and expiry | Done, dates open | This pull request: a register of names and dates, and a weekly check that fails 30 days or more before a date. Owner: the real dates. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
 | S36.37 (#719) Evidence collector | Done | This pull request: one file for each layer every month. Its AWS part is a proposed drop |
@@ -117,3 +117,20 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
    that enough, and may a paused canary in test wait for a person? The story asks for an abort inside
    the cluster.
 10. The proposed drops.
+
+Decisions of the alert bridge and the parts that came with it, all of them off until then:
+
+11. **Issues in the public repository?** Recommended: yes, without lines of the logs, as it is built. A private repository would
+    allow the lines, and needs its own installation of the App.
+12. **May an alert stop a flag by itself?** It needs an App with `Actions: write`, which can start, cancel and re-run every
+    workflow of this repository. Recommended: yes for test, and for prod after one real kill in test. Without it a person starts
+    `flag-kill.yml`, and the issue says so.
+13. **The namespace `alert-bridge` instead of `observability`,** as the architecture says. Recommended: accept. The operator of
+    the metrics reads Secrets in `observability`, and would see the key of the App.
+14. **The blackbox exporter instead of k6** for the probes in the cluster (S9.8). Recommended: accept.
+15. **A monitor at another provider** for the check from outside each minute (S9.8, S36.23). Needs an account.
+16. **A ClusterRole that lists all pods** for the capacity alert (S38.11). Recommended: not now. The check of every pull request
+    holds the same limits.
+17. **The Cloudflare audit check** (S36.22): create the read-only token and turn it on. Recommended: yes.
+18. **Visitor latency of a canary** (S36.6): look at the failed AnalysisRun of 2026-12-25 first, then decide the
+    [proposal](canary-low-traffic.md).

@@ -178,7 +178,9 @@ def undrawn(root: Path, renders: Mapping[str, str]) -> list[str]:
 
 
 def _render(args: argparse.Namespace, addon: str, env: str, runner: pt.Runner) -> str:
-    return pt.render_enabled_addon(args.root, addon, env, args.helm, runner)
+    return pt.render_enabled_addon(
+        args.root, addon, env, args.helm, runner, args.values or ()
+    )
 
 
 def _cmd_rules(args: argparse.Namespace, runner: pt.Runner) -> int:
@@ -218,6 +220,12 @@ def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:
     commands.add_parser("lint").set_defaults(run=_cmd_lint)
     for command in commands.choices.values():
         command.add_argument("--helm", required=True)
+        command.add_argument(
+            "--values",
+            type=Path,
+            nargs="*",
+            help="more values, to test what every environment has off",
+        )
         command.add_argument("--root", type=Path, default=pt.DEFAULT_ROOT)
     args = parser.parse_args(argv)
     try:

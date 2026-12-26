@@ -1,0 +1,467 @@
+//! The whole program against a made-up GitHub, metrics store and log store.
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    thread,
+};
+
+use alert_bridge::{
+    evidence::Sources,
+    github::App,
+    http_agent,
+    kill::Killer,
+    server::{Bridge, Trouble, Work},
+};
+use aws_lc_rs::{
+    encoding::AsDer,
+    rsa::{KeyPair, KeySize},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use tiny_http::{Response, Server};
+
+/// Everything the fake got: method, path with query, body.
+type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
+
+struct World {
+    address: String,
+    seen: Seen,
+    issues: Arc<Mutex<Vec<Value>>>,
+    /// Paths that answer 500.
+    broken: Arc<Mutex<Vec<&'static str>>>,
+    /// New issues do not show in the list yet.
+    slow_list: Arc<Mutex<bool>>,
+    logs: Arc<Mutex<&'static str>>,
+}
+
+const RESULT: &str = r#"{"status":"success","data":{"resultType":"vector","result":[
+    {"metric":{"service":"website","instance":"10.42.0.7:9100"},"value":[1,"0.25"]}]}}"#;
+const COUNTS: &str = "{\"container\":\"web\",\"level\":\"error\",\"lines\":\"12\"}\n";
+
+fn world() -> World {
+    let server = Server::http("127.0.0.1:0").unwrap();
+    let world = World {
+        address: format!("http://{}", server.server_addr()),
+        seen: Arc::default(),
+        issues: Arc::default(),
+        broken: Arc::default(),
+        slow_list: Arc::default(),
+        logs: Arc::new(Mutex::new(COUNTS)),
+    };
+    let (seen, issues) = (world.seen.clone(), world.issues.clone());
+    let (broken, slow, logs) = (world.broken.clone(), world.slow_list.clone(), world.logs.clone());
+    thread::spawn(move || {
+        for mut request in server.incoming_requests() {
+            let mut body = String::new();
+            request.as_reader().read_to_string(&mut body).unwrap();
+            let (method, url) = (request.method().to_string(), request.url().to_owned());
+            seen.lock().unwrap().push((method.clone(), url.clone(), body.clone()));
+            let path = url.split('?').next().unwrap();
+            let last = path.rsplit('/').next().unwrap();
+            let sent = || serde_json::from_str::<Value>(&body).unwrap();
+            let mut issues = issues.lock().unwrap();
+            let (status, answer) = if broken.lock().unwrap().iter().any(|part| path.contains(part))
+            {
+                (500, "a secret text of the server".to_owned())
+            } else if path.ends_with("/access_tokens") {
+                (201, json!({"token": "made-up"}).to_string())
+            } else if path == "/api/v1/query" {
+                (200, RESULT.to_owned())
+            } else if path == "/select/logsql/query" {
+                (200, logs.lock().unwrap().to_owned())
+            } else if last == "dispatches" {
+                (204, String::new())
+            } else if last == "comments" {
+                (201, "{}".to_owned())
+            } else if method == "GET" && last == "issues" {
+                let open = url.contains("state=open");
+                let hidden = *slow.lock().unwrap();
+                let list: Vec<_> = issues
+                    .iter()
+                    .filter(|issue| !hidden && (!open || issue["state"] == "open"))
+                    .collect();
+                (200, json!(list).to_string())
+            } else if method == "POST" && last == "issues" {
+                let new = sent();
+                let issue = json!({
+                    "number": issues.len() + 1, "state": "open", "title": new["title"],
+                    "body": new["body"], "labels": [{"name": new["labels"][0]}],
+                });
+                issues.push(issue.clone());
+                (201, issue.to_string())
+            } else {
+                let issue = &mut issues[last.parse::<usize>().unwrap() - 1];
+                if method == "PATCH" {
+                    issue["body"] = sent()["body"].clone();
+                }
+                (200, issue.to_string())
+            };
+            let _ = request.respond(Response::from_string(answer).with_status_code(status));
+        }
+    });
+    world
+}
+
+/// A new key for the tests, never stored anywhere else.
+fn credentials(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("alert-bridge-{}-{name}", std::process::id()));
+    fs::create_dir_all(&path).unwrap();
+    let key = KeyPair::generate(KeySize::Rsa2048).unwrap();
+    let der: aws_lc_rs::encoding::Pkcs8V1Der = key.as_der().unwrap();
+    let title = "PRIVATE KEY";
+    let pem = format!(
+        "-----BEGIN {title}-----\n{}\n-----END {title}-----\n",
+        STANDARD.encode(der.as_ref())
+    );
+    fs::write(path.join("private-key"), pem).unwrap();
+    fs::write(path.join("app-id"), "1\n").unwrap();
+    fs::write(path.join("installation-id"), "2\n").unwrap();
+    path
+}
+
+fn bridge(world: &World, name: &str, kill: bool) -> Bridge {
+    let app = |repository: &str| App {
+        api: world.address.clone(),
+        owner: "example".to_owned(),
+        repository: repository.to_owned(),
+        credentials: credentials(name),
+        agent: http_agent(5),
+    };
+    Bridge {
+        environment: "test".to_owned(),
+        app: app("issues-here"),
+        sources: Sources {
+            metrics: world.address.clone(),
+            logs: Some(world.address.clone()),
+            log_lines: false,
+            agent: http_agent(5),
+        },
+        work: Mutex::new(Work {
+            killer: Killer::new(kill.then(|| app("platform"))),
+            ..Work::default()
+        }),
+        numbers: Mutex::default(),
+    }
+}
+
+fn group(status: &str, labels: Value) -> Vec<u8> {
+    json!({
+        "version": "4",
+        "alerts": [{
+            "status": status,
+            "labels": labels,
+            "annotations": {"summary": "Too many errors from 10.42.0.9 ``` token=hunter2"},
+            "startsAt": "2026-12-26T10:00:00.123Z",
+            "endsAt": "0001-01-01T00:00:00Z",
+            "generatorURL": "http://vmalert.example/q?expr=errors%7Bservice%3D%22website%22%7D+%3E+0",
+        }],
+    })
+    .to_string()
+    .into_bytes()
+}
+
+fn errors(status: &str) -> Vec<u8> {
+    group(status, json!({"alertname": "ErrorBudgetBurnFast", "service": "website"}))
+}
+
+impl World {
+    fn issue(&self, number: usize) -> (String, String) {
+        let issue = self.issues.lock().unwrap()[number - 1].clone();
+        let text = |name: &str| issue[name].as_str().unwrap().to_owned();
+        (text("title"), text("body"))
+    }
+
+    fn count(&self, method: &str, end: &str) -> usize {
+        let seen = self.seen.lock().unwrap();
+        seen.iter().filter(|(m, url, _)| m == method && url.ends_with(end)).count()
+    }
+}
+
+#[test]
+fn an_alert_opens_one_issue_with_the_result_and_the_logs() {
+    let world = world();
+    let bridge = bridge(&world, "one", false);
+    for _ in 0..3 {
+        bridge.alerts(&errors("firing")).unwrap();
+    }
+    assert_eq!(world.issues.lock().unwrap().len(), 1);
+    assert_eq!(world.count("POST", "/comments"), 0);
+    let (title, body) = world.issue(1);
+    assert_eq!(title, "[test] ErrorBudgetBurnFast: website");
+    for part in [
+        "**It fires.**",
+        "since 2026-12-26T10:00:00Z {alertname=\"ErrorBudgetBurnFast\", service=\"website\"}",
+        "Query: errors{service=\"website\"} > 0",
+        "{service=\"website\"} 0.25",
+        "15 minutes: 12 lines, container web, level error",
+    ] {
+        assert!(body.contains(part), "{part} is not in {body}");
+    }
+    for part in ["hunter2", "10.42.0.", "vmalert.example", "made-up"] {
+        assert!(!body.contains(part), "{part} is in {body}");
+    }
+    // Three blocks, so the backticks of the summary ended none.
+    assert_eq!(body.matches("```").count(), 6);
+    let seen = world.seen.lock().unwrap();
+    let query = &seen.iter().find(|(_, url, _)| url == "/select/logsql/query").unwrap().2;
+    assert!(query.contains("website-test"), "{query}");
+}
+
+#[test]
+fn the_token_is_limited_to_one_repository_and_one_right() {
+    let world = world();
+    let bridge = bridge(&world, "token", true);
+    let labels = json!({"alertname": "FlagGuardrailBroken", "service": "website",
+        "flag": "website.hero", "action": "flag-kill", "namespace": "observability"});
+    bridge.alerts(&group("firing", labels)).unwrap();
+    let seen = world.seen.lock().unwrap();
+    let asked: Vec<Value> = seen
+        .iter()
+        .filter(|(_, url, _)| url == "/app/installations/2/access_tokens")
+        .map(|(_, _, body)| serde_json::from_str(body).unwrap())
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            json!({"repositories": ["platform"], "permissions": {"actions": "write"}}),
+            json!({"repositories": ["issues-here"], "permissions": {"issues": "write"}}),
+        ]
+    );
+}
+
+#[test]
+fn failing_evidence_is_noted_and_the_issue_still_opens() {
+    let world = world();
+    world.broken.lock().unwrap().extend(["/api/v1/query", "/select/logsql"]);
+    bridge(&world, "evidence", false).alerts(&errors("firing")).unwrap();
+    let body = world.issue(1).1;
+    assert!(body.contains("The evidence query failed: the metrics store answers HTTP 500."));
+    assert!(body.contains("The log query failed: the log store answers HTTP 500."));
+    assert!(!body.contains("a secret text"));
+}
+
+#[test]
+fn an_answer_that_is_not_understood_is_noted_too() {
+    let world = world();
+    *world.logs.lock().unwrap() = "no json";
+    bridge(&world, "strange", false).alerts(&errors("firing")).unwrap();
+    assert!(world.issue(1).1.contains("the answer of the log store is not understood"));
+}
+
+#[test]
+fn lines_of_the_log_are_shown_only_when_turned_on_and_are_cleaned() {
+    let world = world();
+    *world.logs.lock().unwrap() =
+        "{\"_time\":\"T1\",\"level\":\"error\",\"_msg\":\"no route password=hunter2\"}\n";
+    let mut bridge = bridge(&world, "lines", false);
+    bridge.sources.log_lines = true;
+    bridge.alerts(&errors("firing")).unwrap();
+    let body = world.issue(1).1;
+    assert!(body.contains("T1 error no route password=[hidden]"), "{body}");
+}
+
+#[test]
+fn the_end_is_noted_and_a_new_start_tells_the_followers() {
+    let world = world();
+    let bridge = bridge(&world, "end", false);
+    bridge.alerts(&errors("firing")).unwrap();
+    bridge.alerts(&errors("resolved")).unwrap();
+    assert!(world.issue(1).1.contains("**It has ended.**"));
+    bridge.alerts(&errors("firing")).unwrap();
+    assert!(world.issue(1).1.contains("It happened 2 times"));
+    assert_eq!(world.count("POST", "/comments"), 1);
+    assert_eq!(world.issues.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_closed_issue_stays_closed_and_an_end_opens_nothing() {
+    let world = world();
+    let bridge = bridge(&world, "closed", false);
+    bridge.alerts(&errors("resolved")).unwrap();
+    assert!(world.issues.lock().unwrap().is_empty());
+    bridge.alerts(&errors("firing")).unwrap();
+    world.issues.lock().unwrap()[0]["state"] = json!("closed");
+    bridge.alerts(&errors("firing")).unwrap();
+    assert_eq!(world.issues.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_new_issue_that_is_not_in_the_list_yet_is_not_opened_twice() {
+    let world = world();
+    *world.slow_list.lock().unwrap() = true;
+    let bridge = bridge(&world, "slow", false);
+    bridge.alerts(&errors("firing")).unwrap();
+    bridge.alerts(&errors("firing")).unwrap();
+    assert_eq!(world.issues.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_mark_that_somebody_else_wrote_further_down_does_not_count() {
+    let world = world();
+    let mark = r#"<!-- alert-bridge {"key":"test/ErrorBudgetBurnFast/website","bad":true,"times":1,"at":1} -->"#;
+    world.issues.lock().unwrap().push(json!({
+        "number": 1, "state": "open", "title": "x", "body": format!("quote:\n{mark}"),
+        "labels": [{"name": "alert"}],
+    }));
+    bridge(&world, "mark", false).alerts(&errors("firing")).unwrap();
+    assert_eq!(world.issues.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn a_broken_guardrail_starts_the_kill_once() {
+    let world = world();
+    let bridge = bridge(&world, "kill", true);
+    let labels = json!({"alertname": "FlagGuardrailBroken", "service": "website",
+        "flag": "website.hero", "action": "flag-kill", "namespace": "observability"});
+    bridge.alerts(&group("firing", labels.clone())).unwrap();
+    bridge.alerts(&group("firing", labels.clone())).unwrap();
+    bridge.alerts(&group("resolved", labels)).unwrap();
+    let path = "/repos/example/platform/actions/workflows/flag-kill.yml/dispatches";
+    let seen = world.seen.lock().unwrap();
+    let sent: Vec<_> = seen.iter().filter(|(_, url, _)| url == path).collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(&sent[0].2).unwrap(),
+        json!({"ref": "main", "inputs": {
+            "repository": "website", "experiment": "website.hero", "environment": "test",
+            "reason": "A guardrail of website.hero is broken in test.",
+        }})
+    );
+    // Before the issue, which matters less.
+    let place = |end: &str| seen.iter().position(|(m, url, _)| m == "POST" && url.ends_with(end));
+    assert!(place("/dispatches") < place("/issues"));
+}
+
+#[test]
+fn a_kill_that_did_not_start_is_noted_and_asked_again() {
+    let world = world();
+    world.broken.lock().unwrap().push("/dispatches");
+    let bridge = bridge(&world, "again", true);
+    let labels = json!({"alertname": "FlagGuardrailBroken", "service": "website",
+        "flag": "website.hero", "action": "flag-kill", "namespace": "observability"});
+    for _ in 0..2 {
+        let result = bridge.alerts(&group("firing", labels.clone()));
+        assert_eq!(
+            result,
+            Err(Trouble::Later("GitHub refused the dispatch (HTTP 500)".to_owned()))
+        );
+    }
+    assert_eq!(world.count("POST", "/dispatches"), 2);
+    assert!(world.issue(1).1.contains("Flag Kill was not started"));
+    assert!(bridge.metrics().contains("alert_bridge_failures_total{target=\"kill\"} 2"));
+}
+
+#[test]
+fn without_the_right_to_kill_the_issue_says_so() {
+    let world = world();
+    let labels = json!({"alertname": "FlagGuardrailBroken", "service": "website",
+        "flag": "website.hero", "action": "flag-kill", "namespace": "observability"});
+    bridge(&world, "nokill", false).alerts(&group("firing", labels)).unwrap();
+    assert_eq!(world.count("POST", "/dispatches"), 0);
+    assert!(world.issue(1).1.contains("Start Flag Kill by hand."));
+}
+
+#[test]
+fn a_rule_of_another_service_kills_nothing() {
+    let world = world();
+    let labels = json!({"alertname": "FlagGuardrailBroken", "service": "website",
+        "flag": "website.hero", "action": "flag-kill", "namespace": "crm-test"});
+    let bridge = bridge(&world, "foreign", true);
+    bridge.alerts(&group("firing", labels)).unwrap();
+    assert!(bridge.metrics().contains("alert_bridge_failures_total{target=\"kill\"} 1"));
+    assert_eq!(world.count("POST", "/dispatches"), 0);
+    let (title, body) = world.issue(1);
+    assert_eq!(title, "[test] FlagGuardrailBroken: website.hero");
+    assert!(body.contains("the rule belongs to another service than the flag"));
+}
+
+#[test]
+fn an_ordinary_alert_kills_nothing() {
+    let world = world();
+    let labels = json!({"alertname": "X", "service": "website", "flag": "website.hero"});
+    bridge(&world, "ordinary", true).alerts(&group("firing", labels)).unwrap();
+    assert_eq!(world.count("POST", "/dispatches"), 0);
+}
+
+#[test]
+fn a_lost_issue_is_counted_and_asked_again() {
+    let world = world();
+    world.broken.lock().unwrap().push("/issues");
+    let bridge = bridge(&world, "lost", false);
+    let result = bridge.alerts(&errors("firing"));
+    assert_eq!(
+        result,
+        Err(Trouble::Later("GitHub refused the list of issues (HTTP 500)".to_owned()))
+    );
+    assert!(bridge.metrics().contains("alert_bridge_failures_total{target=\"issue\"} 1"));
+}
+
+#[test]
+fn a_wrong_request_is_refused() {
+    let world = world();
+    let bridge = bridge(&world, "wrong", true);
+    for body in [
+        b"x".to_vec(),
+        b"{\"alerts\":[]}".to_vec(),
+        group("firing", json!({"service": "website"})),
+        group("firing", json!({"alertname": "a b"})),
+    ] {
+        assert!(matches!(bridge.alerts(&body), Err(Trouble::Bad(_))));
+    }
+    for body in [&b"x"[..], b"{\"drill\":\"a b\",\"passed\":true}", b"{\"drill\":\"a\"}"] {
+        assert!(matches!(bridge.drill(body), Err(Trouble::Bad(_))));
+    }
+    assert!(world.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn drills_share_one_issue_and_survive_a_restart() {
+    let world = world();
+    let first = bridge(&world, "drill", false);
+    first.drill(br#"{"drill":"latest","passed":true,"seconds":321,"lines":["42 rows"]}"#).unwrap();
+    let (title, body) = world.issue(1);
+    assert_eq!(title, "[test] Restore drill: latest");
+    assert!(body.contains("**The last drill passed.**"));
+    assert!(body.contains("Restored in 321 seconds.\n42 rows"));
+    let failed = br#"{"drill":"latest","passed":false,"lines":["no backup at 10.0.0.1"]}"#;
+    first.drill(failed).unwrap();
+    assert_eq!(world.issues.lock().unwrap().len(), 1);
+    assert_eq!(world.count("POST", "/comments"), 1);
+    assert!(world.issue(1).1.contains("no backup at [address]"));
+    let failing = "alert_bridge_restore_drill_failed{drill=\"latest\"} 1";
+    assert!(first.metrics().contains(failing));
+    // A person closes the issue and the pod starts again: the drill still failed.
+    world.issues.lock().unwrap()[0]["state"] = json!("closed");
+    let second = bridge(&world, "drill", false);
+    assert!(!second.metrics().contains("restore_drill"));
+    second.remember().unwrap();
+    assert!(second.metrics().contains(failing));
+}
+
+#[test]
+fn a_failed_drill_counts_also_while_github_is_away() {
+    let world = world();
+    world.broken.lock().unwrap().push("/access_tokens");
+    let bridge = bridge(&world, "away", false);
+    let result = bridge.drill(br#"{"drill":"latest","passed":false}"#);
+    assert_eq!(result, Err(Trouble::Later("GitHub refused the App token (HTTP 500)".to_owned())));
+    assert!(bridge.metrics().contains("restore_drill_failed{drill=\"latest\"} 1"));
+}
+
+#[test]
+fn a_bad_credential_is_named_without_its_content() {
+    let world = world();
+    let bridge = bridge(&world, "credential", false);
+    for (file, content, error) in [
+        ("app-id", "hunter2", "the credential file app-id is not a number"),
+        ("private-key", "hunter2", "the credential file private-key is not an RSA key"),
+    ] {
+        fs::write(bridge.app.credentials.join(file), content).unwrap();
+        assert_eq!(bridge.alerts(&errors("firing")), Err(Trouble::Later(error.to_owned())));
+    }
+    fs::remove_file(bridge.app.credentials.join("installation-id")).unwrap();
+    let error = "the credential file installation-id is missing";
+    assert_eq!(bridge.alerts(&errors("firing")), Err(Trouble::Later(error.to_owned())));
+}

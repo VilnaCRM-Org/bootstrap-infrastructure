@@ -1,0 +1,64 @@
+# vmalert-tool tests of the grow rule on live numbers (S38.11), which is off (options.yaml).
+# Apart from options_test.yaml, because a day in steps of 30 seconds takes minutes.
+# Steps above 5 minutes would be too long: a query looks back only so far.
+rule_files:
+  - rules.yaml
+evaluation_interval: 4m
+tests:
+  # Three nodes of 100 bytes and 2 processors: 200 bytes and 4 processors are left.
+  - name: requests above 60 percent of the memory of two nodes fire after the time of the rule
+    interval: 4m
+    input_series:
+      - series: node_memory_MemTotal_bytes{namespace="observability",node="a"}
+        values: 100x420
+      - series: node_memory_MemTotal_bytes{namespace="observability",node="b"}
+        values: 100x420
+      - series: node_memory_MemTotal_bytes{namespace="observability",node="c"}
+        values: 100x420
+      - series: node_cpu_seconds_total{namespace="observability",node="a",cpu="0",mode="idle"}
+        values: 1x420
+      - series: node_cpu_seconds_total{namespace="observability",node="a",cpu="1",mode="idle"}
+        values: 1x420
+      - series: node_cpu_seconds_total{namespace="observability",node="b",cpu="0",mode="idle"}
+        values: 1x420
+      - series: node_cpu_seconds_total{namespace="observability",node="b",cpu="1",mode="idle"}
+        values: 1x420
+      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="p",resource="memory"}
+        values: 130x420
+      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="p",resource="cpu"}
+        values: 1x420
+      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="ended",resource="memory"}
+        values: 50x420
+      - series: kube_pod_status_phase{namespace="observability",exported_namespace="x",exported_pod="p",phase="Running"}
+        values: 1x420
+      - series: kube_pod_status_phase{namespace="observability",exported_namespace="x",exported_pod="ended",phase="Running"}
+        values: 0x420
+    metricsql_expr_test:
+      - expr: capacity:requests:share
+        eval_time: 2h
+        exp_samples:
+          - {labels: 'capacity:requests:share{namespace="observability",resource="cpu"}', value: 0.5}
+          - {labels: 'capacity:requests:share{namespace="observability",resource="memory"}', value: 0.65}
+    alert_rule_test:
+      - {eval_time: 22h, groupname: capacity, alertname: RequestsGrow, exp_alerts: []}
+      - eval_time: 26h
+        groupname: capacity
+        alertname: RequestsGrow
+        exp_alerts:
+          - exp_labels: {namespace: observability, resource: memory, severity: warning}
+            exp_annotations:
+              summary: For 1 days or more all pods together request 65% of the memory that is left when a server is lost. The limit is 60 percent. Grow the cluster or lower the requests.
+  - name: a cluster of one node has nothing to lose
+    interval: 4m
+    input_series:
+      - series: node_memory_MemTotal_bytes{namespace="observability",node="a"}
+        values: 100x30
+      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="p",resource="memory"}
+        values: 25x30
+      - series: kube_pod_status_phase{namespace="observability",exported_namespace="x",exported_pod="p",phase="Pending"}
+        values: 1x30
+    metricsql_expr_test:
+      - expr: capacity:requests:share
+        eval_time: 1h
+        exp_samples:
+          - {labels: 'capacity:requests:share{namespace="observability",resource="memory"}', value: 0.25}

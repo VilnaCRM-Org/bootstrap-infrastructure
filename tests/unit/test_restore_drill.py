@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import runpy
 import sys
 import urllib.error
 from datetime import UTC, datetime
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
@@ -319,6 +321,85 @@ def test_verdict_fails_when_the_scratch_cluster_stays(
     cluster.stuck = True
     assert cluster.main("verdict", "--alone", "core") == 1
     assert "delete it by hand" in capsys.readouterr().out
+
+
+class Bridge:
+    """alert-bridge, which fails ``failures`` times before it takes a report."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, failures: int) -> None:
+        self.failures = failures
+        self.reports: list[dict[str, Any]] = []
+        monkeypatch.setattr(rd.urllib.request, "urlopen", self.open)
+
+    def open(self, request: Any, timeout: int) -> Any:
+        assert (request.method, request.full_url) == ("POST", "http://bridge/drills")
+        if self.failures:
+            self.failures -= 1
+            raise urllib.error.HTTPError(request.full_url, 503, "no", Message(), None)
+        self.reports.append(json.loads(request.data))
+        return contextlib.nullcontext()
+
+
+REPORT = ("--drill=latest", "--report=http://bridge/drills")
+
+
+def test_the_report_names_the_databases_and_no_number_of_rows(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge = Bridge(monkeypatch, failures=2)
+    cluster.restore()
+    three(cluster.work, {"public.t1": (3, 7)})
+    assert cluster.main("verdict", *REPORT, "core", "users") == 1
+    lines = ["FAIL core", "FAIL users"]
+    report = {"drill": "latest", "passed": False, "lines": lines, "seconds": 10}
+    assert bridge.reports == [report]
+
+
+@pytest.mark.parametrize(
+    ("setup", "code", "lines"),
+    [
+        ({}, 0, ["PASS core"]),
+        ({"stuck": True}, 1, ["PASS core", "FAIL the removal of the scratch cluster"]),
+    ],
+)
+def test_the_report_has_the_verdict(
+    cluster: Cluster,
+    monkeypatch: pytest.MonkeyPatch,
+    setup: dict[str, Any],
+    code: int,
+    lines: list[str],
+) -> None:
+    bridge = Bridge(monkeypatch, failures=0)
+    cluster.restore()
+    write(cluster.work, rd.RESTORED, {"a": (1, 1)})
+    for key, value in setup.items():
+        setattr(cluster, key, value)
+    assert cluster.main("verdict", "--alone", *REPORT, "core") == code
+    assert bridge.reports[0]["passed"] is (code == 0)
+    assert bridge.reports[0]["lines"] == lines
+
+
+def test_a_failed_restore_is_reported_without_the_reason(
+    cluster: Cluster, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bridge = Bridge(monkeypatch, failures=0)
+    cluster.create_status = 403
+    cluster.restore()
+    assert cluster.main("verdict", *REPORT, "core") == 1
+    lines = ["FAIL the restore"]
+    assert bridge.reports == [{"drill": "latest", "passed": False, "lines": lines}]
+
+
+def test_a_lost_report_does_not_change_the_verdict(
+    cluster: Cluster,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Bridge(monkeypatch, failures=99)
+    cluster.restore()
+    write(cluster.work, rd.RESTORED, {"a": (1, 1)})
+    assert cluster.main("verdict", "--alone", *REPORT, "core") == 0
+    assert "note: the report was not sent (HTTPError)" in capsys.readouterr().out
 
 
 # ----------------------------------------------------------------- by hand and effects

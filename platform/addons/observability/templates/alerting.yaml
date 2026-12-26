@@ -19,6 +19,11 @@ spec:
     url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428
   remoteWrite:
     url: http://vmsingle-metrics.{{ .Release.Namespace }}.svc:8428
+  {{- if .Values.alertmanager.issues.enabled }}
+  # alert-bridge reads the query of an alert from its source and asks it again.
+  extraArgs:
+    external.alert.source: {{ `query?expr={{$expr|queryEscape}}` | quote }}
+  {{- end }}
   notifier:
     url: http://vmalertmanager-metrics.{{ .Release.Namespace }}.svc:9093
   resources:
@@ -37,6 +42,7 @@ spec:
   serviceAccountName: vmalertmanager
   {{- $slack := eq .Values.alertmanager.receiver "slack" }}
   {{- $heartbeat := .Values.alertmanager.heartbeat }}
+  {{- $issues := .Values.alertmanager.issues.enabled }}
   {{- with fromJsonArray (include "observability.receiverSecrets" .) }}
   # Mounted at /etc/vm/secrets/<name>.
   secrets:
@@ -51,13 +57,31 @@ spec:
       {{- if $slack }}
       repeat_interval: 12h
       {{- end }}
-      {{- if $heartbeat.enabled }}
+      {{- if or $heartbeat.enabled $issues }}
       routes:
+      {{- end }}
+      {{- if $heartbeat.enabled }}
         - matchers: [alertname="Heartbeat"]
           receiver: heartbeat
           group_wait: 0s
           group_interval: 1m
           repeat_interval: 2m
+      {{- end }}
+      {{- if $issues }}
+        # A broken guardrail of a flag goes out at once (S9.7).
+        - matchers: [action="flag-kill"]
+          receiver: issues
+          group_by: [alertname, service, flag]
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 30m
+          continue: true
+        - matchers: [action!="flag-kill", alertname!="AlertsReachNobody"]
+          receiver: issues
+          repeat_interval: 12h
+          continue: true
+        # `continue` looks only at the next routes, so the receiver stands here again.
+        - receiver: {{ .Values.alertmanager.receiver }}
       {{- end }}
     receivers:
       - name: {{ .Values.alertmanager.receiver }}
@@ -74,6 +98,14 @@ spec:
         webhook_configs:
           - url_file: /etc/vm/secrets/{{ $heartbeat.secretName }}/url
             send_resolved: false
+      {{- end }}
+      {{- if $issues }}
+      - name: issues
+        webhook_configs:
+          - url: http://alert-bridge.alert-bridge.svc:8080/alerts
+            send_resolved: true
+            max_alerts: 50
+            timeout: 2m
       {{- end }}
   resources:
     {{- toYaml .Values.alertmanager.resources | nindent 4 }}

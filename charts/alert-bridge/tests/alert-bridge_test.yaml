@@ -1,0 +1,103 @@
+suite: alert bridge
+templates: [templates/deployment.yaml, templates/networkpolicy.yaml]
+release: {name: alert-bridge, namespace: alert-bridge}
+tests:
+  - it: renders nothing with the committed values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: writes issues only, with a key of its own, until the kill is turned on
+    set: &on
+      enabled: true
+      environment: test
+      image: {repository: example/alert-bridge, tag: "1", digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+    template: templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --environment
+            - test
+            - --repository
+            - VilnaCRM-Org/bootstrap-infrastructure
+            - --credentials
+            - /credentials/issues
+            - --metrics-url
+            - http://vmsingle-metrics.observability.svc:8428
+      - lengthEqual: {path: spec.template.spec.volumes, count: 1}
+      - equal: {path: spec.strategy.type, value: Recreate}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+  - it: the kill has another Secret
+    set:
+      <<: *on
+      flagKill.enabled: true
+    template: templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: --kill-credentials}
+      - equal: {path: "spec.template.spec.volumes[1].secret.secretName", value: alert-bridge-kill}
+  - it: refuses one key for both
+    set:
+      <<: *on
+      flagKill.enabled: true
+      flagKill.credentialsSecret: alert-bridge-issues
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: Secret of its own}
+  - it: shows lines of the log only when that is turned on
+    set:
+      <<: *on
+      logs.enabled: true
+    template: templates/deployment.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains: {path: "spec.template.spec.containers[0].args", content: http://victoria-logs.logs.svc:9428}
+      - notContains: {path: "spec.template.spec.containers[0].args", content: --log-lines}
+  - it: refuses lines without the log store
+    set:
+      <<: *on
+      logs.lines: true
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: needs logs.enabled}
+  - it: needs an environment
+    set:
+      <<: *on
+      environment: ""
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: test or prod}
+  - it: needs an image with a digest
+    set:
+      <<: *on
+      image: {repository: example/alert-bridge, tag: "1", digest: ""}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: sha256 digest}
+  - it: refuses another namespace
+    release: {namespace: observability}
+    set: *on
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: must be alert-bridge}
+  - it: each port has its own senders, and only Alertmanager may send an alert
+    set: *on
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: alert-bridge}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmalertmanager}}
+              ports: [{protocol: TCP, port: 8080}]
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
+              ports: [{protocol: TCP, port: 8081}]
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: databases}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: restore-drill}}
+              ports: [{protocol: TCP, port: 8082}]
+      - lengthEqual: {path: spec.egress, count: 3}

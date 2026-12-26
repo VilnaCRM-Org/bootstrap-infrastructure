@@ -97,7 +97,7 @@ spec:
     # Without these targets every rule above is silent.
     - name: monitoring
       rules:
-        {{- if eq .Values.alertmanager.receiver "none" }}
+        {{- if and (eq .Values.alertmanager.receiver "none") (not .Values.alertmanager.issues.enabled) }}
         - alert: AlertsReachNobody
           expr: vector(1)
           labels:

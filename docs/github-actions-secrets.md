@@ -51,6 +51,11 @@ one consumer is the edge pass of the nightly `drift` job of
 `contabo-drift.yml`, which checks that branch policy before reading it. See
 `docs/cloudflare-access.md`, "Tokens".
 
+Issue 704 adds the read-only token `CLOUDFLARE_AUDIT_READ_TOKEN` (audit logs of the account, nothing
+else), an environment secret of `cloudflare-audit`, which has no reviewer and admits only `main`. Its one
+consumer is the job `read` of `cloudflare-audit.yml`. Neither exists yet, and the variable
+`CLOUDFLARE_AUDIT_ENABLED` keeps the workflow off. See [cloudflare-audit.md](cloudflare-audit.md).
+
 Issue 438 adds the environment `release` (`main` only, no reviewer) with one secret,
 `RELEASE_APP_PRIVATE_KEY`, the key of the App `vilna-release`. Its consumers are
 the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.yml` and the job

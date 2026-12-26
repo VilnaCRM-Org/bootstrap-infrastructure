@@ -27,6 +27,7 @@ images:
   registry.k8s.io/kube-state-metrics/kube-state-metrics: {licence: Apache-2.0, bundle: true}
   docker.io/prom/node-exporter: {licence: Apache-2.0, bundle: true}
   docker.io/persesdev/perses: {licence: Apache-2.0, bundle: true}
+  docker.io/prom/blackbox-exporter: {licence: Apache-2.0, bundle: true}
   docker.io/grafana/k6: {licence: AGPL-3.0-only, bundle: false, reason: "Synthetic load of our own website, off in the chart vilna-service by default"}
   docker.io/cloudflare/cloudflared: {licence: Apache-2.0, bundle: true}
   docker.io/traefik: {licence: MIT, bundle: true}

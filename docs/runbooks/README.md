@@ -18,6 +18,8 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | Grow rule | [grow-rule.md](grow-rule.md) | `@Kravalg` | never | 2026-12-23 |
 | PostgreSQL restore | [postgresql-restore.md](postgresql-restore.md) | `@Kravalg` | never | 2026-12-23 |
 | Failed certificate | [failed-certificate.md](failed-certificate.md) | `@Kravalg` | never | never |
+| Promote, hold and roll back | [release.md](release.md) | `@Kravalg` | never | never |
+| Stuck or out-of-sync application | [stuck-application.md](stuck-application.md) | `@Kravalg` | never | never |
 | Break-glass access | [cloudflare-access.md](../cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) | `@Kravalg` | never | never |
 | Sealing key custody and rotation | [cluster-secrets.md](../cluster-secrets.md#custody-record) | `@Kravalg` | never | never |
 | First-serve rollback | [release-drills.md](../release-drills.md#drill-3-rollback-during-a-canary) | `@Kravalg` | never | never |
@@ -36,7 +38,8 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | All of prod is gone, and Contabo has no end time | [Site loss](site-loss.md) |
 | The admin hostnames do not answer, the site does | [Break-glass access](../cloudflare-access.md#break-glass-drill-access-or-cloudflare-unavailable) |
 | A certificate has failed or runs out | [Failed certificate](failed-certificate.md) |
-| A release is bad | [Rollback](../release-drills.md#drill-3-rollback-during-a-canary) |
+| A release is bad, must not go, or does not go | [Release](release.md) |
+| An alert about Argo CD, or a merged change does not arrive | [Stuck application](stuck-application.md) |
 | Data is missing in a database | [PostgreSQL restore](postgresql-restore.md) |
 
 Access to the clusters for daily work: [Kube access](../kube-access.md).

@@ -1,0 +1,71 @@
+[
+  {
+    "note": "made up, in the shape of AuditListResponse of the official SDK cloudflare 5.11.0",
+    "kind": null,
+    "event": {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "action": {"type": "view", "result": "success", "time": "2026-12-26T08:00:00Z"},
+      "actor": {"email": "someone@example.org", "ip_address": "192.0.2.7", "context": "dash"},
+      "raw": {"method": "GET", "status_code": 200, "uri": "/zones/1/dns_records"},
+      "resource": {"product": "dns_records", "type": "dns_record"}
+    }
+  },
+  {
+    "kind": "token or key",
+    "event": {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "action": {"type": "create", "result": "success", "time": "2026-12-26T08:01:00Z"},
+      "actor": {"email": "someone@example.org", "ip_address": "192.0.2.7", "token_name": "secret-name"},
+      "raw": {"method": "POST", "status_code": 200, "uri": "/user/tokens"},
+      "resource": {"product": "api_tokens", "type": "token", "request": {"name": "secret-name"}}
+    }
+  },
+  {
+    "kind": "refused call: token or key",
+    "event": {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "action": {"type": "view", "result": "failure", "time": "2026-12-26T08:02:00Z"},
+      "actor": {"context": "api_token", "ip_address": "192.0.2.8"},
+      "raw": {"method": "GET", "status_code": 403, "uri": "/accounts/1/tokens?name=secret-name"},
+      "resource": {"product": "iam", "type": "token"}
+    }
+  },
+  {
+    "kind": "DNS record",
+    "event": {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "action": {"type": "update", "result": "success", "time": "2026-12-26T10:03:00+02:00"},
+      "actor": {"email": "someone@example.org"},
+      "raw": {"method": "PATCH", "status_code": 200, "uri": "/zones/1/dns_records/2"},
+      "resource": {"product": "dns", "type": "record", "response": {"content": "192.0.2.9"}},
+      "zone": {"name": "internal.example.org"}
+    }
+  },
+  {
+    "kind": "R2 bucket or its policy",
+    "event": {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "action": {"type": "delete", "result": "success", "time": "2026-12-26T08:04:00Z"},
+      "raw": {"method": "DELETE", "status_code": 200, "uri": "/accounts/1/r2/buckets/secret-name/lock"},
+      "resource": {"product": "r2_bucket", "type": "lock"}
+    }
+  },
+  {
+    "kind": "member or role",
+    "event": {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "action": {"type": "create", "result": "success", "time": "2026-12-26T08:05:00Z"},
+      "raw": {"method": "POST", "status_code": 200, "uri": "/accounts/1/members"},
+      "resource": {"product": "members", "type": "member"}
+    }
+  },
+  {
+    "kind": "other",
+    "event": {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "action": {"type": "something new", "result": "success", "time": "yesterday"},
+      "raw": {"method": "POST", "status_code": 200, "uri": "/accounts/1/new-product"},
+      "resource": {"product": "new", "type": "new"}
+    }
+  }
+]

@@ -196,6 +196,9 @@ Continuous integration runs automatically on every pull request. You can also va
   `make test-platform-tenancy`.
 - [Observability](observability.md) describes the metrics store, where request
   metrics come from, every alert, the dashboards, the memory budget and how to enable it.
+- [Alert bridge](alert-bridge.md) turns alerts and restore drills into GitHub issues and a broken
+  guardrail into a flag kill, and [Cloudflare audit check](cloudflare-audit.md) reports changes in
+  the Cloudflare account. Both are off.
 - [Platform guardrails](platform-guardrails.md) describes the gates for RBAC, stateful objects,
   manifests, secret dates, owners and cost, and the reasons they accept.
 - [Platform security baseline](platform-security-baseline.md) has the threats, the controls and the

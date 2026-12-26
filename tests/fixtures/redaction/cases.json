@@ -1,0 +1,130 @@
+[
+ {
+  "line": "{\\\"password\\\":\\\"hunter2 x\\\",\\\"a\\\":1}",
+  "hidden": "hunter2 x"
+ },
+ {
+  "line": "{\\\\\\\"api_key\\\\\\\":\\\\\\\"hunter2\\\\\\\"}",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "{\"password\":\"hun\\\"ter2\",\"a\":1}",
+  "hidden": "ter2"
+ },
+ {
+  "line": "{\\\"password\\\":\\\"hun\\\\\\\"ter2\\\"}",
+  "hidden": "ter2"
+ },
+ {
+  "line": "{\\\"Cookie\\\":\\\"sid=hunter2; b=c\\\"}",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "{\\\"authorization\\\": \\\"Custom hunter2\\\"}",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "\"tokens\": [\"hunter2\", \"b\"]",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "secret=\"never closed hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "key <run> in a line",
+  "hidden": "<run>"
+ },
+ {
+  "line": "got <jwt> from it",
+  "hidden": "<jwt>"
+ },
+ {
+  "line": "line\\n<jwt>",
+  "hidden": "<jwt>"
+ },
+ {
+  "line": "clone with <github>",
+  "hidden": "<github>"
+ },
+ {
+  "line": "Authorization: Bearer abcdefghijkl",
+  "hidden": "abcdefghijkl"
+ },
+ {
+  "line": "sent bearer abcdefghijkl now",
+  "hidden": "abcdefghijkl"
+ },
+ {
+  "line": "pass\u001b[0mword=hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "{\"set-cookie\":\"sid=abc; Path=/\"}",
+  "hidden": "sid=abc"
+ },
+ {
+  "line": "DB_PASSWORD=hunter2 started",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "{\"apiKey\": \"k-1 2\"}",
+  "hidden": "k-1 2"
+ },
+ {
+  "line": "tunnel-token: 'x y'",
+  "hidden": "x y"
+ },
+ {
+  "line": "redis://user:pw@host/0",
+  "hidden": "user:pw"
+ },
+ {
+  "line": "GET /reset?mail=a&code=77 200",
+  "hidden": "code=77"
+ },
+ {
+  "line": "mail to jane.doe+x@example.org failed",
+  "hidden": "jane.doe"
+ },
+ {
+  "line": "secret-init=hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "client-secret-init: hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "SECRET-INIT: hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "my-argocd-redis-secret-init: hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "secret-init:hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "\"secret-init\": \"hunter2\"",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "secret-init-value: hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "client_secret: hunter2",
+  "hidden": "hunter2"
+ },
+ {
+  "line": "client 203.0.113.9 and 8.8.8.8",
+  "hidden": "8.8.8.8"
+ },
+ {
+  "line": "client 2606:4700::1111 said",
+  "hidden": "2606:4700::1111"
+ }
+]

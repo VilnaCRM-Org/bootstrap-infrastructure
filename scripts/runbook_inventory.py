@@ -23,7 +23,7 @@ from pathlib import Path
 RUNBOOKS = Path("docs/runbooks")
 INDEX = RUNBOOKS / "README.md"
 HEADER = "| Runbook | Where | Owner | Last live drill | Last lab drill |"
-# The list of S22.4 in specs/issue-307-k8s-native-platform/epics.md.
+# The lists of S22.4 and S36.34 in specs/issue-307-k8s-native-platform/epics.md.
 REQUIRED = (
     "Node loss",
     "etcd restore",
@@ -35,6 +35,9 @@ REQUIRED = (
     "First-serve rollback",
     "Close-out",
     "Break-glass access",
+    "Promote, hold and roll back",
+    "Stuck or out-of-sync application",
+    "Failed certificate",
 )
 NEVER = "never"
 NOT_WRITTEN = re.compile(r"not written: \S.*")

@@ -203,6 +203,43 @@ PrometheusRule, but it cannot produce that label.
 `tests/fixtures/platform/observability/`. The fixtures hold the label values as
 Traefik v3.8.3 builds them, so an upgrade of Traefik must compare them again.
 
+### Alerts that are built and off
+
+Each needs a switch in the values, and `make test-platform-tenancy` tests all of them with
+`tests/fixtures/platform/observability/options.yaml`.
+
+| Alert | Switch | Fires when |
+| --- | --- | --- |
+| `FlagGuardrailBroken` | `flagGuardrails` | The query of a guardrail returns something. It also [stops the flag](alert-bridge.md#a-broken-guardrail-stops-a-flag) |
+| `AlertBridgeDown`, `AlertBridgeFails`, `RestoreDrillFailed`, `RestoreDrillMissing` | `alertmanager.issues` | See [Alert bridge](alert-bridge.md) |
+| `ProbeFailing` | `probes.enabled` | A public address gives no good answer for 2 minutes. See [Probes](#probes) |
+| `RequestsGrow` | `capacity.enabled` | All pods together request more than 60 percent of the memory or 70 percent of the CPUs that are left when a node is lost, for 7 days. See [Capacity](#capacity) |
+
+### Probes
+
+`probes.enabled` starts the blackbox exporter (S9.8). It asks each address of `probes.targets` once a minute **from the cluster
+through the internet**: DNS, Cloudflare, the tunnel and the edge. A good answer has a 2xx status, a valid certificate and the text
+in `contains`, so an error page with status 200 fails.
+
+- The story asks for k6. The admission policies refuse a CronJob, and one small process that runs all the time needs 16 MiB, so
+  this is the blackbox exporter. k6 stays the tool for load.
+- **It cannot see that its own cluster is dead.** For this somebody outside must ask: `Contabo Site Probe` does every 30 minutes,
+  and the [uptime page](uptime-page.md) asks prod each minute, but from the test cluster at the same provider. A monitor at
+  another provider needs an account of the owner.
+- Its requests count as visitors, one a minute for each address. That is far below what the
+  [analysis of a canary](vilna-service-chart.md#visitors-are-judged-on-their-own) needs to judge visitors.
+
+### Capacity
+
+`capacity.enabled` puts the [grow rule](runbooks/grow-rule.md) on live numbers (S38.11): the dashboard `Capacity`, `RequestsGrow`,
+and how long each disk takes to flush. A flush that takes long is what makes etcd slow; the fsync times of etcd itself are only
+on the node, where nothing may read them.
+
+**It cannot be switched on today.** kube-state-metrics must list the pods of every namespace for it, which needs a ClusterRole,
+and the project `addon-observability` allows none on purpose. The specs of pods are not secret here, but the right goes further
+than any other of this add-on, so it is an owner decision. Until then `platform_budget.py check` holds the same limits on every
+pull request, for all that is in Git.
+
 ### A new metric
 
 vmagent keeps only the series that the keep list of a ServiceMonitor names, so an alert on any
@@ -258,8 +295,9 @@ release workflow sees a waiting canary from outside. Only nobody gets a message.
 
 ### Turn on a receiver
 
-The receiver is prepared and off. Two are possible, together or alone:
+The receiver is prepared and off. Three are possible, together or alone:
 
+- **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
 - **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
   each group of alerts, again after 12 hours, and one when it is resolved.
 - **Heartbeat** (`alertmanager.heartbeat.enabled: true`): the alert `Heartbeat` fires all the
@@ -362,6 +400,7 @@ allowed host, so a visitor could read every path of the store and also delete it
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | Perses | 96 MiB | 256 MiB | 96 MiB | 256 MiB |
+| blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
 | Total | 592 MiB | 1664 MiB | 688 MiB | 1920 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all

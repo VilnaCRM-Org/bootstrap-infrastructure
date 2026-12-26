@@ -1930,14 +1930,24 @@ def _helm_template(argv: list[str], runner: Runner) -> str:
 
 
 def render_enabled_addon(
-    root: Path, name: str, env: str, helm: str, runner: Runner
+    root: Path,
+    name: str,
+    env: str,
+    helm: str,
+    runner: Runner,
+    extra: Sequence[Path] = (),
 ) -> str:
-    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed."""
+    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed.
+
+    ``extra`` are more values files, for the parts that every environment has off.
+    """
     chart = root / ADDONS_DIR / name
     argv = [helm, "template", name, str(chart), "--namespace", name]
     argv += ["--include-crds"]
     for file in ("values.yaml", f"values-{env}.yaml"):
         argv += ["--values", str(chart / file)]
+    for path in extra:
+        argv += ["--values", str(path)]
     argv += ["--set", "enabled=true"]
     return _helm_template(argv, runner)
 

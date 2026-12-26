@@ -139,42 +139,23 @@ JWT = ".".join(("eyJ" + "hbGciOiJub25lIn0", "eyJ" + "zdWIiOiJ4In0", "c2ln"))
 GITHUB = "gh" + "p_" + "a1" * 18
 
 
+# The program alert-bridge, which writes public issues, runs the same cases.
+CASES = json.loads(
+    (ROOT / "tests/fixtures/redaction/cases.json").read_text(encoding="utf-8")
+)
+SAMPLES = {"<jwt>": JWT, "<github>": GITHUB, "<run>": "Ab1+" * 12}
+
+
+def sample(text: str) -> str:
+    """Put the made-up credentials in; in the file a secret scan would stop at them."""
+    for name, value in SAMPLES.items():
+        text = text.replace(name, value)
+    return text
+
+
 @pytest.mark.parametrize(
     ("line", "hidden"),
-    [
-        (r"{\"password\":\"hunter2 x\",\"a\":1}", "hunter2 x"),
-        (r"{\\\"api_key\\\":\\\"hunter2\\\"}", "hunter2"),
-        (r'{"password":"hun\"ter2","a":1}', "ter2"),
-        (r"{\"password\":\"hun\\\"ter2\"}", "ter2"),
-        (r"{\"Cookie\":\"sid=hunter2; b=c\"}", "hunter2"),
-        (r"{\"authorization\": \"Custom hunter2\"}", "hunter2"),
-        ('"tokens": ["hunter2", "b"]', "hunter2"),
-        ('secret="never closed hunter2', "hunter2"),
-        (f"key {'Ab1+' * 12} in a line", "Ab1+Ab1+"),
-        (f"got {JWT} from it", JWT),
-        (rf"line\n{JWT}", JWT),
-        (f"clone with {GITHUB}", GITHUB),
-        ("Authorization: Bearer abcdefghijkl", "abcdefghijkl"),
-        ("sent bearer abcdefghijkl now", "abcdefghijkl"),
-        ("pass\x1b[0mword=hunter2", "hunter2"),
-        ('{"set-cookie":"sid=abc; Path=/"}', "sid=abc"),
-        ("DB_PASSWORD=hunter2 started", "hunter2"),
-        ('{"apiKey": "k-1 2"}', "k-1 2"),
-        ("tunnel-token: 'x y'", "x y"),
-        ("redis://user:pw@host/0", "user:pw"),
-        ("GET /reset?mail=a&code=77 200", "code=77"),
-        ("mail to jane.doe+x@example.org failed", "jane.doe"),
-        ("secret-init=hunter2", "hunter2"),
-        ("client-secret-init: hunter2", "hunter2"),
-        ("SECRET-INIT: hunter2", "hunter2"),
-        ("my-argocd-redis-secret-init: hunter2", "hunter2"),
-        ("secret-init:hunter2", "hunter2"),
-        ('"secret-init": "hunter2"', "hunter2"),
-        ("secret-init-value: hunter2", "hunter2"),
-        ("client_secret: hunter2", "hunter2"),
-        ("client 203.0.113.9 and 8.8.8.8", "8.8.8.8"),
-        ("client 2606:4700::1111 said", "2606:4700::1111"),
-    ],
+    [(sample(case["line"]), sample(case["hidden"])) for case in CASES],
 )
 def test_clean_hides_credentials_and_people(line: str, hidden: str) -> None:
     assert hidden in line

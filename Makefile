@@ -145,6 +145,9 @@ PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 OBSERVABILITY_RULES = .artifacts/observability
 OBSERVABILITY_TESTS = services_test.yaml alerts_test.yaml drop_test.yaml
+# Turns on what every environment has off, to test its rules (docs/alert-bridge.md).
+OBSERVABILITY_OPTIONS = tests/fixtures/platform/observability/options.yaml
+OBSERVABILITY_OPTIONS_TESTS = options_test.yaml capacity_test.yaml
 VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
 CLUSTER ?= k3d
 # proxyImage of platform/addons/uptime-page (issue 475); a unit test compares them.
@@ -163,7 +166,7 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) charts/restore-drill
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) charts/restore-drill charts/alert-bridge
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/rules.yaml \
 		--tests $(OBSERVABILITY_TESTS:%=tests/fixtures/platform/observability/%)
@@ -172,6 +175,12 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/local/rules.yaml \
 		--tests tests/fixtures/platform/observability/certificates_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env prod --values $(OBSERVABILITY_OPTIONS) \
+		--out $(OBSERVABILITY_RULES)/options/rules.yaml \
+		--tests $(OBSERVABILITY_OPTIONS_TESTS:%=tests/fixtures/platform/observability/%)
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/options:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest $(OBSERVABILITY_OPTIONS_TESTS:%=--files=/rules/%)
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/local:/rules:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/rules/certificates_test.yaml
 	docker run --rm --network none -v "$(CURDIR)/platform/addons/uptime-page/files:/etc/uptime-page:ro" \
@@ -184,6 +193,8 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 		unittest --files=/rules/flags_test.yaml
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values $(OBSERVABILITY_OPTIONS)
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_budget.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
@@ -245,6 +256,21 @@ contabo-network-check: ## Probe the public node addresses from nodeCidrs with TC
 	for item in $$CHECK_ADDRESS; do set -- "$$@" --address "$$item"; done; \
 	if [ -n "$$CHECK_OUTPUT" ]; then set -- "$$@" --output "$$CHECK_OUTPUT"; fi; \
 	uv run python scripts/contabo_network_check.py "$$@"
+
+# The Rust programs under components/ run on the host: rust-toolchain.toml pins the
+# compiler. They are not part of test, ci-pr or ci.
+.PHONY: test-alert-bridge prove-alert-bridge simulate-canary
+test-alert-bridge: ## Check and test the alert bridge (needs rustup).
+	cd components/alert-bridge && cargo fmt --check
+	cd components/alert-bridge && cargo clippy --locked --all-targets -- -D warnings
+	cd components/alert-bridge && cargo test --locked
+
+prove-alert-bridge: ## Prove the way from a metric to an issue and a flag kill with real programs (needs Docker and helm).
+	docker build -t alert-bridge:e2e components/alert-bridge
+	uv run python tests/docker/alert-bridge/prove.py --image alert-bridge:e2e
+
+simulate-canary: ## Show how often the visitor latency rule stops a good canary with little traffic.
+	uv run python scripts/canary_simulation.py --runs 1000
 
 .PHONY: test-runbooks
 test-runbooks: ## Check the runbook inventory, owners, drill dates, links and named commands (S22.4); prints what was never tried live.

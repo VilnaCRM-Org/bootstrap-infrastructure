@@ -1,0 +1,27 @@
+[package]
+name = "alert-bridge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "CC0-1.0"
+publish = false
+description = "Turns alerts and restore drills into GitHub issues, and a broken guardrail into a flag kill (S9.4, S9.7, S9.11)"
+
+[dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
+base64 = "0.23"
+jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
+regex = "1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = { version = "0.12", default-features = false }
+# The certificates of the system, so that no bundled root store with another licence comes in.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = true
+lto = true

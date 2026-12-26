@@ -107,6 +107,8 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_versions",
         "template_sync_rules",
         "r2_backup_rules",
+        "canary_simulation",
+        "cloudflare_audit",
         "_bundle_images",
         "_canary_gate",
         "_deploy_switch",

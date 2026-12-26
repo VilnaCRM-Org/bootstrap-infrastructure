@@ -1,0 +1,6 @@
+apiVersion: v2
+name: alert-bridge
+description: Turns alerts and restore drills into GitHub issues, and a broken guardrail into a flag kill (issues 471, 474 and 478). Off, and deployed by nothing until its image is published (docs/alert-bridge.md).
+type: application
+version: 0.1.0
+appVersion: 0.1.0

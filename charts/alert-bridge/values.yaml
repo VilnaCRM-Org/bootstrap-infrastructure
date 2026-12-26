@@ -1,0 +1,41 @@
+# The program components/alert-bridge (docs/alert-bridge.md). Its namespace is `alert-bridge`:
+# nobody there but this pod may use the key of the App.
+enabled: false
+# test or prod.
+environment: ""
+image: {repository: "", tag: "", digest: ""}
+# Where the issues open. Everybody can read a public repository.
+repository: VilnaCRM-Org/bootstrap-infrastructure
+# Secret of this namespace with the keys app-id, installation-id and private-key: an App
+# with the right to write issues of `repository`, and no other right.
+credentialsSecret: alert-bridge-issues
+# Lets a broken guardrail start flag-kill.yml. Its App has another right, to start workflows,
+# so it has a Secret of its own with the same three keys.
+flagKill:
+  enabled: false
+  repository: VilnaCRM-Org/bootstrap-infrastructure
+  credentialsSecret: alert-bridge-kill
+logs:
+  # VictoriaLogs, which comes with the add-on platform-logs. An issue then says how many
+  # lines the service wrote, by container and level.
+  enabled: false
+  # Also the last 10 lines. They pass the redaction, but that finds only known patterns: turn
+  # it on only when `repository` is private.
+  lines: false
+# The namespaces whose pods app.kubernetes.io/name=restore-drill may report a drill.
+drillNamespaces: [databases]
+networkPolicy:
+  # Not reachable on port 443: the lists of the add-on flags.
+  externalExcept:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 169.254.0.0/16
+    - 100.64.0.0/10
+    - 85.190.234.133/32
+    - 185.177.116.94/32
+    - 212.90.121.155/32
+    - 217.76.61.160/32
+resources:
+  requests: {cpu: 5m, memory: 16Mi}
+  limits: {memory: 64Mi}

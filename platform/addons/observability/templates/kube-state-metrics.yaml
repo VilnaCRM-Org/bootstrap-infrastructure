@@ -4,12 +4,36 @@
 {{- $namespaces = append $namespaces .namespace }}
 {{- end }}
 {{- $namespaces = $namespaces | uniq }}
-# Container restarts, the only metric taken from it. It reads Pods of the service
-# namespaces and nothing else.
+# Container restarts, and with `capacity` the requests of all pods. It reads Pods and
+# nothing else: those of the service namespaces, or with `capacity` of every namespace.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: kube-state-metrics
+{{- if .Values.capacity.enabled }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: observability-kube-state-metrics
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: observability-kube-state-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: observability-kube-state-metrics
+subjects:
+  - kind: ServiceAccount
+    name: kube-state-metrics
+    namespace: {{ .Release.Namespace }}
+{{- else }}
 {{- range $namespaces }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -35,6 +59,7 @@ subjects:
   - kind: ServiceAccount
     name: kube-state-metrics
     namespace: {{ $.Release.Namespace }}
+{{- end }}
 {{- end }}
 ---
 apiVersion: v1
@@ -80,8 +105,12 @@ spec:
           {{- end }}
           args:
             - --resources=pods
+            {{- if .Values.capacity.enabled }}
+            - --metric-allowlist=kube_pod_container_status_restarts_total,kube_pod_container_resource_requests,kube_pod_status_phase
+            {{- else }}
             - --namespaces={{ join "," $namespaces }}
             - --metric-allowlist=kube_pod_container_status_restarts_total
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080

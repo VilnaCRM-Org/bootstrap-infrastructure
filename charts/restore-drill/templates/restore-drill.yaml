@@ -94,6 +94,15 @@ spec:
               - {key: cnpg.io/cluster, operator: In, values: {{ include "restore-drill.clusters" (list "pg" $drill.drills) }}}
       ports:
         - {protocol: TCP, port: 5432}
+    {{- if $drill.report }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: alert-bridge}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: alert-bridge}
+      ports:
+        - {protocol: TCP, port: 8082}
+    {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -245,6 +254,10 @@ spec:
                 - --cluster=/app/cluster-{{ $kind }}.json
                 {{- if $entry.ageHours }}
                 - --alone
+                {{- end }}
+                {{- if $drill.report }}
+                - --drill={{ $kind }}
+                - --report=http://alert-bridge.alert-bridge.svc:8082/drills
                 {{- end }}
                 {{- range $names }}
                 - {{ . }}

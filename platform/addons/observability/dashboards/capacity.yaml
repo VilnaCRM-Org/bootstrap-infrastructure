@@ -1,0 +1,27 @@
+# The grow rule on live numbers (S38.11, NFR-41). Rendered only with `capacity.enabled`.
+title: Capacity
+rows:
+  - title: Requests against the nodes that are left when one is lost
+    panels:
+      - title: Memory requested (grow above 60 percent)
+        unit: percent-decimal
+        queries:
+          - {expr: 'capacity:requests:share{namespace="observability",resource="memory"}', legend: memory}
+      - title: CPU requested (grow above 70 percent)
+        unit: percent-decimal
+        queries:
+          - {expr: 'capacity:requests:share{namespace="observability",resource="cpu"}', legend: cpu}
+  - title: Servers
+    panels:
+      - title: CPU taken by other machines (steal)
+        unit: percent-decimal
+        queries:
+          - {expr: 'avg by (node) (rate(node_cpu_seconds_total{namespace="observability",mode="steal"}[5m]))', legend: '{{node}}'}
+      - title: Seconds for a flush of the disk (fsync)
+        unit: seconds
+        queries:
+          - {expr: 'sum by (node, device) (rate(node_disk_flush_requests_time_seconds_total{namespace="observability"}[5m])) / (sum by (node, device) (rate(node_disk_flush_requests_total{namespace="observability"}[5m])) > 0)', legend: '{{node}} {{device}}'}
+      - title: Disk in use (grow above 70 percent)
+        unit: percent-decimal
+        queries:
+          - {expr: '1 - node_filesystem_avail_bytes{namespace="observability"} / node_filesystem_size_bytes{namespace="observability"}', legend: '{{node}}'}

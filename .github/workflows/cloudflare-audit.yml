@@ -1,0 +1,119 @@
+name: Cloudflare Audit
+
+# Issue 704 (S36.22). Every hour, read the audit log of the Cloudflare account and open an
+# issue for changes of tokens, members, DNS and R2, for a change that no rule knows and for
+# a refused call. The issue is assigned to the owner, so GitHub also sends an e-mail.
+# docs/cloudflare-audit.md has the switch-on steps.
+#
+# Off until the variable CLOUDFLARE_AUDIT_ENABLED is `true`.
+#
+# * `read` holds the read-only token, from the environment `cloudflare-audit`, which must
+#   admit only the default branch. It may not write to GitHub. It writes only the short list
+#   of scripts/cloudflare_audit.py, without names and addresses, because every signed-in
+#   user can download an artifact of a public repository.
+# * `issue` may write issues and has no secret.
+#
+# A run looks 26 hours back, so a lost run loses nothing; the issues name the events that
+# are reported already. nightly-failure-alert.yml reports a failed run.
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-audit
+  cancel-in-progress: false
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  UV_VERSION: 0.9.21
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  read:
+    name: Read the audit log (read-only token)
+    needs: dispatch-guard
+    if: >-
+      vars.CLOUDFLARE_AUDIT_ENABLED == 'true' &&
+      (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cloudflare-audit
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Read the log and keep only what may be public
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_AUDIT_READ_TOKEN }}
+          ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+        # The script needs no package, so none is installed next to the token.
+        run: |
+          set -euo pipefail
+          python3 scripts/cloudflare_audit.py fetch --account-id "${ACCOUNT_ID}" \
+            --output "${RUNNER_TEMP}/events.json"
+      - name: Hand over the short list
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloudflare-audit-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/events.json
+          if-no-files-found: error
+          retention-days: 1
+
+  issue:
+    name: Open an issue for new events (no secret)
+    needs: read
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/audit"
+          mkdir -p "${work}"
+          gh run download "${GITHUB_RUN_ID}" --dir "${work}" \
+            --name "cloudflare-audit-${GITHUB_RUN_ATTEMPT}"
+          gh label create cloudflare-audit --force --color B60205 \
+            --description "Changes in the Cloudflare account" > /dev/null
+          # Only the bot's own issues count, so nobody else can hide an event.
+          gh issue list --state all --author "app/github-actions" --label cloudflare-audit \
+            --limit 200 --json body --jq '.[].body' > "${work}/seen.txt"
+          python3 scripts/cloudflare_audit.py report --events "${work}/events.json" \
+            --seen "${work}/seen.txt" --run-url "${RUN_URL}" --output "${work}/body.md"
+          if [ -s "${work}/body.md" ]; then
+            gh issue create --title "Cloudflare account: check these changes" \
+              --label cloudflare-audit --assignee Kravalg --body-file "${work}/body.md"
+          fi

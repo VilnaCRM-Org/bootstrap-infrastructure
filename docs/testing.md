@@ -100,6 +100,13 @@ k3d, kubectl and helm required). It is not part of `make test`, `make ci-pr`
 or `make ci`; GitHub runs it nightly and on demand only. Run one k3d cluster at a time. See
 [k3d edge harness](edge-spike.md).
 
+## Rust programs
+
+`make test-alert-bridge` checks and tests `components/alert-bridge` on the host; it needs rustup, and
+`rust-toolchain.toml` pins the compiler. It is not part of `make test`, `make ci-pr` or `make ci`. GitHub runs it in the job
+`Components (Rust)`, only for a pull request that changes `components/**`. `make prove-alert-bridge` runs the program with the
+real vmalert and Alertmanager, by hand ([record](../tests/docker/alert-bridge/README.md)).
+
 ## Which battery to run
 
 | Command | Content |

@@ -72,6 +72,54 @@ website.new-search:
   relay is off, down or has no value, so another default would leave them on a wrong variant.
 - A user who has a flag at 1 percent keeps it at 5 and 25 percent.
 
+## Expose a feature
+
+New behaviour goes to QA first, then to 1, 5, 25, 50 and 100 percent (S9.10). All steps are in the flag file of the
+service, with their dates, so one review covers them. The relay moves on by itself at each date. The service that calls the
+feature asks the flag, for a backend too: for the visitor it is the caller who knows the user key.
+
+1. Put the flag into the code. Its default must be the old behaviour.
+2. Open a pull request in the service with the flag file for test, up to 5 percent. Use the template: add
+   `?template=flag-ladder.md` to the address of the new pull request. The same steps follow for prod.
+3. Look at the errors and the latency of the service before each date. Something is wrong: kill the flag. It is off within
+   two minutes.
+4. More than 5 percent needs the signed availability record (S36.44), which does not exist yet. The second pull request
+   adds the other steps and leaves the first ones as they are.
+5. At 100 percent take the flag out of the code, and then out of the file.
+
+A whole ladder looks like this ([file](../tests/fixtures/flags/ladder.yaml)):
+
+```yaml
+website.new-search:
+  codeDefault: false
+  variations: {"on": true, "off": false}
+  targeting:
+    - {name: qa, query: qa eq true, variation: "on"}
+  defaultRule: {variation: "off"}
+  scheduledRollout:
+    # The first pull request.
+    - date: 2027-01-11T09:00:00Z
+      defaultRule: {percentage: {"on": 1, "off": 99}}
+    - date: 2027-01-12T09:00:00Z
+      defaultRule: {percentage: {"on": 5, "off": 95}}
+    # The second pull request. It needs the signed availability record.
+    - date: 2027-01-14T09:00:00Z
+      defaultRule: {percentage: {"on": 25, "off": 75}}
+    - date: 2027-01-18T09:00:00Z
+      defaultRule: {percentage: {"on": 50, "off": 50}}
+    - date: 2027-01-20T09:00:00Z
+      defaultRule: {percentage: {"on": 100, "off": 0}}
+```
+
+The check `flags / Flags lint` of the service refuses a step that is left out, a step in the past, a
+missing QA rule and more than 5 percent without the record. A flag with a block `experiment` follows the rules of
+experiments as well. The check comes with
+[pull request 927](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/927); until it is merged only the review
+protects the ladder. Its linter accepts the example above and refuses it without the step of 5 percent.
+
+**Let an alert switch the flag off.** Add it to `flagGuardrails` in `platform/addons/observability/values-<env>.yaml`.
+[The alert bridge](alert-bridge.md#a-broken-guardrail-stops-a-flag) has the form and what must be on for it.
+
 ## When something breaks
 
 | Event | What services get | What tells you |

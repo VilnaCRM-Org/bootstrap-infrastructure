@@ -1,0 +1,21 @@
+# The example of docs/feature-flags.md, "Expose a feature": deploy/flags/test.yaml of a
+# service, after its two pull requests.
+website.new-search:
+  codeDefault: false
+  variations: {"on": true, "off": false}
+  targeting:
+    - {name: qa, query: qa eq true, variation: "on"}
+  defaultRule: {variation: "off"}
+  scheduledRollout:
+    # The first pull request.
+    - date: 2027-01-11T09:00:00Z
+      defaultRule: {percentage: {"on": 1, "off": 99}}
+    - date: 2027-01-12T09:00:00Z
+      defaultRule: {percentage: {"on": 5, "off": 95}}
+    # The second pull request. It needs the signed availability record.
+    - date: 2027-01-14T09:00:00Z
+      defaultRule: {percentage: {"on": 25, "off": 75}}
+    - date: 2027-01-18T09:00:00Z
+      defaultRule: {percentage: {"on": 50, "off": 50}}
+    - date: 2027-01-20T09:00:00Z
+      defaultRule: {percentage: {"on": 100, "off": 0}}
