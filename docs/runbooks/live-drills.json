@@ -5,8 +5,8 @@
     "been done yet.** Times without a record are estimates.",
     "",
     "- **One sitting on test:** the drills 1 to 8, about half a day (an estimate). Make the first mark of `etcd-restore` the evening before,",
-    "  because k3s writes a snapshot only every 6 hours. 9 and 10 need the databases of",
-    "  [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905). 11 and 12 touch prod and come last, at a quiet hour.",
+    "  because k3s writes a snapshot only every 6 hours. 9 and 10 need",
+    "  the add-on `databases` to be on in test. 11 and 12 touch prod and come last, at a quiet hour.",
     "- **See a drill, nothing runs:** `uv run python scripts/live_drill.py run <drill>`",
     "- **Do it:** `uv run python scripts/live_drill.py run <drill> --go --record <new file> --set kube=<your kubeconfig>`. It asks before every",
     "  command and asks afterwards if the output is right; a failed command can be run again. It writes the times. A word in braces, such as `{kube}`, is a setting.",
@@ -347,7 +347,7 @@
         "S36.14"
       ],
       "where": "R2 and the test cluster",
-      "needs": "the databases of #905 in test. Tokens: one that reads `backups-pg-rehearsal` in `SOURCE_ACCESS_KEY_ID` and `SOURCE_SECRET_ACCESS_KEY`, one for `backups-copy-locked` in `COPY_...`, and one for an empty scratch bucket in `RESTORE_...`; `R2_ACCOUNT_ID`, and the key of the test backups in `BACKUP_SSE_KEY`. No data of prod is used",
+      "needs": "the add-on `databases` on in test. Tokens: one that reads `backups-pg-rehearsal` in `SOURCE_ACCESS_KEY_ID` and `SOURCE_SECRET_ACCESS_KEY`, one for `backups-copy-locked` in `COPY_...`, and one for an empty scratch bucket in `RESTORE_...`; `R2_ACCOUNT_ID`, and the key of the test backups in `BACKUP_SSE_KEY`. No data of prod is used",
       "downtime": "none: the restore makes a second database",
       "back": "delete the scratch database and the scratch bucket",
       "stop": [
@@ -383,7 +383,7 @@
         "S1.13"
       ],
       "where": "rehearsal-1; main is not touched",
-      "needs": "the drills `rebuild` and `locked-restore` passed, and the databases of #905 and Kafka of #902 in test",
+      "needs": "the drills `rebuild` and `locked-restore` passed, and the add-ons `databases` and `kafka` on in test",
       "downtime": "test is away for up to 4 hours. **Everything on the server is lost**",
       "back": "the same as in `rebuild`",
       "stop": [

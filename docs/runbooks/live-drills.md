@@ -5,8 +5,8 @@ The drills that only a person with the accounts can do, in the order to do them.
 been done yet.** Times without a record are estimates.
 
 - **One sitting on test:** the drills 1 to 8, about half a day (an estimate). Make the first mark of `etcd-restore` the evening before,
-  because k3s writes a snapshot only every 6 hours. 9 and 10 need the databases of
-  [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905). 11 and 12 touch prod and come last, at a quiet hour.
+  because k3s writes a snapshot only every 6 hours. 9 and 10 need
+  the add-on `databases` to be on in test. 11 and 12 touch prod and come last, at a quiet hour.
 - **See a drill, nothing runs:** `uv run python scripts/live_drill.py run <drill>`
 - **Do it:** `uv run python scripts/live_drill.py run <drill> --go --record <new file> --set kube=<your kubeconfig>`. It asks before every
   command and asks afterwards if the output is right; a failed command can be run again. It writes the times. A word in braces, such as `{kube}`, is a setting.
@@ -297,7 +297,7 @@ Wipe the test server and build it again from git.
 
 Restore PostgreSQL from the locked copy only.
 
-- **Needs:** the databases of #905 in test. Tokens: one that reads `backups-pg-rehearsal` in `SOURCE_ACCESS_KEY_ID` and `SOURCE_SECRET_ACCESS_KEY`, one for `backups-copy-locked` in `COPY_...`, and one for an empty scratch bucket in `RESTORE_...`; `R2_ACCOUNT_ID`, and the key of the test backups in `BACKUP_SSE_KEY`. No data of prod is used
+- **Needs:** the add-on `databases` on in test. Tokens: one that reads `backups-pg-rehearsal` in `SOURCE_ACCESS_KEY_ID` and `SOURCE_SECRET_ACCESS_KEY`, one for `backups-copy-locked` in `COPY_...`, and one for an empty scratch bucket in `RESTORE_...`; `R2_ACCOUNT_ID`, and the key of the test backups in `BACKUP_SSE_KEY`. No data of prod is used
 - **Downtime:** none: the restore makes a second database
 - **Way back:** delete the scratch database and the scratch bucket
 - **Stop if:** the scratch bucket is not empty
@@ -328,7 +328,7 @@ Restore PostgreSQL from the locked copy only.
 
 Rebuild everything with data within 4 hours.
 
-- **Needs:** the drills `rebuild` and `locked-restore` passed, and the databases of #905 and Kafka of #902 in test
+- **Needs:** the drills `rebuild` and `locked-restore` passed, and the add-ons `databases` and `kafka` on in test
 - **Downtime:** test is away for up to 4 hours. **Everything on the server is lost**
 - **Way back:** the same as in `rebuild`
 - **Stop if:** the newest base backup of test is not in R2
