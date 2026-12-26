@@ -3,15 +3,22 @@
 {{- range .Values.services }}
 {{- $namespaces = append $namespaces .namespace }}
 {{- end }}
+{{- range .Values.messaging }}
+{{- $namespaces = append $namespaces .namespace }}
+{{- end }}
 {{- $namespaces = concat $namespaces .Values.workloads | uniq }}
 {{- $resources := ternary "pods,deployments" "pods" (not (empty .Values.workloads)) }}
 {{- $metrics := list "kube_pod_container_status_restarts_total" }}
-{{- if .Values.workloads }}
-{{- $metrics = concat $metrics (list "kube_pod_owner" "kube_pod_status_ready" "kube_deployment_status_replicas_available") }}
+{{- if .Values.messaging }}
+{{- $metrics = append $metrics "kube_pod_status_ready" }}
 {{- end }}
-# Container restarts, the only metric taken from it without `workloads`. It reads Pods of
-# the service namespaces, and Deployments only with `workloads`: it lists each resource in
-# every namespace it is given, so the right is the same in all of them.
+{{- if .Values.workloads }}
+{{- $metrics = concat $metrics (list "kube_pod_owner" "kube_pod_status_ready" "kube_deployment_status_replicas_available") | uniq }}
+{{- end }}
+# Container restarts, with `messaging` or `workloads` also the readiness of pods, and with
+# `workloads` their owner and the Deployments; no other metric is taken from it. It reads
+# Pods of these namespaces, and Deployments only with `workloads`: it lists each resource
+# in every namespace it is given, so the right is the same in all of them.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

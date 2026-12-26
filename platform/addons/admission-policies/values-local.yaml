@@ -14,6 +14,8 @@ images:
     images:
       - ghcr.io/vilnacrm-org/api-gateway-service@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     command: [gateway-routes, apply]
+kafkaTenant:
+  enabled: true
 hygiene:
   mode: Deny
 platformImages:

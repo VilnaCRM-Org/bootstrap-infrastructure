@@ -1,6 +1,6 @@
 # E37: what is open after the joined pull request
 
-The pull requests 910, 917, 925, 926 and 927 of this repository are joined. 902 (Kafka) and 924 (flag relay) follow later.
+The pull requests 910, 917, 925, 926 and 927 of this repository are joined. 902 (Kafka) is on `main` since 2026-12-26 and merged in; 924 (flag relay) follows later.
 
 | Where | What | Why |
 | --- | --- | --- |

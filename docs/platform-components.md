@@ -4,6 +4,7 @@
 
 | Component | Version | Licence | In the client bundle |
 | --- | --- | --- | --- |
+| `docker.io/apache/kafka` | 4.3.2 | Apache-2.0 | no: Event bus of our own backend services |
 | `docker.io/axllent/mailpit` | v1.34.1 | MIT | no: Mail catcher of our own test cluster |
 | `docker.io/bitnami/sealed-secrets-controller` | 0.41.2 | Apache-2.0 | yes |
 | `docker.io/cloudflare/cloudflared` | 2026.12.0 | Apache-2.0 | yes |
@@ -12,6 +13,7 @@
 | `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Uptime page of our own services |
 | `docker.io/prom/alertmanager` | v0.34.2 | Apache-2.0 | yes |
 | `docker.io/traefik` | v3.8.3 | MIT | yes |
+| `docker.io/valkey/valkey` | 9.2.2-alpine3.25 | BSD-3-Clause | no: Cache of our own backend services |
 | `docker.io/victoriametrics/operator` | config-reloader-v0.76.0 | Apache-2.0 | yes |
 | `docker.io/victoriametrics/operator` | v0.76.0 | Apache-2.0 | yes |
 | `docker.io/victoriametrics/victoria-metrics` | v1.157.0 | Apache-2.0 | yes |
@@ -41,6 +43,7 @@ The licence is that of the program, not of every package in its image.
 
 | Component | Language | Reason |
 | --- | --- | --- |
+| `docker.io/apache/kafka` | Java | - |
 | `docker.io/axllent/mailpit` | Go | - |
 | `docker.io/bitnami/sealed-secrets-controller` | Go | - |
 | `docker.io/cloudflare/cloudflared` | Go | - |
@@ -49,6 +52,7 @@ The licence is that of the program, not of every package in its image.
 | `docker.io/nginxinc/nginx-unprivileged` | C | Proxy in front of the uptime page of our own services; not in the bundle |
 | `docker.io/prom/alertmanager` | Go | - |
 | `docker.io/traefik` | Go | - |
+| `docker.io/valkey/valkey` | C | - |
 | `docker.io/victoriametrics/operator` | Go | - |
 | `docker.io/victoriametrics/victoria-metrics` | Go | - |
 | `docker.io/victoriametrics/vmagent` | Go | - |

@@ -244,10 +244,10 @@ The services go one after the other, because each needs something of the one bef
 | 4 | api-gateway | Its routes lead to the three others | [Its own steps](#the-gateway-in-test) |
 
 **The library chart and the open pull requests.** This preparation came to `main` together with the test gates, the shadow
-canary, the logs, the local cluster and the release stories, and its library chart is 0.12.0. [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) carries 0.8.1
-and [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) 0.9.0. **A published version never changes, and one that is lower misses what the higher one
-has.** So whichever of the two is merged after 0.12.0 takes the next free number above it. 0.12.0 has neither Kafka nor the new
-database namespace. Every merge needs new digests in `platform/versions.yaml`.
+canary, the logs, the local cluster and the release stories, and its library chart is 0.12.0. [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) carries 0.8.1.
+Kafka came before with 0.9.0 ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)). **A published version never changes, and one that is lower misses what the
+higher one has.** So if 905 is merged after 0.12.0, it takes the next free number above it. 0.12.0 has no new database
+namespace. Every merge needs new digests in `platform/versions.yaml`.
 Only step 4 needs this preparation: the namespace
 `user-service-test` must exist before 905 gets the sealed copy of the password.
 

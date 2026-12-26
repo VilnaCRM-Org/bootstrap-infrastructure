@@ -44,6 +44,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "platform": (
         "platform/**",
+        "contracts/**",
         "charts/**",
         "local/**",
         "Tiltfile",

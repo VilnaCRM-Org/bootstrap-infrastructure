@@ -2,7 +2,7 @@
 """Check and generate the namespace and tenancy templates under platform/tenancy.
 
 ``check`` validates the tenant catalog, the rendered chart, the tenant AppProjects
-and the ``tenancy`` ApplicationSet (rules TN001-TN016). ``projects`` prints or
+and the ``tenancy`` ApplicationSet (rules TN001-TN017). ``projects`` prints or
 writes the AppProjects and kustomization entries derived from the catalog.
 Helm is called through an injected runner; PyYAML is imported lazily.
 """
@@ -10,6 +10,7 @@ Helm is called through an injected runner; PyYAML is imported lazily.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -17,6 +18,7 @@ import os
 import re
 import shutil
 import signal
+import ssl
 import subprocess  # nosec B404
 import sys
 import tempfile
@@ -77,6 +79,13 @@ KINDS = (
     "LimitRange",
     "RoleBinding",
     "Middleware",
+    "ConfigMap",
+)
+# The stores whose public certificate a service gets as the ConfigMap `<store>-ca`.
+AUTHORITIES = ("kafka", "valkey")
+CERTIFICATES = re.compile(
+    r"(-----BEGIN CERTIFICATE-----\n([A-Za-z0-9+/=]{1,64}\n)+"
+    r"-----END CERTIFICATE-----\n)+"
 )
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
@@ -189,6 +198,7 @@ TEMPLATE_FILES = frozenset(
         "_helpers.tpl", "namespaces.yaml", "networkpolicies.yaml",
         "resourcequotas.yaml", "edge-access.yaml", "limitranges.yaml",
         "shadow.yaml",
+        "authorities.yaml",
     }
 )  # fmt: skip
 TEMPLATE_NAME = re.compile(r"vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*")
@@ -227,7 +237,7 @@ CLASSES: dict[str, dict[str, Any]] = {
     },
     "flags": {"namespace": "flags", "ports": [1031]},
     "kafka": {"namespace": "kafka", "ports": [9093]},
-    "valkey": {"namespace": "valkey", "ports": [6379]},
+    "valkey": {"namespace": "valkey", "ports": [6379, 26379]},
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
     "databases": {"namespace": "databases", "ports": [5432]},
     "mail": {"namespace": "mail", "ports": [1025, 8025]},
@@ -289,6 +299,7 @@ TENANCY_WHITELIST = [
     {"group": "", "kind": "ResourceQuota"},
     {"group": "", "kind": "LimitRange"},
     {"group": RBAC_GROUP, "kind": "RoleBinding"},
+    {"group": "", "kind": "ConfigMap"},
 ]
 # Only while a tenant has ``shadow``. No service project may write it: Traefik reads it.
 MIDDLEWARE = {"group": "traefik.io", "kind": "Middleware"}
@@ -305,6 +316,7 @@ KIND_RULES = {
     "LimitRange": "TN010",
     "RoleBinding": "TN006",
     "Middleware": "TN006",
+    "ConfigMap": "TN017",
 }
 
 
@@ -792,6 +804,55 @@ def _edge_bindings(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
     ]
 
 
+def _authority_objects(
+    tenant: Mapping[str, Any], values: Mapping[str, Any], env: str
+) -> list[dict[str, Any]]:
+    """The public certificates of the stores that the egress of the tenant reaches."""
+    stores = {CLASSES[name].get("namespace") for name in tenant["egress"]}
+    namespace = _env_ns(tenant["name"], env)
+    return [
+        {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": f"{store}-ca", "namespace": namespace},
+            "data": {"ca.crt": certificate},
+        }
+        for store in AUTHORITIES
+        if store in stores and (certificate := _dig(values, "authorities", store, env))
+    ]
+
+
+def _authority_problem(values: Mapping[str, Any]) -> str:
+    """TN017: only public certificates, for the known stores and environments."""
+    want = {store: dict.fromkeys(sorted(ENVS), "") for store in AUTHORITIES}
+    problem = _differs(want, _pem_removed(values.get("authorities")))
+    # Never print a value: it could be a private key that somebody put here.
+    where = problem.split(":")[0]
+    return f"{where} is not a public CA certificate of a known store" if problem else ""
+
+
+def _pem_removed(node: Any) -> Any:
+    """Return ``node`` with an empty text in place of public certificates."""
+    if isinstance(node, dict):
+        return {key: _pem_removed(value) for key, value in node.items()}
+    return "" if isinstance(node, str) and _is_certificate(node) else node
+
+
+def _is_certificate(text: str) -> bool:
+    """Every block is an authority: no key and no server certificate."""
+    if not CERTIFICATES.fullmatch(text):
+        return False
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        context.load_verify_locations(cadata=text)
+    except ssl.SSLError:
+        return False
+    # Compare the bytes: OpenSSL ignores what follows a certificate inside its block.
+    blocks = re.findall(r"CERTIFICATE-----\n([^-]+)", text)
+    given = sorted(base64.b64decode(block) for block in blocks)
+    return given == sorted(context.get_ca_certs(binary_form=True))
+
+
 def _egress_policy(
     cls: str, namespace: str, env: str, node_cidrs: Sequence[str]
 ) -> dict[str, Any]:
@@ -951,6 +1012,7 @@ def expected_objects(
         found += _base_policies(namespace, _has_load(tenant, env))
         found += _ingress_policies(tenant, env) + _load_policies(tenant, env)
         found += _edge_bindings(tenant, env) + _guards(tenant, env)
+        found += _authority_objects(tenant, values, env)
         found += [
             _egress_policy(c, namespace, env, node_cidrs) for c in tenant["egress"]
         ]
@@ -1347,6 +1409,8 @@ def _check_values(ck: Collector, values: Mapping[str, Any]) -> bool:
         ck.add("TN007", VALUES_FILE, "classes", message)
     for message in _cidr_problems(values):
         ck.add("TN008", VALUES_FILE, "cluster.nodeCidrs", message)
+    if shape := _authority_problem(values):
+        ck.add("TN017", VALUES_FILE, "authorities", shape)
     problems = _size_problems(values)
     for message in problems:
         ck.add("TN010", VALUES_FILE, "sizes", message)
@@ -1829,7 +1893,7 @@ def run_check(
     extras: Sequence[Path] = (),
     kafka_ok: frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Run TN001-TN016 for the tree at ``root`` and the extra catalogs."""
+    """Run TN001-TN017 for the tree at ``root`` and the extra catalogs."""
     ck = Collector(root)
     values = _load_values(ck)
     _check_chart_layout(ck)
@@ -1932,10 +1996,12 @@ def _header(name: str) -> str:
         return (
             "# Project of the tenancy Applications (ApplicationSet tenancy). It writes "
             "only\n"
-            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange "
-            "and the\n"
-            "# RoleBinding of the edge, and only in the namespaces of catalog tenants\n"
-            "# (platform/tenancy/tenants).\n"
+            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange, "
+            "the\n"
+            "# RoleBinding of the edge and the ConfigMaps with the public certificates "
+            "of the\n"
+            "# stores, and only in the namespaces of catalog tenants "
+            "(platform/tenancy/tenants).\n"
         )
     return ""
 
@@ -2158,7 +2224,7 @@ PODS: dict[str, Pod] = {
         ("flags", "flags-test", "flags", {}, (1031,)),
         ("kafka-t", "kafka-test", "kafka", {}, (9093,)),
         ("kafka-p", "kafka", "kafka", {}, (9093,)),
-        ("valkey", "valkey-test", "valkey", {}, (6379, 16379)),
+        ("valkey", "valkey-test", "valkey", {}, (6379, 16379, 26379)),
         ("db", "databases-test", "db", {}, (5432,)),
         ("mail", "mail-test", "mail", {}, (1025, 8025)),
         ("logs", "logs", "logs", {}, (9428,)),
@@ -2274,12 +2340,26 @@ RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
 RELABEL_TENANT = "probe-svc"
 LIVE_KINDS = (
     "namespaces,networkpolicies.networking.k8s.io,resourcequotas,limitranges,"
-    "rolebindings.rbac.authorization.k8s.io"
+    "rolebindings.rbac.authorization.k8s.io,configmaps"
 )
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
-    ("t24-kafka.yaml", "fixture-t24-kafka"),
+    ("t24-kafka.yaml", "fixture-t24-test-kafka"),
 )
+# T24 refused: the release that may write into kafka-test, but with another name.
+KAFKA_POLICY = "vilna-kafka-tenant"
+KAFKA_ESCAPE = {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+        "name": f"{ESCAPE_PREFIX}-kafka",
+        "namespace": "kafka-test",
+        "annotations": {
+            "argocd.argoproj.io/tracking-id": "fixture-t24-test-kafka:"
+            f"/ConfigMap:kafka-test/{ESCAPE_PREFIX}-kafka"
+        },
+    },
+}
 ESCAPE_KINDS = (
     "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"
     "appprojects.argoproj.io"
@@ -2337,6 +2417,7 @@ MATRIX = tuple(
         ("T9", "multi", "flags", 1031, OPEN),
         ("T9", "multi", "valkey", 6379, OPEN),
         ("T9", "multi", "valkey", 16379, OPEN),
+        ("T9", "multi", "valkey", 26379, OPEN),
         ("T9", "multi", "db", 5432, OPEN),
         ("T9", "multi", "mail", 1025, OPEN),
         ("T9", "multi", "mail", 8025, OPEN),
@@ -2728,15 +2809,16 @@ def _canonical(spec: Any) -> Any:
 
 
 def _binding_problem(want: Mapping[str, Any], live: Any) -> str:
-    same = all(live.get(key) == want[key] for key in ("roleRef", "subjects"))
-    return "" if same else "role or subjects differ"
+    keys = ("roleRef", "subjects", "data")
+    same = all(live.get(key) == want.get(key) for key in keys)
+    return "" if same else "role, subjects or data differ"
 
 
 def _live_problem(want: Mapping[str, Any], live: Any) -> str:
     """Describe how the live object differs from the contracted one, or ``""``."""
     if want["kind"] == "Namespace":
         return "" if _labels(want) == _labels(live) else "labels differ"
-    if want["kind"] == "RoleBinding":
+    if want["kind"] in ("RoleBinding", "ConfigMap"):
         return _binding_problem(want, live)
     exact = want["kind"] in ("NetworkPolicy", "LimitRange")
     wanted, found = _canonical(want["spec"]), _canonical(pt._dig(live, "spec"))
@@ -2850,6 +2932,7 @@ def _project_cases(session: Session) -> None:
     for _rel, name in positives:
         _wait_synced(session, name)
         print(f"e2e: {name} synced (positive control)", flush=True)
+    _expect_rejected(session, KAFKA_ESCAPE, KAFKA_POLICY, "foreign name in kafka-test")
     _relabel_case(session)
     leaked = _escapes(session)
     if leaked:

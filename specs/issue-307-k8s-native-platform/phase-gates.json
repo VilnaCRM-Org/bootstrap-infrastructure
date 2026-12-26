@@ -226,7 +226,7 @@
           "stories": [
             "S5.4"
           ],
-          "fact": "Kafka is in pull request 902, off in test and prod.",
+          "fact": "Kafka is on main since 2026-12-26 (pull request 902), off in test and prod.",
           "record": ""
         },
         {
@@ -238,7 +238,7 @@
             "S27.4",
             "S5.6"
           ],
-          "fact": "In pull request 902, tested in k3d.",
+          "fact": "On main since 2026-12-26 (pull request 902), tested in k3d.",
           "record": null
         },
         {

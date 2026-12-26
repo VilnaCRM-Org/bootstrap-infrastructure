@@ -14,6 +14,8 @@ environmentBindings:
   - name: status-page-reader
     role: Role/status-page-reader
     account: status-page/status-page
+kafkaTenant:
+  enabled: true
 # Prepared only: these two warn until the owner decides on Deny
 # (docs/admission-policies.md, "Warning mode").
 hygiene:

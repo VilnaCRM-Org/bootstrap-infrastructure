@@ -168,7 +168,8 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # `api-gateway-access` writes the rights of the gateway in its own namespaces and in
 # those of the services behind it.
 # `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
-# `replicator` writes its copies in `edge`.
+# `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
+# namespace only in test (TEST_NAMESPACE_ADDONS).
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     **{
         addon: (service, f"{service}-test")
@@ -190,9 +191,14 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "crm",
         "crm-test",
         "edge",
+        "kafka",
+        "kafka-test",
+        "valkey",
+        "valkey-test",
         "website",
         "website-test",
     ),
+    "kafka": ("kafka-test",),
     "replicator": ("edge",),
     "sealed-secrets": (
         "kube-system",
@@ -205,6 +211,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         ),
     ),
     "status-page": ("crm-test", "edge", "holding-page", "website-test"),
+    "valkey": ("valkey-test",),
 }
 # The only objects besides RBAC that an add-on may write outside its own namespace
 # (PT015). platform/rbac/<dir>.yaml pins the spec of a NetworkPolicy.
@@ -217,6 +224,9 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
         }
     ),
 }
+# Add-ons that write into `<dir>-test` in test, because platform/tenancy sends the pods
+# of `<service>-test` there. In every other environment they write into `<dir>`.
+TEST_NAMESPACE_ADDONS = frozenset({"kafka", "valkey"})
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
@@ -445,13 +455,15 @@ _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # PT012 lets the files with the Roles of the controllers and of the two readers name the
 # API group of the Rollouts CRDs, and only as the apiGroups of a rule; PT015 pins the
 # resources and verbs of these rules. The three Job policies may name the label that
-# Argo Rollouts sets on the pods of an analysis Job.
+# Argo Rollouts sets on the pods of an analysis Job, and the policy of Kafka the
+# annotation by which it tells who writes into its namespaces.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
 ROUTE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/route-jobs.yaml"
 _ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
+KAFKA_TENANT_FILE = f"{ADDONS_DIR}/admission-policies/templates/kafka-tenant.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
     **{
@@ -463,6 +475,7 @@ _ARGO_EXEMPT = {
     LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
     SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
     ROUTE_JOBS_FILE: _ARGO_RUN_LABEL,
+    KAFKA_TENANT_FILE: re.compile(r"'argocd\.argoproj\.io/tracking-id'"),
 }
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -1977,7 +1990,7 @@ def render_enabled_addon(
 ) -> str:
     """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed.
 
-    ``extra`` are values files of a test, on top of those of the environment.
+    ``extra`` are more values files, for tests of what no environment uses yet.
     """
     chart = root / ADDONS_DIR / name
     argv = [helm, "template", name, str(chart), "--namespace", name]
@@ -3054,13 +3067,16 @@ def _rendered_objects(
     return list(_objects(_yaml().safe_load_all(rendered)))
 
 
-def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
-    """Return the objects outside the add-on's own namespace that are not RBAC."""
+def _foreign_objects(docs: Iterable[Any], namespace: str, home: str) -> list[str]:
+    """Return the objects outside ``home`` that are not RBAC.
+
+    Argo CD writes an object without a namespace into ``namespace``.
+    """
     found = []
     for doc in docs:
         where = _dig(doc, "metadata", "namespace") or namespace
         rbac = str(doc.get("apiVersion")).startswith(f"{RBAC_GROUP}/")
-        if where != namespace and not rbac:
+        if where != home and not rbac:
             found.append(f"{doc.get('kind')}/{where}/{_dig(doc, 'metadata', 'name')}")
     return sorted(found)
 
@@ -3078,8 +3094,14 @@ def _foreign_policies(
     return found
 
 
-def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]:
-    """Why the rendered objects of an add-on break its pins (PT015)."""
+def _pinned_problems(
+    docs: Sequence[Any], reviewed: Any, name: str, home: str
+) -> list[str]:
+    """Why the rendered objects of an add-on break its pins (PT015).
+
+    ``home`` is the only namespace that may hold objects that are not RBAC, except for
+    those of ``ADDON_FOREIGN_OBJECTS``.
+    """
     allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
     got, want = (
         _rbac_objects(items, name) | _foreign_policies(items, allowed)
@@ -3091,8 +3113,8 @@ def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]
         f"{'/'.join(filter(None, key))} differs from the render"
         for key in sorted(changed)
     ]
-    for item in (i for i in _foreign_objects(docs, name) if i not in allowed):
-        problems.append(f"{item} is not allowed outside the namespace {name}")
+    for item in (i for i in _foreign_objects(docs, name, home) if i not in allowed):
+        problems.append(f"{item} is not allowed outside the namespace {home}")
     return problems
 
 
@@ -3112,7 +3134,9 @@ def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
         reviewed = _load_yaml_file(root / rel)
         for env in ENVIRONMENTS:
             docs = _rendered_objects(root, name, env, helm, runner)
-            for message in _pinned_problems(docs, reviewed.get(env), name):
+            test = env == "test" and name in TEST_NAMESPACE_ADDONS
+            home = f"{name}-test" if test else name
+            for message in _pinned_problems(docs, reviewed.get(env), name, home):
                 findings.append(Finding("PT015", rel, env, message))
     return findings
 

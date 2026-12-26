@@ -7,7 +7,7 @@ One catalog file per service, `platform/tenancy/tenants/<name>.yaml`, is the
 only input. The ApplicationSet `tenancy` renders the chart once per catalog file
 into Application `tenancy-<name>` (project `platform-tenancy`).
 `scripts/platform_tenancy.py` checks the catalog and the render offline
-(TN001-TN016), generates the tenant AppProjects, and runs the e2e tenancy phase.
+(TN001-TN017), generates the tenant AppProjects, and runs the e2e tenancy phase.
 
 ## Catalog file
 
@@ -65,6 +65,7 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
 | NetworkPolicy `egress-synthetic-load` | only with `syntheticLoad` for the environment: pods labelled `vilna.io/egress-synthetic-load: "true"` reach Traefik in `edge` on TCP 8001. `allow-same-namespace` then leaves these pods out, so they reach that port and DNS and nothing else. It is no egress class, and it needs `ingress.from: edge` (TN001). Every cluster renders the same catalog, so `test: true` also adds it to `<name>-test` on the prod cluster, where nothing runs. |
 | RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
+| ConfigMap `kafka-ca`, `valkey-ca` | the public certificate of the authority of that store, key `ca.crt`, for a tenant whose egress reaches the store. It comes from `authorities` in `platform/tenancy/values.yaml`, per environment; while that is empty there is no ConfigMap. Only public CA certificates are accepted (TN017). Both names are reserved: a service chart must not create them. |
 | ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` and `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
 | ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |
 | ResourceQuota `deny-platform-priority` | prod namespaces only: `pods: "0"` scoped to PriorityClass `In [vilna-platform, system-cluster-critical, system-node-critical]` |
@@ -218,7 +219,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `observability` | `vilna.io/egress-observability: "true"` | `observability` 8428, 9428 |
 | `flags` | `vilna.io/egress-flags: "true"` | `flags[-test]` 1031 |
 | `kafka` | `vilna.io/egress-kafka: "true"` | `kafka[-test]` 9093 |
-| `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379 |
+| `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379, 26379 (Sentinel) |
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
 | `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
 | `mail` | `vilna.io/egress-mail: "true"` | `mail-test` 1025, 8025: the [mail catcher](backend-launch.md#the-mail-catcher). In prod `mail`, which does not exist |
@@ -271,8 +272,8 @@ renders is TN002. Both renders pass `--include-crds`, and any entry of
 are chart dependencies. Helm parses every template into one set and renders each
 file by its template name, so a `define` named like another file would replace
 it. TN002 therefore also requires: `templates/` holds only `_helpers.tpl`,
-`namespaces.yaml`, `networkpolicies.yaml`, `resourcequotas.yaml` and
-`limitranges.yaml` (a constant in the reviewed checker); `define` appears only in
+`namespaces.yaml`, `networkpolicies.yaml`, `resourcequotas.yaml`, `edge-access.yaml`,
+`limitranges.yaml` and `authorities.yaml` (a constant in the reviewed checker); `define` appears only in
 `_`-prefixed partials; every `define`, `include` and `template` name is a string
 literal matching `^vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*$` (no `/`), and each
 included name is defined in the chart. In the e2e, each `tenancy-<name>` Application's
@@ -293,7 +294,7 @@ the catalog; the root is their only writer.
 
 | Project | Writes |
 | --- | --- |
-| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, only in catalog namespaces. Also Middleware of Traefik, but only while a tenant has `shadow` |
+| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, ConfigMap, only in catalog namespaces. Also Middleware of Traefik, but only while a tenant has `shadow` |
 | `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` only ConfigMap, Service, ServiceAccount, Rollout, AnalysisTemplate, HorizontalPodAutoscaler, PodDisruptionBudget and HTTPRoute, because Traefik can read Secrets there and many kinds create one (ADR-52). The gateway (`gateway: true`) may also write Job, ServiceMonitor and PrometheusRule |
 | `<name>-kafka`, `<name>-test-kafka` (when `kafka: true`) | only Job, ConfigMap and SealedSecret in `kafka` or `kafka-test` |
 

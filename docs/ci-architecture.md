@@ -35,6 +35,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `cross-service-e2e.yml` | `scripts/cross_service_e2e.py` | The [suite across the services](test-gates.md#cross-service-suite-s363) in test. Off by default |
 | `arm64-images.yml` | `scripts/arm64_images.py` | Starts the base images on arm64, only when their fixtures change |
 | `platform-upkeep.yml` | `scripts/k3s_upgrades.py`, `scripts/addon_exemptions.py` | Age of Kubernetes (a warning) and the [register of exemptions](../platform/addon-exemptions.yaml), only when the platform changes |
+| `messaging-e2e.yml` | `make test-platform-messaging` | Messaging drills (k3d), the drills of [Kafka](kafka.md#drills) and Valkey, about half an hour. Runs on pull requests that change the two add-ons and by `workflow_dispatch`. Not a required check |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `service-publish.yml`, `service-ci.yml`, `service-rules.yml`, `release-pr.yml`, `promote.yml`, `service-rollback.yml` | the scripts that each names | The release of a service ([Service release](service-release.md), [Service publish](service-publish.md)) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |

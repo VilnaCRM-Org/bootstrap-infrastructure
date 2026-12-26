@@ -24,6 +24,8 @@ resources:
   - addon-api-gateway-secrets.yaml
   - addon-mail-test.yaml
   - addon-status-page.yaml
+  - addon-kafka.yaml
+  - addon-valkey.yaml
   - addon-uptime-page.yaml
   - addon-cluster-view.yaml
   - platform-tenancy.yaml
