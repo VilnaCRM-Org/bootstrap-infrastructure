@@ -110,6 +110,14 @@ def yes(ask: Ask, question: str) -> bool:
     return ask(f"{question} [y = yes, anything else = stop] ").strip().lower() == "y"
 
 
+def words(command: str) -> list[str]:
+    """Split a command as a shell does, also with ``~`` for the home folder."""
+    return [
+        str(Path(word).expanduser()) if word[:1] == "~" else word
+        for word in shlex.split(command)
+    ]
+
+
 def do_step(command: str | None, ask: Ask, run: Run, clock: Clock) -> tuple[str, float]:
     """Do one step; return how it ended (done, failed or stopped) and when."""
     if command is None:
@@ -117,10 +125,7 @@ def do_step(command: str | None, ask: Ask, run: Run, clock: Clock) -> tuple[str,
     print(f"     {command}")
     if not yes(ask, "Run it?"):
         return "stopped", clock()
-    argv = [
-        str(Path(word).expanduser()) if word[:1] == "~" else word
-        for word in shlex.split(command)
-    ]
+    argv = words(command)
     # An API that still starts refuses at once, and a list may not be complete yet.
     while True:
         failed = run(argv) != 0
