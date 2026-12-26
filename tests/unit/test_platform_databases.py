@@ -12,6 +12,7 @@ import yaml
 from test_platform_tree_support import ROOT, load, pt
 
 pd = importlib.import_module("platform_databases")
+pv = importlib.import_module("platform_versions")
 ADDON = ROOT / "platform/addons/databases"
 
 
@@ -90,7 +91,8 @@ def test_the_copied_crd_belongs_to_the_pinned_plugin() -> None:
     assert plugin["sidecarImage"]["tag"] == plugin["image"]["tag"]
 
 
-def test_the_images_of_the_values_are_the_pinned_ones() -> None:
+def pin_problems(pins: list[dict[str, str]]) -> set[str]:
+    """Images of the values without a pin, and pins that no value can need."""
     values = load(ROOT, f"{pd.ADDON}/values.yaml")
     images = [
         values["cluster"]["image"],
@@ -102,8 +104,22 @@ def test_the_images_of_the_values_are_the_pinned_ones() -> None:
     refs = {f"{i['repository']}:{i['tag']}@{i['digest']}" for i in images}
     operator = values["cloudnative-pg"]["image"]
     refs.add(f"{operator['repository']}:{operator['tag']}")
+    pinned = {f"{i['name']}:{i['tag']}@{i['digest']}" for i in pins}
+    other_major = {
+        ref for ref in pinned - refs if ref.split(":", 1)[0] in pv.PER_MAJOR_IMAGES
+    }
+    return refs ^ (pinned - other_major)
+
+
+def test_the_images_of_the_values_are_the_pinned_ones() -> None:
     pins = load(ROOT, "platform/versions.yaml")["addons"]["databases"]["images"]
-    assert refs == {f"{i['name']}:{i['tag']}@{i['digest']}" for i in pins}
+    assert pin_problems(pins) == set()
+    digest = "sha256:" + "a" * 64
+    old = {"name": "ghcr.io/cloudnative-pg/postgresql", "tag": "18.7", "digest": digest}
+    assert pin_problems([*pins, old]) == set()
+    stray = {**old, "name": "ghcr.io/cloudnative-pg/pgbouncer"}
+    assert len(pin_problems([*pins, stray])) == 1
+    assert len(pin_problems(pins[1:])) == 1
 
 
 def test_it_is_off_where_it_is_not_released() -> None:
