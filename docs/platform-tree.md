@@ -333,7 +333,8 @@ noted.
    Deployment or targeting `kube-system`, T23 an AppProject. Each must be
    rejected with the real Argo CD message naming the project; T24 syncs the
    positive controls (a ConfigMap in the service namespace; Job, ConfigMap and
-   SealedSecret in `kafka-test`). A fixture SealedSecret CRD is installed only
+   SealedSecret in `kafka-test`, which the policy `vilna-kafka-tenant` refuses under
+   another name). A fixture SealedSecret CRD is installed only
    when the real one is absent. Objects named `fixture-escape-*` must exist
    nowhere afterwards.
    Then the service discovery case (`scripts/platform_services.py`, S8.1): two

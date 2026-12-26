@@ -369,6 +369,7 @@ class Lab:
         if name in self.admit_override:
             return self.admit_override[name]
         rejected = {
+            "fixture-escape-kafka": "denied by vilna-kafka-tenant",
             "np-t13-priv": "forbidden: violates PodSecurity restricted:latest",
             "np-t13-nodeports": "exceeded quota: tenancy, services.nodeports=1",
             "np-t13-loadbalancers": "exceeded quota: tenancy, services.loadbalancers=1",
@@ -609,6 +610,7 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
     )
     assert "fixture-t18 rejected" in out and "fixture-t24-test-kafka synced" in out
     assert "e2e: admission privileged pod rejected" in out
+    assert "e2e: admission foreign name in kafka-test rejected" in out
     artifact = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
     assert artifact[0] == (
         f"e2e: source HEAD {'a' * 40} (clean); snapshot {SHA}; cluster k3d"

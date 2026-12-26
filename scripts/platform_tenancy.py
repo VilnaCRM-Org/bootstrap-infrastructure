@@ -2250,6 +2250,20 @@ POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
     ("t24-kafka.yaml", "fixture-t24-test-kafka"),
 )
+# T24 refused: the release that may write into kafka-test, but with another name.
+KAFKA_POLICY = "vilna-kafka-tenant"
+KAFKA_ESCAPE = {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+        "name": f"{ESCAPE_PREFIX}-kafka",
+        "namespace": "kafka-test",
+        "annotations": {
+            "argocd.argoproj.io/tracking-id": "fixture-t24-test-kafka:"
+            f"/ConfigMap:kafka-test/{ESCAPE_PREFIX}-kafka"
+        },
+    },
+}
 ESCAPE_KINDS = (
     "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"
     "appprojects.argoproj.io"
@@ -2816,6 +2830,7 @@ def _project_cases(session: Session) -> None:
     for _rel, name in positives:
         _wait_synced(session, name)
         print(f"e2e: {name} synced (positive control)", flush=True)
+    _expect_rejected(session, KAFKA_ESCAPE, KAFKA_POLICY, "foreign name in kafka-test")
     _relabel_case(session)
     leaked = _escapes(session)
     if leaked:
