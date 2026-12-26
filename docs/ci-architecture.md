@@ -123,7 +123,7 @@ public repositories (decision of the owner, 2026-12-12). So there is no cap, and
 - A repository that is not public any more gets an issue here, because its minutes are not free. A renamed or deleted one looks the same.
 - The list of repositories is in `scripts/runner_minutes.py`.
 - `python3 scripts/runner_minutes.py --section` prints the same as a section for the cost report of
-  S36.39 ([pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924)). It is
+  S36.39 (`make report-evidence`), which does not use it yet. It is
   no line of the ledger.
 
 It is off until the repository variable `RUNNER_MINUTES_ENABLED` is `true`. A maintainer can start it by hand for another month.

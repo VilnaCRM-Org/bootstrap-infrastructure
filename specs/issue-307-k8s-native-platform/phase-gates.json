@@ -209,7 +209,7 @@
             "S2.8",
             "S22.1"
           ],
-          "fact": "There is no database in the clusters. A restore to a timestamp passed in k3d on 2026-12-24 (pull request 905).",
+          "fact": "There is no database in the clusters. The add-on is on main, off. A restore to a timestamp passed in k3d on 2026-12-24.",
           "record": ""
         },
         {
@@ -248,7 +248,7 @@
             "S9.6",
             "S23.2"
           ],
-          "fact": "The relay is in pull request 924, off in test and prod.",
+          "fact": "The relay is on main, off in test and prod.",
           "record": null
         },
         {
@@ -267,7 +267,7 @@
           "stories": [
             "S29.2"
           ],
-          "fact": "Proven in containers (pull request 924), not on a server.",
+          "fact": "Proven in containers, not on a server.",
           "record": ""
         },
         {
@@ -521,7 +521,7 @@
             "S22.3",
             "S2.9"
           ],
-          "fact": "In pull requests 905 and 924, off.",
+          "fact": "Both are on main, off.",
           "record": ""
         },
         {

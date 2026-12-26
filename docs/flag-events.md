@@ -17,7 +17,7 @@ flowchart LR
 
 | Part | What it does |
 | --- | --- |
-| Relay ([pull request 924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924)) | Writes one line to its log for each evaluation. It never waits for Kafka |
+| Relay ([Feature flags](feature-flags.md)) | Writes one line to its log for each evaluation. It never waits for Kafka |
 | DaemonSet `flag-events` | Vector. It reads only the log files of the relay, checks each line and sends an event to the topic `flags.evaluations.v1` |
 | CronJob `ab-analysis` | Counts users, asks the guardrails, starts the kill ([component](../components/ab-analysis/README.md)) |
 
@@ -34,12 +34,8 @@ flowchart LR
 
 ## What the relay needs
 
-The log format of pull request 924 has no field `forced`. Without it the shipper sends **nothing**, because a forced
-session would count as a user. Add this at the end of `logFormat`:
-
-```text
-"forced":{{ eq (printf "%v" (index .Metadata "forced")) "true" }}
-```
+`evaluationLog.enabled: true` in the add-on `flags`. Each line then has the field `forced`, because a forced session
+must not count as a user. A line without it is not sent.
 
 The relay fills `.Metadata` only from `gofeatureflag.exporterMetadata` in the context of a request
 ([Experiments](experiments.md#force-a-variant)). A plain field `forced` does not reach the log. This was tried with relay
@@ -61,7 +57,7 @@ The relay fills `.Metadata` only from `gofeatureflag.exporterMetadata` in the co
 
 For the owner. First in test, one step at a time.
 
-1. The relay, Kafka and the add-on `observability` run. The relay has `evaluationLog.enabled: true` and the field above.
+1. The relay, Kafka and the add-on `observability` run. The relay has `evaluationLog.enabled: true`.
 2. Kafka has the topic and the two users.
 3. Move the chart to `platform/addons/flag-events`, and give it a pin, a project and a namespace like any other
    [add-on](platform-tree.md). The namespace needs the Pod Security level `privileged`, because the shipper reads files of the

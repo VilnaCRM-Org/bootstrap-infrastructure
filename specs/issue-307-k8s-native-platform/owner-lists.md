@@ -11,14 +11,14 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | E0 | 12 | 1 | 10 | 0 | 1 | 1 | 8 % | 91 % |
 | E1 | 14 | 3 | 11 | 0 | 0 | 0 | 21 % | 100 % |
-| E2 | 11 | 0 | 0 | 8 | 3 | 0 | 0 % | 0 % |
+| E2 | 11 | 0 | 8 | 0 | 3 | 0 | 0 % | 72 % |
 | E3 | 4 | 0 | 4 | 0 | 0 | 8 | 0 % | 100 % |
-| E4 | 11 | 4 | 4 | 2 | 1 | 0 | 36 % | 72 % |
+| E4 | 11 | 4 | 5 | 1 | 1 | 0 | 36 % | 81 % |
 | E5 | 6 | 0 | 6 | 0 | 0 | 0 | 0 % | 100 % |
 | E6 | 8 | 4 | 4 | 0 | 0 | 0 | 50 % | 100 % |
 | E7 | 13 | 6 | 5 | 0 | 2 | 0 | 46 % | 84 % |
 | E8 | 11 | 4 | 5 | 0 | 2 | 0 | 36 % | 81 % |
-| E9 | 11 | 2 | 3 | 4 | 2 | 1 | 18 % | 45 % |
+| E9 | 11 | 2 | 4 | 3 | 2 | 1 | 18 % | 54 % |
 | E10 | 5 | 0 | 0 | 5 | 0 | 0 | 0 % | 0 % |
 | E11 | 5 | 0 | 1 | 4 | 0 | 4 | 0 % | 20 % |
 | E12 | 12 | 0 | 2 | 0 | 10 | 0 | 0 % | 16 % |
@@ -31,28 +31,28 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E19 | 14 | 5 | 7 | 0 | 2 | 0 | 35 % | 85 % |
 | E20 | 4 | 1 | 3 | 0 | 0 | 0 | 25 % | 100 % |
 | E21 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
-| E22 | 4 | 0 | 1 | 3 | 0 | 0 | 0 % | 25 % |
+| E22 | 4 | 1 | 3 | 0 | 0 | 0 | 25 % | 100 % |
 | E23 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
 | E24 | 5 | 0 | 1 | 1 | 3 | 0 | 0 % | 20 % |
-| E25 | 6 | 0 | 1 | 5 | 0 | 0 | 0 % | 16 % |
+| E25 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
 | E26 | 4 | 2 | 1 | 0 | 1 | 1 | 50 % | 75 % |
 | E27 | 5 | 0 | 5 | 0 | 0 | 0 | 0 % | 100 % |
-| E28 | 5 | 0 | 1 | 3 | 1 | 0 | 0 % | 20 % |
-| E29 | 8 | 0 | 3 | 4 | 1 | 0 | 0 % | 37 % |
+| E28 | 5 | 0 | 4 | 0 | 1 | 0 | 0 % | 80 % |
+| E29 | 8 | 0 | 7 | 0 | 1 | 0 | 0 % | 87 % |
 | E30 | 4 | 2 | 1 | 0 | 1 | 2 | 50 % | 75 % |
-| E31 | 5 | 0 | 0 | 5 | 0 | 0 | 0 % | 0 % |
+| E31 | 5 | 0 | 5 | 0 | 0 | 0 | 0 % | 100 % |
 | E32 | 5 | 2 | 2 | 0 | 1 | 1 | 40 % | 80 % |
 | E33 | 11 | 6 | 4 | 0 | 1 | 1 | 54 % | 90 % |
 | E34 | 4 | 2 | 2 | 0 | 0 | 0 | 50 % | 100 % |
 | E35 | 4 | 0 | 0 | 0 | 4 | 0 | 0 % | 0 % |
-| E36 | 44 | 1 | 16 | 19 | 8 | 0 | 2 % | 38 % |
+| E36 | 44 | 4 | 24 | 9 | 7 | 0 | 9 % | 63 % |
 | E37 | 22 | 0 | 1 | 18 | 3 | 0 | 0 % | 4 % |
-| E38 | 12 | 1 | 6 | 3 | 2 | 0 | 8 % | 58 % |
+| E38 | 12 | 1 | 9 | 0 | 2 | 0 | 8 % | 83 % |
 | E39 | 14 | 2 | 7 | 1 | 4 | 0 | 14 % | 64 % |
 | M-WEB | 61 | 31 | 30 | 0 | 0 | 0 | 50 % | 100 % |
-| All | 385 | 61 | 168 | 93 | 63 | 23 | 15 % | 59 % |
+| All | 385 | 67 | 206 | 50 | 62 | 23 | 17 % | 70 % |
 
-## Issues that can be closed (51)
+## Issues that can be closed (57)
 
 Every criterion is met on `main`, or a recorded decision moved or changed it.
 `uv run python scripts/story_register.py close` prints the commands and
@@ -97,7 +97,10 @@ closes them.
 | S20.4 | [#595](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/595) | Not deployable, not discovered | ui-toolkit#221: check-not-deployable.sh fails on a chart, a platform workflow or an image push and holds Storybook on GitHub Pages; runs in CI with bats tests. |
 | S21.1 | [#596](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/596) | PostgreSQL 19 compose and CI slices for both PHP services | Both services run PostgreSQL 19 in compose and CI, and CI fails on a MongoDB reference (forbid-legacy-stack in core-service, no-legacy in user-service). |
 | S21.2 | [#597](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/597) | Partial unique index and TTL replacement | user-service has the partial unique index and a reaper for pending_two_factor, tested on PostgreSQL 19 in Rust, not with PHPUnit. |
+| S22.2 | [#603](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/603) | Drill check script | restore_drill.py compares two clusters by rows, checksum and a smoke query, with unit tests (#924). |
 | S23.6 | [#611](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/611) | Offline signature verification guide | PR #903 merged the guide and the drill: a mirrored image passes offline, changed images and a foreign key fail; the guide records a pass on 2026-12-23. |
+| S25.3 | [#619](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/619) | Pooler in transaction mode and the gateway's direct session | The spike record is on main: Pooler and direct session cases as expected (#905). |
+| S25.4 | [#620](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/620) | Connection sizing | platform_databases.py size is on main, and the record has the pgbench results (#905). |
 | S26.4 | [#626](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/626) | Envoy Gateway matrix | Closed as not needed by its own second criterion: both earlier candidates passed every blocking criterion (ADR-52, p0-records.md). |
 | S26.5 | [#627](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/627) | Edge ADR and gateway feature list | ADR-52 is accepted by the owner on 2026-12-22 with the edge, a result per criterion and the features for S16.5 and S16.6. |
 | S32.3 | [#659](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/659) | Repositories, cursor pagination and `UlidRangeFilter` | Doctrine ORM repositories and UlidRangeFilter are on main; tests cover 1000 customers, 400 for a bad cursor and 409 for a type or status in use. |
@@ -110,6 +113,9 @@ closes them.
 | S33.9 | [#671](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/671) | No session state under the Pooler | make pooler-safety refuses SET and advisory locks; the suite passed 742 of 742 through PgBouncer in a second run, after 734 of 736 in the first (gate-runs.md), and runs on a schedule. |
 | S34.1 | [#675](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/675) | Shard-ready rules | core-service#436 added docs/shard-ready-rules.md and make shard-rules, a CI check for tenant_id in keys and for joins across tenants. |
 | S34.3 | [#677](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/677) | Citus CI guard | The workflow citus-guard.yml distributes the migrated tables on Citus with PostgreSQL 18 and proves that broken tables fail. |
+| S36.29 | [#711](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/711) | RBAC least-privilege gate | PT015 pins the rights of the pinned add-ons, and GR001 asks for a recorded reason for wildcards, cluster-wide rights and secret reads (#924). |
+| S36.35 | [#717](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/717) | Platform security baseline document and checklist | docs/platform-security-baseline.md, the checklist in the pull request template and the check for a removed control are on main (#924). |
+| S36.38 | [#720](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/720) | Argo CD health, sync and drift alerts | The Argo CD alerts and their unit tests are on main and on in test and prod (#924). |
 | S39.8 | [#768](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/768) | GitHub secrets and variables as code | pulumi/state-backend writes secrets and variables; bootstrap-infrastructure#898 removed the old projects; the owner accepted no import (decision 10c). |
 | S39.10 | [#770](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/770) | Idempotence gate and nightly drift check | bootstrap-infrastructure#805, #827 and #830: preview again after each apply, nightly drift check with issues, and a gap issue for a missed run; tests use real previews. |
 

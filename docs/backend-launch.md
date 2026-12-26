@@ -8,8 +8,8 @@ them still needs and from whom, and the order in which they are switched on in t
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
   (`300322e`, `docs/helm-chart.md` and `docs/service-release.md`) and core-service (`ad348e6`, `docs/platform.md`), and from
   [notification-service#68](https://github.com/VilnaCRM-Org/notification-service/pull/68) (`bc6181e`), which is not merged.
-- Names and ports of the stores are those of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka, Valkey), [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) and [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases). None of
-  them is merged.
+- Names and ports of the stores are those of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka, Valkey), [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) and [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases). All
+  are on `main`, 904 as a part of [#924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924), and all are switched off.
 
 | Service | Covered here, switched off | Waits for |
 | --- | --- | --- |
@@ -138,10 +138,10 @@ State: **ready** = in this repository, off; **open** = nobody has delivered it; 
 | Mail catcher `mailpit.mail-test.svc`, 1025 and 8025, class `mail` | Platform | ready, `mail-test` |
 | `kube_pod_owner`, `kube_pod_status_ready`, `kube_deployment_status_replicas_available` and the restarts, with plain `namespace` and `pod` | Platform | ready, [`workloads`](observability.md#metrics-of-the-pods) |
 | Its ServiceMonitors and alerts are read, 9090 and 9091 scraped | Platform, at the switch-on | [step 8](#order-in-test) |
-| PostgreSQL 19, database and login `users`: `pg-pooler.databases.svc:5432` for the service, `pg-rw.databases.svc:5432` for the migration, Secret `pg-role-users` in its namespace | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases) | open. 905 also changes the class `databases`: one namespace `databases` on each cluster, as user-service expects |
+| PostgreSQL 19, database and login `users`: `pg-pooler.databases.svc:5432` for the service, `pg-rw.databases.svc:5432` for the migration, Secret `pg-role-users` in its namespace | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases) | ready, off. The class `databases` is one namespace `databases` on each cluster, as user-service expects |
 | Kafka user `user-service` at `kafka.kafka-test.svc:9093`, the topics `user.events.v1`, `.retry`, `.dlq` and `notifications` | user-service declares them, [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) permits them | open |
 | Valkey login with the keys `us:*`, 100 MB, no early eviction | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | open. The whole instance has `maxmemory: 100mb` there |
-| Flag relay `flags.flags-test.svc:1031` | [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) | open. Decided in 904: one namespace `flags` on each cluster. Its switch-on sets `shared: true` for the class here and in the library chart; user-service must then use `flags.flags.svc:1031`. 904 must also list `deploy/flags/test.yaml` of user-service in `retriever.sources` |
+| Flag relay `flags.flags-test.svc:1031` | [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) | The relay is ready, off; open is the rest. Decided in 904: one namespace `flags` on each cluster. Its switch-on sets `shared: true` for the class here and in the library chart; user-service must then use `flags.flags.svc:1031`. The add-on `flags` must also list `deploy/flags/test.yaml` of user-service in `retriever.sources` |
 | R2 bucket `user-service-avatars-test` and its token | Owner | open |
 | Mail relay `smtp-relay.brevo.com:587` | Owner, only for prod | open |
 | Its own `networkpolicy.yaml.txt` must stay unrendered: the platform refuses a NetworkPolicy of a service | user-service | open, when the templates get their real names |
@@ -244,12 +244,11 @@ The services go one after the other, because each needs something of the one bef
 | 4 | api-gateway | Its routes lead to the three others | [Its own steps](#the-gateway-in-test) |
 
 **The library chart and the open pull requests.** This preparation came to `main` together with the test gates, the shadow
-canary, the logs, the local cluster and the release stories, and its library chart is 0.12.0. [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) carries 0.8.1.
-Kafka came before with 0.9.0 ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)). **A published version never changes, and one that is lower misses what the
-higher one has.** So if 905 is merged after 0.12.0, it takes the next free number above it. 0.12.0 has no new database
-namespace. Every merge needs new digests in `platform/versions.yaml`.
+canary, the logs, the local cluster and the release stories, and its library chart is 0.12.0. Before it came
+Kafka with 0.9.0 ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)) and the namespace of the databases with 0.9.1 ([#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905)). **A published version never changes, and one that is lower misses what the
+higher one has.** So 0.12.0 holds both. Every merge needs new digests in `platform/versions.yaml`.
 Only step 4 needs this preparation: the namespace
-`user-service-test` must exist before 905 gets the sealed copy of the password.
+`user-service-test` must exist before the add-on `databases` gets the sealed copy of the password.
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |

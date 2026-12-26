@@ -40,8 +40,8 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | S36.16 audit | secret read gives a line | prepared, with less content than the story asks (proposal 8) | tried in k3s v1.34.13; in the bucket only after S36.15 is on | 0 seen (M) |
 | | first boot twice: no change | prepared | the user data holds the whole policy file and no time or random value, so a second run writes the same; not tried on a node | 0 |
 | | too much volume fails the check | prepared | files are capped at 250 MB; alert at 40 MB an hour | 0 |
-| S36.43 PostgreSQL | role change gives a line | open | [contract](postgres-logging-contract.md) for pull request 905; needs an image with pgaudit (decision 11) | no difference seen (M) |
-| | statement above 500 ms is logged | open | contract; 905 has 1 second today | 0 |
+| S36.43 PostgreSQL | role change gives a line | part | the add-on `databases` logs it with `log_statement: ddl`; without the password only when nobody writes one into a statement ([contract](postgres-logging-contract.md), decision 11) | no difference seen (M) |
+| | statement above 500 ms is logged | prepared | the add-on `databases` sets 500 ms; the route of the collector is open | 0 |
 
 Turned on in prod with three servers, the logs request 352 MiB in the whole cluster (3 x 64 for
 Vector, 96 for the store, 64 for the reader of the blocks) and may use up to 1152 MiB. In test
@@ -102,8 +102,9 @@ existing token gets a new right. The names of the rights are those of the dashbo
 10. **S9.3: no system logs for now.** The architecture names the logs of k3s and of the node. They
    are in journald, which needs a further directory of the node, and nothing has asked for them.
    The audit log covers who changed what.
-11. **S36.43: use the `standard` image of PostgreSQL in 905.** Only it has pgaudit, and without
-    pgaudit a role change is either not logged or logged with its password. It costs about 0.6 GB
+11. **S36.43: use the `standard` image of PostgreSQL.** Only it has pgaudit, and without
+    pgaudit a role change is either not logged or logged with its password. Today it is logged, and
+    [Databases](../../docs/databases.md#audit-log) forbids a password in a statement. It costs about 0.6 GB
     of disk on each node with a database.
 12. **S14.18: keep only the network of the source address.** The story asks for the address, and
     the rule for our logs is that none holds a full address of a visitor.

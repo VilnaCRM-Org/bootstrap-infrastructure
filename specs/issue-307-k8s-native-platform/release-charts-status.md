@@ -16,7 +16,7 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 | S4.8 (#426) Exemption register | Done | `platform/addon-exemptions.yaml` and `scripts/addon_exemptions.py`. The policy fixtures of `platform_admission.py` admit an add-on pod that breaks each rule that the register may name, and refuse the same in a service namespace; the three new ones were tried on k3s 1.34. Every rendered add-on runs as non-root with a read-only root; only Argo CD has no CPU and memory requests. An image by tag was refused before (`platform_versions.py`). Not seen: pods that an operator creates |
 | S7.5 (#448) Migration, workers, flags | Done | Library chart 0.12.0, off by default. helm-unittest, invalid values files and kubeconform run in CI; a server-side dry run on k3s 1.34 was done once by hand. The AppProject of a service must get the kinds first ([guide](../../docs/vilna-service-chart.md#migrations-workers-and-flags-s75)) |
 | S7.7 (#450) `route-register` | Part, off | The platform side is ready, with the tenant, the `tokenreviews` right and the API access of the gateway. The Job is the last step after `setWeight: 100`, see [the run](#the-order-of-the-route-job), and its admission is prepared, see [its test](#the-admission-of-the-route-job). Open: the client, which makes an unchanged file a no-op, and the gateway that accepts the token (S16.7). Both belong to `api-gateway-service` ([contract](../../docs/route-registration.md)) |
-| S7.10 (#453) Switch matrix | Waits | Four switches are `pending`: messaging (#902), the flags retriever (#904), backup S3 (#905 brings the component; the bundle must then complete the switch) and TLS at the edge (S3.2). The rest is on `main` |
+| S7.10 (#453) Switch matrix | Waits | Four switches are `pending`: messaging, the flags retriever, backup S3 (the add-ons are on `main`; the bundle must still complete the switches) and TLS at the edge (S3.2). The rest is on `main` |
 | S7.12 (#455) Restart under load | Waits | The harness and its self-test are on `main` ([guide](../../docs/rolling-restart.md)). Open: one run against a real Rollout in test |
 | S8.3 (#459) Release-PR rule | Part, off | `release_shape.py` lets the release App open a kill in a service that requires `flags-lint`, which judges the content ([rule](../../docs/experiments.md#the-exception-for-a-kill)), and refuses it when the flag file changed on `main`. LC013 finds a workload with two pods and no budget. **It differs from the story in one point:** it does not ask who made the commit of a kill, because such a commit can only switch flags off, see decision 5. Open: a service with a workload of its own must run the budget rule; the owner sets the rulesets that `docs/service-release.md` proposes |
 | S8.6 (#462) Soak | Done | On `main` since `promote.py`; `tests/unit/test_soak_contract.py` now holds both criteria. The first release of a service waits 30 minutes, as the owner decided on 2026-12-23 ([guide](../../docs/service-release.md#the-first-promotion)) |
@@ -93,7 +93,5 @@ The partial criteria wait for a decision above, another repository, or what thei
 
 ## Still to do with other pull requests
 
-- New images of #902, #905 and #924 need a line in `languages:` of `licences.yaml`. Then write the page
-  again: `python scripts/platform_bundle.py table`.
-- New add-ons without requests, or as root, need a change or an entry in `platform/addon-exemptions.yaml`.
-- #924 also changes `service-publish.yml`. The smoke step here stands directly before the build.
+Nothing: #902, #905 and #924 are merged in. The images have their line in `languages:` of `licences.yaml`,
+and no new add-on needs an entry in `platform/addon-exemptions.yaml`.
