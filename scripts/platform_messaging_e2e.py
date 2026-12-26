@@ -148,6 +148,9 @@ def create_cluster(
     argv += ["--image", pt._node_image(cfg.repo, "k3d"), "--no-lb"]
     argv += ["--k3s-arg=--disable=traefik@server:0"]
     argv += ["--k3s-arg=--disable=metrics-server@server:0"]
+    # k3s lets no pod start with less than 5 % free, which is much on a large disk.
+    limits = "imagefs.available<2Gi,nodefs.available<2Gi"
+    argv += [f"--k3s-arg=--kubelet-arg=eviction-hard={limits}@all:*"]
     argv += ["--kubeconfig-update-default=false", "--kubeconfig-switch-context=false"]
     argv += ["--api-port", f"{pt.LOOPBACK}:{deps.free_port(pt.LOOPBACK)}"]
     argv += ["--wait", "--timeout", f"{cfg.timeout}s"]
@@ -820,9 +823,12 @@ def install_monitoring(run: Run) -> None:
         items += pt._objects(pt._yaml().safe_load_all(text))
     crds = [item for item in items if item["kind"] == "CustomResourceDefinition"]
     rest = [item for item in items if item["kind"] != "CustomResourceDefinition"]
+    for item in rest:
+        # Argo CD would add the namespace; the Roles in other namespaces name their own.
+        item["metadata"].setdefault("namespace", MONITORING)
     for chunk in (crds, rest):
         body = json.dumps({"apiVersion": "v1", "kind": "List", "items": chunk})
-        run.kube.run(*pt.APPLY, "-n", MONITORING, "-f", "-", input_text=body)
+        run.kube.run(*pt.APPLY, "-f", "-", input_text=body)
         if chunk is crds:
             names = [f"crd/{item['metadata']['name']}" for item in crds]
             run.kube.run("wait", "--for=condition=Established", *names)

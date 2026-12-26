@@ -298,7 +298,7 @@ def test_all_drills_pass_and_the_cluster_is_deleted(
 def test_the_alert_fires_and_ends(cluster: Cluster, run: Any) -> None:
     me.alert_drill(run)
     assert run.evidence[-1]["alert"] == "MessagingUnavailable"
-    order = [c for c in cluster.calls if re.search(r" apply .*-n obs|Established", c)]
+    order = [c for c in cluster.calls if re.search(r"--server-side|Established", c)]
     assert len(order) == 3 and "crd/CustomResourceDefinition" in order[1]
     values = json.loads((run.cfg.work / "monitoring-values.json").read_text("utf-8"))
     assert values["messaging"] == list(me.MESSAGING)
