@@ -1,0 +1,17 @@
+{{- if and .Values.enabled .Values.archive.enabled }}
+# Strict scope: it unseals only under this name in this namespace, and only with the
+# sealing key of its cluster.
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: {{ .Values.archive.secretName }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  encryptedData:
+    access-key-id: {{ required "archive.encryptedAccessKeyId is required" .Values.archive.encryptedAccessKeyId }}
+    secret-access-key: {{ required "archive.encryptedSecretAccessKey is required" .Values.archive.encryptedSecretAccessKey }}
+  template:
+    metadata:
+      name: {{ .Values.archive.secretName }}
+      namespace: {{ .Release.Namespace }}
+{{- end }}

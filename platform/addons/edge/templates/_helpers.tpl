@@ -83,6 +83,31 @@ an option of its own uses; the file provider is the only one that can set it her
 {{- end -}}
 {{- end -}}
 
+{{/*
+An access log may hold no path, query string, client address, cookie or credential, so
+every field that it writes must be in this list.
+*/}}
+{{- define "edge.validateAccessLog" -}}
+{{- $log := .Values.traefik.accessLog | default dict -}}
+{{- if $log.enabled -}}
+{{- $fields := $log.fields -}}
+{{- if or (ne (toString $log.format) "json") (ne $fields.defaultMode "drop") (ne $fields.headers.defaultMode "drop") $log.filePath $log.dualOutput $log.otlp.enabled -}}
+{{- fail "traefik.accessLog must write json to stdout only and drop every field and header by default" -}}
+{{- end -}}
+{{- $known := list "StartUTC" "RequestHost" "RequestMethod" "DownstreamStatus" "DownstreamContentSize" "OriginStatus" "Duration" "RouterName" -}}
+{{- range keys $fields.names -}}
+{{- if not (has . $known) -}}
+{{- fail (printf "traefik.accessLog must not name the field %s" .) -}}
+{{- end -}}
+{{- end -}}
+{{- range keys $fields.headers.names -}}
+{{- if not (has . (list "Cf-Ray" "Cf-Ipcountry")) -}}
+{{- fail (printf "traefik.accessLog must not name the header %s" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{/* CEL test for the reviewed hostPort exemptions; `false` when there is none. */}}
 {{- define "edge.hostPortExemptions" -}}
 false
@@ -139,6 +164,7 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{- include "edge.validateLoad" . -}}
 {{- include "edge.validateTls" . -}}
+{{- include "edge.validateAccessLog" . -}}
 {{- if or ($web.forwardedHeaders).insecure ($web.forwardedHeaders).trustedIPs -}}
 {{- fail "traefik.ports.web.forwardedHeaders must trust nobody" -}}
 {{- end -}}

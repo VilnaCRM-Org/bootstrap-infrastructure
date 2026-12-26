@@ -1,0 +1,83 @@
+{{- if .Values.enabled }}
+{{- include "logs.validate" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: victoria-logs
+  labels:
+    {{- include "logs.storeLabels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "logs.storeLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 9428
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: victoria-logs
+  labels:
+    {{- include "logs.storeLabels" . | nindent 4 }}
+spec:
+  serviceName: victoria-logs
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "logs.storeLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "logs.storeLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: victoria-logs
+          image: {{ include "logs.image" .Values.store.image }}
+          args:
+            - -storageDataPath=/data
+            - -retentionPeriod={{ .Values.store.retention }}
+            - -retention.maxDiskSpaceUsageBytes={{ .Values.store.maxDisk }}
+            - -memory.allowedPercent=40
+            - -search.maxConcurrentRequests=2
+            # The store has no login. A random key that nobody knows closes its admin
+            # addresses, one of which removes a whole day without an alert. Who may write can
+            # still push out the oldest day with many lines (docs/edge-and-logs.md).
+            {{- range list "forceFlush" "forceMerge" "logNewStreams" "partitionManage" "pprof" }}
+            - -{{ . }}AuthKey=file:///proc/sys/kernel/random/uuid
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 9428
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            {{- toYaml .Values.store.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.store.storage }}
+{{- end }}

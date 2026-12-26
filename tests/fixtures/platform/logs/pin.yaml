@@ -1,0 +1,17 @@
+# Pin of the add-on `logs` in platform/versions.yaml for the day it is turned on. The
+# digest of the chart directory is computed then (make test-platform-versions prints it).
+logs:
+  chart:
+    name: logs
+    source: local
+    path: platform/addons/logs
+    upstream: false
+    version: 0.1.0
+  released: 2026-11-30
+  images:
+    - name: ghcr.io/vectordotdev/vector
+      tag: 0.63.0-distroless-static
+      digest: sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+    - name: quay.io/victoriametrics/victoria-logs
+      tag: v1.55.0
+      digest: sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
