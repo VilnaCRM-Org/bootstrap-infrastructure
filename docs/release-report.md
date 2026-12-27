@@ -56,7 +56,7 @@ One environment at a time, test first. While the service does not run there, the
 `platform/versions.yaml`, and the unit tests that say it is off. The next one waits until every Application is Synced and Healthy.
 One exception: after step 2 `release-report` itself is not Healthy until step 3.
 
-1. `release-report` with `enabled: true` in `platform/addons/namespaces/values-<env>.yaml`.
+1. `release-report` with `enabled: true` in `platform/addons/namespaces/values-<env>.yaml`. Done in test and prod.
 2. `enabled: true` in `platform/addons/release-report/values-<env>.yaml`, and in
    `platform/addons/argocd/values-<env>.yaml`:
 

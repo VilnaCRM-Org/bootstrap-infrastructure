@@ -4,10 +4,9 @@ enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
-# The base list, the databases, Kafka, Valkey and the backend services, which the tenancy
-# creates. The gateway is missing on purpose (docs/backend-launch.md, "Decision: secrets of
-# the gateway"). The controller does not start while one of them is missing, so all must
-# exist first (docs/kafka.md).
+# The base list, the stores and the backend services, which the tenancy creates. The gateway is missing
+# on purpose (docs/backend-launch.md, "Decision: secrets of the gateway"). The controller does
+# not start while one of them is missing, so all must exist first (docs/kafka.md).
 sealed-secrets:
   additionalNamespaces:
     - cert-manager

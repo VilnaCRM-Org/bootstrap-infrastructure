@@ -100,7 +100,7 @@ class Cluster:
                 "WARN Bootstrap broker kafka:9093 (id: -1) disconnected",
             ),
             (r"/client/wrong", "SaslAuthenticationException: failed"),
-            (r"iam-control\.properties .*echo|'x' \|.*iam-control", me.DENIED),
+            (r"echo 'x' \|.*iam-control", me.DENIED),
             (r"iam\.events\.v1.*/client/user-service", me.DENIED),
             (r"/client/user-service.*iam\.events\.v1", me.DENIED),
             (r"--group notification-history.*", me.DENIED),
@@ -304,6 +304,23 @@ def test_without_the_topics_the_drills_stop(
     assert [item["drill"] for item in evidence(repo)["results"]] == ["start"]
 
 
+@pytest.mark.parametrize("answer", ["", f"{me.NO_ANSWER} 143"])
+def test_a_failed_quorum_drill_gives_the_brokers_back(
+    cluster: Cluster, run: Any, answer: str
+) -> None:
+    cluster.add(r"must-fail", answer)
+    with pytest.raises(pt.E2EError, match="one broker"):
+        me.quorum_drill(run)
+    scaled = [call for call in cluster.calls if "statefulset/kafka --replicas" in call]
+    assert [call[-1] for call in scaled] == ["1", "3"]
+
+
+def test_the_refused_write_needs_no_producer_id(cluster: Cluster, run: Any) -> None:
+    me.quorum_drill(run)
+    plain = [call for call in cluster.calls if "enable.idempotence=false" in call]
+    assert len(plain) == 1 and "must-fail" in plain[0] and "acks=all" in plain[0]
+
+
 def test_keep_leaves_the_cluster(cluster: Cluster, deps: Any, repo: Path) -> None:
     argv = ["--root", str(repo), "--keep", "--only", "memory", "--network", "own"]
     assert me.main(argv, deps) == 0
@@ -344,6 +361,7 @@ FAILURES = [
     ("policy", r"--dry-run=server", "", "the policy admits: the grants"),
     ("isolation", r"'own'", "AuthorizationException", "own topic failed"),
     ("isolation", r"'own'", "TimeoutException", "own topic failed"),
+    ("isolation", r"'own'", f"{me.NO_ANSWER} 143", "own topic failed"),
     ("isolation", r"user-events", "TimeoutException", "read shows no message"),
     ("isolation", r"/client/anonymous", "TimeoutException", "no login was not"),
     ("isolation", r"/client/wrong", "", "a wrong password was not refused"),
@@ -358,7 +376,9 @@ FAILURES = [
     ("broker", r"nohup", 1, "the producer did not start"),
     ("broker", r"counts", "", "no counts"),
     ("broker", r"counts", "counts 0 0 0 0", "nothing was written"),
-    ("quorum", r"must-fail", "", "a write succeeded with one broker"),
+    ("quorum", r"must-fail", "", "with one broker succeeded"),
+    ("quorum", r"must-fail", f"{me.NO_ANSWER} 143", "one broker got no answer"),
+    ("quorum", r"echo 'back'", f"{me.NO_ANSWER} 143", "the next write did not happen"),
     ("failover", r"set us:kept", "READONLY", "cannot write"),
     ("failover", r"get us:kept", "", "the key is gone"),
     ("history", r"printf 'event", "TimeoutException", "cannot write the events"),
