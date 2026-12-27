@@ -1,8 +1,8 @@
 # Edge protection and logs
 
 Issues 470, 689, 690, 692, 694, 697 and 698 (S9.3, S36.7, S36.8, S36.10, S36.12, S36.15 and
-S36.16). **Only the country block is on in the stack files**; it works from its
-[apply](#apply-the-country-block) on. Everything else on this page is off: no cluster has the log
+S36.16). **Only the country block is on in the stack files**; it was
+[applied](#apply-the-country-block) to test and prod on 2026-12-27. Everything else on this page is off: no cluster has the log
 chart, and no values file of the edge turns on an access log. The state of each story and the open decisions are in
 [the status table](../specs/issue-307-k8s-native-platform/edge-logs-status.md).
 
