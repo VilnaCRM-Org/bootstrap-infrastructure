@@ -92,7 +92,10 @@ the add-on. The Job:
    `changes: 0`. A setting that is gone from the declaration goes back to that of the brokers;
 3. refuses to delete a topic or to reduce its partitions. A person does that by hand;
 4. sets the password and the quota of every user of the service;
-5. removes every ACL of the users of the service that is not in the declaration.
+5. removes every ACL of the users of the service that is not in the declaration;
+6. gives `kafka-exporter` a right that it still misses, when the exporter is on. This comes
+   last: when only this step fails, the Job fails too, but everything of the service is done.
+   The `changed:` lines in its log show how far it came.
 
 To take a grant away, remove it here **and** the ACL in the chart of the consumer. While the
 consumer still declares it, its Job fails and the old right stays.
@@ -155,8 +158,11 @@ The brokers read `kafka-tls` and `kafka-admin` only when they start, and `kafka-
   the Secret, then restart the Deployment. The same command also creates the user in a cluster
   that was formatted without it. The next run of any `kafka-provision` gives it its rights.
   Switching the exporter off removes neither. To take the access away, for example after a leak, first
-  set `exporter.enabled: false`, then delete the password with `--delete-config SCRAM-SHA-512`
-  and both rights with `kafka-acls.sh --remove`, as for a user of a service.
+  set `exporter.enabled: false` and wait for the sync. Then wait until no `provision-<service>`
+  Job from before it still runs (`kubectl get jobs` in the namespace of Kafka): such a Job knows the old grant
+  and can add the rights again. Then delete the password with `--delete-config SCRAM-SHA-512`
+  and both rights with `kafka-acls.sh --remove`, as for a user of a service. List the ACLs
+  once more at the end (`kafka-acls.sh --list`).
 - **Password of a service:** change both SealedSecrets in one release. The next sync sets it,
   and the pods of the service need a restart.
 
