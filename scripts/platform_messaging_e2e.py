@@ -836,8 +836,8 @@ def restore_drill(run: Run, chart: Path) -> None:
     replay = produce(STREAM, "user-service", "x").replace(
         "echo 'x' |", f"cat {outbox_file()} |"
     )
-    _done, text = run.shell("user-service", KAFKA_CLIENT, replay)
-    expect("Exception" not in text, f"the replay failed: {text[-1500:]}")
+    done, text = run.shell("user-service", KAFKA_CLIENT, replay)
+    expect(done and "Exception" not in text, f"the replay failed: {text[-1500:]}")
     script = f"{consume(STREAM, 'user-service', 'user-service-check')} 2>/dev/null"
     after = int(run.shell("user-service", KAFKA_CLIENT, f"{script} | wc -l")[1])
     expect(before == after > 0, f"{before} messages before, {after} after the replay")
@@ -1028,8 +1028,8 @@ def history_drill(run: Run) -> None:
     lines = "\\n".join(f"event-{number}" for number in range(10))
     write = produce("iam.events.v1", "iam-control", "x")
     write = write.replace("echo 'x' |", f"printf '{lines}\\n' |")
-    _done, text = run.shell("api-gateway-service", KAFKA_CLIENT, write)
-    expect("Exception" not in text, f"cannot write the events: {text[-1500:]}")
+    done, text = run.shell("api-gateway-service", KAFKA_CLIENT, write)
+    expect(done and "Exception" not in text, f"cannot write the events: {text[-1500:]}")
     service, host = "notification-service", "valkey-history"
     ask(run, service, host, "del nh:{drill}:z")
     before = rebuild_history(run)

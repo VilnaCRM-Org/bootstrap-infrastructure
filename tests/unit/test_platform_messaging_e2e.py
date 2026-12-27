@@ -367,6 +367,7 @@ FAILURES = [
     ("failover", r"set us:kept", "READONLY", "cannot write"),
     ("failover", r"get us:kept", "", "the key is gone"),
     ("history", r"printf 'event", "TimeoutException", "cannot write the events"),
+    ("history", r"printf 'event", 1, "cannot write the events"),
     ("history", r"history\.valkey.* zcard", "0", "0 of 10 events are kept"),
     ("history", r"history-0\.valkey.* zcard", "0", "a restart lost the history"),
     ("history", r"exists nh:{drill}:z", "1", "the history is not empty"),
@@ -428,6 +429,7 @@ def test_a_history_that_comes_back_short_fails(cluster: Cluster, run: Any) -> No
     [
         (r"get job .*-o json", '{"status": {"failed": 1}}', "failed after the loss"),
         (r"cat /tmp/outbox \|", "TimeoutException", "the replay failed"),
+        (r"cat /tmp/outbox \|", 1, "the replay failed"),
         (r"user-service-check", "3", "7 messages before, 3 after"),
     ],
 )

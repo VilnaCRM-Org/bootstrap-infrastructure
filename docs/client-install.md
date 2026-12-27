@@ -165,12 +165,12 @@ Do this before you install the component `kafka`, that is after `flags` in the o
 For three brokers set `kafka.replicas: 3` before the first start. You need three nodes.
 
 A service brings its own part: a Job `provision-<service>` creates its topics and its user in Kafka.
-It exists only in a second installation of the service chart, in the namespace `kafka`
-([how](kafka.md#kafka-provision)); the release in the namespace of the service does not contain it.
+It exists only in a second release of the service chart, `<service>-kafka` in the namespace `kafka` with the
+same values; the release in the namespace of the service does not contain it.
 It changes nothing in Kafka when nothing is new. Its password is the
 Secret `kafka-user-<service>` in the namespace `kafka`. Argo CD runs the Job before each release. **Helm
 runs it only once**, because the Job itself does not change when a topic does. So delete it before each
-`helm upgrade` of a service:
+`helm upgrade` of that second release:
 
 ```bash
 kubectl -n kafka delete job provision-<service> --ignore-not-found
