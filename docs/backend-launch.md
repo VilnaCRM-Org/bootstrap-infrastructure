@@ -27,7 +27,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Traefik | May read the two gateway namespaces, their Secrets included, as in every namespace with routes. None may be there |
 | Admission policies | Bindings of the new controllers and of the gateway, each only in its own namespaces; the binding of Traefik only in the namespaces with routes; no Secret in `api-gateway` and `api-gateway-test`; in test one more image for every service namespace, Schemathesis by digest; a new policy against [renamed metrics](observability.md#metrics-of-the-pods) |
 | Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects |
-| Sealed Secrets | The namespaces of three services are listed. The add-on is still off |
+| Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and off in prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed by the existing workflow. No service uses it before its own pull request |
 | `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. No new schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |

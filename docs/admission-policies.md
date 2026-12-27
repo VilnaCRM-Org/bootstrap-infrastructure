@@ -63,11 +63,11 @@ the website and the holding page hold none. Nothing creates Secrets there by its
 | Argo Rollouts, Traefik | They write none, and their roles do not allow it |
 | Image pulls | The packages are public, so no pull Secret is needed |
 
-Three add-ons that are off could: Sealed Secrets unpacks into the namespace of a SealedSecret,
-cert-manager writes a certificate next to its Certificate, and the replicator copies. For
-these namespaces they would need a reviewed entry in `routeSecrets.exemptions`. It names the
-namespace, the Secret and the one ServiceAccount that may write it, so a service cannot use
-it. Running `helm install` by hand there is refused too.
+Three add-ons could, of which only Sealed Secrets is on, and only in test: Sealed Secrets
+unpacks into the namespace of a SealedSecret, cert-manager writes a certificate next to its
+Certificate, and the replicator copies. For these namespaces they would need a reviewed entry in
+`routeSecrets.exemptions`. It names the namespace, the Secret and the one ServiceAccount that
+may write it, so a service cannot use it. Running `helm install` by hand there is refused too.
 
 A tenant with `ingress.from: edge` must be in the list; a unit test compares it with the
 catalog. The policy does not cover the namespace `edge` itself.
@@ -237,8 +237,8 @@ without a namespace are outside the policy (`scope: Namespaced`).
 
 It **always denies**; `mode` does not change it, because TN001 depends on it.
 `kafkaTenant.enabled` is `true` in test and prod and must stay so. It is `false` by default,
-because a [client](client-install.md) may run its own Kafka in such a namespace. The namespaces
-do not exist while Kafka is off, so today it refuses nothing. When the Job in
+because a [client](client-install.md) may run its own Kafka in such a namespace. While
+Kafka is off, `kafka-test` is empty and `kafka` does not exist, so today it refuses nothing. When the Job in
 `charts/vilna-service/templates/_kafka.tpl` changes, change the policy with it. When the
 image of Kafka changes, put the new digest into `images.kafka` and keep the old one until
 every service has the new library.

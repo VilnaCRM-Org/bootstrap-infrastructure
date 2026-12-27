@@ -446,13 +446,13 @@ Security labels of its own namespace.
 
 ## Secrets and certificates
 
-Four parts bring secrets into a cluster (S4.3, S4.11, S3.2). **All of them are off in test
-and prod**, and the website needs none of them. The local e2e runs all four.
+Four parts bring secrets into a cluster (S4.3, S4.11, S3.2). **In test only
+Sealed Secrets is on; in prod all of them are off.** The website needs none of them. The local e2e runs all four.
 
 | Part | What it does | On |
 | --- | --- | --- |
 | metrics-server | Part of k3s (only `traefik` is disabled), so there is no add-on for it. The k3d e2e waits until it measures the node | everywhere, by k3s |
-| `platform/addons/sealed-secrets` | Unseals a SealedSecret from Git into a Secret of its namespace | only in the e2e |
+| `platform/addons/sealed-secrets` | Unseals a SealedSecret from Git into a Secret of its namespace | test, and in the e2e |
 | `platform/addons/cert-manager` | Issues certificates and renews them | `local`, with a private CA |
 | `platform/addons/replicator` | Copies a certificate from `cert-manager` to `edge` | only in the e2e |
 
@@ -516,7 +516,7 @@ those of the environment, for example `values-test.yaml`.
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
+| 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. The tenancy creates those of the services. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
 | 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs step 1 and the reviewed change of the checks that is named there | A test alert arrives |
 | 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
