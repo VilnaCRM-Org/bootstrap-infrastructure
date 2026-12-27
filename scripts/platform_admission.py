@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import _route_job_cases as routes
+import platform_services as ps
 import platform_tenancy as tpt
 import platform_tree as pt
 
@@ -560,7 +561,9 @@ def own_image(namespace: str) -> str:
     """Return an image that the image policy admits in ``namespace``."""
     if namespace == HOLDING_NAMESPACE:
         return HOLDING_IMAGE
-    return f"ghcr.io/vilnacrm-org/{namespace.removesuffix('-test')}{DIGEST}"
+    service = namespace.removesuffix("-test")
+    repository = ps.GATEWAY_REPOSITORY if service == ps.GATEWAY_NAME else service
+    return f"ghcr.io/vilnacrm-org/{repository}{DIGEST}"
 
 
 def _changed_pod(

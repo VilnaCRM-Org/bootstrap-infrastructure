@@ -424,6 +424,18 @@ def test_the_review_changes_nothing(capsys: Any) -> None:
     assert "checked 2 objects in website-test" in capsys.readouterr().out
 
 
+def test_the_probe_pods_run_the_image_of_the_repository_of_their_service() -> None:
+    """The image policy refuses another image, and then no other policy answers."""
+    for path in sorted((ROOT / pt.TENANTS_DIR).glob("*.yaml")):
+        tenant = load(ROOT, f"{pt.TENANTS_DIR}/{path.name}")["tenant"]
+        name = tenant["name"]
+        repository = f"{name}-service" if tenant.get("gateway") else name
+        for namespace in (name, f"{name}-test"):
+            probes = dict(pa._tenancy_probes(namespace))
+            image = probes[pa.POD_POLICY]["spec"]["containers"][0]["image"]
+            assert image == f"ghcr.io/vilnacrm-org/{repository}{pa.DIGEST}"
+
+
 def test_the_review_needs_active_policies_and_labelled_namespaces(capsys: Any) -> None:
     cluster = Cluster("Audit")
     cluster.verdicts = {}
