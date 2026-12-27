@@ -23,7 +23,7 @@ databases:
       encryptedPassword: ""  # owner step 4
 backup:
   bucket: backups-pg-rehearsal
-  endpoint: ""  # https://<account>.r2.cloudflarestorage.com
+  endpoint: https://fb15399f7f93bedd6ccff4e5b0f27f43.r2.cloudflarestorage.com
   encryptedCredentials:
     id: ""  # owner step 1
     secret: ""  # owner step 1
