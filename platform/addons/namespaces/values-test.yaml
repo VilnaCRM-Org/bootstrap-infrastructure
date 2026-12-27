@@ -21,6 +21,8 @@ namespaces:
     enabled: true
   observability:
     enabled: true
+  release-report:
+    enabled: true
   sealed-secrets:
     enabled: true
   status-page:

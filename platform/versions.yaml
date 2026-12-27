@@ -170,7 +170,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:1d991118cc15c88ba4895d0199fa7fd11d3428bc9c5f7cc40798ec80e8e11ea6
+      digest: sha256:45436b1e49d2f77ca3fea7dc784a8d660e5392bca5ed9fd1ffb0a9c0ddb4b008
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
