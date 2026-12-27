@@ -143,7 +143,7 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: a needs a name}
   - it: capacity may only list pods, and waits a week
-    set: {capacity.enabled: true}
+    set: {capacity.enabled: true, workloads: []}
     asserts:
       - equal:
           path: rules

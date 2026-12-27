@@ -2,13 +2,13 @@
 
 What the platform has ready for `user-service`, `notification-service`, `api-gateway` and `core-service`, what each of
 them still needs and from whom, and the order in which they are switched on in the test cluster. Everything here is
-**switched off**, except for user-service in test: its controller of Argo Rollouts, its metrics, its entry on the status page and the mail catcher. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
+**switched off**, except for user-service in test: its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. In prod its controller and its metrics are on, but the service is not. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
   (`300322e`, `docs/helm-chart.md` and `docs/service-release.md`) and core-service (`ad348e6`, `docs/platform.md`), and from
   [notification-service#68](https://github.com/VilnaCRM-Org/notification-service/pull/68) (`bc6181e`), which is not merged.
-  Those of user-service were read again on 2026-12-27 from [user-service#637](https://github.com/VilnaCRM-Org/user-service/pull/637) (`71bbff3`), which is not merged either.
+  Those of user-service were read again on 2026-12-27 from [user-service#637](https://github.com/VilnaCRM-Org/user-service/pull/637) (`71bbff3`), which is merged as `5107469`.
 - Names and ports of the stores are those of [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (Kafka, Valkey), [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) (flags) and [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases). All
   are on `main`, 904 as a part of [#924](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/924), and all are switched off.
 
@@ -31,7 +31,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and off in prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed. 0.13.0 follows with the merge that adds it. No service uses either before its own pull request |
-| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. No new schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
+| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service has one. No new schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
 `vilna-service` and the network rules use this name. Its repository, chart and image are `api-gateway-service`.
@@ -121,7 +121,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | Platform: the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed for them | ready, `authorities` is empty. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
 | `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart; the policy requires it | The policy and the library chart (0.13.0) are ready. **A service with a ServiceMonitor of its own must set it, or Argo CD cannot sync it.** Open in user-service, notification-service, core-service and the gateway |
-| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | open |
+| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | user-service: set. The others: open |
 | Promotion to prod: `promote.yml` and `service-rollback.yml` | Platform | user-service: ready, off, by its [image digest](service-release.md#a-service-without-a-public-page). The other three: open, not needed for test |
 | Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | ready in the library chart, off ([Route registration](route-registration.md)). The client and the gateway that accepts the token are open. Until then the gateway has no route to a service. core-service only after its issues are closed |
 | Time of the arm64 build: emulated, with a limit of 60 minutes, never timed | Each service times it. Platform offers a native runner if it is too slow | open |
@@ -335,52 +335,58 @@ no canary runs in that cluster, and start none for 20 minutes after the new pods
 
 ## user-service to prod
 
-What prod needs beyond the [order in test](#order-in-test), read on 2026-12-27. **Nothing of it is switched on, and test
-comes first:** a release goes to prod only after test has served it. **ready** = in this repository, off.
+The shortest safe order for a **dark** service: it runs in prod, no route leads to it and it has no users. Read on 2026-12-27.
+The order drops the waiting times that protect users: the week in test before each part, the drills and the exporters. **It drops no test,
+review or gate.** The soak of the first promotion stays at 30 minutes, because the code of the promotion requires it.
 
-**Dark** means: it runs in prod and no visitor reaches it, because no route leads to it. **Exposure** is the next step.
-
-| # | Step | Owner | State |
+| # | Who | Step | Go on when |
 | --- | --- | --- | --- |
-| **A** | **Before anything of prod** | | |
-| 1 | user-service runs in test, every step of the [order in test](#order-in-test), with its first release | All | open |
-| 2 | The namespaces and the tenant exist in prod: `user-service`, quota, network policies | Platform | done with [#948](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/948); to be checked in the cluster |
-| 3 | Somebody gets the alerts of prod ([today nobody does](observability.md#who-sees-an-alert)) | Owner | open |
-| **B** | **Platform of prod** | | |
-| 4 | Sealed Secrets on in prod ([order](platform-tree.md#switch-on-order)), with a backup of its key. `databases`, `kafka` and `valkey` must be in its `additionalNamespaces` too | Platform, owner | the add-on is ready, off. The three namespaces exist; its list and its rights do not name them yet |
-| 5 | cert-manager with the private authority of prod. Its certificates go into `authorities` for prod | Platform, owner | open: [#968](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/968) prepares test only |
-| 6 | Databases on in prod with three instances, backups to R2 and one restore that was tried; the sealed password `pg-role-users` for the namespace `user-service` | Platform, owner | open: PostgreSQL 19.0 is decided (2026-12-27); the other points for prod are in [Databases](databases.md#what-prod-still-needs) |
-| 7 | Kafka on in prod with three brokers, then the topics and rights of user-service: `kafka: true` and the second Application for prod ([Kafka](kafka.md#turn-it-on)) | Platform, owner | open: a week in test, an exporter for its metrics, the second Application |
-| 8 | Valkey on in prod with Sentinels at `valkey-sentinel.valkey.svc:26379`, and the login of user-service ([Valkey](valkey.md#turn-it-on)) | Platform, owner | open: a week in test, an exporter for its metrics |
-| 9 | Flag relay on in prod ([Feature flags](feature-flags.md)). A dark service evaluates no flag, so this is needed for exposure only | Platform, owner | ready, off. The owner keeps it off until a second way to stop a flag exists |
-| 10 | `argo-rollouts-user-service` on in prod. Its namespace is there | Platform | ready, off |
-| 11 | Metrics and alerts of user-service in prod: the [steps for test](#switch-on-the-metrics) with the namespace `user-service`. Not during a canary of the website or the CRM. **Before the first deployment:** the canary analysis reads them, and without them each canary is aborted | Platform | the lines exist for test only |
-| 12 | [Release report](release-report.md#switch-it-on) on: in test directly after step 1, in prod before step 23. Each time Traefik restarts, so not during a canary of the website or the CRM | Platform | ready, off |
-| **C** | **The service** | | |
-| 13 | The bucket `user-service-avatars` with its own token, and the account in `AVATAR_S3_ENDPOINT` instead of `<account>` | Owner | open |
-| 14 | An account at `smtp-relay.brevo.com:587` with the domain of the sender, SPF, DKIM and DMARC. The free plan sends 300 mails a day, enough until exposure | Owner | open |
-| 15 | `SMTP_USERNAME`, `MAIL_SENDER` and `AVATAR_PUBLIC_BASE_URL` in `values-prod.yaml`. Today the defaults apply: no login at the relay, and addresses of `example.com` | user-service, owner names the values | open |
-| 16 | The values of prod sealed with the certificate of prod: database, Valkey, Kafka, keys of the application, the key pairs for `jwt` and `oauth`, R2, the mail relay. The files hold placeholders today | Owner, after 4 and 13 to 15 | open |
-| 17 | `GATEWAY_TRUSTED_CIDRS` is the whole pod network. Narrow it before exposure | user-service | open |
-| 18 | The signed availability record `deploy/flags/availability-record.yaml`, and a ruleset that lets only the owner change it. `promote.yml` refuses without it | Owner signs, user-service adds the file | the check is ready; the file does not exist |
-| 19 | The signer: the commit of the publishing workflow is trusted ([#966](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/966)), before the signature policy enforces | Platform | open, not needed while `policy-controller` is off |
-| **D** | **Release** | | |
-| 20 | Check that these exist since steps 6 and 7 of the order in test: the App on `user-service`, the environment `publish`, the five [rulesets](service-release.md#rulesets-for-the-app), the label `hold-prod`, and `user-service` in `BASELINES` and `MERGERS`. Also check that `Release shape` is a required check on `website`, because the website's host carries the report | Owner, Claude checks | open |
-| 21 | The first promotion, in this order. (a) `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` is `true`; start **Promote** with `service` `user-service` and wait until the run says `test serves` the commit. (b) **Only then** merge the next release. It must hold everything of 13 to 16 and 18. Merge no other one until it is promoted. (c) When its canary in test has ended, start **Promote** again. Test must serve it for 30 minutes, later ones for 2 hours. This makes the branch `deploy/prod`; nothing runs yet | Owner | open |
-| 22 | Delete that variable again, so that nobody watches prod too early. Then `git ls-remote https://github.com/VilnaCRM-Org/user-service deploy/prod` must show one line | Owner, Claude checks | open |
-| 23 | `deploy.prod: true` in the tenant. **Never before 22:** a missing branch stops the updates of every service, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)). The first deployment has no canary, because nothing runs before it | Platform, owner merges | open, after all steps of the shortest way before it |
-| 24 | The pods are Healthy and the report of prod names the released digest. Set the variable again and start **Promote**: the watch gives the verdict | Owner, Claude checks | open |
-| 25 | A second release, whose canary is the first one of prod, then a [rollback](service-release.md#roll-back) | Owner, Claude checks | open |
-| **E** | **Before a visitor reaches it (exposure)** | | |
-| 26 | The gateway runs in prod, with its routes to user-service, the host `api` and the [client address](#owner-decisions). It needs an anonymous, uncached `GET /version.json` on that host too | Platform, api-gateway-service | open |
-| 27 | The suites after a deploy: `user-service` in `SITES`, a pass at Cloudflare for the runners of GitHub (they got 403 on 2026-12-23), "Commit statuses: write" for the App with `DEPLOY_STATUS_ENABLED`, then `user-service` in `DEPLOYED_VERIFY_REQUIRED` ([Test gates](test-gates.md)). And a schedule for the promotion | Platform, owner | open, after 26 |
-| 28 | The flags of the service: `deploy/flags/prod.yaml` in `retriever.sources`, a token of the relay that reads this repository, a rehearsal in test, then the steps QA, 1, 5, 25, 50 and 100 % (`docs/exposure-ladder.md` in user-service) | Owner, Platform | open, after 9 |
-| 29 | The archive of the audit log for 400 days | Nobody yet | open, planned nowhere |
-| 30 | A mail plan for more than 300 mails a day, before more than 5 % of the visitors | Owner | open |
-| 31 | More than 100 MB for Valkey, before a second service uses it | Platform | open, not needed for user-service alone |
+| 1 | Owner | The accounts that no pull request replaces: the bucket `user-service-avatars` with its own token and its public host, and the [settings of the repository](#order-in-test) (steps 6 and 7 there) | They exist |
+| 2 | Owner | `make cluster-secrets-verify-escrow` for prod, and the row of prod in the [custody record](cluster-secrets.md#custody-record). **Before the first value is sealed:** without the key every sealed value of prod is lost with the cluster | It passes, and the record names who holds each copy, one of them away from this computer |
+| 3 | Nobody | Nothing to do: the namespaces `argo-rollouts-user-service`, `sealed-secrets`, `cert-manager`, `databases`, `kafka`, `valkey` and `release-report` come with the merge that prepares prod | All seven exist |
+| 4 | Claude, owner merges | Prod, one merge: Sealed Secrets with these namespaces in `additionalNamespaces`, cert-manager, `argo-rollouts-user-service`, and the [metrics](#switch-on-the-metrics) of the service. It also needs what prod does not have yet: the Roles of Sealed Secrets in `databases`, `kafka` and `valkey` (`platform/rbac/sealed-secrets.yaml`), the policy `kafka-tenant`, which admits them only in `kafka-test`, and the private authorities of cert-manager. **The metrics restart the monitoring, so no canary of the website or the CRM may run in this cluster at the merge and for 20 minutes after it** | All are Healthy, and the certificates are Ready. Merge the next pull request at least 15 minutes later: it starts a sync again that came before its project ([why](observability.md#after-a-merge-that-also-changes-a-project)) |
+| 5 | Owner | Seal the values of prod with the certificate of prod, never with that of test: databases, Kafka, Valkey and everything of the service | No line says `FAILED` |
+| 6 | Claude, owner merges | Prod: first a second CoreDNS pod, or the loss of one node can block the failover of the databases. Then the certificate of the CA in `authorities`, the databases with their backup, whose layout `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` must know, Kafka and Valkey | All are Healthy, the first base backup is completed, and `pg-role-users`, `kafka-ca` and `valkey-ca` are in `user-service` |
+| 7 | All | user-service runs in **test** with its first release ([order in test](#order-in-test)), and the [release report](release-report.md#switch-it-on) is on in test. Steps 2 to 6 can go on meanwhile, each part first in test | The smoke test after the sync has passed |
+| 8 | Owner | Set `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` to `true` and start **Promote** with `service` `user-service`. Only a release that follows an observed one can be promoted | The run says `test serves` this release |
+| 9 | Owner | In the service, one pull request: the sealed values of prod, no placeholder left, `vilna-service.kafka.enabled: true` for prod, and the availability record with real targets and your signature. Before it a ruleset lets only you change that record. Then merge the release that follows, and no other | `platform-readiness.py --env prod` passed before the merge, and the canary in test has ended well |
+| 10 | Owner | Start **Promote** again. Test must serve the release for 30 minutes | `git ls-remote https://github.com/VilnaCRM-Org/user-service deploy/prod` shows one line |
+| 11 | Owner | Delete the variable of step 8. While the release report is off in prod, the watch would call the deployment `failed` after an hour | The variable is gone |
+| 12 | Claude, owner merges | `deploy.prod: true` in the tenant, alone and last. With `kafka: true` there it also creates the Application `user-service-kafka` | Both Applications are Healthy, and the pods run the digest of `deploy/prod` |
 
-**The shortest way to a dark service in prod** is 1 to 8, 10 to 16, 18 and 20 to 25. Steps 4 to 8 depend on each other in this
-order; 9, 17, 19 and 26 to 31 can follow later.
+Step 5 needs only the certificate from the escrow file, so it can run beside steps 3 and 4. Whether a value opens shows in step 6.
+
+**What must not be shortened:**
+
+- **`deploy.prod: true` before the branch `deploy/prod` exists stops the updates of every service,** the website too
+  ([why](platform-tenancy.md#switching-a-service-on-and-off)). `Platform checks` fails then, but it is not a required check: look at it before the merge.
+- **PostgreSQL in prod starts on 19.0**, the first release of a major version. The owner decided this on 2026-12-27
+  ([what this accepts](databases.md#postgresql-19-in-prod)). The small update to 19.1 comes before the first user.
+- The edge of test admits the release report only after the add-on `release-report` has created its RoleBinding. Traefik loads no route at all until
+  it can read every namespace, so the other order stops the website and the CRM in test.
+- The metrics come before the first deployment. The canary analysis reads them, and without them each later canary is aborted.
+- The backup of the databases is on from the start. The chart does not render a cluster with standbys without it.
+- `Release shape` is a required check on user-service **and** on `website`, because the host of the website carries the report.
+- The first deployment has no canary, because nothing runs before it. So look at the pods and their logs by hand.
+
+**What can wait until after the first dark deployment, but not until the first user:**
+
+| # | What | Why it can wait |
+| --- | --- | --- |
+| a | The release report in prod ([steps](release-report.md#switch-it-on)), then the variable of step 8 again and the verdict of **Promote** | It restarts Traefik of the live website. **Until it is on, no second release reaches prod and the automatic rollback does not work.** So this comes first |
+| b | A second release, whose canary is the first one in prod, then a [rollback](service-release.md#roll-back) | Needs a |
+| c | Somebody gets the alerts of prod ([today nobody does](observability.md#who-sees-an-alert)) | Nobody is hurt by an outage. Until then look at the state by hand |
+| d | A restore that was tried and the locked copy of the backups. [Databases](databases.md) asks for the copy before the cluster, so this needs a yes of the owner | There is no data of users. Both come before the first row of a user |
+| e | A week of Kafka and Valkey in test, exporters for their metrics, and more than 100 MB for Valkey. [Kafka](kafka.md) and [Valkey](valkey.md) ask for the exporters before prod, so this needs a yes of the owner | The same |
+| f | The account at `smtp-relay.brevo.com` with SPF, DKIM and DMARC | The service starts without a login when `SMTP_USERNAME` and the sealed `SMTP_PASSWORD` are both left out. The values of prod still name a placeholder for the first: remove it. No mail arrives then. For more than 300 mails a day it needs a paid plan |
+| g | The flag relay in prod. The owner keeps it off until a second way to stop a flag exists. Then `deploy/flags/prod.yaml`, a token of the relay and the steps QA, 1, 5, 25, 50 and 100 % (`docs/exposure-ladder.md` in user-service) | Every flag has its default, which is off |
+| h | A narrow `GATEWAY_TRUSTED_CIDRS`; today it is the whole pod network | Only the gateway may connect, and it does not run in prod |
+| i | The public host: the gateway in prod with its routes to user-service, the host `api`, the [client address](#owner-decisions) and an anonymous, uncached `GET /version.json` | This is the exposure itself |
+| j | The suites after a deploy ([Test gates](test-gates.md)) and a schedule for the promotion | They need the public host |
+| k | The archive of the audit log for 400 days. Nobody has planned it | There are no events of users |
+| l | The signature policy in the cluster. Before it enforces, the commit of `service-publish.yml` that user-service pins must be in its list | `policy-controller` is off. The signatures are still checked before every release |
+
+**The way back while it is dark:** `deploy.prod: false` stops the updates and keeps what runs. The volumes and the namespace stay.
 
 ## The host api
 

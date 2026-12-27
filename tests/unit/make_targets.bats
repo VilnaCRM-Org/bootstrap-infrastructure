@@ -510,12 +510,13 @@ assert_help_target() {
   [[ "$output" == *'--approved "true"'* ]]
 }
 
-@test "make test-platform-upkeep checks the Kubernetes version and the exemptions" {
+@test "make test-platform-upkeep checks the Kubernetes version, the exemptions and the branches" {
   run make -n test-platform-upkeep
   [ "$status" -eq 0 ]
   [[ "$output" == *"k3s_upgrades.py check --warn"* ]]
   [[ "$output" == *"--only helm"* ]]
   [[ "$output" == *"addon_exemptions.py"* ]]
+  [[ "$output" == *"platform_deploy_branches.py"* ]]
 }
 
 @test "make report-owners renders the add-ons and writes the report" {

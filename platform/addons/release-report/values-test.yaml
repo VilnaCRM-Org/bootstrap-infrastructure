@@ -1,5 +1,4 @@
-# Off until user-service runs in test (docs/release-report.md, "Switch it on").
-enabled: false
+enabled: true
 environment: test
 host: vilnacrmtest.com
 edgeRole: edge-traefik-test
