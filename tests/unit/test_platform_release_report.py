@@ -352,12 +352,12 @@ def test_the_api_is_only_read_with_a_fresh_token(
 # -------------------------------------------------------------------- the add-on
 
 
-def test_it_is_on_only_in_test_and_agrees_with_the_reader() -> None:
+def test_it_is_on_in_both_and_agrees_with_the_reader() -> None:
     base = load("platform/addons/release-report/values.yaml")
     assert base["enabled"] is False
     for env, host in reader.HOSTS.items():
         values = load(f"platform/addons/release-report/values-{env}.yaml")
-        assert values["enabled"] is (env == "test") and values["host"] == host
+        assert values["enabled"] is True and values["host"] == host
         assert values["environment"] == env
         assert tuple(values["services"]) == reader.REPORTED
     # Two rounds may fail before a reader calls the report out of date.

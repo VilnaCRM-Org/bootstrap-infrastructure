@@ -14,16 +14,18 @@ tests:
   - it: is off with the base values
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in prod
+  - it: is on in prod
     values: [../values-prod.yaml]
+    template: templates/statefulset.yaml
+    documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 1, filterAware: true}
   - it: is on in test
     values: [../values-test.yaml]
     template: templates/statefulset.yaml
     documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 1}
+      - hasDocuments: {count: 1, filterAware: true}
   - it: runs three brokers on three nodes in prod, two of which must stay
     values: [../values-prod.yaml]
     set: {enabled: true}

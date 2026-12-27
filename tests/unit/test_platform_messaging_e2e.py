@@ -479,6 +479,49 @@ def test_a_restore_that_is_not_complete_fails(
         me.restore_drill(run, me.stage_consumer(run))
 
 
+def test_the_drills_do_not_wait_for_a_pod_that_has_ended(
+    cluster: Cluster, deps: Any, repo: Path
+) -> None:
+    """tls-copy runs every ten minutes; its finished pod would never be Ready again."""
+    cluster.add(r"wait pod --all", 1)
+    assert me.main(["--root", str(repo)], deps) == 0
+    waits = [call for call in cluster.calls if " wait pod " in call]
+    assert len(waits) == 1 + len(me.VALKEY_USERS)
+    assert all("-l !batch.kubernetes.io/job-name " in call for call in waits)
+
+
+def test_no_sealed_secret_of_prod_reaches_the_cluster(
+    cluster: Cluster, run: Any
+) -> None:
+    """Prod has real sealed values, and the cluster of the drills cannot open them."""
+    applied: list[str] = []
+
+    def store(command: str) -> str:
+        name = re.findall(r"template (\S+)", command)[0]
+        sealed = {"encryptedData": {"password": "AgB" + "x" * 700}}
+        items = [
+            {"kind": "SealedSecret", "metadata": {"name": name}, "spec": sealed},
+            {"kind": "StatefulSet", "metadata": {"name": name}},
+        ]
+        return "\n---\n".join(json.dumps({"apiVersion": "v1", **i}) for i in items)
+
+    def keep(command: str) -> str:
+        applied.append(command)
+        return ""
+
+    cluster.add(r"helm template (kafka|valkey) ", store)
+    cluster.add(r"^kubectl apply -f -$", keep)
+    me.install_addons(run)
+    me.restore_drill(run, me.stage_consumer(run))
+    sent = [text for text in applied if '"StatefulSet"' in text]
+    assert [re.findall(r'"name": "(\w+)"', text) for text in sent] == [
+        ["kafka"],
+        ["valkey"],
+        ["kafka"],
+    ]
+    assert not any("SealedSecret" in text or "AgBx" in text for text in applied)
+
+
 def test_a_pod_that_is_gone_or_ends_is_not_ready(cluster: Cluster, run: Any) -> None:
     assert me.pod_ready(run, "kafka", "kafka-1")
     ending = json.dumps({"metadata": {"deletionTimestamp": "now"}})

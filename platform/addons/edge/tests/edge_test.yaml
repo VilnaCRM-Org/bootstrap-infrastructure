@@ -8,7 +8,7 @@ tests:
     asserts:
       - hasDocuments: {count: 0}
 
-  - it: the Gateway has one HTTP listener per prod host and admits only two namespaces
+  - it: the Gateway has one HTTP listener per prod host and admits only the listed namespaces
     template: templates/gateway.yaml
     asserts:
       - equal: {path: metadata.name, value: edge}
@@ -28,7 +28,7 @@ tests:
                 from: Selector
                 selector:
                   matchExpressions:
-                    - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page, website]}
+                    - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page, release-report, website]}
       - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrm.com}
       - equal: {path: "spec.listeners[?(@.name == 'app')].hostname", value: app.vilnacrm.com}
   - it: with TLS each host has an HTTPS listener with the same owners
@@ -110,6 +110,7 @@ tests:
             - to:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: crm}}
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: release-report}}
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: website}}
               ports: [{protocol: TCP, port: 8080}]
   - it: the client switches open the web ports to every source

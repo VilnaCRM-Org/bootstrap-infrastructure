@@ -6,7 +6,7 @@ gateway:
   # crm serves `app`. The holding page stays allowed, so that it can come back
   # (docs/crm-launch.md, "Holding page back").
   listeners:
-    apex: {hostname: vilnacrm.com, namespaces: [holding-page, website]}
+    apex: {hostname: vilnacrm.com, namespaces: [holding-page, release-report, website]}
     www: {hostname: www.vilnacrm.com, namespaces: [holding-page, website]}
     app: {hostname: app.vilnacrm.com, namespaces: [crm, holding-page]}
   loadNamespaces: [website, crm]
@@ -19,7 +19,7 @@ traefik:
       load: {enabled: true}
   providers:
     kubernetesGateway:
-      namespaces: [crm, edge, holding-page, website]
+      namespaces: [crm, edge, holding-page, release-report, website]
   deployment:
     replicas: 2
   podDisruptionBudget:

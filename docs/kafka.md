@@ -2,7 +2,7 @@
 
 `platform/addons/kafka` is the event bus of the services (issues 330 and 317): Apache Kafka
 4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is on in
-test and off in prod; [Turn it on](#turn-it-on) has the order.
+test and prod; [Turn it on](#turn-it-on) has the order.
 
 | | Prod | Test |
 | --- | --- | --- |
@@ -157,9 +157,9 @@ The brokers read `kafka-tls` and `kafka-admin` only when they start, and `kafka-
   then changes the Secret.
 - **Password of `kafka-exporter`:** first the Secret, then restart the brokers as above, because the command below reads the password
   from the file in the pod. Then the command, then restart the Deployment. It also creates the user in a cluster that was
-  formatted without it, as in test: there merge `sealed.exporter` and `exporter.enabled: true` together, which restarts the brokers,
+  formatted without it, as in test and prod: there merge `sealed.exporter` and `exporter.enabled: true` together, which restarts the brokers,
   and then run it. Until then the pod of the exporter keeps restarting and the add-on is not Healthy; nothing else depends on it. Must be
-  seen: `Completed updating config for user kafka-exporter.` Here for test:
+  seen: `Completed updating config for user kafka-exporter.` Here for test, in prod with `-n kafka`:
 
   ```bash
   kubectl exec -n kafka-test kafka-0 -- bash -c 'KAFKA_HEAP_OPTS=-Xmx128m KAFKA_LOG4J_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$POD_NAME.$HEADLESS_DOMAIN:9094" --command-config <(printf "%s\n" security.protocol=SSL ssl.truststore.type=PEM ssl.truststore.location=/run/kafka/truststore.pem ssl.keystore.type=PEM ssl.keystore.location=/run/kafka/keystore.pem) --alter --entity-type users --entity-name kafka-exporter --add-config-file <(printf "SCRAM-SHA-512=iterations=8192,password=%s\n" "$(< /etc/kafka/exporter/password)")'
@@ -309,9 +309,8 @@ Deployment `kafka-exporter` asks the brokers every 30 seconds as a user of its o
 of `kafka-provision` gives that user `Describe` on all topics and groups and nothing else, so
 it sees every name but no message. `exporter.enabled` is off, also in test and prod, until
 `sealed.exporter` has its password: without it the pod of the exporter does not start and the add-on stays unhealthy.
-Kafka in test was started without it, so there a person [creates the user](#renew-them) after the switch-on.
-In prod switch both on together with Kafka. If the exporter does not get ready there, the brokers started before the Secret
-was there: the same command helps. It must be on before the first real data in prod.
+Kafka in test and prod was started without it, so a person [creates the user](#renew-them) after the switch-on.
+It must be on before the first real data in prod.
 
 `/metrics` has no login; the NetworkPolicy admits only vmagent.
 

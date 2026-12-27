@@ -1,7 +1,7 @@
 # In-cluster databases
 
 One CloudNativePG cluster `pg` per environment holds the databases of all services
-(epic E2). The add-on is `platform/addons/databases`. It is **on in test and off in prod**;
+(epic E2). The add-on is `platform/addons/databases`. It is **on in test and prod**;
 the [owner steps](#owner-steps) and the [switch-on order](#switch-on-order) turn it on. The
 measurements behind the settings are in the
 [spike record](../specs/issue-328-databases-spike/spike-record.md).
@@ -418,10 +418,10 @@ Refresh the digests in
 | Step | Change | Check |
 | --- | --- | --- |
 | 0. Sealed Secrets | It is on in test and prod. Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
-| 1. Namespace | Done in test. `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with its two pins in `platform/rbac/sealed-secrets.yaml`. The list in the values file of the environment replaces the default, so add to it and take nothing out | Both Applications are Healthy |
-| 2. Operator | Done in test. `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
-| 3. Cluster | Done in test. `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
-| 4. Alerts | Done in test. `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with its two pins in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
+| 1. Namespace | Done. `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with its two pins in `platform/rbac/sealed-secrets.yaml`. The list in the values file of the environment replaces the default, so add to it and take nothing out | Both Applications are Healthy |
+| 2. Operator | Done. `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
+| 3. Cluster | Done. `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
+| 4. Alerts | Done. `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with its two pins in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
 | 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster (its step 2, `restore.encryptedSseKey`) | The rows of the chosen time |
 | 6. Services | For core-service and user-service, whose namespaces are there, must have no routes (ADR-52), and are open to Sealed Secrets already: rule PT019 refuses a copy for a namespace with routes, for the other environment, or with another type or scope. The `copy` of core-service, after the decision about its second login, together with a new `core.encryptedPassword` ([step 4](#owner-steps)); then the connection of each service in its own chart | Its readiness probe |
 
@@ -444,19 +444,19 @@ tries again every 30 seconds; the message goes away when the login is there.
 
 ## What prod still needs
 
-State of 2026-12-27. The databases of prod are off. Test runs first, through step 5.
+State of 2026-12-27. The merge that switches the databases of prod on needs the rows 2 and 4 done. The owner decides about the open rows 5 to 8 before it, and all of them are done before the first real data. Test runs first, through step 5.
 
 | # | What | Who | State |
 | --- | --- | --- | --- |
 | 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
-| 2 | Sealed Secrets on in prod, only after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Switched on. The check and the record are open until the owner has done them |
+| 2 | Sealed Secrets on in prod, only after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Done. The copy was opened and its key compared on 2026-12-27. An offline copy and a second custodian are open |
 | 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Done |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
 | 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Open. k3s brings CoreDNS itself, so this is a change of the cluster, not of an add-on |
 | 6 | The locked copy of the databases: an own locked bucket, a rule that deletes old copies, and `charts/backup-copy` in this add-on. All steps of [Backup copy](backup-copy.md#switch-it-on), from the drill `backup-lock` to the variable `BACKUP_COPY_DATABASES` | Claude, owner | Open. The script and the chart exist |
 | 7 | `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` read the layout of Barman. Today they look for pgBackRest, so the daily check would not see these backups | Claude, owner merges | Open |
 | 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. Needs the databases on in test |
-| 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | Open |
+| 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | The target is on. The test alert is open |
 | 10 | The owner accepts the [open risk](#open-risk) and the backup plugin | Owner | Open |
 | 11 | The version of PostgreSQL | Owner | Decided on 2026-12-27: 19.0 now, 19.1 when it is out ([PostgreSQL 19 in prod](#postgresql-19-in-prod)) |
 

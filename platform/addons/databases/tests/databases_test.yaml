@@ -21,17 +21,22 @@ tests:
       - hasDocuments: {count: 7}
       - equal: {path: metadata.name, value: pg-role-users}
         documentSelector: {path: metadata.namespace, value: user-service-test}
-  - it: is off in prod
+  - it: prod seals six Secrets for itself and one copy for user-service
     values: [../values.yaml, ../values-prod.yaml]
+    template: templates/secrets.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 7}
+      - equal: {path: metadata.name, value: pg-role-users}
+        documentSelector: {path: metadata.namespace, value: user-service}
   - it: is off in local
     values: [../values.yaml, ../values-local.yaml]
     asserts:
       - hasDocuments: {count: 0}
   - it: the operator comes first, without a cluster and without a sealed value
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
+    set:
+      cluster.enabled: false
+      plugin.encryptedTls: {server: {crt: "", key: ""}, client: {crt: "", key: ""}}
     asserts:
       - hasDocuments: {count: 0}
         template: templates/cluster.yaml
