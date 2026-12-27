@@ -145,7 +145,7 @@
       "tests/fixtures/platform/messaging/*.yaml",
       "tests/unit/test_platform_messaging*.py"
     ],
-    "lines": "(?i)^(?!.*(?:aws|boto|terraform|tfstate|codebuild|codepipeline|cloudformation|cloudfront|cloudtrail|cloudwatch|route ?53|dynamodb|guardduty|secretsmanager|security ?hub|elastic ip|(?<![a-z])(?:ecr|eks|kms|sqs)(?![a-z])|\\b(?:acm|ebs|ec2|ses)\\b|(?<![a-z])iam(?![a-z]|(?:-(?:control|gateway|relay)|\\\\?\\.(?:events|policy|\\*)|[-.]\\])))).*(?<![a-z])iam(?:-(?:control|gateway|relay)|\\\\?\\.(?:events|policy|\\*)|[-.]\\])",
+    "lines": "(?i)^(?!.*(?:aws|amazon|boto|terraform|tfstate|codebuild|codepipeline|cloudformation|cloudfront|cloudtrail|cloudwatch|route ?53|dynamodb|guardduty|secretsmanager|security ?hub|elastic ?ip|(?<![a-z])(?:ecr|eks|kms|sqs)(?![a-z])|\\b(?:acm|ebs|ec2|ses)\\b|(?<![a-z])iam(?![a-z]|(?:-(?:control|gateway|relay)|\\\\?\\.(?:events|policy|\\*)|[-.]\\])))).*(?<![a-z])iam(?:-(?:control|gateway|relay)|\\\\?\\.(?:events|policy|\\*)|[-.]\\])",
     "reason": "Users, topics and groups of the api-gateway-service in Kafka begin with iam. That is its own identity service."
   },
   {

@@ -7,7 +7,7 @@ marked superseded and a few words of each. ``check`` fails when
 * such an id is gone, has lost its mark or has other words, so it was renumbered;
 * an id is marked superseded and is not in the register;
 * a number is missing in a row such as R1, R2, R4;
-* an entry of an older register, given with ``--base``, is gone.
+* an entry of an older register, given with ``--base``, is gone or has other words.
 
 ``list`` prints the register. It reads local files only. Exit codes: 0 no finding,
 1 findings, 2 usage.
@@ -50,11 +50,17 @@ SERIES = re.compile(r"(R|FR-|NFR-|ADR-|S\d+\.)(\d+)[a-z]?")
 Texts = dict[str, list[tuple[str, bool]]]
 
 
-def read_ids(text: str) -> Texts:
-    """Return each id of a document with its texts and whether each is superseded."""
+def read_ids(text: str, traced: bool = False) -> Texts:
+    """Return each id of a document with its texts and whether each is superseded.
+
+    ``traced`` leaves out the second table of the PRD.
+    """
     found: Texts = defaultdict(list)
     for line in text.split("\n"):
-        if row := ROW.match(line):
+        row = ROW.match(line)
+        if row and traced and TRACE.match(row[2]) and row[1] in found:
+            continue
+        if row:
             found[row[1]].append((row[2], bool(ROW_MARK.match(row[2]))))
         elif heading := HEADING.match(line):
             marked = bool(HEADING_MARK.search(heading[2]))
@@ -70,7 +76,7 @@ def kept_problems(kept: Mapping[str, str], found: Texts) -> Iterator[str]:
             yield f"{name} is gone; an id stays, marked as superseded"
         elif not marked:
             yield f"{name} is not marked superseded any more; a new idea needs a new id"
-        elif any(not mark and not TRACE.match(text) for text, mark in found[name]):
+        elif len(marked) < len(found[name]):
             yield f"{name} is there a second time without the mark; use a new id"
         elif not words or not any(words in text for text in marked):
             yield f"{name} does not say {words!r} any more; was it renumbered?"
@@ -93,7 +99,8 @@ def problems(root: Path, register: Mapping[str, Mapping[str, str]]) -> Iterator[
     for document in register.keys() - set(DOCUMENTS):
         yield f"{REGISTER}: {document} is no document of the plan"
     for document in DOCUMENTS:
-        found = read_ids((root / SPECS / document).read_text(encoding="utf-8"))
+        text = (root / SPECS / document).read_text(encoding="utf-8")
+        found = read_ids(text, traced=document == "prd.md")
         kept = register.get(document, {})
         names += found
         for problem in kept_problems(kept, found):
@@ -107,10 +114,14 @@ def problems(root: Path, register: Mapping[str, Mapping[str, str]]) -> Iterator[
 def dropped(
     base: Mapping[str, Mapping[str, str]], register: Mapping[str, Mapping[str, str]]
 ) -> Iterator[str]:
-    """Yield every entry of ``base`` that the register does not have any more."""
+    """Yield every entry of ``base`` that left the register or has other words."""
     for document, kept in base.items():
-        for name in kept.keys() - register.get(document, {}).keys():
-            yield f"{REGISTER}: {document}: {name} left the register; an entry stays"
+        now = register.get(document, {})
+        for name, words in kept.items():
+            if name not in now:
+                yield f"{REGISTER}: {document}: {name} left the register"
+            elif now[name] != words:
+                yield f"{REGISTER}: {document}: {name} has other words than before"
 
 
 def main(argv: Sequence[str] | None = None) -> int:

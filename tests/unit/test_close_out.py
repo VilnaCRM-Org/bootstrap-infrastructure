@@ -295,7 +295,15 @@ def test_an_open_entry_and_an_unused_one_are_findings(tmp_path: Path) -> None:
         ("and iam.events.v1", True),
         *(
             (f"and {word}", False)
-            for word in ("AWS", "boto3", "dynamodb", "SQS", "EC2", "an Elastic IP")
+            for word in (
+                "AWS",
+                "boto3",
+                "dynamodb",
+                "SQS",
+                "EC2",
+                "an Elastic IP",
+                "Amazon",
+            )
         ),
         *(
             (f"and {word}", False)

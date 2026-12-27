@@ -140,6 +140,10 @@ def test_an_old_id_has_no_second_living_text(tmp_path: Path) -> None:
     assert findings(plan(tmp_path / "story", epics=epics, prd=prd)) == [
         "epics.md: S1.2 is there a second time without the mark; use a new id"
     ]
+    risk = ARCHITECTURE + "| R1 | A new risk | E3 | High |\n"
+    assert findings(plan(tmp_path / "risk", architecture=risk)) == [
+        "architecture.md: R1 is there a second time without the mark; use a new id"
+    ]
     prd += "| FR-2 | A new requirement | Test |\n"
     assert findings(plan(tmp_path / "row", prd=prd)) == [
         "prd.md: FR-2 is there a second time without the mark; use a new id"
@@ -157,13 +161,16 @@ def test_an_entry_never_leaves_the_register(
     base.write_text(json.dumps(KEPT), encoding="utf-8")
     register = json.loads(json.dumps(KEPT))
     del register["architecture.md"]["OQ-D1"]
+    register["architecture.md"]["R1"] = "A lost"
     (root / ids.REGISTER).write_text(json.dumps(register), encoding="utf-8")
     command = ["check", "--root", str(root)]
     assert ids.main(command) == 0
     assert ids.main([*command, "--base", str(base)]) == 1
     assert capsys.readouterr().err == (
         "error: docs/registers/superseded-ids.json: architecture.md: OQ-D1 left the"
-        " register; an entry stays\n"
+        " register\n"
+        "error: docs/registers/superseded-ids.json: architecture.md: R1 has other words"
+        " than before\n"
     )
 
 
