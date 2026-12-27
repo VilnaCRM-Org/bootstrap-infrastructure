@@ -118,6 +118,8 @@ def test_this_repository_has_the_rules() -> None:
 COMPOSER = """{"packages": [{"name": "monolog/monolog",
  "require-dev": {"aws/aws-sdk-php": "^3"}, "suggest": {"aws/aws-sdk-php": "x"}}%s]}"""
 PNPM = "packages:\n  '%s@3.0.0(x@1)': {}\n  /left-pad/1.0.0: {}\n  /old@1.0.0: {}\n"
+# pnpm 12 writes two documents into one file.
+PNPM_12 = f"---\n{PNPM}\n---\n{PNPM}"
 UV = '[[package]]\nname = "aiobotocore"\n'
 CARGO = (
     '[target.x.dependencies]\ns3 = {package = "aws-sdk-s3", version = "1"}\na = "1"\n'
@@ -145,6 +147,8 @@ SETUP = 'setup(install_requires=["x", "boto3>=1"])  # "botocore"'
         ("bun.lock", '{"packages": {"a": ["aws-sdk@2.0.0", ""],}}', "aws-sdk"),
         ("bun.lock", '{"packages": {"a": ["@aws-sdk/x@2.0", ""],}}', "@aws-sdk/x"),
         ("pnpm-lock.yaml", PNPM % "@aws-sdk/x", "@aws-sdk/x"),
+        ("pnpm-lock.yaml", PNPM_12 % ("pnpm", "@aws-sdk/x"), "@aws-sdk/x"),
+        ("pnpm-lock.yaml", PNPM_12 % ("@aws-sdk/x", "k6"), "@aws-sdk/x"),
         ("yarn.lock", '# v1\n\n"@aws-sdk/x@^3", "@aws-sdk/x@^4":\n', "@aws-sdk/x"),
         ("yarn.lock", '"s3@npm:aws-sdk@2":\n  version: 2\n', "aws-sdk"),
         ("composer.json", '{"require": {"AWS/aws-sdk-php": "3"}}', "aws/aws-sdk-php"),
@@ -198,6 +202,9 @@ def test_the_sdk_of_aws_is_refused(
             '{"packages": {"node_modules/a": {"peerDependencies": {"aws-sdk": "2"},'
             ' "peerDependenciesMeta": {"aws-sdk": {"optional": true}}}}}',
         ),
+        ("pnpm-lock.yaml", PNPM % "k6"),
+        ("pnpm-lock.yaml", PNPM_12 % ("pnpm", "k6")),
+        ("pnpm-lock.yaml", f"---\n---\n{PNPM % 'k6'}"),
         ("go.mod", "module x // github.com/aws/aws-sdk-go\n"),
         ("requirements.txt", "minio\n# boto3\n"),
     ],
@@ -208,10 +215,21 @@ def test_other_packages_pass(service: Path, name: str, text: str) -> None:
     assert sdk.main(["--root", str(service)]) == 0
 
 
-def test_a_file_that_cannot_be_read_does_not_pass(service: Path) -> None:
-    write(service, "{", "package.json")
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("package.json", "{"),
+        ("pnpm-lock.yaml", "packages: {"),
+        ("pnpm-lock.yaml", f"---\n{PNPM % 'k6'}\n---\npackages: {{"),
+        ("pnpm-lock.yaml", f"---\n{PNPM % 'k6'}\n---\nno map"),
+    ],
+)
+def test_a_file_that_cannot_be_read_does_not_pass(
+    service: Path, name: str, text: str
+) -> None:
+    write(service, text, name)
     git(service, "add", ".")
-    assert "cannot be read" in next(sdk.findings(service, ["package.json"]))
+    assert "cannot be read" in next(sdk.findings(service, [name]))
     assert sdk.main(["--root", str(service)]) == 1
 
 
