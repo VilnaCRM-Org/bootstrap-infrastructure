@@ -207,8 +207,9 @@ off". These are the `tests/` of the add-on, in steps 1 and 7 also
 
 Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/secret-rotation.json`.
 `clusterId` stays as it is. It is not secret, and it must never change after the first start.
-Then run the drills again (`make test-platform-messaging`), watch test for a week, and prepare prod. Prod has the empty namespaces, but
-no private CA, no copy and no Sealed Secrets.
+Then run the drills again (`make test-platform-messaging`), look at the checks of the table once more, and do the same in prod with `values-prod.yaml`, the
+namespaces `kafka` and `valkey` and the keys `authorities.<store>.prod`. The namespaces, the
+certificates and the copy of prod are prepared.
 
 The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
 name of its repository counts: `api-gateway-service-test-kafka`. It comes from the ApplicationSet

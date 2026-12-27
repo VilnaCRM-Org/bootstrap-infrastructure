@@ -205,11 +205,19 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "enabled"
+        "enabled",
+        "unsealNamespace"
       ],
       "properties": {
         "enabled": {
           "type": "boolean"
+        },
+        "unsealNamespace": {
+          "enum": [
+            "",
+            "kafka",
+            "kafka-test"
+          ]
         }
       }
     },
