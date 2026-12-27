@@ -1,8 +1,8 @@
 # Kafka
 
 `platform/addons/kafka` is the event bus of the services (issues 330 and 317): Apache Kafka
-4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is **off in test and
-prod**. A reviewed change switches it on, see [Turn it on](#turn-it-on).
+4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is on in
+test and off in prod; [Turn it on](#turn-it-on) has the order.
 
 | | Prod | Test |
 | --- | --- | --- |
@@ -156,7 +156,7 @@ The brokers read both Secrets only when they start.
 
 ## How the certificate gets there
 
-cert-manager writes only into its own namespace. In test it runs a private CA and issues
+cert-manager writes only into its own namespace. In test and prod it runs a private CA and issues
 `kafka-tls` and `valkey-tls` (`storeCertificates` of that add-on). A small Job of the stores,
 `tls-copy`, fetches the certificate every 10 minutes:
 
@@ -184,7 +184,7 @@ restart, and **nothing reminds them yet**.
 
 ## Turn it on
 
-This is prepared for test and off. Each row is a pull request of its own, one after the other.
+This is the order for each cluster, here with the files of test. Each row is a pull request of its own, one after the other.
 `tests/unit/test_messaging_certificates.py` refuses an add-on that goes on before its namespaces,
 its sealed values, Sealed Secrets or a safe cert-manager, and a service before Kafka. The CA of
 step 4 and the alerts of step 6 are checked by hand. The databases go on
@@ -193,8 +193,8 @@ step 4 and the alerts of step 6 are checked by hand. The databases go on
 | # | Change, in the files of test | Before the next step |
 | --- | --- | --- |
 | 1 | `platform/addons/namespaces`: `sealed-secrets`, `cert-manager`, `kafka-test` and `valkey-test` with `enabled: true`. **Done in test** with [#970](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/970) | The four namespaces exist. Sealed Secrets does not start while one of its namespaces is missing |
-| 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)). **Done in test** | The Application is Healthy |
-| 3 | `platform/addons/cert-manager`: `enabled: true`. **Done in test**. The pinned v1.21.4 has the fix of CVE-2026-97054. It requests 168 MB in test and 268 MB in prod; its share in `scripts/platform_budget.py` is 270 MB | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
+| 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)). **Done in test and prod** | The Application is Healthy |
+| 3 | `platform/addons/cert-manager`: `enabled: true`. **Done in test and prod**. The pinned v1.21.4 has the fix of CVE-2026-97054. It requests 168 MB in test and 268 MB in prod; its share in `scripts/platform_budget.py` is 270 MB | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
 | 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test`, and the recorded renders of the tenants | The namespaces of the services have `kafka-ca` and `valkey-ca` |
 | 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true` | `kafka-0` is ready, after 10 minutes at the latest |
 | 6 | `messaging` of [observability](observability.md#kafka-and-valkey) with Kafka, and its rights in `platform/rbac/observability.yaml` | No alert fires |
@@ -207,8 +207,9 @@ off". These are the `tests/` of the add-on, in steps 1 and 7 also
 
 Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/secret-rotation.json`.
 `clusterId` stays as it is. It is not secret, and it must never change after the first start.
-Then run the drills again (`make test-platform-messaging`), watch test for a week, and prepare prod. Prod has the empty namespaces, but
-no private CA, no copy and no Sealed Secrets.
+Then run the drills again (`make test-platform-messaging`), look at the checks of the table once more, and do the same in prod with `values-prod.yaml`, the
+namespaces `kafka` and `valkey` and the keys `authorities.<store>.prod`. The namespaces, the
+certificates and the copy of prod are prepared.
 
 The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
 name of its repository counts: `api-gateway-service-test-kafka`. It comes from the ApplicationSet
@@ -225,14 +226,14 @@ No pull request and no agent does these. Take `sealing-test.crt` out of the escr
 ([Platform tree](platform-tree.md#switch-on-order), owner step 3). What `kubeseal` prints may be
 committed. Commands 2 to 4 show no password.
 
-1. After step 3, the public certificate of the CA. It is no secret:
+1. After step 3, the public certificate of the CA. It is no secret. Without `kubectl` the
+   [cluster view](kube-access.md) shows it: `status.certificate` of the CertificateRequest
+   `private-ca-1` in `cert-manager`, in base64. `status.ca` of `kafka-tls-1` and `valkey-tls-1` must be
+   the same. Compare the subject: `vilnacrm-test-ca` or `vilnacrm-prod-ca`. With `kubectl`:
 
    ```bash
    kubectl -n cert-manager get secret private-ca -o jsonpath='{.data.tls\.crt}' | base64 -d
    ```
-
-   Without `kubectl`: the [cluster view](kube-access.md) shows the CertificateRequest of `kafka-tls` in
-   `cert-manager`. Its field `status.ca` is the same certificate in base64. Not tried here yet.
 
 2. `sealed.admin` of Kafka. The password is made here and nobody needs to know it:
 

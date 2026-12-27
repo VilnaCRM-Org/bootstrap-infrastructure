@@ -245,6 +245,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
     policies |= {pa.PLATFORM_IMAGE_POLICY}
     policies |= {pa.CRON_POLICY, pa.routes.ROUTE_POLICY}
+    policies |= {pa.analyses.ANALYSIS_POLICY}
     policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
     policies |= {pa.PLATFORM_IMAGE_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
@@ -464,10 +465,11 @@ def test_every_environment_denies() -> None:
 
 def test_the_kafka_policy_is_on_in_our_clusters_and_off_for_a_client() -> None:
     base = load(ROOT, f"{ADDON}/values.yaml")
-    assert base["kafkaTenant"] == {"enabled": False}
+    assert base["kafkaTenant"] == {"enabled": False, "unsealNamespace": ""}
     for env in pt.ENVIRONMENTS:
         values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
-        assert values["kafkaTenant"] == {"enabled": True}, env
+        home = "kafka-test" if env == "test" else "kafka"
+        assert values["kafkaTenant"] == {"enabled": True, "unsealNamespace": home}, env
 
 
 def test_what_could_block_a_running_service_only_warns_in_test_and_prod() -> None:

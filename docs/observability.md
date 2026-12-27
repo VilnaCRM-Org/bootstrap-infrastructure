@@ -275,7 +275,7 @@ Look at the Rollout and its newest AnalysisRun:
 
 `messaging` in the values lists the StatefulSets of [Kafka](kafka.md) and
 [Valkey](valkey.md) that must run: `namespace`, `name`, `replicas` and `minReady`, the number
-that a write needs. It is empty everywhere, because both add-ons are off. An entry adds three
+that a write needs. It names both in test and is empty in prod, where they are off. An entry adds three
 alerts:
 
 | Alert | Fires when | Severity |
@@ -316,7 +316,7 @@ service brings its own alerts, and they need more. Its namespace in `workloads` 
 and gives the four metrics the labels `namespace`, `pod` and `container` of the service
 instead of those of the exporter. The `exported_` labels stay.
 
-- `workloads` is empty in every environment ([Backend launch](backend-launch.md)).
+- `workloads` has only user-service: `user-service-test` in test, `user-service` in prod ([Backend launch](backend-launch.md)).
 - The labels are changed in the VMAgent, not in the ServiceMonitor: the operator v0.76.0 drops
   a rule there that writes the label of `enforcedNamespaceLabel`, without an error.
 - The rules match only series of the exporter in `observability`. A service cannot write such

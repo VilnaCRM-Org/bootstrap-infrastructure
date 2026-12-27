@@ -192,16 +192,16 @@ tests:
     template: charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
     asserts:
       - equal: {path: spec.minAvailable, value: 1}
-  - it: is off in every environment until the launch of the service
+  - it: is on in test
     template: templates/rbac.yaml
     values: [../values.yaml, ../values-test.yaml]
     asserts:
-      - hasDocuments: {count: 0}
-  - it: is off in prod until the launch of the service
+      - hasDocuments: {count: 4}
+  - it: is on in prod
     template: templates/rbac.yaml
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 4}
   - it: binds only its own account in the namespace of the service
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}

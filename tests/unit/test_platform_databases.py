@@ -45,6 +45,39 @@ def test_the_tree_check_allows_exactly_the_copies_of_passwords() -> None:
     assert not any("/api-gateway" in item for item in copies)
 
 
+R2_ENDPOINT = re.compile(r"https://[0-9a-f]{32}(\.eu)?\.r2\.cloudflarestorage\.com")
+
+
+def sealed_values(node: Any, path: str = "") -> dict[str, str]:
+    """Every value below an ``encrypted*`` key, by its path."""
+    found: dict[str, str] = {}
+    for key, value in node.items():
+        here = f"{path}.{key}".lstrip(".")
+        if isinstance(value, dict):
+            found |= sealed_values(value, here)
+        elif "encrypted" in here:
+            found[here] = value
+    return found
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_an_environment_goes_on_only_with_real_sealed_values(env: str) -> None:
+    base = load(ROOT, f"{pd.ADDON}/values.yaml")
+    merged = pd._merged(base, load(ROOT, f"{pd.ADDON}/values-{env}.yaml"))
+    if not merged["cluster"]["enabled"]:
+        assert merged["enabled"] is False
+        return
+    sealed = sealed_values({**merged, "restore": {}})
+    # kubeseal prints one line of base64; the wrapped key alone is longer than this.
+    real = re.compile(r"Ag[A-Za-z0-9+/]{300,}={0,2}")
+    # Optional until the decision about a second login of core-service.
+    if sealed["databases.core.copy.encryptedPassword"] == "":
+        del sealed["databases.core.copy.encryptedPassword"]
+    assert len(sealed) >= 11
+    assert [path for path, value in sealed.items() if not real.fullmatch(value)] == []
+    assert R2_ENDPOINT.fullmatch(merged["backup"]["endpoint"])
+
+
 def test_every_environment_fits(capsys: Any) -> None:
     assert pd.main(["size"]) == 0
     out = capsys.readouterr().out
@@ -124,9 +157,15 @@ def test_the_images_of_the_values_are_the_pinned_ones() -> None:
     assert len(pin_problems(pins[1:])) == 1
 
 
-def test_it_is_off_where_it_is_not_released() -> None:
+def test_it_is_on_in_test_only() -> None:
+    test = load(ROOT, f"{pd.ADDON}/values-test.yaml")
+    assert test["enabled"] is True and test["cluster"]["enabled"] is True
     values = [load(ROOT, f"{pd.ADDON}/values.yaml")]
-    values += [load(ROOT, f"{pd.ADDON}/values-{env}.yaml") for env in pt.ENVIRONMENTS]
+    values += [
+        load(ROOT, f"{pd.ADDON}/values-{env}.yaml")
+        for env in pt.ENVIRONMENTS
+        if env != "test"
+    ]
     for item in values:
         assert item["enabled"] is False
         assert item.get("cluster", {}).get("enabled", False) is False

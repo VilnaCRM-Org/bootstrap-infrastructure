@@ -52,9 +52,7 @@ def test_a_bot_can_start_only_the_workflows_that_are_meant_for_it() -> None:
         document = load(path)
         if "workflow_dispatch" in document[True]:
             names = allowed(document)
-            # The export of the sealing keys is for the owner alone.
-            owner_only = path.name == "sealing-key-recovery.yml"
-            assert names >= ({"Kravalg"} if owner_only else PEOPLE), path.name
+            assert names >= PEOPLE, path.name
             found[path.name] = names - PEOPLE
     assert {name: bots for name, bots in found.items() if bots} == BOTS
     assert {"promote.yml", "service-rollback.yml", "release-pr.yml"} <= set(found)
