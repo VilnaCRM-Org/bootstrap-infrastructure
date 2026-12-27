@@ -84,33 +84,42 @@ def render(repo: Path, helm: str, runner: pt.Runner) -> dict[str, list[Any]]:
     return found
 
 
+def _portable(doc: Mapping[str, Any], addon: str) -> dict[str, Any]:
+    """Copy one kept object, with its namespace and without its sync wave.
+
+    Argo CD waits for the health of each wave, and nothing gets healthy without the
+    operators.
+    """
+    item: dict[str, Any] = json.loads(json.dumps(doc))
+    if item["kind"] not in pg.CLUSTER_SCOPED:
+        item["metadata"].setdefault("namespace", addon)
+    item["metadata"]["annotations"].pop(WAVE, None)
+    return item
+
+
+def needed(docs: Sequence[Any], kept: Sequence[Mapping[str, Any]]) -> list[Any]:
+    """Return the definitions of the custom kinds among the kept objects."""
+    kinds = {(str(i["apiVersion"]).rpartition("/")[0], i["kind"]) for i in kept}
+    found = {
+        (doc["spec"]["group"], doc["spec"]["names"]["kind"]): doc
+        for doc in docs
+        if doc["kind"] == pg.CRD
+    }
+    return [doc for name, doc in found.items() if name in kinds]
+
+
 def kept_objects(
     renders: Mapping[str, Sequence[Any]],
 ) -> tuple[list[dict[str, Any]], list[Any]]:
-    """Return the kept stateful objects of all add-ons, and the definitions they need.
-
-    They lose their place in the order of the sync: Argo CD waits for the health of each
-    wave, and nothing gets healthy without the operators.
-    """
-    kept, definitions = {}, {}
-    for addon, docs in renders.items():
-        for doc in docs:
-            if doc["kind"] == pg.CRD:
-                definitions[doc["spec"]["group"], doc["spec"]["names"]["kind"]] = doc
-            if not pg.is_stateful(doc) or not pg.is_kept(doc):
-                continue
-            item = json.loads(json.dumps(doc))
-            if doc["kind"] not in pg.CLUSTER_SCOPED:
-                item["metadata"].setdefault("namespace", addon)
-            item["metadata"]["annotations"].pop(WAVE, None)
-            kept[key(item)] = item
-    needed = []
-    for item in kept.values():
-        group = str(item["apiVersion"]).rpartition("/")[0]
-        definition = definitions.get((group, item["kind"]))
-        if definition is not None and definition not in needed:
-            needed.append(definition)
-    return list(kept.values()), needed
+    """Return the kept stateful objects of all add-ons and the definitions they need."""
+    items = [
+        _portable(doc, addon)
+        for addon, docs in renders.items()
+        for doc in docs
+        if pg.is_stateful(doc) and pg.is_kept(doc)
+    ]
+    kept = list({key(item): item for item in items}.values())
+    return kept, needed([doc for docs in renders.values() for doc in docs], kept)
 
 
 def controls() -> Iterator[dict[str, Any]]:
