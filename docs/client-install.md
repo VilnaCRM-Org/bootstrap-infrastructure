@@ -198,12 +198,30 @@ The brokers read both Secrets only when they start. A new Secret alone changes n
   kubectl -n kafka rollout restart statefulset/kafka
   ```
 
-- **Password of the administrator:** set the new one in Kafka first, with `kafka-configs.sh --alter
-  --entity-type users --entity-name admin --add-config-file <file>`, and only then change the Secret
-  `kafka-admin`. In the other order the old password stays valid and every Job is locked out. After a
-  leak do both at once.
-- **Password of a service:** its Job sets the new one with the next release; with Helm, delete the Job first. Restart the pods of the
-  service then.
+- **Password of the administrator:** set the new one in Kafka first and only then change the Secret
+  `kafka-admin`. In the other order the old password stays valid and every Job is locked out. After a leak
+  do both at once. Write the new password, 24 to 128 letters and digits, into the file `new-password`.
+  The command needs no old password, because it uses the key of the broker:
+
+  ```bash
+  kubectl -n kafka exec -i kafka-0 -- bash -c '
+    set -euo pipefail
+    umask 077
+    password="$(cat)"
+    [[ "$password" =~ ^[A-Za-z0-9]{24,128}$ ]] || { echo "24 to 128 letters and digits" >&2; exit 1; }
+    trap "rm -f /tmp/client /tmp/scram" EXIT
+    printf "%s\n" security.protocol=SSL ssl.keystore.type=PEM ssl.truststore.type=PEM \
+      ssl.keystore.location=/run/kafka/keystore.pem ssl.truststore.location=/run/kafka/truststore.pem > /tmp/client
+    echo "SCRAM-SHA-512=iterations=8192,password=$password" > /tmp/scram
+    KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-configs.sh \
+      --bootstrap-server kafka-0.kafka-headless.kafka.svc.cluster.local:9094 --command-config /tmp/client \
+      --alter --entity-type users --entity-name admin --add-config-file /tmp/scram
+  ' < new-password
+  ```
+
+  Then seal the new Secret and delete the file.
+- **Password of a service:** its Job sets the new one with the next release; with Helm, delete the Job first.
+  Restart the pods of the service then.
 
 ## Test that NetworkPolicy works
 
