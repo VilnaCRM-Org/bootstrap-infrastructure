@@ -417,7 +417,7 @@ def escrow_export(environment: str, output: Path) -> None:
     data = sealed({"key": key_pem(key), "certificate": cert_pem(cert)}, [owner])
     with os.fdopen(os.open(output, NEW_FILE, 0o600), "wb") as handle:
         handle.write(data)
-    print(f"the key of {wanted} is encrypted to the owner")
+    print(f"the key of {wanted} is encrypted to {owner}")
 
 
 def escrow_import(

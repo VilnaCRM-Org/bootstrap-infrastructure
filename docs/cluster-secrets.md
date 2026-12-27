@@ -185,7 +185,8 @@ The offline bundle of a sealing key is useless without its passphrase, but GitHu
 1. The owner makes a key of [age](https://github.com/FiloSottile/age) on an own computer, stores it, and commits only its public
    half as `pulumi/clusters/recovery-recipient.txt` by pull request. Before the merge the owner compares that line with the own
    key: **whoever holds the other half can read every sealed Secret.**
-2. The owner starts **Sealing Key Recovery** on `main` and approves both environments. Each job checks the key against
+2. The owner starts **Sealing Key Recovery** on `main` and approves both environments. Approve only the own run, on the branch
+   `main` and the merged commit: a run of another branch can hold changed steps, and only this approval stops it. Each job checks the key against
    `sealingCertSha256`, encrypts it to that public key and keeps the file for one day. This repository is public, so others can
    download the file too, but only the key of the owner opens it.
 3. Download both files, and write each one as a new bundle with a new passphrase of at least 16 characters:

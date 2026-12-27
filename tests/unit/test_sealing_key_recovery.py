@@ -70,6 +70,7 @@ def test_a_new_bundle_opens_with_the_new_passphrase(
     key, cert = keys.read_escrow(bundle, NEW)
     assert (keys.key_pem(key), cert) == (keys.key_pem(PAIR[0]), PAIR[1])
     captured = capsys.readouterr()
+    assert str(OWNER.to_public()) in captured.out
     assert "PRIVATE" not in captured.out + captured.err
 
 
