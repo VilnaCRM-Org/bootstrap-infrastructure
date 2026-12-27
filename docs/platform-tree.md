@@ -450,12 +450,12 @@ Security labels of its own namespace.
 ## Secrets and certificates
 
 Four parts bring secrets into a cluster (S4.3, S4.11, S3.2). **In test
-Sealed Secrets and cert-manager are on; in prod all of them are off.** The website needs none of them. The local e2e runs all four.
+Sealed Secrets and cert-manager are on, in prod only Sealed Secrets.** The website needs none of them. The local e2e runs all four.
 
 | Part | What it does | On |
 | --- | --- | --- |
 | metrics-server | Part of k3s (only `traefik` is disabled), so there is no add-on for it. The k3d e2e waits until it measures the node | everywhere, by k3s |
-| `platform/addons/sealed-secrets` | Unseals a SealedSecret from Git into a Secret of its namespace | test, and in the e2e |
+| `platform/addons/sealed-secrets` | Unseals a SealedSecret from Git into a Secret of its namespace | test and prod, and in the e2e |
 | `platform/addons/cert-manager` | Issues certificates and renews them | test and `local`, with a private CA |
 | `platform/addons/replicator` | Copies a certificate from `cert-manager` to `edge` | only in the e2e |
 
@@ -470,7 +470,7 @@ Sealed Secrets and cert-manager are on; in prod all of them are off.** The websi
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
   `observability`, in test also `kafka-test` and `valkey-test`, in test and prod also those of
-  `user-service`, `notification-service` and `core-service`, in test and `local` also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
+  `user-service`, `notification-service` and `core-service`, everywhere also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
   in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
   must exist: without one of them the controller does not start, and nothing unseals.
 - **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.

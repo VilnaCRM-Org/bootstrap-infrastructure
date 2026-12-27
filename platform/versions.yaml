@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:6816f3fa5c8736d7e337350dfe6b8821a805098e19db3117f53aac2f59dece52
+      digest: sha256:5ed3bf3752c40b76d5fbdeaff0df2700abc57f771e39548a0180fb4e4846600d
     released: 2026-10-26
     adopted: 2026-12-23
     images:
