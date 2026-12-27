@@ -24,40 +24,41 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "python": (
         "pulumi/**",
         "scripts/**",
-        "policy/**",
         "tests/**",
         "specs/**",
         "docs/**",
         "platform/**",
         "charts/**",
         "README.md",
+        "CONTRIBUTING.md",
         "AGENTS.md",
         "*.py",
-        "conftest.py",
-        ".coveragerc",
-        ".importlinter",
+        # They would override pyproject.toml, so adding one runs the linters.
         "ruff.toml",
-        "mypy.ini",
+        ".ruff.toml",
         "ty.toml",
-        "requirements*.txt",
-        "setup.cfg",
-        "outputs/**",
+        ".coveragerc",
         ".gitignore",
         ".env.dist",
         ".qlty/**",
     ),
     "platform": (
         "platform/**",
+        "contracts/**",
         "charts/**",
+        "local/**",
+        "Tiltfile",
+        "tests/fixtures/local/**",
         "scripts/platform_*.py",
+        "scripts/addon_exemptions.py",
+        "scripts/k3s_upgrades.py",
+        "pulumi/clusters/k3s-pin.json",
         "scripts/_script_support.py",
         "tests/charts/**",
         "tests/fixtures/platform/**",
         "tests/k3d/**",
         "tests/**/test_platform*",
         "tests/fixtures/platform/**",
-        "tests/conftest.py",
-        "tests/unit/fixtures/**",
         ".coveragerc",
     ),
     # Inputs of ``make test-platform-cluster`` (scripts/platform_tree.py e2e on
@@ -73,7 +74,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "tests/fixtures/platform/**",
     ),
     "bats": (
-        "tests/bats/**",
         "*.bats",
         "scripts/**",
     ),
@@ -87,20 +87,15 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "yaml": (
         "pulumi/*.yml",
         "pulumi/*.yaml",
-        "policy/*.yml",
-        "policy/*.yaml",
         ".yamllint*",
         ".hadolint*",
     ),
     "service_publish": ("tests/fixtures/service-publish/**",),
-    # Inputs of tests/unit/test_well_architected_evidence_data.py.
-    "evidence": (
-        "specs/**",
-        "outputs/**",
-        "scripts/_*.py",
-        "tests/unit/test_well_architected_evidence_data.py",
-        "tests/conftest.py",
-    ),
+    # The Go and Rust programs. A change of their Make targets or of their job does
+    # not run them, to save runners. Run `make test-github-verify
+    # test-ab-analysis test-alert-bridge` by hand then. The format of the
+    # registry is part of the unit tests too.
+    "components": ("components/**", "tests/fixtures/redaction/**"),
 }
 
 # Any of these changing means every group runs.
@@ -130,6 +125,12 @@ CLUSTER_RUN_ALL_PATTERNS: tuple[str, ...] = (
     "scripts/ci_changes.py",
 )
 
+# Groups that RUN_ALL_PATTERNS does not enable, each with its own list.
+NARROW_RUN_ALL: dict[str, tuple[str, ...]] = {
+    "cluster": CLUSTER_RUN_ALL_PATTERNS,
+    "components": (),
+}
+
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 Runner = Callable[..., "subprocess.CompletedProcess[bytes]"]
@@ -149,10 +150,9 @@ def classify(paths: Iterable[str]) -> dict[str, bool]:
     changed = list(paths)
     if any(_matches(path, RUN_ALL_PATTERNS) for path in changed):
         return {
-            name: name != "cluster"
-            or any(_matches(path, CLUSTER_RUN_ALL_PATTERNS) for path in changed)
-            or any(_matches(path, GROUPS["cluster"]) for path in changed)
-            for name in GROUPS
+            name: name not in NARROW_RUN_ALL
+            or any(_matches(path, NARROW_RUN_ALL[name] + patterns) for path in changed)
+            for name, patterns in GROUPS.items()
         }
     return {
         name: any(_matches(path, patterns) for path in changed)

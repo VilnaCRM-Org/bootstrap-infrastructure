@@ -4,12 +4,18 @@ apiServer:
   cidrs: [172.16.0.0/12, 192.168.0.0/16]
 # `edge` follows when the edge is on.
 targets:
+  - namespace: argocd
+    ports: [8082]
   - namespace: argo-rollouts
     ports: [8090]
   - namespace: cert-manager
     ports: [9402]
+  - namespace: databases
+    ports: [9187]
 services:
   - name: website
     namespace: website-test
 alertmanager:
   receiver: none
+dashboards:
+  enabled: true

@@ -1,0 +1,17 @@
+{{- if .Values.enabled }}
+# Only pods of the gateway with this label reach the API server. No class of the tenancy
+# leads there, so no other service can ask for it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-api-server
+  namespace: {{ required "gatewayNamespace is required" .Values.gatewayNamespace }}
+spec:
+  podSelector:
+    matchLabels:
+      vilna.io/egress-api-server: "true"
+  policyTypes:
+    - Egress
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+{{- end }}

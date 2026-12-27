@@ -18,22 +18,58 @@ spec:
   clusterResourceWhitelist:
     - group: ''
       kind: Namespace
+      name: api-gateway-secrets
+    - group: ''
+      kind: Namespace
       name: argo-rollouts
     - group: ''
       kind: Namespace
       name: argo-rollouts-crm
     - group: ''
       kind: Namespace
+      name: argo-rollouts-api-gateway
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-core-service
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-notification-service
+    - group: ''
+      kind: Namespace
+      name: argo-rollouts-user-service
+    - group: ''
+      kind: Namespace
       name: cert-manager
+    - group: ''
+      kind: Namespace
+      name: cluster-view
+    - group: ''
+      kind: Namespace
+      name: databases
     - group: ''
       kind: Namespace
       name: edge
     - group: ''
       kind: Namespace
+      name: flags
+    - group: ''
+      kind: Namespace
       name: holding-page
     - group: ''
       kind: Namespace
+      name: mail-test
+    - group: ''
+      kind: Namespace
+      name: kafka
+    - group: ''
+      kind: Namespace
+      name: kafka-test
+    - group: ''
+      kind: Namespace
       name: observability
+    - group: ''
+      kind: Namespace
+      name: policy-controller
     - group: ''
       kind: Namespace
       name: replicator
@@ -43,6 +79,15 @@ spec:
     - group: ''
       kind: Namespace
       name: status-page
+    - group: ''
+      kind: Namespace
+      name: uptime-page
+    - group: ''
+      kind: Namespace
+      name: valkey
+    - group: ''
+      kind: Namespace
+      name: valkey-test
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

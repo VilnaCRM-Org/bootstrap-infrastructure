@@ -312,7 +312,8 @@ def test_the_setup_turns_on_the_load_for_test_only(cluster: Cluster) -> None:
     holding = load(cluster.root, "platform/addons/holding-page/values-local.yaml")
     assert holding["hostnames"] == ["app.vilnacrmtest.com"]
     tenant = load(cluster.root, TENANT)["tenant"]
-    assert tenant["syntheticLoad"] == {"prod": False, "test": True}
+    load_of = {"prod": False, "test": True, "continuousTest": True}
+    assert tenant["syntheticLoad"] == load_of
     assert tenant["name"] == "website"
 
 

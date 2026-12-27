@@ -1847,6 +1847,35 @@ def test_redact_preview_drops_sensitive_state_but_keeps_guard_inputs() -> None:
     assert not guard.check_preview(redacted).ok
 
 
+@pytest.mark.parametrize(
+    ("key", "value", "kept"),
+    [
+        ("accessTokenLifetime", "15m", True),
+        ("accessTokenLifetime", "720h", True),
+        ("accessTokenLifetime", "15m\n", False),
+        ("accessTokenLifetime", "15m eyJhbGciOi", False),
+        ("accessTokenLifetime", "123456789s", False),
+        ("accessTokenLifetime", 15, False),
+        ("accessTokenLifetime", {"value": "15m"}, False),
+        ("access_token_lifetime", "15m", False),
+        ("accessToken", "15m", False),
+        ("tokenLifetime", "15m", False),
+    ],
+)
+def test_redact_preview_shows_a_plain_token_lifetime_only(
+    key: str, value: Any, kept: bool
+) -> None:
+    """Issue 375: the guard compares this one value, and nothing else gets through."""
+    document = {"steps": [{"newState": {"inputs": {"grant": {key: value}}}}]}
+    redacted = cast("Any", stack.redact_preview(document))
+    grant = redacted["steps"][0]["newState"]["inputs"]["grant"]
+    assert grant == {key: value if kept else stack.REDACTED}
+    # A known credential is scrubbed here too, and the plain redaction drops the key.
+    hidden = cast("Any", stack.redact_preview(document, ["15m", "720h"]))
+    assert hidden["steps"][0]["newState"]["inputs"]["grant"] == {key: stack.REDACTED}
+    assert stack.redact({key: value}) == {}
+
+
 def test_redact_preview_scrubs_secret_diff_paths_and_rejects_non_previews() -> None:
     """A diff path holding a credential value is scrubbed; bad input raises."""
     document = {

@@ -1,0 +1,20 @@
+{
+  "steps": [
+    {
+      "op": "same",
+      "urn": "urn:pulumi:main::contabo-clusters::contabo:index/instance:Instance::main-1",
+      "newState": {
+        "type": "contabo:index/instance:Instance",
+        "protect": false,
+        "retainOnDelete": true,
+        "ignoreChanges": [
+          "userData",
+          "imageId",
+          "rootPassword",
+          "sshKeys",
+          "region"
+        ]
+      }
+    }
+  ]
+}

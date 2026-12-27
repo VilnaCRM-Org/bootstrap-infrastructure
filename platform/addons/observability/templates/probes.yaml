@@ -1,0 +1,191 @@
+{{- if and .Values.enabled .Values.probes.enabled }}
+{{- $modules := dict }}
+{{- range .Values.probes.targets }}
+{{- $http := dict "method" "GET" "valid_status_codes" (list 200) "follow_redirects" false "fail_if_not_ssl" true "preferred_ip_protocol" "ip4" "ip_protocol_fallback" false }}
+{{- $_ := set $http "headers" (dict "User-Agent" "VilnaCRM-Probe/1.0") }}
+{{- $_ := set $http "fail_if_body_not_matches_regexp" (list (regexQuoteMeta (toString .contains))) }}
+{{- $_ := set $modules .name (dict "prober" "http" "timeout" "10s" "http" $http) }}
+{{- end }}
+{{- $config := toYaml (dict "modules" $modules) }}
+# Asks each address through Cloudflare and the tunnel, as a visitor does (S9.8). It cannot
+# tell that the whole cluster is away: that needs a monitor outside (S36.23).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: probes
+data:
+  config.yaml: |
+    {{- $config | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: probes
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: probes
+  labels:
+    app.kubernetes.io/name: probes
+spec:
+  selector:
+    app.kubernetes.io/name: probes
+  ports:
+    - name: http
+      port: 9115
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: probes
+  labels:
+    app.kubernetes.io/name: probes
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: probes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: probes
+      annotations:
+        vilna.io/config: {{ sha256sum $config }}
+    spec:
+      serviceAccountName: probes
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: probes
+          {{- with .Values.probes.image }}
+          image: {{ .repository }}:{{ .tag }}
+          {{- end }}
+          args: [--config.file=/etc/probes/config.yaml]
+          ports:
+            - name: http
+              containerPort: 9115
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+          readinessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+          resources:
+            {{- toYaml .Values.probes.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/probes
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: probes
+---
+# The exporter asks every address that it is given, so only vmagent may ask it, and it
+# reaches only public addresses.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: probes
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: probes
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "observability.podLabels" "vmagent" | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 9115
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: probes
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: probes
+  endpoints:
+    {{- range .Values.probes.targets }}
+    - port: http
+      path: /probe
+      interval: 1m
+      scrapeTimeout: 15s
+      params:
+        module: [{{ .name }}]
+        target: [{{ .url | quote }}]
+      relabelings:
+        - targetLabel: probe
+          replacement: {{ .name }}
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: probe_(success|duration_seconds|http_status_code)
+    {{- end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: probes
+spec:
+  groups:
+    - name: probes
+      rules:
+        # Three failures in a row, so that one lost request tells nobody.
+        - alert: ProbeFailing
+          expr: max by (probe) (probe_success{namespace="observability"}) == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ `The public address {{ $labels.probe }} gives no good answer, asked from the cluster through the internet.` }}
+        {{- range .Values.probes.targets }}
+        - alert: MetricsSourceMissing
+          expr: absent(probe_success{namespace="observability",probe="{{ .name }}"})
+          for: 10m
+          labels:
+            job: probes
+            severity: warning
+          annotations:
+            summary: The public address {{ .name }} is not probed.
+        {{- end }}
+{{- end }}

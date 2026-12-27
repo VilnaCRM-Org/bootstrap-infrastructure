@@ -1,0 +1,6 @@
+apiVersion: v2
+name: policy-controller
+description: Sigstore policy-controller, which verifies the keyless signature of every image in the service namespaces (S6.4, issue 439). Local chart from the manifests of v0.15.1, because the newest upstream chart installs 0.13.1 and reads every Secret of the cluster.
+type: application
+version: 0.1.0
+appVersion: 0.15.1

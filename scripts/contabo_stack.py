@@ -115,6 +115,10 @@ SENSITIVE_KEY_PARTS = (
     "apikey",
     "privatekey",
 )
+# The lifetime of the agent login of the cluster view (issue 375). The key says "token",
+# but the guard must compare the value. Only a plain duration passes the redaction.
+DURATION_KEY = "accessTokenLifetime"
+DURATION = re.compile(r"[0-9]{1,4}[smh]")
 # ``redact-preview`` runs inside the credentialed step, which also holds the
 # R2 keys and the passphrase; scrub any string that contains one of them.
 PREVIEW_SCRUB_ENV = (
@@ -242,11 +246,20 @@ def _redact(value: object, hidden: tuple[str, ...], keep: bool = False) -> objec
     return value
 
 
+def _is_duration(key: object, item: object) -> bool:
+    """Return True for the one token-named key that holds only a duration."""
+    return (
+        key == DURATION_KEY
+        and isinstance(item, str)
+        and DURATION.fullmatch(item) is not None
+    )
+
+
 def _redact_item(
     key: object, item: object, hidden: tuple[str, ...], keep: bool
 ) -> object:
     """Return the redacted value of one mapping entry."""
-    if keep and _is_sensitive(str(key)):
+    if keep and _is_sensitive(str(key)) and not _is_duration(key, item):
         return REDACTED
     return _redact(item, hidden, keep)
 
@@ -284,10 +297,11 @@ def redact_preview(document: object, secret_values: Iterable[str] = ()) -> objec
     Sensitive keys (``userData``, ``sshKeys``, ``rootPassword`` and any key
     matching secret/token/password) keep their name inside every resource
     state but their value becomes ``[redacted]`` (D2: the Zero Trust guard must
-    still see that a program set ``tunnelSecret``); strings holding a known
-    credential value are scrubbed. Only the ``detailedDiff`` property-path
-    names are kept, because the guards and the digest need them and they carry
-    no value.
+    still see that a program set ``tunnelSecret``). The one exception is a plain
+    duration in ``accessTokenLifetime``, which the guard compares. Strings
+    holding a known credential value are scrubbed. Only the ``detailedDiff``
+    property-path names are kept, because the guards and the digest need them and
+    they carry no value.
     """
     steps = guard.preview_steps(document)
     mapping = cast("Mapping[str, Any]", document)

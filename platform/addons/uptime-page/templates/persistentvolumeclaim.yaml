@@ -1,0 +1,17 @@
+{{- if or .Values.enabled .Values.keep }}
+# The history (SQLite). It lives on the disk of the node, so a reinstall of the test
+# server deletes it. It stays while the page is off (`keep`).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: uptime-page
+  labels:
+    {{- include "uptime-page.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml .Values.storage.annotations | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.storage.size }}
+{{- end }}

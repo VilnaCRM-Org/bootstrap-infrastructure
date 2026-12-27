@@ -1,0 +1,217 @@
+# Scratch pods of tests/k3d/flags/prove.py: a stand-in for the GitHub contents API, a
+# Kafka broker and Vector. Only for a throwaway cluster; there is no password and no TLS.
+# prove.py fills in the images.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: scratch
+---
+# The quota of a test namespace admits only this class; in a cluster argocd creates it.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: vilna-test
+value: -2000
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: github
+  namespace: scratch
+  labels: {app: github}
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: github
+      image: "@{images.python}"
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: "1", memory: 128Mi}
+      command: [python3, -u, /app/fake_github.py]
+      volumeMounts:
+        - {name: app, mountPath: /app}
+  volumes:
+    - name: app
+      configMap: {name: fake-github}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: github
+  namespace: scratch
+spec:
+  selector: {app: github}
+  ports: [{port: 443, targetPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: scratch
+spec:
+  selector: {app: kafka}
+  ports: [{port: 9092}]
+---
+# The topic must survive an outage, as it does on the disk of the real broker.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kafka
+  namespace: scratch
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka
+  namespace: scratch
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: kafka}
+  template:
+    metadata:
+      labels: {app: kafka}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: kafka}
+        - name: scratch
+          emptyDir: {}
+      containers:
+        - name: kafka
+          image: "@{images.kafka}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 200m, memory: 600Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: scratch, mountPath: /tmp}
+            - {name: scratch, mountPath: /opt/kafka/config, subPath: config}
+            - {name: scratch, mountPath: /opt/kafka/logs, subPath: logs}
+          env:
+            - {name: KAFKA_LOG_DIRS, value: /data/logs}
+            - {name: KAFKA_NODE_ID, value: "1"}
+            - {name: KAFKA_PROCESS_ROLES, value: "broker,controller"}
+            - {name: KAFKA_LISTENERS, value: "PLAINTEXT://:9092,CONTROLLER://:9093"}
+            - {name: KAFKA_ADVERTISED_LISTENERS, value: "PLAINTEXT://kafka.scratch.svc.cluster.local:9092"}
+            - {name: KAFKA_CONTROLLER_LISTENER_NAMES, value: CONTROLLER}
+            - {name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP, value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"}
+            - {name: KAFKA_CONTROLLER_QUORUM_VOTERS, value: "1@localhost:9093"}
+            - {name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR, value: "1"}
+            - {name: KAFKA_HEAP_OPTS, value: "-Xmx384m -Xms384m"}
+          readinessProbe:
+            tcpSocket: {port: 9092}
+---
+# Gets the log of the relay on its standard input from prove.py. The planned Vector
+# DaemonSet will read the same lines from the node.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vector
+  namespace: scratch
+data:
+  vector.yaml: |
+    data_dir: /data
+    sources:
+      relay:
+        type: stdin
+    transforms:
+      events:
+        type: remap
+        inputs: [relay]
+        drop_on_abort: true
+        drop_on_error: true
+        source: |
+          record = parse_json!(.message)
+          event = parse_json!(record.msg)
+          if event.event != "flag_evaluation" { abort }
+          . = event
+    sinks:
+      kafka:
+        type: kafka
+        inputs: [events]
+        bootstrap_servers: kafka.scratch.svc.cluster.local:9092
+        topic: flags.evaluations.v1
+        key_field: userKey
+        encoding: {codec: json}
+        healthcheck: {enabled: false}
+        # 0 is no limit. With one, Vector drops every event that waits longer for Kafka.
+        message_timeout_ms: 0
+        # Bounded. The relay never waits for it.
+        buffer: {type: disk, max_size: 268435488, when_full: block}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vector
+  namespace: scratch
+  labels: {app: vector}
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: vector
+      image: "@{images.vector}"
+      stdin: true
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: [ALL]}
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: "1", memory: 256Mi}
+      args: [--config, /etc/vector/vector.yaml]
+      volumeMounts:
+        - {name: config, mountPath: /etc/vector}
+        - {name: data, mountPath: /data}
+  volumes:
+    - name: config
+      configMap: {name: vector}
+    - name: data
+      emptyDir: {}
+---
+# Only here: the way from the relay to the scratch pods, which are in the private ranges
+# that the add-on refuses.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: proof-egress
+  namespace: flags
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: scratch}

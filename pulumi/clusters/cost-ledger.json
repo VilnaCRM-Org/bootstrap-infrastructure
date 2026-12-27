@@ -8,14 +8,22 @@
     "setupFeeEur": 0
   },
   "monthlyEur": {
-    "r2": 1.13
+    "r2": 1.13,
+    "internetEgress": 0
+  },
+  "egress": {
+    "contabo": "The help page of Contabo names no default traffic limit, only fair use",
+    "r2": "Cloudflare R2 has no egress fee",
+    "source": "Search summary of help.contabo.com article 103000271195, 2026-12-23",
+    "confirmedByOwner": null
   },
   "free": [
     "Cloudflare Free: DNS, CDN, Tunnel, Access, Free managed WAF",
     "Pulumi state on R2 (a few megabytes, inside the R2 line)",
     "GitHub-hosted runners (public repositories)",
     "Log archive on R2 (inside the R2 line)",
-    "Previews in the shared cluster (D3 b), Coraza and Perses (memory only)"
+    "Previews in the shared cluster (D3 b), Coraza and Perses (memory only)",
+    "Account baseline: a script and a review each quarter, no paid service"
   ],
   "notUsed": ["AWS", "AWS WAF", "AWS SES", "paid runner minutes"],
   "scenarios": {

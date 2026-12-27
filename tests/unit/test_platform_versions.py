@@ -270,12 +270,35 @@ def test_u08_floating_image_tags_fail_pv004(tmp_path: Path, tag: str) -> None:
     assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == ["PV004"]
 
 
-@pytest.mark.parametrize("tag", ["v1", "1.x", "1.2", "", 1.2, None, "1.2.3 "])
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "v1",
+        "1.x",
+        "1.2",
+        "",
+        1.2,
+        None,
+        "1.2.3 ",
+        # PostgreSQL: the minor release moves with every new build.
+        "19.0-minimal-trixie",
+        "19-202612070809-minimal-trixie",
+        "19.0-2026120708-minimal-trixie",
+    ],
+)
 def test_u09_inexact_image_tags_fail_pv004(tmp_path: Path, tag: Any) -> None:
     assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == ["PV004"]
 
 
-@pytest.mark.parametrize("tag", ["1.2.3-alpine", "v2.10.0-debian-12-r3", "0.0.1"])
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "1.2.3-alpine",
+        "v2.10.0-debian-12-r3",
+        "0.0.1",
+        "19.0-202612070809-minimal-trixie",
+    ],
+)
 def test_u10_exact_image_tags_pass(tmp_path: Path, tag: str) -> None:
     assert run_edit(tmp_path, (*IMAGE0, "tag"), tag) == []
 
@@ -453,6 +476,53 @@ def test_u26_duplicate_image_name_fails_pv011(tmp_path: Path) -> None:
     images = _walk(data, (*ADDON, "images"))
     images.append(copy.deepcopy(images[0]))
     assert rules_of(run_data(tmp_path, data)) == ["PV011"]
+
+
+POSTGRES = {
+    "name": "ghcr.io/cloudnative-pg/postgresql",
+    "tag": "19.0-202612070809-trixie",
+    "digest": IMAGE_DIGEST,
+}
+OTHER_DIGEST = "sha256:" + "d" * 64
+
+
+@pytest.mark.parametrize(
+    ("tag", "digest", "rules"),
+    [
+        ("18.7-202612070809-trixie", OTHER_DIGEST, []),
+        ("18.7-202612070809-trixie", IMAGE_DIGEST, ["PV011"]),
+        ("19.1-202612070809-trixie", OTHER_DIGEST, ["PV011"]),
+    ],
+)
+def test_postgresql_has_one_pin_per_major_version(
+    tmp_path: Path, tag: str, digest: str, rules: list[str]
+) -> None:
+    """An upgrade and a restore of a time before it need both versions."""
+    data = real_doc()
+    second = {**POSTGRES, "tag": tag, "digest": digest}
+    _walk(data, ADDON)["images"] = [POSTGRES, second]
+    assert rules_of(run_data(tmp_path, data)) == rules
+
+
+def test_the_pin_table_shows_both_major_versions() -> None:
+    old = {**POSTGRES, "tag": "18.7-202612070809-trixie", "digest": OTHER_DIGEST}
+    flat = pv._flatten_addon({"images": [POSTGRES, old]})
+    assert flat["image ghcr.io/cloudnative-pg/postgresql 19 digest"] == IMAGE_DIGEST
+    assert flat["image ghcr.io/cloudnative-pg/postgresql 18 digest"] == OTHER_DIGEST
+
+
+@pytest.mark.parametrize(
+    ("digest", "rules"), [(IMAGE_DIGEST, ["PV009"]), (OTHER_DIGEST, [])]
+)
+def test_a_new_major_version_needs_a_new_digest(
+    tmp_path: Path, digest: str, rules: list[str]
+) -> None:
+    base = real_doc()
+    _walk(base, ADDON)["images"] = [POSTGRES]
+    head = copy.deepcopy(base)
+    new = {**POSTGRES, "tag": "20.1-202712070809-trixie", "digest": digest}
+    _walk(head, ADDON)["images"] = [new]
+    assert rules_of(run_data(tmp_path, head, base_data=base)) == rules
 
 
 @pytest.mark.parametrize("key", ["Cert_Manager", "x" * 64, "-bad", "bad-", "", 7])
@@ -861,7 +931,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 23)),
+        deps=deps(dt.date(2026, 12, 25)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []
@@ -1030,6 +1100,16 @@ def test_install_tools_rejects_an_empty_tool_entry(tmp_path: Path) -> None:
         pv.install_tools(pins, tmp_path / "dest", deps(), only=("kind",))
 
 
+def test_install_tools_needs_the_pin_of_an_optional_tool(tmp_path: Path) -> None:
+    data = real_doc()
+    assert "cloudflared" not in data["tools"]
+    pins = write_yaml(tmp_path / "pins.yaml", data)
+    with pytest.raises(
+        pv.ToolError, match=r"no pin for the tool\(s\) \['cloudflared'\]"
+    ):
+        pv.install_tools(pins, tmp_path / "dest", deps(), only=("cloudflared",))
+
+
 # --- S6.1: publish tools, build images and PV014 -------------------------------
 
 BUILD0 = ("build_images", "buildkit")
@@ -1063,6 +1143,7 @@ def publish_doc() -> dict[str, Any]:
     data["tools"]["syft"] = publish_tool("ef", "1.57.2")
     data["tools"]["buildx"] = publish_tool("ab", "0.39.1")
     data["tools"]["cosign"] = publish_tool("cd", "3.1.6")
+    data["tools"]["trivy"] = publish_tool("12", "0.77.0")
     data["build_images"] = {
         "buildkit": build_image("moby/buildkit", "v0.35.1", "1"),
         "buildkit-syft-scanner": build_image(
@@ -1090,7 +1171,7 @@ def test_publish_baseline_passes_and_keys_stay_optional(tmp_path: Path) -> None:
         "k3d",
         "kind",
     )
-    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign")
+    assert pv.PUBLISH_TOOL_NAMES == ("syft", "buildx", "cosign", "trivy")
     assert pv.HOST_TOOL_NAMES == ("cloudflared",)
 
 
@@ -1345,6 +1426,8 @@ def test_pv014_covers_every_documented_env_key() -> None:
         "BUILDX_SHA256",
         "COSIGN_VERSION",
         "COSIGN_SHA256",
+        "TRIVY_VERSION",
+        "TRIVY_SHA256",
         "HELM_VERSION",
         "HELM_SHA256",
         "BUILDKIT_IMAGE",
@@ -1673,7 +1756,7 @@ def test_pv015_malformed_key_file_is_a_finding(tmp_path: Path, text: str) -> Non
 # --- PV016: the one-time age waiver -------------------------------------------
 
 # A day of the waiver on which no pin of the real file is from the future.
-WAIVER_DAY = dt.date(2026, 12, 23)
+WAIVER_DAY = dt.date(2026, 12, 25)
 WAIVER_END = dt.date(2026, 12, 31)
 
 
@@ -1713,7 +1796,7 @@ WAIVER_CHANGES: dict[str, Callable[[Any], Any]] = {
     "release date": lambda d: d["age_waiver"].update(released=dt.date(2026, 12, 16)),
     "end date": lambda d: d["age_waiver"].update(expires=dt.date(2027, 1, 31)),
     "approval in the future": lambda d: d["age_waiver"].update(
-        approved=dt.date(2026, 12, 24)
+        approved=dt.date(2026, 12, 26)
     ),
     "approval before the release": lambda d: d["age_waiver"].update(
         approved=dt.date(2026, 12, 16)

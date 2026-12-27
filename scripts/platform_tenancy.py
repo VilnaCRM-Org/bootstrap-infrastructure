@@ -2,7 +2,7 @@
 """Check and generate the namespace and tenancy templates under platform/tenancy.
 
 ``check`` validates the tenant catalog, the rendered chart, the tenant AppProjects
-and the ``tenancy`` ApplicationSet (rules TN001-TN016). ``projects`` prints or
+and the ``tenancy`` ApplicationSet (rules TN001-TN017). ``projects`` prints or
 writes the AppProjects and kustomization entries derived from the catalog.
 Helm is called through an injected runner; PyYAML is imported lazily.
 """
@@ -10,6 +10,7 @@ Helm is called through an injected runner; PyYAML is imported lazily.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -17,6 +18,7 @@ import os
 import re
 import shutil
 import signal
+import ssl
 import subprocess  # nosec B404
 import sys
 import tempfile
@@ -55,8 +57,13 @@ ADMISSION_NAMESPACE = "website-test"
 MAX_NAME = 45
 MAX_PORTS = 4
 CONTROL_PORT = 8081
-GATEWAY_NAME = "api-gateway"
+# Where the gateway reaches the services; each admits it with its own ingress policy.
+SERVICE_PORT = 8080
+GATEWAY_NAME = ps.GATEWAY_NAME
 GATEWAY_CONTROL = "ingress-gateway-control"
+GATEWAY_SERVICES = "egress-services"
+# The policies that may open CONTROL_PORT; the second one only for the metrics.
+CONTROL_POLICIES = (GATEWAY_CONTROL, "ingress-observability")
 ARGO_API = "argoproj.io/v1alpha1"
 POLICY_API = "networking.k8s.io/v1"
 RBAC_GROUP = "rbac.authorization.k8s.io"
@@ -65,18 +72,44 @@ NAME_LABEL = "kubernetes.io/metadata.name"
 SYNC_OPTIONS = "argocd.argoproj.io/sync-options"
 SYNC_VALUE = "Prune=false,Delete=false"
 CHART_NAME = "vilna-tenancy"
-KINDS = ("Namespace", "NetworkPolicy", "ResourceQuota", "LimitRange", "RoleBinding")
+KINDS = (
+    "Namespace",
+    "NetworkPolicy",
+    "ResourceQuota",
+    "LimitRange",
+    "RoleBinding",
+    "Middleware",
+    "ConfigMap",
+)
+# The stores whose public certificate a service gets as the ConfigMap `<store>-ca`.
+AUTHORITIES = ("kafka", "valkey")
+CERTIFICATES = re.compile(
+    r"(-----BEGIN CERTIFICATE-----\n([A-Za-z0-9+/=]{1,64}\n)+"
+    r"-----END CERTIFICATE-----\n)+"
+)
 ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
-SHARED_NAMESPACES = frozenset({"edge", "observability", "kube-system"})
+# `logs` holds the one log store of a cluster (owner decision of 2026-12-26).
+SHARED_NAMESPACES = frozenset(
+    {"databases", "edge", "observability", "logs", "kube-system"}
+)
 PEER_KEYS = frozenset({"podSelector", "namespaceSelector", "ipBlock"})
 TENANT_KEYS = frozenset(
     {"name", "team", "ingress", "scrapePorts", "egress", "kafka", "gateway", "size"}
 )
 # Optional: which environments have the synthetic load of a canary (S9.9).
 LOAD_KEY = "syntheticLoad"
+# Optional in it: the same load all the time, by a CronJob. Only test may have it, so
+# there is no such key for prod.
+CONTINUOUS_KEY = "continuousTest"
 LOAD_LABEL = "vilna.io/egress-synthetic-load"
+# Optional: which environments have the routes of the shadow canary (S37.7).
+SHADOW_KEY = "shadow"
+GUARD_ADDRESS = "http://shadow-guard.edge.svc.cluster.local:8000"
+GUARD_HEADERS = {"shadow": "X-Vilna-Shadow", "synthetic": "X-Vilna-Synthetic"}
 LOAD_PORT = 8001
+# Every pod except those of the synthetic load.
+NOT_LOAD = {"matchExpressions": [{"key": LOAD_LABEL, "operator": "DoesNotExist"}]}
 SIZE_KEYS = frozenset(
     {
         "cpu",
@@ -103,11 +136,11 @@ SIZE_KEYS = frozenset(
 RESERVED_NAMES = frozenset(
     {
         "argocd",
-        "argo-rollouts",
-        "argo-rollouts-crm",
+        *pt.ROLLOUTS_SERVICES,
         "cosign-system",
         "cert-manager",
         "sealed-secrets",
+        "policy-controller",
         "replicator",
         "system-upgrade",
         "kube-system",
@@ -126,6 +159,9 @@ RESERVED_NAMES = frozenset(
         "kafka-test",
         "valkey-test",
         "databases-test",
+        "mail",
+        "mail-test",
+        "logs",
         "tenancy-open",
     }
 )
@@ -163,6 +199,8 @@ TEMPLATE_FILES = frozenset(
     {
         "_helpers.tpl", "namespaces.yaml", "networkpolicies.yaml",
         "resourcequotas.yaml", "edge-access.yaml", "limitranges.yaml",
+        "shadow.yaml",
+        "authorities.yaml",
     }
 )  # fmt: skip
 TEMPLATE_NAME = re.compile(r"vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*")
@@ -201,9 +239,11 @@ CLASSES: dict[str, dict[str, Any]] = {
     },
     "flags": {"namespace": "flags", "ports": [1031]},
     "kafka": {"namespace": "kafka", "ports": [9093]},
-    "valkey": {"namespace": "valkey", "ports": [6379]},
+    "valkey": {"namespace": "valkey", "ports": [6379, 26379]},
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
-    "databases": {"namespace": "databases", "ports": [5432]},
+    "databases": {"namespace": "databases", "shared": True, "ports": [5432]},
+    "mail": {"namespace": "mail", "ports": [1025, 8025]},
+    "logs": {"namespace": "logs", "shared": True, "ports": [9428]},
     "gateway-control": {"namespace": GATEWAY_NAME, "ports": [CONTROL_PORT]},
     "external": {
         "ports": [443, 587],
@@ -240,6 +280,17 @@ EDGE_WHITELIST = [
     {"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"},
     {"group": "policy", "kind": "PodDisruptionBudget"},
 ]
+# Only the test project of a tenant with ``continuousTest`` gets it. The admission
+# policy vilna-tenancy-load-cronjobs admits the synthetic load and one of user-service.
+CRONJOB = {"group": "batch", "kind": "CronJob"}
+# More kinds for the gateway: the Jobs of its migration and bootstrap, and its metrics
+# and alerts. None of them creates a Secret (ED009). Its Roles belong to the platform
+# (platform/addons/api-gateway-access).
+GATEWAY_KINDS = [
+    {"group": "batch", "kind": "Job"},
+    {"group": "monitoring.coreos.com", "kind": "PrometheusRule"},
+    {"group": "monitoring.coreos.com", "kind": "ServiceMonitor"},
+]
 KAFKA_WHITELIST = [
     {"group": "batch", "kind": "Job"},
     {"group": "", "kind": "ConfigMap"},
@@ -250,7 +301,10 @@ TENANCY_WHITELIST = [
     {"group": "", "kind": "ResourceQuota"},
     {"group": "", "kind": "LimitRange"},
     {"group": RBAC_GROUP, "kind": "RoleBinding"},
+    {"group": "", "kind": "ConfigMap"},
 ]
+# Only while a tenant has ``shadow``. No service project may write it: Traefik reads it.
+MIDDLEWARE = {"group": "traefik.io", "kind": "Middleware"}
 FAMILY_RULES = (
     ("default-deny", "TN004"),
     ("allow-", "TN004"),
@@ -263,6 +317,8 @@ KIND_RULES = {
     "ResourceQuota": "TN010",
     "LimitRange": "TN010",
     "RoleBinding": "TN006",
+    "Middleware": "TN006",
+    "ConfigMap": "TN017",
 }
 
 
@@ -400,12 +456,22 @@ def _port_problems(path: str, ports: Any, minimum: int) -> list[tuple[str, str]]
         (not minimum <= len(ports) <= MAX_PORTS, f"needs {minimum}-{MAX_PORTS} ports"),
         (not all(_is_port(item) for item in ports), "every port must be 1-65535"),
         (len({repr(item) for item in ports}) != len(ports), "ports must be unique"),
-        (
-            CONTROL_PORT in ports,
-            f"port {CONTROL_PORT} is reserved for the control rule",
-        ),
     )
     return [(path, message) for bad, message in checks if bad]
+
+
+def _control_port_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """Only the gateway may open 8081, and only for its metrics (`iam-control`)."""
+    out = []
+    checks = (
+        ("tenant.ingress.ports", _dig(tenant, "ingress", "ports"), False),
+        ("tenant.scrapePorts", tenant.get("scrapePorts"), tenant.get("gateway")),
+    )
+    for path, ports, allowed in checks:
+        if isinstance(ports, list) and CONTROL_PORT in ports and allowed is not True:
+            message = f"port {CONTROL_PORT} is reserved for the control rule"
+            out.append((path, message))
+    return out
 
 
 def _name_problems(
@@ -472,12 +538,26 @@ def _flag_problems(
 
 def _load_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
     load = tenant.get(LOAD_KEY, dict.fromkeys(ENVS, False))
-    if not (isinstance(load, dict) and set(load) == set(ENVS)):
-        return [(f"tenant.{LOAD_KEY}", "must have exactly prod and test")]
+    if not (isinstance(load, dict) and set(load) - {CONTINUOUS_KEY} == set(ENVS)):
+        message = f"must have prod and test, and optionally {CONTINUOUS_KEY}"
+        return [(f"tenant.{LOAD_KEY}", message)]
     if not all(isinstance(value, bool) for value in load.values()):
         return [(f"tenant.{LOAD_KEY}", "every value must be a boolean")]
     if any(load.values()) and _dig(tenant, "ingress", "from") != "edge":
         return [(f"tenant.{LOAD_KEY}", "needs ingress.from edge")]
+    if load.get(CONTINUOUS_KEY) and not load["test"]:
+        return [(f"tenant.{LOAD_KEY}.{CONTINUOUS_KEY}", "needs test: true")]
+    return []
+
+
+def _shadow_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
+    shadow = tenant.get(SHADOW_KEY, dict.fromkeys(ENVS, False))
+    if not (isinstance(shadow, dict) and set(shadow) == set(ENVS)):
+        return [(f"tenant.{SHADOW_KEY}", "must have prod and test")]
+    if not all(isinstance(value, bool) for value in shadow.values()):
+        return [(f"tenant.{SHADOW_KEY}", "every value must be a boolean")]
+    if any(shadow.values()) and _dig(tenant, "ingress", "from") != "edge":
+        return [(f"tenant.{SHADOW_KEY}", "needs ingress.from edge")]
     return []
 
 
@@ -491,15 +571,17 @@ def tenant_problems(
     if not isinstance(tenant, dict):
         return [("tenant", "must be a mapping")]
     out: list[tuple[str, str]] = []
-    if set(tenant) - {LOAD_KEY, "deploy"} != TENANT_KEYS:
-        keys = f"{sorted(TENANT_KEYS)}, and optionally deploy and {LOAD_KEY}"
+    if set(tenant) - {LOAD_KEY, SHADOW_KEY, "deploy"} != TENANT_KEYS:
+        optional = f"deploy, {LOAD_KEY} and {SHADOW_KEY}"
+        keys = f"{sorted(TENANT_KEYS)}, and optionally {optional}"
         out.append(("tenant", f"keys must be exactly {keys}"))
     out += _name_problems(stem, tenant.get("name"), reserved)
     out += _team_problems(tenant.get("team"))
     out += _ingress_problems(tenant)
     out += _port_problems("tenant.scrapePorts", tenant.get("scrapePorts"), 0)
+    out += _control_port_problems(tenant)
     out += _egress_problems(tenant.get("egress"))
-    out += _load_problems(tenant)
+    out += _load_problems(tenant) + _shadow_problems(tenant)
     return out + _flag_problems(tenant, sizes) + ps.deploy_problems(tenant)
 
 
@@ -632,8 +714,6 @@ def _base_policies(namespace: str, load: bool) -> list[dict[str, Any]]:
         "podSelector": {"matchLabels": {"k8s-app": "kube-dns"}},
     }
     same = [{"podSelector": {}}]
-    # The load pods reach only DNS and Traefik.
-    others = {"matchExpressions": [{"key": LOAD_LABEL, "operator": "DoesNotExist"}]}
     return [
         _policy("default-deny", namespace, _spec({}, ["Ingress", "Egress"])),
         _policy(
@@ -651,7 +731,7 @@ def _base_policies(namespace: str, load: bool) -> list[dict[str, Any]]:
             "allow-same-namespace",
             namespace,
             _spec(
-                others if load else {},
+                NOT_LOAD if load else {},
                 ["Ingress", "Egress"],
                 ingress=[{"from": same}],
                 egress=[{"to": same}],
@@ -668,6 +748,7 @@ def _ingress_policy(
 
 
 def _ingress_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
+    """Who may come in, and for the gateway also its way to the services."""
     namespace = _env_ns(tenant["name"], env)
     origin = tenant["ingress"]["from"]
     source = "edge" if origin == "edge" else _env_ns(GATEWAY_NAME, env)
@@ -688,6 +769,14 @@ def _ingress_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any
         labels = {"matchLabels": {"vilna.io/egress-gateway-control": "true"}}
         peer = {"namespaceSelector": selector, "podSelector": labels}
         out.append(_ingress_policy(GATEWAY_CONTROL, namespace, peer, [CONTROL_PORT]))
+        to_services = {
+            "to": [{"namespaceSelector": selector}],
+            "ports": _ports([SERVICE_PORT]),
+        }
+        # The load pods reach only DNS and Traefik, as with allow-same-namespace.
+        pods = NOT_LOAD if _has_load(tenant, env) else {}
+        spec = _spec(pods, ["Egress"], egress=[to_services])
+        out.append(_policy(GATEWAY_SERVICES, namespace, spec))
     return out
 
 
@@ -715,6 +804,55 @@ def _edge_bindings(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
             "subjects": [subject],
         }
     ]
+
+
+def _authority_objects(
+    tenant: Mapping[str, Any], values: Mapping[str, Any], env: str
+) -> list[dict[str, Any]]:
+    """The public certificates of the stores that the egress of the tenant reaches."""
+    stores = {CLASSES[name].get("namespace") for name in tenant["egress"]}
+    namespace = _env_ns(tenant["name"], env)
+    return [
+        {
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "metadata": {"name": f"{store}-ca", "namespace": namespace},
+            "data": {"ca.crt": certificate},
+        }
+        for store in AUTHORITIES
+        if store in stores and (certificate := _dig(values, "authorities", store, env))
+    ]
+
+
+def _authority_problem(values: Mapping[str, Any]) -> str:
+    """TN017: only public certificates, for the known stores and environments."""
+    want = {store: dict.fromkeys(sorted(ENVS), "") for store in AUTHORITIES}
+    problem = _differs(want, _pem_removed(values.get("authorities")))
+    # Never print a value: it could be a private key that somebody put here.
+    where = problem.split(":")[0]
+    return f"{where} is not a public CA certificate of a known store" if problem else ""
+
+
+def _pem_removed(node: Any) -> Any:
+    """Return ``node`` with an empty text in place of public certificates."""
+    if isinstance(node, dict):
+        return {key: _pem_removed(value) for key, value in node.items()}
+    return "" if isinstance(node, str) and _is_certificate(node) else node
+
+
+def _is_certificate(text: str) -> bool:
+    """Every block is an authority: no key and no server certificate."""
+    if not CERTIFICATES.fullmatch(text):
+        return False
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    try:
+        context.load_verify_locations(cadata=text)
+    except ssl.SSLError:
+        return False
+    # Compare the bytes: OpenSSL ignores what follows a certificate inside its block.
+    blocks = re.findall(r"CERTIFICATE-----\n([^-]+)", text)
+    given = sorted(base64.b64decode(block) for block in blocks)
+    return given == sorted(context.get_ca_certs(binary_form=True))
 
 
 def _egress_policy(
@@ -745,6 +883,31 @@ def _load_policies(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
     }
     spec = _spec({"matchLabels": {LOAD_LABEL: "true"}}, ["Egress"], egress=[rule])
     return [_policy("egress-synthetic-load", _env_ns(tenant["name"], env), spec)]
+
+
+def _guards(tenant: Mapping[str, Any], env: str) -> list[dict[str, Any]]:
+    """The question to the token guard of the edge, one per class of token (S37.5)."""
+    if not _dig(tenant, SHADOW_KEY, env):
+        return []
+    return [
+        {
+            "apiVersion": "traefik.io/v1alpha1",
+            "kind": "Middleware",
+            "metadata": {
+                "name": f"{name}-guard",
+                "namespace": _env_ns(tenant["name"], env),
+            },
+            "spec": {
+                "forwardAuth": {
+                    "address": f"{GUARD_ADDRESS}/{name}",
+                    "authRequestHeaders": [header],
+                    "trustForwardHeader": False,
+                    "maxResponseBodySize": 1024,
+                }
+            },
+        }
+        for name, header in GUARD_HEADERS.items()
+    ]
 
 
 def _namespace_object(tenant: Mapping[str, Any], env: str) -> dict[str, Any]:
@@ -850,7 +1013,8 @@ def expected_objects(
         found.append(_namespace_object(tenant, env))
         found += _base_policies(namespace, _has_load(tenant, env))
         found += _ingress_policies(tenant, env) + _load_policies(tenant, env)
-        found += _edge_bindings(tenant, env)
+        found += _edge_bindings(tenant, env) + _guards(tenant, env)
+        found += _authority_objects(tenant, values, env)
         found += [
             _egress_policy(c, namespace, env, node_cidrs) for c in tenant["egress"]
         ]
@@ -974,8 +1138,10 @@ def _ingress_rule_problems(name: str, policy: Mapping[str, Any]) -> list[str]:
         if any(isinstance(p, dict) and "ipBlock" in p for p in peers or []):
             out.append("an ingress rule may not use ipBlock")
         ports = {pair[1] for pair in _port_pairs(rule)}
-        if name != GATEWAY_CONTROL and CONTROL_PORT in ports:
-            out.append(f"port {CONTROL_PORT} is only for {GATEWAY_CONTROL}")
+        if name not in CONTROL_POLICIES and CONTROL_PORT in ports:
+            out.append(
+                f"port {CONTROL_PORT} is only for {' and '.join(CONTROL_POLICIES)}"
+            )
     return out
 
 
@@ -1245,6 +1411,8 @@ def _check_values(ck: Collector, values: Mapping[str, Any]) -> bool:
         ck.add("TN007", VALUES_FILE, "classes", message)
     for message in _cidr_problems(values):
         ck.add("TN008", VALUES_FILE, "cluster.nodeCidrs", message)
+    if shape := _authority_problem(values):
+        ck.add("TN017", VALUES_FILE, "authorities", shape)
     problems = _size_problems(values)
     for message in problems:
         ck.add("TN010", VALUES_FILE, "sizes", message)
@@ -1461,14 +1629,19 @@ def _destination(namespace: str) -> dict[str, str]:
     return {"server": IN_CLUSTER, "namespace": namespace}
 
 
-def _service_project(name: str, namespace: str, edge: bool) -> dict[str, Any]:
+def _service_project(
+    name: str, namespace: str, edge: bool, cronjob: bool
+) -> dict[str, Any]:
+    listed = [*EDGE_WHITELIST, CRONJOB] if cronjob else EDGE_WHITELIST
+    if name == GATEWAY_NAME:
+        listed = [*listed, *GATEWAY_KINDS]
     kinds = (
-        {"namespaceResourceWhitelist": EDGE_WHITELIST}
+        {"namespaceResourceWhitelist": listed}
         if edge
         else {"namespaceResourceBlacklist": BLACKLIST}
     )
     spec = {
-        "sourceRepos": [TENANT_SOURCE.format(name=name)],
+        "sourceRepos": [TENANT_SOURCE.format(name=ps.repository(name))],
         "destinations": [_destination(namespace)],
         "clusterResourceWhitelist": [],
         **kinds,
@@ -1479,7 +1652,7 @@ def _service_project(name: str, namespace: str, edge: bool) -> dict[str, Any]:
 
 def _kafka_project(name: str, project: str, namespace: str) -> dict[str, Any]:
     spec = {
-        "sourceRepos": [TENANT_SOURCE.format(name=name)],
+        "sourceRepos": [TENANT_SOURCE.format(name=ps.repository(name))],
         "destinations": [_destination(namespace)],
         "clusterResourceWhitelist": [],
         "namespaceResourceWhitelist": KAFKA_WHITELIST,
@@ -1489,13 +1662,17 @@ def _kafka_project(name: str, project: str, namespace: str) -> dict[str, Any]:
 
 
 def tenant_projects(
-    name: str, kafka: bool, edge: bool = False
+    name: str, kafka: bool, edge: bool = False, continuous: bool = False
 ) -> dict[str, dict[str, Any]]:
-    """Return the R9 AppProjects of one tenant keyed by project name."""
-    found = {
-        _env_ns(name, env): _service_project(name, _env_ns(name, env), edge)
-        for env in ENVS
-    }
+    """Return the R9 AppProjects of one tenant keyed by project name.
+
+    ``continuous`` admits the CronJob of the synthetic load, in test only.
+    """
+    found = {}
+    for env in ENVS:
+        namespace = _env_ns(name, env)
+        cronjob = continuous and env == "test"
+        found[namespace] = _service_project(name, namespace, edge, cronjob)
     for env in ENVS if kafka else ():
         project = f"{_env_ns(name, env)}-kafka"
         namespace = "kafka" if env == "prod" else "kafka-test"
@@ -1505,17 +1682,22 @@ def tenant_projects(
 
 def _catalog_projects(tenant: Tenant) -> dict[str, dict[str, Any]]:
     edge = tenant.data["ingress"]["from"] == "edge"
-    return tenant_projects(tenant.name, tenant.data["kafka"], edge)
+    continuous = bool(_dig(tenant.data, LOAD_KEY, CONTINUOUS_KEY))
+    return tenant_projects(tenant.name, tenant.data["kafka"], edge, continuous)
 
 
 def tenancy_project(tenants: Sequence[Tenant]) -> dict[str, Any]:
     """Return the R10 AppProject ``platform-tenancy``."""
     namespaces = sorted(_env_ns(item.name, env) for item in tenants for env in ENVS)
+    guarded = any(_guards(item.data, env) for item in tenants for env in ENVS)
     spec = {
         "sourceRepos": [CANONICAL_REPO],
         "destinations": [_destination(item) for item in namespaces],
         "clusterResourceWhitelist": [{"group": "", "kind": "Namespace"}],
-        "namespaceResourceWhitelist": TENANCY_WHITELIST,
+        "namespaceResourceWhitelist": [
+            *TENANCY_WHITELIST,
+            *([MIDDLEWARE] if guarded else []),
+        ],
     }
     text = "Tenancy objects of catalog tenants (platform/tenancy)"
     return _project(TENANCY_PROJECT, text, spec)
@@ -1713,7 +1895,7 @@ def run_check(
     extras: Sequence[Path] = (),
     kafka_ok: frozenset[str] = frozenset(),
 ) -> list[Finding]:
-    """Run TN001-TN016 for the tree at ``root`` and the extra catalogs."""
+    """Run TN001-TN017 for the tree at ``root`` and the extra catalogs."""
     ck = Collector(root)
     values = _load_values(ck)
     _check_chart_layout(ck)
@@ -1816,10 +1998,12 @@ def _header(name: str) -> str:
         return (
             "# Project of the tenancy Applications (ApplicationSet tenancy). It writes "
             "only\n"
-            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange "
-            "and the\n"
-            "# RoleBinding of the edge, and only in the namespaces of catalog tenants\n"
-            "# (platform/tenancy/tenants).\n"
+            "# Namespace (cluster-scoped), NetworkPolicy, ResourceQuota, LimitRange, "
+            "the\n"
+            "# RoleBinding of the edge and the ConfigMaps with the public certificates "
+            "of the\n"
+            "# stores, and only in the namespaces of catalog tenants "
+            "(platform/tenancy/tenants).\n"
         )
     return ""
 
@@ -2042,8 +2226,10 @@ PODS: dict[str, Pod] = {
         ("flags", "flags-test", "flags", {}, (1031,)),
         ("kafka-t", "kafka-test", "kafka", {}, (9093,)),
         ("kafka-p", "kafka", "kafka", {}, (9093,)),
-        ("valkey", "valkey-test", "valkey", {}, (6379, 16379)),
-        ("db", "databases-test", "db", {}, (5432,)),
+        ("valkey", "valkey-test", "valkey", {}, (6379, 16379, 26379)),
+        ("db", "databases", "db", {}, (5432,)),
+        ("mail", "mail-test", "mail", {}, (1025, 8025)),
+        ("logs", "logs", "logs", {}, (9428,)),
         ("gw-t", "api-gateway-test", "gw", {}, (8080, 8081)),
         ("gw-p", "api-gateway", "gw", {}, (8080, 8081)),
         ("none", "probe-svc-test", "none", {}, (8080,)),
@@ -2070,7 +2256,9 @@ STANDIN_NAMESPACES = (
     "kafka-test",
     "kafka",
     "valkey-test",
-    "databases-test",
+    "databases",
+    "mail-test",
+    "logs",
 )
 EXTERNAL_KEY = "ext"
 LINK_LOCAL_KEY = "ll"
@@ -2154,12 +2342,26 @@ RELABEL_APP = ("t33.yaml", "fixture-t33", "probe-svc-test")
 RELABEL_TENANT = "probe-svc"
 LIVE_KINDS = (
     "namespaces,networkpolicies.networking.k8s.io,resourcequotas,limitranges,"
-    "rolebindings.rbac.authorization.k8s.io"
+    "rolebindings.rbac.authorization.k8s.io,configmaps"
 )
 POSITIVE_APPS = (
     ("t24-ns.yaml", "fixture-t24-ns"),
-    ("t24-kafka.yaml", "fixture-t24-kafka"),
+    ("t24-kafka.yaml", "fixture-t24-test-kafka"),
 )
+# T24 refused: the release that may write into kafka-test, but with another name.
+KAFKA_POLICY = "vilna-kafka-tenant"
+KAFKA_ESCAPE = {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+        "name": f"{ESCAPE_PREFIX}-kafka",
+        "namespace": "kafka-test",
+        "annotations": {
+            "argocd.argoproj.io/tracking-id": "fixture-t24-test-kafka:"
+            f"/ConfigMap:kafka-test/{ESCAPE_PREFIX}-kafka"
+        },
+    },
+}
 ESCAPE_KINDS = (
     "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"
     "appprojects.argoproj.io"
@@ -2210,13 +2412,18 @@ MATRIX = tuple(
         ("T7", "route-p", "gw-p", 8081, OPEN),
         ("T10", "edge", "gw-t", 8080, OPEN),
         ("T10", "edge", "web", 8080, OPEN),
+        ("T10", "gw-t", "multi", 8080, OPEN),
         ("T8", "multi", "obs", 8428, OPEN),
         ("T8", "multi", "obs", 9428, OPEN),
         ("T7", "multi", "kafka-t", 9093, OPEN),
         ("T9", "multi", "flags", 1031, OPEN),
         ("T9", "multi", "valkey", 6379, OPEN),
         ("T9", "multi", "valkey", 16379, OPEN),
+        ("T9", "multi", "valkey", 26379, OPEN),
         ("T9", "multi", "db", 5432, OPEN),
+        ("T9", "multi", "mail", 1025, OPEN),
+        ("T9", "multi", "mail", 8025, OPEN),
+        ("T9", "multi", "logs", 9428, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 587, OPEN),
         ("T9", "ext", EXTERNAL_KEY, 443, OPEN),
         ("T9", "route", "gw-t", 8081, OPEN),
@@ -2225,6 +2432,8 @@ MATRIX = tuple(
         ("T2", "none", "kafka-t", 9093, BLOCKED),
         ("T2", "none", "valkey", 6379, BLOCKED),
         ("T2", "none", "db", 5432, BLOCKED),
+        ("T2", "none", "mail", 8025, BLOCKED),
+        ("T2", "none", "logs", 9428, BLOCKED),
         ("T2", "none", "gw-t", 8081, BLOCKED),
         ("T2,T4", "none", EXTERNAL_KEY, 443, BLOCKED),
         ("T4", "none", EXTERNAL_KEY, 587, BLOCKED),
@@ -2359,6 +2568,7 @@ def _container(image: str, script: str) -> dict[str, Any]:
         "command": ["sh", "-c", script],
         "securityContext": {
             "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
             "capabilities": {"drop": ["ALL"]},
         },
         "resources": {
@@ -2601,15 +2811,16 @@ def _canonical(spec: Any) -> Any:
 
 
 def _binding_problem(want: Mapping[str, Any], live: Any) -> str:
-    same = all(live.get(key) == want[key] for key in ("roleRef", "subjects"))
-    return "" if same else "role or subjects differ"
+    keys = ("roleRef", "subjects", "data")
+    same = all(live.get(key) == want.get(key) for key in keys)
+    return "" if same else "role, subjects or data differ"
 
 
 def _live_problem(want: Mapping[str, Any], live: Any) -> str:
     """Describe how the live object differs from the contracted one, or ``""``."""
     if want["kind"] == "Namespace":
         return "" if _labels(want) == _labels(live) else "labels differ"
-    if want["kind"] == "RoleBinding":
+    if want["kind"] in ("RoleBinding", "ConfigMap"):
         return _binding_problem(want, live)
     exact = want["kind"] in ("NetworkPolicy", "LimitRange")
     wanted, found = _canonical(want["spec"]), _canonical(pt._dig(live, "spec"))
@@ -2723,6 +2934,7 @@ def _project_cases(session: Session) -> None:
     for _rel, name in positives:
         _wait_synced(session, name)
         print(f"e2e: {name} synced (positive control)", flush=True)
+    _expect_rejected(session, KAFKA_ESCAPE, KAFKA_POLICY, "foreign name in kafka-test")
     _relabel_case(session)
     leaked = _escapes(session)
     if leaked:
@@ -2800,7 +3012,11 @@ def _admission_pod(
         "labels": {RUN_LABEL: session.args.run},
     }
     container = {"name": "c", "image": session.image, "command": ["sleep", "600"]}
-    secure = {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+    secure = {
+        "allowPrivilegeEscalation": False,
+        "readOnlyRootFilesystem": True,
+        "capabilities": {"drop": ["ALL"]},
+    }
     spec: dict[str, Any] = {
         "securityContext": {
             "runAsNonRoot": True,

@@ -1,0 +1,8 @@
+# Files of a service that a template sync must never change (S7.13, issue 456).
+#
+# The sync action passes each line to `git reset --` as a pathspec, not as a rule of
+# .gitignore. Without :(glob) a name matches only at the root of the repository.
+# scripts/template_sync_rules.py checks the lines and refuses a sync that broke them.
+:(glob)**/values-*.yaml
+:(glob)**/release.yaml
+:(glob)**/sealed/**

@@ -31,3 +31,5 @@ spec:
       kind: HTTPRoute
     - group: policy
       kind: PodDisruptionBudget
+    - group: batch
+      kind: CronJob

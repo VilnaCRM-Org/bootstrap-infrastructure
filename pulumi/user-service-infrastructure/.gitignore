@@ -1,9 +1,0 @@
-.env*
-.venv/
-.artifacts/
-.pulumi/
-.pulumi-backend/
-__pycache__/
-*.pyc
-policy/.venv
-.trusted/

@@ -1,0 +1,25 @@
+{{- if and .Values.enabled .Values.flagGuardrails }}
+# The guardrails of flags that are on for a share of the users (S9.7). The label `action`
+# makes alert-bridge start Flag Kill, which switches the flag off through a pull request.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: flag-guardrails
+spec:
+  groups:
+    - name: flag-guardrails
+      rules:
+        {{- range .Values.flagGuardrails }}
+        - alert: FlagGuardrailBroken
+          expr: {{ .query | toJson }}
+          for: {{ int .forMinutes }}m
+          labels:
+            action: flag-kill
+            flag: {{ .flag }}
+            guardrail: {{ .name }}
+            service: {{ first (splitList "." .flag) }}
+            severity: critical
+          annotations:
+            summary: The guardrail {{ .name }} of the flag {{ .flag }} is broken.
+        {{- end }}
+{{- end }}

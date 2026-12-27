@@ -1,0 +1,77 @@
+# Audit policy of the Kubernetes API server (issue 698, S36.16). A node gets it at its
+# next reinstall, and only while the stack config has `apiAudit: true`.
+#
+# No rule logs the content of a Secret, a ConfigMap or a token: at level Request the
+# audit log would hold the passwords themselves. A read of a Secret is logged with who,
+# when and which one, and that also for the controllers of the cluster.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: [RequestReceived]
+omitManagedFields: true
+rules:
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: [secrets, serviceaccounts/token]
+      - group: bitnami.com
+        resources: [sealedsecrets]
+  # Changed every few seconds by the cluster itself and of no use later.
+  - level: None
+    resources:
+      - group: coordination.k8s.io
+        resources: [leases]
+      - group: ""
+        resources: [events]
+      - group: events.k8s.io
+        resources: [events]
+      - group: authentication.k8s.io
+        resources: [tokenreviews]
+      - group: authorization.k8s.io
+        resources: [subjectaccessreviews, selfsubjectaccessreviews]
+  - level: None
+    nonResourceURLs: [/healthz*, /livez*, /readyz*, /metrics*, /version, /openapi/*, /api*]
+  # A shell in a pod, a forwarded port and a call through a proxy can be a "get" as well,
+  # so they stay in the log for every user, also for the token of a pod.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources:
+          - pods/exec
+          - pods/attach
+          - pods/portforward
+          - pods/proxy
+          - services/proxy
+          - nodes/proxy
+  # Reads and status updates by nodes and controllers. A person or a CI job uses a
+  # client certificate and stays in the log.
+  - level: None
+    userGroups: [system:nodes, system:serviceaccounts]
+    verbs: [get, list, watch]
+  - level: None
+    users:
+      - k3s-cloud-controller-manager
+      - system:apiserver
+      - system:k3s-controller
+      - system:k3s-supervisor
+      - system:kube-controller-manager
+      - system:kube-proxy
+      - system:kube-scheduler
+    verbs: [get, list, watch]
+  - level: None
+    userGroups: [system:nodes]
+    resources:
+      - group: ""
+        resources: [nodes/status, pods/status]
+  # Who may do what: these objects hold no secret, so the change itself is logged.
+  - level: Request
+    verbs: [create, update, patch, delete, deletecollection]
+    resources:
+      - group: rbac.authorization.k8s.io
+      - group: networking.k8s.io
+        resources: [networkpolicies]
+      - group: admissionregistration.k8s.io
+      - group: argoproj.io
+        resources: [appprojects]
+      - group: ""
+        resources: [namespaces]
+  - level: Metadata

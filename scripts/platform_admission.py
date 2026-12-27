@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Prove and review the admission policies of the service namespaces (S6.4, S6.5).
+"""Prove and review the admission policies of the service namespaces (S6.4, S6.5, S6.7).
 
-``review`` checks a live cluster before its policies change from Audit to Deny. It
-sends every Role, RoleBinding and Service of the service namespaces and of the holding
-page back to the API server as a server-side dry run, so the real policies judge the
-real objects and nothing changes. A live pod may keep its images, so for each one a new
-pod with the same images is tried. Secrets are only listed by name; their content is
+``review`` checks a live cluster before its policies change from Audit to Deny. It sends
+every Role, RoleBinding, Service and CronJob of the service namespaces and of the
+holding page back to the API server as a server-side dry run, so the real policies judge
+the real objects and nothing changes. A live pod may keep its images, so for each one a
+new pod with the same images is tried. Secrets are only listed by name; their content is
 never requested. It fails when a policy is not active or an object breaks one. The
 policy on the Jobs of Argo Rollouts judges only that account, so its objects are sent in
 the name of the account (``kubectl --as``).
@@ -29,6 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import _route_job_cases as routes
+import platform_services as ps
 import platform_tenancy as tpt
 import platform_tree as pt
 
@@ -40,14 +42,20 @@ HOLDING_IPS_POLICY = "vilna-holding-page-externalips"
 IMAGE_POLICY = "vilna-tenancy-images"
 HOLDING_IMAGE_POLICY = "vilna-holding-page-images"
 JOB_POLICY = "vilna-tenancy-load-jobs"
+POD_POLICY = "vilna-tenancy-pods"
+HOLDING_POD_POLICY = "vilna-holding-page-pods"
+DATA_POLICY = "vilna-tenancy-secrets"
+PLATFORM_IMAGE_POLICY = "vilna-platform-images"
+STATEFUL_POLICY = "vilna-stateful-delete"
+CRON_POLICY = "vilna-tenancy-load-cronjobs"
 POLICY_KIND = "ValidatingAdmissionPolicy"
-SERVICE_NAMESPACES = ("get", "namespaces", "-l", "vilna.io/tier=service")
-REVIEWED = ("roles", "rolebindings", "services")
+SERVICE_LABEL = "vilna.io/tier=service"
+SERVICE_NAMESPACES = ("get", "namespaces", "-l", SERVICE_LABEL)
+REVIEWED = ("roles", "rolebindings", "services", "cronjobs")
 NAMESPACE = "website-test"
 OTHER_NAMESPACE = "default"
 # The other service of the catalog.
 CRM_NAMESPACE = "crm-test"
-CRM_NAMESPACES = ("crm", CRM_NAMESPACE)
 HOLDING_NAMESPACE = "holding-page"
 PROBE = "admission-probe"
 RBAC_GROUP = "rbac.authorization.k8s.io"
@@ -74,14 +82,23 @@ OWN = {"kind": "ServiceAccount", "name": "website", "namespace": NAMESPACE}
 # their pods have the label of the load. NO_JOB_RIGHT is how the API server refuses the
 # account in a namespace where it has no Role.
 ROLLOUTS_USER = "system:serviceaccount:argo-rollouts:argo-rollouts"
-# The controller of the service crm. It has a Role only there (docs/crm-launch.md).
-CRM_ROLLOUTS_USER = "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm"
+# The controller that runs the Rollouts of a namespace. It has a Role only there.
+ROLLOUTS_USERS = {
+    f"{service}{end}": f"system:serviceaccount:{addon}:{addon}"
+    for addon, service in pt.ROLLOUTS_SERVICES.items()
+    for end in ("", "-test")
+}
 # The only account that may create a pod with the label of the load.
 JOB_CONTROLLER = "system:serviceaccount:kube-system:job-controller"
+# It creates the Jobs of a CronJob.
+CRON_CONTROLLER = "system:serviceaccount:kube-system:cronjob-controller"
 # The Job that the library chart renders; unit tests keep the two equal.
 LOAD_JOB = Path(__file__).parents[1] / "tests/fixtures/platform/admission/load-job.yaml"
 # The longest load of the library chart: maxDurationMinutes 120 and one minute more.
 MAX_LOAD_SECONDS = 120 * 60 + 60
+# The load all the time in test: 61 minutes from each full hour, and one minute more.
+HOURLY_MINUTES = 61
+HOURLY_SECONDS = HOURLY_MINUTES * 60 + 60
 EGRESS_CLASS = "vilna.io/egress-gateway-control"
 NO_JOB_RIGHT = 'cannot create resource "jobs"'
 # The platform controllers with a Role in a service namespace: RoleBinding and Role have
@@ -102,6 +119,50 @@ CONTROLLERS = (
         CRM_NAMESPACE,
         NAMESPACE,
     ),
+    # The controllers of the backend services (docs/backend-launch.md).
+    *(
+        (
+            f"Argo Rollouts of {service}",
+            "argo-rollouts-workloads",
+            f"{addon}/{addon}",
+            f"{service}-test",
+            NAMESPACE,
+        )
+        for addon, service in pt.ROLLOUTS_SERVICES.items()
+        if service not in ("website", "crm")
+    ),
+    # A namespace with routes may never have a Secret, so these end at the backends.
+    *(
+        (what, name, account, "user-service-test", NAMESPACE)
+        for what, name, account in (
+            (
+                "Sealed Secrets",
+                "sealed-secrets-unseal",
+                "sealed-secrets/sealed-secrets-controller",
+            ),
+            (
+                "the metrics operator",
+                "observability-operator",
+                "observability/victoria-metrics-operator",
+            ),
+            ("vmagent", "observability-scrape", "observability/vmagent"),
+        )
+    ),
+    # The gateway reads the services of its own environment and no others.
+    (
+        "the gateway of test",
+        "gateway-endpointslices",
+        "api-gateway-test/iam-gateway",
+        "user-service-test",
+        "user-service",
+    ),
+    (
+        "the gateway of prod",
+        "gateway-endpointslices",
+        "api-gateway/iam-gateway",
+        "user-service",
+        "user-service-test",
+    ),
     (
         "kube-state-metrics",
         "kube-state-metrics",
@@ -110,6 +171,13 @@ CONTROLLERS = (
         "",
     ),
 )
+# The account that applies what a repository renders, and a service namespace without a
+# route, so vilna-route-secrets does not answer first. ``run_e2e`` lends it.
+ARGOCD = "system:serviceaccount:argocd:argocd-application-controller"
+DATA_NAMESPACE = "admission-data"
+KEPT_NAMESPACE = "admission-kept"
+KEEP = "argocd.argoproj.io/sync-options=Prune=false,Delete=false"
+APPROVED = "vilna.io/delete-approved=true"
 DIGEST = "@sha256:" + "a" * 64
 OWN_IMAGE = f"ghcr.io/vilnacrm-org/website{DIGEST}"
 FOREIGN_IMAGE = f"ghcr.io/vilnacrm-org/crm{DIGEST}"
@@ -121,6 +189,11 @@ LOAD_IMAGE = (
 HOLDING_IMAGE = (
     "ghcr.io/static-web-server/static-web-server:2.44.3@sha256:"
     "ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717"
+)
+# The only exemption of vilna-platform-images; a unit test compares it with the values.
+ARGOCD_REDIS = (
+    "ecr-public.aws.com/docker/library/redis:8.6.4-alpine@sha256:"
+    "2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763"
 )
 QUOTA_TEXT = "exceeded quota"
 POLL_SECONDS = 2.0
@@ -197,6 +270,11 @@ def opaque(namespace: str = NAMESPACE) -> dict[str, Any]:
     return {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "type": "Opaque"}
 
 
+def filled(namespace: str, **data: str) -> dict[str, Any]:
+    """Return a Secret whose data is a harmless marker."""
+    return {**opaque(namespace), **({"data": data} if data else {})}
+
+
 def pod(
     *images: str, namespace: str = NAMESPACE, init: Sequence[str] = ()
 ) -> dict[str, Any]:
@@ -241,6 +319,70 @@ def load_job(
     template["spec"]["containers"][0].update(container or {})
     template["spec"].update(changes)
     return job
+
+
+def hourly_job() -> dict[str, Any]:
+    """Return the load Job as the CronJob of the library chart has it."""
+    job = load_job()
+    job["spec"]["activeDeadlineSeconds"] = HOURLY_SECONDS
+    for item in job["spec"]["template"]["spec"]["containers"][0]["env"]:
+        if item["name"] == "LOAD_DURATION":
+            item["value"] = f"{HOURLY_MINUTES}m"
+    return job
+
+
+def load_cron(
+    job: Mapping[str, Any] | None = None,
+    namespace: str = NAMESPACE,
+    name: str = "website-load",
+    **changes: Any,
+) -> dict[str, Any]:
+    """Return the CronJob of the library chart around ``job``.
+
+    ``changes`` change its spec.
+    """
+    spec = {
+        "schedule": "0 * * * *",
+        "concurrencyPolicy": "Allow",
+        "startingDeadlineSeconds": 600,
+        "successfulJobsHistoryLimit": 1,
+        "failedJobsHistoryLimit": 1,
+        "jobTemplate": {"spec": (job or hourly_job())["spec"]},
+    }
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": _meta(name, namespace),
+        "spec": {**spec, **changes},
+    }
+
+
+def reaper(
+    namespace: str = "user-service-test",
+    name: str = "user-service-reap",
+    **changes: Any,
+) -> dict[str, Any]:
+    """Return the CronJob of user-service that the policy of the load excepts."""
+    spec = {
+        "schedule": "*/5 * * * *",
+        "concurrencyPolicy": "Forbid",
+        "jobTemplate": {
+            "spec": {
+                "template": {
+                    "spec": {
+                        **pod(own_image(namespace), namespace=namespace)["spec"],
+                        "restartPolicy": "Never",
+                    }
+                }
+            }
+        },
+    }
+    return {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": _meta(name, namespace),
+        "spec": {**spec, **changes},
+    }
 
 
 def _role_cases() -> Iterator[Case]:
@@ -415,6 +557,136 @@ def _image_cases() -> Iterator[Case]:
         yield Case(f"holding page: Pod with {what}", HOLDING_IMAGE_POLICY, item)
 
 
+def own_image(namespace: str) -> str:
+    """Return an image that the image policy admits in ``namespace``."""
+    if namespace == HOLDING_NAMESPACE:
+        return HOLDING_IMAGE
+    service = namespace.removesuffix("-test")
+    repository = ps.GATEWAY_REPOSITORY if service == ps.GATEWAY_NAME else service
+    return f"ghcr.io/vilnacrm-org/{repository}{DIGEST}"
+
+
+def _changed_pod(
+    namespace: str = NAMESPACE,
+    security: Mapping[str, Any] | None = None,
+    **container: Any,
+) -> dict[str, Any]:
+    """Return an admitted pod with changes of its container and the pod's security."""
+    item = pod(own_image(namespace), namespace=namespace)
+    item["spec"]["containers"][0].update(container)
+    item["spec"]["securityContext"].update(security or {})
+    return item
+
+
+def _writable(namespace: str) -> dict[str, Any]:
+    """Return a pod that breaks only the rule on the root filesystem."""
+    item = _changed_pod(namespace)
+    secure = item["spec"]["containers"][0]["securityContext"]
+    secure["readOnlyRootFilesystem"] = False
+    return item
+
+
+def _hygiene_cases() -> Iterator[Case]:
+    """How a pod must run (S6.5), in a service namespace and beside the holding page."""
+    secure = pod(OWN_IMAGE)["spec"]["containers"][0]["securityContext"]
+    writable = _writable(NAMESPACE)["spec"]["containers"][0]["securityContext"]
+    unset = {k: v for k, v in secure.items() if k != "readOnlyRootFilesystem"}
+    first = _changed_pod()
+    first["spec"]["initContainers"] = [
+        {**first["spec"]["containers"][0], "name": "i0", "securityContext": writable}
+    ]
+    for what, item in (
+        ("a writable root filesystem", _writable(NAMESPACE)),
+        ("the default root filesystem", _changed_pod(securityContext=unset)),
+        ("a writable init container", first),
+    ):
+        yield Case(f"Pod with {what}", POD_POLICY, item)
+    name = "holding page: Pod with a writable root filesystem"
+    yield Case(name, HOLDING_POD_POLICY, _writable(HOLDING_NAMESPACE))
+    # Pod Security (restricted) answers first in the other namespaces, so the lent one,
+    # which has neither it nor a LimitRange, shows the last two rules.
+    at = DATA_NAMESPACE
+    root = {**secure, "runAsNonRoot": False}
+    cpu = {"requests": {"cpu": "5m"}}
+    for what, policy, item in (
+        ("every setting", "", _changed_pod(at)),
+        ("no requests", POD_POLICY, _changed_pod(at, resources={})),
+        ("no memory request", POD_POLICY, _changed_pod(at, resources=cpu)),
+        (
+            "no runAsNonRoot",
+            POD_POLICY,
+            _changed_pod(at, {"runAsNonRoot": None}),
+        ),
+        (
+            "a container that may run as root",
+            POD_POLICY,
+            _changed_pod(at, securityContext=root),
+        ),
+    ):
+        yield Case(f"Pod outside Pod Security with {what}", policy, item)
+
+
+def _exempt_cases() -> Iterator[Case]:
+    """The add-ons run outside the service namespaces, where the pod rules do not judge.
+
+    So each rule that platform/addon-exemptions.yaml may name has a pod that breaks it.
+    """
+    secure = pod(OWN_IMAGE)["spec"]["containers"][0]["securityContext"]
+    root = {**secure, "runAsNonRoot": False, "runAsUser": 0}
+    for rule, item in (
+        ("requests", _changed_pod("argocd", resources={})),
+        ("non-root", _changed_pod(OTHER_NAMESPACE, securityContext=root)),
+        ("read-only-root", _writable(OTHER_NAMESPACE)),
+    ):
+        yield Case(f"add-on: Pod with an exemption from {rule}", "", item)
+
+
+def _data_cases() -> Iterator[Case]:
+    """Argo CD applies no Secret with data; another account and an empty one pass."""
+    at = DATA_NAMESPACE
+    full = filled(at, probe="cHJvYmU=")
+    yield Case("Secret with data from Argo CD", DATA_POLICY, full, ARGOCD)
+    text = {**filled(at), "stringData": {"probe": "probe"}}
+    yield Case("Secret with stringData from Argo CD", DATA_POLICY, text, ARGOCD)
+    yield Case("Secret without data from Argo CD", "", filled(at), ARGOCD)
+    yield Case("Secret with data from another account", "", full)
+    outside = filled(OTHER_NAMESPACE, probe="cHJvYmU=")
+    yield Case("Secret of Argo CD outside the service namespaces", "", outside, ARGOCD)
+
+
+def _platform_image_cases() -> Iterator[Case]:
+    """Outside the service namespaces: by digest, no ``latest`` and never from ECR."""
+    account = "123456789012.dkr"
+    for what, image, policy in (
+        ("a tag and a digest", f"quay.io/x/y:1.0{DIGEST}", ""),
+        ("the reviewed image of Argo CD", ARGOCD_REDIS, ""),
+        ("ECR only in its path", f"quay.io/public.ecr.aws/y{DIGEST}", ""),
+        ("a tag alone", "quay.io/x/y:1.0", PLATFORM_IMAGE_POLICY),
+        ("no tag", "quay.io/x/y", PLATFORM_IMAGE_POLICY),
+        ("latest and a digest", f"quay.io/x/y:latest{DIGEST}", PLATFORM_IMAGE_POLICY),
+        ("a short digest", "quay.io/x/y@sha256:abc", PLATFORM_IMAGE_POLICY),
+        *(
+            (f"the registry {host}", f"{host}/x/y{DIGEST}", PLATFORM_IMAGE_POLICY)
+            for host in (
+                f"{account}.ecr.eu-central-1.amazonaws.com",
+                f"{account}.ecr.cn-north-1.amazonaws.com.cn",
+                f"{account}.ecr.eusc-de-east-1.amazonaws.eu",
+                f"{account}.ecr-fips.us-east-1.amazonaws.com",
+                "public.ecr.aws",
+                "ecr-public.aws.com",
+                "public.ecr.aws:443",
+            )
+        ),
+        (
+            "another digest of the reviewed image",
+            ARGOCD_REDIS.partition("@")[0] + DIGEST,
+            PLATFORM_IMAGE_POLICY,
+        ),
+    ):
+        item = pod(image, namespace=OTHER_NAMESPACE)
+        yield Case(f"platform: Pod with {what}", policy, item)
+
+
 def _load_label_cases() -> Iterator[Case]:
     """With the label a pod reaches the entry point of the load at the edge."""
     for what, images, value, policy in (
@@ -567,6 +839,91 @@ def _job_cases() -> Iterator[Case]:
             yield Case(name, JOB_POLICY, item, ROLLOUTS_USER)
 
 
+def _route_cases() -> Iterator[Case]:
+    """The Job of the route registration (S7.7), and near misses of it."""
+    for what, item in routes.admitted():
+        yield Case(f"Job of {what}", "", item, ROLLOUTS_USER)
+    for what, item in routes.refused(OWN_IMAGE):
+        name = f"Job of the route registration with {what}"
+        yield Case(name, routes.ROUTE_POLICY, item, ROLLOUTS_USER)
+    # It judges these Jobs whoever creates them.
+    foreign = routes.route_job({"image": FOREIGN_IMAGE})
+    yield Case("Route Job of another account", routes.ROUTE_POLICY, foreign)
+    # Argo Rollouts has no Role in prod on the disposable clusters.
+    yield Case("Route Job in prod", "", routes.prod_job())
+    for what, item in routes.prod_refused():
+        yield Case(f"Route Job in prod with {what}", routes.ROUTE_POLICY, item)
+    # Without the component the Job belongs to the policy of the load, and with both
+    # labels too. So no Job of Argo Rollouts is judged by neither.
+    plain = routes.route_job(labels={routes.COMPONENT: "other"})
+    yield Case("Route Job without its component", JOB_POLICY, plain, ROLLOUTS_USER)
+    both = routes.route_job(labels={tpt.LOAD_LABEL: "true"})
+    yield Case("Route Job with the label of the load", JOB_POLICY, both, ROLLOUTS_USER)
+    unset = routes.route_job(labels={tpt.LOAD_LABEL: "false"})
+    name = "Route Job with another value of that label"
+    yield Case(name, JOB_POLICY, unset, ROLLOUTS_USER)
+    yield Case("Pod of the route registration", "", routes.route_pod(), JOB_CONTROLLER)
+    # Only a Job starts the client, because the policy of the Job judges the command.
+    yield Case("Pod of the route registration alone", IMAGE_POLICY, routes.route_pod())
+    other = routes.route_pod(labels={routes.COMPONENT: "other"})
+    yield Case("Pod with the client of the gateway alone", IMAGE_POLICY, other)
+
+
+def _job_of_cron() -> dict[str, Any]:
+    """Return a Job as the CronJob controller of Kubernetes creates it."""
+    job = hourly_job()
+    owner = {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "name": "website-load",
+        "uid": PROBE,
+        "controller": True,
+        "blockOwnerDeletion": True,
+    }
+    stamp = {"batch.kubernetes.io/cronjob-scheduled-timestamp": "2026-12-24T01:00:00Z"}
+    job["metadata"] |= {
+        "name": "website-load-29000000",
+        "annotations": stamp,
+        "ownerReferences": [owner],
+    }
+    return job
+
+
+def _cron_cases() -> Iterator[Case]:
+    """The load all the time in test, the reaper of user-service, and near misses."""
+    yield Case("CronJob of the synthetic load", "", load_cron())
+    yield Case("Job of that CronJob", "", _job_of_cron(), CRON_CONTROLLER)
+    most = load_cron(successfulJobsHistoryLimit=3, failedJobsHistoryLimit=3)
+    yield Case("CronJob that keeps three Jobs of each kind", "", most)
+    late = hourly_job()
+    late["spec"]["activeDeadlineSeconds"] += 1
+    for what, item in (
+        ("in prod", load_cron(namespace="website")),
+        ("with another name", load_cron(name="website-load-2")),
+        ("every minute", load_cron(schedule="* * * * *")),
+        ("that keeps many good Jobs", load_cron(successfulJobsHistoryLimit=4)),
+        ("that keeps many failed Jobs", load_cron(failedJobsHistoryLimit=4)),
+        ("with Jobs of over 62 minutes", load_cron(late)),
+    ):
+        yield Case(f"CronJob {what}", CRON_POLICY, item)
+    kinds = (_job_containers, _job_volumes, _job_environments, _job_pods, _job_bounds)
+    for kind in kinds:
+        for what, job in kind():
+            yield Case(f"CronJob with {what}", CRON_POLICY, load_cron(job))
+
+
+def _reaper_cases() -> Iterator[Case]:
+    """The one excepted CronJob, and near misses."""
+    yield Case("CronJob user-service-reap", "", reaper())
+    for what, item in (
+        ("of another service", reaper(NAMESPACE)),
+        ("with another name", reaper(name="user-service-reap-2")),
+        ("every minute", reaper(schedule="* * * * *")),
+        ("that overlaps", reaper(concurrencyPolicy="Allow")),
+    ):
+        yield Case(f"CronJob user-service-reap {what}", CRON_POLICY, item)
+
+
 def cases() -> list[Case]:
     """Return every case of the e2e."""
     kinds = (
@@ -580,7 +937,14 @@ def cases() -> list[Case]:
         _holding_cases,
         _image_cases,
         _load_label_cases,
+        _hygiene_cases,
+        _exempt_cases,
+        _data_cases,
+        _platform_image_cases,
         _job_cases,
+        _route_cases,
+        _cron_cases,
+        _reaper_cases,
     )
     return [case for kind in kinds for case in kind()]
 
@@ -633,17 +997,29 @@ def _label(item: Mapping[str, Any]) -> str:
 
 def _tenancy_probes(namespace: str) -> list[tuple[str, dict[str, Any]]]:
     rbac, ips, images = RBAC_POLICY, IPS_POLICY, IMAGE_POLICY
+    pods = POD_POLICY
+    foreign = f"example.invalid/{PROBE}{DIGEST}"
+    cron = load_cron(load_job(container={"image": foreign}), namespace)
+    crons = [(CRON_POLICY, cron)]
     if namespace == HOLDING_NAMESPACE:
         rbac, ips, images = (
             HOLDING_RBAC_POLICY,
             HOLDING_IPS_POLICY,
             HOLDING_IMAGE_POLICY,
         )
+        pods = HOLDING_POD_POLICY
+        crons = []
     return [
         (rbac, binding("ClusterRole/admin", where=f"{namespace}/{PROBE}")),
         (ips, service("198.51.100.7", namespace=namespace)),
-        (images, pod(f"example.invalid/{PROBE}{DIGEST}", namespace=namespace)),
+        (images, pod(foreign, namespace=namespace)),
+        (pods, _writable(namespace)),
+        *crons,
     ]
+
+
+def _platform_probe(namespace: str) -> tuple[str, dict[str, Any]]:
+    return PLATFORM_IMAGE_POLICY, pod("example.invalid/x:1", namespace=namespace)
 
 
 def _require_active(
@@ -659,7 +1035,7 @@ def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
     """Fail unless the job policy reacts, where Argo Rollouts may create Jobs at all."""
     image = f"example.invalid/{PROBE}{DIGEST}"
     item = load_job(namespace, {"image": image})
-    user = CRM_ROLLOUTS_USER if namespace in CRM_NAMESPACES else ROLLOUTS_USER
+    user = ROLLOUTS_USERS.get(namespace, ROLLOUTS_USER)
     try:
         lines = _violations(kube, "create", item, user)
     except pt.ToolError as exc:
@@ -671,15 +1047,22 @@ def _require_job_policy(kube: pt.Kube, namespace: str) -> None:
         raise pt.E2EError(f"{JOB_POLICY} is not active in namespace {namespace}")
 
 
-def _route_namespaces(kube: pt.Kube) -> list[str]:
-    """Return the existing namespaces that the Secret policy selects."""
-    policy = kube.json("get", "validatingadmissionpolicies", ROUTE_POLICY)
-    selector = pt._dig(policy, "spec", "matchConstraints", "namespaceSelector")
-    names = [
+def _selected_names(kube: pt.Kube, policy: str) -> list[str]:
+    """Return the namespaces that the selector of a policy in the cluster names."""
+    live = kube.json("get", "validatingadmissionpolicies", policy)
+    selector = pt._dig(live, "spec", "matchConstraints", "namespaceSelector")
+    return [
         name
         for item in pt._dig(selector, "matchExpressions") or []
+        # Another key holds other values, such as the tier `service`.
+        if item.get("key") == "kubernetes.io/metadata.name"
         for name in item.get("values") or []
     ]
+
+
+def _route_namespaces(kube: pt.Kube) -> list[str]:
+    """Return the existing namespaces that the Secret policy selects."""
+    names = _selected_names(kube, ROUTE_POLICY)
     existing = _existing_namespaces(kube)
     return [name for name in names if name in existing]
 
@@ -712,7 +1095,8 @@ def _review_empty_namespaces(kube: pt.Kube) -> list[str]:
 
 def review(kube: pt.Kube) -> list[str]:
     """Return one line per live object that breaks a policy."""
-    return _review_tenancy(kube) + _review_empty_namespaces(kube)
+    found = _review_tenancy(kube) + _review_empty_namespaces(kube)
+    return found + _review_platform(kube)
 
 
 def _images(item: Mapping[str, Any]) -> list[str]:
@@ -730,21 +1114,68 @@ def _images(item: Mapping[str, Any]) -> list[str]:
     return sorted(names)
 
 
-def _review_pods(kube: pt.Kube, namespace: str) -> list[str]:
-    """Return one line per pod that would not start again with its images."""
+def _same_pod(item: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a new pod with the settings of a live one, for the rules on them.
+
+    The node and the volumes are left out, because the API server fills them in and no
+    rule looks at them. A debug container cannot be part of a new pod.
+    """
+    spec = copy.deepcopy(dict(item["spec"]))
+    for key in ("nodeName", "volumes", "priority", "ephemeralContainers"):
+        spec.pop(key, None)
+    for kind in ("containers", "initContainers"):
+        for container in spec.get(kind) or []:
+            container.pop("volumeMounts", None)
+    meta = _meta(PROBE, pt._dig(item, "metadata", "namespace"))
+    return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
+
+
+def _review_pods(kube: pt.Kube, namespace: str, settings: bool = True) -> list[str]:
+    """Return one line per pod that would not start again with its images.
+
+    With ``settings`` a pod with the same security settings and requests is tried too.
+    """
     items = kube.json("--namespace", namespace, "get", "pods").get("items") or []
     found = []
     for item in items:
-        again = pod(*_images(item), namespace=namespace)
-        lines = _violations(kube, "create", again)
-        found += [f"{_label({**item, 'kind': 'Pod'})}: {line}" for line in lines]
+        tries = [pod(*_images(item), namespace=namespace)]
+        tries += [_same_pod(item)] if settings else []
+        lines = [line for again in tries for line in _violations(kube, "create", again)]
+        label = _label({**item, "kind": "Pod"})
+        found += [f"{label}: {line}" for line in dict.fromkeys(lines)]
     print(f"admission: checked {len(items)} pods in {namespace}", flush=True)
     return found
 
 
-def _review_tenancy(kube: pt.Kube) -> list[str]:
+def _service_namespaces(kube: pt.Kube) -> list[str]:
     listed = kube.json(*SERVICE_NAMESPACES).get("items") or []
-    namespaces = [str(pt._dig(item, "metadata", "name")) for item in listed]
+    return [str(pt._dig(item, "metadata", "name")) for item in listed]
+
+
+def _review_platform(kube: pt.Kube) -> list[str]:
+    """Return one line per pod of the platform with an image that is not admitted."""
+    # The policy names the namespaces that it leaves out, such as kube-system.
+    left_out = _selected_names(kube, PLATFORM_IMAGE_POLICY)
+    services = _service_namespaces(kube)
+    found = []
+    # One list for all: a namespace can begin to end at any time.
+    for item in kube.json("get", "namespaces").get("items") or []:
+        namespace = str(pt._dig(item, "metadata", "name"))
+        if namespace in services:
+            continue
+        if namespace in left_out:
+            print(f"admission: {PLATFORM_IMAGE_POLICY} leaves out {namespace}")
+            continue
+        if pt._dig(item, "metadata", "deletionTimestamp"):
+            print(f"admission: {namespace} is being deleted; not checked")
+            continue
+        _require_active(kube, namespace, [_platform_probe(namespace)])
+        found += _review_pods(kube, namespace, settings=False)
+    return found
+
+
+def _review_tenancy(kube: pt.Kube) -> list[str]:
+    namespaces = _service_namespaces(kube)
     if not namespaces:
         raise pt.E2EError("no namespace has the label vilna.io/tier=service")
     if HOLDING_NAMESPACE in _existing_namespaces(kube):
@@ -770,6 +1201,7 @@ def _wait_active(kube: pt.Kube) -> None:
         *_tenancy_probes(NAMESPACE),
         *_tenancy_probes(HOLDING_NAMESPACE),
         (ROUTE_POLICY, opaque()),
+        _platform_probe(OTHER_NAMESPACE),
     ]
     end = kube.monotonic() + kube.timeout
     while True:
@@ -865,33 +1297,51 @@ def _check_debug(kube: pt.Kube) -> None:
         kube.run(*space, "delete", "pod", PROBE, "--wait=true")
 
 
+def _check_delete(kube: pt.Kube) -> None:
+    """What Argo CD must keep is deleted only after an approval (S36.27)."""
+    kube.run("create", "namespace", KEPT_NAMESPACE)
+    annotate = ("annotate", "--overwrite", "namespace", KEPT_NAMESPACE)
+    try:
+        for name, annotation, policy in (
+            ("the deletion of a kept Namespace", KEEP, STATEFUL_POLICY),
+            ("its deletion after an approval", APPROVED, ""),
+        ):
+            kube.run(*annotate, annotation)
+            argv = ["delete", "--dry-run=server", "namespace", KEPT_NAMESPACE]
+            _check_answer(Case(name, policy, {}), *_send(kube, argv, None))
+    finally:
+        kube.run(*annotate, APPROVED)
+        kube.run("delete", "namespace", KEPT_NAMESPACE)
+
+
 @contextmanager
-def _holding_namespace(kube: pt.Kube) -> Iterator[None]:
-    """Lend the holding page a namespace while its add-on is off in the cluster."""
-    if HOLDING_NAMESPACE in _existing_namespaces(kube):
+def _lent_namespace(kube: pt.Kube, name: str, *labels: str) -> Iterator[None]:
+    """Create a namespace for the cases, unless the cluster has it already."""
+    if name in _existing_namespaces(kube):
         yield
         return
-    kube.run("create", "namespace", HOLDING_NAMESPACE)
+    kube.run("create", "namespace", name)
     try:
+        if labels:
+            kube.run("label", "namespace", name, *labels)
         yield
     finally:
-        kube.run("delete", "namespace", HOLDING_NAMESPACE)
+        kube.run("delete", "namespace", name)
 
 
 def run_e2e(kube: pt.Kube) -> list[str]:
     """Try every case, then review the objects that the platform itself created."""
-    with _holding_namespace(kube):
-        return _try_cases(kube)
-
-
-def _try_cases(kube: pt.Kube) -> list[str]:
-    _wait_active(kube)
-    for case in cases():
-        _check_case(kube, case)
-    _check_update(kube)
-    _check_label(kube)
-    _check_debug(kube)
-    return review(kube)
+    # The add-on of the holding page can be off in the cluster.
+    with _lent_namespace(kube, HOLDING_NAMESPACE):
+        with _lent_namespace(kube, DATA_NAMESPACE, SERVICE_LABEL):
+            _wait_active(kube)
+            for case in cases():
+                _check_case(kube, case)
+        _check_update(kube)
+        _check_label(kube)
+        _check_debug(kube)
+        _check_delete(kube)
+        return review(kube)
 
 
 # ------------------------------------------------------------------------- CLI

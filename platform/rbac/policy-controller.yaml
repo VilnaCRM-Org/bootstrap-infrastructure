@@ -1,0 +1,171 @@
+# The exact RBAC that the add-on policy-controller may render, per environment (PT015).
+# Labels and annotations are not compared. It may read no Secret outside its own namespace
+# (docs/image-signatures.md).
+test: &all
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: policy-controller
+    rules:
+      - apiGroups:
+          - ''
+        resources:
+          - events
+        verbs:
+          - create
+          - patch
+      - apiGroups:
+          - admissionregistration.k8s.io
+        resources:
+          - validatingwebhookconfigurations
+          - mutatingwebhookconfigurations
+        verbs:
+          - list
+          - watch
+      - apiGroups:
+          - admissionregistration.k8s.io
+        resources:
+          - validatingwebhookconfigurations
+          - mutatingwebhookconfigurations
+        resourceNames:
+          - policy.sigstore.dev
+          - validating.clusterimagepolicy.sigstore.dev
+          - defaulting.clusterimagepolicy.sigstore.dev
+        verbs:
+          - get
+          - update
+      - apiGroups:
+          - admissionregistration.k8s.io
+        resources:
+          - validatingwebhookconfigurations/finalizers
+          - mutatingwebhookconfigurations/finalizers
+        resourceNames:
+          - policy.sigstore.dev
+          - validating.clusterimagepolicy.sigstore.dev
+          - defaulting.clusterimagepolicy.sigstore.dev
+        verbs:
+          - update
+      - apiGroups:
+          - ''
+        resources:
+          - namespaces
+        resourceNames:
+          - policy-controller
+        verbs:
+          - get
+      - apiGroups:
+          - ''
+        resources:
+          - namespaces/finalizers
+        resourceNames:
+          - policy-controller
+        verbs:
+          - update
+      - apiGroups:
+          - apiextensions.k8s.io
+        resources:
+          - customresourcedefinitions
+        verbs:
+          - list
+          - watch
+      - apiGroups:
+          - apiextensions.k8s.io
+        resources:
+          - customresourcedefinitions
+        resourceNames:
+          - clusterimagepolicies.policy.sigstore.dev
+          - trustroots.policy.sigstore.dev
+        verbs:
+          - get
+          - update
+      - apiGroups:
+          - policy.sigstore.dev
+        resources:
+          - clusterimagepolicies
+          - clusterimagepolicies/status
+          - trustroots
+          - trustroots/status
+        verbs:
+          - get
+          - list
+          - watch
+          - update
+          - patch
+      - apiGroups:
+          - ''
+        resources:
+          - serviceaccounts
+        verbs:
+          - get
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRoleBinding
+    metadata:
+      name: policy-controller
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: policy-controller
+    subjects:
+      - kind: ServiceAccount
+        name: policy-controller
+        namespace: policy-controller
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: policy-controller
+      namespace: policy-controller
+    rules:
+      - apiGroups:
+          - ''
+        resources:
+          - configmaps
+          - secrets
+        verbs:
+          - get
+          - list
+          - watch
+      - apiGroups:
+          - ''
+        resources:
+          - secrets
+        resourceNames:
+          - webhook-certs
+        verbs:
+          - update
+      - apiGroups:
+          - ''
+        resources:
+          - configmaps
+        resourceNames:
+          - config-image-policies
+          - config-sigstore-keys
+        verbs:
+          - update
+          - patch
+      - apiGroups:
+          - coordination.k8s.io
+        resources:
+          - leases
+        verbs:
+          - get
+          - list
+          - watch
+          - create
+          - update
+          - patch
+          - delete
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: policy-controller
+      namespace: policy-controller
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: policy-controller
+    subjects:
+      - kind: ServiceAccount
+        name: policy-controller
+        namespace: policy-controller
+local: *all
+prod: *all

@@ -1,0 +1,70 @@
+name: Main Push
+
+# Runs on every push to main, because PR Checks runs on pull requests only
+# (issue #951). It builds and saves the dev image of the new commit, so that
+# pull request runs load it instead of building it, and it scans every commit of
+# the push for secrets, so that a direct push by a ruleset bypass actor is still scanned.
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  dev_image:
+    name: Prime dev image cache
+    # Only main pushes write the cache; pull requests only read it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Prime cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: prime
+
+  secrets:
+    name: Main secrets scan
+    # Waits for the cache so that it can load the image, but runs whatever the
+    # result of the cache job is.
+    needs: dev_image
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Restore cached dev image
+        uses: ./.github/actions/dev-image
+        with:
+          mode: restore
+
+      - name: Start development environment
+        run: make start
+
+      # Scans every commit of the push, merge diffs included. A push with no
+      # earlier commit (all-zero before) scans the whole history.
+      - name: Run Gitleaks
+        env:
+          GITLEAKS_LOG_OPTS: "${{ github.event.before != '0000000000000000000000000000000000000000' && format('--diff-merges=separate {0}..{1}', github.event.before, github.sha) || '' }}"
+        run: make test-secrets

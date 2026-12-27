@@ -12,8 +12,8 @@ the way back are two prod applies.
 - It serves the website of test under `vilnacrm.com`, `www` and `app`. That is a newer build with the settings of test.
 - One server and no reserve. Test stays reachable under its own names.
 - The records stay in the zone `vilnacrm.com`, so its certificate, its TLS settings and its firewall rules stay too.
-- No data of prod is on it. Today the site has none. When the databases of
-  [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) hold prod data, step 3 comes before step 2.
+- No data of prod is on it. Today the site has none. When the
+  [databases](../databases.md) hold prod data, step 3 comes before step 2.
 
 ## The two switches
 
@@ -58,7 +58,7 @@ The first switch can be applied on a quiet day. Then the incident needs one appl
 
       The three public hosts of prod answer. The `kube-main` hosts do not, because those servers are gone.
 3. **Data**, only when prod has databases: restore the newest state of `backups-pg` on the test cluster
-   ([PostgreSQL restore](postgresql-restore.md)). Write down two times: from the start of the restore until the checks pass, and
+   ([PostgreSQL restore](postgres-restore.md)). Write down two times: from the start of the restore until the checks pass, and
    how old the newest restored row is. The second must be 5 minutes or less.
 4. **Build prod again.** First choice from git: [Rebuilding the main cluster](../k3s-node-bootstrap.md#rebuilding-the-main-cluster)
    with the next number in `clusterRebuild`. This works on the servers that Contabo brings back under the **same ids**. New
@@ -91,7 +91,7 @@ If GitHub is down too, `standInFor` cannot be applied. That is the reason to app
 | --- | --- | --- |
 | Rebuild of a cluster from git | Not measured yet | S1.13, [#394](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/394) |
 | Switch: decision until `vilnacrm.com` answers from test | Not measured yet | The rehearsal below |
-| Site-loss RTO and RPO with data | Not measured yet | S38.9, after #905 |
+| Site-loss RTO and RPO with data | Not measured yet | S38.9, when the databases are on |
 
 For orientation: one `/pulumi test up` without a reinstall took 6 min 36 s on 2026-12-23
 ([time to first serve](../time-to-first-serve.md)).

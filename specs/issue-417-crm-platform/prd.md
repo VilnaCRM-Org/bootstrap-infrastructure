@@ -1,13 +1,13 @@
 # PRD: issue-417-crm-platform
 
-The platform side of the CRM deployment, prepared and switched off. Traces: epic E18 of
+The platform side of the CRM deployment, prepared and at first switched off. Traces: epic E18 of
 `specs/issue-307-k8s-native-platform/epics.md`, FR-29 (tenancy), FR-48 (canary), FR-106 (quota), and
 https://github.com/VilnaCRM-Org/crm/issues/417. Design: `architecture.md`. Launch order: `docs/crm-launch.md`.
 
 | ID | Requirement | Proof |
 | --- | --- | --- |
-| R1 | `crm` is a tenant like `website`: namespaces, quota, network policies, projects. Both deploy switches are off | TN and PT checks, `test_platform_tenancy.py` |
-| R2 | No workload, route, DNS record, Cloudflare rule or promotion starts by the merge | Renders of edge, holding page, observability, status page, namespaces, cloudflared and argo-rollouts equal those of `main`; the stacks have no `edgeCache.app`; workflow contract tests |
+| R1 | `crm` is a tenant like `website`: namespaces, quota, network policies, projects. A deploy switch goes on only with its step of `docs/crm-launch.md`: test with step 7, prod with step 13 | TN and PT checks, `test_platform_tenancy.py` |
+| R2 | No workload, route, DNS record, Cloudflare rule or promotion starts by the first merge (#901) | Renders of edge, holding page, observability, status page, namespaces, cloudflared and argo-rollouts equal those of `main`; the stacks had no `edgeCache.app`; workflow contract tests |
 | R3 | The CRM has a rollouts controller with rights only in its own namespaces | PT015 pins, `test_platform_tree.py`, helm-unittest |
 | R4 | Admission: no Secret in the CRM namespaces; its controller may create only the load Job. Each rollouts controller can be bound only in the namespaces of its own service | helm-unittest, `test_platform_admission.py` |
 | R5 | Each promotion, watch and rollback run serves one service, with its own switch, token, artifact and concurrency group. Website names stay the same | `test_promote_workflow_contract.py` |

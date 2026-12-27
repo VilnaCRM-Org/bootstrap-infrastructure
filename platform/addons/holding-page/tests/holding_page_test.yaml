@@ -130,27 +130,54 @@ tests:
       - equal: {path: "spec.ports[0].port", value: 80}
       - equal: {path: "spec.ports[0].targetPort", value: http}
 
-  - it: the test route lists only app, not the hosts of the website, and attaches to the edge Gateway
+  - it: the committed test page is parked, so its pods run and it has no route
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/httproute.yaml
+      - hasDocuments: {count: 1}
+        template: templates/deployment.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service.yaml
+      - hasDocuments: {count: 1}
+        template: templates/edge-access.yaml
+  - it: the committed prod page is parked, so its pods run and it has no route
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/httproute.yaml
+      - hasDocuments: {count: 1}
+        template: templates/deployment.yaml
+      - hasDocuments: {count: 1}
+        template: templates/service.yaml
+      - hasDocuments: {count: 1}
+        template: templates/edge-access.yaml
+  - it: the holding page takes app of prod back
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {parked: false, hostnames: [app.vilnacrm.com]}
     template: templates/httproute.yaml
     asserts:
       - isKind: {of: HTTPRoute}
+      - equal: {path: spec.hostnames, value: [app.vilnacrm.com]}
+      - equal: {path: "spec.parentRefs[0].name", value: edge}
+      - equal: {path: "spec.parentRefs[0].namespace", value: edge}
+      - equal: {path: "spec.parentRefs[0].kind", value: Gateway}
+      - notExists: {path: "spec.parentRefs[0].sectionName"}
+      - equal: {path: "spec.rules[0].backendRefs[0].name", value: holding-page}
+  - it: the holding page takes app of test back
+    values: [../values.yaml, ../values-test.yaml]
+    set: {parked: false, hostnames: [app.vilnacrmtest.com]}
+    template: templates/httproute.yaml
+    asserts:
       - equal: {path: spec.hostnames, value: [app.vilnacrmtest.com]}
       - equal: {path: "spec.parentRefs[0].name", value: edge}
       - equal: {path: "spec.parentRefs[0].namespace", value: edge}
       - equal: {path: "spec.parentRefs[0].kind", value: Gateway}
       - notExists: {path: "spec.parentRefs[0].sectionName"}
       - equal: {path: "spec.rules[0].backendRefs[0].name", value: holding-page}
-  - it: the prod route keeps only the host app of the prod zone
-    values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
-    template: templates/httproute.yaml
-    asserts:
-      - equal: {path: spec.hostnames, value: [app.vilnacrm.com]}
   - it: the Gateway reference and listener come from values
-    values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, gateway: {name: public, namespace: gw, sectionName: http}}
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, parked: false, hostnames: [app.vilnacrm.com], gateway: {name: public, namespace: gw, sectionName: http}}
     template: templates/httproute.yaml
     asserts:
       - equal: {path: "spec.parentRefs[0].name", value: public}
@@ -158,37 +185,37 @@ tests:
       - equal: {path: "spec.parentRefs[0].sectionName", value: http}
   - it: handing a host over removes it from the route
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true, hostnames: [app.vilnacrm.com]}
+    set: {enabled: true, parked: false, hostnames: [app.vilnacrm.com]}
     template: templates/httproute.yaml
     asserts:
       - equal: {path: spec.hostnames, value: [app.vilnacrm.com]}
   - it: a second-level host fails the render
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, hostnames: [a.b.vilnacrmtest.com]}
+    set: {enabled: true, parked: false, hostnames: [a.b.vilnacrmtest.com]}
     template: templates/httproute.yaml
     asserts:
       - failedTemplate: {errorMessage: 'hostname "a.b.vilnacrmtest.com" must have at most one label before the zone "vilnacrmtest.com" (Universal SSL covers first-level names only)'}
   - it: a wildcard host fails the render
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, hostnames: ["*.vilnacrmtest.com"]}
+    set: {enabled: true, parked: false, hostnames: ["*.vilnacrmtest.com"]}
     template: templates/httproute.yaml
     asserts:
       - failedTemplate: {errorMessage: 'hostname "*.vilnacrmtest.com" must not be a wildcard'}
   - it: a host outside the zone fails the render
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, hostnames: [www.vilnacrm.com]}
+    set: {enabled: true, parked: false, hostnames: [www.vilnacrm.com]}
     template: templates/httproute.yaml
     asserts:
       - failedTemplate: {errorMessage: 'hostname "www.vilnacrm.com" is not the zone "vilnacrmtest.com" or a name below it'}
   - it: a lookalike suffix outside the zone fails the render
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, hostnames: [evilvilnacrmtest.com]}
+    set: {enabled: true, parked: false, hostnames: [evilvilnacrmtest.com]}
     template: templates/httproute.yaml
     asserts:
       - failedTemplate: {errorMessage: 'hostname "evilvilnacrmtest.com" is not the zone "vilnacrmtest.com" or a name below it'}
   - it: an empty host list fails the render
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true, hostnames: []}
+    set: {enabled: true, parked: false, hostnames: []}
     template: templates/httproute.yaml
     asserts:
       - failedTemplate: {errorMessage: hostnames must list at least one host when enabled}
@@ -217,7 +244,7 @@ tests:
 
   - it: every selector matches the pod labels and the ports line up
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
+    set: {enabled: true, parked: false, hostnames: [app.vilnacrm.com]}
     asserts:
       - equal:
           path: spec.selector.matchLabels
@@ -308,7 +335,7 @@ tests:
     asserts:
       - failedTemplate: {errorMessage: edgeRole is required when enabled}
   - it: a parked page keeps its pods and has no route
-    values: [../values.yaml, ../values-test.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
     set: {parked: true, hostnames: []}
     asserts:
       - hasDocuments: {count: 0}
@@ -318,8 +345,8 @@ tests:
       - hasDocuments: {count: 1}
         template: templates/service.yaml
   - it: a parked page with a host does not render
-    values: [../values.yaml, ../values-test.yaml]
-    set: {parked: true}
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {parked: true, hostnames: [app.vilnacrm.com]}
     template: templates/httproute.yaml
     asserts:
       - failedTemplate: {errorMessage: "parked needs an empty hostnames"}

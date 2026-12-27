@@ -9,10 +9,10 @@ tenant:
   kafka: false
   gateway: false
   size: small
-  # Both off until the launch of the CRM (docs/crm-launch.md).
+  # Prod since step 13 of docs/crm-launch.md. Argo CD follows deploy/prod of crm.
   deploy:
-    test: false
-    prod: false
+    test: true
+    prod: true
   syntheticLoad:
     test: true
-    prod: false
+    prod: true

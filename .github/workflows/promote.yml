@@ -134,6 +134,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STATE_RUN: ${{ steps.locate.outputs.run-id }}
+          # Services with these gates, separated by commas; empty means none (docs/test-gates.md).
+          DEPLOYED_VERIFY_REQUIRED: ${{ vars.DEPLOYED_VERIFY_REQUIRED }}
+          CROSS_SERVICE_E2E_REQUIRED: ${{ vars.CROSS_SERVICE_E2E_REQUIRED }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/after"
@@ -228,6 +231,9 @@ jobs:
     outputs:
       commit: ${{ steps.watch.outputs.commit }}
       verdict: ${{ steps.watch.outputs.verdict }}
+      first: ${{ steps.watch.outputs.first }}
+      last: ${{ steps.watch.outputs.last }}
+      gone: ${{ steps.watch.outputs.gone }}
     steps:
       - name: Check out main
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -281,7 +287,11 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           COMMIT: ${{ needs.watch.outputs.commit }}
           VERDICT: ${{ needs.watch.outputs.verdict }}
+          FIRST: ${{ needs.watch.outputs.first }}
+          LAST: ${{ needs.watch.outputs.last }}
+          GONE: ${{ needs.watch.outputs.gone }}
         run: |
           set -euo pipefail
           python3 scripts/prod_watch.py settle --service "$SERVICE" --commit "$COMMIT" \
-            --verdict "$VERDICT" | tee -a "$GITHUB_STEP_SUMMARY"
+            --verdict "$VERDICT" --first "$FIRST" --last "$LAST" --gone "$GONE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

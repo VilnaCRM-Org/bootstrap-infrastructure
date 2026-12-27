@@ -125,6 +125,46 @@ CACHE_ACTION_PARAMETERS = {
     "immutable": {"operation": "remove"},
     "maxAge": {"operation": "remove"},
 }
+# Issues 689, 690 and 694: exact copies of the rules of ``_edge_guard.py`` and
+# ``_edge_cdn.py`` in pulumi/clusters, which no committed stack turns on yet.
+CUSTOM_PHASE = "http_request_firewall_custom"
+RATE_PHASE = "http_ratelimit"
+CDN_PHASE = "http_request_cache_settings"
+PROTECTION_SWITCHES = ("countryBlock", "probeBlock", "rateLimit")
+COUNTRY_EXPRESSION = '(ip.src.country in {"RU"})'
+PROBE_EXPRESSION = (
+    '(starts_with(lower(http.request.uri.path), "/.env")'
+    ' or starts_with(lower(http.request.uri.path), "/.git/")'
+    ' or starts_with(lower(http.request.uri.path), "/wp-login.php")'
+    ' or starts_with(lower(http.request.uri.path), "/wp-admin/")'
+    ' or starts_with(lower(http.request.uri.path), "/xmlrpc.php")'
+    ' or lower(url_decode(http.request.uri.query)) contains "union select"'
+    ' or lower(url_decode(http.request.uri.query)) contains "union all select"'
+    " or lower(url_decode(http.request.uri.query)) contains \"' or '1'='1\""
+    ' or lower(url_decode(http.request.uri.query)) contains "<script"'
+    ' or lower(url_decode(http.request.uri.query)) contains "../../"'
+    ' or lower(url_decode(http.request.uri.query)) contains "/etc/passwd")'
+)
+RATE_EXPRESSION = 'starts_with(http.request.uri.path, "/")'
+RATE_LIMIT = {
+    "characteristics": ["ip.src", "cf.colo.id"],
+    "period": 10,
+    "requestsPerPeriod": 333,
+    "mitigationTimeout": 10,
+}
+CDN_STATIC_PARAMETERS = {
+    "cache": True,
+    "edgeTtl": {"mode": "respect_origin"},
+    "browserTtl": {"mode": "respect_origin"},
+    "serveStale": {"disableStaleWhileUpdating": False},
+}
+CDN_UNCACHED_PARAMETERS = {"cache": False}
+# Phase -> the stack config object that declares it.
+EXACT_PHASES: dict[str, str] = {
+    CUSTOM_PHASE: "edgeProtection",
+    RATE_PHASE: "edgeProtection",
+    CDN_PHASE: "edgeCdn",
+}
 EDGE_TLS_TYPES = frozenset({ZONE_SETTING_TYPE, RULESET_TYPE})
 R2_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
 ZERO_TRUST_TYPES = frozenset(
@@ -152,22 +192,62 @@ PUBLIC_KEYS = {
     "shadow-api": "shadow-api.",
     "flags": "flags.",
 }
+# The public uptime page (issue 475), an independent copy as well. It runs in the test
+# cluster under a host of the prod zone: the only record that may point to the tunnel of
+# another stack, and the only rule for a host of another zone.
+ZT_UPTIME_HOST = "uptime.vilnacrm.com"
+ZT_UPTIME_DNS_STACK = "main"
+ZT_UPTIME_ROUTE_STACK = "rehearsal"
+ZT_UPTIME_SETTING_KEYS = frozenset({"enabled", "tunnelId"})
+ZT_TUNNEL_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+ZT_UPTIME_RECORD = "zt-dns-uptime-page"
+ZT_UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
 PUBLIC_SETTING_KEYS = frozenset(
     {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
 )
 # Loss of the prod site (issue 645), an independent copy as well.
 STAND_IN_ZONES = frozenset({"vilnacrm.com"})
 STAND_IN_TARGET_STACK = "main"
-TUNNEL_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # The status page of the test cluster (issue 384), an independent copy as well.
 ZT_STATUS_KEY = "status-page"
 ZT_STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
 ZT_STATUS_REFUSED_STACK = "main"
 ZT_STATUS_SETTING_KEYS = frozenset({"enabled", "teamDomain"})
+# The cluster view (issue 375), an independent copy as well.
+ZT_VIEW_KEY = "cluster-view"
+ZT_VIEW_LABEL = "cluster"
+ZT_VIEW_SERVICE = "http://cluster-view.cluster-view.svc.cluster.local:80"
+ZT_VIEW_SETTING_KEYS = frozenset({"enabled", "serve", "teamDomain"})
+ZT_VIEW_AGENT_LOGIN = {
+    "enabled": True,
+    "dynamicClientRegistration": {
+        "enabled": True,
+        "allowAnyOnLocalhost": True,
+        "allowAnyOnLoopback": True,
+    },
+    "grant": {"accessTokenLifetime": "15m", "sessionDuration": "8h"},
+}
 ZT_TEAM_DOMAIN = re.compile(
     r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 )
 EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
+# Issue 774: the public mail records of ``pulumi/clusters/_mail.py``. They are the only
+# records that are not a proxied CNAME to a tunnel; ``check_zero_trust`` compares the
+# values with the committed config.
+MAIL_RELAY = "brevo"
+MAIL_VERIFICATION = re.compile(r"brevo-code:[0-9a-f]{32}")
+MAIL_DKIM_TARGET = re.compile(r"([a-z0-9][a-z0-9-]{0,62}\.){1,6}brevo\.com")
+MAIL_DMARC_POLICIES = ("none", "quarantine", "reject")
+MAIL_SPF = "v=spf1 include:spf.brevo.com ~all"
+MAIL_DMARC = "v=DMARC1; p={policy}; rua=mailto:rua@dmarc.brevo.com"
+MAIL_SETTING_KEYS = frozenset({"enabled", "relay", "verification", "dkim", "dmarc"})
+MAIL_RECORD_TYPES = {
+    "mail-dns-spf": "TXT",
+    "mail-dns-verification": "TXT",
+    "mail-dns-dkim-1": "CNAME",
+    "mail-dns-dkim-2": "CNAME",
+    "mail-dns-dmarc": "TXT",
+}
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
 UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
@@ -235,6 +315,10 @@ ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
 EDGE_TLS_KEY = f"{CONFIG_NAMESPACE}:edgeTls"
 EDGE_CACHE_KEY = f"{CONFIG_NAMESPACE}:edgeCache"
+EDGE_PROTECTION_KEY = f"{CONFIG_NAMESPACE}:edgeProtection"
+EDGE_CDN_KEY = f"{CONFIG_NAMESPACE}:edgeCdn"
+API_AUDIT_KEY = f"{CONFIG_NAMESPACE}:apiAudit"
+MAIL_KEY = f"{CONFIG_NAMESPACE}:mail"
 ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -914,6 +998,15 @@ class StackNode:
 
 
 @dataclass(frozen=True)
+class MailConfig:
+    """The public DNS values of the mail relay in one committed stack file."""
+
+    verification: str
+    dkim: tuple[str, str]
+    dmarc: str
+
+
+@dataclass(frozen=True)
 class StackConfig:
     """The non-secret config of one committed ``Pulumi.<stack>.yaml`` file."""
 
@@ -936,6 +1029,14 @@ class StackConfig:
     edge_tls_enabled: bool = False
     edge_cache_enabled: bool = False
     edge_cache_app: bool = False
+    # Rule switches of ``edgeProtection`` in the order of PROTECTION_SWITCHES, and
+    # the rule switch of ``edgeCdn`` in mode cloudflare; None declares nothing.
+    edge_protection: tuple[bool, bool, bool] | None = None
+    edge_cdn: bool | None = None
+    # ``apiAudit`` (issue 698): the audit log of the API server of a reinstalled node.
+    api_audit: bool = False
+    # ``mail`` (issue 774); None while its switch is off or a value is a placeholder.
+    mail: MailConfig | None = None
     cluster_rebuild: int | None = None
     # Declared public host keys (issue 416) in the program's fixed order; empty
     # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
@@ -951,6 +1052,14 @@ class StackConfig:
     status_page: bool = False
     # Team of ``zeroTrust.statusPage.teamDomain``: the connector checks the login too.
     status_access_team: str | None = None
+    # Team of ``zeroTrust.clusterView.teamDomain`` (issue 375), None while the view is
+    # off. ``view_serve`` adds its ingress rule.
+    view_access_team: str | None = None
+    view_serve: bool = False
+    # ``zeroTrust.uptimePage`` (issue 475): the committed id of the tunnel of the test
+    # stack, also while the page is off, and whether this stack declares its part.
+    uptime_tunnel: str | None = None
+    uptime_page: bool = False
 
 
 def stack_name(path: Path) -> str:
@@ -1219,9 +1328,15 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_tls_enabled=_edge_tls_enabled(config),
         edge_cache_enabled=_edge_cache_enabled(config),
         edge_cache_app=_edge_cache_app(config),
+        edge_protection=_edge_protection(config, label),
+        edge_cdn=_edge_cdn(config, label),
+        api_audit=_api_audit(config, label),
+        mail=_parse_mail(config, label),
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, stack, label),
         **_parse_status_page(config, stack, label),
+        **_parse_cluster_view(config, label),
+        **_parse_uptime_page(config, stack, label),
     )
 
 
@@ -1272,7 +1387,7 @@ def _parse_stand_in(raw: Mapping[str, Any], stack: str, label: str) -> dict[str,
             f"and must be one of {sorted(STAND_IN_ZONES)}"
         )
     if tunnel_id is not None and not (
-        prod and isinstance(tunnel_id, str) and TUNNEL_ID.fullmatch(tunnel_id)
+        prod and isinstance(tunnel_id, str) and ZT_TUNNEL_ID.fullmatch(tunnel_id)
     ):
         raise GuardInputError(
             f"{label} zeroTrust.publicHosts.standInTunnel is only for the prod "
@@ -1362,6 +1477,100 @@ def _parse_status_page(
     return {"status_page": True, "status_access_team": team}
 
 
+def _parse_cluster_view(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+    """Return the cluster view fields (issue 375).
+
+    Mirrors the program: ``serve`` needs ``enabled``, which needs ``teamDomain``, so a
+    route without the login check of the connector cannot be written.
+    """
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("clusterView") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return {}
+    if (
+        not isinstance(raw, Mapping)
+        or "enabled" not in raw
+        or set(raw) - ZT_VIEW_SETTING_KEYS
+    ):
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView must be an object with only enabled, "
+            "serve and teamDomain"
+        )
+    domain = raw.get("teamDomain")
+    if not _is_team_domain(domain):
+        raise GuardInputError(
+            f"{label} zeroTrust.clusterView.teamDomain must be "
+            "<team>.cloudflareaccess.com"
+        )
+    serve = raw.get("serve") is True
+    if raw["enabled"] is not True:
+        if serve:
+            raise GuardInputError(
+                f"{label} zeroTrust.clusterView.serve requires enabled: true"
+            )
+        return {}
+    if domain is None:
+        raise GuardInputError(f"{label} zeroTrust.clusterView requires teamDomain")
+    return {"view_access_team": domain.partition(".")[0], "view_serve": serve}
+
+
+def _uptime_object(config: Mapping[str, Any], label: str) -> Mapping[str, Any] | None:
+    """Return the ``uptimePage`` object after the shape checks, None if unset."""
+    zero_trust = config.get(ZERO_TRUST_KEY)
+    raw = zero_trust.get("uptimePage") if isinstance(zero_trust, Mapping) else None
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or set(raw) != ZT_UPTIME_SETTING_KEYS:
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage must be an object with only enabled "
+            "and tunnelId"
+        )
+    tunnel = str(raw["tunnelId"])
+    if not is_placeholder(tunnel) and not ZT_TUNNEL_ID.fullmatch(tunnel):
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage.tunnelId must be a tunnel id"
+        )
+    return raw
+
+
+def _check_uptime_stack(config: Mapping[str, Any], stack: str, label: str) -> None:
+    """Refuse the page for another stack, or a record outside the zone of the host.
+
+    Without a zone name nothing of the stack is declared, so there is no wrong zone.
+    """
+    if stack not in (ZT_UPTIME_DNS_STACK, ZT_UPTIME_ROUTE_STACK):
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage is unknown to the stack {stack}"
+        )
+    zone = _zone_value(config, "zoneName") if stack == ZT_UPTIME_DNS_STACK else None
+    if zone is not None and ZT_UPTIME_HOST != f"uptime.{zone}":
+        raise GuardInputError(
+            f"{label} zeroTrust.uptimePage needs the zone of {ZT_UPTIME_HOST}"
+        )
+
+
+def _parse_uptime_page(
+    config: Mapping[str, Any], stack: str, label: str
+) -> dict[str, Any]:
+    """Return the uptime page fields (issue 475).
+
+    Mirrors the program: both keys are required, only ``enabled: true`` counts, the
+    stack that owns the record must own the zone of the host, and a placeholder id
+    declares nothing.
+    """
+    raw = _uptime_object(config, label)
+    if raw is None:
+        return {}
+    enabled = raw["enabled"] is True
+    if enabled:
+        _check_uptime_stack(config, stack, label)
+    tunnel = str(raw["tunnelId"])
+    return {
+        "uptime_tunnel": tunnel,
+        "uptime_page": enabled and not is_placeholder(tunnel),
+    }
+
+
 def _zero_trust_enabled(config: Mapping[str, Any]) -> bool:
     """Return True only for ``zeroTrust.enabled: true`` (the program's gate)."""
     zero_trust = config.get(ZERO_TRUST_KEY)
@@ -1388,6 +1597,103 @@ def _edge_cache_app(config: Mapping[str, Any]) -> bool:
         and isinstance(edge_cache, Mapping)
         and edge_cache.get("app") is True
     )
+
+
+def _edge_protection(
+    config: Mapping[str, Any], label: str
+) -> tuple[bool, bool, bool] | None:
+    """Return the three rule switches; refuse any other shape, as the program does."""
+    raw = config.get(EDGE_PROTECTION_KEY)
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, Mapping)
+        or set(raw) != set(PROTECTION_SWITCHES)
+        or not all(isinstance(value, bool) for value in raw.values())
+    ):
+        raise GuardInputError(
+            f"{label} edgeProtection must hold exactly the booleans "
+            f"{PROTECTION_SWITCHES}"
+        )
+    return (raw["countryBlock"], raw["probeBlock"], raw["rateLimit"])
+
+
+def _edge_cdn(config: Mapping[str, Any], label: str) -> bool | None:
+    """Return the rule switch in mode cloudflare; None when unset or mode none."""
+    raw = config.get(EDGE_CDN_KEY)
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, Mapping)
+        or set(raw) != {"mode", "enabled"}
+        or raw["mode"] not in ("none", "cloudflare")
+        or not isinstance(raw["enabled"], bool)
+    ):
+        raise GuardInputError(
+            f"{label} edgeCdn must hold mode (none or cloudflare) and the boolean "
+            "enabled"
+        )
+    return raw["enabled"] if raw["mode"] == "cloudflare" else None
+
+
+def _api_audit(config: Mapping[str, Any], label: str) -> bool:
+    """Return the ``apiAudit`` switch; Pulumi may store a boolean as a string."""
+    raw = config.get(API_AUDIT_KEY, False)
+    if isinstance(raw, bool):
+        return raw
+    if raw in ATTACH_STRINGS:
+        return raw == "true"
+    raise GuardInputError(f"{label} {API_AUDIT_KEY} must be true or false")
+
+
+def _mail_values(raw: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the verification code and both DKIM targets, or none if not a pair."""
+    dkim = raw.get("dkim")
+    if not isinstance(dkim, list) or len(dkim) != 2:
+        return ()
+    return (raw.get("verification"), *dkim)
+
+
+def _mail_ready(raw: Mapping[str, Any]) -> bool:
+    """Return True when the switch is on and every value is committed."""
+    values = _mail_values(raw)
+    return (
+        raw.get("enabled") is True
+        and bool(values)
+        and all(_is_committed(item) for item in values)
+    )
+
+
+def _parse_mail(config: Mapping[str, Any], label: str) -> MailConfig | None:
+    """Return the mail records of the stack (issue 774), or None while it is off.
+
+    Mirrors the program: only ``enabled: true`` counts, and a missing or a
+    placeholder value declares nothing. Any other value must have its exact form.
+    """
+    raw = config.get(MAIL_KEY)
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or set(raw) - MAIL_SETTING_KEYS:
+        raise GuardInputError(
+            f"{label} mail must be an object with only {sorted(MAIL_SETTING_KEYS)}"
+        )
+    if not _mail_ready(raw):
+        return None
+    policy = raw.get("dmarc")
+    if raw.get("relay") != MAIL_RELAY or policy not in MAIL_DMARC_POLICIES:
+        raise GuardInputError(
+            f"{label} mail.relay must be {MAIL_RELAY} and mail.dmarc one of "
+            f"{', '.join(MAIL_DMARC_POLICIES)}"
+        )
+    code, *targets = _mail_values(raw)
+    if not MAIL_VERIFICATION.fullmatch(code) or not all(
+        MAIL_DKIM_TARGET.fullmatch(target) for target in targets
+    ):
+        raise GuardInputError(
+            f"{label} mail.verification must be brevo-code:<32 hex digits> and "
+            "each mail.dkim target a name below brevo.com"
+        )
+    return MailConfig(code, (targets[0], targets[1]), str(policy))
 
 
 def _optional_string(value: object) -> str | None:
@@ -1487,8 +1793,29 @@ def _duplicate_public_key_findings(configs: Sequence[StackConfig]) -> list[str]:
     return findings
 
 
+def _uptime_page_findings(configs: Sequence[StackConfig]) -> list[str]:
+    """Require one tunnel id in both files, and no route without its record.
+
+    The test stack may be off alone: that is the way back, and the host answers 404.
+    """
+    ids = {config.stack: config.uptime_tunnel for config in configs}
+    on = {config.stack for config in configs if config.uptime_page}
+    findings = []
+    if on and ids.get(ZT_UPTIME_DNS_STACK) != ids.get(ZT_UPTIME_ROUTE_STACK):
+        findings.append("zeroTrust.uptimePage.tunnelId differs between the stack files")
+    if on == {ZT_UPTIME_ROUTE_STACK}:
+        findings.append(
+            f"zeroTrust.uptimePage is on in stack {ZT_UPTIME_ROUTE_STACK} without its "
+            f"record in stack {ZT_UPTIME_DNS_STACK}"
+        )
+    return findings
+
+
 def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
-    """Cap the declared servers across every committed stack file."""
+    """Cap the declared servers across every committed stack file.
+
+    It is the check that sees both files, so it compares the uptime page as well.
+    """
     findings = _stack_set_findings(configs)
     total = sum(len(config.nodes) for config in configs)
     if total > MAX_NODES:
@@ -1499,6 +1826,7 @@ def check_nodes(configs: Sequence[StackConfig]) -> GuardResult:
     findings.extend(_duplicate_import_findings(configs))
     findings.extend(_duplicate_wireguard_findings(configs))
     findings.extend(_duplicate_public_key_findings(configs))
+    findings.extend(_uptime_page_findings(configs))
     return GuardResult("nodes", tuple(findings))
 
 
@@ -1734,10 +2062,24 @@ def canonical_rules(rules: object) -> str:
     return json.dumps(_normalized(rules), sort_keys=True, default=str)
 
 
+def _mail_shape_findings(urn: str, values: Mapping[str, Any]) -> list[str]:
+    """Require the fixed type of a mail record, and that it is not proxied."""
+    kind = MAIL_RECORD_TYPES[resource_name(urn)]
+    if values.get("type") == kind and values.get("proxied") is False:
+        return []
+    return [f"{urn} mail record must be a {kind} with proxied false"]
+
+
 def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host."""
+    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host.
+
+    A mail record (issue 774) has a fixed name and type instead and is never proxied;
+    ``check_zero_trust`` compares its values with the committed config.
+    """
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
+    if resource_name(urn) in MAIL_RECORD_TYPES:
+        return _mail_shape_findings(urn, values)
     findings = []
     if values.get("type") != "CNAME":
         findings.append(
@@ -1844,18 +2186,28 @@ def _cache_rule_findings(rules: object, urn: str) -> list[str]:
 
 
 def _ruleset_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a zone ruleset of the managed-WAF or cache phase, exact rule."""
+    """Require a zone ruleset of a known phase with its exact rule.
+
+    The rules of the phases in ``EXACT_PHASES`` depend on the committed switches, so
+    ``_exact_rule_findings`` compares them.
+    """
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     findings = []
     if values.get("kind") != "zone":
         findings.append(f"{urn} ruleset kind must be 'zone'")
     cache = values.get("phase") == CACHE_PHASE
-    if values.get("phase") != WAF_PHASE and not cache:
-        findings.append(f"{urn} ruleset phase must be {WAF_PHASE!r} or {CACHE_PHASE!r}")
+    exact = str(values.get("phase")) in EXACT_PHASES
+    if values.get("phase") != WAF_PHASE and not cache and not exact:
+        findings.append(
+            f"{urn} ruleset phase must be {WAF_PHASE!r}, {CACHE_PHASE!r} or one of "
+            f"{list(EXACT_PHASES)}"
+        )
     if values.get("accountId") is not None:
         findings.append(f"{urn} ruleset must not set accountId; it is zone scoped")
     rules = values.get("rules")
+    if exact:
+        return findings
     if cache:
         findings.extend(_cache_rule_findings(rules, urn))
     else:
@@ -1928,6 +2280,75 @@ def check_preview(document: object) -> GuardResult:
     return GuardResult("preview", tuple(findings))
 
 
+def _block_rule(
+    expression: str, enabled: bool, **more: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return one exact block rule."""
+    rule = {"action": "block", "expression": expression, "enabled": enabled}
+    return {**rule, **more}
+
+
+def _exact_rules(phase: object, config: StackConfig) -> list[dict[str, Any]] | None:
+    """Return the exact rules of a phase of ``EXACT_PHASES``; None if it is off."""
+    if phase == CDN_PHASE:
+        if config.edge_cdn is None:
+            return None
+        zone = str(config.zone_name)
+        static = (
+            f'((http.host in {{"{zone}" "www.{zone}"}} and '
+            f'starts_with(http.request.uri.path, "{CACHE_STATIC_PATH}")) or '
+            f'(http.host eq "app.{zone}" and '
+            f'starts_with(http.request.uri.path, "{CACHE_APP_STATIC_PATH}")))'
+        )
+        uncached = f'(http.host in {{"api.{zone}" "shadow-api.{zone}" "flags.{zone}"}})'
+        return [
+            {
+                "action": "set_cache_settings",
+                "actionParameters": parameters,
+                "expression": expression,
+                "enabled": config.edge_cdn,
+            }
+            for parameters, expression in (
+                (CDN_STATIC_PARAMETERS, static),
+                (CDN_UNCACHED_PARAMETERS, uncached),
+            )
+        ]
+    if config.edge_protection is None:
+        return None
+    country, probe, rate = config.edge_protection
+    if phase == RATE_PHASE:
+        return [_block_rule(RATE_EXPRESSION, rate, ratelimit=RATE_LIMIT)]
+    return [
+        _block_rule(COUNTRY_EXPRESSION, country),
+        _block_rule(PROBE_EXPRESSION, probe),
+    ]
+
+
+def _same_json(left: object, right: object) -> bool:
+    """Compare as JSON text: ``True`` is not 1 and 10 is not 10.0."""
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+def _exact_rule_findings(
+    values: Mapping[str, Any], config: StackConfig, urn: str
+) -> list[str]:
+    """Compare every rule of an ``EXACT_PHASES`` ruleset, but for its description."""
+    rules = values.get("rules")
+    got = [
+        {key: value for key, value in _normalized(rule).items() if key != "description"}
+        if isinstance(rule, Mapping)
+        else rule
+        for rule in (rules if isinstance(rules, list) else [])
+    ]
+    wanted = _exact_rules(values.get("phase"), config)
+    if _same_json(got, wanted) and not _key_collisions(rules):
+        return []
+    return [
+        f"{urn} rules of phase {values.get('phase')!r} differ from the committed "
+        f"switches of stack {config.stack}; they must be exactly {wanted!r}"
+    ]
+
+
 def _wanted_expressions(values: Mapping[str, Any], config: StackConfig) -> list[str]:
     """Return the exact rule expressions, in order, of the phase and the zone."""
     if values.get("phase") != CACHE_PHASE:
@@ -1979,30 +2400,33 @@ def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[st
         ]
     if step_state(step).get("type") != RULESET_TYPE:
         return []
+    if str(values.get("phase")) in EXACT_PHASES:
+        return _exact_rule_findings(values, config, urn)
     return _ruleset_expression_findings(values, config, urn)
 
 
-def _is_cache_step(step: Mapping[str, Any]) -> bool:
-    """Return True for a Ruleset step of the cache response phase."""
+def _ruleset_phase(step: Mapping[str, Any]) -> object:
+    """Return the phase of a Ruleset step, None for any other type."""
     inputs = step_state(step).get("inputs")
-    phase = inputs.get("phase") if isinstance(inputs, Mapping) else None
-    return step_state(step).get("type") == RULESET_TYPE and phase == CACHE_PHASE
+    if step_state(step).get("type") != RULESET_TYPE or not isinstance(inputs, Mapping):
+        return None
+    return inputs.get("phase")
 
 
-def _edge_switch_name(step: Mapping[str, Any]) -> str:
-    """Return the config object that gates this edge step."""
-    return "edgeCache" if _is_cache_step(step) else "edgeTls"
-
-
-def _edge_switch_on(step: Mapping[str, Any], config: StackConfig) -> bool:
-    """Return True when the committed switch of this edge step is on."""
-    if _is_cache_step(step):
-        return config.edge_cache_enabled
-    return config.edge_tls_enabled
+def _edge_switch_problem(step: Mapping[str, Any], config: StackConfig) -> str:
+    """Return why the committed switch of this edge step is off, or ``""``."""
+    phase = str(_ruleset_phase(step))
+    if phase in EXACT_PHASES:
+        off = _exact_rules(phase, config) is None
+        name = EXACT_PHASES[phase]
+        return f"{name} does not declare the phase {phase!r}" if off else ""
+    if phase == CACHE_PHASE:
+        return "" if config.edge_cache_enabled else "edgeCache.enabled is not true"
+    return "" if config.edge_tls_enabled else "edgeTls.enabled is not true"
 
 
 def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
-    """Require the edgeTls or edgeCache switch and the committed zone and hosts.
+    """Require the switch of the edge resource and the committed zone and hosts.
 
     Applies to every non-destructive, non-read step of a ZoneSetting or Ruleset
     (create, update and import); destructive steps are refused by
@@ -2014,10 +2438,10 @@ def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
             continue
         if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
             continue
-        if not _edge_switch_on(step, config):
+        problem = _edge_switch_problem(step, config)
+        if problem:
             findings.append(
-                f"{step_urn(step)} changes an edge resource while "
-                f"{_edge_switch_name(step)}.enabled is not true in the "
+                f"{step_urn(step)} changes an edge resource while {problem} in the "
                 f"committed config of stack {config.stack}"
             )
             continue
@@ -2050,12 +2474,13 @@ ZT_ID_OPS = frozenset({"same", "update", "import"})
 ZT_METADATA_KEYS = frozenset({"__defaults", "__meta"})
 ZT_SLOT = "<reference slot>"
 ZT_AUDIENCE_SLOT = "<audience slot>"
-ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT})
+ZT_VIEW_AUDIENCE_SLOT = "<audience slot of the cluster view>"
+ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT})
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
-    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, accessGithubTeam "
-    "and the declared nodes)"
+    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, "
+    "accessGithubTeam, mail and the declared nodes)"
 )
 
 
@@ -2115,6 +2540,20 @@ def _zt_status_expected(config: StackConfig) -> dict[Any, _Expected]:
     return _zt_access_expected(config, ZT_STATUS_KEY, host, f"{config.stack}-ingress")
 
 
+def _zt_view_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the Access application and DNS record of the cluster view, if on.
+
+    Its application has the managed OAuth of the agents, and no other one has it.
+    """
+    if config.view_access_team is None:
+        return {}
+    host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
+    found = _zt_access_expected(config, ZT_VIEW_KEY, host, f"{config.stack}-ingress")
+    application = found[(ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_VIEW_KEY}")]
+    application.inputs["oauthConfiguration"] = ZT_VIEW_AGENT_LOGIN
+    return found
+
+
 def _zt_access_expected(
     config: StackConfig, node: str, host: str, tunnel_key: str
 ) -> dict[Any, _Expected]:
@@ -2171,7 +2610,10 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
     edge = str(config.public_edge)
     zone = config.zone_name
     rules: list[dict[str, Any]] = [
-        {"hostname": f"{PUBLIC_KEYS[key]}{zone}", "service": edge}
+        {
+            "hostname": f"{PUBLIC_KEYS[key]}{zone}",
+            "service": edge,
+        }
         for key in config.public_hosts
         if key != "flags"
     ]
@@ -2218,6 +2660,49 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
     }
 
 
+def _zt_uptime_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the record of the uptime page: one host, one stack, one literal tunnel."""
+    if (
+        not config.uptime_page
+        or config.stack != ZT_UPTIME_DNS_STACK
+        or not _is_committed(config.zone_id)
+    ):
+        return {}
+    record = {
+        "zoneId": config.zone_id,
+        "name": ZT_UPTIME_HOST,
+        "type": "CNAME",
+        "ttl": 1,
+        "proxied": True,
+        "content": f"{config.uptime_tunnel}{TUNNEL_CNAME_SUFFIX}",
+    }
+    return {(DNS_RECORD_TYPE, ZT_UPTIME_RECORD): _Expected(record)}
+
+
+def _zt_uptime_findings(
+    config: StackConfig,
+    expected: Mapping[tuple[str, str], _Expected],
+    index: Mapping[tuple[str, str], Mapping[str, Any]],
+) -> list[str]:
+    """Require that the committed tunnel id is the real ingress tunnel of test.
+
+    The prod stack cannot read it, so this preview is where a wrong or old id is found,
+    before the record of prod sends visitors there. It counts also while the route is
+    off, because the record may stay. A tunnel that is created in this preview has no id
+    yet and fails too. The real id is not echoed.
+    """
+    key = (ZT_TUNNEL_TYPE, f"zt-tunnel-{ZT_UPTIME_ROUTE_STACK}-ingress")
+    if key not in expected or not _is_committed(config.uptime_tunnel):
+        return []
+    step = index.get(key)
+    if step is not None and _step_output(step, "id") == config.uptime_tunnel:
+        return []
+    return [
+        "zeroTrust.uptimePage.tunnelId is not the id of the ingress tunnel of stack "
+        f"{config.stack} in this preview"
+    ]
+
+
 def _zt_access_ready(config: StackConfig) -> bool:
     """Return True when every value that Access and DNS need is committed."""
     return all(
@@ -2232,9 +2717,18 @@ def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected
     refs: list[_Ref] = []
     if config.public_serve:
         rules.extend(_zt_public_rules(config))
+    if config.uptime_page and config.stack == ZT_UPTIME_ROUTE_STACK:
+        rules.append({"hostname": ZT_UPTIME_HOST, "service": ZT_UPTIME_SERVICE})
     if config.status_page and _zt_access_ready(config):
         rule, refs = _zt_status_rule(config)
         rules.append(rule)
+    if config.view_access_team and config.view_serve and _zt_access_ready(config):
+        host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
+        check, ref = _zt_login_check(
+            config.view_access_team, ZT_VIEW_KEY, ZT_VIEW_AUDIENCE_SLOT
+        )
+        rules.append({"hostname": host, "service": ZT_VIEW_SERVICE, **check})
+        refs.append(ref)
     rules.append(dict(ZT_CATCH_ALL))
     name = f"{config.stack}-ingress"
     return _zt_tunnel_expected(config, name, name, rules, *refs)
@@ -2248,16 +2742,18 @@ def _zt_status_rule(config: StackConfig) -> tuple[dict[str, Any], list[_Ref]]:
     }
     if config.status_access_team is None:
         return rule, []
-    rule["originRequest"] = {
-        "access": {
-            "required": True,
-            "teamName": config.status_access_team,
-            "audTags": [ZT_AUDIENCE_SLOT],
-        }
-    }
-    application = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_STATUS_KEY}")
-    ref = _Ref("config", application, slot=ZT_AUDIENCE_SLOT, output="aud")
-    return rule, [ref]
+    check, ref = _zt_login_check(
+        config.status_access_team, ZT_STATUS_KEY, ZT_AUDIENCE_SLOT
+    )
+    return {**rule, **check}, [ref]
+
+
+def _zt_login_check(team: str, key: str, slot: str) -> tuple[dict[str, Any], _Ref]:
+    """Return the login check of a tunnel rule and the slot of its audience tag."""
+    access = {"required": True, "teamName": team, "audTags": [slot]}
+    application = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{key}")
+    ref = _Ref("config", application, slot=slot, output="aud")
+    return {"originRequest": {"access": access}}, ref
 
 
 def _zt_host_expected(
@@ -2287,7 +2783,9 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     not declared. With ``publicHosts.enabled`` the declared public DNS records
     (they need only a committed ``zoneId``) are added, and with ``serve`` the
     ingress tunnel carries the public rules instead of the bare 404. With
-    ``statusPage.enabled`` and Access configured, the status host is added.
+    ``statusPage.enabled`` and Access configured, the status host is added, and with
+    ``clusterView.enabled`` the host of the cluster view. ``uptimePage.enabled`` adds
+    one ingress rule in the test stack and one DNS record in the prod stack.
     """
     if not (
         config.zero_trust_enabled
@@ -2298,6 +2796,7 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     nodes = [node.name for node in config.nodes if not node.import_unset]
     expected = _zt_ingress_expected(config)
     expected.update(_zt_public_expected(config))
+    expected.update(_zt_uptime_expected(config))
     for node in nodes:
         expected.update(_zt_host_expected(config, node))
     if _zt_access_ready(config):
@@ -2306,7 +2805,38 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
             host = f"kube-{node}.{config.zone_name}"
             expected.update(_zt_access_expected(config, node, host, f"host-{node}"))
         expected.update(_zt_status_expected(config))
+        expected.update(_zt_view_expected(config))
     return expected
+
+
+def mail_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
+    """Return the DNS records that the committed ``mail`` object declares."""
+    if config.mail is None or not (
+        _is_committed(config.zone_id) and _is_committed(config.zone_name)
+    ):
+        return {}
+    zone, mail = config.zone_name, config.mail
+    dmarc = MAIL_DMARC.format(policy=mail.dmarc)
+    records = {
+        "mail-dns-spf": (zone, f'"{MAIL_SPF}"'),
+        "mail-dns-verification": (zone, f'"{mail.verification}"'),
+        "mail-dns-dkim-1": (f"brevo1._domainkey.{zone}", mail.dkim[0]),
+        "mail-dns-dkim-2": (f"brevo2._domainkey.{zone}", mail.dkim[1]),
+        "mail-dns-dmarc": (f"_dmarc.{zone}", f'"{dmarc}"'),
+    }
+    return {
+        (DNS_RECORD_TYPE, key): _Expected(
+            {
+                "zoneId": config.zone_id,
+                "name": name,
+                "type": MAIL_RECORD_TYPES[key],
+                "ttl": 1,
+                "proxied": False,
+                "content": content,
+            }
+        )
+        for key, (name, content) in records.items()
+    }
 
 
 def _normalized(value: object) -> Any:
@@ -2618,9 +3148,13 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     computed value (``tunnel.id.apply(lambda _: "<other id>")``) is caught by
     review of the program diff on first-enable and add-node applies, and by the
     next preview, which compares the ``same`` step with literal ids.
-    Destructive steps are refused by ``check_preview``.
+    Destructive steps are refused by ``check_preview``. The mail records of
+    ``mail_expected`` (issue 774) are part of the same exact set. The record of the
+    uptime page holds the committed id of the tunnel of the test stack; the preview of
+    that stack compares the id with the real tunnel, and ``check_nodes`` compares both
+    files.
     """
-    expected = zero_trust_expected(config)
+    expected = {**zero_trust_expected(config), **mail_expected(config)}
     steps = [
         step
         for step in preview_steps(document)
@@ -2635,6 +3169,7 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     findings: list[str] = []
     for step in steps:
         findings.extend(_zt_step_findings(step, config, expected, counts, index))
+    findings.extend(_zt_uptime_findings(config, expected, index))
     return GuardResult("zero-trust", tuple(findings))
 
 

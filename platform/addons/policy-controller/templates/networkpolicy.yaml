@@ -1,0 +1,31 @@
+{{- if .Values.enabled }}
+# The API server calls the webhook from any server node, with the address of that node's
+# overlay interface, so the rule names no source. The webhook serves TLS and only answers.
+# Out: DNS, the API server, and HTTPS to the registry and to the trust root of Sigstore.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: policy-controller
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: 8443
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

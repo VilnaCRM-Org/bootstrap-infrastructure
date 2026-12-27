@@ -1,0 +1,56 @@
+# Project of the add-on Application `policy-controller` (issue 439). It checks images in
+# all service namespaces, so it needs webhooks and a ClusterRole.
+# platform/rbac/policy-controller.yaml pins its rights (PT015). A ClusterRole can grant any
+# permission; CODEOWNERS review of /platform/ is the control.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-policy-controller
+  namespace: argocd
+spec:
+  description: Add-on policy-controller (platform/addons/policy-controller)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: policy-controller
+  clusterResourceWhitelist:
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: admissionregistration.k8s.io
+      kind: MutatingWebhookConfiguration
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+    - group: policy.sigstore.dev
+      kind: ClusterImagePolicy
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: ServiceAccount
+    - group: ''
+      kind: ConfigMap
+    # Only the empty Secret that the controller fills with the certificate of its webhook.
+    - group: ''
+      kind: Secret
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

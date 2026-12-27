@@ -1,0 +1,10 @@
+# Prepared only. The first step is `enabled: true` with `mode: warn`
+# (docs/image-signatures.md, "Switch-on order").
+enabled: false
+apiServer:
+  cidrs: [10.89.1.1/32]
+# The two lists of the add-on admission-policies in test, `images.load` and
+# `images.services` (a unit test). This replaces the list of values.yaml.
+exemptions:
+  - docker.io/grafana/k6@sha256:2cd9cd09e4119340a122aaf06f30cf3009c19db23b87954909fba0d3eda58e08
+  - docker.io/schemathesis/schemathesis@sha256:ddf8b3c9e0b3ee7edfa65dad4d0c0e05c53fb5d92f99db379d40da01883474c7

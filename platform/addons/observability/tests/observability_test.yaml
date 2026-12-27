@@ -3,6 +3,7 @@ templates:
   - templates/alerting.yaml
   - templates/certificates.yaml
   - templates/kube-state-metrics.yaml
+  - templates/messaging.yaml
   - templates/metrics.yaml
   - templates/networkpolicy.yaml
   - templates/rbac.yaml
@@ -24,13 +25,14 @@ tests:
     templates: [templates/alerting.yaml, templates/kube-state-metrics.yaml, templates/metrics.yaml, templates/networkpolicy.yaml, templates/rbac.yaml, templates/rules.yaml, templates/servicemonitors.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: scrapes the edge and Argo Rollouts in test
+  - it: scrapes the edge and both controllers of Argo Rollouts in test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/servicemonitors.yaml
     asserts:
-      - hasDocuments: {count: 4}
+      - hasDocuments: {count: 5}
       - {equal: {path: metadata.name, value: argo-rollouts}, documentIndex: 2}
-      - {equal: {path: metadata.name, value: traefik}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: argo-rollouts-crm}, documentIndex: 3}
+      - {equal: {path: metadata.name, value: traefik}, documentIndex: 4}
   - it: test keeps metrics for 3 days on a 2 GB volume (FR-50)
     values: [../values.yaml, ../values-test.yaml]
     template: templates/metrics.yaml
@@ -39,6 +41,15 @@ tests:
       - isKind: {of: VMSingle}
       - equal: {path: spec.retentionPeriod, value: 3d}
       - equal: {path: spec.storage.resources.requests.storage, value: 2Gi}
+      - notExists: {path: spec.storage.storageClassName}
+
+  - it: a client can name the StorageClass (S7.10)
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/metrics.yaml
+    documentIndex: 0
+    set: {metrics.storageClass: longhorn}
+    asserts:
+      - equal: {path: spec.storage.storageClassName, value: longhorn}
   - it: prod keeps metrics for 7 days on a 10 GB volume (FR-50)
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
@@ -91,13 +102,13 @@ tests:
         documentIndex: 2
       - equal: {path: 'spec.endpoints[0].port', value: metrics}
         documentIndex: 2
-  - it: Argo Rollouts as a target brings the ServiceMonitor of its controller, with the phase only
+  - it: Argo Rollouts as a target brings the ServiceMonitor of its controller, with the phase and the replicas only
     values: [../values.yaml, ../values-local.yaml]
     template: templates/servicemonitors.yaml
     documentIndex: 2
     asserts:
       - equal: {path: spec.namespaceSelector.matchNames, value: [argo-rollouts]}
-      - equal: {path: 'spec.endpoints[0].metricRelabelings[0].regex', value: rollout_info|process_.+}
+      - equal: {path: 'spec.endpoints[0].metricRelabelings[0].regex', value: 'rollout_info(_replicas_(available|desired))?|process_.+'}
   - it: the controller of the CRM as a target has its own ServiceMonitor
     values: [../values.yaml, ../values-test.yaml]
     set:
@@ -129,7 +140,8 @@ tests:
           any: true
           content: {alert: MetricsSourceMissing, expr: 'absent(up{job="argo-rollouts-crm-metrics"} == 1)'}
   - it: without the controller of the CRM nothing asks for its metrics
-    values: [../values.yaml, ../values-test.yaml]
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {targets: [{namespace: argo-rollouts, ports: [8090]}, {namespace: edge, ports: [9100]}]}
     template: templates/rules.yaml
     asserts:
       - notContains:
@@ -182,7 +194,7 @@ tests:
       - isKind: {of: Role}
       - equal: {path: metadata.name, value: vmagent-config}
       - equal: {path: 'rules[0].resourceNames', value: [vmagent-metrics]}
-  - it: the store admits vmagent and the analysis of Argo Rollouts, on one port
+  - it: the store admits the monitoring and the analysis of Argo Rollouts, on one port
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/networkpolicy.yaml
@@ -202,8 +214,15 @@ tests:
                       app.kubernetes.io/name: vmalert
                       app.kubernetes.io/instance: metrics
                       managed-by: vm-operator
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: perses
                 - namespaceSelector:
                     matchLabels: {kubernetes.io/metadata.name: argo-rollouts}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: argo-rollouts}
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: argo-rollouts-crm}
                   podSelector:
                     matchLabels: {app.kubernetes.io/name: argo-rollouts}
               ports: [{protocol: TCP, port: 8428}]
@@ -255,16 +274,16 @@ tests:
       - notContains: {path: 'spec.template.spec.containers[0].args', content: --webhook.enable=true}
       - notMatchRegex: {path: 'spec.template.spec.containers[0].args[3]', pattern: '[=,](PrometheusRule|ServiceMonitor|VMAgent|VMAlert|VMAlertmanager|VMRule|VMServiceScrape|VMSingle)(,|$)'}
       - matchRegex: {path: 'spec.template.spec.containers[0].args[3]', pattern: ^--controller.disableReconcileFor=}
-  - it: an environment must say that nobody is notified
+  - it: an environment must say who is notified
     values: [../values.yaml, ../values-local.yaml]
     set: {alertmanager.receiver: ""}
     template: templates/metrics.yaml
     asserts:
       - failedTemplate:
-          errorMessage: alertmanager.receiver must be set to none, the only receiver so far
+          errorMessage: alertmanager.receiver must be set to none or slack
   - it: the Alertmanager configuration has no target and no secret
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
+    set: {enabled: true, alertmanager.receiver: none, alertmanager.heartbeat.enabled: false}
     template: templates/alerting.yaml
     documentIndex: 1
     asserts:
@@ -281,7 +300,7 @@ tests:
       - isKind: {of: VMAlert}
       - equal: {path: spec.enforcedNamespaceLabel, value: namespace}
       - equal: {path: spec.disableAutomountServiceAccountToken, value: true}
-  - it: kube-state-metrics reads the pods of the service namespace and nothing else
+  - it: kube-state-metrics reads the pods of the service namespaces and nothing else
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/kube-state-metrics.yaml
@@ -292,13 +311,81 @@ tests:
           path: rules
           value: [{apiGroups: [""], resources: [pods], verbs: [list, watch]}]
         documentIndex: 1
+      - equal: {path: metadata.namespace, value: crm}
+        documentIndex: 3
+      - equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [pods], verbs: [list, watch]}]
+        documentIndex: 3
       - equal:
           path: spec.template.spec.containers[0].args
           value:
             - --resources=pods
-            - --namespaces=website
+            - --namespaces=website,crm
             - --metric-allowlist=kube_pod_container_status_restarts_total
-        documentIndex: 4
+        documentIndex: 6
+  - it: a namespace of workloads adds its pods and Deployments and the plain labels
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [user-service, core-service]}
+    template: templates/kube-state-metrics.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: user-service}
+        documentIndex: 5
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [""], resources: [pods], verbs: [list, watch]}
+            - {apiGroups: [apps], resources: [deployments], verbs: [list, watch]}
+        documentIndex: 5
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --resources=pods,deployments
+            - --namespaces=website,crm,user-service,core-service
+            - --metric-allowlist=kube_pod_container_status_restarts_total,kube_pod_owner,kube_pod_status_ready,kube_deployment_status_replicas_available
+        documentIndex: 10
+  - it: kube-state-metrics reaches the API server also when only workloads are set
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, services: null, workloads: [user-service]}
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: kube-state-metrics}
+    asserts:
+      - equal: {path: kind, value: NetworkPolicy}
+  - it: vmagent copies the labels, the namespace last, because it ends the match
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [user-service, core-service]}
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - isKind: {of: VMAgent}
+      - lengthEqual: {path: spec.inlineRelabelConfig, count: 3}
+      - equal:
+          path: spec.inlineRelabelConfig[0]
+          value:
+            if: '{job="kube-state-metrics",namespace="observability",exported_namespace=~"user-service|core-service",exported_pod!=""}'
+            sourceLabels: [exported_pod]
+            targetLabel: pod
+      - equal: {path: 'spec.inlineRelabelConfig[1].targetLabel', value: container}
+      - equal: {path: 'spec.inlineRelabelConfig[2].targetLabel', value: namespace}
+  - it: without workloads vmagent changes no label
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/metrics.yaml
+    documentIndex: 1
+    asserts:
+      - notExists: {path: spec.inlineRelabelConfig}
+  - it: the platform rules keep their labels, so a namespace has one of the two roles
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: [website]}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "a namespace belongs in services or in workloads, not in both"}
+  - it: a name that could change the selector is refused
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true, workloads: ['a"} or {']}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: workloads must be names of namespaces}
   - it: without a service there is no exporter and no rule
     values: [../values.yaml, ../values-local.yaml]
     set: {services: []}
@@ -318,17 +405,88 @@ tests:
     asserts:
       - lengthEqual: {path: 'spec.groups[0].rules', count: 28}
       - equal: {path: 'spec.groups[0].name', value: website}
-  - it: one disk alert follows the planned size of the store, the other the disk of the node
+  - it: the disk alert of the store follows its planned size, NodeDiskLow covers the disk
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}
     template: templates/rules.yaml
     asserts:
-      - equal: {path: 'spec.groups[1].name', value: storage}
-      - equal: {path: 'spec.groups[1].rules[0].expr', value: 'sum(vm_data_size_bytes{namespace="observability"}) > 8589934592'}
-      - equal: {path: 'spec.groups[1].rules[1].expr', value: 'min(vm_free_disk_space_bytes{namespace="observability"} / vm_total_disk_space_bytes{namespace="observability"}) < 0.15'}
+      - equal: {path: 'spec.groups[1].name', value: crm}
+      - equal: {path: 'spec.groups[2].name', value: storage}
+      - equal: {path: 'spec.groups[2].rules[0].expr', value: 'sum(vm_data_size_bytes{namespace="observability"}) > 8589934592'}
+      - lengthEqual: {path: 'spec.groups[2].rules', count: 1}
   - it: a size in another unit does not render, because the alerts need it
     values: [../values.yaml, ../values-local.yaml]
     set: {metrics.storage: 10G}
     template: templates/rules.yaml
     asserts:
       - failedTemplate: {errorMessage: metrics.storage must be a whole number of Gi such as 10Gi}
+  - it: has recording rules for the gateway under the name of its Rollout, once they are on
+    values: [../values.yaml, ../values-test.yaml, values/backend.yaml]
+    template: templates/rules.yaml
+    documentSelector: {path: metadata.name, value: services}
+    asserts:
+      - equal: {path: 'spec.groups[2].name', value: iam-gateway}
+      - contains:
+          path: spec.groups[2].rules
+          any: true
+          content:
+            record: service:http_error_ratio:rate5m
+            labels: {service: iam-gateway, revision: canary, source: synthetic}
+      - matchRegex:
+          path: spec.groups[2].rules[0].expr
+          pattern: api-gateway-test-iam-gateway
+  - it: a token warns after 23 days and is critical after 30
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, rules.shadowTokens: {verify-shadow: "2026-12-24"}}
+    template: templates/rules.yaml
+    asserts:
+      # 1798070400 is 2026-12-24T00:00:00Z.
+      - contains:
+          path: spec.groups
+          any: true
+          content: {name: shadow-tokens}
+      - equal: {path: 'spec.groups[?(@.name=="shadow-tokens")].rules[0].expr', value: vector(time() - 1798070400) > 1987200}
+      - equal: {path: 'spec.groups[?(@.name=="shadow-tokens")].rules[1].expr', value: vector(time() - 1798070400) > 2592000}
+  - it: a service without the shadow canary has only the two old sources
+    values: [../values.yaml, ../values-test.yaml]
+    set:
+      enabled: true
+      services: [{name: website, namespace: website-test}, {name: crm, namespace: crm-test}]
+    template: templates/rules.yaml
+    asserts:
+      - lengthEqual: {path: "spec.groups[0].rules", count: 28}
+  - it: without messaging there is no alert about Kafka or Valkey
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/messaging.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: messaging gives kube-state-metrics a Role there and brings the alerts
+    values: [../values.yaml, ../values-prod.yaml, ../../../../tests/fixtures/platform/observability/messaging-values.yaml]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --namespaces=website,crm,kafka,valkey
+        template: templates/kube-state-metrics.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --metric-allowlist=kube_pod_container_status_restarts_total,kube_pod_status_ready
+        template: templates/kube-state-metrics.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 6}
+        template: templates/messaging.yaml
+  - it: messaging refuses an impossible number of ready pods
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/metrics.yaml
+    set:
+      messaging: [{namespace: kafka, name: kafka, replicas: 1, minReady: 2}]
+    asserts:
+      - failedTemplate: {errorPattern: minReady of kafka/kafka must be between 1 and replicas}
+  - it: messaging needs kube-state-metrics
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/metrics.yaml
+    set:
+      services: []
+      messaging: [{namespace: kafka, name: kafka, replicas: 1, minReady: 1}]
+    asserts:
+      - failedTemplate: {errorPattern: messaging needs an entry in services}

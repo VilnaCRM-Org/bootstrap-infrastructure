@@ -1,11 +1,27 @@
 namespaces:
   argo-rollouts:
     enabled: true
+  argo-rollouts-crm:
+    enabled: true
+  cert-manager:
+    enabled: true
+  cluster-view:
+    enabled: true
+  databases:
+    enabled: true
   edge:
     enabled: true
   holding-page:
     enabled: true
+  kafka-test:
+    enabled: true
   observability:
     enabled: true
+  sealed-secrets:
+    enabled: true
   status-page:
+    enabled: true
+  uptime-page:
+    enabled: true
+  valkey-test:
     enabled: true

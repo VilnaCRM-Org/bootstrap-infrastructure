@@ -1,0 +1,3 @@
+# The add-on turned on for the tests of verify; it is off in every environment.
+enabled: true
+serviceNamespace: core-service-test

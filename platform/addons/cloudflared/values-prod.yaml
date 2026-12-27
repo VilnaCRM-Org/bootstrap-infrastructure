@@ -5,3 +5,5 @@ antiAffinity:
   required: true
 podDisruptionBudget:
   enabled: true
+clusterView:
+  enabled: true

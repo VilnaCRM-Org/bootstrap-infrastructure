@@ -1,0 +1,6 @@
+apiVersion: v2
+name: api-gateway-secrets
+description: The secrets of the API gateway in a namespace that the edge cannot read (option 1 of docs/backend-launch.md). Local chart without an upstream; disabled in every environment and waits for a decision of the owner.
+type: application
+version: 0.1.0
+appVersion: 0.1.0

@@ -369,6 +369,7 @@ class Lab:
         if name in self.admit_override:
             return self.admit_override[name]
         rejected = {
+            "fixture-escape-kafka": "denied by vilna-kafka-tenant",
             "np-t13-priv": "forbidden: violates PodSecurity restricted:latest",
             "np-t13-nodeports": "exceeded quota: tenancy, services.nodeports=1",
             "np-t13-loadbalancers": "exceeded quota: tenancy, services.loadbalancers=1",
@@ -554,6 +555,8 @@ def test_multi_pod_carries_every_in_cluster_class_label() -> None:
             "valkey",
             "valkey-history",
             "databases",
+            "mail",
+            "logs",
         )
     }
     assert tpt.PODS["ext"].labels == {"vilna.io/egress": "external"}
@@ -607,8 +610,9 @@ def test_k3d_e2e_proves_every_probe_and_cleans_up(env: Env, capsys: Any) -> None
     assert (
         "e2e: namespace identity labels select one namespace per tenant and env" in out
     )
-    assert "fixture-t18 rejected" in out and "fixture-t24-kafka synced" in out
+    assert "fixture-t18 rejected" in out and "fixture-t24-test-kafka synced" in out
     assert "e2e: admission privileged pod rejected" in out
+    assert "e2e: admission foreign name in kafka-test rejected" in out
     artifact = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
     assert artifact[0] == (
         f"e2e: source HEAD {'a' * 40} (clean); snapshot {SHA}; cluster k3d"
@@ -870,7 +874,7 @@ def test_a_project_case_that_syncs_fails(env: Env, capsys: Any) -> None:
 def test_a_positive_control_that_never_syncs_fails(env: Env, capsys: Any) -> None:
     env.lab.synced = {"fixture-t24-ns"}
     assert env.run() == 1
-    assert "fixture-t24-kafka did not sync" in capsys.readouterr().err
+    assert "fixture-t24-test-kafka did not sync" in capsys.readouterr().err
 
 
 def test_service_discovery_is_checked_and_removed(env: Env, capsys: Any) -> None:
@@ -1087,7 +1091,9 @@ def create_inputs(env: Env) -> dict[str, Any]:
 def test_admission_pairs_each_priority_rejection_with_a_control(env: Env) -> None:
     assert env.run() == 0
     made = create_inputs(env)
-    priority = {n: o["spec"].get("priorityClassName") for n, o in made.items()}
+    priority = {
+        n: o["spec"].get("priorityClassName") for n, o in made.items() if "spec" in o
+    }
     namespace = {n: o["metadata"]["namespace"] for n, o in made.items()}
     assert priority["np-t13-ok"] == "vilna-test"
     assert priority["np-t13-high"] == "vilna-prod"
@@ -1382,16 +1388,11 @@ def stage_run(stager: Stager, *extra: str) -> int:
 def test_stage_steps_one_to_three(stager: Stager, capsys: Any) -> None:
     assert stage_run(stager, "--helm", str(stager.helm)) == 0
     out = capsys.readouterr().out
-    assert "stage: tenant api-gateway: using the fixture" in out
     assert "stage: tenant probe-svc: using the fixture" in out
     tenants = sorted(p.name for p in (stager.root / tpt.TENANTS_DIR).glob("*.yaml"))
-    assert tenants == [
-        "api-gateway.yaml",
-        "crm.yaml",
-        "probe-svc.yaml",
-        "website.yaml",
-    ]
-    assert stager.kafka_ok == frozenset({"api-gateway", "probe-svc"})
+    real = {p.name for p in (ROOT / tpt.TENANTS_DIR).glob("*.yaml")}
+    assert tenants == sorted({"probe-svc.yaml", *real})
+    assert stager.kafka_ok == frozenset({"probe-svc"})
     projects = {p.name for p in (stager.root / tpt.PROJECTS_DIR).glob("*.yaml")}
     assert {
         "probe-svc-test-kafka.yaml",
@@ -1429,9 +1430,9 @@ def test_stage_generates_the_t19b_resourcequota_source(
 
 
 def test_stage_prefers_the_real_catalog_file(stager: Stager, capsys: Any) -> None:
-    real = stager.root / tpt.TENANTS_DIR / "api-gateway.yaml"
+    real = stager.root / tpt.TENANTS_DIR / "probe-svc.yaml"
     real.write_text(
-        (FIXTURE_TENANTS / "api-gateway.yaml")
+        (FIXTURE_TENANTS / "probe-svc.yaml")
         .read_text(encoding="utf-8")
         .replace("size: small", "size: small  # real")
         .replace("kafka: true", "kafka: false"),
@@ -1439,19 +1440,12 @@ def test_stage_prefers_the_real_catalog_file(stager: Stager, capsys: Any) -> Non
     )
     assert stage_run(stager, "--helm", str(stager.helm)) == 0
     assert (
-        "stage: tenant api-gateway: using the real catalog file"
+        "stage: tenant probe-svc: using the real catalog file"
         in capsys.readouterr().out
     )
     assert "# real" in real.read_text(encoding="utf-8")
-    assert tpt._fixture_projects(stager.root, FIXTURE_TENANTS) == [
-        f"platform/projects/{name}.yaml"
-        for name in (
-            "probe-svc",
-            "probe-svc-test",
-            "probe-svc-kafka",
-            "probe-svc-test-kafka",
-        )
-    ]
+    # The projects of a real tenant are not those of a fixture.
+    assert tpt._fixture_projects(stager.root, FIXTURE_TENANTS) == []
 
 
 def test_stage_needs_helm(stager: Stager, capsys: Any) -> None:
@@ -1502,10 +1496,6 @@ def test_append_source_changes_only_fixture_source_repos(
     assert changed == sorted(
         f"{n}.yaml"
         for n in (
-            "api-gateway",
-            "api-gateway-test",
-            "api-gateway-kafka",
-            "api-gateway-test-kafka",
             "probe-svc",
             "probe-svc-test",
             "probe-svc-kafka",
@@ -1738,7 +1728,7 @@ def edit_live(env: Env, kind: str, name: str, change: Any) -> None:
             "RoleBinding",
             "edge-traefik",
             lambda i: i["subjects"].append({"kind": "Group", "name": "x"}),
-            "RoleBinding/website/edge-traefik role or subjects differ",
+            "RoleBinding/website/edge-traefik role, subjects or data differ",
         ),
         ("Namespace", "website", lambda i: False, "Namespace/website is missing"),
     ],
@@ -1876,3 +1866,21 @@ def test_a_k3d_run_that_fails_early_does_not_claim_a_skip(env: Env) -> None:
     assert env.run() == 1
     lines_ = (env.artifacts / "netpol.txt").read_text(encoding="utf-8").splitlines()
     assert lines_[1:] == [tpt.NOT_RUN_LINE]
+
+
+def test_every_pod_of_the_library_chart_knows_the_same_egress_classes() -> None:
+    lists: list[list[str]] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            classes = node.get("classes")
+            if isinstance(classes, dict) and "items" in classes:
+                lists.append(classes["items"]["enum"])
+                assert classes["maxItems"] == len(classes["items"]["enum"])
+            for value in node.values():
+                walk(value)
+
+    path = ROOT / "charts/vilna-service/values.schema.json"
+    walk(json.loads(path.read_text("utf-8")))
+    assert len(lists) == 3  # The service, a migration and a worker.
+    assert lists[1:] == [lists[0], lists[0]]

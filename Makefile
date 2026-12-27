@@ -4,7 +4,6 @@ ENV_FILE           = .env
 EMPTY_ENV_FILE     = .env.empty
 COMPOSE_SERVICE   ?= pulumi
 CHARTS_COMPOSE_SERVICE ?= charts
-PULUMI_DIR        ?= pulumi
 EFFECTIVE_ENV_FILE := $(firstword $(wildcard $(ENV_FILE)) $(wildcard $(EMPTY_ENV_FILE)))
 
 COMPOSE_ENV_FILE := $(if $(EFFECTIVE_ENV_FILE),$(EFFECTIVE_ENV_FILE),$(EMPTY_ENV_FILE))
@@ -23,58 +22,22 @@ export USER
 DOCKER_COMPOSE    = docker compose
 COMPOSE_ENV_FLAG  = $(if $(COMPOSE_ENV_FILE),--env-file $(COMPOSE_ENV_FILE),)
 COMPOSE           = $(DOCKER_COMPOSE) $(COMPOSE_ENV_FLAG)
-COMPOSE_GITHUB_TOKEN = $(if $(GITHUB_TOKEN),-e GITHUB_TOKEN,)
-COMPOSE_PULUMI_ENV = -e PULUMI_DIR="$(PULUMI_DIR)" \
-	-e AWS_ACCOUNT_ID="$(AWS_ACCOUNT_ID)" \
-	-e PULUMI_SECRETS_PROVIDER="$(PULUMI_SECRETS_PROVIDER)" \
-	-e PULUMI_BACKEND_URL="$(PULUMI_BACKEND_URL)" \
-	-e PULUMI_STACK="$(PULUMI_STACK)" \
-	-e PULUMI_PREVIEW_STACKS="$(PULUMI_PREVIEW_STACKS)" \
-	-e PULUMI_DRIFT_STACKS="$(PULUMI_DRIFT_STACKS)" \
-	-e PULUMI_PLAN_FILE="$(PULUMI_PLAN_FILE)" \
-	-e PULUMI_PLAN_DIR="$(PULUMI_PLAN_DIR)" \
-	-e PULUMI_COMMIT_SHA="$(PULUMI_COMMIT_SHA)" \
-	-e PULUMI_EXPECTED_SHA="$(PULUMI_EXPECTED_SHA)" \
-	-e GITHUB_ACTIONS="$(GITHUB_ACTIONS)" \
-	-e POLICY_PACK_DIR="$(POLICY_PACK_DIR)"
 REPO_PYTHON      ?= python3
-PULUMI_CWD_FLAG   = -C $(PULUMI_DIR)
-POLICY_PACK_DIR   = /workspace/policy
-POLICY_PACK_FLAG  = --policy-pack $(POLICY_PACK_DIR)
-DEFAULT_PULUMI_STACK ?= $(shell \
-	if [ -f "$(PULUMI_DIR)/Pulumi.dev.yaml" ]; then \
-		echo dev; \
-	elif [ -f "$(PULUMI_DIR)/Pulumi.test.yaml" ]; then \
-		echo test; \
-	else \
-		find $(PULUMI_DIR) -maxdepth 1 -type f -name 'Pulumi.*.yaml' ! -name 'Pulumi.yaml' ! -name 'Pulumi.example.yaml' 2>/dev/null | sed -E 's#.*/Pulumi\.(.+)\.yaml$$#\1#' | sort | head -n 1; \
-	fi)
-PULUMI_STACK     ?= $(DEFAULT_PULUMI_STACK)
-PULUMI_SECRETS_PROVIDER ?=
-PULUMI_PLAN_DIR ?= .artifacts/pulumi-plan
-export PULUMI_STACK
-PULUMI_LOGIN_CMD  = pulumi $(PULUMI_CWD_FLAG) login "$${PULUMI_BACKEND_URL:-file:///workspace/.pulumi-backend}" >/dev/null
 COVERAGE_OPTS            ?= --cov=./pulumi --cov-report=term-missing
 UNIT_COVERAGE_INCLUDE    ?= pulumi/*,scripts/*
 UNIT_COVERAGE_OPTS       ?= $(COVERAGE_OPTS) --cov=./scripts
-POLICY_COVERAGE_OPTS     ?= --cov=./policy --cov-report=
-INTEGRATION_COVERAGE_INCLUDE ?= pulumi/__main__.py,pulumi/app/*
-TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,policy/*,scripts/*
+# The guard in front of every apply of pulumi/clusters, and its offline run.
+POLICY_TESTS             ?= tests/unit/test_contabo_preapply_guard.py tests/unit/test_contabo_guard_battery.py tests/unit/test_contabo_clusters_zero_trust_program.py tests/unit/test_contabo_clusters_edge_switches_program.py
+POLICY_COVERAGE_INCLUDE  ?= scripts/contabo_preapply_guard.py,scripts/contabo_guard_battery.py
+TOTAL_COVERAGE_INCLUDE   ?= pulumi/*,scripts/*
 BRANCH_COVERAGE_MIN      ?= 100
 QUALITY_ARTIFACT_DIR     ?= .artifacts/quality
 SBOM_ARTIFACT_DIR        ?= .artifacts/sbom
-GITHUB_REPOSITORY_CONTROLS_REPO ?= VilnaCRM-Org/$(PROJECT)
-GITHUB_REPOSITORY_CONTROLS_PROD_REVIEWER ?= Kravalg
-GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID ?=
-GITHUB_REPOSITORY_CONTROLS_MODE ?= --dry-run
-DOCSTRING_PATHS          ?= pulumi/app policy scripts/pulumi_ci_guardrails.py
-WILY_TARGETS             ?= pulumi policy scripts
-YAML_LINT_PATHS          ?= .github/workflows .github/actionlint.yaml docker-compose.yml policy pulumi .hadolint.yaml .yamllint.yml
-MUTATION_TEST_TARGETS    ?= tests/unit/test_environment_component.py tests/unit/test_guardrails.py
+DOCSTRING_PATHS          ?= pulumi scripts
+WILY_TARGETS             ?= pulumi scripts
+YAML_LINT_PATHS          ?= .github/workflows .github/actionlint.yaml docker-compose.yml pulumi .hadolint.yaml .yamllint.yml
+MUTATION_TEST_TARGETS    ?= tests/unit/test_canary_gate.py tests/unit/test_holds.py tests/unit/test_soak.py
 MUTATION_TESTS_DIR       ?= tests/unit
-INTEGRATION_COVERAGE_ENV  = -e COVERAGE_FILE=/workspace/.coverage.integration \
-	-e COVERAGE_PROCESS_START=/workspace/.coveragerc \
-	-e COVERAGE_RCFILE=/workspace/.coveragerc
 UNIT_COVERAGE_ENV         = -e COVERAGE_FILE=/workspace/.coverage.unit \
 	-e COVERAGE_RCFILE=/workspace/.coveragerc
 POLICY_COVERAGE_ENV       = -e COVERAGE_FILE=/workspace/.coverage.policy \
@@ -85,15 +48,9 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
 # Misc
 .DEFAULT_GOAL     = help
 .RECIPEPREFIX    +=
-.PHONY: help doctor build start publish-pulumi-preview-summary pulumi-preview pulumi-plan \
-        pulumi-up pulumi-up-plan pulumi-refresh \
-        pulumi-destroy sh down ci ci-pr ci-pr-unprivileged nightly-quality report-quality \
-        configure-github-repository-controls \
+.PHONY: help doctor build start sh down ci ci-pr ci-guardrails nightly-quality report-quality \
         report-maintainability-trends report-dead-code report-docstrings \
-        report-sbom report-well-architected-evidence verify-well-architected-questions \
-        report-well-architected-closeout \
-        report-dependabot-exception report-alert-route-observation \
-        report-security-account-attestation report-production-dr-owner-evidence \
+        report-sbom \
         state-backend-init state-backend-preview state-backend-up \
         state-backend-migrate state-backend-init-stacks contabo-network-check \
         cluster-secrets-generate cluster-secrets-argocd cluster-secrets-check \
@@ -101,17 +58,8 @@ TOTAL_COVERAGE_ENV        = -e COVERAGE_FILE=/workspace/.coverage.total \
         test-quality test-ruff test-ty test-maintainability \
         test-architecture test-dependency-hygiene test-lockfile test-coverage \
         test-bandit test-actionlint test-yaml test-dockerfile \
-        test-deps-security test-destructive-diff test-cost-proxy test-drift test-guardrails \
-        test-guardrails-unprivileged test-iam-validation \
-        test-iam-validation-unprivileged test-preview test-preview-unprivileged \
-        test-security test-secrets test-repo-hygiene test-repository-catalogs \
-        test-dispatch-guards \
-        test-repository-fanout \
-        test-unit test-integration test-integration-unprivileged test-pulumi test-policy \
-        test-crossguard test-mutation test-battery test-cli test all clean
-
-pulumi-preview pulumi-plan pulumi-up pulumi-up-plan pulumi-refresh pulumi-destroy test-preview \
-test-destructive-diff test-iam-validation test-drift: export GITHUB_TOKEN := $(GITHUB_TOKEN)
+        test-deps-security test-guardrails test-security test-secrets test-repo-hygiene \
+        test-dispatch-guards test-unit test-pulumi test-policy test-mutation test-battery test-cli test all clean
 
 all: help ## Display help (default goal).
 
@@ -120,7 +68,7 @@ help: ## Display the available Make targets.
 	@grep -E '^[-a-zA-Z0-9_\.\/]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[32m%-15s\033[0m %s\n", $$1, $$2}'
 
 doctor: ## Check local prerequisites and effective paths without printing secrets.
-	@COMPOSE_ENV_FILE="$(COMPOSE_ENV_FILE)" COMPOSE_SERVICE="$(COMPOSE_SERVICE)" PULUMI_DIR="$(PULUMI_DIR)" $(REPO_PYTHON) ./scripts/doctor.py
+	@COMPOSE_ENV_FILE="$(COMPOSE_ENV_FILE)" COMPOSE_SERVICE="$(COMPOSE_SERVICE)" $(REPO_PYTHON) ./scripts/doctor.py
 
 build: ## Build the Pulumi development image used by local and CI checks.
 	$(COMPOSE) build $(COMPOSE_SERVICE)
@@ -129,96 +77,65 @@ start: ## Prepare the Docker-backed workspace and start the Pulumi development e
 	$(REPO_PYTHON) ./scripts/prepare_docker_context.py
 	$(COMPOSE) up -d
 
-publish-pulumi-preview-summary: ## Generate Pulumi preview artifacts and publish the summary for CI.
-	$(REPO_PYTHON) ./scripts/publish_pulumi_preview_summary.py
-
-pulumi-preview: ## Preview infrastructure changes from inside the Pulumi container.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py preview
-
-pulumi-plan: ## Save a reviewed Pulumi update plan for the selected stack.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py plan
-
-pulumi-up: ## Apply directly for local/admin use only; GitHub Actions must use pulumi-up-plan.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py up
-
-pulumi-up-plan: ## Apply a saved Pulumi update plan for the selected stack.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py up-plan
-
-pulumi-refresh: ## Sync the Pulumi stack with live cloud resources.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py refresh
-
-pulumi-destroy: ## Tear down the Pulumi stack (irreversible; use with caution).
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) \
-		$(COMPOSE_SERVICE) uv run --frozen python ./scripts/run_pulumi_command.py destroy
-
 sh: ## Open a shell inside the Pulumi container.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) sh
 
 down: ## Stop the Docker Compose environment.
 	$(DOCKER_COMPOSE) down
 
-test-unit: ## Execute fast unit tests for the Pulumi application layer.
+test-unit: ## Execute the unit tests of the scripts and the Pulumi programs.
 	rm -f .coverage.unit .coverage.unit.*
 	$(COMPOSE) run --rm $(UNIT_COVERAGE_ENV) -e PYTEST_ADDOPTS="$(UNIT_COVERAGE_OPTS)" \
 		$(COMPOSE_SERVICE) uv run pytest -q tests/unit
 	$(COMPOSE) run --rm $(UNIT_COVERAGE_ENV) \
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='$(UNIT_COVERAGE_INCLUDE)' --fail-under=100
 
-test-integration: ## Execute Pulumi automation-based integration tests.
-	rm -f .coverage.integration .coverage.integration.*
-	$(COMPOSE) run --rm $(INTEGRATION_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage run --parallel-mode -m pytest -q tests/integration
-	$(COMPOSE) run --rm -e COVERAGE_FILE=/workspace/.coverage.integration \
-		-e COVERAGE_RCFILE=/workspace/.coveragerc \
-		$(COMPOSE_SERVICE) uv run coverage combine
-	$(COMPOSE) run --rm -e COVERAGE_FILE=/workspace/.coverage.integration \
-		-e COVERAGE_RCFILE=/workspace/.coveragerc \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --fail-under=100 --include='$(INTEGRATION_COVERAGE_INCLUDE)'
-
-test-integration-unprivileged: ## Execute credential-free integration contracts.
-	rm -f .coverage.integration .coverage.integration.*
-	$(COMPOSE) run --rm $(INTEGRATION_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage run --parallel-mode -m pytest -q \
-		tests/integration/test_guardrail_contracts.py \
-		tests/integration/test_backup_alert_acknowledgment.py \
-		tests/integration/test_alert_backfill_fingerprint.py \
-		tests/integration/test_alert_maintenance_workflows.py
-	$(COMPOSE) run --rm -e COVERAGE_FILE=/workspace/.coverage.integration \
-		-e COVERAGE_RCFILE=/workspace/.coveragerc \
-		$(COMPOSE_SERVICE) uv run coverage combine
-
-test-pulumi: ## Perform structural checks on Pulumi project configuration.
+test-pulumi: ## Perform structural checks on workflows, Makefile and project files.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run pytest -q tests/pulumi
-
-test-repository-catalogs: ## Validate repository catalog JSON files against schema and loader rules.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py
 
 test-dispatch-guards: ## Verify workflow_dispatch workflows carry the dispatch guard and keep inputs out of run.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/workflow_dispatch_inventory.py --check --format markdown
 
-test-repository-fanout: ## Estimate repository catalog resource fanout against static quota thresholds.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/validate_repository_catalogs.py --fanout-report
-
-test-policy: ## Execute Pulumi policy-pack tests and guardrail coverage.
+test-policy: ## Test the Contabo pre-apply guard, which every apply must pass, at 100% coverage.
 	rm -f .coverage.policy .coverage.policy.*
-	$(COMPOSE) run --rm $(POLICY_COVERAGE_ENV) -e PYTEST_ADDOPTS="$(POLICY_COVERAGE_OPTS)" \
-		$(COMPOSE_SERVICE) uv run pytest -q tests/policies
+	$(COMPOSE) run --rm $(POLICY_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
+		$(COMPOSE_SERVICE) uv run pytest -q $(POLICY_TESTS)
 	$(COMPOSE) run --rm $(POLICY_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='policy/*' --fail-under=100
-
-test-crossguard: ## Alias for the Pulumi CrossGuard policy-pack suite.
-	$(MAKE) test-policy
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='$(POLICY_COVERAGE_INCLUDE)' --fail-under=100
 
 .PHONY: test-platform-versions
-test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform.
+test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform; check the event envelope of contracts/ and that it changes only additively.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py ci \
 		--repo-root . --output-dir .artifacts/platform-versions \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_event_envelope.py \
+		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
+
+PLATFORM_REMOVAL_APPROVED ?= false
+
+.PHONY: test-platform-guardrails
+test-platform-guardrails: ## Check RBAC reasons, stateful objects and critical findings of the add-on renders (GR001-GR005); run make test-platform-versions first.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only trivy
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_guardrails.py check \
+		--approved "$(PLATFORM_REMOVAL_APPROVED)"
+
+.PHONY: test-platform-upkeep
+test-platform-upkeep: ## Check the age of Kubernetes (a warning until the owner has decided the upgrade) and compare the add-ons with the register of exemptions.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/k3s_upgrades.py check --warn
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/addon_exemptions.py \
+		--helm .artifacts/platform-versions/tools/bin/helm
+
+.PHONY: report-owners
+report-owners: ## Write the requests by owner and the cost ledger total to .artifacts/evidence/owners.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py render \
+		--pins platform/versions.yaml --out .artifacts/evidence-render
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_evidence.py owners \
+		--render-dir .artifacts/evidence-render --out .artifacts/evidence/owners
 
 # The same image as VMALERT_TOOL_IMAGE of the observability rules (S9.2).
 ANALYSIS_VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
@@ -233,41 +150,112 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	docker run --rm --network none -v "$(CURDIR)/.artifacts/platform-library-chart/queries:/rules:ro" \
 		$(ANALYSIS_VMALERT_TOOL_IMAGE) unittest --files=/rules/analysis_test.yaml
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py tests/unit/test_platform_flags.py tests/unit/test_platform_budget.py tests/unit/test_platform_local.py tests/unit/test_platform_local_config.py tests/unit/test_platform_local_data.py tests/unit/test_platform_local_api.py tests/unit/test_platform_local_workflows.py tests/unit/test_platform_event_envelope.py tests/unit/test_platform_messaging.py tests/unit/test_platform_messaging_e2e.py tests/unit/test_platform_databases.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 OBSERVABILITY_RULES = .artifacts/observability
+OBSERVABILITY_TESTS = services_test.yaml alerts_test.yaml drop_test.yaml
+# Turns on what every environment has off, to test its rules (docs/alert-bridge.md).
+OBSERVABILITY_OPTIONS = tests/fixtures/platform/observability/options.yaml
+OBSERVABILITY_OPTIONS_TESTS = options_test.yaml capacity_test.yaml
 VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
 CLUSTER ?= k3d
+# proxyImage of platform/addons/uptime-page (issue 475); a unit test compares them.
+UPTIME_PROXY_IMAGE = docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
 
+# The images of charts/platform-logs, of charts/flag-events and of the observability rules.
+VECTOR_IMAGE = ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+PLATFORM_LOGS = charts/platform-logs
+FLAG_EVENTS = charts/flag-events
+
+.PHONY: test-platform-logs test-flag-events
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
-test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and run its unit tests at 100% coverage.
+test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), size the database connections and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_databases.py size
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
 		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_local.py,scripts/platform_local_config.py,scripts/platform_local_data.py,scripts/platform_budget.py,scripts/platform_databases.py,scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py' --fail-under=100
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; check the enabled edge render (ED001-ED010).
+test-platform-logs: ## Run the pipeline and the alerts of the prepared log chart in Vector and vmalert-tool, without a network.
+	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
+		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
+		-v "$(CURDIR)/tests/fixtures/platform/logs/token:/etc/cloudflare:ro" \
+		$(VECTOR_IMAGE) test /logs/files/blocks.yaml /logs/tests/blocks.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files='/logs/tests/alerts*.yaml'
+
+test-flag-events: ## Run the pipeline and the alerts of the prepared chart flag-events in Vector and vmalert-tool, without a network.
+	docker run --rm --network none \
+		-v "$(CURDIR)/$(FLAG_EVENTS):/chart:ro" -v "$(CURDIR)/$(FLAG_EVENTS)/tests/login:/etc/kafka-login:ro" \
+		$(VECTOR_IMAGE) test /chart/files/ship.yaml /chart/tests/vector.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(FLAG_EVENTS):/chart:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/chart/tests/alerts.yaml
+
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED011).
+	$(MAKE) test-platform-logs
+	$(MAKE) test-flag-events
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) charts/restore-drill
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) $(PLATFORM_LOGS) $(FLAG_EVENTS) charts/restore-drill charts/backup-copy charts/alert-bridge
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/rules.yaml \
-		--tests tests/fixtures/platform/observability/services_test.yaml
+		--tests $(OBSERVABILITY_TESTS:%=tests/fixtures/platform/observability/%)
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES):/rules:ro" $(VMALERT_TOOL_IMAGE) \
-		unittest --files=/rules/services_test.yaml
+		unittest $(OBSERVABILITY_TESTS:%=--files=/rules/%)
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/local/rules.yaml \
 		--tests tests/fixtures/platform/observability/certificates_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env prod --values $(OBSERVABILITY_OPTIONS) \
+		--out $(OBSERVABILITY_RULES)/options/rules.yaml \
+		--tests $(OBSERVABILITY_OPTIONS_TESTS:%=tests/fixtures/platform/observability/%)
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/options:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest $(OBSERVABILITY_OPTIONS_TESTS:%=--files=/rules/%)
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/local:/rules:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/rules/certificates_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/shadow/rules.yaml \
+		--values tests/fixtures/platform/observability/shadow-values.yaml \
+		--tests tests/fixtures/platform/observability/shadow_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/shadow:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/shadow_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/local/rules.yaml \
+		--tests tests/fixtures/platform/observability/databases_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/local:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/databases_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env prod --out $(OBSERVABILITY_RULES)/messaging/rules.yaml \
+		--values tests/fixtures/platform/observability/messaging-values.yaml \
+		--tests tests/fixtures/platform/observability/messaging_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/messaging:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/messaging_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/platform/addons/uptime-page/files:/etc/uptime-page:ro" \
+		-v "$(CURDIR)/tests/fixtures/platform/uptime-page:/test:ro" --read-only --cap-drop ALL \
+		--user 65532:65532 --tmpfs /tmp:size=4m,mode=1777 --entrypoint sh $(UPTIME_PROXY_IMAGE) /test/proxy_test.sh
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules --addon flags \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/flags/rules.yaml \
+		--tests tests/fixtures/platform/observability/flags_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/flags:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/flags_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values tests/fixtures/platform/observability/messaging-values.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values $(OBSERVABILITY_OPTIONS)
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_budget.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
-		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants \
+		--catalog-extra tests/fixtures/platform/tenancy/shadow
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_edge.py check \
@@ -276,9 +264,66 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind, or canary for the measured canary on k3d (about an hour).
 	uv run python ./scripts/platform_tree.py e2e --cluster $(if $(filter canary,$(CLUSTER)),k3d --canary,$(CLUSTER))
 
+# Local development cluster (docs/local-cluster.md). No cloud account is needed.
+STACK_NAME    ?= vilna-local
+HTTP_PORT     ?=
+REGISTRY_PORT ?=
+TIMEOUT       ?=
+SERVICES      ?=
+SERVICE       ?= website
+WITH          ?=
+CHECKOUT      ?=
+STACK_ARGS = --name "$(STACK_NAME)" $(if $(HTTP_PORT),--http-port "$(HTTP_PORT)") $(if $(REGISTRY_PORT),--registry-port "$(REGISTRY_PORT)") $(if $(TIMEOUT),--timeout "$(TIMEOUT)") $(if $(WITH),--with "$(WITH)") $(foreach item,$(CHECKOUT),--checkout "$(item)")
+STACK_RUN  = @uv run python ./scripts/platform_local.py
+
+.PHONY: stack-up stack-test stack-logs stack-down stack-stop stack-tilt stack-password stack-check stack-install
+stack-up: ## Start the local k3d cluster with the services of local/services.yaml (needs Docker); SERVICES=website,crm WITH=databases,kafka,valkey,flags HTTP_PORT=8080.
+	$(STACK_RUN) up $(STACK_ARGS) --services "$(SERVICES)"
+
+stack-test: ## Check the running local cluster: hosts, seed data and the rule for Secrets.
+	$(STACK_RUN) test $(STACK_ARGS)
+
+stack-logs: ## Print the logs of one service of the local cluster; SERVICE=website, or api.
+	$(STACK_RUN) logs "$(SERVICE)" $(STACK_ARGS)
+
+stack-stop: ## Stop the local cluster and keep its images and data for the next stack-up.
+	$(STACK_RUN) stop $(STACK_ARGS)
+
+stack-down: ## Delete the local cluster, its registry and its data.
+	$(STACK_RUN) down $(STACK_ARGS)
+
+stack-tilt: ## Start the local cluster with Tilt, which rebuilds a service when its checkout changes; SERVICES=website,crm.
+	$(STACK_RUN) tilt $(STACK_ARGS) --services "$(SERVICES)"
+
+stack-password: ## Show the generated sign-in of the demo user of the local cluster.
+	$(STACK_RUN) password $(STACK_ARGS)
+
+stack-check: ## Check the files of the local cluster offline: pins, services, no AWS (S10.5).
+	$(STACK_RUN) check
+
+stack-install: ## Install CHECKOUT=<service>=<directory> as SERVICE into a throwaway cluster and delete it (S36.32).
+	$(STACK_RUN) install "$(SERVICE)" $(STACK_ARGS)
+
+# The Go and Rust programs under components/ run on the host: go.mod and
+# rust-toolchain.toml pin the compilers. They are not part of test, ci-pr or ci.
+.PHONY: test-github-verify test-ab-analysis
+test-github-verify: ## Check and test the metric plugin github-verify with the race detector (needs Go and a C compiler).
+	cd components/github-verify && test -z "$$(gofmt -l . | tee /dev/stderr)"
+	cd components/github-verify && go vet ./...
+	cd components/github-verify && CGO_ENABLED=1 go test -race ./...
+
+test-ab-analysis: ## Check and test the A/B analysis job (needs rustup).
+	cd components/ab-analysis && cargo fmt --check
+	cd components/ab-analysis && cargo clippy --locked --all-targets -- -D warnings
+	cd components/ab-analysis && cargo test --locked
+
+.PHONY: test-platform-messaging
+test-platform-messaging: ## Run the drills of Kafka and Valkey on a disposable k3d cluster with three nodes (needs Docker and about 6 GB of memory; see docs/kafka.md).
+	uv run python ./scripts/platform_messaging_e2e.py
+
 test-ruff: ## Run Ruff lint and format checks against Python sources.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi policy scripts tests
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff format --check pulumi policy scripts tests
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi scripts tests
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff format --check pulumi scripts tests
 
 # Ty still needs a few targeted ignores for Pulumi's dynamic resource APIs and
 # the coverage bootstrap shim: missing-argument, invalid-argument-type, and
@@ -287,7 +332,6 @@ test-ruff: ## Run Ruff lint and format checks against Python sources.
 # installed per project at run time (issue 749), so ty cannot resolve them.
 test-ty: ## Run the Ty static type checker against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ty check \
-		--extra-search-path policy \
 		--extra-search-path scripts \
 		--extra-search-path pulumi \
 		--ignore missing-argument \
@@ -295,7 +339,7 @@ test-ty: ## Run the Ty static type checker against Python sources.
 		--ignore conflicting-declarations \
 		--exclude pulumi/clusters \
 		--exclude pulumi/state-backend \
-		pulumi policy scripts
+		pulumi scripts
 
 state-backend-init: ## Create the bootstrap stack on the local ~/.pulumi-bootstrap backend (owner-run).
 	uv run python scripts/contabo_state_backend.py init
@@ -325,6 +369,21 @@ contabo-network-check: ## Probe the public node addresses from nodeCidrs with TC
 	if [ -n "$$CHECK_OUTPUT" ]; then set -- "$$@" --output "$$CHECK_OUTPUT"; fi; \
 	uv run python scripts/contabo_network_check.py "$$@"
 
+# The Rust programs under components/ run on the host: rust-toolchain.toml pins the
+# compiler. They are not part of test, ci-pr or ci.
+.PHONY: test-alert-bridge prove-alert-bridge simulate-canary
+test-alert-bridge: ## Check and test the alert bridge (needs rustup).
+	cd components/alert-bridge && cargo fmt --check
+	cd components/alert-bridge && cargo clippy --locked --all-targets -- -D warnings
+	cd components/alert-bridge && cargo test --locked
+
+prove-alert-bridge: ## Prove the way from a metric to an issue and a flag kill with real programs (needs Docker and helm).
+	docker build -t alert-bridge:e2e components/alert-bridge
+	uv run python tests/docker/alert-bridge/prove.py --image alert-bridge:e2e
+
+simulate-canary: ## Show how often the visitor latency rule stops a good canary with little traffic.
+	uv run python scripts/canary_simulation.py --runs 1000
+
 .PHONY: test-runbooks
 test-runbooks: ## Check the runbook inventory, owners, drill dates, links and named commands (S22.4); prints what was never tried live.
 	uv run python scripts/runbook_inventory.py
@@ -353,12 +412,12 @@ cluster-secrets-verify-escrow: ## Decrypt the offline sealing-key copy of ENV in
 	uv run python scripts/cluster_secrets.py verify-escrow --environment "$(ENV)" --escrow-dir "$${ESCROW_DIR}"
 
 test-maintainability: ## Enforce pragmatic complexity and maintainability thresholds.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi policy scripts
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon mi -s -n B pulumi policy scripts
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run xenon --max-absolute B --max-modules B --max-average A pulumi policy scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon cc -s -a pulumi scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run radon mi -s -n B pulumi scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run xenon --max-absolute B --max-modules B --max-average A pulumi scripts
 
-test-architecture: ## Enforce import-direction contracts for runtime and policy code.
-	$(COMPOSE) run --rm -e PYTHONPATH=/workspace/pulumi:/workspace \
+test-architecture: ## Enforce import-direction contracts for the scripts.
+	$(COMPOSE) run --rm -e PYTHONPATH=/workspace/scripts \
 		$(COMPOSE_SERVICE) uv run lint-imports --config pyproject.toml
 
 test-lockfile: ## Require dependency metadata and uv.lock to stay in sync.
@@ -368,17 +427,17 @@ test-dependency-hygiene: ## Catch stale, missing, and misplaced Python dependenc
 	$(MAKE) test-lockfile
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run deptry .
 
-test-coverage: ## Enforce combined branch coverage after runtime and policy suites run.
+test-coverage: ## Enforce combined branch coverage after the unit and policy suites run.
 	$(COMPOSE) run --rm $(TOTAL_COVERAGE_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		if [ ! -f .coverage.unit ] || [ ! -f .coverage.integration ] || [ ! -f .coverage.policy ]; then \
-			echo "error: run test-unit, test-integration, and test-policy before test-coverage" >&2; \
+		if [ ! -f .coverage.unit ] || [ ! -f .coverage.policy ]; then \
+			echo "error: run test-unit and test-policy before test-coverage" >&2; \
 			exit 1; \
 		fi; \
-		uv run coverage combine --keep .coverage.unit .coverage.integration .coverage.policy >/dev/null \
+		uv run coverage combine --keep .coverage.unit .coverage.policy >/dev/null \
 		&& uv run coverage report --show-missing --fail-under=$(BRANCH_COVERAGE_MIN) --include="$(TOTAL_COVERAGE_INCLUDE)"'
 
 test-bandit: ## Lint Python sources for common security hazards.
-	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run bandit -q -c pyproject.toml -r pulumi policy scripts
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run bandit -q -c pyproject.toml -r pulumi scripts
 
 test-actionlint: ## Lint GitHub Actions workflows with actionlint.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) actionlint -color
@@ -395,77 +454,13 @@ test-secrets: ## Scan tracked Git content for accidentally committed secrets.
 test-deps-security: ## Audit Python dependencies for known vulnerabilities.
 	$(COMPOSE) run --rm -e XDG_CACHE_HOME=/tmp/xdg-cache $(COMPOSE_SERVICE) bash -lc 'uv export --all-groups --format requirements.txt --no-hashes --no-emit-project --frozen -o /tmp/pip-audit-requirements.txt >/dev/null && uv run pip-audit --strict -r /tmp/pip-audit-requirements.txt'
 
-test-preview: ## Generate non-destructive Pulumi previews for configured stacks.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) \
-		$(REPO_PYTHON) ./scripts/run_pulumi_preview.py
-
-test-preview-unprivileged: ## Generate an unprivileged placeholder preview artifact.
-	mkdir -p .artifacts/pulumi-preview
-	rm -f .artifacts/pulumi-preview/*.json .artifacts/pulumi-preview/summary.md .artifacts/pulumi-preview/cost-proxy.md
-	rm -rf .artifacts/pulumi-preview/reports
-	printf '%s\n' '{"changeSummary": {}, "steps": []}' > .artifacts/pulumi-preview/unprivileged.json
-	$(REPO_PYTHON) ./scripts/pulumi_ci_guardrails.py summarize \
-		.artifacts/pulumi-preview/unprivileged.json | tee .artifacts/pulumi-preview/summary.md
-
-test-destructive-diff: ## Fail when Pulumi previews delete or replace critical resources.
-	$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		event_arg=""; \
-		if [ -f .artifacts/github-event.json ]; then \
-			event_arg="--event-path .artifacts/github-event.json"; \
-		fi; \
-		if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-			$(REPO_PYTHON) ./scripts/run_pulumi_preview.py >/dev/null; \
-		fi; \
-		uv run python ./scripts/pulumi_ci_guardrails.py destructive-gate $$event_arg .artifacts/pulumi-preview/*.json'
-
-# Intended for the guardrails sequence documented in docs/testing.md. When
-# invoked without preview artifacts, this target generates a preview first and
-# therefore requires the same AWS credentials as test-preview.
-test-cost-proxy: ## Fail when Pulumi previews exceed static cost and quota fanout thresholds.
-	$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		mkdir -p .artifacts/pulumi-preview/reports; \
-		rm -f .artifacts/pulumi-preview/reports/cost-proxy.json .artifacts/pulumi-preview/reports/cost-proxy.md .artifacts/pulumi-preview/cost-proxy.md; \
-		if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-			$(REPO_PYTHON) ./scripts/run_pulumi_preview.py >/dev/null; \
-		fi; \
-		uv run python ./scripts/pulumi_ci_guardrails.py cost-proxy \
-			--output-json .artifacts/pulumi-preview/reports/cost-proxy.json \
-			--output-md .artifacts/pulumi-preview/reports/cost-proxy.md \
-			.artifacts/pulumi-preview/*.json'
-
-test-iam-validation: ## Validate previewed IAM policies with AWS IAM Access Analyzer.
-	$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) bash -lc '\
-		if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-			$(REPO_PYTHON) ./scripts/run_pulumi_preview.py >/dev/null; \
-		fi; \
-		uv run python ./scripts/pulumi_ci_guardrails.py validate-iam .artifacts/pulumi-preview/*.json'
-
-test-iam-validation-unprivileged: ## Extract preview IAM inputs without AWS credentials.
-	@bash -lc 'if ! compgen -G ".artifacts/pulumi-preview/*.json" >/dev/null; then \
-		$(MAKE) test-preview-unprivileged >/dev/null; \
-	fi'
-	$(REPO_PYTHON) ./scripts/pulumi_ci_guardrails.py iam-inputs \
-		.artifacts/pulumi-preview/*.json --output .artifacts/pulumi-preview/iam-inputs.json
-
 test-security: ## Run secret, dependency, and workflow security checks.
 	$(MAKE) test-secrets
 	$(MAKE) test-deps-security
 	$(MAKE) test-bandit
 
-test-guardrails: ## Run real preview generation and destructive-diff guardrails.
-	$(MAKE) test-preview
-	$(MAKE) test-destructive-diff
-	$(MAKE) test-cost-proxy
-
-test-guardrails-unprivileged: ## Run guardrails without AWS-backed Pulumi credentials.
-	$(MAKE) test-preview-unprivileged
-	$(MAKE) test-destructive-diff
-	$(MAKE) test-cost-proxy
-	$(MAKE) test-iam-validation-unprivileged
-
-test-drift: ## Perform a non-destructive drift check against configured shared stacks.
-	@$(COMPOSE) run --rm $(COMPOSE_GITHUB_TOKEN) $(COMPOSE_PULUMI_ENV) $(COMPOSE_SERVICE) \
-		$(REPO_PYTHON) ./scripts/run_pulumi_drift_check.py
+test-guardrails: ## Run the Contabo pre-apply guard offline: committed files pass, bad previews are refused.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/contabo_guard_battery.py
 
 test-quality: ## Run blocking Python quality, architecture, and dependency gates.
 	$(MAKE) test-ruff
@@ -479,7 +474,7 @@ test-repo-hygiene: ## Lint GitHub Actions, YAML, and the Dockerfile.
 	$(MAKE) test-yaml
 	$(MAKE) test-dockerfile
 
-test-mutation: ## Run component mutation and semantic security-boundary gates.
+test-mutation: ## Mutate the promotion gates and require their tests to notice.
 	$(COMPOSE) run --rm \
 		$(if $(strip $(MUTATION_PATHS)),-e MUTATION_PATHS="$(MUTATION_PATHS)") \
 		-e MUTATION_TEST_TARGETS="$(MUTATION_TEST_TARGETS)" \
@@ -519,189 +514,6 @@ report-sbom: ## Generate a CycloneDX SBOM for the synced Python environment.
 		python_env="$${UV_PROJECT_ENVIRONMENT:-.venv}" \
 		&& uv run cyclonedx-py environment "$${python_env}" --pyproject pyproject.toml --output-reproducible --of JSON -o $(SBOM_ARTIFACT_DIR)/python-environment.cdx.json'
 
-report-well-architected-evidence: ## Collect metadata-only Well-Architected evidence.
-	mkdir -p .artifacts/well-architected
-	$(REPO_PYTHON) ./scripts/collect_well_architected_evidence.py \
-		--output .artifacts/well-architected/evidence.json \
-		--markdown-output .artifacts/well-architected/evidence.md
-
-verify-well-architected-questions: ## Compare question evidence with AWS public docs.
-	@bash -lc '\
-		set -euo pipefail; \
-		mkdir -p .artifacts/well-architected; \
-		toc_arg=""; \
-		toc_url_arg=""; \
-		output_arg="--output $${AWS_WA_QUESTION_VERIFY_OUTPUT:-.artifacts/well-architected/question-verification.json}"; \
-		if [ -n "$${AWS_WA_TOC_JSON:-}" ]; then toc_arg="--toc-json $${AWS_WA_TOC_JSON}"; fi; \
-		if [ -n "$${AWS_WA_TOC_URL:-}" ]; then toc_url_arg="--toc-url $${AWS_WA_TOC_URL}"; fi; \
-		$(REPO_PYTHON) ./scripts/verify_well_architected_questions.py \
-			--question-matrix-evidence "$${QUESTION_MATRIX_EVIDENCE:-specs/issue-17-well-architected-5-of-5/question-matrix-evidence-2026-05-17.json}" \
-			--question-matrix "$${QUESTION_MATRIX:-specs/issue-17-well-architected-5-of-5/question-matrix.md}" \
-			$$toc_arg $$toc_url_arg $$output_arg'
-
-report-well-architected-closeout: ## Render owner/admin Well-Architected closeout handoff and audit.
-	mkdir -p .artifacts/well-architected
-	$(REPO_PYTHON) ./scripts/render_well_architected_closeout.py \
-		--evidence "$${WELL_ARCHITECTED_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-		--question-verification "$${WELL_ARCHITECTED_QUESTION_VERIFICATION:-.artifacts/well-architected/question-verification.json}" \
-		--output "$${WELL_ARCHITECTED_CLOSEOUT_OUTPUT:-.artifacts/well-architected/owner-closeout-bundle.md}"
-
-configure-github-repository-controls: ## Print, apply, or verify GitHub ruleset and protected environment controls.
-	@test -n "$(GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID)" || { echo "Set GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID to the dedicated promotion App ID." >&2; exit 1; }
-	$(REPO_PYTHON) ./scripts/configure_github_repository_controls.py \
-		--repo "$(GITHUB_REPOSITORY_CONTROLS_REPO)" \
-		--prod-reviewer "$(GITHUB_REPOSITORY_CONTROLS_PROD_REVIEWER)" \
-		--promotion-app-id "$(GITHUB_REPOSITORY_CONTROLS_PROMOTION_APP_ID)" \
-		$(GITHUB_REPOSITORY_CONTROLS_MODE)
-
-report-dependabot-exception: ## Render Dependabot exception evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${DEPENDABOT_EXCEPTION_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: DEPENDABOT_EXCEPTION_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			DEPENDABOT_EXCEPTION_REVIEWER \
-			DEPENDABOT_EXCEPTION_OWNER \
-			DEPENDABOT_EXCEPTION_APPROVAL \
-			DEPENDABOT_EXCEPTION_REASON \
-			DEPENDABOT_EXCEPTION_REMEDIATION; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_dependabot_exception.py \
-			--evidence "$${DEPENDABOT_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${DEPENDABOT_EXCEPTION_JSON_OUTPUT:+--json-output "$${DEPENDABOT_EXCEPTION_JSON_OUTPUT}"} \
-			$${DEPENDABOT_EXCEPTION_REVIEW_DATE:+--review-date "$${DEPENDABOT_EXCEPTION_REVIEW_DATE}"} \
-			$${DEPENDABOT_EXCEPTION_EXPIRY_DATE:+--expiry-date "$${DEPENDABOT_EXCEPTION_EXPIRY_DATE}"} \
-			--reviewer "$${DEPENDABOT_EXCEPTION_REVIEWER}" \
-			--owner "$${DEPENDABOT_EXCEPTION_OWNER}" \
-			--approval "$${DEPENDABOT_EXCEPTION_APPROVAL}" \
-			--reason "$${DEPENDABOT_EXCEPTION_REASON}" \
-			--remediation-plan "$${DEPENDABOT_EXCEPTION_REMEDIATION}" \
-			$${DEPENDABOT_EXCEPTION_EVIDENCE_NOTE:+--evidence-note "$${DEPENDABOT_EXCEPTION_EVIDENCE_NOTE}"} \
-			$${DEPENDABOT_EXCEPTION_FORCE:+--force}'
-
-report-alert-route-observation: ## Render monthly alert-route observation evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${ALERT_ROUTE_OBSERVATION_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: ALERT_ROUTE_OBSERVATION_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			ALERT_ROUTE_REVIEWER \
-			ALERT_ROUTE_OWNER \
-			ALERT_ROUTE_DOWNSTREAM \
-			ALERT_ROUTE_SEVERITY \
-			ALERT_ROUTE_FALLBACK \
-			ALERT_ROUTE_DECISION; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_alert_route_observation.py \
-			--evidence "$${ALERT_ROUTE_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${ALERT_ROUTE_OBSERVATION_JSON_OUTPUT:+--json-output "$${ALERT_ROUTE_OBSERVATION_JSON_OUTPUT}"} \
-			$${ALERT_ROUTE_REVIEW_DATE:+--review-date "$${ALERT_ROUTE_REVIEW_DATE}"} \
-			$${ALERT_ROUTE_EXPIRY_DATE:+--expiry-date "$${ALERT_ROUTE_EXPIRY_DATE}"} \
-			--reviewer "$${ALERT_ROUTE_REVIEWER}" \
-			--route-owner "$${ALERT_ROUTE_OWNER}" \
-			--downstream-route "$${ALERT_ROUTE_DOWNSTREAM}" \
-			--severity-expectations "$${ALERT_ROUTE_SEVERITY}" \
-			--fallback "$${ALERT_ROUTE_FALLBACK}" \
-			--decision "$${ALERT_ROUTE_DECISION}" \
-			$${ALERT_ROUTE_ACTION:+--action "$${ALERT_ROUTE_ACTION}"} \
-			$${ALERT_ROUTE_OBSERVATION_FORCE:+--force}'
-
-report-security-account-attestation: ## Render security account attestation evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${SECURITY_ACCOUNT_ATTESTATION_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: SECURITY_ACCOUNT_ATTESTATION_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			SECURITY_ACCOUNT_REVIEWER \
-			SECURITY_ACCOUNT_OWNER \
-			SECURITY_ACCOUNT_HUMAN_ACCESS \
-			SECURITY_ACCOUNT_ACTIVE_KEY_DECISION \
-			SECURITY_ACCOUNT_PERMISSIONS_BOUNDARY \
-			SECURITY_ACCOUNT_APPROVAL; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_security_account_attestation.py \
-			--evidence "$${SECURITY_ACCOUNT_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${SECURITY_ACCOUNT_ATTESTATION_JSON_OUTPUT:+--json-output "$${SECURITY_ACCOUNT_ATTESTATION_JSON_OUTPUT}"} \
-			$${SECURITY_ACCOUNT_REVIEW_DATE:+--review-date "$${SECURITY_ACCOUNT_REVIEW_DATE}"} \
-			$${SECURITY_ACCOUNT_EXPIRY_DATE:+--expiry-date "$${SECURITY_ACCOUNT_EXPIRY_DATE}"} \
-			--reviewer "$${SECURITY_ACCOUNT_REVIEWER}" \
-			--security-owner "$${SECURITY_ACCOUNT_OWNER}" \
-			--human-access-posture "$${SECURITY_ACCOUNT_HUMAN_ACCESS}" \
-			--active-key-decision "$${SECURITY_ACCOUNT_ACTIVE_KEY_DECISION}" \
-			--permissions-boundary-decision "$${SECURITY_ACCOUNT_PERMISSIONS_BOUNDARY}" \
-			--approval-decision "$${SECURITY_ACCOUNT_APPROVAL}" \
-			$${SECURITY_ACCOUNT_ACTION:+--action "$${SECURITY_ACCOUNT_ACTION}"} \
-			$${SECURITY_ACCOUNT_ATTESTATION_FORCE:+--force}'
-
-report-production-dr-owner-evidence: ## Render production DR owner evidence.
-	@bash -lc '\
-		set -euo pipefail; \
-		output="$${PRODUCTION_DR_OWNER_OUTPUT:-}"; \
-		if [ -z "$${output}" ]; then \
-			echo "error: PRODUCTION_DR_OWNER_OUTPUT is required." >&2; \
-			exit 2; \
-		fi; \
-		for name in \
-			PRODUCTION_DR_REVIEWER \
-			PRODUCTION_DR_OWNER \
-			PRODUCTION_DR_ESCALATION_PATH \
-			PRODUCTION_DR_RTO_TARGET \
-			PRODUCTION_DR_RPO_TARGET \
-			PRODUCTION_DR_RECOVERY_ORDER \
-			PRODUCTION_DR_COMMUNICATIONS_PLAN \
-			PRODUCTION_DR_LATEST_ACCEPTED_DRILL \
-			PRODUCTION_DR_NEXT_REVIEW_DATE \
-			PRODUCTION_DR_EVIDENCE_RETENTION_LOCATION \
-			PRODUCTION_DR_APPROVAL; do \
-			if [ -z "$${!name:-}" ]; then \
-				printf "error: %s is required.\\n" "$${name}" >&2; \
-				exit 2; \
-			fi; \
-		done; \
-		$(REPO_PYTHON) ./scripts/record_production_dr_owner_evidence.py \
-			--evidence "$${PRODUCTION_DR_EVIDENCE:-.artifacts/well-architected/evidence.json}" \
-			--output "$${output}" \
-			$${PRODUCTION_DR_OWNER_JSON_OUTPUT:+--json-output "$${PRODUCTION_DR_OWNER_JSON_OUTPUT}"} \
-			$${PRODUCTION_DR_REVIEW_DATE:+--review-date "$${PRODUCTION_DR_REVIEW_DATE}"} \
-			$${PRODUCTION_DR_EXPIRY_DATE:+--expiry-date "$${PRODUCTION_DR_EXPIRY_DATE}"} \
-			--reviewer "$${PRODUCTION_DR_REVIEWER}" \
-			--production-owner "$${PRODUCTION_DR_OWNER}" \
-			--escalation-path "$${PRODUCTION_DR_ESCALATION_PATH}" \
-			--rto-target "$${PRODUCTION_DR_RTO_TARGET}" \
-			--rpo-target "$${PRODUCTION_DR_RPO_TARGET}" \
-			--recovery-order "$${PRODUCTION_DR_RECOVERY_ORDER}" \
-			--communications-plan "$${PRODUCTION_DR_COMMUNICATIONS_PLAN}" \
-			--latest-accepted-drill "$${PRODUCTION_DR_LATEST_ACCEPTED_DRILL}" \
-			--next-review-date "$${PRODUCTION_DR_NEXT_REVIEW_DATE}" \
-			--evidence-retention-location "$${PRODUCTION_DR_EVIDENCE_RETENTION_LOCATION}" \
-			--approval "$${PRODUCTION_DR_APPROVAL}" \
-			$${PRODUCTION_DR_ACTION:+--action "$${PRODUCTION_DR_ACTION}"} \
-			$${PRODUCTION_DR_OWNER_FORCE:+--force}'
-
 report-quality: ## Run scheduled quality reports and generate fresh artifacts.
 	$(MAKE) report-maintainability-trends
 	$(MAKE) report-dead-code
@@ -713,7 +525,7 @@ nightly-quality: ## Alias for the scheduled quality-report battery.
 
 # k3d edge harness (issue #623). Runs on the host with `uv run` (honours
 # UV_PROJECT_ENVIRONMENT) because it needs the host Docker socket; it is
-# intentionally not part of test, ci, ci-pr, ci-pr-unprivileged or test-battery.
+# intentionally not part of test, ci, ci-pr or test-battery.
 EDGE_SPIKE_REPORT_DIR ?= .artifacts/edge-spike
 .PHONY: test-edge-spike edge-spike-render edge-spike-report
 
@@ -740,14 +552,11 @@ measure-site: ## Measure codes, versions, gaps and canary weights of a public si
 
 test-battery:
 	$(MAKE) test-pulumi
-	$(MAKE) test-repository-catalogs
-	$(MAKE) test-repository-fanout
 	$(MAKE) test-dispatch-guards
 	$(MAKE) test-policy
 	$(MAKE) test-quality
 	$(MAKE) test-repo-hygiene
 	$(MAKE) test-unit
-	$(MAKE) test-integration
 	$(MAKE) test-coverage
 	$(MAKE) test-cli
 
@@ -762,32 +571,11 @@ ci-pr: ## Run the full PR battery locally (GitHub splits it into jobs); mutation
 	$(MAKE) test-security
 	$(MAKE) test-guardrails
 
-ci-pr-unprivileged: ## Run the PR battery without AWS-backed Pulumi credentials.
-	$(MAKE) doctor
-	$(MAKE) build
-	$(MAKE) test-pulumi
-	$(MAKE) test-repository-catalogs
-	$(MAKE) test-repository-fanout
-	$(MAKE) test-dispatch-guards
-	$(MAKE) test-policy
-	$(MAKE) test-quality
-	$(MAKE) test-repo-hygiene
-	$(MAKE) test-unit
-	$(MAKE) test-integration-unprivileged
-	$(MAKE) test-coverage
-	$(MAKE) test-cli
-	$(MAKE) test-security
-	$(MAKE) test-guardrails-unprivileged
-
 # The Local Battery check on GitHub runs only what no other required check
-# runs: the preview guardrails. Everything else in ci-pr is its own job.
+# runs: the offline guard run. Everything else in ci-pr is its own job.
 ci-guardrails:
 	$(MAKE) doctor
 	$(MAKE) test-guardrails
-
-ci-guardrails-unprivileged:
-	$(MAKE) doctor
-	$(MAKE) test-guardrails-unprivileged
 
 ci: ## Run the full local battery, including mutation, which never runs on GitHub.
 	$(MAKE) ci-pr
@@ -797,4 +585,4 @@ clean: ## Remove Docker Compose artifacts, Python caches, and build artifacts.
 	$(DOCKER_COMPOSE) down -v 2>/dev/null || true
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 	find . -type f -name "*.pyc" -delete 2>/dev/null || true
-	rm -rf .venv policy/.venv dist build *.egg-info 2>/dev/null || true
+	rm -rf .venv dist build *.egg-info 2>/dev/null || true

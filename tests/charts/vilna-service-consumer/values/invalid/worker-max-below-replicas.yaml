@@ -1,0 +1,15 @@
+# expect-error: vilna-service: workers[0].maxReplicas (1) must be at least replicas (2)
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  workers:
+    - name: mailer
+      command: [bin/console, "messenger:consume", mail]
+      replicas: 2
+      maxReplicas: 1
+      egress: {classes: [kafka], external: true}
+      resources: &small
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 256Mi}

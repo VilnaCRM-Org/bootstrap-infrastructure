@@ -1,2 +1,0 @@
--r ../requirements.txt
-pulumi-aws>=7.0,<8

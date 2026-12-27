@@ -1,0 +1,119 @@
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: policy-controller
+  labels:
+    {{- include "policy-controller.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  selector:
+    matchLabels:
+      {{- include "policy-controller.selector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        {{- include "policy-controller.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: policy-controller
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      # The controller keeps answering for a while after it is told to stop.
+      terminationGracePeriodSeconds: 90
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if gt (int .Values.replicas) 1 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              {{- include "policy-controller.selector" . | nindent 14 }}
+      {{- end }}
+      containers:
+        - name: policy-controller
+          image: {{ printf "%s:%s@%s" .Values.image.repository .Values.image.tag .Values.image.digest | quote }}
+          env:
+            - name: SYSTEM_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: CONFIG_LOGGING_NAME
+              value: config-logging
+            - name: METRICS_DOMAIN
+              value: sigstore.dev/policy
+            - name: WEBHOOK_NAME
+              value: webhook
+            # The trust root of Sigstore is cached here.
+            - name: HOME
+              value: /var/run/sigstore
+          ports:
+            - name: https
+              containerPort: 8443
+          {{- range $probe, $delay := dict "readinessProbe" 5 "livenessProbe" 30 }}
+          {{ $probe }}:
+            initialDelaySeconds: {{ $delay }}
+            periodSeconds: 5
+            failureThreshold: 6
+            httpGet:
+              scheme: HTTPS
+              port: https
+              httpHeaders:
+                - name: k-kubelet-probe
+                  value: webhook
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: home
+              mountPath: /var/run/sigstore
+      volumes:
+        - name: home
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: webhook
+  labels:
+    {{- include "policy-controller.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "policy-controller.selector" . | nindent 4 }}
+  ports:
+    - name: https
+      port: 443
+      targetPort: https
+{{- if gt (int .Values.replicas) 1 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: policy-controller
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "policy-controller.selector" . | nindent 6 }}
+{{- end }}
+{{- end }}

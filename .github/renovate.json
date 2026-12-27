@@ -39,6 +39,18 @@
       "pinDigests": true
     },
     {
+      "description": "semver-coerced drops the build time of a tag, so a rebuild of the same release would not be proposed.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/postgresql"],
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)-(?<build>\\d{12})-minimal-trixie$"
+    },
+    {
+      "description": "The same for the image of the Pooler.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["ghcr.io/cloudnative-pg/pgbouncer"],
+      "versioning": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d{12})-trixie$"
+    },
+    {
       "groupName": "platform addon argocd",
       "matchDepTypes": ["argocd"],
       "matchFileNames": ["platform/versions.yaml"]
@@ -64,8 +76,18 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon policy-controller",
+      "matchDepTypes": ["policy-controller"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon replicator",
       "matchDepTypes": ["replicator"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon databases",
+      "matchDepTypes": ["databases"],
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
@@ -76,6 +98,26 @@
     {
       "groupName": "platform addon argo-rollouts-crm",
       "matchDepTypes": ["argo-rollouts-crm"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts-api-gateway",
+      "matchDepTypes": ["argo-rollouts-api-gateway"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts-core-service",
+      "matchDepTypes": ["argo-rollouts-core-service"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts-notification-service",
+      "matchDepTypes": ["argo-rollouts-notification-service"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon argo-rollouts-user-service",
+      "matchDepTypes": ["argo-rollouts-user-service"],
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
@@ -99,13 +141,53 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon flags",
+      "matchDepTypes": ["flags"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon holding-page",
       "matchDepTypes": ["holding-page"],
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon api-gateway-access",
+      "matchDepTypes": ["api-gateway-access"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon api-gateway-secrets",
+      "matchDepTypes": ["api-gateway-secrets"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon mail-test",
+      "matchDepTypes": ["mail-test"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon status-page",
       "matchDepTypes": ["status-page"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon kafka",
+      "matchDepTypes": ["kafka"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon valkey",
+      "matchDepTypes": ["valkey"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon cluster-view",
+      "matchDepTypes": ["cluster-view"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
+      "groupName": "platform addon uptime-page",
+      "matchDepTypes": ["uptime-page"],
       "matchFileNames": ["platform/versions.yaml"]
     }
   ]

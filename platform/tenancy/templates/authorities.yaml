@@ -1,0 +1,24 @@
+{{- $t := .Values.tenant }}
+{{- range $env := list "prod" "test" }}
+{{- range $store, $certificates := $.Values.authorities }}
+{{- $used := false }}
+{{- range $name := $t.egress }}
+{{- $class := index $.Values.classes $name }}
+{{- if eq $store (default "" $class.namespace) }}
+{{- $used = true }}
+{{- end }}
+{{- end }}
+{{- $certificate := index $certificates $env }}
+{{- if and $used $certificate }}
+---
+# The public certificate that signs those of the store. A service verifies the store with it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $store }}-ca
+  namespace: {{ include "vilna-tenancy.ns" (dict "name" $t.name "env" $env) }}
+data:
+  ca.crt: {{ $certificate | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

@@ -1,30 +1,51 @@
 # Release drills
 
 Three drills prove what the settings only promise: the cluster aborts a bad version, a newer release replaces a running
-canary, and a rollback ends a canary in prod. They are steps 17 and 25 of the
-[release order](service-release.md#owner-steps). Write the results into the
+canary, and a rollback ends a canary in prod. A short check proves that no person can move `deploy/prod`.
+The drills are steps 17 and 25 of the [release order](service-release.md#owner-steps). Write the results into the
 [website prod record](website-prod-record.md#drills).
 
 **None has run yet.** Times marked "expected" come from the settings and from the runs of 2026-12-23.
 
 | Drill | Where | When | Time |
 | --- | --- | --- | --- |
-| [1. A bad version](#drill-1-a-bad-version) | Test | After `deploy/prod` exists | About 1 hour with all builds, 10 minutes of it with the bad version |
+| [1. A bad version](#drill-1-a-bad-version) | Test | Any time | About 1 hour with all builds, 10 minutes of it with the bad version |
 | [2. A newer release during a canary](#drill-2-a-newer-release-during-a-canary) | Test | At least 20 minutes after the abort of drill 1 | About 25 minutes |
-| [3. Rollback during a canary](#drill-3-rollback-during-a-canary) | Prod | At the first release after the first serve | About 15 minutes, after the two hours in test |
-
-**Before or after the launch?** Drills 1 and 2 do not touch prod. As soon as `deploy/prod` names the launch release,
-nothing replaces it until prod is open and the watch has called it healthy. So they fit between steps 10 and 15 of the
-[website launch](website-launch.md), but only with three free hours. They are no condition of the launch: without that
-time do them after step 21. Do not start them before step 10 is done: a bad version in test would restart the two hours of
-the launch release. The hold [website#603](https://github.com/VilnaCRM-Org/website/issues/603) of that release is closed
-then; leave it alone in the drills, because only the launch decides about it. Drill 3 always comes after the launch.
+| [3. Rollback during a canary](#drill-3-rollback-during-a-canary) | Prod | At the next release | About 15 minutes, after the two hours in test |
 
 All `gh` commands need a maintainer. `BI` and `WEB` stand for the two repositories:
 
 ```bash
 BI=VilnaCRM-Org/bootstrap-infrastructure WEB=VilnaCRM-Org/website
 ```
+
+**State.** The website is live in prod since 2026-12-23, so `deploy/prod` exists and its first release is healthy. All
+drills can run now. The next release that test serves for two hours goes to prod by itself, with nobody measuring. So the
+owner opens a hold **before the next release pull request is merged**, and closes it at the start of drill 3:
+
+```bash
+gh issue create -R "$WEB" --label hold-prod --title "Hold prod until drill 3" --body "See docs/release-drills.md of bootstrap-infrastructure."
+```
+
+The best order is the check of the branch, drill 1, drill 2, and drill 3 with the good release that drill 2 leaves in test.
+Drills 1 and 2 do not touch prod.
+
+## Check: a person cannot move `deploy/prod`
+
+An owner runs this once, because an owner has the most rights. It tries to add an empty commit with the files that
+`deploy/prod` already has:
+
+```bash
+HEAD=$(gh api "repos/$WEB/git/ref/heads/deploy/prod" --jq .object.sha)
+TREE=$(gh api "repos/$WEB/git/commits/$HEAD" --jq .tree.sha)
+NEW=$(gh api "repos/$WEB/git/commits" -f message="Drill: must be refused" -f tree="$TREE" -f "parents[]=$HEAD" --jq .sha)
+gh api -X PATCH "repos/$WEB/git/refs/heads/deploy/prod" -f sha="$NEW"
+```
+
+The last command must fail with `Repository rule violations found`. If it succeeds, prod still serves the same release,
+because the files are the same. Then open a `hold-prod` issue as above, and repair the ruleset "deploy/prod: only the
+release App". The new commit has no tag and no verdict yet, and it does not change the release file, so the automation reads
+the record of its parent. Keep the hold until Claude has checked how the next promotion treats it.
 
 ## Drill 1: a bad version
 
@@ -100,7 +121,7 @@ serves the one before.
 | 7 | Claude, then owner | Claude starts `make measure-site HOST=vilnacrmtest.com UNTIL_SETTLED=1`. Then the owner merges the release pull request of A | |
 | 8 | Owner | **At once** `gh workflow run release-pr.yml -R "$BI" -f service=website -f source-sha=<commit B> -f allow-stale-predecessor=true` | After about 2 minutes a release pull request names B, with a warning about the last release |
 | 9 | Owner | Merge it as soon as the live line shows A with about half of the requests, and before A has been there for 6 minutes. After about 10 minutes the canary is finished, and the commit needs up to 3 to arrive. Later it is a normal release and not this drill | A disappears less than 3 minutes after the merge. B gets half of the requests, and after about 10 minutes all |
-| 10 | Owner | Merge no release for a little over two hours. Start `gh workflow run promote.yml -R "$BI"` | Test serves B alone. Prod gets it by itself when `deploy/prod` has a verdict |
+| 10 | Owner | Merge no release for a little over two hours. Start `gh workflow run promote.yml -R "$BI"` | Test serves B alone. The run promotes nothing while the hold is open |
 
 `allow-stale-predecessor` is right here. B was built before the release of A, so it lacks the files of A, which only test
 served, for some minutes. It has the files of the releases before.
@@ -119,17 +140,15 @@ If B is aborted although it is good, the 20 minutes were too short. Release agai
 
 ## Drill 3: rollback during a canary
 
-The first release in prod has no canary, so this needs the second one, which is B if the drills in test came first.
+The first release in prod had no canary, so this needs the next one, which is B if the drills in test came first.
 Both versions are good, so visitors see no difference.
 
 **Know the price:** the release that is rolled back never returns to prod. The next newer one can, after its two hours.
 Choose a release that can wait.
 
-**Do not miss it.** As soon as the launch release is healthy, any scheduled run of `promote.yml` can promote the next one,
-with nobody measuring. So hold it with an issue that has the label `hold-prod` in `website`:
+**Do not miss it.** Any scheduled run of `promote.yml` can promote the release, with nobody measuring. The hold from the top
+of this page stops that:
 
-- **Open a new one, not website#603, after step 10 of the [launch](website-launch.md), when `deploy/prod` exists, and before step 20.** Earlier it
-  would stop the launch release too.
 - The owner closes it for step 1, **but only if it has no comment about a failed deployment.** The watch writes there
   instead of opening a second issue.
 - While it is open nothing counts the two hours. So they begin again at step 1: start it a little over two hours before the

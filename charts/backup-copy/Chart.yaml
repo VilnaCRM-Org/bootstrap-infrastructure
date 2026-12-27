@@ -1,0 +1,6 @@
+apiVersion: v2
+name: backup-copy
+description: Copy of the backups into the locked bucket (issue 696). Off, and deployed by nothing until its files move into the add-on databases (docs/backup-copy.md).
+type: application
+version: 0.1.0
+appVersion: 0.1.0

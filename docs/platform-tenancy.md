@@ -7,7 +7,7 @@ One catalog file per service, `platform/tenancy/tenants/<name>.yaml`, is the
 only input. The ApplicationSet `tenancy` renders the chart once per catalog file
 into Application `tenancy-<name>` (project `platform-tenancy`).
 `scripts/platform_tenancy.py` checks the catalog and the render offline
-(TN001-TN016), generates the tenant AppProjects, and runs the e2e tenancy phase.
+(TN001-TN017), generates the tenant AppProjects, and runs the e2e tenancy phase.
 
 ## Catalog file
 
@@ -19,8 +19,8 @@ tenant:
   ingress:
     from: edge          # edge | api-gateway
     ports: [8080]       # 1-4 TCP ports; 8081 is reserved for the gateway control port
-  scrapePorts: []       # 0-4 TCP ports that observability may scrape
-  egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, gateway-control, external
+  scrapePorts: []       # 0-4 TCP ports that observability may scrape; 8081 only with gateway: true
+  egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, mail, logs, gateway-control, external
   kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
   gateway: false        # true only for api-gateway (ingress.from must be edge)
   size: small           # a key of sizes in platform/tenancy/values.yaml
@@ -29,6 +29,10 @@ tenant:
     prod: false
   syntheticLoad:        # optional; which environments may run the load of a canary
     test: true
+    prod: false
+    continuousTest: false # optional; true admits the load all the time, in test only
+  shadow:               # optional; which environments may run the shadow canary
+    test: false
     prod: false
 ```
 
@@ -55,18 +59,52 @@ copies of the fixture tenants keep `kafka: true` allowed.
 | NetworkPolicy `allow-dns` | egress to CoreDNS in `kube-system` on UDP and TCP 53 |
 | NetworkPolicy `allow-same-namespace` | ingress and egress inside the namespace only |
 | NetworkPolicy `ingress-edge` or `ingress-api-gateway` | from namespace `edge`, or from `api-gateway` of the same env, on `ingress.ports` |
-| NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set) |
+| NetworkPolicy `ingress-observability` | from `observability` on `scrapePorts` (only when set). The gateway may name 8081 there, because `iam-control` has its metrics on its control port |
 | NetworkPolicy `ingress-gateway-control` | gateway only: TCP 8081 from pods labelled `vilna.io/egress-gateway-control: "true"` in namespaces with `vilna.io/tier=service` and the same `vilna.io/env` |
+| NetworkPolicy `egress-services` | gateway only: to TCP 8080 of the namespaces with `vilna.io/tier=service` and the same `vilna.io/env`. Each service lets the gateway in with its own `ingress-api-gateway`. With `syntheticLoad` for the environment it leaves out the load pods |
 | NetworkPolicy `egress-<class>` | one per class in `egress`, selecting only pods that carry the class label |
 | NetworkPolicy `egress-synthetic-load` | only with `syntheticLoad` for the environment: pods labelled `vilna.io/egress-synthetic-load: "true"` reach Traefik in `edge` on TCP 8001. `allow-same-namespace` then leaves these pods out, so they reach that port and DNS and nothing else. It is no egress class, and it needs `ingress.from: edge` (TN001). Every cluster renders the same catalog, so `test: true` also adds it to `<name>-test` on the prod cluster, where nothing runs. |
 | RoleBinding `edge-traefik` | only with `ingress.from: edge`: binds Traefik of the [edge](edge.md) to the ClusterRole `edge-traefik-<env>`, which reads routes, Services, ConfigMaps and Secrets of the namespace. The edge creates that role only for its own environment and only while it is on; without the role the binding grants nothing. |
+| ConfigMap `kafka-ca`, `valkey-ca` | the public certificate of the authority of that store, key `ca.crt`, for a tenant whose egress reaches the store. It comes from `authorities` in `platform/tenancy/values.yaml`, per environment; while that is empty there is no ConfigMap. Only public CA certificates are accepted (TN017). Both names are reserved: a service chart must not create them. |
 | ResourceQuota `tenancy` | `requests.cpu`, `requests.memory`, `limits.memory`, `requests.storage`, `persistentvolumeclaims`, `requests.ephemeral-storage`, `limits.ephemeral-storage`, `count/configmaps`, `count/secrets`, `count/services`, `count/jobs.batch` and `pods` from `sizes`; `services.loadbalancers` and `services.nodeports` are `"0"` |
 | ResourceQuota `deny-other-priority` | test namespaces only: `pods: "0"` scoped to PriorityClass `NotIn [vilna-test]`; every test pod must name `vilna-test` (an unclassed pod has the class `""` and is refused) |
 | ResourceQuota `deny-platform-priority` | prod namespaces only: `pods: "0"` scoped to PriorityClass `In [vilna-platform, system-cluster-critical, system-node-critical]` |
 | LimitRange `tenancy` | container default requests (cpu, memory, ephemeral-storage), default limits (memory, ephemeral-storage) and a memory and ephemeral-storage maximum |
 
+### The load all the time
+
+With `syntheticLoad.continuousTest: true` the project `<name>-test` also lists the kind
+`batch/CronJob`. Nothing else changes, and the project `<name>` of prod never lists it. There is
+no such key for prod: every other key under `syntheticLoad` fails TN001, and so does
+`continuousTest: true` without `test: true`. TN011 compares both generated projects with the
+catalog, so nobody can add the kind by hand. The admission policy
+[`vilna-tenancy-load-cronjobs`](admission-policies.md#the-cronjob-of-the-load) admits no other
+CronJob than the load, and [one of user-service](admission-policies.md#the-cronjob-of-user-service). The website has it on.
+
+The size `small` holds it in test without a change. This is the fullest moment for the website:
+a canary, its load Job, and the two minutes in which two hourly Jobs overlap.
+
+| | Requests CPU | Requests memory | Limits memory | Pods | Jobs |
+| --- | --- | --- | --- | --- | --- |
+| Website, stable and canary: 2 pods | 50m | 128Mi | 256Mi | 2 | 0 |
+| Load, 2 pods of the CronJob and 1 of the canary | 150m | 192Mi | 384Mi | 3 | 3 |
+| Finished Jobs that are kept | 0 | 0 | 0 | 0 | 2 |
+| Together | 200m | 320Mi | 640Mi | 5 | 5 |
+| Quota | 500m | 512Mi | 1Gi | 10 | 10 |
+
+The five pods request 320Mi of ephemeral storage and have limits of 1280Mi, of 1Gi and 2Gi. A
+service with other values must do this sum again: two pods of the website may become four pods with
+the 100m and 128Mi that the chart sets by default, and those alone use 512Mi.
+
 **Follow-up:** the tenant catalog must know its cluster before anything runs in a
 `<name>-test` namespace of the prod cluster. Today every cluster renders the same objects.
+
+### The shadow canary
+
+`shadow: {test: true}` gives `<name>-test` the two Middlewares `shadow-guard` and `synthetic-guard`. They ask the guard
+of the edge about the token of a request ([Shadow canary](shadow-canary.md)). It needs `ingress.from: edge`, and the
+guard must be on in that environment. The service itself cannot write a Middleware, so it cannot replace the guard. It
+could still render a route to its own canary without the guard. That shows only its own new version.
 
 ### Size table (`sizes.small`)
 
@@ -163,13 +201,14 @@ as Jobs in test namespaces at `vilna-test` priority. The window does not apply t
 synthetic load of the chart `vilna-service` (S9.9, issue 476): a few requests per
 second at `vilna-test` priority, in test and, during a canary only, in prod (agreed
 by the owner on 2026-12-22). The k6 run in the window with the prod probes (FR-106
-acceptance) is not done yet.
+acceptance) is not done yet: [how to measure it](vilna-service-chart.md#measure-prod-in-the-load-test-window).
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
-(shared: `edge`, `observability`, `kube-system`). Data-plane class namespaces get
-the `-test` suffix in the test env (`flags-test`, `kafka-test`, `valkey-test`,
-`databases-test`, `api-gateway-test`).
+(shared: `databases`, `edge`, `observability`, `kube-system`). Data-plane class
+namespaces get the `-test` suffix in the test env (`flags-test`, `kafka-test`,
+`valkey-test`, `api-gateway-test`). `databases` has none: it is the namespace of an
+add-on, which has the same name in every cluster, and each cluster has one environment.
 
 ## Egress classes and pod labels
 
@@ -181,9 +220,11 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | `observability` | `vilna.io/egress-observability: "true"` | `observability` 8428, 9428 |
 | `flags` | `vilna.io/egress-flags: "true"` | `flags[-test]` 1031 |
 | `kafka` | `vilna.io/egress-kafka: "true"` | `kafka[-test]` 9093 |
-| `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379 |
+| `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379, 26379 (Sentinel) |
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |
-| `databases` | `vilna.io/egress-databases: "true"` | `databases[-test]` 5432 |
+| `databases` | `vilna.io/egress-databases: "true"` | `databases` 5432 |
+| `mail` | `vilna.io/egress-mail: "true"` | `mail-test` 1025, 8025: the [mail catcher](backend-launch.md#the-mail-catcher). In prod `mail`, which does not exist |
+| `logs` | `vilna.io/egress-logs: "true"` | `logs` 9428, the [log store](backend-launch.md#the-log-store) of the cluster, shared by both environments as `observability` is. Only `api-gateway` has it |
 | `gateway-control` | `vilna.io/egress-gateway-control: "true"` | `api-gateway[-test]` 8081 (route-register Job) |
 | `external` | `vilna.io/egress: external` | `0.0.0.0/0` on TCP 443 and 587, except `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` (CGNAT) and the node CIDRs |
 
@@ -232,8 +273,8 @@ renders is TN002. Both renders pass `--include-crds`, and any entry of
 are chart dependencies. Helm parses every template into one set and renders each
 file by its template name, so a `define` named like another file would replace
 it. TN002 therefore also requires: `templates/` holds only `_helpers.tpl`,
-`namespaces.yaml`, `networkpolicies.yaml`, `resourcequotas.yaml` and
-`limitranges.yaml` (a constant in the reviewed checker); `define` appears only in
+`namespaces.yaml`, `networkpolicies.yaml`, `resourcequotas.yaml`, `edge-access.yaml`,
+`limitranges.yaml` and `authorities.yaml` (a constant in the reviewed checker); `define` appears only in
 `_`-prefixed partials; every `define`, `include` and `template` name is a string
 literal matching `^vilna-tenancy\.[A-Za-z][A-Za-z0-9.-]*$` (no `/`), and each
 included name is defined in the chart. In the e2e, each `tenancy-<name>` Application's
@@ -254,8 +295,8 @@ the catalog; the root is their only writer.
 
 | Project | Writes |
 | --- | --- |
-| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, only in catalog namespaces |
-| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` only ConfigMap, Service, ServiceAccount, Rollout, AnalysisTemplate, HorizontalPodAutoscaler, PodDisruptionBudget and HTTPRoute, because Traefik can read Secrets there and many kinds create one (ADR-52) |
+| `platform-tenancy` | Namespace, NetworkPolicy, ResourceQuota, LimitRange, RoleBinding, ConfigMap, only in catalog namespaces. Also Middleware of Traefik, but only while a tenant has `shadow` |
+| `<name>`, `<name>-test` | workloads in that one namespace; no cluster-scoped kind; not AppProject, Application, ApplicationSet, NetworkPolicy, ResourceQuota or LimitRange. With `ingress.from: edge` only ConfigMap, Service, ServiceAccount, Rollout, AnalysisTemplate, HorizontalPodAutoscaler, PodDisruptionBudget and HTTPRoute, because Traefik can read Secrets there and many kinds create one (ADR-52). The gateway (`gateway: true`) may also write Job, ServiceMonitor and PrometheusRule |
 | `<name>-kafka`, `<name>-test-kafka` (when `kafka: true`) | only Job, ConfigMap and SealedSecret in `kafka` or `kafka-test` |
 
 Through Argo CD a service therefore cannot widen its own network or quota. A
@@ -310,9 +351,9 @@ comma after a backslash, so an unchecked digest could add other Helm values. A u
 shows both with real Helm.
 
 `deploy.test: true` and `deploy.prod: true` are refused (TN016) until an add-on of that
-environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips` and
-`vilna-route-secrets` of S6.5 and `vilna-tenancy-images` and `vilna-tenancy-load-jobs` of
-S6.4, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
+environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips`,
+`vilna-tenancy-metrics` and `vilna-route-secrets` of S6.5 and `vilna-tenancy-images`, `vilna-tenancy-load-jobs` and
+`vilna-tenancy-load-cronjobs` of S6.4, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
 and a tenant with `kafka: true` cannot be deployed until its second Application exists
 (S5.3).
 
@@ -409,7 +450,7 @@ Limits).
 
 - `make test-platform-tenancy` installs the pinned helm and runs
   `platform_tenancy.py check` on the repository and with the fixture catalog
-  (`tests/fixtures/platform/tenancy/tenants/`: `api-gateway` and `probe-svc`).
+  (`tests/fixtures/platform/tenancy/tenants/`: `probe-svc`).
 - `make test-platform-tree` runs the unit tests of both scripts at 100% coverage.
 - `make test-platform-cluster CLUSTER=k3d|kind` runs the tenancy phase described
   in [Platform tree](platform-tree.md#tenancy-phase-of-the-e2e).

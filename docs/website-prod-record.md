@@ -36,6 +36,7 @@ From the reports of [Release drills](release-drills.md). Attach the report to th
 | Test: first until last answer of a bad version | 5 to 7 minutes, no target set | not measured yet | not measured yet | not measured yet |
 | Test: merge of a newer release until the last answer of the canary | Under 180 s | not measured yet | not measured yet | not measured yet |
 | Test: normal canary, bad answers and longest gap | Accepted: to be recorded by the owner | 2026-12-23, 16:11:06 to 16:21:04 UTC (20:11:06 to 20:21:04 Tbilisi) | 0 bad of 21,564 answers in 10 minutes at 50 %, longest gap 0.7 s. The first answer of the new version came 68 s after the merge | Release `2a43b00e`, [website#602](https://github.com/VilnaCRM-Org/website/pull/602) |
+| Prod: a person cannot move `deploy/prod` ([check](release-drills.md#check-a-person-cannot-move-deployprod)) | Refused with `Repository rule violations found` | not run yet | not run yet | not run yet |
 | Prod: rollback commit until the last answer of the new version | Under 180 s | not measured yet | not measured yet | not measured yet |
 
 ## Owner steps after the first release
@@ -49,7 +50,8 @@ Details in [After the first release](service-release.md#after-the-first-release)
 
 ## The 7-day window
 
-S0.12 needs 7 days without a breach **after the last first serve**, and that is the one of crm. So this window signs
+S0.12 needs 7 days without a breach **after the last first serve**, and that is the one of crm, on 2026-12-25 at 23:38 Asia/Tbilisi
+([time to first serve](time-to-first-serve.md)). So this window signs
 nothing yet. It counts for the P2 exit (S0.10), which names the start date and lists every breach of the website, with its
 fix. A breach before the first serve of crm does not restart a window.
 

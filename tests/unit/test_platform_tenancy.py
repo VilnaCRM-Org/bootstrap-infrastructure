@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import re
 import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -152,13 +154,16 @@ def test_cli_check_passes_and_runs_helm_per_tenant(
         for name in (
             *["admission-policies"] * 2,
             "api-gateway",
+            "core-service",
             "crm",
+            "notification-service",
             "probe-svc",
+            "user-service",
             "website",
         )
         for _ in "ab"
     ]
-    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 6
+    assert sum("--api-versions" in argv for argv, _kwargs in calls) == 9
     argv, kwargs = calls[0]
     assert argv[0] == sys.executable and argv[1] == "template"
     assert argv[3] == str(ROOT / "platform/tenancy")
@@ -174,11 +179,10 @@ def test_recorded_pass_renders_match_real_helm(tmp_path: Path) -> None:
     render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
     chart = ROOT / "platform/tenancy"
     files = {
-        "crm": chart / "tenants/crm.yaml",
-        "website": chart / "tenants/website.yaml",
-        "api-gateway": TENANT_FILES / "api-gateway.yaml",
+        **{path.stem: path for path in (chart / "tenants").glob("*.yaml")},
         "probe-svc": TENANT_FILES / "probe-svc.yaml",
     }
+    assert files.keys() == PASS.keys()
     for name, tenant_file in files.items():
         want = [doc for doc in yaml.safe_load_all(PASS[name]) if doc]
         got = [
@@ -255,7 +259,7 @@ def test_render_fail_fixture_yields_exactly_its_rule(
 ) -> None:
     tenant, text = patched_render(fixture)
     extras = []
-    if tenant != "website":
+    if not (ROOT / f"platform/tenancy/tenants/{tenant}.yaml").is_file():
         extras = [tmp_path / "extra"]
         extras[0].mkdir()
         shutil.copy(TENANT_FILES / f"{tenant}.yaml", extras[0])
@@ -268,11 +272,8 @@ def test_render_fail_fixture_yields_exactly_its_rule(
 def test_pass_fixtures_are_valid_for_every_tenant() -> None:
     for name, text in PASS.items():
         tenant = {
-            "crm": ROOT / "platform/tenancy/tenants/crm.yaml",
-            "website": ROOT / "platform/tenancy/tenants/website.yaml",
-            "api-gateway": TENANT_FILES / "api-gateway.yaml",
             "probe-svc": TENANT_FILES / "probe-svc.yaml",
-        }[name]
+        }.get(name, ROOT / f"platform/tenancy/tenants/{name}.yaml")
         data = yaml.safe_load(tenant.read_text(encoding="utf-8"))["tenant"]
         ck = tpt.Collector(ROOT)
         objects = [doc for doc in yaml.safe_load_all(text) if doc]
@@ -344,6 +345,29 @@ def test_t12_gateway_render_has_only_the_expected_rules() -> None:
     assert "ipBlock" not in yaml.safe_dump(policies["ingress-edge"])
     with_8081 = [name for name, rules in policies.items() if "8081" in str(rules)]
     assert with_8081 == ["ingress-gateway-control"]
+    services = {
+        doc["metadata"]["namespace"]: doc["spec"]["egress"]
+        for doc in objects
+        if doc["metadata"]["name"] == "egress-services"
+    }
+    assert services == {
+        f"api-gateway{end}": [
+            {
+                "to": [
+                    {
+                        "namespaceSelector": {
+                            "matchLabels": {
+                                "vilna.io/tier": "service",
+                                "vilna.io/env": env,
+                            }
+                        }
+                    }
+                ],
+                "ports": [{"protocol": "TCP", "port": 8080}],
+            }
+        ]
+        for end, env in (("", "prod"), ("-test", "test"))
+    }
 
 
 def test_tn002_duplicate_object_and_quota_kinds(site: Path) -> None:
@@ -375,6 +399,49 @@ def test_tn003_identity_pair_shared_by_two_tenants() -> None:
     ]
 
 
+def gateway(**changed: Any) -> dict[str, Any]:
+    tenant = load(ROOT, "platform/tenancy/tenants/api-gateway.yaml")["tenant"]
+    return {**tenant, **changed}
+
+
+def test_only_the_gateway_may_open_8081_and_only_to_its_metrics() -> None:
+    reserved = "port 8081 is reserved for the control rule"
+    assert tpt._control_port_problems(gateway(scrapePorts=[9092, 8081])) == []
+    opened = {"from": "edge", "ports": [8080, 8081]}
+    assert tpt._control_port_problems(gateway(ingress=opened)) == [
+        ("tenant.ingress.ports", reserved)
+    ]
+    other = gateway(scrapePorts=[8081], gateway=False)
+    assert tpt._control_port_problems(other) == [("tenant.scrapePorts", reserved)]
+    policies = tpt._ingress_policies(gateway(scrapePorts=[9092, 8081]), "test")
+    for item in policies:
+        assert tpt._ingress_rule_problems(item["metadata"]["name"], item) == []
+        problems = tpt._ingress_rule_problems("ingress-edge", item)
+        assert bool(problems) is ("8081" in str(item))
+
+
+def test_the_load_pods_of_the_gateway_do_not_reach_the_services() -> None:
+    tenant = gateway(syntheticLoad={"test": True, "prod": False})
+    selected = {
+        env: next(
+            item["spec"]["podSelector"]
+            for item in tpt._ingress_policies(tenant, env)
+            if item["metadata"]["name"] == tpt.GATEWAY_SERVICES
+        )
+        for env in tpt.ENVS
+    }
+    assert selected == {"prod": {}, "test": tpt.NOT_LOAD}
+
+
+def test_only_the_gateway_may_also_write_jobs_and_its_metrics() -> None:
+    for name in ("api-gateway", "api-gateway-test"):
+        project = load(ROOT, f"platform/projects/{name}.yaml")
+        kinds = project["spec"]["namespaceResourceWhitelist"]
+        assert kinds == [*tpt.EDGE_WHITELIST, *tpt.GATEWAY_KINDS]
+        names = {item["kind"] for item in kinds}
+        assert not names & {"Secret", "SealedSecret", "Role", "RoleBinding"}
+
+
 # --------------------------------------------------------------- TN001, T14
 
 CATALOG_MESSAGES = {
@@ -389,9 +456,15 @@ CATALOG_MESSAGES = {
     "scrape-8081": "port 8081 is reserved",
     "unknown-class": "unknown classes ['bogus']",
     "unknown-key": "keys must be exactly",
-    "load-one-env": "must have exactly prod and test",
+    "load-one-env": "must have prod and test, and optionally continuousTest",
+    "load-continuous-prod": "must have prod and test, and optionally continuousTest",
+    "load-continuous-without-test": "syntheticLoad.continuousTest: needs test: true",
+    "load-continuous-not-boolean": "every value must be a boolean",
     "load-not-boolean": "every value must be a boolean",
     "load-without-edge": "needs ingress.from edge",
+    "shadow-one-env": "tenant.shadow: must have prod and test",
+    "shadow-not-boolean": "tenant.shadow: every value must be a boolean",
+    "shadow-without-edge": "tenant.shadow: needs ingress.from edge",
     "unknown-size": "must be one of ['small']",
     "top-level-classes": "exactly one top-level key tenant",
     "platform-root": "may not start with addon- or platform-",
@@ -726,12 +799,14 @@ def test_helm_failure_is_tn014_and_tool_error_is_exit_3(
 
     code, err = cli(check_args(), failing, capsys)
     assert code == 1
+    tenants = sorted((ROOT / "platform/tenancy/tenants").glob("*.yaml"))
     assert err.strip() == (
-        "TN014 platform/tenancy/tenants/crm.yaml : helm template failed: "
-        "template: boom\n"
-        "TN014 platform/tenancy/tenants/website.yaml : helm template failed: "
-        "template: boom\n"
-        "TN016 platform/addons : cannot render an admission policy add-on: "
+        "".join(
+            f"TN014 platform/tenancy/tenants/{item.name} : helm template failed: "
+            "template: boom\n"
+            for item in tenants
+        )
+        + "TN016 platform/addons : cannot render an admission policy add-on: "
         "template: boom"
     )
 
@@ -895,10 +970,12 @@ def test_repository_projects_are_what_the_generator_writes(
 ) -> None:
     assert tpt.main(["projects", "--root", str(ROOT)]) == 0
     out = capsys.readouterr().out
-    assert out.count("# --- platform/projects/") == 6
+    assert out.count("# --- platform/projects/") == 14
     assert (ROOT / "platform/projects/website.yaml").read_text(encoding="utf-8") in out
     kustomization = load(ROOT, "platform/projects/kustomization.yaml")
     assert kustomization["resources"][:2] == ["platform-root.yaml", "addon-argocd.yaml"]
+    catalog = sorted((ROOT / "platform/tenancy/tenants").glob("*.yaml"))
+    names = [item.stem for item in catalog]
     assert tpt.generated_files(
         ROOT,
         [
@@ -907,15 +984,16 @@ def test_repository_projects_are_what_the_generator_writes(
                 "x",
                 load(ROOT, f"platform/tenancy/tenants/{name}.yaml")["tenant"],
             )
-            for name in ("crm", "website")
+            for name in names
         ],
     ) == {
         rel: (ROOT / rel).read_text(encoding="utf-8")
         for rel in (
-            "platform/projects/crm.yaml",
-            "platform/projects/crm-test.yaml",
-            "platform/projects/website.yaml",
-            "platform/projects/website-test.yaml",
+            *(
+                f"platform/projects/{name}{end}.yaml"
+                for name in names
+                for end in ("", "-test")
+            ),
             "platform/projects/platform-tenancy.yaml",
             "platform/projects/kustomization.yaml",
         )
@@ -942,6 +1020,21 @@ def test_projects_handles_a_kustomization_without_resources(
     assert tpt.main(["projects", "--write", "--root", str(site)]) == 0
     resources = load(site, "platform/projects/kustomization.yaml")["resources"]
     assert resources[0] == "platform-tenancy.yaml"
+
+
+def cronjob_cases() -> list[tuple[str, Any, str, str]]:
+    """The CronJob belongs in the test project of the website and nowhere else."""
+
+    def added(doc: Any) -> None:
+        doc["spec"]["namespaceResourceWhitelist"].append(tpt.CRONJOB)
+
+    def removed(doc: Any) -> None:
+        doc["spec"]["namespaceResourceWhitelist"].remove(tpt.CRONJOB)
+
+    return [
+        ("cronjob-in-prod", added, "website", "TN011"),
+        ("no-cronjob-in-test", removed, "website-test", "TN011"),
+    ]
 
 
 def project_cases() -> list[tuple[str, Any, str, str]]:
@@ -990,7 +1083,9 @@ def project_cases() -> list[tuple[str, Any, str, str]]:
     ]
 
 
-@pytest.mark.parametrize("case", project_cases(), ids=lambda case: case[0])
+@pytest.mark.parametrize(
+    "case", [*project_cases(), *cronjob_cases()], ids=lambda case: case[0]
+)
 def test_t25_tenant_project_mutations(tenancy: Path, case: Any) -> None:
     _name, change, project, rule = case
     edit(tenancy, f"platform/projects/{project}.yaml", change)
@@ -1597,9 +1692,73 @@ def test_check_cli_exits_2_without_a_pinned_kube_version(
     assert code == 2 and "cannot load" in err
 
 
+def shadow_tenant() -> tpt.Tenant:
+    path = FIXTURES / "shadow/shadow-svc.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))["tenant"]
+    return tpt.Tenant(path.stem, str(path), data)
+
+
+def test_the_guards_ask_only_with_their_own_token() -> None:
+    tenant = shadow_tenant()
+    guards = tpt._guards(tenant.data, "test")
+    asked = {item["metadata"]["name"]: item["spec"]["forwardAuth"] for item in guards}
+    assert {item["metadata"]["namespace"] for item in guards} == {"shadow-svc-test"}
+    assert asked["shadow-guard"]["authRequestHeaders"] == ["X-Vilna-Shadow"]
+    assert asked["synthetic-guard"]["authRequestHeaders"] == ["X-Vilna-Synthetic"]
+    assert tpt._guards({**tenant.data, "shadow": {"test": False}}, "test") == []
+
+
+def test_the_tenancy_project_gets_the_guards_only_with_a_tenant_that_has_them() -> None:
+    def kinds(tenant: tpt.Tenant) -> Any:
+        return tpt.tenancy_project([tenant])["spec"]["namespaceResourceWhitelist"]
+
+    tenant = shadow_tenant()
+    assert kinds(tenant) == [*tpt.TENANCY_WHITELIST, tpt.MIDDLEWARE]
+    off = {key: value for key, value in tenant.data.items() if key != "shadow"}
+    assert kinds(tpt.Tenant("x", "x", off)) == tpt.TENANCY_WHITELIST
+    # No service may write the question that its own routes ask.
+    services = [tpt.EDGE_WHITELIST, tpt.KAFKA_WHITELIST]
+    assert all(tpt.MIDDLEWARE not in kinds for kinds in services)
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_chart_renders_the_guards_of_the_contract(tmp_path: Path) -> None:
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
+    assert tpt.run_check(ROOT, render, [FIXTURES / "shadow"]) == []
+
+
+def test_only_the_test_project_of_a_tenant_that_asks_may_write_a_cronjob() -> None:
+    def kinds(project: dict[str, Any]) -> list[dict[str, str]]:
+        return project["spec"]["namespaceResourceWhitelist"]
+
+    projects = tpt.tenant_projects("shop", kafka=False, edge=True, continuous=True)
+    assert kinds(projects["shop-test"]) == [*tpt.EDGE_WHITELIST, tpt.CRONJOB]
+    assert kinds(projects["shop"]) == tpt.EDGE_WHITELIST
+    without = tpt.tenant_projects("shop", kafka=False, edge=True)
+    assert [kinds(project) for project in without.values()] == [tpt.EDGE_WHITELIST] * 2
+    # The website is the one tenant with the load all the time, in test.
+    live = {
+        path.stem
+        for path in (ROOT / "platform/projects").glob("*.yaml")
+        if "CronJob" in path.read_text(encoding="utf-8")
+    }
+    assert live == {"website-test"}
+
+
 # Options of the chart that a service behind the edge cannot use: its project refuses
-# these kinds on purpose. They are off by default.
-REFUSED_BEHIND_THE_EDGE = {"CronJob", "PrometheusRule", "ServiceMonitor"}
+# these kinds on purpose. They are off by default. The CronJob is the load all the time,
+# which a tenant may ask for in test (continuousTest). The Deployment is a worker and
+# the Job a migration (S7.5): no service has one yet, see docs/vilna-service-chart.md.
+# The Job of Kafka never renders there, and the sealed password of its users comes with
+# the change that admits the first service to Kafka (docs/kafka.md, "Turn it on").
+REFUSED_BEHIND_THE_EDGE = {
+    "CronJob",
+    "Deployment",
+    "Job",
+    "PrometheusRule",
+    "SealedSecret",
+    "ServiceMonitor",
+}
 
 
 def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
@@ -1609,3 +1768,119 @@ def test_a_service_behind_the_edge_may_write_every_kind_of_its_chart() -> None:
     allowed = {item["kind"] for item in tpt.EDGE_WHITELIST}
     assert rendered - allowed == REFUSED_BEHIND_THE_EDGE
     assert allowed <= rendered
+
+
+def test_only_the_gateway_may_go_to_the_log_store() -> None:
+    """The store has no login, so another tenant needs a decision of the owner."""
+    folder = ROOT / "platform/tenancy/tenants"
+    tenants = [yaml.safe_load(path.read_text())["tenant"] for path in folder.iterdir()]
+    names = [item["name"] for item in tenants if "logs" in item["egress"]]
+    assert names == ["api-gateway"]
+
+
+# ------------------------------------------------------- authorities, TN017
+
+# Made for this test; its key is thrown away.
+CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIBnTCCAUOgAwIBAgIUcRbEnAdwJqoJWxOencfp1Fe41tAwCgYIKoZIzj0EAwIw
+IzEhMB8GA1UEAwwYdGhyb3dhd2F5IHRlc3QgYXV0aG9yaXR5MCAXDTI2MTIyMzIz
+MjcxMloYDzIxMjYxMTI5MjMyNzEyWjAjMSEwHwYDVQQDDBh0aHJvd2F3YXkgdGVz
+dCBhdXRob3JpdHkwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS37Pb3glu15m3t
+ey2ZocxcSzMQihHNsZml7B4uYvbDDBBWeWJGSc1pWFB+4WKDksMBOF6igI8rM3de
+ECv9q+7go1MwUTAdBgNVHQ4EFgQUv05VZ4KNldr92DqFiRAIB50sEK0wHwYDVR0j
+BBgwFoAUv05VZ4KNldr92DqFiRAIB50sEK0wDwYDVR0TAQH/BAUwAwEB/zAKBggq
+hkjOPQQDAgNIADBFAiB8miMVFH16OEzC6MtpXDx4OeDrvBM+bovR/tzkDmFXZQIh
+ALOro+A/4gwQxEZ5sCfzazM+qBp4uZhKFN1VgbI9yvwK
+-----END CERTIFICATE-----
+"""
+SERVER_CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIBijCCATCgAwIBAgIUZq2ZpbvUaX9OmFaxfmPj24mcCOMwCgYIKoZIzj0EAwIw
+GzEZMBcGA1UEAwwQdGhyb3dhd2F5IHNlcnZlcjAgFw0yNjEyMjMyMzMyNThaGA8y
+MTI2MTEyOTIzMzI1OFowGzEZMBcGA1UEAwwQdGhyb3dhd2F5IHNlcnZlcjBZMBMG
+ByqGSM49AgEGCCqGSM49AwEHA0IABL5BYj72ObjgAE+rgDR2Z1fW7yMiYSjMvZQf
+ynqlltDLGBSewKkpZ0O2aIrOqT56FrgrryMobnt2gmDk0IP9IhyjUDBOMB0GA1Ud
+DgQWBBQ/h2zpx/AWWp8liNZAp9EivKl1jzAfBgNVHSMEGDAWgBQ/h2zpx/AWWp8l
+iNZAp9EivKl1jzAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCICBp4biW
+NBFHO8J4mqnPlcIv3eFgrE1CikHtlgYxwOykAiEAyvam7qb1igfOLNojtGORe6tm
+kfuMOWMHODPimCbVhNc=
+-----END CERTIFICATE-----
+"""
+# The same certificate with other bytes behind it in one block.
+_BODY = CERTIFICATE.split("-----\n")[1].removesuffix("-----END CERTIFICATE")
+_BYTES = base64.b64encode(base64.b64decode(_BODY) + b"a private key").decode()
+STUFFED_CERTIFICATE = CERTIFICATE.replace(
+    _BODY, "\n".join(textwrap.wrap(_BYTES, 64)) + "\n"
+)
+NO_CERTIFICATE = "-----BEGIN CERTIFICATE-----\nQUJD\n-----END CERTIFICATE-----\n"
+
+
+def test_openssl_alone_would_accept_a_stuffed_certificate() -> None:
+    assert tpt.CERTIFICATES.fullmatch(STUFFED_CERTIFICATE)
+    context = tpt.ssl.SSLContext(tpt.ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=STUFFED_CERTIFICATE)
+    assert not tpt._is_certificate(STUFFED_CERTIFICATE)
+
+
+def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
+    values = load(ROOT, "platform/tenancy/values.yaml")
+    tenant = load(FIXTURES, "tenants/probe-svc.yaml")["tenant"]
+    tenant = {**tenant, "egress": ["external", "valkey", "valkey-history"]}
+
+    def maps() -> dict[Any, Any]:
+        found = tpt.expected_objects(tenant, values).items()
+        return {key[1:]: item for key, item in found if key[0] == "ConfigMap"}
+
+    assert maps() == {}
+    values["authorities"]["valkey"]["test"] = CERTIFICATE
+    values["authorities"]["kafka"]["test"] = CERTIFICATE
+    found = maps()
+    assert list(found) == [("probe-svc-test", "valkey-ca")]
+    item = found["probe-svc-test", "valkey-ca"]
+    assert item["data"] == {"ca.crt": CERTIFICATE}
+    assert tpt._live_problem(item, item) == ""
+    assert (
+        tpt._live_problem(item, {**item, "data": {}}) == "role, subjects or data differ"
+    )
+
+
+@pytest.mark.parametrize(
+    "change, path",
+    [
+        (lambda d: d["kafka"].update(prod=CERTIFICATE + "x"), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=NO_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=SERVER_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=STUFFED_CERTIFICATE), "kafka.prod"),
+        (lambda d: d["kafka"].update(prod=CERTIFICATE + NO_CERTIFICATE), "kafka.prod"),
+        (
+            lambda d: d["kafka"].update(prod=CERTIFICATE.replace("CERT", "PRIVATE ")),
+            "kafka.prod",
+        ),
+        (lambda d: d["valkey"].pop("test"), "valkey.test"),
+        (lambda d: d.update(other={"test": ""}), "other"),
+    ],
+)
+def test_tn017_only_public_certificates(site: Path, change: Any, path: str) -> None:
+    file = "platform/tenancy/values.yaml"
+    edit(site, file, lambda d: change(d["authorities"]))
+    # The value never gets into the message.
+    message = f"{path} is not a public CA certificate of a known store"
+    assert run_rules(site) == [f"TN017 {file} authorities: {message}"]
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_real_helm_renders_the_authorities_of_the_contract(
+    site: Path, tmp_path: Path
+) -> None:
+    def fill(data: dict[str, Any]) -> None:
+        for by_env in data["authorities"].values():
+            by_env.update(test=CERTIFICATE, prod=CERTIFICATE)
+
+    edit(site, "platform/tenancy/values.yaml", fill)
+    render = tpt.helm_render(str(HELM), subprocess.run, str(tmp_path), KUBE)
+    text = render(
+        "probe-svc", site / "platform/tenancy", TENANT_FILES / "probe-svc.yaml"
+    )
+    names = [d["metadata"]["name"] for d in yaml.safe_load_all(text) if d]
+    assert (names.count("kafka-ca"), names.count("valkey-ca")) == (2, 2)
+    found = tpt.run_check(site, render, [TENANT_FILES])
+    assert [item.render() for item in found if item.rule != "TN012"] == []

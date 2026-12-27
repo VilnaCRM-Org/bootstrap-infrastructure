@@ -1,0 +1,125 @@
+{{- if .Values.enabled }}
+{{- if not .Values.host }}
+{{- fail "host must name the public host of the view" }}
+{{- end }}
+# Radar (https://github.com/skyhook-io/radar), the only file that knows the tool. It has no
+# login of its own: Cloudflare Access and the check in the connector are the login. Every
+# reader has the rights of the account, which Kubernetes enforces. The flags below only
+# hide what those rights refuse in any case, and switch off what calls the internet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cluster-view
+  labels:
+    app.kubernetes.io/name: cluster-view
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cluster-view
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cluster-view
+    spec:
+      serviceAccountName: cluster-view
+      # The token is mounted by hand, with a short life.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: radar
+          image: {{ printf "%s:%s@%s" .Values.image.repository .Values.image.tag .Values.image.digest | quote }}
+          args:
+            - --port=8080
+            - --listen-address=0.0.0.0
+            - --no-browser
+            # Any other public name in the Host header gets 403 (DNS rebinding).
+            - {{ printf "--allowed-hosts=%s" .Values.host | quote }}
+            - --disable-exec
+            - --disable-local-terminal
+            - --disable-helm-write
+            - --disable-self-upgrade
+            - --disable-auto-port-forward
+            - --secret-access=none
+            # Serves /mcp-readonly; /mcp, which has the tools that write, answers 404.
+            - --mcp-read-only
+            - --timeline-storage=memory
+            - --no-version-check
+          env:
+            # Its settings and caches; the root file system is read only.
+            - name: HOME
+              value: /tmp
+            - name: RADAR_POLL
+              value: 'off'
+            - name: RADAR_CLOUD_FUNNEL
+              value: 'off'
+            - name: RADAR_USAGE_REPORTING
+              value: 'off'
+            - name: RADAR_SUBSTRATE_API_ENABLED
+              value: 'false'
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        # The kubelet renews the token; it is valid for one hour.
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+        # In memory, so nothing of it reaches the disk of the node.
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 32Mi
+{{- end }}

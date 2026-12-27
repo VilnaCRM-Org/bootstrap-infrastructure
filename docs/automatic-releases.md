@@ -26,9 +26,8 @@ if not, nothing is merged automatically. The exceptions of the classic protectio
 the release pull request stays open for a person. Without the installation of the App on a service there is no token for it,
 so nothing is opened or merged there.
 
-**`crm` is not ready.** On 2026-12-24 it had no `publish.yml`, no `release.yaml` and none of these rules. Do the settings below
-for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`. The image of `crm` may still lack the files of the last
-release without a refusal ([why](crm-launch.md#not-proven-yet)).
+**`crm` is not ready.** The ruleset `main: code needs a person` and the exception of the App in the classic protection are
+missing there. Do the settings below for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`.
 
 ## What happens after a merge of code
 
@@ -91,7 +90,7 @@ that brings a workflow with the same name starts nothing.
 
 ## The settings
 
-**Do not start before the launch of the service is finished.** Only an administrator of the service can do it. Do steps 1 and 2
+**For `website` do not start before its launch is finished, for `crm` not before step 9 of its [launch](crm-launch.md).** Only an administrator of the service can do it. Do steps 1 and 2
 once for each service; step 3 counts for both. Every command uses this variable, so set it first:
 
 ```bash
@@ -99,7 +98,7 @@ SERVICE=website
 ```
 
 The numbers of rulesets and the state before are those of `website`, read on 2026-12-23. For `crm` use the rulesets that
-step 4 of its launch creates.
+steps 3 and 4 of its launch create.
 
 `vilna-release` (App `6349156`) may skip the review on `main` of the service, and nothing else. **Never** add it to the
 bypass list of `main: checks` (30324018), `main: history` (30324016) or `main: PR only, no direct push` (29735634). They
@@ -152,6 +151,9 @@ jq -n --argjson team "$TEAM_ID" '{
 
    If one of them is wrong, delete the ruleset and stop. Then a person goes on merging the releases.
 
+The kill of an experiment needs two more exceptions, for the flag files. Add them only as
+[Experiments](experiments.md#switch-it-on) says, after its check is required. In the other order the App refuses to merge.
+
 Way back: **first undo step 3 and step 2,** and check that `vilna-release` is gone from the list. Only then delete the
 ruleset `main: code needs a person`. In the other order the key of the App could bring any code to prod.
 
@@ -183,6 +185,10 @@ Way back: remove `vilna-release` there, or the same command with the list that y
 `"apps": ["vilnacrm-app"]`.
 
 ### 3. Switch it on
+
+If the add-on `policy-controller` is in mode `enforce`, the commit of `service-publish.yml` that each service pins must be in
+`platform/signing/workflow-commits.txt`. The automation does not read that list, and the cluster refuses the pods of any other
+release ([image-signatures.md](image-signatures.md)).
 
 ```bash
 gh variable set RELEASE_AUTO_MERGE --body true -R VilnaCRM-Org/bootstrap-infrastructure
@@ -229,6 +235,7 @@ without any person:
 | Merge a release | No | Yes | Yes, that is the purpose |
 | Merge other code to `main` of `website` | No | **Yes: every open pull request with a green `release / Release shape`.** Anybody can open one, the check passes everything that leaves `release.yaml` alone, and no other check is required | No |
 | **Bring any code to prod** | No | **Yes:** merge it, let `website` build and sign it, write its digest to `deploy/prod` | No |
+| Merge flags for up to 5 percent of the users, a new key for all of them, only after step 3 of [Experiments](experiments.md#switch-it-on) | No | No | Yes ([why](experiments.md#what-the-key-of-the-app-can-do-with-flags)) |
 | Push to `main` directly, delete or rewrite it | No | No | No |
 | Push a commit to an open pull request, which a person then merges with it | Yes | Yes | Yes |
 

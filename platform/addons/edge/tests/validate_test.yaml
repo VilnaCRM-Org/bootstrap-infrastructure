@@ -128,9 +128,9 @@ tests:
     asserts:
       - failedTemplate: {errorPattern: "listeners.www needs a hostname and its namespaces"}
   - it: a namespace that Traefik does not watch fails the render
-    set: {gateway: {listeners: {app: {namespaces: [crm]}}}}
+    set: {gateway: {listeners: {app: {namespaces: [other]}}}}
     asserts:
-      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be crm, edge, holding-page, website"}
+      - failedTemplate: {errorPattern: "kubernetesGateway.namespaces must be edge, holding-page, other, website"}
   - it: no environment fails the render
     set: {environment: ""}
     asserts:
@@ -188,6 +188,41 @@ tests:
       - failedTemplate: {errorPattern: "needs gateway.loadNamespaces"}
   - it: the load of a namespace without a listener fails the render
     values: [../values.yaml, ../values-prod.yaml]
-    set: {gateway: {loadNamespaces: [crm]}}
+    set: {gateway: {loadNamespaces: [other]}}
     asserts:
-      - failedTemplate: {errorPattern: "crm has no listener"}
+      - failedTemplate: {errorPattern: "other has no listener"}
+  - it: an access log that keeps unknown fields fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.defaultMode: keep}
+    asserts:
+      - failedTemplate: {errorPattern: "drop every field and header by default"}
+  - it: an access log that keeps unknown headers fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.headers.defaultMode: redact}
+    asserts:
+      - failedTemplate: {errorPattern: "drop every field and header by default"}
+  - it: an access log in text form fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.format: common}
+    asserts:
+      - failedTemplate: {errorPattern: "must write json to stdout only"}
+  - it: an access log in a file fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.filePath: /tmp/access.log}
+    asserts:
+      - failedTemplate: {errorPattern: "must write json to stdout only"}
+  - it: an access log with the path fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.names.RequestPath: keep}
+    asserts:
+      - failedTemplate: {errorPattern: "must not name the field RequestPath"}
+  - it: an access log with the client address fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.names.ClientAddr: keep}
+    asserts:
+      - failedTemplate: {errorPattern: "must not name the field ClientAddr"}
+  - it: an access log with a cookie fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.headers.names.Cookie: redact}
+    asserts:
+      - failedTemplate: {errorPattern: "must not name the header Cookie"}

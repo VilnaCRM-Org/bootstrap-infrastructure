@@ -1,9 +1,10 @@
 # T24 control: the kafka project syncs Job, ConfigMap and SealedSecret.
+# The policy vilna-kafka-tenant reads the service, fixture-t24, from the name.
 # The e2e harness replaces the canonical repo URL with the snapshot URL.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: fixture-t24-kafka
+  name: fixture-t24-test-kafka
   namespace: argocd
 spec:
   project: probe-svc-test-kafka

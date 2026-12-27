@@ -10,7 +10,7 @@ WORKFLOW_PATH = PROJECT_ROOT / ".github" / "workflows" / "k8s-edge-spike.yml"
 MAKEFILE = PROJECT_ROOT / "Makefile"
 DOCS_DIR = PROJECT_ROOT / "docs"
 ACTION_SHA_REF = re.compile(r"^[^@]+@[0-9a-f]{40}$")
-BATTERY_TARGETS = ("test", "test-battery", "ci", "ci-pr", "ci-pr-unprivileged")
+BATTERY_TARGETS = ("test", "test-battery", "ci", "ci-pr")
 ALERT_PATH = PROJECT_ROOT / ".github" / "workflows" / "nightly-failure-alert.yml"
 
 
@@ -67,8 +67,16 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
         "Edge Spike (k3d)",
         "Canary E2E (k3d)",
         "R2 Backup Inventory",
+        "Cloudflare Audit",
+        "Platform Registers",
         "Release PR",
         "Promote",
+        "Cross-service E2E",
+        "Deploy Status",
+        "Runner Minutes",
+        "Experiments Registry",
+        "Shadow Token Rotation",
+        "Nightly Clusters",
     ]
     assert alert["permissions"] == {}
     assert job["permissions"] == {"issues": "write"}

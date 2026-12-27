@@ -1,0 +1,6 @@
+apiVersion: v2
+name: uptime-page
+description: Public uptime page (Gatus) that asks the prod and test hosts through the internet (issue 475). Runs only in the test cluster, refused in prod. Local chart without an upstream.
+type: application
+version: 0.1.0
+appVersion: 5.38.0

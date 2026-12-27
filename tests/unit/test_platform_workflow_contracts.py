@@ -18,13 +18,14 @@ RESTORE_STEP = {
     "uses": DEV_IMAGE_ACTION,
     "with": {"mode": "restore"},
 }
-PLATFORM_VERSIONS_JOBS = ("validate", "comment")
+PLATFORM_VERSIONS_JOBS = ("platform", "comment")
 RENOVATE = ROOT / ".github/renovate.json"
 MAKEFILE = ROOT / "Makefile"
 FULL_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.DOTALL)
 # Read-only: actions: read lets the dev image restore check the PR cache scope.
 PR_WORKFLOW_PERMISSIONS = {"contents": "read", "actions": "read"}
+CANCEL_PULL_REQUESTS = "${{ github.event_name == 'pull_request' }}"
 
 
 def load_pr_checks() -> dict[Any, Any]:
@@ -42,10 +43,9 @@ def steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return job["steps"]
 
 
-def test_c50_triggers_are_pull_request_and_push_main_only() -> None:
+def test_c50_triggers_are_pull_request_only() -> None:
     triggers = load_workflow()[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] is None
     assert "pull_request_target" not in WORKFLOW.read_text(encoding="utf-8")
 
@@ -55,14 +55,14 @@ def test_c50_top_level_permissions_are_read_only() -> None:
     assert workflow["permissions"] == PR_WORKFLOW_PERMISSIONS
     assert workflow["defaults"] == {"run": {"shell": "bash"}}
     concurrency = workflow["concurrency"]
-    assert concurrency["cancel-in-progress"] is True
+    assert concurrency["cancel-in-progress"] == CANCEL_PULL_REQUESTS
     assert "github.workflow" in concurrency["group"]
 
 
 def test_c50_validate_job_is_unprivileged_and_bounded() -> None:
-    job = load_workflow()["jobs"]["validate"]
+    job = load_workflow()["jobs"]["platform"]
     assert "permissions" not in job
-    assert job["timeout-minutes"] == 20
+    assert job["timeout-minutes"] == 40
     first = steps(job)[0]
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
@@ -94,13 +94,13 @@ def test_c50_validate_job_is_unprivileged_and_bounded() -> None:
 def test_c50_comment_job_contract() -> None:
     job = load_workflow()["jobs"]["comment"]
     assert job["permissions"] == {"pull-requests": "write"}
-    assert job["needs"] == "validate"
+    assert job["needs"] == "platform"
     assert job["timeout-minutes"] == 5
     condition = " ".join(job["if"].split())
     for needle in (
         "github.event_name == 'pull_request'",
         "github.event.pull_request.head.repo.full_name == github.repository",
-        "needs.validate.outputs.diff_ready == 'true'",
+        "needs.platform.outputs.diff_ready == 'true'",
     ):
         assert needle in condition
     assert job["env"]["GH_REPO"] == "${{ github.repository }}"
@@ -125,7 +125,7 @@ def test_c50_comment_job_contract() -> None:
 
 
 def test_c50_validate_exposes_diff_ready_to_the_comment_job() -> None:
-    job = load_workflow()["jobs"]["validate"]
+    job = load_workflow()["jobs"]["platform"]
     assert job["outputs"] == {"diff_ready": "${{ steps.summary.outputs.diff_ready }}"}
 
 
@@ -172,6 +172,29 @@ def test_c51_renovate_contract() -> None:
     }
 
 
+def test_c51_a_tag_with_a_build_time_is_compared_by_it() -> None:
+    # semver-coerced reads 19.0-202612070809-minimal-trixie as 19.0.0.
+    config = json.loads(RENOVATE.read_text(encoding="utf-8"))
+    rules = {
+        name: rule["versioning"].removeprefix("regex:").replace("(?<", "(?P<")
+        for rule in config["packageRules"]
+        if "versioning" in rule
+        for name in rule["matchPackageNames"]
+    }
+    pins = yaml.safe_load((ROOT / "platform/versions.yaml").read_text(encoding="utf-8"))
+    tags = {
+        image["name"]: image["tag"]
+        for addon in pins["addons"].values()
+        for image in addon["images"]
+        if re.search(r"-\d{12}-", image["tag"])
+    }
+    assert rules.keys() == tags.keys()
+    for name, tag in tags.items():
+        match = re.fullmatch(rules[name], tag)
+        assert match and f"-{match['build']}-" in tag
+        assert not re.fullmatch(rules[name], re.sub(r"-\d{12}", "", tag))
+
+
 def test_c51_renovate_files_do_not_diverge() -> None:
     assert not (ROOT / "renovate.json").exists()
 
@@ -206,7 +229,8 @@ def test_b52_recipe_runs_ci_and_passes_base_root_only_when_set() -> None:
         "$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),"
         '--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")'
     ) in block
-    assert block.count("--base-root") == 1
+    assert block.count("--base-root") == 2
+    assert "uv run python ./scripts/platform_event_envelope.py \\\n\t\t$(if " in block
     assert "$(COMPOSE) run --rm $(COMPOSE_SERVICE)" in block
 
 
@@ -222,14 +246,13 @@ def load_platform_ci() -> dict[Any, Any]:
 
 
 def load_static_job() -> dict[str, Any]:
-    return load_pr_checks()["jobs"]["static"]
+    return load_pr_checks()["jobs"]["platform"]
 
 
 def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
     workflow = yaml.safe_load(PLATFORM_CI.read_text(encoding="utf-8"))
     triggers = workflow[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] == {
         "types": ["opened", "synchronize", "reopened", "ready_for_review"]
     }
@@ -244,14 +267,14 @@ def test_fr11_platform_ci_triggers_permissions_and_concurrency() -> None:
 def test_fr11_static_job_runs_the_tree_check_in_compose() -> None:
     job = load_static_job()
     assert "permissions" not in job
-    assert job["timeout-minutes"] == 20
+    assert job["timeout-minutes"] == 40
     first = steps(job)[0]
     assert first["uses"].startswith("actions/checkout@")
     assert first["with"] == {"persist-credentials": False}
     runs = [step.get("run") for step in steps(job)]
-    assert steps(job)[1] == RESTORE_STEP
-    assert runs[2:] == [
-        "make start",
+    start = runs.index("make start")
+    assert steps(job)[start - 1] == RESTORE_STEP
+    assert runs[start + 1 : start + 3] == [
         "make test-platform-tree",
         "make test-platform-tenancy",
     ]
@@ -266,7 +289,7 @@ def test_fr11_cluster_job_matrix_and_failure_artifact() -> None:
         " || needs.changes.outputs.cluster == 'true') }}"
     )
     assert job["timeout-minutes"] == 25
-    matrix = {"cluster": ["k3d", "kind"]}
+    matrix = {"cluster": ["k3d"]}
     assert job["strategy"] == {"fail-fast": False, "matrix": matrix}
     assert steps(job)[0]["with"] == {"persist-credentials": False}
     gate = next(s for s in steps(job) if s.get("run") == "make test-platform-cluster")
@@ -324,8 +347,27 @@ def test_canary_workflow_runs_nightly_or_by_hand_without_credentials() -> None:
         assert word not in text, word
 
 
+def test_messaging_drills_run_for_their_paths_without_credentials() -> None:
+    text = PLATFORM_CI.with_name("messaging-e2e.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert set(workflow[True]) == {"pull_request", "workflow_dispatch"}
+    for pattern in workflow[True]["pull_request"]["paths"]:
+        assert (ROOT / pattern.removesuffix("/**")).exists(), pattern
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["messaging_e2e"]
+    assert job["needs"] == "dispatch-guard"
+    assert "github.triggering_actor == github.actor" in job["if"]
+    cluster = steps(load_platform_ci()["jobs"]["cluster"])
+    assert steps(job)[1] == cluster[1], "both install uv in the same way"
+    runs = [step["run"] for step in steps(job) if "run" in step]
+    assert runs[-1] == "make test-platform-messaging"
+    assert all(FULL_SHA.match(s["uses"]) for s in steps(job) if "uses" in s)
+    for word in ("secrets.", "vars.", "AWS_", "id-token", "github.token"):
+        assert word not in text, word
+
+
 def test_fr11_platform_ci_actions_pinned_and_runs_free_of_expressions() -> None:
-    jobs = {**load_platform_ci()["jobs"], "static": load_static_job()}
+    jobs = {**load_platform_ci()["jobs"], "platform": load_static_job()}
     uses = [
         step["uses"]
         for job in jobs.values()
@@ -364,10 +406,15 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
         "scripts/platform_secrets_e2e.py,"
         "scripts/platform_edge.py,scripts/platform_canary_e2e.py,"
         "scripts/platform_admission.py,"
-        "scripts/platform_observability.py'"
+        "scripts/platform_observability.py,"
+        "scripts/platform_local.py,scripts/platform_local_config.py,"
+        "scripts/platform_local_data.py,scripts/platform_budget.py,"
+        "scripts/platform_databases.py,"
+        "scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py'"
     )
     assert f"{include} --fail-under=100" in block
-    assert block.count("$(COMPOSE) run --rm") == 3
+    assert "uv run python ./scripts/platform_databases.py size" in block
+    assert block.count("$(COMPOSE) run --rm") == 4
     text = MAKEFILE.read_text(encoding="utf-8")
     tests = re.search(r"^PLATFORM_TREE_TESTS \?= (.+)$", text, re.MULTILINE)
     assert tests and "tests/unit/test_platform_tenancy.py" in tests.group(1).split()
@@ -380,13 +427,20 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
     assert "tests/unit/test_platform_edge_tls_client.py" in tests.group(1).split()
     assert "tests/unit/test_platform_secrets_e2e.py" in tests.group(1).split()
     assert "tests/unit/test_platform_canary_e2e.py" in tests.group(1).split()
+    assert "tests/unit/test_platform_databases.py" in tests.group(1).split()
 
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 7
-    assert block.count("docker run --rm --network none -v ") == 2
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 16
+    assert block.count("docker run --rm --network none -v ") == 8
+    assert "$(UPTIME_PROXY_IMAGE) /test/proxy_test.sh" in block
     assert "$(VMALERT_TOOL_IMAGE) \\\n\t\tunittest --files=" in block
+    assert "unittest $(OBSERVABILITY_TESTS:%=--files=/rules/%)" in block
+    assert "unittest $(OBSERVABILITY_OPTIONS_TESTS:%=--files=/rules/%)" in block
+    assert "charts/alert-bridge" in block
+    assert "platform_observability.py lint \\\n\t\t--helm" in block
+    assert "platform_budget.py check \\\n\t\t--helm" in block
     assert "scripts/platform_versions.py install-tools" in block
     tree = "platform_tree.py check \\\n\t\t--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
     assert block.count(tree) == 1
@@ -399,6 +453,7 @@ def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> 
     helm = "--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
     assert all(helm in item for item in block.split("platform_tenancy.py check")[1:])
     assert block.count("--catalog-extra tests/fixtures/platform/tenancy/tenants") == 1
+    assert block.count("--catalog-extra tests/fixtures/platform/tenancy/shadow") == 1
     assert "http" not in block and "AWS" not in block
 
 
@@ -419,12 +474,11 @@ def load_library_workflow() -> dict[Any, Any]:
     return {**workflow, "jobs": {"lint-and-test": workflow["jobs"]["lint-and-test"]}}
 
 
-def test_library_chart_triggers_are_pull_request_and_push_main_only() -> None:
+def test_library_chart_triggers_are_pull_request_only() -> None:
     workflow = load_library_workflow()
     assert workflow["name"] == "PR Checks"
     triggers = workflow[True]
-    assert set(triggers) == {"pull_request", "push"}
-    assert triggers["push"] == {"branches": ["main"]}
+    assert set(triggers) == {"pull_request"}
     assert triggers["pull_request"] is None
     text = LIBRARY_WORKFLOW.read_text(encoding="utf-8")
     assert "pull_request_target" not in text
@@ -439,9 +493,9 @@ def test_library_chart_permissions_shell_and_concurrency() -> None:
     assert workflow["concurrency"] == {
         "group": (
             "${{ github.workflow }}-"
-            "${{ github.event.pull_request.number || github.ref }}"
+            "${{ github.event.pull_request.number || github.sha }}"
         ),
-        "cancel-in-progress": True,
+        "cancel-in-progress": CANCEL_PULL_REQUESTS,
     }
 
 
@@ -452,7 +506,8 @@ def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() ->
     assert job["needs"] == "changes"
     assert job["if"] == (
         "${{ !cancelled() && (needs.changes.result != 'success' "
-        "|| needs.changes.outputs.platform == 'true') }}"
+        "|| needs.changes.outputs.platform == 'true' "
+        "|| needs.changes.outputs.components == 'true') }}"
     )
     assert job["name"] == "Lint and test library chart"
     assert job["runs-on"] == "ubuntu-latest"

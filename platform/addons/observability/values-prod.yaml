@@ -2,13 +2,27 @@ enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
-# The canary analysis reads the edge, the alert CanaryNeedsAttention Argo Rollouts.
+# The canary analysis reads the edge, the alert CanaryNeedsAttention Argo Rollouts. The
+# other two have alerts of their own.
 targets:
+  - namespace: argocd
+    ports: [8082]
   - namespace: argo-rollouts
     ports: [8090]
+  - namespace: argo-rollouts-crm
+    ports: [8090]
+  - namespace: cloudflared
+    ports: [2000]
   - namespace: edge
     ports: [9100]
 metrics:
+  clients:
+    - namespace: argo-rollouts
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
+    - namespace: argo-rollouts-crm
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
   retention: 7d
   storage: 10Gi
   resources:
@@ -20,6 +34,20 @@ metrics:
 services:
   - name: website
     namespace: website
+  - name: crm
+    namespace: crm
 # Nobody is notified until the owner step of docs/observability.md is done.
 alertmanager:
   receiver: none
+nodes:
+  count: 3
+tunnel:
+  connectors: 2
+dashboards:
+  enabled: true
+# Off (docs/observability.md, "Probes"). The texts are those of the uptime page.
+probes:
+  targets:
+    - {name: website, url: "https://vilnacrm.com/", contains: 'og:site_name" content="VilnaCRM"'}
+    - {name: website-www, url: "https://www.vilnacrm.com/", contains: 'og:site_name" content="VilnaCRM"'}
+    - {name: app, url: "https://app.vilnacrm.com/", contains: app-runtime-config}

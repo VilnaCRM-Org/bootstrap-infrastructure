@@ -683,3 +683,117 @@ def test_load_pins_refuses_missing_pieces(tmp_path: Path) -> None:
     edit_versions(root, lambda d: d["tools"].pop("cloudflared"))
     with pytest.raises(ValueError, match="no linux-amd64 cloudflared pin"):
         ci.load_pins(root)
+
+
+# ------------------------------------------- API server audit log (issue 698)
+
+
+def test_audit_is_off_by_default() -> None:
+    user_data = ci.render_user_data(spec(), urls())
+    assert ci.AUDIT_POLICY_PATH not in files_of(user_data)
+    assert "kube-apiserver-arg" not in yaml.safe_load(ci.render_k3s_config(spec()))
+    assert ci.render_user_data(spec(api_audit=False), urls()) == user_data
+
+
+@pytest.mark.parametrize("make", [spec, init_spec])
+def test_audit_adds_only_the_policy_and_its_arguments(make: Any) -> None:
+    off, on = make(), make(api_audit=True)
+    config = yaml.safe_load(ci.render_k3s_config(on))
+    assert config.pop("kube-apiserver-arg") == [
+        "audit-policy-file=/etc/rancher/k3s/audit-policy.yaml",
+        "audit-log-path=/var/log/kubernetes/audit/audit.log",
+        "audit-log-maxsize=50",
+        "audit-log-maxbackup=4",
+        "audit-log-maxage=3",
+    ]
+    assert config == yaml.safe_load(ci.render_k3s_config(off))
+    first, second = (ci.render_user_data(on, urls()) for _ in range(2))
+    assert first == second
+    assert len(first.encode()) < ci.MAX_USER_DATA_BYTES
+    plain = ci.render_user_data(off, urls())
+    scans = [ci.scan_user_data(text, [SENTINEL_TOKEN]) for text in (first, plain)]
+    assert scans[0] == scans[1]
+    files = files_of(first)
+    policy = files.pop(ci.AUDIT_POLICY_PATH)
+    assert policy["permissions"] == "0600"
+    assert set(files) == set(files_of(plain))
+    source = (REPO / "scripts" / "k3s_audit_policy.yaml").read_text(encoding="utf-8")
+    assert yaml.safe_load(decode(policy)) == yaml.safe_load(source)
+
+
+def test_audit_log_fits_the_disk_budget_of_a_node() -> None:
+    limits = ci.AUDIT_LOG_LIMITS
+    assert limits["maxsize"] * (limits["maxbackup"] + 1) <= 250
+
+
+def test_audit_policy_never_logs_content_that_may_be_secret() -> None:
+    policy = yaml.safe_load(ci.render_audit_policy())
+    rules = policy["rules"]
+    first = rules[0]
+    assert first["level"] == "Metadata"
+    assert not {"users", "userGroups", "verbs", "namespaces"} & set(first)
+    secret = {("", "secrets"), ("", "serviceaccounts/token")}
+    secret.add(("bitnami.com", "sealedsecrets"))
+    named = {
+        (entry["group"], name)
+        for entry in first["resources"]
+        for name in entry["resources"]
+    }
+    assert named == secret
+    assert {rule["level"] for rule in rules} == {"Metadata", "None", "Request"}
+    (request,) = [rule for rule in rules if rule["level"] == "Request"]
+    assert {(e["group"], *e.get("resources", ["*"])) for e in request["resources"]} == {
+        ("", "namespaces"),
+        ("admissionregistration.k8s.io", "*"),
+        ("argoproj.io", "appprojects"),
+        ("networking.k8s.io", "networkpolicies"),
+        ("rbac.authorization.k8s.io", "*"),
+    }
+    assert rules[-1] == {"level": "Metadata"}
+
+
+def _audit_level(resource: str, verb: str, group: str, name: str) -> str:
+    """Return the level of the first rule that matches a request for a core resource."""
+    for rule in yaml.safe_load(ci.render_audit_policy())["rules"]:
+        kinds = rule.get("resources")
+        if (
+            not rule.get("nonResourceURLs")
+            and (not rule.get("verbs") or verb in rule["verbs"])
+            and (not rule.get("userGroups") or group in rule["userGroups"])
+            and (not rule.get("users") or name in rule["users"])
+            and (
+                not kinds
+                or any(
+                    item["group"] == ""
+                    and resource in item.get("resources", [resource])
+                    for item in kinds
+                )
+            )
+        ):
+            return rule["level"]
+    raise AssertionError("no rule matches")
+
+
+@pytest.mark.parametrize(
+    ("resource", "verb", "level"),
+    [
+        ("secrets", "get", "Metadata"),
+        ("secrets", "list", "Metadata"),
+        # A shell over a WebSocket is a "get" for the API server.
+        ("pods/exec", "get", "Metadata"),
+        ("pods/attach", "get", "Metadata"),
+        ("pods/portforward", "get", "Metadata"),
+        ("pods/proxy", "get", "Metadata"),
+        ("services/proxy", "get", "Metadata"),
+        ("nodes/proxy", "get", "Metadata"),
+        ("pods", "delete", "Metadata"),
+        ("namespaces", "delete", "Request"),
+        ("pods", "get", "None"),
+        ("configmaps", "watch", "None"),
+    ],
+)
+def test_audit_level_for_the_token_of_a_pod(
+    resource: str, verb: str, level: str
+) -> None:
+    user = "system:serviceaccount:crm:default"
+    assert _audit_level(resource, verb, "system:serviceaccounts", user) == level

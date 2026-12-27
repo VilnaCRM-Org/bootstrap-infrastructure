@@ -110,4 +110,37 @@ subjects:
   - kind: ServiceAccount
     name: argo-rollouts-crm
     namespace: {{ .Release.Namespace }}
+{{- if .Values.verify.enabled }}
+---
+# For the CronJob inconclusive-reaper of templates/verify.yaml, and nothing else (S37.4).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: inconclusive-reaper
+  namespace: {{ $target }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [rollouts]
+    verbs: [get, list]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts/status]
+    verbs: [patch]
+  - apiGroups: [argoproj.io]
+    resources: [analysisruns]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: inconclusive-reaper
+  namespace: {{ $target }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: inconclusive-reaper
+subjects:
+  - kind: ServiceAccount
+    name: inconclusive-reaper
+    namespace: {{ .Release.Namespace }}
+{{- end }}
 {{- end }}

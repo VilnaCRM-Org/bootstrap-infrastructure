@@ -1,0 +1,29 @@
+# Runs on the staged chart: `python scripts/platform_bundle.py stage --out <dir>`.
+suite: one component per release
+templates: [templates/guard.yaml]
+release: {name: edge, namespace: edge}
+tests:
+  - it: accepts one component in its own namespace
+    set: {admission-policies.enabled: true}
+    release: {name: x, namespace: admission-policies}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: refuses a release without a component
+    asserts:
+      - failedTemplate: {errorPattern: "turn on exactly one component per release, not 0"}
+  - it: refuses two components
+    set: {edge.enabled: true, replicator.enabled: true}
+    asserts:
+      - failedTemplate: {errorPattern: "not 2 \\(edge, replicator\\)"}
+  - it: refuses another namespace
+    set: {replicator.enabled: true}
+    asserts:
+      - failedTemplate: {errorPattern: "must be installed in the namespace replicator, not edge"}
+  - it: refuses a name that is no component
+    set: {egde: true}
+    asserts:
+      - failedTemplate: {errorPattern: "egde is no component"}
+  - it: refuses a registry when an image still comes from outside
+    set: {edge.enabled: true, global.imageRegistry: registry.example}
+    asserts:
+      - failedTemplate: {errorPattern: "these images are not from there: .*traefik"}

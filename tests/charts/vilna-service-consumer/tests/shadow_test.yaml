@@ -1,0 +1,125 @@
+suite: shadow canary (S37.4, S37.7)
+templates:
+  - templates/all.yaml
+values:
+  - ../values/valid/shadow.yaml
+release: {name: website, namespace: website-test}
+tests:
+  - it: without the switch nothing of it is rendered
+    set: {vilna-service.canary.shadow.enabled: false}
+    asserts:
+      - containsDocument: {kind: HTTPRoute, apiVersion: gateway.networking.k8s.io/v1, name: website-shadow, any: true}
+        not: true
+      - containsDocument: {kind: HTTPRoute, apiVersion: gateway.networking.k8s.io/v1, name: website-qa, any: true}
+        not: true
+      - containsDocument: {kind: AnalysisTemplate, apiVersion: argoproj.io/v1alpha1, name: shadow-verify, any: true}
+        not: true
+      - containsDocument: {kind: ConfigMap, apiVersion: v1, name: website-smoke, any: true}
+        not: true
+  - it: without the switch the Rollout begins with the steps of the service
+    set: {vilna-service.canary.shadow.enabled: false}
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal: {path: "spec.strategy.canary.steps[0]", value: {setWeight: 20}}
+      - notExists: {path: "spec.template.spec.containers[0].env"}
+  - it: one pod is verified before the first visitor
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal: {path: "spec.strategy.canary.steps[0]", value: {setCanaryScale: {replicas: 1}}}
+      - equal: {path: "spec.strategy.canary.steps[1].analysis.templates", value: [{templateName: shadow-verify}]}
+      - equal: {path: "spec.strategy.canary.steps[2]", value: {setCanaryScale: {weight: 20}}}
+      - equal: {path: "spec.strategy.canary.steps[3]", value: {setWeight: 20}}
+      # After the first weight only, and once.
+      - equal: {path: "spec.strategy.canary.steps[4]", value: {setCanaryScale: {matchTrafficWeight: true}}}
+      - lengthEqual: {path: spec.strategy.canary.steps, count: 8}
+      # The plugin changes the weights of the visitors' route only.
+      - equal: {path: 'spec.strategy.canary.trafficRouting.plugins["argoproj-labs/gatewayAPI"].httpRoute', value: website}
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: VILNA_IMAGE_DIGEST, value: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  - it: steps without a weight keep the default scale
+    set: {vilna-service.canary.steps: [{pause: {}}], vilna-service.analysis.enabled: false}
+    documentSelector: {path: kind, value: Rollout}
+    asserts:
+      - equal: {path: "spec.strategy.canary.steps[2]", value: {setCanaryScale: {matchTrafficWeight: true}}}
+      - lengthEqual: {path: spec.strategy.canary.steps, count: 4}
+  - it: visitors cannot send the internal headers
+    documentSelector: {path: "spec.rules[0].backendRefs[1].name", value: website-canary}
+    asserts:
+      - isKind: {of: HTTPRoute}
+      - equal:
+          path: "spec.rules[0].filters[0].requestHeaderModifier.remove"
+          value: [X-Internal, x-vilna-shadow, x-vilna-shadow-verified, x-vilna-synthetic, x-vilna-variant]
+      - lengthEqual: {path: "spec.rules[0].backendRefs", count: 2}
+  - it: the shadow route asks the guard first, reaches only the canary and is never cached
+    documentSelector: {path: metadata.name, value: website-shadow}
+    asserts:
+      - equal: {path: "spec.rules[0].backendRefs", value: [{group: "", kind: Service, name: website-canary, port: 8080}]}
+      - equal:
+          path: "spec.rules[0].filters"
+          value:
+            # First, so that a refusal of the guard has them too.
+            - type: ResponseHeaderModifier
+              responseHeaderModifier: {set: [{name: X-Frame-Options, value: DENY}, {name: Cache-Control, value: no-store}]}
+            - {type: ExtensionRef, extensionRef: {group: traefik.io, kind: Middleware, name: shadow-guard}}
+            - type: RequestHeaderModifier
+              requestHeaderModifier: {remove: [X-Internal, x-vilna-shadow, x-vilna-shadow-verified, x-vilna-synthetic]}
+      - lengthEqual: {path: "spec.rules[0].matches", count: 4}
+      # Both headers together count as shadow, on every path of the service.
+      - equal:
+          path: "spec.rules[0].matches[1]"
+          value:
+            path: {type: Exact, value: /app}
+            headers:
+              - {type: RegularExpression, name: X-Vilna-Shadow, value: .+}
+              - {type: RegularExpression, name: X-Vilna-Synthetic, value: .+}
+  - it: the synthetic route reaches only stable and forces no variant
+    documentSelector: {path: metadata.name, value: website-qa}
+    asserts:
+      - equal: {path: "spec.rules[0].backendRefs", value: [{group: "", kind: Service, name: website, port: 8080}]}
+      - equal: {path: "spec.rules[0].filters[1].extensionRef.name", value: synthetic-guard}
+      - contains: {path: "spec.rules[0].filters[2].requestHeaderModifier.remove", content: x-vilna-variant}
+      - notContains:
+          path: "spec.rules[0].matches[0].headers"
+          content: {type: RegularExpression, name: X-Vilna-Shadow, value: .+}
+  - it: every other metric says how many errors end it
+    documentSelector: {path: metadata.name, value: error-rate}
+    asserts:
+      - equal: {path: "spec.metrics[0].consecutiveErrorLimit", value: 4}
+  - it: both checks must pass, and a GitHub without an answer pauses
+    documentSelector: {path: metadata.name, value: shadow-verify}
+    asserts:
+      - lengthEqual: {path: spec.metrics, count: 2}
+      - equal: {path: "spec.metrics[0].inconclusiveLimit", value: 0}
+      - equal: {path: "spec.metrics[0].failureLimit", value: 0}
+      - equal: {path: "spec.metrics[0].consecutiveErrorLimit", value: 4}
+      - equal: {path: "spec.metrics[1].consecutiveErrorLimit", value: 4}
+      - equal: {path: "spec.metrics[1].failureLimit", value: 0}
+      - equal:
+          path: 'spec.metrics[0].provider.plugin["vilnacrm/github-verify"]'
+          value:
+            repository: VilnaCRM-Org/website
+            imageDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            rollout: website
+            profile: test
+            deadline: 20m
+      - contains:
+          path: "spec.metrics[1].provider.job.spec.template.spec.containers[0].env"
+          content: {name: SMOKE_TARGET, value: "http://website-canary.website-test.svc.cluster.local:8080"}
+      - contains:
+          path: "spec.metrics[1].provider.job.spec.template.spec.containers[0].env"
+          content: {name: SMOKE_HEADERS, value: '{"Content-Type":"text/html","X-Vilna-Image-Digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'}
+      # Not the label of the load, whose pods may reach only the edge.
+      - notExists: {path: 'spec.metrics[1].provider.job.spec.template.metadata.labels["vilna.io/egress-synthetic-load"]'}
+  - it: Kubernetes replaces no variable in the text of the smoke test
+    set: {vilna-service.canary.shadow.smoke.content: "US$$ 5 $(SMOKE_HOST)"}
+    documentSelector: {path: metadata.name, value: shadow-verify}
+    asserts:
+      - contains:
+          path: "spec.metrics[1].provider.job.spec.template.spec.containers[0].env"
+          content: {name: SMOKE_CONTENT, value: "US$$$$ 5 $$(SMOKE_HOST)"}
+  - it: prod names its own profile
+    release: {name: website, namespace: website}
+    documentSelector: {path: metadata.name, value: shadow-verify}
+    asserts:
+      - equal: {path: 'spec.metrics[0].provider.plugin["vilnacrm/github-verify"].profile', value: prod}

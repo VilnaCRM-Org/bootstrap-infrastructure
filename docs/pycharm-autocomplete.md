@@ -1,7 +1,7 @@
 # PyCharm Autocomplete with the Docker Workspace
 
 This repository ships with a Docker environment that already contains the Pulumi
-CLI, the Python SDKs, and linting tools. You can point PyCharm at this container
+CLI, the Python packages of the scripts, and linting tools. You can point PyCharm at this container
 to obtain autocomplete without installing Python packages locally. A fallback
 local virtual environment workflow is included for developers who prefer to keep
 an interpreter on disk.
@@ -26,7 +26,7 @@ an interpreter on disk.
    ```
 
    This is helpful if you want to verify that the Pulumi CLI and Python packages
-   are available (`pulumi version`, `python -c "import pulumi"`).
+   are available (`pulumi version`, `python -c "import yaml"`).
 
 ## 2. Attach PyCharm to the Docker interpreter (recommended)
 
@@ -50,8 +50,7 @@ manually.
 
 If you cannot use Docker on your machine, you can still create a local virtual
 environment mirroring the container dependencies. Keep it outside the checkout
-so bind mounts and file watches never hide or replace the interpreter that
-Pulumi Automation uses.
+so bind mounts and file watches never hide or replace the interpreter.
 
 ```bash
 export UV_PROJECT_ENVIRONMENT="${HOME}/.venvs/bootstrap-infrastructure"
@@ -75,9 +74,10 @@ When adding the interpreter in PyCharm, select the explicit environment path:
 
 ## 4. Verify autocomplete
 
-Open (or create) a Pulumi program file, for example `pulumi/__main__.py`, and
-type `pulumi.` or `pulumi_aws.`. You should see resource suggestions. If
-completions fail to appear:
+Open a script, for example `scripts/promote.py`, and type `json.`. You should see
+suggestions. The two Pulumi projects have their own virtual environments: after
+`pulumi install`, select `pulumi/clusters/venv` as the interpreter to edit that
+program. If completions fail to appear:
 
 - Confirm the interpreter (Docker or local venv) is selected in the PyCharm
   status bar.

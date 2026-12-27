@@ -49,7 +49,7 @@ the network policies, throwaway passwords, no Pooler, a shorter wait of 65 s bef
 | A database that accepts no connection | **Failed, as it must.** `FAIL gateway`, the other two `PASS`, exit code 1, scratch cluster deleted |
 | A target from before the first backup | **Failed, as it must.** `no restored cluster after 3 minutes`, exit code 1, scratch cluster deleted |
 | `check` by hand through two `port-forward` | **Passed**, exit code 0; with a wrong password for `users` it **failed** with exit code 1. `port-forward` ends after each connection, so the runbook starts it in a loop |
-| A restore by hand to `pg-restore` (`docs/runbooks/postgresql-restore.md`) | Without the two policies of the runbook it **failed**: the new pod reaches no object store. With them it was healthy after 53 s, and `clients` (50,000 rows), `sessions` (1,000) and `users` (2,000) had the checksums of the source |
+| A restore by hand to `pg-restore` (by a manifest; the add-on now does it, `docs/runbooks/postgres-restore.md`) | Without the two policies of the runbook it **failed**: the new pod reaches no object store. With them it was healthy after 53 s, and `clients` (50,000 rows), `sessions` (1,000) and `users` (2,000) had the checksums of the source |
 
 The first run found two faults, both fixed: a new pod is let through the network policies only after some seconds, so the first
 connections were refused. The reader and the calls of the Kubernetes API now try again for up to 30 seconds.

@@ -1,0 +1,12 @@
+apiVersion: v2
+name: databases
+description: In-cluster PostgreSQL (E2, issue 314). CloudNativePG operator, Barman Cloud plugin, cluster `pg` and its Pooler. Umbrella over the vendored upstream cloudnative-pg chart pinned in platform/versions.yaml.
+type: application
+version: 0.30.0
+annotations:
+  vilnacrm.io/upstream-sha256: 993da831f6ef8dd38b8d22da88a4c21fc4d5a520c02a1ceee4cde4f593e77c3c
+dependencies:
+  - name: cloudnative-pg
+    version: 0.30.0
+    repository: https://cloudnative-pg.github.io/charts
+    condition: enabled

@@ -285,6 +285,13 @@ def test_the_state_comes_only_from_the_located_run() -> None:
     assert store["if"] == "${{ always() }}"
 
 
+def test_the_gates_of_the_suites_are_variables_of_the_owner() -> None:
+    given = next(item for item in STEPS if item.get("id") == "select")["env"]
+    for name in ("DEPLOYED_VERIFY_REQUIRED", "CROSS_SERVICE_E2E_REQUIRED"):
+        assert given[name] == "${{ vars." + name + " }}"
+        assert f'"{name}"' in (ROOT / "scripts/promote.py").read_text(encoding="utf-8")
+
+
 def test_values_reach_scripts_only_through_the_environment() -> None:
     for item in [item for job in JOBS.values() for item in job.get("steps", [])]:
         assert "${{" not in item.get("run", "")
@@ -345,11 +352,16 @@ def test_every_verdict_is_settled_with_the_key() -> None:
     assert job["if"] == (
         f"{GUARDED} && needs.watch.outputs.verdict != '' && {SAME_ACTOR}"
     )
-    for name in ("commit", "verdict"):
+    for name in ("commit", "verdict", "first", "last", "gone"):
         output = JOBS["watch"]["outputs"][name]
         assert output == f"${{{{ steps.watch.outputs.{name} }}}}"
         value = job["steps"][-1]["env"][name.upper()]
         assert value == f"${{{{ needs.watch.outputs.{name} }}}}"
+    # The times go through the environment too; empty is a run without times.
+    run = job["steps"][-1]["run"]
+    for name in ("first", "last", "gone"):
+        assert f'--{name} "${name.upper()}"' in run
+    assert "${{" not in run
     assert job["environment"] == "release"
     assert job["permissions"] == {"contents": "read"}
     mint = PROMOTE["steps"][3]

@@ -102,6 +102,8 @@ def test_a_person_merges_until_the_owner_switches_it_on() -> None:
     last = steps("open")[-1]
     assert last["env"]["AUTO_MERGE"] == "${{ vars.RELEASE_AUTO_MERGE }}"
     assert '--auto-merge "$AUTO_MERGE"' in last["run"]
+    assert last["env"]["LINK_CHECKS"] == "${{ vars.RELEASE_LINK_CHECKS }}"
+    assert '--link-checks "$LINK_CHECKS"' in last["run"]
 
 
 def test_the_job_outlives_the_wait_for_the_check() -> None:

@@ -14,9 +14,12 @@ import pytest
 import yaml
 from test_platform_tree_support import ROOT, load, pt
 
+pe = importlib.import_module("platform_edge")
+
 pa = importlib.import_module("platform_admission")
 tpt = importlib.import_module("platform_tenancy")
 ce = importlib.import_module("platform_canary_e2e")
+pg = importlib.import_module("platform_guardrails")
 HELM = shutil.which("helm")
 ADDON = "platform/addons/admission-policies"
 # Reviewed older k6 images: image -> the library chart version that still runs it. When
@@ -50,6 +53,13 @@ class Cluster:
             for case in pa.cases()
             if case.user == pa.JOB_CONTROLLER and not case.policy
         }
+        # Only Argo CD is refused with these; the same object of another account passes.
+        self.of_argocd = {
+            key(case.object) for case in pa.cases() if case.policy == pa.DATA_POLICY
+        }
+        self.verdicts |= dict.fromkeys(self.of_argocd, pa.DATA_POLICY)
+        # A service namespace has the tier label; the holding page and others do not.
+        self.tiers = {"website", "website-test"}
         self.route_namespaces = load(ROOT, f"{ADDON}/values.yaml")["routeSecrets"]
         self.secrets: dict[str, str] = {}
         for namespace in ("website", "website-test"):
@@ -61,13 +71,19 @@ class Cluster:
         self.verdicts[key(pa.opaque("holding-page"))] = pa.ROUTE_POLICY
         for policy, item in pa._tenancy_probes("holding-page"):
             self.verdicts[key(item)] = policy
+        for namespace in ("default", "argocd", "service"):
+            policy, item = pa._platform_probe(namespace)
+            self.verdicts[key(item)] = policy
         probe = {"image": f"example.invalid/{pa.PROBE}{pa.DIGEST}"}
         self.verdicts[key(pa.load_job(container=probe))] = pa.JOB_POLICY
         # Namespaces where Argo Rollouts has no Role.
         self.without_role = {"website"}
         self.relabel = pa.IMAGE_POLICY
         self.debug = pa.IMAGE_POLICY
+        self.keeps = True
         self.namespaces = ["website", "website-test"]
+        self.ending: set[str] = set()
+        self.left_out = ["holding-page", "kube-system"]
         self.live: dict[str, list[Any]] = {
             name: [] for name in (*self.namespaces, "holding-page")
         }
@@ -88,8 +104,12 @@ class Cluster:
             code, err = 1, "Unable to connect to the server"
         elif "create namespace" in joined:
             self.namespaces.append(argv[-1])
+        elif "label namespace" in joined:
+            assert argv[-1] == pa.SERVICE_LABEL
+            self.tiers.add(argv[-2])
         elif "delete namespace" in joined:
             self.namespaces.remove(argv[-1])
+            self.tiers.discard(argv[-1])
         elif " get " in joined:
             out = self.get(argv, joined)
         elif "--raw" in argv:
@@ -100,14 +120,29 @@ class Cluster:
 
     def get(self, argv: list[str], joined: str) -> str:
         if "get namespaces" in joined:
-            # The holding page has no tier label.
-            names = [
-                n for n in self.namespaces if "-l" not in argv or n != "holding-page"
+            names = [n for n in self.namespaces if "-l" not in argv or n in self.tiers]
+            stamp = {"deletionTimestamp": "2026-12-24T20:05:00Z"}
+            items = [
+                {"metadata": {"name": n, **(stamp if n in self.ending else {})}}
+                for n in names
             ]
-            return json.dumps({"items": [{"metadata": {"name": n}} for n in names]})
+            return json.dumps({"items": items})
         if "get validatingadmissionpolicies" in joined:
-            names = self.route_namespaces["namespaces"]
-            selector = {"matchExpressions": [{"values": names}]}
+            key, names = (
+                "kubernetes.io/metadata.name",
+                self.route_namespaces["namespaces"],
+            )
+            expressions = [{"key": key, "operator": "In", "values": names}]
+            if pa.PLATFORM_IMAGE_POLICY in argv:
+                expressions = [
+                    {
+                        "key": "vilna.io/tier",
+                        "operator": "NotIn",
+                        "values": ["service"],
+                    },
+                    {"key": key, "operator": "NotIn", "values": self.left_out},
+                ]
+            selector = {"matchExpressions": expressions}
             constraints = {"namespaceSelector": selector}
             return json.dumps({"spec": {"matchConstraints": constraints}})
         space = argv[argv.index("--namespace") + 1]
@@ -129,6 +164,10 @@ class Cluster:
         return self.answer(self.debug if foreign else "", "Pod")
 
     def dry_run(self, argv: list[str], text: str | None) -> tuple[int, str]:
+        if pa.KEPT_NAMESPACE in argv:
+            annotated = " ".join(self.calls)
+            free = not self.keeps or pa.APPROVED in annotated
+            return self.answer("" if free else pa.STATEFUL_POLICY, "Namespace")
         if text is None:
             bad = f"{tpt.LOAD_LABEL}=true" in argv
             return self.answer(self.relabel if bad else "", "Pod")
@@ -139,7 +178,10 @@ class Cluster:
         policy = self.verdicts.get(key(item), "")
         if user == pa.JOB_CONTROLLER and key(item) in self.of_jobs:
             policy = ""
-        assert user in ("", pa.ROLLOUTS_USER, pa.JOB_CONTROLLER)
+        if user != pa.ARGOCD and key(item) in self.of_argocd:
+            policy = ""
+        controllers = (pa.JOB_CONTROLLER, pa.CRON_CONTROLLER)
+        assert user in ("", pa.ROLLOUTS_USER, pa.ARGOCD, *controllers)
         if (
             user == pa.ROLLOUTS_USER
             and item["metadata"]["namespace"] in self.without_role
@@ -200,6 +242,11 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies = {pa.RBAC_POLICY, pa.IPS_POLICY, pa.ROUTE_POLICY}
     policies |= {pa.HOLDING_RBAC_POLICY, pa.HOLDING_IPS_POLICY}
     policies |= {pa.IMAGE_POLICY, pa.HOLDING_IMAGE_POLICY, pa.JOB_POLICY}
+    policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
+    policies |= {pa.PLATFORM_IMAGE_POLICY}
+    policies |= {pa.CRON_POLICY, pa.routes.ROUTE_POLICY}
+    policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
+    policies |= {pa.PLATFORM_IMAGE_POLICY}
     assert {case.policy for case in cases} == {"", *policies}
 
 
@@ -241,7 +288,7 @@ def test_the_e2e_lends_the_holding_page_a_namespace_only_when_it_has_none(
     cluster.namespaces.append("holding-page")
     assert cluster.main("e2e") == 0
     assert "holding-page" in cluster.namespaces
-    assert not [call for call in cluster.calls if "te namespace" in call]
+    assert not [call for call in cluster.calls if "te namespace holding" in call]
 
 
 def test_the_lent_namespace_is_removed_after_a_failure(capsys: Any) -> None:
@@ -377,6 +424,18 @@ def test_the_review_changes_nothing(capsys: Any) -> None:
     assert "checked 2 objects in website-test" in capsys.readouterr().out
 
 
+def test_the_probe_pods_run_the_image_of_the_repository_of_their_service() -> None:
+    """The image policy refuses another image, and then no other policy answers."""
+    for path in sorted((ROOT / pt.TENANTS_DIR).glob("*.yaml")):
+        tenant = load(ROOT, f"{pt.TENANTS_DIR}/{path.name}")["tenant"]
+        name = tenant["name"]
+        repository = f"{name}-service" if tenant.get("gateway") else name
+        for namespace in (name, f"{name}-test"):
+            probes = dict(pa._tenancy_probes(namespace))
+            image = probes[pa.POD_POLICY]["spec"]["containers"][0]["image"]
+            assert image == f"ghcr.io/vilnacrm-org/{repository}{pa.DIGEST}"
+
+
 def test_the_review_needs_active_policies_and_labelled_namespaces(capsys: Any) -> None:
     cluster = Cluster("Audit")
     cluster.verdicts = {}
@@ -403,6 +462,93 @@ def test_every_environment_denies() -> None:
         assert (values["mode"], values["images"]["mode"]) == ("Deny", "Deny")
 
 
+def test_the_kafka_policy_is_on_in_our_clusters_and_off_for_a_client() -> None:
+    base = load(ROOT, f"{ADDON}/values.yaml")
+    assert base["kafkaTenant"] == {"enabled": False}
+    for env in pt.ENVIRONMENTS:
+        values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
+        assert values["kafkaTenant"] == {"enabled": True}, env
+
+
+def test_what_could_block_a_running_service_only_warns_in_test_and_prod() -> None:
+    base = load(ROOT, f"{ADDON}/values.yaml")
+    for env in pt.ENVIRONMENTS:
+        values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
+        want = "Deny" if env == "local" else "Audit"
+        assert values["hygiene"]["mode"] == want
+        assert values["platformImages"]["mode"] == want
+        assert values["statefulDelete"]["mode"] == want
+        # Only kind needs a second namespace whose images nobody checks.
+        left_out = ["local-path-storage"] if env == "local" else []
+        assert values["platformImages"]["systemNamespaces"] == left_out
+
+
+def test_the_only_exempt_platform_image_is_the_redis_of_argocd() -> None:
+    """When the add-on leaves ECR, this fails until the exemption is gone too."""
+    values = load(ROOT, f"{ADDON}/values.yaml")["platformImages"]
+    pins = load(ROOT, "platform/versions.yaml")["addons"]
+    refs = [
+        f"{image['name']}:{image['tag']}@{image['digest']}"
+        for addon in pins.values()
+        for image in addon["images"]
+        if ".aws" in image["name"].partition("/")[0]
+    ]
+    assert values["exemptions"] == refs == [pa.ARGOCD_REDIS]
+
+
+def test_the_review_tries_the_settings_of_a_live_pod(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    live = pa._writable("website")
+    spec = live["spec"]
+    spec |= {"nodeName": "n", "priority": 1, "volumes": [{"name": "t"}]}
+    spec["containers"][0]["volumeMounts"] = [{"name": "t", "mountPath": "/t"}]
+    spec["ephemeralContainers"] = [{"name": "d", "image": pa.OWN_IMAGE}]
+    cluster.pods["website"] = [live]
+    assert cluster.main("review") == 1
+    err = capsys.readouterr().err
+    assert "violation: website/Pod/admission-probe: " in err
+    assert pa.POD_POLICY in err
+
+
+def test_the_review_covers_the_images_of_the_platform(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    cluster.namespaces += ["argocd", "kube-system", "local-path-storage"]
+    cluster.left_out.append("local-path-storage")
+    policy, bad = pa._platform_probe("argocd")
+    live = {**bad, "metadata": {"name": "redis", "namespace": "argocd"}}
+    cluster.pods["argocd"] = [live]
+    assert cluster.main("review") == 1
+    captured = capsys.readouterr()
+    assert "violation: argocd/Pod/redis: " in captured.err
+    assert policy in captured.err
+    # What the live policy leaves out is named, so a wrong entry there shows.
+    for namespace in ("kube-system", "local-path-storage"):
+        assert f"vilna-platform-images leaves out {namespace}" in captured.out
+        assert f"pods in {namespace}" not in captured.out
+
+
+def test_the_review_checks_a_namespace_with_the_name_of_the_tier(capsys: Any) -> None:
+    """`service` in the selector is the value of a label, not a namespace."""
+    cluster = Cluster("Audit")
+    cluster.namespaces.append("service")
+    _, bad = pa._platform_probe("service")
+    cluster.pods["service"] = [bad]
+    assert cluster.main("review") == 1
+    assert "violation: service/Pod/" in capsys.readouterr().err
+
+
+def test_the_review_skips_a_namespace_that_is_being_deleted(capsys: Any) -> None:
+    """Such a namespace refuses every new pod, also the probe of the review."""
+    cluster = Cluster("Audit")
+    cluster.namespaces += ["argocd", "databases-test"]
+    cluster.ending = {"databases-test"}
+    assert cluster.main("review") == 0
+    out = capsys.readouterr().out
+    assert "databases-test is being deleted; not checked" in out
+    assert "pods in databases-test" not in out
+    assert "pods in argocd" in out
+
+
 def test_the_listed_images_are_the_ones_that_run_there() -> None:
     """A new digest of a chart must reach the policy in the same change."""
     images = load(ROOT, f"{ADDON}/values.yaml")["images"]
@@ -420,16 +566,26 @@ def test_only_the_disposable_clusters_admit_the_images_of_the_e2e() -> None:
     pins = load(ROOT, "platform/versions.yaml")["addons"]["edge"]["images"]
     stand_in = f"docker.io/library/traefik@{pins[0]['digest']}"
     local = load(ROOT, f"{ADDON}/values-local.yaml")["images"]
+    template = pa.routes.route_job()["spec"]["template"]
+    (client,) = template["spec"]["containers"]
     # The images of the load stay those of test and prod.
     assert local == {
         "mode": "Deny",
         "services": [tpt._probe_image(ROOT), stand_in],
+        "routes": {"images": [client["image"]], "command": client["command"]},
     }
-    # The live clusters may change the mode of the images and nothing else.
-    for env in ("test", "prod"):
-        assert not {*load(ROOT, f"{ADDON}/values-{env}.yaml").get("images", {})} - {
-            "mode"
-        }
+    # Prod may change the mode of the images and nothing else. Test also admits the
+    # contract test of the backend services, by digest (docs/backend-launch.md).
+    images = {
+        env: load(ROOT, f"{ADDON}/values-{env}.yaml")["images"]
+        for env in ("test", "prod")
+    }
+    assert not {*images["prod"]} - {"mode"}
+    assert not {*images["test"]} - {"mode", "services"}
+    assert images["test"]["services"] == [
+        "docker.io/schemathesis/schemathesis@sha256:"
+        "ddf8b3c9e0b3ee7edfa65dad4d0c0e05c53fb5d92f99db379d40da01883474c7"
+    ]
 
 
 @pytest.mark.parametrize("mode", ["Audit", "Deny"])
@@ -485,9 +641,9 @@ def test_each_rollouts_controller_is_bound_where_its_rbac_puts_it() -> None:
     bindings = {
         item["account"].split("/")[0]: item["namespaces"]
         for item in load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
-        if "namespaces" in item
+        if item["name"] == "argo-rollouts-workloads"
     }
-    assert set(bindings) == {"argo-rollouts", "argo-rollouts-crm"}
+    assert set(bindings) == set(pt.ROLLOUTS_SERVICES)
     for addon, namespaces in bindings.items():
         pins = load(ROOT, f"platform/rbac/{addon}.yaml")
         found = {
@@ -500,19 +656,97 @@ def test_each_rollouts_controller_is_bound_where_its_rbac_puts_it() -> None:
         assert set(namespaces) == found, addon
 
 
+def test_sealed_secrets_is_bound_where_its_rbac_puts_it() -> None:
+    values = load(ROOT, f"{ADDON}/values.yaml")
+    bindings = {
+        item["account"]: item["namespaces"]
+        for item in values["platformBindings"]
+        if "namespaces" in item
+        and item["name"]
+        not in ("argo-rollouts-workloads", "edge-traefik", "gateway-endpointslices")
+    }
+    backends = {f"{name}{end}" for name in pt.SEALED_SERVICES for end in ("", "-test")}
+    measured = {*backends, "api-gateway", "api-gateway-test"}
+    assert {name: set(item) for name, item in bindings.items()} == {
+        "sealed-secrets/sealed-secrets-controller": backends,
+        "observability/victoria-metrics-operator": measured,
+        "observability/vmagent": measured,
+    }
+    # Traefik reads the Secrets of the route namespaces, so none is unsealed there, and
+    # it may be bound nowhere else.
+    routes = values["routeSecrets"]["namespaces"]
+    assert not backends & set(routes)
+    traefik = [
+        item["namespaces"]
+        for item in values["platformBindings"]
+        if item["name"] == "edge-traefik"
+    ]
+    assert traefik == [routes, routes]
+    for env in pt.ENVIRONMENTS:
+        pins = load(ROOT, "platform/rbac/sealed-secrets.yaml")[env]
+        found = {item["metadata"]["namespace"] for item in pins} & backends
+        end = "" if env == "prod" else "-test"
+        want = {f"{name}{end}" for name in pt.SEALED_SERVICES}
+        assert found == (set() if env == "local" else want), env
+        chart = load(ROOT, f"platform/addons/sealed-secrets/values-{env}.yaml")
+        listed = chart.get("sealed-secrets", {}).get("additionalNamespaces", [])
+        assert set(listed) & backends == found, env
+
+
+GATEWAY_ACCESS = "api-gateway-access"
+GATEWAY_SECRETS = "api-gateway-secrets"
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_gateway_finds_the_pods_of_its_own_environment(env: str) -> None:
+    end = "" if env == "prod" else "-test"
+    values = load(ROOT, f"platform/addons/{GATEWAY_ACCESS}/values-{env}.yaml")
+    behind = {
+        f"{path.stem}{end}"
+        for path in (ROOT / "platform/tenancy/tenants").glob("*.yaml")
+        if load(path.parent, path.name)["tenant"]["ingress"]["from"] == "api-gateway"
+    }
+    assert set(values["upstreams"]) == behind
+    assert values["gatewayNamespace"] == f"api-gateway{end}"
+    admitted = {
+        item["account"]: item["namespaces"]
+        for item in load(ROOT, f"{ADDON}/values.yaml")["platformBindings"]
+        if item["name"] == "gateway-endpointslices"
+    }
+    assert set(admitted[f"api-gateway{end}/iam-gateway"]) == behind
+    assert len(admitted) == 2
+
+
+def test_the_gateway_lists_no_secret_and_has_none_beside_the_edge() -> None:
+    for env in pt.ENVIRONMENTS:
+        access = load(ROOT, f"platform/rbac/{GATEWAY_ACCESS}.yaml")[env]
+        assert "secret" not in str(access).lower()
+        pins = load(ROOT, f"platform/rbac/{GATEWAY_SECRETS}.yaml")[env]
+        assert {item["metadata"]["namespace"] for item in pins} == {GATEWAY_SECRETS}
+        rules = [rule for item in pins for rule in item.get("rules", [])]
+        assert rules and all(rule["verbs"] == ["get"] for rule in rules)
+        assert all(rule["resourceNames"] for rule in rules)
+    assert GATEWAY_SECRETS not in pe.ROUTE_NAMESPACES
+    values = load(ROOT, f"platform/addons/{GATEWAY_SECRETS}/values.yaml")
+    assert not any(item["encrypted"] for item in values["secrets"].values())
+
+
 def test_the_job_policy_names_the_account_with_the_right_to_create_jobs() -> None:
     text = (ROOT / ADDON / "templates/load-jobs.yaml").read_text(encoding="utf-8")
-    users = [pa.ROLLOUTS_USER, pa.CRM_ROLLOUTS_USER]
+    addons = list(pt.ROLLOUTS_SERVICES)
+    users = [f"system:serviceaccount:{addon}:{addon}" for addon in addons]
+    assert set(pa.ROLLOUTS_USERS.values()) == set(users)
+    assert pa.ROLLOUTS_USER == users[0]
     listed = text.split("request.userInfo.username in [")[1].split("]")[0]
     assert [item.strip(" '\n") for item in listed.split(",")] == users
     images = (ROOT / ADDON / "templates/images.yaml").read_text(encoding="utf-8")
     assert f"request.userInfo.username == '{pa.JOB_CONTROLLER}'" in images
     pins = [
         (addon, user, env, objects)
-        for addon, user in zip(("argo-rollouts", "argo-rollouts-crm"), users)
+        for addon, user in zip(addons, users)
         for env, objects in load(ROOT, f"platform/rbac/{addon}.yaml").items()
     ]
-    assert len(pins) == 6
+    assert len(pins) == 3 * len(addons)
     for addon, user, env, objects in pins:
         names = {
             item["metadata"]["name"]
@@ -554,20 +788,66 @@ def test_the_admitted_job_is_the_one_of_the_library_chart() -> None:
     assert rendered == [case.object["spec"]]
 
 
+def helm_docs(*args: str) -> list[Any]:
+    argv = [str(HELM), "template", "x", *args]
+    done = subprocess.run(argv, capture_output=True, text=True, check=True)  # nosec B603
+    return [doc for doc in yaml.safe_load_all(done.stdout) if doc]
+
+
+def chart_docs(tmp_path: Path, *args: str) -> list[Any]:
+    """The library chart with the values of its synthetic load."""
+    values = ROOT / "tests/charts/vilna-service-consumer/values/valid"
+    chart = str(ce.cs._stage(ROOT, tmp_path))
+    return helm_docs(chart, "-f", str(values / "synthetic-load.yaml"), *args)
+
+
 @pytest.mark.skipif(HELM is None, reason="helm is not installed")
 def test_the_suite_pins_the_real_render(tmp_path: Path) -> None:
-    consumer = ROOT / "tests/charts/vilna-service-consumer"
-    argv = [str(HELM), "template", "x", str(ce.cs._stage(ROOT, tmp_path))]
-    argv += ["-f", str(consumer / "values/valid/synthetic-load.yaml")]
-    done = subprocess.run(argv, capture_output=True, text=True, check=True)  # nosec B603
     jobs = [
         metric["provider"]["job"]["spec"]
-        for doc in yaml.safe_load_all(done.stdout)
-        if doc and doc["kind"] == "AnalysisTemplate"
+        for doc in chart_docs(tmp_path)
+        if doc["kind"] == "AnalysisTemplate"
         for metric in doc["spec"]["metrics"]
         if "job" in metric["provider"]
     ]
     assert jobs == [pa.load_job()["spec"]]
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_admitted_cronjob_is_the_one_of_the_library_chart(tmp_path: Path) -> None:
+    switch = "vilna-service.syntheticLoad.continuous=true"
+    args = ("--namespace", pa.NAMESPACE, "--set", switch)
+    docs = chart_docs(tmp_path, *args)
+    (cron,) = (doc for doc in docs if doc["kind"] == "CronJob")
+    del cron["metadata"]["labels"]
+    assert cron == pa.load_cron()
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_both_policies_of_the_load_check_the_same_pod() -> None:
+    chart = ROOT / ADDON
+    docs = helm_docs(str(chart), "-f", str(chart / "values-test.yaml"))
+    specs = {
+        doc["metadata"]["name"]: doc["spec"]
+        for doc in docs
+        if doc["kind"] == "ValidatingAdmissionPolicy"
+    }
+    jobs, crons = specs[pa.JOB_POLICY], specs[pa.CRON_POLICY]
+    text = json.dumps([jobs["variables"], jobs["validations"]])
+    text = text.replace("object.spec.", "object.spec.jobTemplate.spec.")
+    text = text.replace(str(pa.MAX_LOAD_SECONDS), str(pa.HOURLY_SECONDS))
+    # The CronJob policy has two more, about the namespace and the CronJob itself.
+    assert [crons["variables"], crons["validations"][2:]] == json.loads(text)
+    # It judges every CronJob but one, not only those of one account or with the label.
+    (excepted,) = crons["matchConditions"]
+    assert excepted["name"] == "not-the-reaper-of-user-service"
+    text = excepted["expression"]
+    reaper = pa.reaper()
+    for value in (*reaper["metadata"].values(), "user-service"):
+        assert f"'{value}'" in text
+    for key in ("schedule", "concurrencyPolicy"):
+        assert f"object.spec.{key} == '{reaper['spec'][key]}'" in text
+    assert "request.userInfo" not in text
 
 
 def test_the_policy_names_the_arguments_and_variables_of_the_job() -> None:
@@ -576,6 +856,27 @@ def test_the_policy_names_the_arguments_and_variables_of_the_job() -> None:
     assert f"c.args == {container['args']!r}" in text
     names = {item["name"] for item in container["env"]}
     assert set(re.findall(r"'((?:LOAD|K6)_[A-Z0-9_]+)'", text)) == names
+
+
+def test_the_smoke_policy_names_what_the_library_chart_renders() -> None:
+    policy = (ROOT / ADDON / "templates/smoke-jobs.yaml").read_text(encoding="utf-8")
+    chart = (ROOT / "charts/vilna-service/templates/_shadow.tpl").read_text()
+    job = chart.split('define "vilna-service.shadowtemplate"')[1]
+    args = re.search(r"args: (\[.*\])", job)
+    assert args and f"c.args == {yaml.safe_load(args[1])!r}" in policy
+    pattern = r"\b((?:SMOKE|K6)_[A-Z0-9_]+)\b"
+    assert set(re.findall(pattern, policy)) == set(
+        re.findall(r"- name: ((?:SMOKE|K6)_[A-Z0-9_]+)", job)
+    )
+    seconds = re.search(r"activeDeadlineSeconds: (\d+)", job)
+    assert seconds and f"activeDeadlineSeconds <= {seconds[1]}" in policy
+    assert "priorityClassName == 'vilna-test'" in policy
+    # The Rollout of the gateway has not the name of its namespace, nor has its smoke.
+    helpers = (ROOT / ADDON / "templates/_helpers.tpl").read_text(encoding="utf-8")
+    named = helpers.split('define "admission-policies.isSmoke"')[1]
+    workload = 'include "admission-policies.workload" .'
+    assert f"{{{{ {workload} }}}} + '-smoke'" in named
+    assert f"{{{{- {workload} | nindent 8 }}}} + '-smoke'" in policy
 
 
 def test_the_longest_load_is_that_of_the_library_chart() -> None:
@@ -587,7 +888,8 @@ def test_the_longest_load_is_that_of_the_library_chart() -> None:
         r'"maxDurationMinutes": \{[^}]*"maximum": (\d+)', json.dumps(schema)
     )
     assert [int(minutes) * 60 + 60 for minutes in found] == [pa.MAX_LOAD_SECONDS]
-    assert f"activeDeadlineSeconds <= {pa.MAX_LOAD_SECONDS}\n" in text
+    limits = f"{pa.HOURLY_SECONDS} {pa.MAX_LOAD_SECONDS} $cron"
+    assert f"activeDeadlineSeconds <= {{{{ ternary {limits} }}}}\n" in text
 
 
 def test_no_service_of_the_chart_selects_the_load_pods() -> None:
@@ -606,12 +908,29 @@ def test_no_service_of_the_chart_selects_the_load_pods() -> None:
     assert all(f"'{name}'" in policy for name in labels if "egress" not in name)
 
 
+def test_the_review_reports_a_live_cronjob_that_is_not_the_load(capsys: Any) -> None:
+    cluster = Cluster("Audit")
+    bad = pa.load_cron(schedule="* * * * *")
+    cluster.live["website-test"] = [pa.load_cron(), bad]
+    assert cluster.main("review") == 1
+    err = capsys.readouterr().err
+    assert err.count("violation: ") == 1
+    assert "violation: website-test/CronJob/website-load: " in err
+    assert pa.CRON_POLICY in err
+    listed = [call for call in cluster.calls if "get roles" in call]
+    assert all("roles,rolebindings,services,cronjobs" in call for call in listed)
+
+
 def test_the_job_policy_is_asked_as_the_controller_of_the_namespace() -> None:
     accounts = {
         "website": pa.ROLLOUTS_USER,
         "website-test": pa.ROLLOUTS_USER,
-        "crm": pa.CRM_ROLLOUTS_USER,
-        "crm-test": pa.CRM_ROLLOUTS_USER,
+        "crm": "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm",
+        "crm-test": "system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm",
+        "user-service-test": (
+            "system:serviceaccount:argo-rollouts-user-service:argo-rollouts-user-service"
+        ),
+        "holding-page": pa.ROLLOUTS_USER,
     }
     for namespace, account in accounts.items():
         asked = []
@@ -667,6 +986,29 @@ def test_a_foreign_debug_container_that_gets_in_fails_the_e2e(capsys: Any) -> No
     want = "error: a debug container with a foreign image: expected a refusal"
     assert want in capsys.readouterr().err
     assert "delete pod admission-probe" in cluster.calls[-2]
+
+
+def test_a_deletion_that_nobody_approved_fails_the_e2e(capsys: Any) -> None:
+    cluster = Cluster()
+    cluster.keeps = False
+    assert cluster.main("e2e") == 1
+    assert "the deletion of a kept Namespace: expected" in capsys.readouterr().err
+    assert pa.KEPT_NAMESPACE not in cluster.namespaces
+
+
+@pytest.mark.skipif(HELM is None, reason="helm is not installed")
+def test_the_policy_judges_the_kinds_of_the_guardrails() -> None:
+    (policy, _binding) = [
+        doc
+        for doc in helm_docs(
+            str(ROOT / ADDON), "-f", f"{ROOT / ADDON}/values-prod.yaml"
+        )
+        if doc["metadata"]["name"] == pa.STATEFUL_POLICY
+    ]
+    rules = policy["spec"]["matchConstraints"]["resourceRules"]
+    judged = {(r["apiGroups"][0], name) for r in rules for name in r["resources"]}
+    kinds = pg.STATEFUL_KINDS | {("apps", "StatefulSet")}
+    assert judged == {(group, f"{kind.lower()}s") for group, kind in kinds}
 
 
 def test_the_debug_containers_are_only_tried_as_a_dry_run(capsys: Any) -> None:

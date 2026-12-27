@@ -15,11 +15,12 @@ that lives, for example `kube-main-2.vilnacrm.com`.
 | --- | --- |
 | 0 s | The Cloudflare tunnels and the Services still try the pods of the lost server for some seconds |
 | about 50 s | The node is `NotReady`, and Services stop sending requests to its pods |
-| about 80 s | The pods of the edge and of the tunnel start on another server. They tolerate a lost node for 30 s |
-| about 6 min | All other pods of Deployments start on another server. They tolerate it for 300 s |
+| about 6 min | The pods of Deployments start on another server, also those of the edge and of the tunnel. They tolerate a lost node for 300 s |
 | never | Pods with a volume or of a StatefulSet. Kubernetes cannot know if the server still writes, so a human must say it |
 
-The edge and the tunnel have two pods on two servers, so the site stays up.
+The edge and the tunnel have two pods on two servers, so the site stays up. For these minutes it has only one of each. A
+tolerance of 30 seconds makes that shorter, but restarts both once, so it comes with a pull request of its own
+([status](../../specs/issue-307-k8s-native-platform/e22-e29-e38-status.md), S29.3).
 
 Known gap: k3s runs **one** CoreDNS pod. If it was on the lost server, no pod of the cluster resolves names until it
 starts elsewhere. That is one more reason not to wait for the 6 minutes.
@@ -90,10 +91,10 @@ For a server whose disk or hardware is lost. It gets the same name and the same 
    `importId` replaces a protected server in the Pulumi state, and the preview guard refuses that for every server. It needs a
    reviewed procedure that first takes the lost server out of the state. That procedure is not written; until then prod
    stays on two servers.
-6. The pods with local volumes start empty and copy the data from the other members. The pull requests
-   [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (`docs/databases.md`) and
-   [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) (`docs/kafka.md`, `docs/valkey.md`) describe
-   this for each service.
+6. A pod with a local volume waits until a person deletes its volume claim. Then it starts empty and copies the data from the
+   other members: [Kafka](../kafka.md#recovery). If the primary of the Valkey history was lost,
+   [promote the replica](../valkey.md#promote-the-history) first. PostgreSQL does it alike; the
+   commands are in [In-cluster databases](../databases.md#scale-out-path).
 
 ## Test
 
@@ -103,8 +104,8 @@ Test is one server. If it is lost, nobody but us sees it. Reinstall it with `rol
 
 ## Data pods: one per server
 
-PostgreSQL, Kafka and Valkey must never have two pods on one server, else one lost server takes the majority. Both open
-pull requests demand it with a required anti-affinity (`kubernetes.io/hostname`) and test it in the render. To see it:
+PostgreSQL, Kafka and Valkey must never have two pods on one server, else one lost server takes the majority. The
+three add-ons demand it with a required anti-affinity (`kubernetes.io/hostname`) and test it in the render. To see it:
 
 ```bash
 kubectl get pods -n databases -o wide

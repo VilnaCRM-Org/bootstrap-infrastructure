@@ -1,0 +1,149 @@
+{{- if and .Values.enabled .Values.blocks.enabled }}
+{{- if not (regexMatch "^[0-9a-f]{32}$" .Values.blocks.zoneId) }}
+{{- fail "blocks.zoneId must be the zone id of the stack file" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: edge-blocks
+  labels:
+    {{- include "logs.blocksLabels" . | nindent 4 }}
+data:
+  blocks.yaml: |
+    {{- include "logs.blocksConfig" . | nindent 4 }}
+---
+# Strict scope, as the token of the archive. The token can only read the analytics of one
+# zone.
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: edge-blocks-token
+  namespace: {{ .Release.Namespace }}
+spec:
+  encryptedData:
+    token: {{ required "blocks.encryptedToken is required" .Values.blocks.encryptedToken }}
+  template:
+    metadata:
+      name: edge-blocks-token
+      namespace: {{ .Release.Namespace }}
+---
+# One pod: a second one would count every block twice.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-blocks
+  labels:
+    {{- include "logs.blocksLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "logs.blocksLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "logs.blocksLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s" (include "logs.blocksConfig" .) .Values.blocks.encryptedToken | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: edge-blocks
+          image: {{ include "logs.image" .Values.image }}
+          args: [--config, /etc/vector/blocks.yaml]
+          ports:
+            - name: metrics
+              containerPort: 9598
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+          resources:
+            {{- toYaml .Values.blocks.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vector
+              readOnly: true
+            - name: token
+              mountPath: /etc/cloudflare
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: edge-blocks
+        - name: token
+          secret:
+            secretName: edge-blocks-token
+            defaultMode: 0440
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-blocks
+  labels:
+    {{- include "logs.blocksLabels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "logs.blocksLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9598
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: edge-blocks
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "logs.blocksLabels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- include "logs.scraper" . | nindent 8 }}
+      ports:
+        - protocol: TCP
+          port: 9598
+  egress:
+    {{- include "logs.dns" . | nindent 4 }}
+    {{- include "logs.internet" . | nindent 4 }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: edge-blocks
+spec:
+  selector:
+    matchLabels:
+      {{- include "logs.blocksLabels" . | nindent 6 }}
+  endpoints:
+    - port: metrics
+      metricRelabelings:
+        - sourceLabels: [__name__]
+          regex: edge_blocked_requests_total|edge_blocks_answers_total
+          action: keep
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: edge-blocks
+spec:
+  {{- .Files.Get "files/alerts-blocks.yaml" | nindent 2 }}
+{{- end }}

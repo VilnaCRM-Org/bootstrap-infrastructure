@@ -3,12 +3,13 @@ apiServer:
   cidrs: [10.89.1.1/32]
 environment: test
 gateway:
-  # Only the holding page may own `app` until crm has its first release.
+  # crm serves `app`. The holding page stays allowed, so that it can come back
+  # (docs/crm-launch.md, "Holding page back").
   listeners:
     apex: {hostname: vilnacrmtest.com, namespaces: [holding-page, website-test]}
     www: {hostname: www.vilnacrmtest.com, namespaces: [holding-page, website-test]}
-    app: {hostname: app.vilnacrmtest.com, namespaces: [holding-page]}
-  loadNamespaces: [website-test]
+    app: {hostname: app.vilnacrmtest.com, namespaces: [crm-test, holding-page]}
+  loadNamespaces: [website-test, crm-test]
 traefik:
   deployment:
     # A higher number restarts Traefik, without kubectl (docs/edge.md, "Restart Traefik").
@@ -22,4 +23,4 @@ traefik:
       load: {enabled: true}
   providers:
     kubernetesGateway:
-      namespaces: [edge, holding-page, website-test]
+      namespaces: [crm-test, edge, holding-page, website-test]
