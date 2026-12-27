@@ -1,5 +1,6 @@
-# Off until an origin certificate is needed (docs/platform-tree.md, "Switch-on order").
-enabled: false
+# Do not turn it back off: a sync with prune would delete the CRDs and every Certificate
+# (docs/platform-tree.md, "cert-manager").
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]

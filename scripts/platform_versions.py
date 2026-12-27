@@ -1655,6 +1655,8 @@ def _helm_argv(helm: Path, key: str, chart_dir: Path, env_name: str) -> list[str
         "template",
         key,
         str(chart_dir),
+        # As Argo CD does. A SealedSecret needs the schema from the folder `crds`.
+        "--include-crds",
         "--namespace",
         key,
         "-f",

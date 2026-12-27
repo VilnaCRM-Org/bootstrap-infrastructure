@@ -369,8 +369,8 @@ def test_the_add_ons_are_off_and_pinned(name: str) -> None:
     spaces = load("platform/addons/namespaces/values.yaml")["namespaces"]
     for home in (name, f"{name}-test"):
         assert spaces[home] == {"enabled": False}
-    # Only test has the empty namespace (docs/platform-tree.md, "Switch-on order").
-    for env, wanted in (("test", {f"{name}-test"}), ("prod", set())):
+    # Each cluster has only its own, still empty (docs/platform-tree.md, "Switch-on order").
+    for env, wanted in (("test", {f"{name}-test"}), ("prod", {name})):
         live = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
         assert {name, f"{name}-test"} & set(live) == wanted, env
 

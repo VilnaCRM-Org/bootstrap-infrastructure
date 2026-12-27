@@ -10,6 +10,7 @@ tests:
       - hasDocuments: {count: 0}
   - it: renders nothing while the add-on is off
     values: [../values-test.yaml]
+    set: {enabled: false}
     asserts:
       - hasDocuments: {count: 0}
   - it: needs the private CA
