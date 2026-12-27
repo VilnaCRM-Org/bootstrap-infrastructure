@@ -454,6 +454,17 @@ def test_a_restore_that_is_not_complete_fails(
         me.restore_drill(run, me.stage_consumer(run))
 
 
+def test_the_drills_do_not_wait_for_a_pod_that_has_ended(
+    cluster: Cluster, deps: Any, repo: Path
+) -> None:
+    """tls-copy runs every ten minutes; its finished pod would never be Ready again."""
+    cluster.add(r"wait pod --all", 1)
+    assert me.main(["--root", str(repo)], deps) == 0
+    waits = [call for call in cluster.calls if " wait pod " in call]
+    assert len(waits) == 1 + len(me.VALKEY_USERS)
+    assert all("-l !batch.kubernetes.io/job-name " in call for call in waits)
+
+
 def test_no_sealed_secret_of_prod_reaches_the_cluster(
     cluster: Cluster, run: Any
 ) -> None:
