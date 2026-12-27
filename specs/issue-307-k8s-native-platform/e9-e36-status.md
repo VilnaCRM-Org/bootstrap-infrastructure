@@ -38,8 +38,8 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.4 (#686) Prod smoke and content probe | Partly done | `scripts/prod_watch.py` checks the commit that prod serves after a release. The [uptime page](../../docs/uptime-page.md) asks prod each minute for a marker text, but it aborts no canary and sends no message. Open: the smoke Job, and a probe that rolls a canary back |
 | S36.5 (#687) Nightly frontend suites | Waits | S37.3 |
 | S36.6 (#688) Canary signal at low traffic | Partly done | The canary reads the edge and the synthetic load. Without data it pauses, never passes, and fires `CanaryNeedsAttention`. In prod the release workflow ends a canary that is still paused after about an hour: it puts the release before back and holds the next ones, unless the release is itself a rollback or nothing older exists. In test it only pauses. Open: the abort inside the cluster, by the reaper of S37.4; see the decisions. Visitor latency with little traffic: a [proposal](canary-low-traffic.md) with its simulated false-alarm rate, nothing changed |
-| S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). Proposed: move it behind the first backend |
-| S36.8 (#690) Rate limit and country block | Needed now, needs a decision | Tried in Traefik, measured and withdrawn: its limit forgets a visitor after about 3 seconds of rest and lets the full burst through again, so it cannot hold the 10000 requests in 5 minutes of the story. Both belong to Cloudflare, see below. Until then `TrafficFlood` reports a flood and stops nothing |
+| S36.7 (#689) Coraza WAF | Waits | For the first service with input. The website is static, and Cloudflare's free ruleset is on (S36.9). **Decided by the owner on 2026-12-27: it waits until the first backend is live** |
+| S36.8 (#690) Rate limit and country block | Country block decided, rate limit needs a decision | The block of Russia is a rule at Cloudflare, [applied](../../docs/edge-and-logs.md#apply-the-country-block) to test and prod on 2026-12-27; no blocked request has proven it yet. The rate limit: Tried in Traefik, measured and withdrawn: its limit forgets a visitor after about 3 seconds of rest and lets the full burst through again, so it cannot hold the 10000 requests in 5 minutes of the story. Both belong to Cloudflare, see below. Until then `TrafficFlood` reports a flood and stops nothing |
 | S36.9 (#691) HTTPS and TLS floor | Closed | |
 | S36.10 (#692) Edge logs and metrics | Metrics done | Requests, 4xx and 5xx per route, on the dashboard Edge. Limited requests wait for S36.8. The logs wait for S9.3, the blocked counters for S36.7 |
 | S36.11 (#693) Alert parity | Partly done | This pull request: 5xx, latency, flood, drop, availability. Three differ from the story: the drop compares with the days before and not with a week ago, the latency is judged at 0.25 and not 0.2 seconds, and 5xx count over 5 minutes and from 5 errors on, not over 1 minute (accepted by the owner on 2026-12-24). Each old alarm is mapped in the [parity matrix](parity-matrix.md). The two alerts on WAF and country blocks wait for S36.7 and S36.8 |
@@ -103,11 +103,12 @@ Only the owner decides; S36.33 is decided. Each one made sense only with AWS, or
    a check of the website each minute. Until then nobody gets a message.
 2. **Rate limit:** the recommendation is a rate limiting rule at Cloudflare in `pulumi/clusters`,
    in a pull request of its own. It stops a flood before the server. The Free plan has one such rule with
-   a short window, so the numbers of S36.8 would change; check the terms of the plan first.
-3. **Country block (RU):** keep it? If yes, the recommendation is one custom rule at Cloudflare in
+   a short window, so the numbers of S36.8 would change; check the terms of the plan first. Prod already uses that one rule
+   for "Leaked credential check", which is not in this code: choose one of the two.
+3. **Country block (RU): yes, decided on 2026-12-27.** One custom rule at Cloudflare in
    `pulumi/clusters` instead of a country database in the cluster. It costs nothing, needs no
    monthly update and stops the request before the server.
-4. **Coraza WAF:** may it wait for the first backend, as proposed above?
+4. **Coraza WAF: it waits until the first backend is live, decided on 2026-12-27.**
 5. **Dashboards:** is `kubectl port-forward` enough, or should they get a host behind Cloudflare
    Access? The second needs a filter in front of Perses first.
 6. **ADR-31:** the add-on renders the dashboard of each service. **Accepted on 2026-12-24.**

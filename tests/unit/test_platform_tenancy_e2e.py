@@ -104,6 +104,8 @@ class Lab:
         self.resources: dict[str, Any] = {}
         self.dirty = False
         self.relabel_state = "Rejected"
+        self.shared_uids: list[str] = []
+        self.shared_state = "Refused"
         self.relabel_labels: dict[str, str] = {}
         self.live_edit: Any = None
         self.app_project = tpt.TENANCY_PROJECT
@@ -167,6 +169,7 @@ class Lab:
             ("get priorityclasses", self.priority),
             ("get pod np-t13-prod-ok", self.prod_pod),
             ("get configmaps,", self.escapes),
+            ("get configmap provision-fixture-t24", self.shared_object),
             ("get pods --all-namespaces", self.pods),
             ("get pod np-t13-ok", self.t13_pod),
             ("create -f -", lambda _j: self.create(text)),
@@ -190,6 +193,7 @@ class Lab:
         for case in tpt.TENANT_PROJECT_CASES:
             items.append(self.rejection(*case))
         items.append(self.relabel())
+        items.append(self.shared_app())
         for _rel, name in tpt.POSITIVE_APPS:
             status = "Synced" if name in self.synced or not self.synced else "OutOfSync"
             items.append(
@@ -234,6 +238,22 @@ class Lab:
                 tpt._expected_resources(self.root, stem)
             )
         ]
+
+    def shared_object(self, _joined: str) -> Any:
+        """The ConfigMap of T24; its uid changes when T34 replaced it."""
+        uid = self.shared_uids.pop(0) if self.shared_uids else "uid-t24"
+        return reply(0, json.dumps({"metadata": {"uid": uid}}))
+
+    def shared_app(self) -> Any:
+        message = (
+            "Shared resource found: ConfigMap/provision-fixture-t24 is part of "
+            "applications argocd/fixture-t34-test-kafka and fixture-t24-test-kafka"
+        )
+        status = {"sync": {"status": "OutOfSync"}, "operationState": {}}
+        status["operationState"] = {"phase": "Running", "message": message}
+        if self.shared_state != "Refused":
+            status = {"sync": {"status": self.shared_state}}
+        return {"metadata": {"name": "fixture-t34-test-kafka"}, "status": status}
 
     def relabel(self) -> Any:
         status: dict[str, Any] = {"sync": {"status": self.relabel_state}}
@@ -965,6 +985,29 @@ def test_non_application_items_are_ignored(env: Env) -> None:
     assert env.run() == 0
 
 
+def test_t34_proves_that_the_shared_object_stays(env: Env, capsys: Any) -> None:
+    assert env.run() == 0
+    out = capsys.readouterr().out
+    assert "fixture-t34-test-kafka rejected: Shared resource found" in out
+
+
+def test_t34_a_replaced_object_fails(env: Env, capsys: Any) -> None:
+    env.lab.shared_uids = ["uid-t24", "uid-t34"]
+    assert env.run() == 1
+    err = capsys.readouterr().err
+    assert "fixture-t34-test-kafka replaced provision-fixture-t24" in err
+
+
+@pytest.mark.parametrize(
+    ("state", "want"),
+    [("Synced", "synced over an object"), ("OutOfSync", "did not stop")],
+)
+def test_t34_any_other_end_fails(env: Env, capsys: Any, state: str, want: str) -> None:
+    env.lab.shared_state = state
+    assert env.run() == 1
+    assert f"fixture-t34-test-kafka {want}" in capsys.readouterr().err
+
+
 def test_every_project_case_has_a_fixture_application(env: Env) -> None:
     apps = {
         path.stem
@@ -973,6 +1016,7 @@ def test_every_project_case_has_a_fixture_application(env: Env) -> None:
     cases = {rel.removesuffix(".yaml") for rel, *_rest in tpt.TENANT_PROJECT_CASES}
     cases |= {rel.removesuffix(".yaml") for rel, _name in tpt.POSITIVE_APPS}
     cases.add(tpt.RELABEL_APP[0].removesuffix(".yaml"))
+    cases.add(tpt.SHARED_APP[0].removesuffix(".yaml"))
     assert apps == cases
     for case in apps:
         doc = pt._yaml().safe_load(
@@ -1345,7 +1389,6 @@ class Stager:
         self.helm.write_text("#!/bin/sh\n", encoding="utf-8")
         self.calls: list[list[str]] = []
         self.tree_code = 0
-        self.kafka_ok: Any = None
 
     def runner(self, argv: list[str], **kwargs: Any) -> Any:
         self.calls.append(argv)
@@ -1373,8 +1416,7 @@ def stager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stager:
         tpt, "helm_render", lambda helm, runner, home, kube: lambda *a: ""
     )
 
-    def check(root: Path, render: Any, extras: Any = (), kafka_ok: Any = ()) -> list:
-        stage.kafka_ok = kafka_ok
+    def check(root: Path, render: Any, extras: Any = ()) -> list:
         return []
 
     monkeypatch.setattr(tpt, "run_check", check)
@@ -1392,7 +1434,6 @@ def test_stage_steps_one_to_three(stager: Stager, capsys: Any) -> None:
     tenants = sorted(p.name for p in (stager.root / tpt.TENANTS_DIR).glob("*.yaml"))
     real = {p.name for p in (ROOT / tpt.TENANTS_DIR).glob("*.yaml")}
     assert tenants == sorted({"probe-svc.yaml", *real})
-    assert stager.kafka_ok == frozenset({"probe-svc"})
     projects = {p.name for p in (stager.root / tpt.PROJECTS_DIR).glob("*.yaml")}
     assert {
         "probe-svc-test-kafka.yaml",

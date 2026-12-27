@@ -30,6 +30,7 @@ import platform_tree as pt
 
 ARTIFACT_DIR = ".artifacts/platform-messaging"
 FIXTURES = "tests/fixtures/platform/messaging"
+EXPORTER_ON = "tests/fixtures/platform/kafka-exporter.yaml"
 CONSUMER = "tests/charts/vilna-service-consumer"
 LIBRARY = "charts/vilna-service"
 SERVICES = ("user-service", "api-gateway-service", "notification-service")
@@ -46,6 +47,7 @@ KAFKA_USERS = {
 VALKEY_USERS = (*SERVICES, "core-service")
 KAFKA = "kafka"
 BROKERS = "statefulset/kafka"
+KAFKA_TEST = "kafka-test"
 VALKEY = "valkey"
 EXPORTER = "kafka-exporter"
 KAFKA_CLIENT = "kafka-client"
@@ -341,8 +343,10 @@ def install_addons(run: Run) -> None:
 
 def render_addon(run: Run, name: str, env: str) -> str:
     """Render one add-on, switched on."""
-    runner = run.deps.runner
-    return pt.render_enabled_addon(run.cfg.repo, name, env, run.helm, runner)
+    runner, repo = run.deps.runner, run.cfg.repo
+    # No environment has the exporter on until the owner seals its password.
+    extra = [repo / EXPORTER_ON] if name == KAFKA else []
+    return pt.render_enabled_addon(repo, name, env, run.helm, runner, extra)
 
 
 def workloads() -> tuple[tuple[str, str], ...]:
@@ -478,6 +482,8 @@ def foreign_acl() -> dict[str, Any]:
 def policy_drill(run: Run, chart: Path) -> None:
     """S5.3: the API server refuses every other object and every other Job."""
     config, job = tenant_objects(run, chart, "user-service", unchanged)
+    unseal = unseal_objects()
+    run.apply(namespace(KAFKA_TEST, {}))
 
     def pod(item: dict[str, Any]) -> dict[str, Any]:
         return item["spec"]["template"]["spec"]
@@ -517,11 +523,26 @@ def policy_drill(run: Run, chart: Path) -> None:
         ),
         "another role": (platform_objects()[0], lambda item: named(item, "admin")),
         "role of a service": (platform_objects()[0], tracked),
+        "unsealing by another account": (
+            unseal[1],
+            lambda item: item["subjects"].append(
+                {**item["subjects"][0], "namespace": KAFKA}
+            ),
+        ),
+        "unsealing with another role": (
+            unseal[1],
+            lambda item: item["roleRef"].update(name="admin"),
+        ),
+        "unsealing under another name": (unseal[0], lambda item: named(item, "x")),
+        "unsealing in prod": (
+            unseal[0],
+            lambda item: item["metadata"].update(namespace=KAFKA),
+        ),
     }
     argv = ("apply", "--dry-run=server", "-f", "-")
     name = job["metadata"]["name"]
     run.kube.run("delete", "job", "-n", KAFKA, name, "--ignore-not-found")
-    admitted = (config, job, *platform_objects())
+    admitted = (config, job, *platform_objects(), *unseal)
     for item in admitted:
         run.kube.run(*argv, input_text=json.dumps(item))
     for name, (source, edit) in edits.items():
@@ -559,7 +580,29 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
         *reader("observability-scrape"),
         item("argocd", "ClusterRole", f"{group}/v1", "drill", rules=[]),
         item("argocd", "PriorityClass", "scheduling.k8s.io/v1", "drill", value=1),
-        item("namespaces", "Namespace", "v1", "kafka-test"),
+        item("namespaces", "Namespace", "v1", KAFKA_TEST),
+    )
+
+
+def unseal_objects() -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return the Role and the RoleBinding of Sealed Secrets in ``kafka-test``."""
+    group = "rbac.authorization.k8s.io"
+    name = "sealed-secrets-unseal"
+    account = {"name": "sealed-secrets-controller", "namespace": "sealed-secrets"}
+
+    def item(kind: str, **more: Any) -> dict[str, Any]:
+        tracking = f"sealed-secrets:{group}/{kind}:{KAFKA_TEST}/{name}"
+        meta: dict[str, Any] = {"name": name, "namespace": KAFKA_TEST}
+        meta["annotations"] = {TRACKING: tracking}
+        return {"apiVersion": f"{group}/v1", "kind": kind, "metadata": meta, **more}
+
+    return (
+        item("Role", rules=[]),
+        item(
+            "RoleBinding",
+            roleRef={"apiGroup": group, "kind": "Role", "name": name},
+            subjects=[{"kind": "ServiceAccount", **account}],
+        ),
     )
 
 

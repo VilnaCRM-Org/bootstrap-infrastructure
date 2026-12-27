@@ -1,6 +1,6 @@
 """Cloudflare rate limit, country block and probe block (issues 689 and 690).
 
-Two zone rulesets, on the rules that the Free plan already includes:
+Up to two zone rulesets, on the rules that the Free plan already includes:
 
 * phase ``http_request_firewall_custom``: rule 1 blocks the countries of
   ``BLOCKED_COUNTRIES``, rule 2 blocks scanner paths and plain injection probes in
@@ -8,13 +8,16 @@ Two zone rulesets, on the rules that the Free plan already includes:
 * phase ``http_ratelimit``: one rule, ``RATE_LIMIT_REQUESTS`` requests in 10 seconds
   per client address. Cloudflare answers 429 for 10 seconds.
 
-Gated by the committed non-secret stack config object ``edgeProtection``, which no
-stack sets yet. The zone id comes from ``zeroTrust``.
+Gated by the committed non-secret stack config object ``edgeProtection``. Both stacks
+set it with the country block only. The zone id comes from ``zeroTrust``.
 
 * object unset: nothing is declared.
-* object set: it must hold exactly the booleans of ``SWITCHES``. Both rulesets are
-  declared, and each rule is enabled only if its switch is true. The rulesets are
-  protected, so ``false`` is the way back, not the removal of the object.
+* object set: it must hold the booleans ``countryBlock`` and ``probeBlock``, and it may
+  hold ``rateLimit``. The first ruleset is declared, and the second only if
+  ``rateLimit`` is there: a zone takes one ruleset per phase, and vilnacrm.com has one
+  in ``http_ratelimit`` that is not ours. Each rule is enabled only if its switch is
+  true. The rulesets are protected, so ``false`` is the way back, not the removal of
+  a key.
 * object set with a missing or ``REPLACE_WITH_`` zone id: nothing is declared and a
   warning is logged.
 
@@ -34,7 +37,8 @@ import pulumi
 PLACEHOLDER_PREFIX = "REPLACE_WITH_"
 CUSTOM_PHASE = "http_request_firewall_custom"
 RATE_PHASE = "http_ratelimit"
-SWITCHES = ("countryBlock", "probeBlock", "rateLimit")
+SWITCHES = ("countryBlock", "probeBlock")
+OPTIONAL_SWITCH = "rateLimit"
 BLOCKED_COUNTRIES = ("RU",)
 # No own host has these paths. Compared in lower case.
 PROBE_PATHS = ("/.env", "/.git/", "/wp-login.php", "/wp-admin/", "/xmlrpc.php")
@@ -84,10 +88,13 @@ def _switches(settings: Any) -> dict[str, bool]:
     """Return the switches; refuse a missing, unknown or non-boolean one."""
     if (
         not isinstance(settings, dict)
-        or set(settings) != set(SWITCHES)
+        or set(settings) - {OPTIONAL_SWITCH} != set(SWITCHES)
         or not all(isinstance(value, bool) for value in settings.values())
     ):
-        raise ValueError(f"edgeProtection must hold exactly the booleans {SWITCHES}")
+        raise ValueError(
+            f"edgeProtection must hold the booleans {SWITCHES} and may hold "
+            f"{OPTIONAL_SWITCH}, nothing else"
+        )
     return settings
 
 
@@ -104,7 +111,7 @@ def _block(expression: str, description: str, enabled: bool) -> dict[str, Any]:
 def declare(
     provider: Any, stack: str, settings: Any, zero_trust: dict[str, Any] | None
 ) -> dict[str, Any] | None:
-    """Declare both rulesets; return the export dict, or None."""
+    """Declare the rulesets; return the export dict, or None."""
     if settings is None:
         return None
     switches = _switches(settings)
@@ -115,7 +122,6 @@ def declare(
             "REPLACE_WITH_ placeholder; no protection rule is declared"
         )
         return None
-    rate = _block(RATE_EXPRESSION, "Requests per client address", switches["rateLimit"])
     rulesets = {
         "edge-protection-custom": (
             CUSTOM_PHASE,
@@ -129,12 +135,16 @@ def declare(
                 ),
             ],
         ),
-        "edge-protection-rate": (
+    }
+    if OPTIONAL_SWITCH in switches:
+        rate = _block(
+            RATE_EXPRESSION, "Requests per client address", switches[OPTIONAL_SWITCH]
+        )
+        rulesets["edge-protection-rate"] = (
             RATE_PHASE,
             "rate limit",
             [{**rate, "ratelimit": RATE_LIMIT}],
-        ),
-    }
+        )
     for name, (phase, title, rules) in rulesets.items():
         cloudflare.Ruleset(
             name,

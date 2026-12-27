@@ -3,6 +3,8 @@ namespaces:
     enabled: true
   argo-rollouts-crm:
     enabled: true
+  argo-rollouts-user-service:
+    enabled: true
   cert-manager:
     enabled: true
   cluster-view:
@@ -15,7 +17,11 @@ namespaces:
     enabled: true
   kafka-test:
     enabled: true
+  mail-test:
+    enabled: true
   observability:
+    enabled: true
+  release-report:
     enabled: true
   sealed-secrets:
     enabled: true

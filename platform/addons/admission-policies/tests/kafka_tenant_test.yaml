@@ -49,3 +49,13 @@ tests:
       - matchRegex:
           path: spec.validations[4].expression
           pattern: "c\\.image in \\['docker\\.io/apache/kafka@sha256:[0-9a-f]{64}'\\]"
+  - it: admits the rights of Sealed Secrets only in test, with its own role and account
+    values: [../values-test.yaml]
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "variables\\.application == 'sealed-secrets' && request\\.namespace == 'kafka-test' &&\\s+object\\.metadata\\.name == 'sealed-secrets-unseal' &&"
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "s\\.name == 'sealed-secrets-controller' && s\\.namespace == 'sealed-secrets'"

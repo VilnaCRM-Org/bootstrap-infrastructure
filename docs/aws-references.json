@@ -153,6 +153,15 @@
   {
     "kind": "guard",
     "paths": [
+      "scripts/platform_databases.py",
+      "tests/unit/test_platform_databases_e2e.py"
+    ],
+    "lines": "\"\\.terraform\"|\"AWS_\", \"id-token\"",
+    "reason": "Leaves out a working folder of Terraform while it searches for images, and refuses an AWS variable in the workflow."
+  },
+  {
+    "kind": "guard",
+    "paths": [
       ".github/workflows/service-rules.yml",
       "docs/template-sync.md",
       "docs/platform-guardrails.md",

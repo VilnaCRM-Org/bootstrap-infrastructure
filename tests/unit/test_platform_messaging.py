@@ -384,7 +384,8 @@ def test_the_add_ons_are_off_and_pinned(name: str) -> None:
     values = load(f"platform/addons/{name}/values.yaml")
     assert values["enabled"] is False
     image = values["image"]
-    images = [image] + ([values["exporter"]["image"]] if name == "kafka" else [])
+    images = [image, values["tlsCopy"]["image"]]
+    images[1:1] = [values["exporter"]["image"]] if name == "kafka" else []
     keys = {"name": "repository", "tag": "tag", "digest": "digest"}
     assert pin["images"] == [{k: i[v] for k, v in keys.items()} for i in images]
     chart = load(f"platform/addons/{name}/Chart.yaml")
@@ -397,8 +398,8 @@ def test_the_add_ons_are_off_and_pinned(name: str) -> None:
     spaces = load("platform/addons/namespaces/values.yaml")["namespaces"]
     for home in (name, f"{name}-test"):
         assert spaces[home] == {"enabled": False}
-    # Only test has the empty namespace (docs/platform-tree.md, "Switch-on order").
-    for env, wanted in (("test", {f"{name}-test"}), ("prod", set())):
+    # Each cluster has only its own, still empty (docs/platform-tree.md).
+    for env, wanted in (("test", {f"{name}-test"}), ("prod", {name})):
         live = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
         assert {name, f"{name}-test"} & set(live) == wanted, env
 
@@ -412,12 +413,23 @@ def test_the_job_of_the_services_uses_the_image_of_the_brokers() -> None:
 
 
 @pytest.mark.parametrize("name", ["kafka", "valkey"])
-def test_the_project_has_no_secret_no_job_and_no_rights(name: str) -> None:
+def test_the_project_has_no_secret_and_only_the_rights_of_the_copy(name: str) -> None:
     spec = load(f"platform/projects/addon-{name}.yaml")["spec"]
     assert "clusterResourceWhitelist" not in spec
     kinds = {item["kind"] for item in spec["namespaceResourceWhitelist"]}
-    assert not kinds & {"Secret", "SealedSecret", "Job", "Role", "RoleBinding"}
-    assert load(f"platform/rbac/{name}.yaml") == {"local": [], "test": [], "prod": []}
+    assert not kinds & {"Secret", "Job"}
+    pins = load(f"platform/rbac/{name}.yaml")
+    assert pins["local"] == pins["prod"] == []
+    role, binding = pins["test"]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": [f"{name}-tls"],
+            "verbs": ["create", "patch"],
+        }
+    ]
+    assert binding["subjects"][0]["name"] == "tls-copy"
 
 
 def test_no_operator_of_kafka_and_no_way_in_from_outside() -> None:
@@ -464,6 +476,7 @@ def test_the_tenancy_drill_syncs_the_job_of_the_library(tmp_path: Path) -> None:
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
 def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
     argv = ["helm", "template", "kafka", str(KAFKA), "--set", "enabled=true"]
+    argv += ["--set", "exporter.enabled=true"]
     argv += ["--values", str(KAFKA / "values-prod.yaml")]
     text = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
     maps = {

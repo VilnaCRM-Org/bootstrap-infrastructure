@@ -1,7 +1,8 @@
 # Project of the add-on Application `kafka` (issue 330, docs/kafka.md). The cluster of
 # test writes into `kafka-test`, the one of prod into `kafka`; PT015 refuses the other
-# namespace. It has no cluster-scoped kind, no Secret, no Job and no RBAC: the Jobs
-# kafka-provision come from the services (policy vilna-kafka-tenant).
+# namespace. It has no cluster-scoped kind, no Secret and no Job: the Jobs kafka-provision
+# come from the services (policy vilna-kafka-tenant). The CronJob, the Role and the
+# RoleBinding are the copy of one certificate; PT015 pins its rights.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -27,10 +28,18 @@ spec:
       kind: Deployment
     - group: apps
       kind: StatefulSet
+    - group: batch
+      kind: CronJob
+    - group: bitnami.com
+      kind: SealedSecret
     - group: networking.k8s.io
       kind: NetworkPolicy
     - group: policy
       kind: PodDisruptionBudget
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

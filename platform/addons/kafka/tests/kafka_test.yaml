@@ -134,7 +134,7 @@ tests:
       - failedTemplate: {errorPattern: no image with an S3 connector is reviewed}
   - it: reads the metrics with a user of its own that never sees a private key
     values: [../values-prod.yaml]
-    set: {enabled: true}
+    set: {enabled: true, exporter.enabled: true}
     template: templates/exporter.yaml
     documentSelector: {path: kind, value: Deployment}
     asserts:
@@ -152,7 +152,7 @@ tests:
           pattern: ^docker\.io/danielqsj/kafka-exporter:v1\.12\.0@sha256:[0-9a-f]{64}$
   - it: shows the metrics only to vmagent
     values: [../values-prod.yaml]
-    set: {enabled: true}
+    set: {enabled: true, exporter.enabled: true}
     template: templates/exporter.yaml
     documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
@@ -165,7 +165,7 @@ tests:
               ports: [{protocol: TCP, port: 9308}]
   - it: starts the brokers without the Secret of the exporter
     values: [../values-prod.yaml]
-    set: {enabled: true}
+    set: {enabled: true, exporter.enabled: true}
     template: templates/statefulset.yaml
     asserts:
       - contains:

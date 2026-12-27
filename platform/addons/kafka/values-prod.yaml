@@ -2,5 +2,6 @@
 enabled: false
 replicas: 3
 clusterId: DHyRIkc6RLKytLhW1gko7g
-exporter:
-  enabled: true
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]

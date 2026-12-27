@@ -39,11 +39,30 @@ secrets:
 # "Alerts"). The exporter logs in as the user kafka-exporter, which may only list topics and
 # groups. image repository, tag and digest equal the pin addons.kafka (PT009, PV020).
 exporter:
+  # Goes on together with `sealed.exporter`, best before the first start of the brokers.
   enabled: false
   image:
     repository: docker.io/danielqsj/kafka-exporter
     tag: v1.12.0
     digest: sha256:c3e9a1ee6bdaea3f912e59d6faf2acde71264fa6182823bdd4626dd67fbc3451
+# What kubeseal prints for the key `password` of `secrets.admin`. It is not a secret. Empty:
+# the add-on creates no Secret.
+sealed:
+  admin: ""
+  # The same for the key `password` of `secrets.exporter`.
+  exporter: ""
+# Copies the Secret `secrets.tls` from `cert-manager` into this namespace. Off: a person or
+# the operator of the cluster creates it.
+tlsCopy:
+  enabled: false
+  image:
+    repository: docker.io/library/python
+    tag: 3.14.10-alpine3.24
+    digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+# API server endpoints for that Job only; set per environment, the render fails when it is
+# empty and the copy is on.
+apiServer:
+  cidrs: []
 # Kafka Connect with an S3 sink (S27.5). The Kafka image has no S3 connector and none is
 # reviewed yet, so the render refuses `true`.
 connectS3Sink:
