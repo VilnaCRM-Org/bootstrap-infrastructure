@@ -231,6 +231,9 @@ committed. Commands 2 to 4 show no password.
    kubectl -n cert-manager get secret private-ca -o jsonpath='{.data.tls\.crt}' | base64 -d
    ```
 
+   Without `kubectl`: the [cluster view](kube-access.md) shows the CertificateRequest of `kafka-tls` in
+   `cert-manager`. Its field `status.ca` is the same certificate in base64. Not tried here yet.
+
 2. `sealed.admin` of Kafka. The password is made here and nobody needs to know it:
 
    ```bash
