@@ -177,7 +177,8 @@ def await_commit(
         left -= PAUSE
 
 
-def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) -> None:
+def _chosen(args: argparse.Namespace, shadow: bool) -> tuple[list[str], str]:
+    """Return the targets that run, and why the service is untested or an empty text."""
     names = suites(args.suites, args.profile, shadow)
     api = _names(args.api_suites, 0)
     if set(api) & set(_names(args.suites)):
@@ -185,6 +186,11 @@ def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) 
     reason = untested(args.service, args.profile, api)
     if api and not reason:
         names += suites(args.api_suites, args.profile, shadow)
+    return names, reason
+
+
+def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) -> None:
+    names, reason = _chosen(args, shadow)
     record = expected(github, args.service, args.profile, args.commit)
     if record is None and not args.digest:
         print(f"{args.profile} has no release of {args.service}; nothing to verify")
