@@ -22,7 +22,7 @@ Nothing here is switched on.
 | QA tokens | Do not exist | S37.5: the owner creates and seals them |
 | No rate limit for synthetic traffic | Not possible with the prepared rule | See [Rate limit](#rate-limit), and [decision](../specs/issue-307-k8s-native-platform/edge-logs-status.md#proposals-for-the-owner) 15 of the owner |
 | `deployed-verify.yml` with the profile `prod` | Built, off | The callers in the service repositories ([Test gates](test-gates.md)) |
-| The list of untested services (T37.17.4) | Not built. A service without tests for prod fails the run | S37.17 |
+| The list of untested services and the refusal test in the profile `prod` | Built, off. No service has a synthetic tenant, so the refusal test has no target | S14.14, S16.14 |
 | Synthetic tenants and the refusal in the gateway | Contract only | user-service (S14.14) and api-gateway-service (S16.14) |
 
 ## Who may do what
@@ -160,9 +160,25 @@ The contract for a backend (S37.17). No backend has it yet.
 5. In prod the accounts of the QA agents are read-only: their role refuses a write, also without the gateway. A person creates them.
 6. Data of the synthetic tenant is not in reports, invoices or messages to real people.
 
-A service without a synthetic tenant is to be listed as **untested** in a run with the profile `prod`, and never counts as passed.
-This is a contract too: nothing makes the list yet. It belongs to the reusable workflow `deployed-verify.yml`, with the first
-backend that has API suites.
+A service without a synthetic tenant is **untested** in a run of `deployed-verify.yml` with the profile `prod`, and never counts as
+passed: its `api-suites` do not run, the summary names them and the service, the conclusion is `untested` and the run is red.
+The other suites run as usual.
+
+| Service | Synthetic tenant | In a run with the profile `prod` |
+| --- | --- | --- |
+| `website`, `crm` | Not needed: they keep no data of a tenant. A suite in `api-suites` makes them untested | Tested by their read-only suites |
+| Every backend | None | Untested |
+
+The list is `SYNTHETIC_TENANTS` in `scripts/deployed_verify.py`, so a service cannot put itself on it. To add one, when its tenant and
+the policy of the gateway exist in that environment:
+
+1. The owner puts two secrets into the environment `deployed-verify` or `deployed-verify-prod` of the service, both limited to `main`:
+   `VERIFY_SYNTHETIC_TOKEN`, a token of the class synthetic for the holder `verify`, and `VERIFY_ACCOUNT_TOKEN`, an access token of
+   a normal account. The access token must live long enough; how the account signs in is open until the gateway has a login for it.
+2. The caller of the service passes both in its block `secrets:`.
+3. A pull request here adds the service with its environment and the path for the refusal test.
+
+From then on every run for this environment, in test too, also sends the refusal test, and is red without a 403.
 
 ### The refusal test
 
@@ -176,7 +192,7 @@ request: **delete an id that does not exist, in a tenant that is not synthetic.*
 
 Never use an update, a create or a delete with a filter for this test.
 
-Steps 1 to 3 are a script. No gateway has the policy yet, so it ran only against stand-ins:
+Steps 1 to 3 are a script, which `deployed-verify.yml` runs for a service on the list. No gateway has the policy yet, so it ran only against stand-ins. By hand:
 
 ```bash
 python3 scripts/gateway_conformance.py tenant --environment test --path '/api/users/{id}' \

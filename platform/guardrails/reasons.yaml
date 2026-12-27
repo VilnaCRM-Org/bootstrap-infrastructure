@@ -169,6 +169,14 @@ rbac:
     object: ClusterRole/edge-traefik-prod
     allow: [cluster-wide, secret-read]
     reason: *traefik
+  - addon: flags-public
+    object: RoleBinding/edge-traefik
+    allow:
+      - foreign-role:edge-traefik-test
+      - foreign-role:edge-traefik-prod
+      - binds:ClusterRole/edge-traefik-test:ServiceAccount/edge/traefik
+      - binds:ClusterRole/edge-traefik-prod:ServiceAccount/edge/traefik
+    reason: Lets Traefik route to the proxy of the flag relay. The namespace holds no Secret.
   - addon: holding-page
     object: RoleBinding/edge-traefik
     allow:

@@ -1,0 +1,11 @@
+# Admits the proxy of the flag relay as the owner of the public host `flags` of the test cluster,
+# on top of values-test.yaml. Not used by any cluster: docs/feature-flags.md, "Public host",
+# says when these lines are copied to values-test.yaml. scripts/platform_edge.py checks the edge
+# with this file.
+gateway:
+  listeners:
+    flags: {hostname: flags.vilnacrmtest.com, namespaces: [flags-public]}
+traefik:
+  providers:
+    kubernetesGateway:
+      namespaces: [crm-test, edge, flags-public, holding-page, website-test]

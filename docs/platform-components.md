@@ -11,7 +11,7 @@
 | `docker.io/gofeatureflag/go-feature-flag` | v1.59.1 | MIT | yes |
 | `docker.io/grafana/k6` | 1.8.3 | AGPL-3.0-only | no: Synthetic load of our own website, off in the chart vilna-service by default |
 | `docker.io/library/python` | 3.14.10-alpine3.24 | Python-2.0 | yes |
-| `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Proxy of the uptime page of our own domains |
+| `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Proxy of the uptime page and of the public flag host of our own domains |
 | `docker.io/persesdev/perses` | v0.55.1-distroless | Apache-2.0 | yes |
 | `docker.io/prom/alertmanager` | v0.34.2 | Apache-2.0 | yes |
 | `docker.io/prom/blackbox-exporter` | v0.28.0 | Apache-2.0 | yes |
@@ -35,6 +35,7 @@
 | `ghcr.io/skyhook-io/radar` | 1.23.1 | Apache-2.0 | no: Read-only view of our own clusters |
 | `ghcr.io/static-web-server/static-web-server` | 2.44.3 | MIT OR Apache-2.0 | no: Holding and status page of our own domains |
 | `ghcr.io/twin/gatus` | v5.38.0 | Apache-2.0 | no: Uptime page of our own domains |
+| `ghcr.io/vectordotdev/vector` | 0.63.0-distroless-static | MPL-2.0 | no: Ships the flag evaluations to our own event bus |
 | `quay.io/argoproj/argo-rollouts` | v1.10.2 | Apache-2.0 | yes |
 | `quay.io/argoproj/argocd` | v3.6.3 | Apache-2.0 | no: A client uses Helm or its own Argo CD |
 | `quay.io/jetstack/cert-manager-acmesolver` | v1.21.3 | Apache-2.0 | yes |
@@ -59,7 +60,7 @@ The licence is that of the program, not of every package in its image.
 | `docker.io/gofeatureflag/go-feature-flag` | Go | - |
 | `docker.io/grafana/k6` | Go | - |
 | `docker.io/library/python` | Python | Runs the small status page of our own test cluster and the refresher of the feature flags |
-| `docker.io/nginxinc/nginx-unprivileged` | C | Proxy in front of the uptime page of our own services; not in the bundle |
+| `docker.io/nginxinc/nginx-unprivileged` | C | Proxy in front of the uptime page and the flag relay of our own services; not in the bundle |
 | `docker.io/persesdev/perses` | Go | - |
 | `docker.io/prom/alertmanager` | Go | - |
 | `docker.io/prom/blackbox-exporter` | Go | - |
@@ -82,6 +83,7 @@ The licence is that of the program, not of every package in its image.
 | `ghcr.io/skyhook-io/radar` | Go | - |
 | `ghcr.io/static-web-server/static-web-server` | Rust | - |
 | `ghcr.io/twin/gatus` | Go | - |
+| `ghcr.io/vectordotdev/vector` | Rust | - |
 | `quay.io/argoproj/argo-rollouts` | Go | - |
 | `quay.io/argoproj/argocd` | Go | - |
 | `quay.io/jetstack/cert-manager-acmesolver` | Go | - |

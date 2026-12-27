@@ -17,6 +17,7 @@ import yaml
 from test_platform_tree_support import ROOT, pt
 
 ADDON = ROOT / "platform/addons/flags"
+PROXY = "platform/addons/flags-public"
 ENVIRONMENTS = ("local", "test", "prod")
 
 
@@ -163,7 +164,7 @@ def test_it_is_off_everywhere() -> None:
 
 
 def test_the_public_host_stays_closed() -> None:
-    """No route in the chart, no right to write one, and no listener of the edge."""
+    """The relay has no route and no right to write one, and no cluster has the proxy."""
     for template in (ADDON / "templates").iterdir():
         assert "HTTPRoute" not in template.read_text(encoding="utf-8"), template.name
     project = load("platform/projects/addon-flags.yaml")["spec"]
@@ -174,7 +175,50 @@ def test_the_public_host_stays_closed() -> None:
         listeners = load(f"platform/addons/edge/values-{env}.yaml")["gateway"]
         for item in listeners["listeners"].values():
             assert not item["hostname"].startswith("flags.")
-            assert "flags" not in item["namespaces"]
+            assert not {"flags", "flags-public"} & set(item["namespaces"])
+        proxy = {**load(f"{PROXY}/values.yaml"), **load(f"{PROXY}/values-{env}.yaml")}
+        assert proxy["enabled"] is False
+        relay = load(f"platform/addons/flags/values-{env}.yaml")
+        assert "publicProxy" not in relay
+        spaces = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
+        assert not spaces.get("flags-public", {}).get("enabled", False)
+    base = load("platform/addons/flags/values.yaml")
+    assert base["publicProxy"] == {"enabled": False}
+
+
+def test_the_proxy_passes_the_paths_that_the_tunnel_passes() -> None:
+    """One list in two places: pulumi/clusters and the proxy (S3.10)."""
+    code = (ROOT / "pulumi/clusters/_zero_trust.py").read_text(encoding="utf-8")
+    tunnel = re.search(r'^OFREP_PATH = r"(.+)\$"$', code, re.M)
+    config = (ROOT / PROXY / "files/nginx.conf").read_text(encoding="utf-8")
+    proxy = re.search(r"location ~ (\S+)\\z \{", config)
+    assert tunnel and proxy and tunnel[1] == proxy[1]
+
+
+def test_the_proxy_refuses_every_field_that_forces_a_variant() -> None:
+    """docs/experiments.md: a server sets these fields, never a browser."""
+    config = (ROOT / PROXY / "files/nginx.conf").read_text(encoding="utf-8")
+    refused = re.search(r"~\*\\+\|\\\"\(([a-z|-]+)\)", config)
+    assert refused
+    assert set(refused[1].split("|")) == {"qa", "qa-agents", "gofeatureflag"}
+    guide = (ROOT / "docs/experiments.md").read_text(encoding="utf-8")
+    assert "**The server sets `qa`, `qa-agents` and `gofeatureflag`, never" in guide
+
+
+def test_the_proxy_has_a_namespace_without_a_secret_and_a_tested_image() -> None:
+    project = load("platform/projects/addon-flags-public.yaml")["spec"]
+    kinds = {item["kind"] for item in project["namespaceResourceWhitelist"]}
+    assert not kinds & {"Secret", "SealedSecret", "Role", "Certificate"}
+    assert "clusterResourceWhitelist" not in project
+    image = load(f"{PROXY}/values.yaml")["image"]
+    pin = load("platform/versions.yaml")["addons"]["flags-public"]["images"]
+    assert pin == [
+        {"name": image["repository"], "tag": image["tag"], "digest": image["digest"]}
+    ]
+    tested = f"{image['repository']}:{image['tag']}@{image['digest']}"
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    assert f"UPTIME_PROXY_IMAGE = {tested}\n" in makefile
+    assert "tests/fixtures/platform/flags-public:/test:ro" in makefile
 
 
 def test_it_has_no_rights_in_the_cluster() -> None:

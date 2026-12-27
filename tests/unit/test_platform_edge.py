@@ -397,6 +397,30 @@ def test_only_the_gateway_may_own_the_host_of_the_api(env: str) -> None:
 
 
 @pytest.mark.parametrize("env", ["test", "prod"])
+def test_only_the_proxy_may_own_the_host_of_the_flags(env: str) -> None:
+    host = f"flags.{pe.ZONES[env]}"
+    assert "edge/flags" not in pe._want_listeners(documents(env), env, False, False)
+
+    def with_flags(name: str, *owners: str) -> str:
+        docs = documents(env)
+        listeners = spec(docs, "Gateway")["listeners"]
+        listeners.append(copy.deepcopy(listeners[0]))
+        listeners[-1] |= {"name": "flags", "hostname": name}
+        admit(docs, "flags", *owners)
+        return "".join(pe._owner_problems(docs, env, False, False))
+
+    assert with_flags(host, pe.FLAGS) == ""
+    # The relay itself answers every origin and holds a token.
+    assert "listener edge/flags must admit only" in with_flags(host, "flags")
+    assert "listener edge/flags must admit only" in with_flags(
+        host, pe.FLAGS, pe.HOLDING
+    )
+    assert "listener edge/flags must be HTTP" in with_flags(
+        "flags.example.com", pe.FLAGS
+    )
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
 def test_the_crm_may_own_the_host_of_the_app(env: str) -> None:
     assert rules_of(with_crm(documents(env), env), env) == set()
     assert rules_of(with_crm(tls_documents(env), env), env, tls=True) == set()
@@ -1186,10 +1210,12 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert pe.main(argv, pe.Deps(cluster)) == 0
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
-        *[("edge", "values-test.yaml")] * 5,
+        *[("edge", "values-test.yaml")] * 6,
         ("holding-page", "values-test.yaml"),
+        ("flags-public", "values-test.yaml"),
         *[("edge", "values-prod.yaml")] * 4,
         ("holding-page", "values-prod.yaml"),
+        ("flags-public", "values-prod.yaml"),
     ]
     switches = [{"load": {"enabled": on}} for on in (False, True)]
     values = [
@@ -1204,9 +1230,11 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert plain == values * 2
     guard = cluster.switches[2]["providers"]["kubernetesCRD"]
     assert guard["namespaces"] == [pe.WEBSITES["test"]]
-    # Test once more with the prepared host of the gateway, and prod without it.
-    prepared = cluster.switches[4]["providers"]["kubernetesGateway"]["namespaces"]
-    assert "api-gateway-test" in prepared
+    # Test once more with each prepared host, and prod without them.
+    for item, owner in zip(
+        cluster.switches[4:6], ("api-gateway-test", pe.FLAGS), strict=True
+    ):
+        assert owner in item["providers"]["kubernetesGateway"]["namespaces"]
     https = cluster.switches[3]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True

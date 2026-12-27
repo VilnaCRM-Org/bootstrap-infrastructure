@@ -21,7 +21,7 @@ A drop is a proposal to the owner only. The guides are [Shadow canary](../../doc
 | S37.14 version-level A/B | Not built, **proposed drop** | The decision of the owner |
 | S37.15 QA identities | Part | The Apps and the tokens. The exemption from the rate limit is [decision 15](edge-logs-status.md#proposals-for-the-owner) |
 | S37.16 own series | Part, off | The dashboard panel. The analysis of a canary leaves test traffic out |
-| S37.17 synthetic tenants | Waits for the backend | The contract is written. Nothing lists the untested services yet |
+| S37.17 synthetic tenants | Part, off | A run in prod lists a service without a tenant as untested, and the refusal test is wired. The tenants, the policy of the gateway and the accounts wait for the backend |
 | S37.18 registry | Part, off | It is up to 30 minutes old, not 5. The header for a variant is open |
 | S37.19 QA finding | Part, off | The App `vilna-hook-relay`; the hook files are examples to copy |
 | S37.20 runner minutes | Done, off | The section in the cost report waits for S36.39 |

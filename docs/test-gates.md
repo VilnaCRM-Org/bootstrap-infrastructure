@@ -55,6 +55,10 @@ With `profile: prod` every target gets the end `-prod-safe`, for example
 `test-deployed-e2e-prod-safe`. A repository without such a target fails; it never runs a spec
 without the tag `@prod-safe`. `flags.` of the same environment is the only relay host.
 
+Name the suites that write into a tenant in `api-suites`, not in `suites`. In prod they run only for a service with a
+[synthetic tenant](qa-hooks.md#synthetic-tenants). Any other service is **untested** there: the output `conclusion` is `untested` and
+the run is red, so neither the plugin of a canary nor a person can take it for a pass.
+
 With `shadow: true` every target gets the end `-shadow`, in prod `-shadow-prod-safe`. **Such a target
 must send `SHADOW_TOKEN` as the header `x-vilna-shadow` with every request to the origin of `SITE_URL`,
 and to no other.** The plain target would test the version of the visitors and pass without

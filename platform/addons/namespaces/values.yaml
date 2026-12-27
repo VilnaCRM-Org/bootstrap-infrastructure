@@ -34,6 +34,9 @@ namespaces:
     enabled: false
   flags:
     enabled: false
+  # Together with the add-on that opens the public host (docs/feature-flags.md).
+  flags-public:
+    enabled: false
   holding-page:
     enabled: false
   # Only in test: PT017 refuses it in prod (docs/backend-launch.md).

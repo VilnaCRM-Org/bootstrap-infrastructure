@@ -153,6 +153,7 @@ RESERVED_NAMES = frozenset(
         "observability",
         "flag-events",
         "flags",
+        "flags-public",
         "kafka",
         "valkey",
         "databases",

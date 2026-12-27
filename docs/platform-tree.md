@@ -804,7 +804,9 @@ PT015 pins them; see [status page](status-page.md).
 `platform/addons/flags` is the fourth (issue 331): the relay for feature flags, off
 everywhere. Its project `addon-flags` allows ConfigMap, Service, Deployment,
 NetworkPolicy, ServiceMonitor and PrometheusRule in the `flags` namespace, and no route
-or RBAC; see [feature flags](feature-flags.md).
+or RBAC; see [feature flags](feature-flags.md). `platform/addons/flags-public` is the proxy for
+its [public host](feature-flags.md#public-host), off everywhere too. Its project may write a route and the RoleBinding of
+Traefik, and no Secret.
 
 `platform/addons/flag-events` (issue 737) ships the evaluations of the relay to Kafka, off
 everywhere. Its project `addon-flag-events` allows ConfigMap, Service, DaemonSet, NetworkPolicy,

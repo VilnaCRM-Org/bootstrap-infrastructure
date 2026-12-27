@@ -57,6 +57,9 @@ spec:
       name: flags
     - group: ''
       kind: Namespace
+      name: flags-public
+    - group: ''
+      kind: Namespace
       name: holding-page
     - group: ''
       kind: Namespace

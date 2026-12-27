@@ -1,0 +1,5 @@
+apiVersion: v2
+name: flags-public
+description: The only public way to the flag relay (S3.10, S28.3). A proxy that passes evaluations from listed origins and nothing else. Disabled; docs/feature-flags.md, "Public host", says how to turn it on.
+type: application
+version: 0.1.0

@@ -561,7 +561,8 @@ the pull request that opens one changes that test too. Open a host only when:
 - **`api`:** the gateway runs behind a route of the edge.
 - **`shadow-api`:** as `api`, and the gateway checks the shadow token, answers with
   `Cache-Control: no-store`, and Cloudflare bypasses the cache for the host (S37.8).
-- **`flags`:** the flag relay runs behind a route of the edge (S9.6).
+- **`flags`:** the flag relay runs, and the steps before this one in
+  [Public host](feature-flags.md#open-it) are done. They are prepared and off.
 
 Expected preview for hosts that are added to `[apex, www, app]` with `serve: true`:
 

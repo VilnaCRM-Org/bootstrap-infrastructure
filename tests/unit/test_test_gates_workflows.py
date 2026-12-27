@@ -121,7 +121,9 @@ def test_no_job_gets_more_than_it_needs() -> None:
 
 def test_only_these_steps_can_see_the_token_and_only_on_demand() -> None:
     users = []
-    for job in VERIFY["jobs"].values():
+    for key, job in VERIFY["jobs"].items():
+        if key == "refusal":
+            continue
         # Test and prod have different tokens, so each has an environment of its own.
         assert job["environment"] == (
             "${{ inputs.shadow && (inputs.profile == 'prod' && 'deployed-verify-prod'"
@@ -139,6 +141,38 @@ def test_only_these_steps_can_see_the_token_and_only_on_demand() -> None:
         "Refuse a report with a token or a leaked header",
         "Ask the site again and conclude",
     ]
+
+
+def test_the_refusal_test_runs_only_for_a_service_with_a_tenant(tmp_path: Path) -> None:
+    job = VERIFY["jobs"]["refusal"]
+    assert job["if"] == "needs.plan.outputs.refusal != ''"
+    assert job["environment"] == (
+        "${{ inputs.profile == 'prod' && 'deployed-verify-prod' || 'deployed-verify' }}"
+    )
+    item = steps(job)["Send the delete that the gateway must refuse"]
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/gateway_conformance.py").write_text(
+        "import os, pathlib, sys\n"
+        "files = [pathlib.Path(sys.argv[n]) for n in (7, 9)]\n"
+        "print(*sys.argv[1:6], *(f.read_text() for f in files))\n"
+        "print(*(oct(f.stat().st_mode & 0o77) for f in files))\n"
+    )
+    env = {
+        "PROFILE": "prod",
+        "REFUSAL": "/api/users/{id}",
+        "RUNNER_TEMP": str(tmp_path),
+        "SYNTHETIC_TOKEN": "one",
+        "ACCOUNT_TOKEN": "two",
+    }
+    assert set(item["env"]) | {"PROFILE", "RUNNER_TEMP"} == set(env)
+    found = bash(item["run"], tmp_path, **env)
+    assert found.stdout.splitlines() == [
+        "tenant --environment prod --path /api/users/{id} one two",
+        "0o0 0o0",
+    ]
+    for name in ("SYNTHETIC_TOKEN", "ACCOUNT_TOKEN"):
+        found = bash(item["run"], tmp_path, **{**env, name: ""})
+        assert found.returncode == 1 and "holds no VERIFY_" in found.stdout
 
 
 def test_a_report_is_published_only_after_the_scan() -> None:
@@ -160,8 +194,33 @@ def test_each_failure_alone_makes_the_run_red() -> None:
         "target": "${{ fromJSON(needs.plan.outputs.suites) }}"
     }
     assert suite["needs"] == "plan"
-    assert VERIFY["jobs"]["result"]["needs"] == ["plan", "suite"]
+    assert VERIFY["jobs"]["result"]["needs"] == ["plan", "refusal", "suite"]
     assert VERIFY["jobs"]["result"]["if"] == "always()"
+
+
+def conclude(tmp_path: Path, site: int, **needs: str) -> tuple[int, str]:
+    """Run the last step; ``site`` is the exit code of the second question."""
+    (tmp_path / "scripts").mkdir()
+    fake = f"raise SystemExit({site})\n"
+    (tmp_path / "scripts/deployed_verify.py").write_text(fake)
+    output = tmp_path / "output"
+    item = steps(VERIFY["jobs"]["result"])["Ask the site again and conclude"]
+    env = {
+        "PLAN": "success",
+        "SUITES": '["a"]',
+        "UNTESTED": "",
+        "REFUSAL": "",
+        "REFUSED": "skipped",
+        "COMMIT": "a" * 40,
+        "SERVICE": "website",
+        "PROFILE": "test",
+        "RUN_URL": "https://run",
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+        **needs,
+    }
+    assert set(item["env"]) - {"SHADOW_TOKEN"} <= set(env)
+    return bash(item["run"], tmp_path, **env).returncode, output.read_text()
 
 
 @pytest.mark.parametrize(
@@ -179,25 +238,29 @@ def test_each_failure_alone_makes_the_run_red() -> None:
 def test_the_conclusion(
     tmp_path: Path, plan: str, suites: str, suite: str, site: int, want: str
 ) -> None:
-    (tmp_path / "scripts").mkdir()
-    fake = f"raise SystemExit({site})\n"
-    (tmp_path / "scripts/deployed_verify.py").write_text(fake)
-    output = tmp_path / "output"
-    found = bash(
-        steps(VERIFY["jobs"]["result"])["Ask the site again and conclude"]["run"],
-        tmp_path,
-        PLAN=plan,
-        SUITES=suites,
-        SUITE=suite,
-        COMMIT="a" * 40,
-        SERVICE="website",
-        PROFILE="test",
-        RUN_URL="https://run",
-        GITHUB_OUTPUT=str(output),
-        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
-    )
-    assert (found.returncode != 0) is (want == "failure")
-    assert output.read_text() == f"conclusion={want}\nrun-url=https://run\n"
+    code, text = conclude(tmp_path, site, PLAN=plan, SUITES=suites, SUITE=suite)
+    assert (code != 0) is (want == "failure")
+    assert text == f"conclusion={want}\nrun-url=https://run\n"
+
+
+@pytest.mark.parametrize(
+    ("untested", "refusal", "refused", "suite", "want"),
+    [
+        ("true", "", "skipped", "success", "untested"),
+        ("true", "", "skipped", "failure", "failure"),
+        ("", "/a/{id}", "success", "success", "success"),
+        ("", "/a/{id}", "failure", "success", "failure"),
+        ("", "/a/{id}", "skipped", "success", "failure"),
+        ("", "/a/{id}", "cancelled", "success", "failure"),
+    ],
+)
+def test_untested_and_not_refused_are_never_a_pass(
+    tmp_path: Path, untested: str, refusal: str, refused: str, suite: str, want: str
+) -> None:
+    more = {"UNTESTED": untested, "REFUSAL": refusal, "REFUSED": refused}
+    code, text = conclude(tmp_path, 0, SUITE=suite, **more)
+    assert (code == 0) is (want == "success")
+    assert text == f"conclusion={want}\nrun-url=https://run\n"
 
 
 def test_a_suite_without_its_token_does_not_start(tmp_path: Path) -> None:
@@ -224,6 +287,8 @@ def test_the_caller_fits_the_reusable_workflow() -> None:
     assert vf.PINNED.fullmatch(job["uses"])
     assert set(job["with"]) <= set(VERIFY[True]["workflow_call"]["inputs"])
     assert dv.suites(job["with"]["suites"], "test")
+    # The website writes into no tenant, so no run of it is untested.
+    assert "api-suites" not in job["with"] and "website" in dv.WITHOUT_TENANTS
     assert job["permissions"] == {"contents": "read"}
     assert job["secrets"] == {
         "VERIFY_SHADOW_TOKEN": "${{ secrets.VERIFY_SHADOW_TOKEN }}"

@@ -16,6 +16,11 @@ on:
         description: JSON list of make targets. Each one is a job and reads SITE_URL. With shadow every target gets the end -shadow, and must send SHADOW_TOKEN as x-vilna-shadow to SITE_URL only.
         type: string
         required: true
+      api-suites:
+        description: JSON list of make targets that write into a tenant. With prod they run only when the service has a synthetic tenant there; until then they are skipped and the run is untested, never passed.
+        type: string
+        required: false
+        default: "[]"
       target-host:
         description: Host to test; it must be one of the service. Empty means its first host.
         type: string
@@ -60,9 +65,15 @@ on:
       VERIFY_SHADOW_TOKEN:
         description: Shadow token, held only by the environments deployed-verify and deployed-verify-prod of the caller.
         required: false
+      VERIFY_SYNTHETIC_TOKEN:
+        description: Token of the class synthetic, held by the same environments. Only for a service with a synthetic tenant.
+        required: false
+      VERIFY_ACCOUNT_TOKEN:
+        description: Access token of a normal account that owns the path of the refusal test, held by the same environments.
+        required: false
     outputs:
       conclusion:
-        description: success, failure, or none when the environment has no release yet.
+        description: success, failure, untested when prod has no synthetic tenant for the service, or none when the environment has no release yet. A run that is untested is red.
         value: ${{ jobs.result.outputs.conclusion }}
       run-url:
         description: Address of the run, which also lists the reports.
@@ -94,6 +105,8 @@ jobs:
       suites: ${{ steps.plan.outputs.suites }}
       commit: ${{ steps.plan.outputs.commit }}
       url: ${{ steps.plan.outputs.url }}
+      untested: ${{ steps.plan.outputs.untested }}
+      refusal: ${{ steps.plan.outputs.refusal }}
     steps:
       # The full name of the branch: a tag may be called `main` too.
       - name: Check out main of bootstrap-infrastructure
@@ -107,6 +120,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SUITES: ${{ inputs.suites }}
+          API_SUITES: ${{ inputs.api-suites }}
           DIGEST: ${{ inputs.digest }}
           WAIT: ${{ inputs.wait-minutes }}
           CORRELATION: ${{ inputs.correlation-id }}
@@ -128,7 +142,8 @@ jobs:
           done
           echo "Correlation id: ${CORRELATION:-none}, Rollout: ${ROLLOUT:-none}" >> "$GITHUB_STEP_SUMMARY"
           python3 scripts/deployed_verify.py plan --service "$SERVICE" --profile "$PROFILE" \
-            --commit "$GITHUB_SHA" --suites "$SUITES" --digest "$DIGEST" --wait "$WAIT" \
+            --commit "$GITHUB_SHA" --suites "$SUITES" --api-suites "$API_SUITES" \
+            --digest "$DIGEST" --wait "$WAIT" \
             --target-host "$TARGET_HOST" \
             --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -197,10 +212,47 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
+  # The one test that a write to a real tenant is refused (docs/qa-hooks.md, "The refusal
+  # test"). It deletes an id that does not exist, so it changes nothing when the guard fails.
+  refusal:
+    name: Refusal of a write to a real tenant
+    needs: plan
+    if: needs.plan.outputs.refusal != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: ${{ inputs.profile == 'prod' && 'deployed-verify-prod' || 'deployed-verify' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Send the delete that the gateway must refuse
+        env:
+          REFUSAL: ${{ needs.plan.outputs.refusal }}
+          SYNTHETIC_TOKEN: ${{ secrets.VERIFY_SYNTHETIC_TOKEN }}
+          ACCOUNT_TOKEN: ${{ secrets.VERIFY_ACCOUNT_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SYNTHETIC_TOKEN" || -z "$ACCOUNT_TOKEN" ]]; then
+            echo "::error::the environment of this profile holds no VERIFY_SYNTHETIC_TOKEN or no VERIFY_ACCOUNT_TOKEN, or the caller does not pass them in secrets"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$SYNTHETIC_TOKEN" > "$RUNNER_TEMP/synthetic"
+          printf '%s' "$ACCOUNT_TOKEN" > "$RUNNER_TEMP/account"
+          python3 scripts/gateway_conformance.py tenant --environment "$PROFILE" \
+            --path "$REFUSAL" --token-file "$RUNNER_TEMP/synthetic" \
+            --bearer-file "$RUNNER_TEMP/account"
+
   result:
     name: Result of the suites
     needs:
       - plan
+      - refusal
       - suite
     if: always()
     runs-on: ubuntu-24.04
@@ -224,6 +276,9 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           SUITES: ${{ needs.plan.outputs.suites }}
           SUITE: ${{ needs.suite.result }}
+          UNTESTED: ${{ needs.plan.outputs.untested }}
+          REFUSAL: ${{ needs.plan.outputs.refusal }}
+          REFUSED: ${{ needs.refusal.result }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           SHADOW_TOKEN: ${{ inputs.shadow && secrets.VERIFY_SHADOW_TOKEN || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -233,13 +288,19 @@ jobs:
           if [[ "$PLAN" == success && "$SUITES" == '[]' ]]; then
             conclusion=none
           elif [[ "$PLAN" == success && "$SUITE" == success ]] \
+            && [[ -z "$REFUSAL" || "$REFUSED" == success ]] \
             && python3 scripts/deployed_verify.py check --service "$SERVICE" \
               --profile "$PROFILE" --commit "$COMMIT"; then
             conclusion=success
+            if [[ -n "$UNTESTED" ]]; then
+              conclusion=untested
+              echo "::error::$SERVICE has no synthetic tenant in prod, so it is untested there"
+            fi
           fi
           {
             echo "conclusion=$conclusion"
             echo "run-url=$RUN_URL"
           } >> "$GITHUB_OUTPUT"
           echo "Conclusion: $conclusion, reports: $RUN_URL" >> "$GITHUB_STEP_SUMMARY"
-          [[ "$conclusion" != failure ]]
+          # GitHub knows no third colour, and an untested service must never look like a pass.
+          [[ "$conclusion" == success || "$conclusion" == none ]]

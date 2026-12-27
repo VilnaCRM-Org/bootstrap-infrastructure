@@ -1,0 +1,9 @@
+# Off until the owner opens the host (docs/feature-flags.md, "Public host").
+enabled: false
+replicas: 1
+zone: vilnacrmtest.com
+origins:
+  - https://vilnacrmtest.com
+  - https://www.vilnacrmtest.com
+  - https://app.vilnacrmtest.com
+edgeRole: edge-traefik-test

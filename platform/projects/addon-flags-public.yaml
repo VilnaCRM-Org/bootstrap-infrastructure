@@ -1,0 +1,39 @@
+# Project of the add-on Application `flags-public` (the public way to the flag relay, issues
+# 416 and 635). It may write only the kinds of its proxy in the namespace `flags-public`, which
+# the add-on `namespaces` creates (docs/feature-flags.md, "Public host"). No Secret: Traefik can
+# read this namespace (ADR-52). Argo CD's own objects are blacklisted so the add-on cannot
+# create projects or Applications and widen its own privileges.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-flags-public
+  namespace: argocd
+spec:
+  description: Add-on flags-public (platform/addons/flags-public)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: flags-public
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

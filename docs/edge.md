@@ -20,6 +20,7 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
 | `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` and the namespace of the CRM |
 | `api`, prepared, in no cluster ([The host api](backend-launch.md#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com` | the gateway namespace |
+| `flags`, prepared, in no cluster ([Public host](feature-flags.md#public-host)) | `flags.vilnacrmtest.com` | `flags.vilnacrm.com` | `flags-public` |
 
 The website namespace is `website-test` in test and `website` in prod, that of the CRM `crm-test` and `crm`. The CRM
 serves `app` in both. The holding page may take it back ([CRM launch](crm-launch.md#holding-page-back)).

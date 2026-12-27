@@ -292,8 +292,8 @@ The context that a service sends to the relay:
 | `qa-agents` | Only for a QA session: `<flag>=<variant>` |
 | `gofeatureflag` | Only for a QA session: `{"exporterMetadata": {"forced": true}}`. The counting then leaves the session out. A plain field `forced` does not reach the log of the relay |
 
-**The server sets `qa`, `qa-agents` and `gofeatureflag`, never the browser.** Else any visitor could choose a variant. A relay in
-the browser cannot keep this rule, so such a page needs its server to ask.
+**The server sets `qa`, `qa-agents` and `gofeatureflag`, never the browser.** Else any visitor could choose a variant. The
+[public host](feature-flags.md#public-host) refuses a question with one of them, so a page that needs them lets its server ask.
 
 If the extension of the relay never comes, `qaContext` in test stays the only way.
 

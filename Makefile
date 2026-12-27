@@ -160,7 +160,8 @@ OBSERVABILITY_OPTIONS = tests/fixtures/platform/observability/options.yaml
 OBSERVABILITY_OPTIONS_TESTS = options_test.yaml capacity_test.yaml
 VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
 CLUSTER ?= k3d
-# proxyImage of platform/addons/uptime-page (issue 475); a unit test compares them.
+# proxyImage of platform/addons/uptime-page (issue 475) and image of flags-public; unit tests
+# compare them.
 UPTIME_PROXY_IMAGE = docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
 
 # The images of charts/platform-logs, of platform/addons/flag-events and of the observability rules.
@@ -198,7 +199,7 @@ test-flag-events: ## Run the pipeline of the add-on flag-events, its alerts and 
 	docker run --rm --network none -v "$(CURDIR)/$(AB_ANALYSIS):/chart:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/chart/tests/alerts.yaml
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED011).
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxies of the uptime page and of the public flag host in their image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED011).
 	$(MAKE) test-platform-logs
 	$(MAKE) test-flag-events
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
@@ -241,6 +242,11 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 	docker run --rm --network none -v "$(CURDIR)/platform/addons/uptime-page/files:/etc/uptime-page:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/uptime-page:/test:ro" --read-only --cap-drop ALL \
 		--user 65532:65532 --tmpfs /tmp:size=4m,mode=1777 --entrypoint sh $(UPTIME_PROXY_IMAGE) /test/proxy_test.sh
+	docker run --rm --network none -v "$(CURDIR)/platform/addons/flags-public/files/nginx.conf:/etc/flags-public/nginx.conf:ro" \
+		-v "$(CURDIR)/tests/fixtures/platform/flags-public/origins.conf:/etc/flags-public/origins.conf:ro" \
+		-v "$(CURDIR)/tests/fixtures/platform/flags-public:/test:ro" --read-only --cap-drop ALL \
+		--add-host flags.flags.svc.cluster.local:127.0.0.1 --user 65532:65532 --tmpfs /tmp:size=4m,mode=1777 \
+		--entrypoint sh $(UPTIME_PROXY_IMAGE) /test/proxy_test.sh
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules --addon flags \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/flags/rules.yaml \
 		--tests tests/fixtures/platform/observability/flags_test.yaml
