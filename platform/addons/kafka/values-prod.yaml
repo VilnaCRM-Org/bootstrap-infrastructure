@@ -5,3 +5,9 @@ clusterId: DHyRIkc6RLKytLhW1gko7g
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+# The certificate comes from the private CA of the cluster (docs/kafka.md).
+tlsCopy:
+  enabled: true
+# Named gap: the owner seals it (docs/kafka.md, "Owner steps").
+sealed:
+  admin: ""

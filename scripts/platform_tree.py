@@ -228,8 +228,10 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "kube-system",
         "cert-manager",
         "databases",
+        "kafka",
         "kafka-test",
         "observability",
+        "valkey",
         "valkey-test",
         *(
             f"{service}{suffix}"

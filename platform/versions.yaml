@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:e3c1a961d1a86dd7780daa439f724a618c8a328747fad7ded0d92d246ad0b490
+      digest: sha256:db8516de18177329cee4036da3aaed67d3fd39e48346a2e859f6eb33fced9056
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:5ed3bf3752c40b76d5fbdeaff0df2700abc57f771e39548a0180fb4e4846600d
+      digest: sha256:1944af40b45edec919a58ceb6f6ae361189a945d86b7abbc1b31c0710fffd938
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:c8af2dce62e7783e3e1bf40c4f39bfc850701853086862591b660e668932b748
+      digest: sha256:6883d27fbe735ef39b907ab1e0fde54acae55acf70205f54daff28ae9c4c747d
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -694,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:d970f75c9f777ad0d445c471b0cf622357335a6fb62525482b37c3569908507e
+      digest: sha256:c4458a751e476a66be4f4cf82b77a8eb2086af3861635989fded6eddeb3ef4c3
     released: 2026-12-09
     adopted: 2026-12-23
     images:
