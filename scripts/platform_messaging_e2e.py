@@ -65,6 +65,8 @@ ALWAYS_REFUSED = "SaslAuthenticationException"
 DENIED = "AuthorizationException"
 # A client without a login gets no reason: the broker closes the connection.
 DROPPED = r"Bootstrap broker .* disconnected"
+# A producer can hang while the brokers are gone. That is neither a yes nor a no.
+NO_ANSWER = "the producer ended with code"
 RESTRICTED = {
     "allowPrivilegeEscalation": False,
     "readOnlyRootFilesystem": True,
@@ -566,13 +568,19 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
 def produce(topic: str, user: str, value: str) -> str:
     """Return a command that writes one message and waits for every replica in sync."""
     return (
-        f"echo '{value}' | {BIN}/kafka-console-producer.sh"
+        f"echo '{value}' | timeout -k 10 120 {BIN}/kafka-console-producer.sh"
         f" --bootstrap-server {KAFKA_ADDRESS} --topic {topic}"
         f" --command-config /client/{user}.properties --command-property acks=all"
         " --command-property delivery.timeout.ms=20000"
         " --command-property request.timeout.ms=10000"
         " --command-property max.block.ms=20000"
+        f" || echo {NO_ANSWER} $?"
     )
+
+
+def written(text: str) -> bool:
+    """Whether a producer took every message, by its output."""
+    return "Exception" not in text and NO_ANSWER not in text
 
 
 def consume(topic: str, user: str, group: str, limit: int = 15000) -> str:
@@ -642,7 +650,7 @@ def isolation_drill(run: Run) -> None:
             found = "own" in text.splitlines()
             expect(found, f"{name} shows no message: {text[-1500:]}")
         else:
-            expect("Exception" not in text, f"{name} failed: {text[-1500:]}")
+            expect(written(text), f"{name} failed: {text[-1500:]}")
     run.record("kafka isolation", passed=[case[0] for case in cases])
     network = (
         ("no label", "no-label", "kafka.kafka.svc 9093"),
@@ -761,34 +769,47 @@ def broker_drill(run: Run) -> None:
     )
 
 
+def refused_write(run: Run) -> str:
+    """Return the error of a write with one broker."""
+    # With a producer id the client would wait for ever: a broker that has none left
+    # gets new ones only from the controllers, and they have no majority now.
+    command = produce(STREAM, "user-service", "must-fail").replace(
+        "acks=all", "acks=all --command-property enable.idempotence=false"
+    )
+    text = run.shell("user-service", KAFKA_CLIENT, command)[1]
+    failed = re.search(r"(\w+Exception)", text)
+    if failed:
+        return failed.group(1)
+    outcome = "succeeded" if written(text) else "got no answer"
+    raise pt.E2EError(f"a write with one broker {outcome}: {text[-1500:]}")
+
+
 def quorum_drill(run: Run) -> None:
     """S27.5: with two of three brokers gone a write with acks=all fails."""
-    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
 
     def alone() -> bool:
         pods = (("get", "pod", "-n", KAFKA, f"kafka-{i}") for i in (1, 2))
         return not any(run.attempt(*argv)[0] for argv in pods)
 
-    wait_for(run, "the stop of two brokers", alone, 200)
-    _done, text = run.shell(
-        "user-service", KAFKA_CLIENT, produce(STREAM, "user-service", "must-fail")
-    )
-    failed = re.search(r"(\w+Exception)", text)
-    expect(failed is not None, f"a write succeeded with one broker: {text[-1500:]}")
-    start = run.now()
-    run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
+    try:
+        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
+        wait_for(run, "the stop of two brokers", alone, 200)
+        error = refused_write(run)
+    finally:
+        # The next drills need all three brokers, also after a failure here.
+        start = run.now()
+        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
 
     def writes() -> bool:
         command = produce(STREAM, "user-service", "back")
         text = run.shell("user-service", KAFKA_CLIENT, command)[1]
         # The brokers had to keep the users too: a new pod must find its volume.
         expect(ALWAYS_REFUSED not in text, f"the users are gone: {text[-1500:]}")
-        return "Exception" not in text
+        return written(text)
 
     wait_for(run, "the next write", writes, 300)
     back = round(run.now() - start, 1)
     wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
-    error = failed.group(1) if failed else ""
     run.record("two brokers stopped", error=error, writes_again_seconds=back)
 
 
@@ -834,7 +855,7 @@ def restore_drill(run: Run, chart: Path) -> None:
         "echo 'x' |", f"cat {outbox_file()} |"
     )
     _done, text = run.shell("user-service", KAFKA_CLIENT, replay)
-    expect("Exception" not in text, f"the replay failed: {text[-1500:]}")
+    expect(written(text), f"the replay failed: {text[-1500:]}")
     script = f"{consume(STREAM, 'user-service', 'user-service-check')} 2>/dev/null"
     after = int(run.shell("user-service", KAFKA_CLIENT, f"{script} | wc -l")[1])
     expect(before == after > 0, f"{before} messages before, {after} after the replay")
@@ -1026,7 +1047,7 @@ def history_drill(run: Run) -> None:
     write = produce("iam.events.v1", "iam-control", "x")
     write = write.replace("echo 'x' |", f"printf '{lines}\\n' |")
     _done, text = run.shell("api-gateway-service", KAFKA_CLIENT, write)
-    expect("Exception" not in text, f"cannot write the events: {text[-1500:]}")
+    expect(written(text), f"cannot write the events: {text[-1500:]}")
     service, host = "notification-service", "valkey-history"
     ask(run, service, host, "del nh:{drill}:z")
     before = rebuild_history(run)
