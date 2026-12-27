@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:e3cd497df1e7ee9719c4d3bb6ae0c7aba46c95b5819d6624915637c8d8198a5b
+      digest: sha256:e489ec9532c333be67c06c7810c3c315568378defc40750500224829bf7f96a2
     released: 2026-12-03
     adopted: 2026-12-27
     images:

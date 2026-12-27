@@ -11,3 +11,5 @@ tlsCopy:
 # Named gap: the owner seals it (docs/kafka.md, "Owner steps").
 sealed:
   admin: ""
+  # Together with `exporter.enabled`, before the first start.
+  exporter: ""

@@ -155,9 +155,17 @@ The brokers read `kafka-tls` and `kafka-admin` only when they start, and `kafka-
   password. A person first sets the new one with `kafka-configs.sh --alter --entity-type users
   --entity-name admin --add-config-file <file>`, as `provision.sh` does for a service, and
   then changes the Secret.
-- **Password of `kafka-exporter`:** the same command with `--entity-name kafka-exporter`, then
-  the Secret, then restart the Deployment. The same command also creates the user in a cluster
-  that was formatted without it. The next run of any `kafka-provision` gives it its rights.
+- **Password of `kafka-exporter`:** first the Secret, then restart the brokers as above, because the command below reads the password
+  from the file in the pod. Then the command, then restart the Deployment. It also creates the user in a cluster that was
+  formatted without it, as in test: there merge `sealed.exporter` and `exporter.enabled: true` together, which restarts the brokers,
+  and then run it. Until then the pod of the exporter keeps restarting and the add-on is not Healthy; nothing else depends on it. Must be
+  seen: `Completed updating config for user kafka-exporter.` Here for test:
+
+  ```bash
+  kubectl exec -n kafka-test kafka-0 -- bash -c 'KAFKA_HEAP_OPTS=-Xmx128m KAFKA_LOG4J_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$POD_NAME.$HEADLESS_DOMAIN:9094" --command-config <(printf "%s\n" security.protocol=SSL ssl.truststore.type=PEM ssl.truststore.location=/run/kafka/truststore.pem ssl.keystore.type=PEM ssl.keystore.location=/run/kafka/keystore.pem) --alter --entity-type users --entity-name kafka-exporter --add-config-file <(printf "SCRAM-SHA-512=iterations=8192,password=%s\n" "$(< /etc/kafka/exporter/password)")'
+  ```
+
+  Tried on 2026-12-27 with one broker and the pinned images, without Kubernetes. The next run of any `kafka-provision` gives the user its rights.
   Switching the exporter off removes neither. To take the access away, for example after a leak, first
   set `exporter.enabled: false` and wait for the sync. Then wait until no `provision-<service>`
   Job from before it still runs (`kubectl get jobs` in the namespace of Kafka): such a Job knows the old grant
@@ -209,7 +217,7 @@ step 4. The alerts of step 6 are checked by hand. The databases go on
 | 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)). **Done in test and prod** | The Application is Healthy |
 | 3 | `platform/addons/cert-manager`: `enabled: true`. **Done in test and prod**. The pinned v1.21.4 has the fix of CVE-2026-97054. It requests 168 MB in test and 268 MB in prod; its share in `scripts/platform_budget.py` is 270 MB | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
 | 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test`, and the recorded renders of the tenants | The namespaces of the services have `kafka-ca` and `valkey-ca` |
-| 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true`. For the [metrics](#alerts) also `sealed.exporter` and `exporter.enabled: true`, in the same change: the first start creates the user by itself, later a person must [create it by hand](#renew-them) | `kafka-0` is ready, after 10 minutes at the latest |
+| 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true`. For the [metrics](#alerts) also `sealed.exporter` and `exporter.enabled: true`, in the same change: the first start creates the user by itself, later a person [creates it with one command](#renew-them) | `kafka-0` is ready, after 10 minutes at the latest |
 | 6 | `messaging` of [observability](observability.md#kafka-and-valkey) with Kafka, and its rights in `platform/rbac/observability.yaml` | No alert fires |
 | 7 | The same as 5 and 6 for [Valkey](valkey.md#turn-it-on) | |
 | 8 | For each service: `kafka: true` in its tenant, then `uv run python scripts/platform_tenancy.py projects --write`, which writes its two projects and their kustomization. With `deploy.test: true` it gets the second Application | The Job `provision-<service>` ends with `changes:`. Then the target of the metrics in [observability](observability.md#kafka-and-valkey), when the exporter is on: before the first topic its alert would fire |
@@ -301,8 +309,9 @@ Deployment `kafka-exporter` asks the brokers every 30 seconds as a user of its o
 of `kafka-provision` gives that user `Describe` on all topics and groups and nothing else, so
 it sees every name but no message. `exporter.enabled` is off, also in test and prod, until
 `sealed.exporter` has its password: without it the pod of the exporter does not start and the add-on stays unhealthy.
-Kafka in test was started without it, so there a person must first [create the user](#renew-them).
-In prod switch both on together.
+Kafka in test was started without it, so there a person [creates the user](#renew-them) after the switch-on.
+In prod switch both on together with Kafka. If the exporter does not get ready there, the brokers started before the Secret
+was there: the same command helps. It must be on before the first real data in prod.
 
 `/metrics` has no login; the NetworkPolicy admits only vmagent.
 
@@ -321,7 +330,7 @@ architecture, with 7.0 GB instead of 3.1 GB for the nodes themselves. Only those
 measured (2026-12); the rest are estimates, and they already contain Kafka and Valkey. A
 cautious estimate, with the whole limits of both add-ons **on top of** the plan:
 
-- prod: 21.4 + 5.3 GB, about 27 GB of 72 GB, or of 48 GB while one node is down;
+- prod: 21.4 + 5.4 GB, about 27 GB of 72 GB, or of 48 GB while one node is down;
 - test: 3.0 GB for the platform, 3.8 GB for data, services and extras, 2.35 GB for the node and
   1.9 GB for the limits, about 11 GB of 24 GB.
 
