@@ -198,7 +198,10 @@ tests:
           pattern: "address == 'http://vmsingle-metrics\\.observability\\.svc:8428' &&"
       - matchRegex:
           path: spec.validations[1].expression
-          pattern: "k in \\['address', 'insecure', 'query', 'rangeQuery', 'timeout'\\]\\)\\)\\)$"
+          pattern: "k in \\['address', 'authentication', 'insecure', 'query', 'rangeQuery', 'timeout'\\]\\) &&"
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "k in \\['oauth2', 'sigv4'\\] && dyn\\(m\\.provider\\.prometheus\\.authentication\\)\\[k\\]\\.size\\(\\) == 0\\)\\)\\)\\)$"
       - matchRegex: {path: "spec.validations[2].expression", pattern: "k == 'vilnacrm/github-verify'\\)\\)$"}
       - equal:
           path: spec.validations[3].expression
