@@ -97,7 +97,7 @@ tests:
     asserts:
       - failedTemplate: {errorMessage: "alertmanager.receiver slack needs slack.channel such as #alerts"}
   - it: a heartbeat without the rules that send it does not render
-    set: {alertmanager.heartbeat.enabled: true, services: []}
+    set: {alertmanager.heartbeat.enabled: true, services: [], messaging: []}
     template: templates/metrics.yaml
     asserts:
       - failedTemplate: {errorMessage: "alertmanager.heartbeat and testAlert need at least one entry in services, which brings the rules"}
