@@ -2797,12 +2797,86 @@ def test_pt015_only_pinned_rbac_in_another_namespace(
 def test_pt015_a_reviewed_object_may_go_into_another_namespace(
     monkeypatch: pytest.MonkeyPatch, pinned: Path
 ) -> None:
+    allowed = {"argo-rollouts": frozenset({"ConfigMap/website/extra"})}
+    monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
+    extra = foreign("ConfigMap", "website")
+    assert rbac_messages(pinned, role(["list"]), extra) == []
+    other = foreign("ConfigMap", "website-test")
+    assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+
+
+# ------------------------------------------- PT019, passwords sealed for a service
+
+
+def sealed(namespace: str, **template: Any) -> dict[str, Any]:
+    doc = foreign("SealedSecret", namespace)
+    return {**doc, "spec": {"template": {"type": pt.SEALED_COPY_TYPE, **template}}}
+
+
+@pytest.fixture
+def copies(pinned: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     allowed = {"argo-rollouts": frozenset({"SealedSecret/website/extra"})}
     monkeypatch.setattr(pt, "ADDON_FOREIGN_OBJECTS", allowed)
-    extra = foreign("SealedSecret", "website")
-    assert rbac_messages(pinned, role(["list"]), extra) == []
-    other = foreign("SealedSecret", "website-test")
-    assert len(rbac_messages(pinned, role(["list"]), other)) == len(pt.ENVIRONMENTS)
+    write(pinned, pt.ROUTES_FILE, {"routeSecrets": {"namespaces": ["crm"]}})
+    return pinned
+
+
+def copy_problems(tree: Path, doc: Any) -> list[str]:
+    messages = rbac_messages(tree, role(["list"]), doc)
+    return [item for item in messages if item.startswith("PT019")]
+
+
+def test_pt019_a_namespace_with_routes_gets_no_sealed_secret(copies: Path) -> None:
+    assert rbac_messages(copies, role(["list"])) == []
+    write(copies, pt.ROUTES_FILE, {"routeSecrets": {"namespaces": ["website"]}})
+    assert rbac_messages(copies, role(["list"])) == [
+        "PT019 platform/addons/argo-rollouts SealedSecret/website/extra: "
+        "its namespace has routes, so Traefik could read the Secret"
+    ]
+
+
+@pytest.mark.parametrize("routes", [{}, {"namespaces": []}, {"namespaces": "crm"}])
+def test_pt019_needs_the_list_of_the_namespaces_with_routes(
+    copies: Path, routes: Any
+) -> None:
+    write(copies, pt.ROUTES_FILE, {"routeSecrets": routes})
+    with pytest.raises(pt.UsageError, match="must list routeSecrets.namespaces"):
+        rbac_messages(copies, role(["list"]))
+
+
+@pytest.mark.parametrize(
+    ("namespace", "env"), [("website", "test"), ("website-test", "prod")]
+)
+def test_pt019_a_password_stays_in_its_environment(
+    copies: Path, namespace: str, env: str
+) -> None:
+    assert copy_problems(copies, sealed(namespace)) == [
+        f"PT019 platform/addons/argo-rollouts {env}: SealedSecret/{namespace}/extra: "
+        f"belongs to the other environment, not to {env}"
+    ]
+
+
+@pytest.mark.parametrize("scope", pt.SEALED_SCOPES)
+def test_pt019_a_password_keeps_its_type_and_scope(copies: Path, scope: str) -> None:
+    def ends(doc: dict[str, Any]) -> set[str]:
+        found = [i for i in copy_problems(copies, doc) if " test: " not in i]
+        assert len(found) in (0, 2), "local and prod"
+        return {item.rsplit(": ", 1)[1] for item in found}
+
+    assert ends(sealed("website")) == set()
+    assert ends(foreign("SealedSecret", "website")) == {
+        "must become a Secret of the type kubernetes.io/basic-auth"
+    }
+    wide = {f"sealedsecrets.bitnami.com/{scope}": "true"}
+    strict = {"must keep the strict scope of its sealed value"}
+    assert ends(sealed("website", metadata={"annotations": wide})) == strict
+    doc = sealed("website")
+    doc["metadata"]["annotations"] = wide
+    assert ends(doc) == strict
+
+
+def test_pt019_the_real_tree_seals_nothing_for_a_namespace_with_routes() -> None:
+    assert pt._route_findings(ROOT) == []
 
 
 @pytest.mark.parametrize("namespace", [None, "argo-rollouts"])

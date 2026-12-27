@@ -232,6 +232,10 @@ rbac:
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
+    object: Role/databases/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
     object: Role/core-service/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal

@@ -1,10 +1,12 @@
-# Off until test is proven and PostgreSQL 19.1 is out (docs/databases.md).
+# Off until test is proven (docs/databases.md, "What prod still needs").
 enabled: false
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
 # One instance per node; a commit waits for one of the two standbys.
 cluster:
+  # The owner decided on 2026-12-27 to start on 19.0; back to false with 19.1.
+  allowFirstRelease: true
   instances: 3
   synchronousStandbys: 1
 pooler:
