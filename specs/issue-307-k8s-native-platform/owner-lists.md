@@ -1,7 +1,7 @@
 # Lists for the owner: progress, issues to close, stories to drop
 
 Written by `scripts/story_register.py write` from `story-register.json`, state of
-2026-12-26. Change the register, not this page.
+2026-12-27. Change the register, not this page.
 
 ## Progress
 

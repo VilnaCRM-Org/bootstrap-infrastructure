@@ -6820,7 +6820,7 @@ As an SRE, I want load tests and a Citus run for the new tables, so that the fea
 - **Decision:** P-D2 (decided 2026-12-07): D3 becomes (b): frontend pull-request previews in the test cluster, at most 3 at once, 72 hour TTL (ADR-28).
 - **Decision:** P-D3 to P-D6, P-D8 to P-D10 (decided 2026-12-07): log archive, Slack, Perses, three CD test-gate layers, immutable backup copy, stateful prune safety and the account baseline (ADR-29 to ADR-36).
 - **Open item:** P-D7 is settled in favour of HA (ADR-45); the single EU site and the shared cluster stay with the owner. S36.44 records RTO and RPO per service and the owner signs before any flag goes above 5 percent.
-- **Open item:** S36.41 (a reviewer on prod promotion) conflicts with automatic promotion; the default is user-service and api-gateway-service only and the owner decides the final set.
+- **Decided, 2026-12-27:** S36.41 (a reviewer on prod promotion) is dropped by the owner, because it conflicts with automatic promotion. S36.33 is dropped too.
 
 ### S36.1 Publish precondition: the declared quality target on the exact commit
 
@@ -7615,6 +7615,8 @@ As a service developer, I want the chart, hook Jobs and policies installed in an
 
 ### S36.33 Pulumi runner image moves to GHCR
 
+- Dropped by the owner, 2026-12-27 (`release-charts-status.md`). The text below is history; nothing of it is scheduled.
+
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
 As a platform maintainer, I want the controller runner image built and pulled from GHCR, so that ECR can be removed.
@@ -7797,6 +7799,8 @@ As a product owner, I want a monthly cost delta on every Pulumi pull request and
 **Traces:** FR-89
 
 ### S36.41 Reviewer gate on prod promotion
+
+- Dropped by the owner, 2026-12-27 (`release-charts-status.md`). The text below is history; nothing of it is scheduled.
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
@@ -9188,6 +9192,7 @@ S5.4, S22.1, S29.2, S29.4, S39.9, S39.11, S38.10, S0.9.
 ### P2 Pilot to prod (3 weeks)
 
 Stories: 126; planned engineer-days: 335; critical path: 28 engineer-days.
+These numbers and the table are the original plan. S36.33 and S36.41 were dropped on 2026-12-27.
 
 | Wave | `bootstrap-infrastructure`                                                                                                                                                                                    | `api-gateway-service`      | `notification-service` | `rust-service-template`            | `website` |
 | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | ---------------------- | ---------------------------------- | --------- |

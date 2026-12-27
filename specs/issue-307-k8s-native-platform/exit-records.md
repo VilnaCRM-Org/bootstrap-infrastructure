@@ -1,7 +1,7 @@
 # Exit records of the phases (S0.7, S0.9 to S0.13)
 
 Written by `scripts/phase_gate.py write` from `phase-gates.json` and the
-story register, state of 2026-12-26. Change the data, not
+story register, state of 2026-12-27. Change the data, not
 this page.
 
 **No phase is signed.** The work did not wait for the phases: the website serves since 2026-12-23 and the crm since 2026-12-25, while P1 is open. The owner accepted this for the website ([decision of 2026-12-23](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-7999239805)). It also accepted on 2026-12-24 that the website and the crm come before the backend, and that the app may be public on `app.vilnacrm.com` before the API exists ([CRM launch](../../docs/crm-launch.md)). That line does not name the open gates of P1 to P3, so the owner should add this. No such decision exists for the backend services.
@@ -155,7 +155,7 @@ after the stories of the last column:
 | Row | Capability | Verdict | Still open |
 | --- | --- | --- | --- |
 | PM-63 | Cutover and fallback: CloudFront stack stays as rollback for 14 days then destroyed [CRM-P-57] | accepted exception (S0.13) | S18.6, S19.6 |
-| PM-73 | Human approval gate before production change [US-P-36] | weaker, fixed by S36.41 |  |
+| PM-73 | Human approval gate before production change [US-P-36] | accepted exception: the owner dropped S36.41 on 2026-12-27 |  |
 | PM-77 | Replica count, spread and autoscaling [GW-P-35] | weaker, fixed by S16.16, S16.17; residual accepted exception (P-D7, owner budget decision, verified by S36.44 and signed in S0.13) | S16.16, S16.17 |
 | PM-114 | DNS failover and health [WEB-P-46] | weaker, fixed by S36.12; residual accepted exception (P-D7, owner budget decision, verified by S36.44 and signed in S0.13) | S36.12 |
 | PM-116 | Public entry, health-based failover and drain [GW-P-26] | weaker; drain is delivered by S16.9 and S7.12, routing to a healthy tunnel connector by S3.7 and S1.11; health-based failover between sites is not delivered and is an accepted exception (P-D7, verified by S36.44 and signed in S0.13) | S16.9, S7.12, S3.7, S1.11 |
@@ -171,7 +171,7 @@ after the stories of the last column:
 | PM-199 | Threat detection: GuardDuty detector (15-minute publishing) [PLT-P-18] | proposed accepted exception (S0.13) | S36.21 |
 | PM-200 | Security Hub with default standards and auto-enabled controls [PLT-P-19] | proposed accepted exception (S0.13) | S36.21 |
 | PM-201 | AWS Config recorder (all supported types, daily) and delivery bucket [PLT-P-20] | proposed accepted exception (S0.13) | S36.21 |
-| PM-204 | Pulumi runner image in ECR used by the automation [PLT-P-36] | weaker, fixed by S36.33 |  |
+| PM-204 | Pulumi runner image in ECR used by the automation [PLT-P-36] | accepted exception: the owner dropped S36.33 on 2026-12-27 |  |
 | PM-215 | IAM policy validation with AWS Access Analyzer on previewed policies (LIVE) [TPL-P-5] | accepted exception (S0.13) |  |
 | PM-252 | Kafka durability for policy state [GW-P-36] | weaker, fixed by S16.18; residual accepted exception (P-D7, owner budget decision, verified by S36.44 and signed in S0.13) | S16.18 |
 | PM-275 | Sites and APIs stay up while the platform is replaced: the legacy estate served live; now they are down until first serve | accepted exception (S0.13) | S39.12, S39.7 |

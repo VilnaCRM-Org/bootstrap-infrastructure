@@ -217,7 +217,9 @@ Otherwise Traefik can read it. Do this before you add the namespace to `addition
 
 1. Take the namespace out of `edge.gateway.listeners` and of
    `edge.traefik.providers.kubernetesGateway.namespaces`, and update the release `edge` if it is installed.
-   Do this first: without access to a namespace of its list, the edge serves nothing.
+   Do this first: without access to a namespace of its list, the edge serves nothing. If no namespace with a
+   route is left, the release `edge` cannot be updated: uninstall it instead ([Install](#install), the end), and
+   install it again with your first route.
 2. Delete the RoleBinding that came with `service-namespace.yaml`, and take it out of your copy of the file:
 
    ```bash
@@ -272,7 +274,8 @@ kubectl -n <namespace> get secret <name> -o jsonpath='{.metadata.resourceVersion
 
 - **Password of the administrator:** set the new one in Kafka first and only then change the Secret
   `kafka-admin`. In the other order the old password stays valid and every Job is locked out. After a leak
-  do both at once. Create the new password in a file that only you can read:
+  do both at once. Only one person at a time may do this, because the command uses fixed files on `kafka-0`.
+  Create the new password in a file that only you can read:
 
   ```bash
   (umask 077; openssl rand -hex 20 > new-password)
