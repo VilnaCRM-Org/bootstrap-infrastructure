@@ -1,17 +1,18 @@
-# Automatic releases of the website and the CRM
+# Automatic releases of the website, the CRM and user-service
 
 From a merge of code on `main` of a service to prod without a person in between. The owner decided it on 2026-12-23 for
-`website`, to switch on **after the launch**, and on 2026-12-24 for `crm` too. This page has the settings, the way back and the price. Nothing here is switched on yet.
+`website`, to switch on **after the launch**, on 2026-12-24 for `crm`, and on
+2026-12-28 for [`user-service`](#user-service). This page has the settings, the way back and the price.
 
 How a release works is in [Service release](service-release.md).
 
 ## One service cannot release for the other
 
-`RELEASE_AUTO_MERGE` is one switch for both services. Everything else is separate:
+`RELEASE_AUTO_MERGE` is one switch for all services. Everything else is separate:
 
 | Part | Per service |
 | --- | --- |
-| Run of `release-pr.yml` | One run looks for one service: the first schedule is `website`, the second one `crm`, and a manual start names it (`website` without a choice). A release, a refusal or an open pull request of one never ends the look for the other |
+| Run of `release-pr.yml` | One run looks for one service: the first schedule is `website`, the second one `crm`, the third one `user-service`, and a manual start names it (`website` without a choice). A release, a refusal or an open pull request of one never ends the look for the other |
 | Release file and publish run | `deploy/chart/release.yaml` and the runs of `publish.yml` in the repository of the service |
 | Lists of trust | `MERGERS` and `BASELINES` in `scripts/_release_origin.py` have an entry for each service. A service without one is refused |
 | Key | The token of a run is limited to the repository of its service |
@@ -28,6 +29,8 @@ so nothing is opened or merged there.
 
 **`crm` is not ready.** The ruleset `main: code needs a person` and the exception of the App in the classic protection are
 missing there. Do the settings below for it after step 9 of the [CRM launch](crm-launch.md), before or after those of `website`.
+
+`user-service` has [its own section](#user-service).
 
 ## What happens after a merge of code
 
@@ -82,8 +85,8 @@ that brings a workflow with the same name starts nothing.
   one is in prod.
 - **One run of `promote.yml` looks for 3 hours and 30 minutes.** A release that comes late in the soak needs the next run.
   That run starts the 2 hours again when more than 60 minutes lie between the two.
-- **A release pull request can stay behind `main`.** Not checked: GitHub may refuse its merge when `main` has moved
-  meanwhile, because the classic protection asks for an up-to-date branch. Then the run fails after 15 minutes. The next
+- **A release pull request can stay behind `main`.** The classic protection asks for an up-to-date branch. So when `main`
+  has moved meanwhile and GitHub refuses the merge, the run fails at once and does not hold up the next one. The next
   published commit replaces the pull request; or close it and start **Release PR** with `service` and `source-sha`.
 - **A build that started before the last release was merged is not released** ([why](service-release.md#an-image-keeps-the-files-of-the-last-release)).
   With automatic merges this is more frequent. The change waits for the next push to `main`.
@@ -195,7 +198,7 @@ gh variable set RELEASE_AUTO_MERGE --body true -R VilnaCRM-Org/bootstrap-infrast
 ```
 
 The next release proves it: `vilna-release` has merged it, and the run of `release-pr.yml` is green. That GitHub lets the
-App merge without an approval is not tried yet. If it refuses, the run fails after 15 minutes, and a person merges. A
+App merge without an approval is not tried yet. If it refuses, the run fails after 30 minutes, and a person merges. A
 service without steps 1 and 2 makes its own runs red, and a person merges there.
 
 Way back, and the first thing to do when something is wrong:
@@ -204,7 +207,7 @@ Way back, and the first thing to do when something is wrong:
 gh variable set RELEASE_AUTO_MERGE --body false -R VilnaCRM-Org/bootstrap-infrastructure
 ```
 
-It stops both services. Then **cancel every running and waiting run of `release-pr.yml`** (Actions, Release PR), because it is not checked that they
+It stops all services. Then **cancel every running and waiting run of `release-pr.yml`** (Actions, Release PR), because it is not checked that they
 see the new value. **Close the open release pull request too.** The next runs leave a closed one alone.
 If the release is merged already, open a [`hold-prod`](service-release.md#stop-promotions) issue at once, because
 `promote.yml` would take it to prod after the soak.
@@ -219,10 +222,80 @@ workflows. In this order:
    works from then on.
 2. Do the way back of step 2.
 3. Create a new key and delete the old one. GitHub does not delete the only key of an App.
-4. Look at every commit on `deploy/prod` and on `main` of both services since the last known good run, and at the branches of
+4. Look at every commit on `deploy/prod` and on `main` of all services since the last known good run, and at the branches of
    the open pull requests.
 5. Store the new key as `RELEASE_APP_PRIVATE_KEY`, and end the suspension, at least an hour
    after step 1: a token that the thief already has can live that long.
+
+## user-service
+
+The owner decided on 2026-12-28 that its releases are merged like those of the website. Steps 1 and 2 above count for it too,
+with `SERVICE=user-service` and the team `user-service-owners`, and with these differences:
+
+| | `website` | `user-service`, before the three steps below |
+| --- | --- | --- |
+| Approvals | 1, only in the classic protection | 2, in the classic protection **and** in the ruleset `main reviewed source` (24072719) |
+| Required checks | `release / Release shape`, about 90 seconds | 17 in the ruleset `main required checks` (30583205), about 11.5 minutes for the release pull request 647 |
+| Up-to-date branch | Classic protection | Classic protection and `main required checks` |
+| Merge of `release-pr.yml` | Waits up to 30 minutes | The same wait, but the longer checks make it more likely that a push to `main` ends it |
+| Who may merge code | `@Kravalg` | `@Kravalg`. A merge by anybody else stops every release until `BASELINES` is moved, and then each scheduled run is red |
+| Switch of the promotion | `PROMOTION_AUTOMATION_ENABLED` | `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` |
+
+**The approvals must leave the ruleset.** The App may be an exception of the classic protection only. As an exception of a
+ruleset of `main` it could skip everything in that ruleset, so `release-pr.yml` refuses to merge then. This is the order. On
+2026-12-28 the settings had the values of steps 2 and 3:
+
+1. Step 1 above, with all five rows of its check. From then on code needs a person without `main reviewed source`.
+2. Step 2 above, as this command. It also asks for the review of the code owners, which only the ruleset asks for today:
+
+   ```bash
+   gh api -X PATCH "repos/VilnaCRM-Org/user-service/branches/main/protection/required_pull_request_reviews" --input - <<'JSON'
+   {"required_approving_review_count": 2, "dismiss_stale_reviews": true,
+    "require_code_owner_reviews": true, "require_last_push_approval": true,
+    "dismissal_restrictions": {"users": ["Kravalg"], "teams": [], "apps": []},
+    "bypass_pull_request_allowances": {"users": ["Kravalg"], "teams": [],
+      "apps": ["vilnacrm-app", "vilna-release"]}}
+   JSON
+   ```
+
+   The check of step 2 shows two differences here: the last list, and the third value, now `true`.
+
+3. Only now take the approvals out of the ruleset 24072719. It keeps its two exceptions, the rules against deletion and
+   rewriting, the resolved conversations and the squash merge:
+
+   ```bash
+   gh api -X PUT "repos/VilnaCRM-Org/user-service/rulesets/24072719" --input - <<'JSON'
+   {"name": "main reviewed source", "target": "branch", "enforcement": "active",
+    "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+    "bypass_actors": [
+      {"actor_id": 941231, "actor_type": "Integration", "bypass_mode": "always"},
+      {"actor_id": 9444106, "actor_type": "User", "bypass_mode": "always"}],
+    "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+     {"type": "pull_request", "parameters": {
+       "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": true,
+       "require_code_owner_review": false, "require_last_push_approval": false,
+       "required_review_thread_resolution": true, "allowed_merge_methods": ["squash"]}}]}
+   JSON
+   ```
+
+   Look at the result. It must name `active`, `~DEFAULT_BRANCH`, both exceptions and the three rules:
+
+   ```bash
+   gh api "repos/VilnaCRM-Org/user-service/rulesets/24072719" --jq '[.enforcement, .conditions, .bypass_actors, .rules]'
+   ```
+
+**Two things get weaker.** The classic protection does not bind administrators there (`enforce_admins` is off), so another
+administrator could merge a pull request that changes only `release.yaml`, and code with the approval of the team alone, without the
+second one. And the ruleset asks
+for one more approval when a change cannot be attributed to a person, which the classic protection cannot do.
+
+Way back: first `gh variable set RELEASE_AUTO_MERGE --body false`, then the ruleset with `2`, `true` and `true` again, then
+`vilna-release` out of the classic list, and the ruleset `main: code needs a person` last.
+
+**A schedule without a new release is green.** `release-pr.yml` says `none`. `promote.yml` looks once and says that the
+release was deployed to prod. One bad look at test is no failure then: a failed run of a CronJob or a restart of the
+reporter makes the report unhealthy for some minutes. After 24 hours without a good look the run fails again. While a release waits for prod, a test that does not serve it stays a
+failure.
 
 ## What the key of the App can do
 

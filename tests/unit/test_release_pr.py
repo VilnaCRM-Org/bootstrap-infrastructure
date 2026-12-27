@@ -98,6 +98,7 @@ class FakeGitHub:
         self.reads = 0
         self.push_after = 0
         self.refusal = 0
+        self.behind = False
         self.changed = ["src/index.ts", rr.RELEASE_PATH]
         self.error: tuple[str, int] | None = None
         self.runs: list[dict[str, Any]] = [{}]
@@ -220,7 +221,11 @@ class FakeGitHub:
         if head in self.heads:
             assert base == self.history[-1]
             commits = [{"sha": head, "parents": [{"sha": base}]}] * self.commits
-            return {"merge_base_commit": {"sha": base}, "commits": commits}
+            return {
+                "status": "diverged" if self.behind else "ahead",
+                "merge_base_commit": {"sha": base},
+                "commits": commits,
+            }
         if base not in self.history or head not in self.history:
             raise web.HttpError(404, "compare")
         order = self.history.index(head) - self.history.index(base)
@@ -700,7 +705,7 @@ def test_the_app_merges_only_what_it_verified_and_the_rules_allow() -> None:
     github = released()
     for status in (405, 409):
         github.refusal = status
-        with pytest.raises(rp.RefusedError, match="#1 could not be merged for 15 min"):
+        with pytest.raises(rp.RefusedError, match="#1 could not be merged for 30 min"):
             merge(github)
         assert github.pulls[0]["state"] == "open"
     github.refusal = 500
@@ -746,7 +751,7 @@ def test_a_push_during_the_check_stops_the_merge() -> None:
     assert seen == [f"{1:040x}"]
 
 
-@pytest.mark.parametrize("pauses", [0, 1, 3, 29, 30])
+@pytest.mark.parametrize("pauses", [0, 1, 3, 59, 60])
 def test_one_run_waits_for_the_check_and_merges(pauses: int) -> None:
     github = released()
     github.refusal = 405 if pauses else 0
@@ -766,7 +771,7 @@ def test_the_wait_for_the_check_is_bounded() -> None:
     waiting = Waiting(github)
     with pytest.raises(rp.RefusedError, match="A check failed or is missing"):
         waiting.open()
-    assert waiting.pauses * rp.MERGE_PAUSE == rp.MERGE_WAIT == 900
+    assert waiting.pauses * rp.MERGE_PAUSE == rp.MERGE_WAIT == 1800
     # The pull request stays, so the next run or a person can merge it.
     assert github.pulls[0]["state"] == "open"
 
@@ -782,6 +787,17 @@ def test_a_person_ends_the_wait(change: dict[str, Any], state: str) -> None:
     waiting.during = lambda pause: github.pulls[0].update(change if pause == 2 else {})
     assert waiting.open() == f"release pull request #1 is {state}"
     assert waiting.pauses == 2
+
+
+def test_a_branch_behind_main_does_not_hold_up_the_next_release() -> None:
+    github = released()
+    github.refusal = 405
+    waiting = Waiting(github)
+    waiting.during = lambda pause: setattr(github, "behind", pause == 2)
+    with pytest.raises(rp.RefusedError, match="#1 is behind main"):
+        waiting.open()
+    assert waiting.pauses == 2
+    assert github.pulls[0]["state"] == "open"
 
 
 def test_a_short_outage_does_not_end_the_wait() -> None:

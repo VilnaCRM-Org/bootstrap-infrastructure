@@ -62,9 +62,10 @@ ISSUE = 438
 # find their scripts. Each image must be built on the released one (S19.7, issue 556).
 PREDECESSOR_SERVICES = frozenset({"crm", "website"})
 MAX_PULLS = 100
-# The required check takes about 90 seconds. The next scheduled run is hours away, so
-# this run waits; the job has some minutes more (release-pr.yml).
-MERGE_WAIT = 15 * 60
+# The required check of the website takes about 90 seconds, the 17 of user-service about
+# 11.5 minutes. The rest is for a queue of runners. The next scheduled run is hours
+# away, so this run waits; the job has some minutes more (release-pr.yml).
+MERGE_WAIT = 30 * 60
 MERGE_PAUSE = 30
 # The caller of service-publish.yml in every service.
 PUBLISH_PATH = ".github/workflows/publish.yml"
@@ -84,7 +85,9 @@ MAX_FAILURES = 3
 # A scheduled run looks for new builds this long, because GitHub starts most of the
 # scheduled runs hours late or never. GitHub ends every job after 6 hours.
 LOOK_WAIT = 5 * 60 * 60
-# A look can cost about 80 requests, and all runs of the repository share 1000 an hour.
+# A look can cost about 80 requests, and one that finds nothing about 7. All runs of the
+# repository share 1000 an hour, so the looks of three services fit only because most of
+# them find nothing.
 LOOK_PAUSE = 10 * 60
 
 
@@ -447,7 +450,10 @@ class Publisher:
         failures = 0
         while True:
             try:
-                state, failures = self._try_merge(repo, number, head), 0
+                state = self._try_merge(repo, number, head)
+                if state == "open":
+                    self._require_current(repo, number, head)
+                failures = 0
             except HttpError as error:
                 state, failures = "open", failures + 1
                 if failures == MAX_FAILURES:
@@ -458,9 +464,8 @@ class Publisher:
             if self.clock() + MERGE_PAUSE > end:
                 raise RefusedError(
                     f"#{number} could not be merged for {MERGE_WAIT // 60} minutes. A"
-                    " check failed or is missing, a conversation is open, main has"
-                    " moved, there is a conflict, or the rules still ask the App for an"
-                    " approval"
+                    " check failed or is missing, a conversation is open, there is a"
+                    " conflict, or the rules still ask the App for an approval"
                 )
             print(f"#{number} cannot be merged yet; trying again", flush=True)
             self.sleep(MERGE_PAUSE)
@@ -486,6 +491,18 @@ class Publisher:
         if refused.status not in {405, 409}:
             raise refused
         return "open"
+
+    def _require_current(self, repo: str, number: int, head: str) -> None:
+        """Refuse a release that is behind ``main``.
+
+        The rules ask for an up-to-date branch, so waiting does not help. The run also
+        has to end soon: the plan for the next build waits for it and gets too old.
+        """
+        if not descends(self.github, repo, main_commit(self.github, repo), head):
+            raise RefusedError(
+                f"#{number} is behind main, which has moved. The next published commit"
+                " replaces it; or close it and start Release PR with `source-sha`"
+            )
 
     def _pulls(self, repo: str, query: str) -> list[dict[str, Any]]:
         """Return the App's own pull requests; those of anyone else do not count."""
