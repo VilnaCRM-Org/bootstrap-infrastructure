@@ -32,7 +32,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E20 | 4 | 1 | 3 | 0 | 0 | 0 | 25 % | 100 % |
 | E21 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
 | E22 | 4 | 1 | 3 | 0 | 0 | 0 | 25 % | 100 % |
-| E23 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
+| E23 | 6 | 2 | 4 | 0 | 0 | 0 | 33 % | 100 % |
 | E24 | 5 | 0 | 1 | 1 | 3 | 0 | 0 % | 20 % |
 | E25 | 6 | 1 | 5 | 0 | 0 | 0 | 16 % | 100 % |
 | E26 | 4 | 2 | 1 | 0 | 1 | 1 | 50 % | 75 % |
@@ -50,9 +50,9 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E38 | 12 | 1 | 9 | 1 | 1 | 0 | 8 % | 83 % |
 | E39 | 14 | 2 | 8 | 2 | 2 | 0 | 14 % | 71 % |
 | M-WEB | 61 | 31 | 30 | 0 | 0 | 0 | 50 % | 100 % |
-| All | 385 | 68 | 210 | 53 | 54 | 23 | 17 % | 72 % |
+| All | 385 | 69 | 209 | 53 | 54 | 23 | 17 % | 72 % |
 
-## Issues that can be closed (58)
+## Issues that can be closed (59)
 
 Every criterion is met on `main`, or a recorded decision moved or changed it.
 `uv run python scripts/story_register.py close` prints the commands and
@@ -99,6 +99,7 @@ closes them.
 | S21.1 | [#596](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/596) | PostgreSQL 19 compose and CI slices for both PHP services | Both services run PostgreSQL 19 in compose and CI, and CI fails on a MongoDB reference (forbid-legacy-stack in core-service, no-legacy in user-service). |
 | S21.2 | [#597](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/597) | Partial unique index and TTL replacement | user-service has the partial unique index and a reaper for pending_two_factor, tested on PostgreSQL 19 in Rust, not with PHPUnit. |
 | S22.2 | [#603](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/603) | Drill check script | restore_drill.py compares two clusters by rows, checksum and a smoke query, with unit tests (#924). |
+| S23.2 | [#607](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/607) | Denial, provision and flag evaluation tests | PR #903 merged the denial test in platform-ci.yml. The flag test is there too, and PR #960 added the kafka-provision test. |
 | S23.6 | [#611](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/611) | Offline signature verification guide | PR #903 merged the guide and the drill: a mirrored image passes offline, changed images and a foreign key fail; the guide records a pass on 2026-12-23. |
 | S25.4 | [#620](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/620) | Connection sizing | platform_databases.py size is on main, and the record has the pgbench results (#905). |
 | S26.4 | [#626](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/626) | Envoy Gateway matrix | Closed as not needed by its own second criterion: both earlier candidates passed every blocking criterion (ADR-52, p0-records.md). |
