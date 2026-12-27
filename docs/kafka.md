@@ -1,8 +1,8 @@
 # Kafka
 
 `platform/addons/kafka` is the event bus of the services (issues 330 and 317): Apache Kafka
-4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is **off in test and
-prod**. A reviewed change switches it on, see [Turn it on](#turn-it-on).
+4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is on in
+test and prod; [Turn it on](#turn-it-on) has the order.
 
 | | Prod | Test |
 | --- | --- | --- |
@@ -184,7 +184,7 @@ restart, and **nothing reminds them yet**.
 
 ## Turn it on
 
-This is prepared for test and off. Each row is a pull request of its own, one after the other.
+This is the order for each cluster, here with the files of test. Each row is a pull request of its own, one after the other.
 `tests/unit/test_messaging_certificates.py` refuses an add-on that goes on before its namespaces,
 its sealed values, Sealed Secrets or a safe cert-manager, and a service before Kafka. The CA of
 step 4 and the alerts of step 6 are checked by hand. The databases go on
@@ -225,7 +225,10 @@ No pull request and no agent does these. Take `sealing-test.crt` out of the escr
 ([Platform tree](platform-tree.md#switch-on-order), owner step 3). What `kubeseal` prints may be
 committed. Commands 2 to 4 show no password.
 
-1. After step 3, the public certificate of the CA. It is no secret:
+1. After step 3, the public certificate of the CA. It is no secret. Without `kubectl` the
+   [cluster view](kube-access.md) shows it: `status.certificate` of the CertificateRequest
+   `private-ca-1` in `cert-manager`, in base64. `status.ca` of `kafka-tls-1` and `valkey-tls-1` must be
+   the same. Compare the subject: `vilnacrm-test-ca` or `vilnacrm-prod-ca`. With `kubectl`:
 
    ```bash
    kubectl -n cert-manager get secret private-ca -o jsonpath='{.data.tls\.crt}' | base64 -d

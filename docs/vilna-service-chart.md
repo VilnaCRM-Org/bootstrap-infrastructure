@@ -1253,7 +1253,7 @@ change its own chart: the Job compares every line with
 admits no other Job. To see before a release whether a foreign topic is granted, pass the key
 `grants` of that file as `kafka.grants`.
 
-No tenant has `kafka: true` yet, and Kafka is off. [Kafka](kafka.md#turn-it-on) has the order.
+No tenant has `kafka: true` yet. [Kafka](kafka.md#turn-it-on) has the order.
 
 ## Publish and consume the library chart (S7.11)
 
