@@ -10,4 +10,4 @@ gateway:
 traefik:
   providers:
     kubernetesGateway:
-      namespaces: [api-gateway-test, crm-test, edge, holding-page, website-test]
+      namespaces: [api-gateway-test, crm-test, edge, holding-page, release-report, website-test]

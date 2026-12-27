@@ -42,5 +42,7 @@ resources:
   - notification-service-test.yaml
   - user-service.yaml
   - user-service-test.yaml
+  - user-service-kafka.yaml
+  - user-service-test-kafka.yaml
   - website.yaml
   - website-test.yaml

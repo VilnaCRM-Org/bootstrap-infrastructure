@@ -90,7 +90,7 @@ one list for both. In step 7 set `sealed.acl` and `enabled: true` in
 `valkey` and `valkey-history` to `messaging` of the add-on observability. Test first, prod later.
 
 The [alerts](kafka.md#alerts) tell when pods are missing. They do not see how full a store
-is; that needs an exporter, which must come before prod.
+is; that needs an exporter, which must come before the first real data in prod.
 
 ## Promote the history
 

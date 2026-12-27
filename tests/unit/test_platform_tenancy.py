@@ -20,8 +20,10 @@ from test_platform_tree_support import (
     FIXTURES,
     ROOT,
     add_tenancy,
+    binding,
     load,
     make_tree,
+    policy,
     pt,
     tpt,
     write,
@@ -44,8 +46,10 @@ def recorded_render(path: Path) -> str:
 
 
 PASS = {item.stem: recorded_render(item) for item in RENDER_PASS.glob("*.yaml")}
-# TN016 renders this add-on, because the website is deployed in test.
-POLICIES = {"admission-policies": yaml.safe_dump_all(ENFORCED)}
+# TN016 renders this add-on, because the website is deployed in test. user-service has
+# `kafka: true`, so it also needs the policy of the Kafka namespaces.
+KAFKA = [policy(tpt.KAFKA_POLICY), binding(tpt.KAFKA_POLICY, "Deny")]
+POLICIES = {"admission-policies": yaml.safe_dump_all([*ENFORCED, *KAFKA])}
 PINNED_HELM = ROOT / ".artifacts/platform-tenancy/tools/bin/helm"
 HELM = str(PINNED_HELM) if PINNED_HELM.is_file() else shutil.which("helm")
 KUBE = tpt.kube_version(ROOT)
@@ -969,7 +973,7 @@ def test_repository_projects_are_what_the_generator_writes(
 ) -> None:
     assert tpt.main(["projects", "--root", str(ROOT)]) == 0
     out = capsys.readouterr().out
-    assert out.count("# --- platform/projects/") == 14
+    assert out.count("# --- platform/projects/") == 16
     assert (ROOT / "platform/projects/website.yaml").read_text(encoding="utf-8") in out
     kustomization = load(ROOT, "platform/projects/kustomization.yaml")
     assert kustomization["resources"][:2] == ["platform-root.yaml", "addon-argocd.yaml"]
@@ -993,6 +997,8 @@ def test_repository_projects_are_what_the_generator_writes(
                 for name in names
                 for end in ("", "-test")
             ),
+            "platform/projects/user-service-kafka.yaml",
+            "platform/projects/user-service-test-kafka.yaml",
             "platform/projects/platform-tenancy.yaml",
             "platform/projects/kustomization.yaml",
         )
@@ -1254,16 +1260,16 @@ def test_external_policy_without_the_cgnat_except_is_tn008(
     assert found and {item.split()[0] for item in found} == {"TN008"}
 
 
-def test_kafka_true_is_allowed_and_no_real_tenant_has_it(site: Path) -> None:
+def test_kafka_true_is_allowed_and_only_user_service_has_it(site: Path) -> None:
     shutil.copy(TENANT_FILES / "probe-svc.yaml", site / "platform/tenancy/tenants")
     ck = tpt.Collector(site)
     assert "probe-svc" in [item.name for item in tpt._load_catalog(ck, None, [])]
     assert ck.findings == []
-    for path in (ROOT / "platform/tenancy/tenants").glob("*.yaml"):
-        assert (
-            load(ROOT, f"platform/tenancy/tenants/{path.name}")["tenant"]["kafka"]
-            is False
-        ), path.name
+    assert [
+        path.stem
+        for path in (ROOT / "platform/tenancy/tenants").glob("*.yaml")
+        if load(ROOT, f"platform/tenancy/tenants/{path.name}")["tenant"]["kafka"]
+    ] == ["user-service"]
 
 
 def test_tn001_rejects_irregular_catalog_entries(site: Path) -> None:
