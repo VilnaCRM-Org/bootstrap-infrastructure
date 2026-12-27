@@ -1655,6 +1655,8 @@ def _helm_argv(helm: Path, key: str, chart_dir: Path, env_name: str) -> list[str
         "template",
         key,
         str(chart_dir),
+        # As Argo CD does. A custom resource is checked against its definition.
+        "--include-crds",
         "--namespace",
         key,
         "-f",
