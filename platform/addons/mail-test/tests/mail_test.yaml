@@ -5,10 +5,11 @@ templates:
   - templates/service.yaml
 release: {name: mail-test, namespace: mail-test}
 tests:
-  - it: renders nothing in any environment
+  - it: is on in test
     values: [../values.yaml, ../values-test.yaml]
+    template: templates/deployment.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 1}
   - it: renders nothing in prod
     values: [../values.yaml, ../values-prod.yaml]
     asserts:

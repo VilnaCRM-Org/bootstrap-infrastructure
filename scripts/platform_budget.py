@@ -35,19 +35,22 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # These request more than that plan, and nobody has measured yet that less is enough:
 # Argo Rollouts 268 (plan 70), cloudflared 134 (100), edge 210 (200) and Sealed Secrets,
 # still off (40). The plan does not know holding-page, status-page, uptime-page,
-# cluster-view and the second controller argo-rollouts-crm, which gets what the
-# first one has. Kafka and Valkey are still off: three brokers request 3221 (plan 2400),
-# the pods of Valkey 587 (600). The databases are off too: 2181 in prod with the backup
-# sidecars, and 604 more for the copy of a restore. The release report is off as well.
+# cluster-view, mail-test and the controllers argo-rollouts-crm and
+# argo-rollouts-user-service, which get what the first one has. Kafka and Valkey are
+# still off: three brokers request 3221 (plan 2400), the pods of Valkey 587 (600). The
+# databases are off too: 2181 in prod with the backup sidecars, and 604 more for the
+# copy of a restore. The release report is off as well.
 SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,
     "argo-rollouts-crm": 270,
+    "argo-rollouts-user-service": 270,
     "cert-manager": 120,
     "cloudflared": 135,
     "databases": 2790,
     "edge": 210,
     "kafka": 3225,
+    "mail-test": 35,
     "observability": 800,
     "release-report": 55,
     "replicator": 30,
