@@ -4,6 +4,10 @@ enabled: true
 mode: Deny
 images:
   mode: Deny
+  services:
+    # The contract test that a service runs as a Job after the sync (docs/backend-launch.md).
+    # Not in prod: it sends invalid requests. 4.33.1, as user-service pins it.
+    - docker.io/schemathesis/schemathesis@sha256:ddf8b3c9e0b3ee7edfa65dad4d0c0e05c53fb5d92f99db379d40da01883474c7
 # The status page reads the state of the namespaces (platform/rbac/status-page.yaml). Prod
 # never has the page (PT017), so its policies refuse this binding.
 environmentBindings:

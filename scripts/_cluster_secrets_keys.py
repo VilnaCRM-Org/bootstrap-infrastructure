@@ -95,8 +95,8 @@ def _public_der(public: Any) -> bytes:
     )
 
 
-def open_escrow(bundle: Path, passphrase: str) -> str:
-    """Decrypt a PKCS#12 bundle in memory; match key and certificate; return SHA-256."""
+def read_escrow(bundle: Path, passphrase: str) -> tuple[Any, x509.Certificate]:
+    """Decrypt a PKCS#12 bundle in memory; return its matching key and certificate."""
     try:
         key, cert, _ = pkcs12.load_key_and_certificates(
             bundle.read_bytes(), passphrase.encode()
@@ -109,7 +109,12 @@ def open_escrow(bundle: Path, passphrase: str) -> str:
         raise ClusterSecretsError(f"{bundle.name} lacks a key or a certificate")
     if _public_der(key.public_key()) != _public_der(cert.public_key()):
         raise ClusterSecretsError(f"{bundle.name} key does not match its certificate")
-    return fingerprint(cert)
+    return key, cert
+
+
+def open_escrow(bundle: Path, passphrase: str) -> str:
+    """Decrypt a PKCS#12 bundle in memory and return the SHA-256 of its certificate."""
+    return fingerprint(read_escrow(bundle, passphrase)[1])
 
 
 def seal_bundle(

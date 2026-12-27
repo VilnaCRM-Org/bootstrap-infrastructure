@@ -68,11 +68,8 @@ jobs:
           tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
 
-      - name: Refuse a PostgreSQL that is older than 19
-        run: uv run python ./scripts/platform_databases.py versions
-
-      - name: Run the drills
-        run: uv run python ./scripts/platform_databases_e2e.py
+      - name: Refuse a PostgreSQL that is older than 19 and run the drills
+        run: make test-platform-databases
 
       - name: Upload the measured results
         if: always()

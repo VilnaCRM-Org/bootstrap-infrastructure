@@ -1,0 +1,8 @@
+# expect-error: at '/flagsConfigMap/flags'
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  flagsConfigMap:
+    enabled: true

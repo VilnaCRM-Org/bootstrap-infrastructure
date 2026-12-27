@@ -57,6 +57,23 @@ canary:
   # of the pods. Needs httpRoute.enabled.
   trafficRouting:
     enabled: false
+  # One canary pod without visitors comes first, and only requests with a valid shadow
+  # token reach it. The verification workflow of the repository and an in-cluster smoke
+  # must both pass before canary.steps begin (S37.4, S37.7). Read docs/shadow-canary.md of
+  # the platform before switching it on: the edge and the namespace come first.
+  shadow:
+    enabled: false
+    # `route` is absent by default and needed with enabled: true. `static` is the only
+    # value: two HTTPRoutes of this chart. The plugin of Argo Rollouts cannot do it safely.
+    # `host` is absent by default: the first of httpRoute.hostnames.
+    verify:
+      # `repository` (owner/name, with deployed-verify.yml on main) is needed.
+      deadlineMinutes: 20
+    # `content` is needed: a text that every answer of `paths` must hold. `digestHeader`
+    # names a header in which the service answers with VILNA_IMAGE_DIGEST.
+    smoke:
+      paths: [/]
+      headers: {}
   steps:
     - setWeight: 20
     - pause:
@@ -112,6 +129,15 @@ syntheticLoad:
       memory: 64Mi
     limits:
       memory: 128Mi
+# Looks for a text and headers on the pages of syntheticLoad.paths before a canary ends
+# (S36.2, S36.4). It needs syntheticLoad and an analysis step with the template content-smoke.
+contentSmoke:
+  enabled: false
+  marker: ""
+  # Lower-case names of headers that every page must have.
+  headers: []
+  # So many, because the canary answers only a part of them.
+  requests: 100
 # Own alerts of the service. vmalert sets their namespace label.
 prometheusRule:
   enabled: false
@@ -191,6 +217,60 @@ platformObjects:
 # read-only Role and mounts its ServiceAccount token (S7.3).
 peerDiscovery:
   enabled: false
+# The migration of the database before each release, a PreSync hook of Argo CD (S7.5).
+# `expand` only adds. `contract` takes away what `removes` names, in a later release.
+# `codeNeeds` lists what this release and the one before it still use, because the one
+# before it serves during the canary and after a rollback. The render fails on an overlap.
+migration:
+  enabled: false
+  phase: expand
+  command: []
+  removes: []
+  codeNeeds: []
+  # Whole Secrets as environment variables. They must exist before the first release.
+  envFromSecrets: []
+  egress:
+    classes: [databases]
+    external: false
+  # Retries of one Job. Argo CD repeats a failed sync, and the Job with it.
+  backoffLimit: 0
+  activeDeadlineSeconds: 600
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+# Consumers of a queue without a port, each a Deployment of its own (S7.5).
+# - name: mailer
+#   command: [bin/console, messenger:consume, mail]
+#   replicas: 1
+#   maxReplicas: 1        # above `replicas` the HPA scales on CPU between the two
+#   egress: {classes: [kafka], external: false}
+#   envFromSecrets: []
+#   terminationGracePeriodSeconds: 60
+#   resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+workers: []
+# The flags as a file in the ConfigMap `<name>-flags`, for a cluster without our flag relay.
+flagsConfigMap:
+  enabled: false
+  flags: {}
+# Registers the routes of the service in the API gateway as the last canary step (S7.7).
+# `image` holds the client of the gateway; `routes` is deploy/routes/<service>.json.
+routeRegister:
+  enabled: false
+  image: {}
+  command: []
+  gatewayUrl: http://api-gateway.api-gateway.svc.cluster.local:8081
+  audience: api-gateway
+  routes: {}
+  activeDeadlineSeconds: 300
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
 # Topics, users and ACLs in Kafka (S7.6, docs/kafka.md). A second Application installs the
 # same chart in the namespace `kafka` or `kafka-test`, and only there the library renders
 # the Job `provision-<name>`. Nothing else of the service is rendered there.

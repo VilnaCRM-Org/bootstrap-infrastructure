@@ -5,6 +5,9 @@ templates:
   - templates/route-secrets.yaml
   - templates/images.yaml
   - templates/load-jobs.yaml
+  - templates/tenancy-metrics.yaml
+  - templates/smoke-jobs.yaml
+  - templates/route-jobs.yaml
 tests:
   - it: renders nothing with the base values
     asserts:
@@ -83,7 +86,19 @@ tests:
       - matchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-crm crm'"}
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-crm (website|\\*)"}
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts (crm|\\*)"}
-      - matchRegex: {path: 'spec.variables[1].expression', pattern: "edge/traefik \\*'"}
+  - it: admits the platform bindings of the backend services only in their namespaces
+    values: [../values-prod.yaml]
+    template: templates/tenancy-rbac.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-user-service user-service'"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-api-gateway api-gateway-test'"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "/sealed-secrets-controller user-service'"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/sealed-secrets-controller (api-gateway|crm|website|\\*)"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "/argo-rollouts-user-service (crm|website|core-service|\\*)"}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: "gateway-endpointslices Role/gateway-endpointslices api-gateway-test/iam-gateway user-service-test'"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "api-gateway-test/iam-gateway [a-z-]+-service'"}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: "api-gateway/iam-gateway ([a-z-]+-test|crm|website|\\*)'"}
   - it: refuses a namespace that could change the expression
     set:
       enabled: true
@@ -114,6 +129,53 @@ tests:
     set: {enabled: true, mode: Warn}
     asserts:
       - failedTemplate: {errorPattern: "at '/mode'"}
+  - it: refuses a service that rewrites its metrics or writes the kinds of the operator
+    values: [../values-test.yaml]
+    template: templates/tenancy-metrics.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value: {matchLabels: {vilna.io/tier: service}}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [servicemonitors]}
+      - equal: {path: "spec.matchConstraints.resourceRules[1].resources", value: ["*"]}
+      # Whole rules: a changed operator between two parts must fail here.
+      - equal:
+          path: spec.validations[0].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            (!has(e.metricRelabelings) || size(e.metricRelabelings) == 0) &&
+            (!has(e.relabelings) || size(e.relabelings) == 0))
+      - equal:
+          path: spec.validations[1].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            (!has(e.path) || e.path in ['/metrics', '/metrics/app']) &&
+            !has(e.params) && !has(e.proxyUrl))
+      - equal:
+          path: spec.validations[2].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            !has(e.interval) || duration(e.interval) >= duration('15s'))
+      - equal:
+          path: spec.validations[3].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' ||
+            !has(object.spec.namespaceSelector) ||
+            ((!has(object.spec.namespaceSelector.any) || !object.spec.namespaceSelector.any) &&
+            (!has(object.spec.namespaceSelector.matchNames) ||
+            object.spec.namespaceSelector.matchNames.all(n, n == request.namespace)))
+      - matchRegex:
+          path: spec.validations[4].expression
+          pattern: "system:serviceaccount:observability:victoria-metrics-operator'$"
+  - it: admits the binding of Traefik only where no Secret may be
+    values: [../values-test.yaml]
+    template: templates/tenancy-rbac.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: "spec.variables[1].expression", pattern: "edge/traefik website-test'"}
+      - notMatchRegex: {path: "spec.variables[1].expression", pattern: "edge/traefik (\\*|user-service)"}
   - it: refuses every Secret in the route namespaces
     values: [../values-local.yaml]
     template: templates/route-secrets.yaml
@@ -125,7 +187,7 @@ tests:
           value:
             - key: kubernetes.io/metadata.name
               operator: In
-              values: [crm, crm-test, holding-page, website, website-test]
+              values: [api-gateway, api-gateway-test, crm, crm-test, holding-page, website, website-test]
       - equal: {path: 'spec.validations[0].expression', value: 'false'}
   - it: ties an exemption to one Secret and one account
     values: [../values-local.yaml]
@@ -190,9 +252,10 @@ tests:
           value:
             name: own
             expression: >-
-              'ghcr.io/vilnacrm-org/' + (request.namespace.endsWith('-test') ?
+              'ghcr.io/vilnacrm-org/' + (request.namespace in ['api-gateway', 'api-gateway-test'] ?
+              'api-gateway-service' : (request.namespace.endsWith('-test') ?
               request.namespace.substring(0, size(request.namespace) - 5) :
-              request.namespace) + '@sha256:'
+              request.namespace)) + '@sha256:'
   - it: admits the own image by digest and the listed images
     values: [../values-test.yaml]
     set:
@@ -288,16 +351,21 @@ tests:
               expression: >-
                 request.userInfo.username in [
                 'system:serviceaccount:argo-rollouts:argo-rollouts',
-                'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm'] ||
+                'system:serviceaccount:argo-rollouts-api-gateway:argo-rollouts-api-gateway',
+                'system:serviceaccount:argo-rollouts-core-service:argo-rollouts-core-service',
+                'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm',
+                'system:serviceaccount:argo-rollouts-notification-service:argo-rollouts-notification-service',
+                'system:serviceaccount:argo-rollouts-user-service:argo-rollouts-user-service'] ||
                 (has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
                 'vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels &&
                 object.spec.template.metadata.labels['vilna.io/egress-synthetic-load'] == 'true')
       - equal:
           path: spec.variables[1].expression
           value: >-
+            (request.namespace in ['api-gateway', 'api-gateway-test'] ? 'iam-gateway' :
             (request.namespace.endsWith('-test') ?
             request.namespace.substring(0, size(request.namespace) - 5) :
-            request.namespace) + '-load'
+            request.namespace)) + '-load'
   - it: takes the image of the load Job from the list of the load only
     values: [../values-local.yaml]
     set:
@@ -397,10 +465,23 @@ tests:
                 apiVersions: [v1]
                 operations: [CREATE, UPDATE]
                 resources: [cronjobs]
-      - notExists: {path: spec.matchConditions}
       - equal:
           path: spec.variables[0].expression
           value: object.spec.jobTemplate.spec.template.spec
+  - it: excepts exactly the reaper of user-service from the rules of the load
+    values: [../values-test.yaml]
+    template: templates/load-jobs.yaml
+    documentIndex: 2
+    asserts:
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: not-the-reaper-of-user-service
+              expression: >-
+                !(request.namespace in ['user-service', 'user-service-test'] &&
+                object.metadata.name == 'user-service-reap' &&
+                object.spec.schedule == '*/5 * * * *' &&
+                has(object.spec.concurrencyPolicy) && object.spec.concurrencyPolicy == 'Forbid')
   - it: admits only the hourly load of a test namespace as a CronJob
     values: [../values-test.yaml]
     template: templates/load-jobs.yaml
@@ -447,3 +528,62 @@ tests:
     set: {enabled: true, images.mode: "Off"}
     asserts:
       - failedTemplate: {errorPattern: "at '/images/mode'"}
+  - it: has no policy for the smoke Job unless a namespace asks for it
+    values: [../values-prod.yaml]
+    template: templates/smoke-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: judges the smoke Job in the listed namespaces only
+    values: [../values-test.yaml]
+    set: {images.smokeNamespaces: [website-test]}
+    template: templates/smoke-jobs.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: metadata.name, value: vilna-tenancy-smoke-jobs}
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - lengthEqual: {path: spec.validations, count: 9}
+      - equal:
+          path: spec.matchConditions
+          value:
+            - name: the-smoke
+              expression: >-
+                (request.namespace in ['website-test'] &&
+                has(object.spec.template.metadata) && has(object.spec.template.metadata.labels) &&
+                'app.kubernetes.io/name' in object.spec.template.metadata.labels &&
+                object.spec.template.metadata.labels['app.kubernetes.io/name'] ==
+                (request.namespace in ['api-gateway', 'api-gateway-test'] ? 'iam-gateway' :
+                (request.namespace.endsWith('-test') ?
+                request.namespace.substring(0, size(request.namespace) - 5) :
+                request.namespace)) + '-smoke' &&
+                !('vilna.io/egress-synthetic-load' in object.spec.template.metadata.labels))
+  - it: leaves exactly the smoke Job to the other policy
+    values: [../values-test.yaml]
+    set: {images.smokeNamespaces: [website-test]}
+    template: templates/load-jobs.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: spec.matchConditions, count: 2}
+      - equal: {path: "spec.matchConditions[1].name", value: not-the-smoke}
+      - matchRegex: {path: "spec.matchConditions[1].expression", pattern: "^!\\(request\\.namespace in \\['website-test'\\]"}
+  - it: denies a wrong smoke Job
+    values: [../values-prod.yaml]
+    set: {images.smokeNamespaces: [website]}
+    template: templates/smoke-jobs.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: spec.validationActions, value: [Deny]}
+  - it: has no policy for the route registration in test
+    values: [../values-test.yaml]
+    template: templates/route-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: judges the route registration by its component label with the mode of the images
+    values: [../values-local.yaml]
+    template: templates/route-jobs.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: metadata.name, value: vilna-tenancy-route-jobs}
+      - equal: {path: spec.failurePolicy, value: Fail}
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 1

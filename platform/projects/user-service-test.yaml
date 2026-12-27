@@ -1,0 +1,29 @@
+# Service project of tenant user-service (user-service-test). Workloads only: the project cannot
+# write Argo CD objects, NetworkPolicy, ResourceQuota or LimitRange, or any
+# cluster-scoped kind.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: user-service-test
+  namespace: argocd
+spec:
+  description: Workloads of service user-service in namespace user-service-test
+  sourceRepos:
+    - oci://ghcr.io/vilnacrm-org/charts/user-service
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: user-service-test
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: ''
+      kind: ResourceQuota
+    - group: ''
+      kind: LimitRange

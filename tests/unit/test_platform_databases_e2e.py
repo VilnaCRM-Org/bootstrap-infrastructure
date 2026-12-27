@@ -587,7 +587,10 @@ def test_the_workflow_runs_for_its_paths_without_credentials() -> None:
     same = other["jobs"]["messaging_e2e"]["steps"][:2]
     assert job["steps"][:2] == same, "both check out and install uv in the same way"
     runs = [step["run"] for step in job["steps"] if "run" in step]
-    assert runs[1:] == [
+    assert runs[1:] == ["make test-platform-databases"]
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\ntest-platform-databases:")[1].split("\n\n")[0]
+    assert recipe.split("\n\t")[1:] == [
         "uv run python ./scripts/platform_databases.py versions",
         "uv run python ./scripts/platform_databases_e2e.py",
     ]

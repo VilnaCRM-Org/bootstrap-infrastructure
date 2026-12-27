@@ -36,6 +36,12 @@ CLOUD_CONFIG_HEADER = "#cloud-config"
 FIRST_BOOT_SCRIPT_PATH = "/usr/local/lib/vilna/k3s_first_boot.py"
 FIRST_BOOT_CONFIG_PATH = "/etc/vilna/first-boot.json"
 K3S_CONFIG_PATH = "/etc/rancher/k3s/config.yaml"
+AUDIT_POLICY_PATH = "/etc/rancher/k3s/audit-policy.yaml"
+# Not below the k3s server directory: a log collector that mounts this directory sees
+# no token or key of the cluster.
+AUDIT_LOG_PATH = "/var/log/kubernetes/audit/audit.log"
+# At most 5 files of 50 MB (the current one and 4 older ones), none older than 3 days.
+AUDIT_LOG_LIMITS = {"maxsize": 50, "maxbackup": 4, "maxage": 3}
 WIREGUARD_INTERFACE = "wg0"
 STACKS = ("main", "rehearsal")
 ENVS = ("prod", "test")
@@ -85,6 +91,8 @@ class NodeSpec:
     sealing_fingerprint: str
     repo_url: str
     repo_revision: str
+    # The API server writes an audit log (issue 698); off adds nothing to the node.
+    api_audit: bool = False
 
 
 @dataclass(frozen=True)
@@ -242,6 +250,22 @@ def _is_wireguard_ip(value: str) -> bool:
         return False
 
 
+def _audit_arguments() -> list[str]:
+    """Return the ``kube-apiserver-arg`` list of the audit log."""
+    return [
+        f"audit-policy-file={AUDIT_POLICY_PATH}",
+        f"audit-log-path={AUDIT_LOG_PATH}",
+        *(f"audit-log-{name}={value}" for name, value in AUDIT_LOG_LIMITS.items()),
+    ]
+
+
+def render_audit_policy() -> str:
+    """Return the audit policy without its comments."""
+    path = Path(__file__).with_name("k3s_audit_policy.yaml")
+    policy = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return yaml.safe_dump(policy, sort_keys=False)
+
+
 def render_k3s_config(spec: NodeSpec) -> str:
     """Return the non-secret ``/etc/rancher/k3s/config.yaml`` text."""
     _validate_spec(spec)
@@ -269,6 +293,8 @@ def render_k3s_config(spec: NodeSpec) -> str:
         config["cluster-init"] = True
     else:
         config["server"] = f"https://{spec.join_server}:6443"
+    if spec.api_audit:
+        config["kube-apiserver-arg"] = _audit_arguments()
     return yaml.safe_dump(config, sort_keys=False)
 
 
@@ -329,7 +355,7 @@ def render_user_data(spec: NodeSpec, urls: BootstrapUrls) -> str:
     """Return the ``#cloud-config`` document; raise ``ValueError`` above 32 KiB."""
     _validate_spec(spec)
     script = Path(__file__).with_name("k3s_first_boot.py").read_text(encoding="utf-8")
-    document = {
+    document: dict[str, Any] = {
         "package_update": True,
         "packages": list(PACKAGES),
         "write_files": [
@@ -347,6 +373,9 @@ def render_user_data(spec: NodeSpec, urls: BootstrapUrls) -> str:
             ]
         ],
     }
+    if spec.api_audit:
+        policy = _file_entry(AUDIT_POLICY_PATH, "0600", render_audit_policy())
+        document["write_files"].insert(1, policy)
     text = (
         CLOUD_CONFIG_HEADER
         + "\n"

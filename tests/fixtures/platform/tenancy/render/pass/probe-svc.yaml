@@ -237,6 +237,46 @@ objects:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
+      name: egress-mail
+      namespace: probe-svc
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-mail: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: mail
+          ports:
+            - protocol: TCP
+              port: 1025
+            - protocol: TCP
+              port: 8025
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-logs
+      namespace: probe-svc
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-logs: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: logs
+          ports:
+            - protocol: TCP
+              port: 9428
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
       name: egress-gateway-control
       namespace: probe-svc
     spec:
@@ -485,6 +525,46 @@ objects:
           ports:
             - protocol: TCP
               port: 5432
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-mail
+      namespace: probe-svc-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-mail: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: mail-test
+          ports:
+            - protocol: TCP
+              port: 1025
+            - protocol: TCP
+              port: 8025
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-logs
+      namespace: probe-svc-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-logs: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: logs
+          ports:
+            - protocol: TCP
+              port: 9428
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:

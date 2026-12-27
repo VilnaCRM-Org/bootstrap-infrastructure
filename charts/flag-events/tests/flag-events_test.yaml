@@ -1,0 +1,103 @@
+suite: flag-events
+values: [../values.yaml, ../values-prod.yaml]
+release: {name: flag-events, namespace: flag-events}
+set:
+  enabled: true
+  kafka.authority: "-----BEGIN CERTIFICATE-----\nMADEUP\n-----END CERTIFICATE-----"
+  shipper.encryptedPassword: AgA
+  analysis.enabled: true
+  analysis.image.tag: 0.1.0
+  analysis.image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  analysis.encryptedPassword: AgB
+  analysis.encryptedApp: {app-id: AgC, installation-id: AgD, private-key: AgE}
+tests:
+  - it: renders nothing with the values of the chart
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: without the analysis there is only the shipper
+    template: templates/analysis.yaml
+    set: {analysis.enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: another namespace fails the render
+    template: templates/shipper.yaml
+    release: {namespace: other}
+    asserts:
+      - failedTemplate: {errorPattern: the alerts name the namespace flag-events}
+  - it: another environment fails the render
+    template: templates/shipper.yaml
+    set: {environment: dev}
+    asserts:
+      - failedTemplate: {errorPattern: environment must be test or prod}
+  - it: Kafka needs the certificate of its authority
+    template: templates/shipper.yaml
+    set: {kafka.authority: ""}
+    asserts:
+      - failedTemplate: {errorPattern: must be the certificate of the authority}
+  - it: a private key as the authority fails the render
+    template: templates/shipper.yaml
+    set: {kafka.authority: "-----BEGIN CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----"}
+    asserts:
+      - failedTemplate: {errorPattern: must not hold a private key}
+  - it: a login that is not sealed fails the render
+    template: templates/shipper.yaml
+    set: {shipper.encryptedPassword: ""}
+    asserts:
+      - failedTemplate: {errorPattern: the Secret flags-shipper-kafka needs password}
+  - it: an image without a digest fails the render
+    template: templates/analysis.yaml
+    set: {analysis.image.digest: ""}
+    asserts:
+      - failedTemplate: {errorPattern: an image needs a digest}
+  - it: the pipeline has the values of the environment
+    template: templates/shipper.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'data["ship.yaml"]', pattern: '"environment": "prod",'}
+      - matchRegex: {path: 'data["ship.yaml"]', pattern: "bootstrap_servers: kafka.kafka.svc:9093\n    topic: flags.evaluations.v1\n"}
+      - matchRegex: {path: 'data["ship.yaml"]', pattern: "username: flags-shipper\n      password: SECRET\\[kafka.password\\]"}
+      - notMatchRegex: {path: 'data["ship.yaml"]', pattern: '\$\{'}
+  - it: the shipper reads the node without a capability or a token and writes only its own directory
+    template: templates/shipper.yaml
+    documentSelector: {path: kind, value: DaemonSet}
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - equal:
+          path: "spec.template.spec.containers[0].securityContext"
+          value: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      - equal: {path: 'spec.template.metadata.labels["vilna.io/egress-kafka"]', value: "true"}
+      - contains: {path: "spec.template.spec.containers[0].volumeMounts", content: {name: pods, mountPath: /var/log/pods, readOnly: true}}
+      - contains: {path: spec.template.spec.volumes, content: {name: data, hostPath: {path: /var/lib/vector-flag-events, type: DirectoryOrCreate}}}
+      - notExists: {path: "spec.template.spec.containers[0].env"}
+  - it: two runs of the analysis never share the state
+    template: templates/analysis.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
+      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].args"
+          content: kafka://flags-analysis@kafka.kafka.svc:9093/flags.evaluations.v1
+  - it: every login is a sealed one of this namespace
+    template: templates/analysis.yaml
+    documentSelector: {path: metadata.name, value: flags-analysis-github}
+    asserts:
+      - isKind: {of: SealedSecret}
+      - equal: {path: metadata.namespace, value: flag-events}
+      - equal: {path: spec.encryptedData, value: {app-id: AgC, installation-id: AgD, private-key: AgE}}
+  - it: the shipper reaches only the name service and Kafka
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: flag-events}
+    asserts:
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal: {path: "spec.egress[1].ports", value: [{protocol: TCP, port: 9093}]}
+  - it: nothing reaches the analysis, and it reaches no private address but Kafka and the metrics
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: ab-analysis}
+    asserts:
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 4}
+      - contains: {path: "spec.egress[3].to[0].ipBlock.except", content: 10.0.0.0/8}

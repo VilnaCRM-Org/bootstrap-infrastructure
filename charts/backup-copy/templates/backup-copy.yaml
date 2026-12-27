@@ -1,0 +1,115 @@
+{{- if .Values.backupCopy.enabled }}
+{{- $copy := .Values.backupCopy }}
+{{- $image := $copy.pythonImage }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" (toString $image.digest)) }}
+{{- fail "the backup copy needs an image with a sha256 digest" }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup-copy
+  labels:
+    app.kubernetes.io/name: backup-copy
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  {{- range tuple "backup_copy.py" "r2_objects.py" "_sigv4.py" }}
+  {{ . }}: |
+    {{- $.Files.Get (printf "files/%s" .) | nindent 4 }}
+  {{- end }}
+---
+# R2 has no fixed addresses; private ones are left out. Nothing may connect to the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup-copy
+  labels:
+    app.kubernetes.io/name: backup-copy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: backup-copy
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - {protocol: TCP, port: 443}
+{{- range $bucket, $entry := $copy.buckets }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: copy-{{ $bucket }}
+  labels:
+    app.kubernetes.io/name: backup-copy
+spec:
+  schedule: {{ required "every bucket needs a schedule" $entry.schedule | quote }}
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      # The next run copies whatever this one missed.
+      backoffLimit: 0
+      activeDeadlineSeconds: 3000
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backup-copy
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          priorityClassName: vilna-batch
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: copy
+              image: {{ required "image repository" $image.repository }}:{{ required "image tag" $image.tag }}@{{ $image.digest }}
+              command: [python3, -B, -E, -s, /app/backup_copy.py, copy, --bucket={{ $bucket }}, --go]
+              env:
+                - {name: R2_ACCOUNT_ID, value: {{ required "accountId" $copy.accountId | quote }}}
+                {{- range tuple "SOURCE_ACCESS_KEY_ID" "SOURCE_SECRET_ACCESS_KEY" "COPY_ACCESS_KEY_ID" "COPY_SECRET_ACCESS_KEY" }}
+                - name: {{ . }}
+                  valueFrom: {secretKeyRef: {name: {{ $copy.secretName }}, key: {{ . }}}}
+                {{- end }}
+                {{- with $entry.sseKey }}
+                - name: BACKUP_SSE_KEY
+                  valueFrom: {secretKeyRef: {name: {{ .name }}, key: {{ .key }}}}
+                {{- end }}
+              resources:
+                requests: {cpu: 50m, memory: 64Mi}
+                limits: {memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: app, mountPath: /app, readOnly: true}
+                - {name: scratch, mountPath: /tmp}
+          volumes:
+            - name: app
+              configMap: {name: backup-copy}
+            - name: scratch
+              emptyDir: {sizeLimit: {{ $copy.scratch }}}
+{{- end }}
+{{- end }}

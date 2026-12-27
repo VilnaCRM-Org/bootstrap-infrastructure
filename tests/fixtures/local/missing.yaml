@@ -1,0 +1,11 @@
+# One service without a checkout; Tilt and the start command must name its repository.
+schemaVersion: 1
+services:
+  probe-svc:
+    repository: VilnaCRM-Org/probe-svc
+    path: tests/fixtures/local/probe
+    enabled: true
+  absent-svc:
+    repository: VilnaCRM-Org/absent-svc
+    path: tests/fixtures/local/no-such-checkout
+    enabled: true

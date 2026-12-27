@@ -1,0 +1,65 @@
+# Log store and collector of the cluster (docs/edge-and-logs.md). The chart is not below
+# platform/addons, so no cluster has it.
+enabled: false
+
+store:
+  # FR-50: 3d in prod, 2d in test.
+  retention: 2d
+  storage: 2Gi
+  # The oldest day goes first when the logs would take more than this.
+  maxDisk: 1500MiB
+  image:
+    repository: quay.io/victoriametrics/victoria-logs
+    tag: v1.55.0
+    digest: sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
+  resources:
+    requests:
+      cpu: 20m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
+
+# Vector, the collector.
+image:
+  repository: ghcr.io/vectordotdev/vector
+  tag: 0.63.0-distroless-static
+  digest: sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+
+collector:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+# Copy of the edge, block, gateway, auth and audit lines in the locked bucket (S36.15). The Secret comes from a
+# SealedSecret with a token that reaches only this bucket.
+archive:
+  enabled: false
+  # https://<account id>.r2.cloudflarestorage.com
+  endpoint: ""
+  bucket: log-archive
+  secretName: log-archive-r2
+  # What kubeseal prints for this name, the namespace logs and this cluster. Not secret.
+  encryptedAccessKeyId: ""
+  encryptedSecretAccessKey: ""
+
+# Lets iam-control of api-gateway-test read the store (docs/edge-and-logs.md, "Let the API gateway read").
+gateway:
+  enabled: false
+
+# Blocked requests of the zone, read from the analytics API of Cloudflare (S36.10).
+blocks:
+  enabled: false
+  # zeroTrust.zoneId of the stack file. Not secret.
+  zoneId: ""
+  # What kubeseal prints for the Secret edge-blocks-token, the namespace logs and this
+  # cluster. Not secret.
+  encryptedToken: ""
+  resources:
+    requests:
+      cpu: 5m
+      memory: 64Mi
+    limits:
+      memory: 128Mi

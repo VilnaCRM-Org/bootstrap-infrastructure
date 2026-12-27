@@ -40,6 +40,7 @@ jobs:
       docker: ${{ steps.detect.outputs.docker }}
       yaml: ${{ steps.detect.outputs.yaml }}
       service_publish: ${{ steps.detect.outputs.service_publish }}
+      components: ${{ steps.detect.outputs.components }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -139,6 +140,10 @@ jobs:
           PLATFORM_REMOVAL_APPROVED: ${{ steps.approval.outputs.approved }}
         run: make test-platform-guardrails
 
+      - name: Check the Kubernetes version and the add-on exemptions
+        if: ${{ !cancelled() && steps.start.outcome == 'success' && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+        run: make test-platform-upkeep
+
       - name: Publish job summary
         id: summary
         if: always()
@@ -168,7 +173,7 @@ jobs:
 
   lint-and-test:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true' || needs.changes.outputs.components == 'true') }}
     name: Lint and test library chart
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -180,10 +185,26 @@ jobs:
       # No cached image here: make test-library-chart builds the separate
       # charts image, which reuses the BuildKit cache warmed by make start.
       - name: Start development environment
+        if: ${{ (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
         run: make start
 
       - name: Lint, render and test the library chart
+        if: ${{ (needs.changes.result != 'success' || needs.changes.outputs.platform == 'true') }}
         run: make test-library-chart
+
+      # On the host: go.mod and rust-toolchain.toml pin the compilers. Only a change of
+      # components/ runs them (docs/testing.md).
+      - name: Test the metric plugin github-verify
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
+        run: make test-github-verify
+
+      - name: Test the A/B analysis job
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
+        run: make test-ab-analysis
+
+      - name: Test the alert bridge
+        if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.components == 'true') }}
+        run: make test-alert-bridge
 
       - name: Upload report artifact
         if: always()

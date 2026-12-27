@@ -1,0 +1,123 @@
+# `vector test` cases of files/ship.yaml (make test-flag-events). Every name is made up. The
+# chart replaces the words in ${}; tests/flag-events_test.yaml proves it.
+tests:
+  - name: an evaluation becomes the event of the contract
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"blue\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":false,\"creationDate\":1799662530,\"forced\":false}"}
+    outputs:
+      - extract_from: evaluations
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.type, "flag.evaluated")
+              assert!(match(string!(.id), r'^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'))
+              assert_eq!(.occurredAt, "2027-01-11T10:15:30Z")
+              assert_eq!(.data, {"flagKey": "website.new-banner", "variant": "blue", "targetingKeyHash": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b", "environment": "${ENVIRONMENT}", "forced": false})
+              assert_eq!(keys(.), ["data", "id", "occurredAt", "type"])
+  - name: a forced variant keeps its mark
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"blue\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":false,\"creationDate\":1799662530,\"forced\":true}"}
+    outputs:
+      - extract_from: evaluations
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.type, "flag.evaluated")
+              assert!(match(string!(.id), r'^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'))
+              assert_eq!(.occurredAt, "2027-01-11T10:15:30Z")
+              assert_eq!(.data, {"flagKey": "website.new-banner", "variant": "blue", "targetingKeyHash": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b", "environment": "${ENVIRONMENT}", "forced": true})
+              assert_eq!(keys(.), ["data", "id", "occurredAt", "type"])
+  - name: 'not sent: another line of the relay'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"flag added"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: a line that only names the event'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"flag_evaluation of nothing"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: text that is no JSON at all'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: '2027-01-11T10:15:31.1Z stdout F panic: x'
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: an evaluation that failed'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"blue\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":true,\"creationDate\":1799662530,\"forced\":false}"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: a user name that is not hashed'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"blue\",\"userKey\":\"jane.doe@example.test\",\"failed\":false,\"creationDate\":1799662530,\"forced\":false}"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: a line without the mark forced'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"blue\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":false,\"creationDate\":1799662530}"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: forced as text'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"blue\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":false,\"creationDate\":1799662530,\"forced\":\"true\"}"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: a flag without a service'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"banner\",\"variation\":\"blue\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":false,\"creationDate\":1799662530,\"forced\":false}"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: an empty variant'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":false,\"creationDate\":1799662530,\"forced\":false}"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: a time that is no number'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout F {"level":"info","ts":1.5,"msg":"{\"event\":\"flag_evaluation\",\"flag\":\"website.new-banner\",\"variation\":\"blue\",\"userKey\":\"3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b\",\"failed\":false,\"creationDate\":\"soon\",\"forced\":false}"}
+    no_outputs_from:
+      - evaluations
+  - name: 'not sent: half of a long line'
+    inputs:
+      - insert_at: evaluations
+        type: log
+        log_fields:
+          message: 2027-01-11T10:15:31.1Z stdout P {"msg":"{\"event\":\"flag_evaluation\",
+    no_outputs_from:
+      - evaluations

@@ -10,7 +10,8 @@ apiServer:
 
 # Other namespaces with scrape targets, each with the pod ports that vmagent may
 # reach there: {namespace: edge, ports: [9100]}, {namespace: argo-rollouts, ports:
-# [8090]}, the same for argo-rollouts-crm, {namespace: cert-manager, ports: [9402]},
+# [8090]}, the same for each other argo-rollouts-<service>,
+# {namespace: cert-manager, ports: [9402]},
 # {namespace: argocd, ports: [8082]} and {namespace: cloudflared, ports: [2000]}. They also
 # turn on the ServiceMonitors of Traefik, of the Argo Rollouts controllers, of cert-manager,
 # of the Argo CD controller and of the tunnel, the last three with their alerts. vmagent
@@ -61,7 +62,17 @@ agent:
 # `<name>-synthetic` carries the requests of a load test. kube-state-metrics reads the
 # pods of these namespaces. Without `edge` in `targets` there are no request metrics,
 # and every request rule stays without data.
+# `shadow: true` adds the sources `shadow` (tests that reached the canary) and `qa-agent`
+# (tests that reached stable) for a service with canary.shadow.enabled.
 services: []
+
+# Namespaces of services that bring their own alerts about their pods and Deployments
+# (docs/observability.md, "Metrics of the pods"). kube-state-metrics reads both there, and
+# vmagent copies `exported_namespace`, `exported_pod` and `exported_container` of these
+# series to `namespace`, `pod` and `container`, the labels that these alerts select by. A
+# namespace of `services` is refused here: the rules of the platform need the labels as
+# they are.
+workloads: []
 
 # StatefulSets of the add-ons kafka and valkey with alerts about their pods, for example
 # {namespace: kafka, name: kafka, replicas: 3, minReady: 2}. Below `minReady` ready pods
@@ -76,6 +87,10 @@ rules:
   minRequests: 50
   # A Rollout that is paused or failed for this long waits for a person.
   stuckCanaryMinutes: 15
+  # The day (YYYY-MM-DD, UTC) on which each token of the edge's `shadow.tokens` was made.
+  # An alert fires after 23 days and a second one after 30. The names must be those of
+  # the tokens in use (ED011).
+  shadowTokens: {}
   # The alarms of the old stack (S36.11), on the requests of visitors.
   traffic:
     # Share of 5xx answers, and how many of them in 5 minutes count at all.
@@ -109,6 +124,14 @@ alertmanager:
   heartbeat:
     enabled: false
     secretName: alertmanager-heartbeat
+  # Each alert becomes a GitHub issue with the numbers behind it, together with the receiver
+  # above (S9.4, docs/alert-bridge.md). It needs the chart alert-bridge in the namespace of
+  # that name, and this namespace in `targets` with the port 8081.
+  issues:
+    enabled: false
+    # Restore drills that must report: the name of the drill and after how many days without
+    # a report an alert fires, such as {latest: 8} for a weekly drill (S9.11).
+    drills: {}
   image:
     repository: docker.io/prom/alertmanager
     tag: v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b
@@ -163,6 +186,40 @@ nodes:
 # Pods of cloudflared that must be connected; used when `cloudflared` is in `targets`.
 tunnel:
   connectors: 1
+
+# Guardrails of flags (S9.7, docs/alert-bridge.md). While a query returns a result for
+# `forMinutes`, the alert FlagGuardrailBroken fires, and alert-bridge asks for the kill of
+# the flag. The same queries stand in the block `experiment` of the flag file.
+#   - flag: website.hero
+#     name: errors
+#     query: service:http_error_ratio:rate5m{service="website",revision="all"} > 0.01
+#     forMinutes: 1
+flagGuardrails: []
+
+# Asks public addresses once a minute from this cluster, through the internet (S9.8,
+# docs/observability.md, "Probes"). `contains` is a text that the page must have.
+probes:
+  enabled: false
+  targets: []
+  image:
+    repository: docker.io/prom/blackbox-exporter
+    tag: v0.28.0@sha256:e753ff9f3fc458d02cca5eddab5a77e1c175eee484a8925ac7d524f04366c2fc
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+
+# The grow rule on live numbers (S38.11, docs/runbooks/grow-rule.md): what all pods request
+# against the nodes that are left when one is lost, and how long a disk takes to flush. It
+# needs a ClusterRole that lists the pods of every namespace, which the project of this
+# add-on refuses today: an owner decision.
+capacity:
+  enabled: false
+  memoryShare: 0.6
+  cpuShare: 0.7
+  forDays: 7
 
 # Perses with the dashboards of `dashboards/` (S36.18, S36.19). It has no login, so it is
 # reached only by a port-forward (docs/observability.md, "Dashboards").

@@ -110,6 +110,9 @@ With "pause" a value above the limit does not fail, it is inconclusive.
   count: {{ .count }}
   failureLimit: 0
   inconclusiveLimit: 0
+  {{- if .ctx.v.canary.shadow.enabled }}
+  consecutiveErrorLimit: 4
+  {{- end }}
   successCondition: {{ printf "len(result) == 1 && result[0] <= %v" .limit | quote }}
   failureCondition: {{ ternary "false" (printf "len(result) == 1 && result[0] > %v" .limit) (.pause | default false) | quote }}
   provider:

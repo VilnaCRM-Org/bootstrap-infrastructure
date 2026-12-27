@@ -41,7 +41,7 @@ reaches the service:
 | --- | --- | --- |
 | user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs the namespace and Sealed Secrets in it |
 | core-service | The same way: `databases.core.copy` becomes the Secret `pg-role-core` in the namespace of the service | Ready; needs the same two things. Whether the service gets a second login for its migrations, so that the running service does not own its tables, is open: decide it before sealing |
-| api-gateway | A sealed copy too, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` comes with PR 948. The gateway must first read its password through the Kubernetes API. It also asks for two logins; this add-on has one |
+| api-gateway | A sealed copy too, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is ready and off ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its password through the Kubernetes API. It also asks for two logins; this add-on has one |
 
 Do not add `api-gateway` to `additionalNamespaces` as a shortcut: the password would then be
 readable by the proxy that faces the internet. The replicator is no way either: it would have
@@ -76,14 +76,15 @@ a second of the new primary.
 ## Drills
 
 ```bash
-uv run python ./scripts/platform_databases_e2e.py
+make test-platform-databases
 ```
 
-It builds a k3d cluster with one node, seals a random password per login with a throwaway key,
+It checks the [versions](#postgresql-19-in-prod), builds a k3d cluster with one node, seals a random password per login with a throwaway key,
 installs [Sealed Secrets](platform-tree.md) and this add-on with the values of `local`, and deletes
 the cluster at the end. It needs Docker and about 3 GB of memory. The workflow
 `databases-e2e.yml` runs it when a file of the two add-ons or of the drills changes. It is not a
-required check. `--only isolation` runs one drill.
+required check. `uv run python ./scripts/platform_databases_e2e.py --only isolation`
+runs one drill.
 
 | Drill | What it proves |
 | --- | --- |
@@ -202,8 +203,8 @@ PostgreSQL writes to the log of its pod (S36.43):
 
 The lists of bind values are never logged, but **the log can hold customer data**: the detail of
 an error names the values, for example `Key (email)=(…) already exists` or `Failing row contains
-(…)`. Treat the log as personal data. The collector of S9.3 must drop the fields `detail`,
-`context`, `query` and `internal_query` before the log leaves the node. A restored copy writes
+(…)`. Treat the log as personal data. The collector of S9.3 drops the fields `detail`,
+`context`, `query` and `internal_query` and the text of statements before the log leaves the node. A restored copy writes
 the same audit log.
 
 Never write a password into a statement: `ALTER ROLE … PASSWORD
@@ -368,7 +369,7 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    ```
 
    For prod take `sealing-prod.crt` and the namespaces `core-service` and `user-service`.
-5. When the add-on `api-gateway-secrets` exists, make and seal
+5. When the add-on `api-gateway-secrets` is switched on, make and seal
    `databases.gateway.encryptedPassword` again, together with the copy for that namespace: nobody
    can read the first one.
 6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike

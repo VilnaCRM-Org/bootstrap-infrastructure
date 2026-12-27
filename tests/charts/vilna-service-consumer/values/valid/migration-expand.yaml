@@ -1,0 +1,14 @@
+# A migration that only adds (S7.5).
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  priorityClassName: vilna-prod
+  config:
+    APP_ENV: prod
+  migration:
+    enabled: true
+    command: [bin/console, "doctrine:migrations:migrate", --no-interaction]
+    codeNeeds: [users.email, users.email_new]
+    envFromSecrets: [user-service-database]

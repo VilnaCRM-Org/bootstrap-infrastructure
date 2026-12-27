@@ -42,6 +42,15 @@ assert_help_target() {
     report-quality
     report-sbom
     sh
+    stack-check
+    stack-down
+    stack-install
+    stack-logs
+    stack-password
+    stack-stop
+    stack-test
+    stack-tilt
+    stack-up
     start
     test
     test-cli
@@ -464,6 +473,33 @@ assert_help_target() {
   [[ "$output" != *" -e "* ]]
 }
 
+@test "make stack-up passes only the options that were given" {
+  local script='uv run python ./scripts/platform_local.py'
+  run make -n stack-up
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$script up --name \"vilna-local\""* ]]
+  [[ "$output" != *'--http-port'* ]]
+  [[ "$output" != *'--registry-port'* ]]
+  run make -n stack-up HTTP_PORT=8080 REGISTRY_PORT=5113 TIMEOUT=1800 SERVICES=crm \
+    WITH=kafka CHECKOUT='crm=/a website=/b'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'--http-port "8080" --registry-port "5113" --timeout "1800" --with "kafka"'* ]]
+  [[ "$output" == *'--checkout "crm=/a" --checkout "website=/b" --services "crm"'* ]]
+}
+
+@test "make stack targets call their command" {
+  local script='uv run python ./scripts/platform_local.py' name
+  for name in test stop down tilt password check; do
+    run make -n "stack-$name"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"$script $name"* ]]
+  done
+  run make -n stack-install SERVICE=crm STACK_NAME=pr
+  [[ "$output" == *"$script install \"crm\" --name \"pr\""* ]]
+  run make -n stack-logs SERVICE=api
+  [[ "$output" == *"$script logs \"api\""* ]]
+}
+
 @test "make test-platform-guardrails installs trivy and passes the approval" {
   run make -n test-platform-guardrails
   [ "$status" -eq 0 ]
@@ -472,6 +508,14 @@ assert_help_target() {
   [[ "$output" == *'--approved "false"'* ]]
   run make -n test-platform-guardrails PLATFORM_REMOVAL_APPROVED=true
   [[ "$output" == *'--approved "true"'* ]]
+}
+
+@test "make test-platform-upkeep checks the Kubernetes version and the exemptions" {
+  run make -n test-platform-upkeep
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"k3s_upgrades.py check --warn"* ]]
+  [[ "$output" == *"--only helm"* ]]
+  [[ "$output" == *"addon_exemptions.py"* ]]
 }
 
 @test "make report-owners renders the add-ons and writes the report" {

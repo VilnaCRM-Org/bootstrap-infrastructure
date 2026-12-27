@@ -1,0 +1,59 @@
+suite: content smoke (S36.2, S36.4)
+templates:
+  - templates/all.yaml
+tests:
+  - it: the load alone renders no smoke and its old script
+    values:
+      - ../values/valid/synthetic-load.yaml
+    documentSelector: {path: metadata.name, value: website-load}
+    asserts:
+      - notMatchRegex: {path: 'data["load.js"]', pattern: marker}
+      - matchRegex: {path: 'data["load.js"]', pattern: "discardResponseBodies: true"}
+  - it: the load alone renders no template of the smoke
+    values:
+      - ../values/valid/synthetic-load.yaml
+    asserts:
+      - containsDocument: {kind: AnalysisTemplate, apiVersion: argoproj.io/v1alpha1, name: content-smoke, any: true}
+        not: true
+  - it: one bad answer fails the analysis, and the Job is read-only and short
+    values:
+      - ../values/valid/content-smoke.yaml
+    documentSelector: {path: metadata.name, value: content-smoke}
+    asserts:
+      - isKind: {of: AnalysisTemplate}
+      - equal: {path: 'spec.metrics[0].count', value: 1}
+      - equal: {path: 'spec.metrics[0].failureLimit', value: 0}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.backoffLimit', value: 0}
+      - equal: {path: 'spec.metrics[0].provider.job.spec.activeDeadlineSeconds', value: 600}
+      # Exactly what the admission policy allows for the load.
+      - equal:
+          path: 'spec.metrics[0].provider.job.spec.template.spec.containers[0].args'
+          value: [run, --quiet, --no-usage-report, --address, "", /load/load.js]
+      - equal:
+          path: 'spec.metrics[0].provider.job.spec.template.spec.containers[0].env'
+          value:
+            - {name: K6_AUTO_EXTENSION_RESOLUTION, value: "false"}
+            - {name: LOAD_TARGET, value: "http://traefik-load.edge.svc.cluster.local:8001"}
+            - {name: LOAD_HOST, value: vilnacrmtest.com}
+            - {name: LOAD_PATHS, value: '["/","/swagger"]'}
+            - {name: LOAD_REQUESTS_PER_MINUTE, value: "300"}
+            - {name: LOAD_DURATION, value: "0m"}
+  - it: the script looks for the marker and the headers and knows only GET
+    values:
+      - ../values/valid/content-smoke.yaml
+    documentSelector: {path: metadata.name, value: website-load}
+    asserts:
+      - matchRegex: {path: 'data["load.js"]', pattern: 'const marker = "VilnaCRM";'}
+      - matchRegex: {path: 'data["load.js"]', pattern: 'const wanted = \["x-content-type-options"\];'}
+      - matchRegex: {path: 'data["load.js"]', pattern: "checks: \\['rate==1'\\]"}
+      - matchRegex: {path: 'data["load.js"]', pattern: 'http\.get\('}
+      - notMatchRegex: {path: 'data["load.js"]', pattern: 'http\.(post|put|patch|del|request|batch|asyncRequest)'}
+  - it: the load next to the smoke is unchanged
+    values:
+      - ../values/valid/content-smoke.yaml
+    documentSelector: {path: metadata.name, value: synthetic-load}
+    asserts:
+      - equal: {path: 'spec.metrics[0].failureLimit', value: 1}
+      - contains:
+          path: 'spec.metrics[0].provider.job.spec.template.spec.containers[0].env'
+          content: {name: LOAD_DURATION, value: 60m}

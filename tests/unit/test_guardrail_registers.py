@@ -138,6 +138,8 @@ def first(**more: Any) -> Edit:
         (first(value="oops"), "API_KEY needs exactly"),
         (first(**{"class": "other"}), "unknown class other"),
         (lambda d: d["rotations"][1].update(rotateBy="2026-02-01"), "has no rotateBy"),
+        (lambda d: d["classes"]["key"].update(cadenceDays=30), "class key: noticeDays"),
+        (lambda d: d["classes"]["key"].update(noticeDays=6), "not from 7 to 89"),
     ],
 )
 def test_a_bad_secret_entry_fails(repo: Path, change: Edit, message: str) -> None:
@@ -159,6 +161,16 @@ def test_expiry_fails_at_least_30_days_before_the_date(
     day = dt.date.fromisoformat(today)
     assert gr.main(["expiry", "--root", str(repo)], today=day) == code
     assert capsys.readouterr().out == text
+
+
+def test_a_class_has_its_own_notice(repo: Path) -> None:
+    """A token that lives 30 days would always be due with the usual notice."""
+    edit(repo, gr.SECRETS, lambda d: d["classes"]["key"].update(noticeDays=7))
+    assert gr.problems(repo, TODAY) == []
+    assert gr.due_rotations(repo, dt.date(2026, 3, 24)) == []
+    assert gr.due_rotations(repo, dt.date(2026, 3, 25)) == [
+        "API_KEY (ops) is due on 2026-04-01"
+    ]
 
 
 def test_a_secret_that_only_a_cluster_has(repo: Path) -> None:

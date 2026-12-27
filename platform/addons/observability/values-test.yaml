@@ -38,3 +38,9 @@ alertmanager:
   receiver: none
 dashboards:
   enabled: true
+# Off (docs/observability.md, "Probes"). The texts are those of the uptime page.
+probes:
+  targets:
+    - {name: website, url: "https://vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
+    - {name: website-www, url: "https://www.vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
+    - {name: app, url: "https://app.vilnacrmtest.com/", contains: app-runtime-config}

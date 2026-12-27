@@ -1,0 +1,16 @@
+# expect-error: is too long for the route registration
+vilna-service:
+  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  routeRegister:
+    enabled: true
+    image:
+      repository: ghcr.io/vilnacrm-org/api-gateway-service
+      digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    command: [gateway-routes, apply]
+    routes:
+      service: user-service
+      routes:
+        - {path: /api/users, methods: [GET, POST]}

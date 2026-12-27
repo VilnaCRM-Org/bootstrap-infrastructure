@@ -1,0 +1,15 @@
+tenant:
+  name: shadow-without-edge
+  team: web
+  ingress:
+    from: api-gateway
+    ports:
+      - 8080
+  scrapePorts: []
+  egress: []
+  kafka: false
+  gateway: false
+  size: small
+  shadow:
+    test: true
+    prod: false

@@ -1,0 +1,2 @@
+# The controller of the CRM; test and prod turn it on at the launch of the CRM.
+enabled: true
