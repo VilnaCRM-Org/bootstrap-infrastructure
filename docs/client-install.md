@@ -152,15 +152,27 @@ Do this before you install the component `kafka`, that is after `flags` in the o
    kubectl apply -f priority-classes.yaml
    ```
 
-3. Seal two Secrets for the namespace `kafka`. `kafka-admin` has the key `password`: 24 to 128
+3. The controller of `sealed-secrets` must be allowed to write into the namespace `kafka`. The switch
+   `messaging` in `switches.yaml` shows the value: `sealed-secrets.sealed-secrets.additionalNamespaces`
+   with `kafka` in it. Update the release `sealed-secrets` with it.
+
+4. Seal two Secrets for the namespace `kafka`. `kafka-admin` has the key `password`: 24 to 128
    letters and digits. `kafka-tls` has `tls.crt`, `tls.key` and `ca.crt`. The subject of the
    certificate is exactly `CN=kafka`, it is valid for server and client, and its names are
    `kafka.kafka.svc`, `kafka.kafka.svc.cluster.local` and `*.kafka-headless.kafka.svc.cluster.local`.
    [Renew](#renew-the-secrets-of-kafka) it before it ends; nothing does that for you.
 
-4. The controller of `sealed-secrets` must be allowed to write there. The switch `messaging` in
-   `switches.yaml` shows the value: `sealed-secrets.sealed-secrets.additionalNamespaces` with `kafka` in it. Update
-   the release `sealed-secrets` with it.
+   The bundle does not install these two. Apply the sealed files yourself:
+
+   ```bash
+   kubectl apply -f <sealed-kafka-admin>.yaml -f <sealed-kafka-tls>.yaml
+   ```
+
+   Go on only when both Secrets exist. Kafka cannot start without them:
+
+   ```bash
+   kubectl -n kafka get secret kafka-admin kafka-tls
+   ```
 
 For three brokers set `kafka.replicas: 3` before the first start. You need three nodes.
 
@@ -182,6 +194,16 @@ Then wait until the new one has ended:
 kubectl -n kafka wait --for=condition=Complete --timeout=300s job/provision-<service>
 ```
 
+The Job can succeed while the service still cannot reach Kafka, because NetworkPolicy lets in only marked
+pods. Three settings of the service open the way; the bundle sets none of them:
+
+- `egress.classes` with `kafka` in it, in the values of the service. It gives the pods the label
+  `vilna.io/egress-kafka: "true"`.
+- The label `vilna.io/tier: service` on the namespace of the service.
+- The label `vilna.io/env` on the same namespace, with the value of `kafka.clientEnv` (`prod` if you set none).
+
+The service also needs the certificate of your authority (`ca.crt` of `kafka-tls`), which is public.
+
 **Whoever may change anything in the namespace `kafka` is an administrator of Kafka.** That covers
 creating or changing a workload of any kind, changing a ConfigMap (they hold the scripts and the rights
 of the services), `kubectl exec` and reading a Secret: each leads to the password of the administrator or to the key
@@ -193,12 +215,37 @@ tool that installs releases.
 
 The brokers read both Secrets only when they start. A new Secret alone changes nothing in Kafka.
 
-- **Certificate:** after each renewal restart the brokers. Without it they use the old certificate until it
-  ends, and then no service can connect. With one broker, events wait during the restart:
+A new sealed file takes a moment to become the new Secret. **Always wait for that before the next step**,
+or the next step reads the old value. This command prints a number and no secret. Run it before you
+change the sealed Secret and again afterwards, until the number is another one:
+
+```bash
+kubectl -n <namespace> get secret <name> -o jsonpath='{.metadata.resourceVersion}'
+```
+
+- **Certificate from the same authority** (`ca.crt` stays the same): apply the new sealed `kafka-tls`, wait
+  for the Secret and restart the brokers. Without the restart they use the old certificate until it ends,
+  and then no service can connect. With one broker, events wait during the restart:
 
   ```bash
   kubectl -n kafka rollout restart statefulset/kafka
   ```
+
+  ```bash
+  kubectl -n kafka rollout status statefulset/kafka
+  ```
+
+- **Certificate from another authority** (`ca.crt` changes, also with each new self-signed certificate): in
+  one step, old and new brokers refuse each other, and the services refuse the new brokers. So do it in
+  three steps. Each one ends with a restart of the brokers as above, and the next begins only when all are ready:
+
+  1. Put both authorities into `ca.crt`, the old and the new one after the other, and keep `tls.crt` and
+     `tls.key`. Give the services the same `ca.crt` and restart their pods.
+  2. Change `tls.crt` and `tls.key` to the new certificate. Check that the services still connect.
+  3. Take the old authority out of `ca.crt`, in Kafka and in the services.
+
+  If a restart stops at a broker that does not become ready, apply the sealed `kafka-tls` of the step before,
+  wait for the Secret and delete the pod of that broker. It then starts with the old files.
 
 - **Password of the administrator:** set the new one in Kafka first and only then change the Secret
   `kafka-admin`. In the other order the old password stays valid and every Job is locked out. After a leak
@@ -226,12 +273,21 @@ The brokers read both Secrets only when they start. A new Secret alone changes n
   ' < new-password
   ```
 
-  Then seal the new Secret and delete the file.
+  Then seal the new `kafka-admin`, delete the file, apply the sealed Secret and wait for it. Release no
+  service in between: its Job would still use the old password.
 
   A connection that is already open keeps its rights for up to an hour. After a leak, restart the brokers
   as above, which ends it, and check that nobody added users or rights in the meantime.
-- **Password of a service:** its Job sets the new one with the next release; with Helm, delete the Job first.
-  Restart the pods of the service then.
+- **Password of a service:** it exists twice, in the namespace `kafka` and in that of the service. Seal the
+  same new password for both: `kafka.sealedUsers.platform` and `kafka.sealedUsers.service`. Then, with Helm:
+
+  1. Update the release `<service>-kafka` and wait for the Secret `kafka-user-<service>` in `kafka`.
+  2. Delete the Job `provision-<service>`, update the same release once more and wait for the new Job. Only
+     this Job surely reads the new password and sets it in Kafka.
+  3. Update the release of the service, wait for the Secret `kafka-user-<service>` in its namespace and
+     restart its pods.
+
+  Between steps 2 and 3 the service cannot open a new connection. Do them right after each other.
 
 ## Test that NetworkPolicy works
 
