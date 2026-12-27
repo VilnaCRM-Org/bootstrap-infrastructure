@@ -1,0 +1,10 @@
+# expect-error: vilna-service: migration.phase expand must not remove anything
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  migration:
+    enabled: true
+    command: [migrate]
+    removes: [users.email]

@@ -44,6 +44,11 @@ on:
         type: string
         required: false
         default: ""
+      smoke-target:
+        description: Dockerfile stage with the smoke test. It must pass on both platforms before anything is pushed.
+        type: string
+        required: false
+        default: ""
       signing-key:
         description: auto (secret on ghcr, ephemeral on local), secret or ephemeral (never on ghcr).
         type: string
@@ -54,6 +59,11 @@ on:
         type: boolean
         required: false
         default: false
+      quality-target:
+        description: Make target of the caller that must pass on the exact commit before anything is built.
+        type: string
+        required: false
+        default: ""
       expect-critical-finding:
         description: Self-test mode; the vulnerability gate must stop the image before it is signed (local target only).
         type: boolean
@@ -118,8 +128,50 @@ env:
   LIBRARY_SIGNER: https://github.com/VilnaCRM-Org/bootstrap-infrastructure/.github/workflows/library-chart-publish.yml@refs/heads/main
 
 jobs:
+  # S36.1 (issue 683). Runs code of the caller, so it has no environment, no secret and no
+  # token that writes. Without a target it does nothing, or fails when the caller has set its
+  # variable QUALITY_TARGET_REQUIRED. The job always runs: GitHub also skips the later jobs of
+  # a caller behind a skipped job, and nobody would notice.
+  quality:
+    name: Quality target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Check the declared target
+        env:
+          REQUIRED: ${{ vars.QUALITY_TARGET_REQUIRED }}
+          TARGET: ${{ inputs.quality-target }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$TARGET" && "$REQUIRED" != true ]]; then
+            echo "The caller declares no quality target"
+            exit 0
+          fi
+          if [[ -z "$TARGET" ]]; then
+            echo "::error::the caller of service-publish.yml must set the input quality-target"
+            exit 1
+          fi
+          if [[ ! "$TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+            echo "::error::quality-target must be one make target of [a-z0-9_-]"
+            exit 1
+          fi
+      - name: Check out the exact commit
+        if: inputs.quality-target != ''
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run the target
+        if: inputs.quality-target != ''
+        env:
+          TARGET: ${{ inputs.quality-target }}
+        run: make "$TARGET"
+
   publish:
     name: Build, attest and push
+    needs: quality
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Only a real publish enters the caller's environment `publish`, which holds the signing
@@ -147,6 +199,7 @@ jobs:
           INPUT_CHART: ${{ inputs.chart }}
           INPUT_BUILD_ARGS: ${{ inputs.build-args }}
           INPUT_BUILD_CONTEXTS: ${{ inputs.build-contexts }}
+          INPUT_SMOKE_TARGET: ${{ inputs.smoke-target }}
           INPUT_SIGNING_KEY: ${{ inputs.signing-key }}
           INPUT_EXPECT_KEY_FAILURE: ${{ inputs.expect-signing-key-failure }}
           INPUT_EXPECT_CRITICAL: ${{ inputs.expect-critical-finding }}
@@ -172,6 +225,9 @@ jobs:
           valid_path "$INPUT_DOCKERFILE" || fail "dockerfile must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
           if [[ -n "$INPUT_CHART" ]]; then
             valid_path "$INPUT_CHART" || fail "chart must be a relative path of [A-Za-z0-9._/-] without '..' or a segment starting with '-'"
+          fi
+          if [[ -n "$INPUT_SMOKE_TARGET" && ! "$INPUT_SMOKE_TARGET" =~ ^[a-z][a-z0-9_.-]{0,62}$ ]]; then
+            fail "smoke-target must be the name of a build stage in lower case"
           fi
           # Every accepted line is one NAME=value word without whitespace, so the build step can
           # pass it as one argument. A bare NAME is refused because buildx would read the value
@@ -200,6 +256,7 @@ jobs:
             context_name="${BASH_REMATCH[1]}"
             # buildx gives `context` and `dockerfile` a meaning of their own (the main context and the Dockerfile).
             [[ "$context_name" != context && "$context_name" != dockerfile ]] || fail "build-contexts must not use the reserved name $context_name"
+            [[ "$context_name" != "$INPUT_SMOKE_TARGET" ]] || fail "build-contexts must not replace the stage of smoke-target"
             [[ "$build_context_names" != *" $context_name "* ]] || fail "build-contexts sets $context_name twice"
             build_context_names+="$context_name "
             build_contexts+=("$line")
@@ -274,6 +331,7 @@ jobs:
             echo "chart=$INPUT_CHART"
             echo "build_args=${build_args[*]}"
             echo "build_contexts=${build_contexts[*]}"
+            echo "smoke_target=$INPUT_SMOKE_TARGET"
             echo "key_mode=$key_mode"
             echo "expect_key_failure=$INPUT_EXPECT_KEY_FAILURE"
             echo "expect_critical=$INPUT_EXPECT_CRITICAL"
@@ -352,6 +410,7 @@ jobs:
           CONTEXT: ${{ steps.resolve.outputs.context }}
           DOCKERFILE: ${{ steps.resolve.outputs.dockerfile }}
           CHART: ${{ steps.resolve.outputs.chart }}
+          SMOKE_TARGET: ${{ steps.resolve.outputs.smoke_target }}
         run: |
           set -euo pipefail
           workspace="$(realpath -e -- "$GITHUB_WORKSPACE")"
@@ -386,7 +445,7 @@ jobs:
           # parser, the check is a strict superset: a body that starts with "{" is
           # rejected, and any line that starts with non-word characters followed by
           # "syntax" and "=" must name a sha256-pinned frontend.
-          python3 -I - "$dockerfile_path" <<'PY'
+          python3 -I - "$dockerfile_path" "$SMOKE_TARGET" <<'PY'
           import re
           import sys
 
@@ -407,6 +466,19 @@ jobs:
               if match and not pinned.fullmatch(match.group(1)):
                   print("::error::a syntax directive must name a frontend pinned by a sha256 digest")
                   sys.exit(1)
+          # The last stage is what gets published, so the smoke test must be an earlier one.
+          # Only the start of a line is compared here, so a file with lines that could hide or
+          # fake a FROM is refused.
+          smoke = sys.argv[2]
+          joined = re.search(r"[\\`][ \t\r]*\n(?:[ \t]*(?:#[^\r\n]*)?\r?\n)*[ \t]*FROM\b", text, re.I) if smoke else None
+          if smoke and ("<<" in text or joined):
+              print("::error::with smoke-target a Dockerfile must have no heredoc and no FROM on a continued line")
+              sys.exit(1)
+          stages = re.findall(r"^\s*FROM\s+(?:--\S+\s+)*\S+(?:\s+AS\s+(\S+))?", text, re.I | re.M)
+          names = [name.lower() for name in stages]
+          if smoke and (smoke not in names or names[-1] == smoke):
+              print("::error::smoke-target must name a stage of the Dockerfile that is not the last one")
+              sys.exit(1)
           PY
 
       - name: Install buildx, syft, cosign, trivy and helm
@@ -704,6 +776,7 @@ jobs:
           EXPECT_FAILURE: ${{ steps.resolve.outputs.expect_failure }}
           BUILD_ARGS: ${{ steps.resolve.outputs.build_args }}
           BUILD_CONTEXTS: ${{ steps.resolve.outputs.build_contexts }}
+          SMOKE_TARGET: ${{ steps.resolve.outputs.smoke_target }}
         run: |
           set -euo pipefail
           # The resolve step validated both lists; no entry contains whitespace.
@@ -716,20 +789,32 @@ jobs:
           for item in "${context_items[@]}"; do
             extra+=(--build-context "$item")
           done
+          build() {
+            docker buildx build \
+              --builder publish \
+              --platform linux/amd64,linux/arm64 \
+              --file "${CONTEXT%/}/$DOCKERFILE" \
+              "${extra[@]}" \
+              --progress=plain \
+              "$@" \
+              "$CONTEXT" 2>&1 | tee -a "$RUNNER_TEMP/build.log"
+          }
           status=0
-          docker buildx build \
-            --builder publish \
-            --platform linux/amd64,linux/arm64 \
-            --file "${CONTEXT%/}/$DOCKERFILE" \
-            "${extra[@]}" \
-            --attest "type=sbom,generator=$SYFT_SCANNER_IMAGE" \
-            --attest type=provenance,mode=max,version=v1 \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
-            --progress=plain \
-            --metadata-file "$RUNNER_TEMP/metadata.json" \
-            "$CONTEXT" 2>&1 | tee "$RUNNER_TEMP/build.log" || status=$?
+          : > "$RUNNER_TEMP/build.log"
+          # The smoke test of each platform runs first and writes only into the cache, so a
+          # failure on one platform leaves nothing to push (S24.2).
+          if [[ -n "$SMOKE_TARGET" ]]; then
+            build --target "$SMOKE_TARGET" --output type=cacheonly || status=$?
+          fi
+          if [[ "$status" -eq 0 ]]; then
+            build \
+              --attest "type=sbom,generator=$SYFT_SCANNER_IMAGE" \
+              --attest type=provenance,mode=max,version=v1 \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" \
+              --metadata-file "$RUNNER_TEMP/metadata.json" || status=$?
+          fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
           if [[ "$EXPECT_FAILURE" != true && "$status" -ne 0 ]]; then
             echo "::error::build failed with status $status"
@@ -749,11 +834,12 @@ jobs:
           }
           log="$RUNNER_TEMP/build.log"
           [[ "$BUILD_STATUS" -ne 0 ]] || fail "the build succeeded but a failure was expected"
-          # The platform label is only on the step start line ("#N [linux/arm64 2/2] RUN ...");
+          # The platform label is only on the step start line ("#N [linux/arm64 2/2] RUN ...", with
+          # the name of a named stage before "2/2");
           # ERROR and DONE lines carry only "#N", so resolve the step numbers first.
           find_step() {
             awk -v platform="$1" '
-              $2 == "[" platform && $4 == "RUN" {
+              $2 == "[" platform && ($4 == "RUN" || $5 == "RUN") {
                 line = $0
                 sub(/^[^]]*\] /, "", line)
                 print substr($1, 2) " " line

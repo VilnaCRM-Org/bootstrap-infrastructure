@@ -1,0 +1,7 @@
+# Off until the launch of the gateway (docs/backend-launch.md).
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]
+gatewayNamespace: api-gateway-test
+upstreams: [core-service-test, notification-service-test, user-service-test]

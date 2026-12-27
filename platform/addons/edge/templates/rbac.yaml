@@ -73,6 +73,23 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gateways/status, httproutes/status]
     verbs: [update]
+  {{- if .Values.shadow.enabled }}
+  # The CRD provider starts only when it can list all of its kinds. Service projects may
+  # write none of them (platform/projects).
+  - apiGroups: [traefik.io]
+    resources:
+      - ingressroutes
+      - ingressroutetcps
+      - ingressrouteudps
+      - middlewares
+      - middlewaretcps
+      - serverstransports
+      - serverstransporttcps
+      - tlsoptions
+      - tlsstores
+      - traefikservices
+    verbs: [list, watch]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

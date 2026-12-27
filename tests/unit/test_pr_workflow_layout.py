@@ -90,6 +90,7 @@ JOINED_JOBS: dict[str, tuple[str, tuple[str, ...], list[tuple[str, str | None]]]
             ("make test-platform-tenancy", "platform"),
             ("make test-platform-versions", "platform"),
             ("make test-platform-guardrails", "platform"),
+            ("make test-platform-upkeep", "platform"),
         ],
     ),
 }
@@ -416,6 +417,7 @@ NIGHTLY_TWINS = {
     "cluster": "pr-heavy.yml",
     "bundle": "platform-ci.yml",
     "install": "platform-ci.yml",
+    "local": "local-cluster.yml",
 }
 
 
@@ -439,7 +441,8 @@ def test_kind_runs_at_night_and_k3d_on_pull_requests(
 def test_nightly_jobs_repeat_the_steps_of_the_pull_request_jobs(key: str) -> None:
     """The steps read the cluster from the matrix, so they must be identical."""
     nightly = _load(WORKFLOWS / NIGHTLY)["jobs"][key]
-    source = _load(WORKFLOWS / NIGHTLY_TWINS[key])["jobs"][key]
+    twin = _load(WORKFLOWS / NIGHTLY_TWINS[key])["jobs"]
+    source = twin["scenario" if key == "local" else key]
     assert nightly["steps"] == source["steps"]
     for field in ("runs-on", "timeout-minutes", "env"):
         assert nightly.get(field) == source.get(field), field
@@ -490,7 +493,7 @@ def test_nightly_workflow_cannot_satisfy_a_pull_request_check() -> None:
     assert not names & set(REQUIRED_CONTEXTS)
     jobs = workflow["jobs"]
     assert list(jobs) == ["dispatch-guard", "nightly_gate", *NIGHTLY_TWINS]
-    for key in ("cluster", "bundle"):
+    for key in ("cluster", "bundle", "local"):
         assert jobs[key]["needs"] == ["dispatch-guard", "nightly_gate"]
         assert "needs.nightly_gate.outputs.run == 'true'" in jobs[key]["if"]
     assert jobs["install"]["needs"] == ["dispatch-guard", "bundle"]

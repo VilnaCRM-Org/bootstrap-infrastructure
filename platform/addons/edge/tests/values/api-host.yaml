@@ -1,0 +1,13 @@
+# Admits the gateway as the owner of the public host `api` of the test cluster, on top of
+# values-test.yaml, and to the entry point of the synthetic load, without which its canary
+# has no requests. Not used by any cluster: docs/backend-launch.md, "The host api", says
+# when these lines are copied to values-test.yaml. scripts/platform_edge.py checks the edge with
+# this file.
+gateway:
+  listeners:
+    api: {hostname: api.vilnacrmtest.com, namespaces: [api-gateway-test]}
+  loadNamespaces: [website-test, crm-test, api-gateway-test]
+traefik:
+  providers:
+    kubernetesGateway:
+      namespaces: [api-gateway-test, crm-test, edge, holding-page, website-test]

@@ -24,6 +24,13 @@ databases:
   namespace: databases
   shared: true
   ports: [5432]
+mail:
+  namespace: mail
+  ports: [1025, 8025]
+logs:
+  namespace: logs
+  shared: true
+  ports: [9428]
 gateway-control:
   namespace: api-gateway
   ports: [8081]

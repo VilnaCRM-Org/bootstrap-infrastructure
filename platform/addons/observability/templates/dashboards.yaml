@@ -4,6 +4,9 @@
 {{- range $name := list "edge" "platform" }}
 {{- $_ := set $documents $name ($.Files.Get (printf "dashboards/%s.yaml" $name)) }}
 {{- end }}
+{{- if .Values.capacity.enabled }}
+{{- $_ := set $documents "capacity" ($.Files.Get "dashboards/capacity.yaml") }}
+{{- end }}
 {{- range $service := .Values.services }}
 {{- $text := $.Files.Get "dashboards/service.yaml" | replace "SERVICE" $service.name | replace "NAMESPACE" $service.namespace }}
 {{- $_ := set $documents (printf "service-%s" $service.name) $text }}

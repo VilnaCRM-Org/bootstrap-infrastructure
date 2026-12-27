@@ -1,0 +1,51 @@
+# The secrets of the API gateway, away from its own namespace, where Traefik could read
+# them (ADR-52). Prepared for option 1 of docs/backend-launch.md, "Decision: secrets of the
+# gateway". Nothing uses it before the owner has decided and the gateway can read a Secret
+# through the Kubernetes API.
+enabled: false
+# Namespace of the gateway, set per environment.
+gatewayNamespace: ""
+# One Secret each with its only key. `encrypted` is what kubeseal prints for that key, sealed
+# for this namespace (`--namespace api-gateway-secrets`), one value per cluster. It is no
+# secret. While it is empty, the Secret does not exist.
+#
+# `readers` are the accounts of the gateway that may read it, by name and one by one. No
+# account may list the Secrets, and no pod runs in this namespace. The public keys of the
+# tokens (`iam-jwt-public-keys`) are no secret and belong in a ConfigMap of the gateway.
+secrets:
+  iam-control:
+    key: password
+    encrypted: ""
+    readers: [iam-control, iam-bootstrap]
+  iam-control-access-log:
+    key: cursor-key
+    encrypted: ""
+    readers: [iam-control, iam-bootstrap]
+  iam-control-database:
+    key: password
+    encrypted: ""
+    readers: [iam-control, iam-bootstrap]
+  iam-control-probe:
+    key: password
+    encrypted: ""
+    readers: [iam-control]
+  iam-gateway:
+    key: password
+    encrypted: ""
+    readers: [iam-gateway]
+  iam-gateway-bootstrap:
+    key: password
+    encrypted: ""
+    readers: [iam-gateway]
+  iam-migrate-database:
+    key: password
+    encrypted: ""
+    readers: [iam-migrate]
+  iam-valkey:
+    key: url
+    encrypted: ""
+    readers: [iam-gateway]
+# On each SealedSecret: a value that goes away by mistake would stop every new pod of the
+# gateway.
+annotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false

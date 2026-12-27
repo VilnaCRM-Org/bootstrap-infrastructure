@@ -1,0 +1,70 @@
+{{- if .Values.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: flag-events
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flagEvents.labels" "flag-events" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The collector of the metrics (add-on observability).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmagent
+              app.kubernetes.io/instance: metrics
+              managed-by: vm-operator
+      ports:
+        - protocol: TCP
+          port: 9598
+  egress:
+    {{- include "flagEvents.egress" . | nindent 4 }}
+{{- if .Values.analysis.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ab-analysis
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "flagEvents.labels" "ab-analysis" | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "flagEvents.egress" . | nindent 4 }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmsingle
+              app.kubernetes.io/instance: metrics
+              managed-by: vm-operator
+      ports:
+        - protocol: TCP
+          port: 8428
+    # GitHub has no fixed address. Private ranges and our own nodes stay closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.analysis.externalExcept | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}
+{{- end }}

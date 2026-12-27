@@ -1,0 +1,12 @@
+# expect-error: vilna-service: migration.removes takes "users.email" away, which migration.codeNeeds still names
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  migration:
+    enabled: true
+    phase: contract
+    command: [migrate]
+    removes: [users.email]
+    codeNeeds: [users.email, users.email_new]

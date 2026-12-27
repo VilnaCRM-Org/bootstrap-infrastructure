@@ -120,7 +120,7 @@ twelve issues are open on 2026-12-23.
 | S30.5 | #650 | Platform memory measurement | to be recorded by the owner | to be recorded by the owner |
 | S31.5 | #656 | E31 decision record | to be recorded by the owner | to be recorded by the owner |
 | S39.1 | #761 | Register of old ids and AWS sweep | to be recorded by the owner | to be recorded by the owner |
-| S39.5 | #765 | Mail relay and outbound port check | to be recorded by the owner | to be recorded by the owner |
+| S39.5 | #765 | Mail relay and outbound port check, with the commands in [Mail relay](mail-relay.md#record) | to be recorded by the owner | to be recorded by the owner |
 
 ## Open prod
 

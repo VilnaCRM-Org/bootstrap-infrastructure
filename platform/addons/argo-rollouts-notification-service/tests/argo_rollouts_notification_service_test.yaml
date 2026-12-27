@@ -1,0 +1,350 @@
+suite: argo-rollouts-notification-service
+templates:
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+  - templates/verify.yaml
+  - charts/argo-rollouts/templates/controller/clusterrole.yaml
+  - charts/argo-rollouts/templates/controller/clusterrolebinding.yaml
+  - charts/argo-rollouts/templates/aggregate-roles.yaml
+  - charts/argo-rollouts/templates/controller/configmap.yaml
+  - charts/argo-rollouts/templates/controller/deployment.yaml
+  - charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
+  - charts/argo-rollouts/templates/crds/rollout-crd.yaml
+tests:
+  - it: is off with the base values (the dependency condition drops the subchart)
+    values: [../values.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off with the switch (the dependency condition drops the subchart)
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: false}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the plugin binary is checked before the controller can use it
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - lengthEqual: {path: spec.template.spec.initContainers, count: 1}
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: 'cp \S+ /plugins/gatewayapi\necho "\$\{PLUGIN_SHA256\}  /plugins/gatewayapi" \| sha256sum -c -'
+      - equal: {path: 'spec.template.spec.initContainers[0].command', value: [/bin/sh, -ec]}
+      - matchRegex: {path: 'spec.template.spec.initContainers[0].env[0].value', pattern: '^[0-9a-f]{64}$'}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: gatewayapi-plugin, mountPath: /plugins, readOnly: true}
+  - it: the controller loads the plugin from the pod and downloads nothing
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/configmap.yaml
+    asserts:
+      - equal:
+          path: data.trafficRouterPlugins
+          value: "- location: file:///plugins/gatewayapi\n  name: argoproj-labs/gatewayAPI"
+  - it: the chart renders no cluster-wide RBAC
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    templates:
+      - charts/argo-rollouts/templates/controller/clusterrole.yaml
+      - charts/argo-rollouts/templates/controller/clusterrolebinding.yaml
+      - charts/argo-rollouts/templates/aggregate-roles.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the controller has Roles in its own namespace and in the service namespace only
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    release: {namespace: argo-rollouts-notification-service}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - matchRegex: {path: kind, pattern: '^Role(Binding)?$'}
+      - matchRegex: {path: metadata.namespace, pattern: '^(argo-rollouts-notification-service|notification-service-test)$'}
+      - equal: {path: metadata.namespace, value: notification-service-test}
+        documentIndex: 0
+  - it: the service namespace Role has no Secret and no Deployment, and Jobs without update
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts:
+      - lengthEqual: {path: rules, count: 12}
+      - notContains: {path: rules, content: {resources: [secrets]}, any: true}
+      - notContains: {path: rules, content: {resources: [deployments]}, any: true}
+      - contains:
+          path: rules
+          content: {apiGroups: [batch], resources: [jobs], verbs: [get, list, watch, create, delete]}
+      - contains:
+          path: rules
+          content: {apiGroups: [gateway.networking.k8s.io], resources: [httproutes], verbs: [get, update]}
+  - it: the only readable Secret is the notification Secret by name
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    documentIndex: 2
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: [secrets]
+            resourceNames: [argo-rollouts-notification-secret]
+            verbs: [list, watch]
+          count: 1
+  - it: the controller watches the namespace of its Role
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespaced}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --namespace=notification-service}
+  - it: a controller that is not limited to the namespace does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, argo-rollouts.controller.extraArgs: []}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorMessage: extraArgs must limit the controller to serviceNamespace}
+  - it: a controller limited to another namespace does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, serviceNamespace: notification-service}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorMessage: extraArgs must limit the controller to serviceNamespace}
+  - it: renders no CRD, because the add-on argo-rollouts owns them
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/crds/rollout-crd.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the namespace accepts only the scrape of vmagent and reaches only DNS, the test API server and the metrics store
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector: {}
+            policyTypes: [Ingress, Egress]
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: observability}
+                    podSelector:
+                      matchLabels: {app.kubernetes.io/name: vmagent}
+                ports: [{protocol: TCP, port: 8090}]
+            egress:
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: kube-system}
+                    podSelector:
+                      matchLabels: {k8s-app: kube-dns}
+                ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+              - to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+                ports: [{protocol: TCP, port: 6443}]
+              - to:
+                  - namespaceSelector:
+                      matchLabels: {kubernetes.io/metadata.name: observability}
+                    podSelector:
+                      matchLabels: {app.kubernetes.io/name: vmsingle}
+                ports: [{protocol: TCP, port: 8428}]
+  - it: prod reaches the API server on its three servers
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock: {cidr: 10.89.0.1/32}
+              - ipBlock: {cidr: 10.89.0.2/32}
+              - ipBlock: {cidr: 10.89.0.3/32}
+            ports: [{protocol: TCP, port: 6443}]
+  - it: an enabled add-on without API server endpoints does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, apiServer.cidrs: []}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate: {errorMessage: apiServer.cidrs must list the API server endpoints}
+  - it: an open range does not render
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, apiServer.cidrs: [10.89.1.1/32, 0.0.0.0/0]}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate:
+          errorMessage: apiServer.cidrs entry "0.0.0.0/0" must be an IPv4 range of /12 or smaller
+  - it: prod runs two replicas on different nodes with a PodDisruptionBudget
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - equal: {path: spec.replicas, value: 2}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --leader-elect}
+      - equal:
+          path: spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey
+          value: kubernetes.io/hostname
+  - it: prod keeps one controller during a drain
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: charts/argo-rollouts/templates/controller/poddisruptionbudget.yaml
+    asserts:
+      - equal: {path: spec.minAvailable, value: 1}
+  - it: is off in every environment until the launch of the service
+    template: templates/rbac.yaml
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: is off in prod until the launch of the service
+    template: templates/rbac.yaml
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: binds only its own account in the namespace of the service
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    release: {namespace: argo-rollouts-notification-service}
+    template: templates/rbac.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: metadata.namespace, value: notification-service}
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: argo-rollouts-notification-service, namespace: argo-rollouts-notification-service}]
+  - it: github-verify and the reaper are off
+    values: [../values.yaml, ../values-test.yaml, values/on.yaml]
+    template: templates/verify.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: github-verify is a pinned plugin of the controller, next to the plugin of the Gateway API
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    template: charts/argo-rollouts/templates/controller/deployment.yaml
+    asserts:
+      - lengthEqual: {path: spec.template.spec.initContainers, count: 2}
+      - equal: {path: 'spec.template.spec.initContainers[0].name', value: gatewayapi-plugin}
+      - matchRegex:
+          path: spec.template.spec.initContainers[1].image
+          pattern: '^ghcr\.io/vilnacrm-org/github-verify:v0\.1\.0@sha256:[0-9a-f]{64}$'
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: github-verify-app, secret: {secretName: github-verify-app, optional: true}}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: github-verify-app, mountPath: /etc/github-verify, readOnly: true}
+  - it: the platform names the repositories that an analysis may use
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    template: charts/argo-rollouts/templates/controller/configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data.metricProviderPlugins
+          pattern: '--allow-repository=VilnaCRM-Org/[a-z-]+\n  location: file:///verify/github-verify\n  name: vilnacrm/github-verify$'
+  - it: the add-on renders no Secret, sealed or not (ED009)
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    template: templates/verify.yaml
+    asserts:
+      - containsDocument: {kind: SealedSecret, apiVersion: bitnami.com/v1alpha1, any: true}
+        not: true
+      - containsDocument: {kind: Secret, apiVersion: v1, any: true}
+        not: true
+  - it: only the controller reaches the GitHub API, and no private address through it
+    release: {name: own}
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    template: templates/verify.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/component: rollouts-controller
+                app.kubernetes.io/instance: own
+            policyTypes: [Egress]
+            egress:
+              - to:
+                  - ipBlock:
+                      cidr: 0.0.0.0/0
+                      except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+                ports: [{protocol: TCP, port: 443}]
+  - it: the reaper runs every five minutes for the service namespace, without any privilege
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    template: templates/verify.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.schedule, value: '*/5 * * * *'}
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: inconclusive-reaper}
+      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value: [reaper, --namespace=notification-service-test]
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+            seccompProfile: {type: RuntimeDefault}
+  - it: the reaper may only read and patch Rollouts and read AnalysisRuns
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    template: templates/rbac.yaml
+    documentSelector: {path: '$[?(@.kind == "Role")].metadata.name', value: inconclusive-reaper}
+    asserts:
+      - equal: {path: metadata.namespace, value: notification-service-test}
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [argoproj.io], resources: [rollouts], verbs: [get, list]}
+            - {apiGroups: [argoproj.io], resources: [rollouts/status], verbs: [patch]}
+            - {apiGroups: [argoproj.io], resources: [analysisruns], verbs: [get, list]}
+  - it: the switch alone does not render
+    values: [../values.yaml, ../values-test.yaml, values/on.yaml]
+    set: {verify.enabled: true, verify.allowedRepositories: [VilnaCRM-Org/x]}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "verify.enabled needs verify.image: registry, name and tag of the image github-verify"}
+  - it: an image without a digest does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    set: {verify.digest: ''}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "verify.enabled needs verify.digest: the sha256 digest of verify.image"}
+  - it: no repository does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    set: {verify.allowedRepositories: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "verify.enabled needs verify.allowedRepositories: the repositories that an analysis may name"}
+  - it: a plugin without the switch does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    set: {verify.enabled: false}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "argo-rollouts.controller.metricProviderPlugins needs verify.enabled"}
+  - it: a controller without its entry in initContainers does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    set: {argo-rollouts.controller.initContainers: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.initContainers: '}
+  - it: a controller without its entry in metricProviderPlugins does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    set: {argo-rollouts.controller.metricProviderPlugins: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.metricProviderPlugins: '}
+  - it: a controller without its entry in volumes does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    set: {argo-rollouts.controller.volumes: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.volumes: '}
+  - it: a controller without its entry in volumeMounts does not render
+    values: [../values.yaml, ../values-test.yaml, values/verify.yaml, values/on.yaml]
+    set: {argo-rollouts.controller.volumeMounts: []}
+    template: templates/verify.yaml
+    asserts:
+      - failedTemplate: {errorPattern: '^verify\.enabled needs this entry in argo-rollouts\.controller\.volumeMounts: '}

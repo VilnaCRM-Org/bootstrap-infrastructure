@@ -1,0 +1,82 @@
+{{- if .Values.enabled }}
+{{- $gateway := required "gatewayNamespace is required" .Values.gatewayNamespace }}
+{{- if not .Values.upstreams }}
+{{- fail "upstreams must list the namespaces of the services" }}
+{{- end }}
+# platform/rbac/api-gateway-access.yaml pins all of it (PT015).
+{{- range $namespace := prepend .Values.upstreams $gateway }}
+# `iam-gateway` finds its own pods and those of the services by their EndpointSlices.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gateway-endpointslices
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gateway-endpointslices
+  namespace: {{ $namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gateway-endpointslices
+subjects:
+  - kind: ServiceAccount
+    name: iam-gateway
+    namespace: {{ $gateway }}
+---
+{{- end }}
+# `iam-control` waits until every gateway pod has a new policy, so it lists them.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: control-pods
+  namespace: {{ $gateway }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: control-pods
+  namespace: {{ $gateway }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: control-pods
+subjects:
+  - kind: ServiceAccount
+    name: iam-control
+    namespace: {{ $gateway }}
+---
+# `iam-control` asks whose token a service has sent. A review tells only who the holder of a
+# token is, so this right shows nothing to somebody who has no token.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: api-gateway-token-review
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: api-gateway-token-review
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: api-gateway-token-review
+subjects:
+  - kind: ServiceAccount
+    name: iam-control
+    namespace: {{ $gateway }}
+{{- end }}

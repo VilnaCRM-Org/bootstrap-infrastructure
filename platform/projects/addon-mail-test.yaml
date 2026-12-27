@@ -1,0 +1,29 @@
+# Project of the add-on Application `mail-test`, the mail catcher of the test cluster
+# (docs/backend-launch.md). It may write only the kinds of the catcher in its own
+# namespace, which the add-on `namespaces` creates. PT017 refuses the add-on in prod.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-mail-test
+  namespace: argocd
+spec:
+  description: Add-on mail-test (platform/addons/mail-test)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: mail-test
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

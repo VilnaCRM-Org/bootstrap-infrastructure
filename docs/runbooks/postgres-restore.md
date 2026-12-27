@@ -36,6 +36,16 @@ number of rows and a checksum. It never prints a row.
      compare: false
    ```
 
+   In the same change add a reason to `stateful` in `platform/guardrails/reasons.yaml`, because the
+   copy is a stateful object that Argo CD may delete. Without it `Platform checks` fails with
+   [GR002](../platform-guardrails.md#stateful-objects):
+
+   ```yaml
+     - addon: databases
+       object: Cluster/pg-restore
+       reason: The copy of a restore drill. It is deleted after the drill, on purpose.
+   ```
+
    For the newest state leave out `targetTime` and `compare`. The Job then compares the copy with `pg` and
    fails on any difference. Services must not write during it, or it fails for that reason: a row
    written after the restore is a difference too.
@@ -53,8 +63,11 @@ number of rows and a checksum. It never prints a row.
 5. Compare the rows of the chosen time with what you noted at that time.
 6. Record the time from the merge to `PASSED` as the RTO, and the newest row of the copy as the
    RPO, in the [drill record](../../specs/issue-328-databases-spike/drill-record.md).
-7. Set `enabled: false` again and remove `encryptedSseKey`. Argo CD deletes the copy with its volume. For another time do this
-   first: a restore happens only when the cluster is created.
+7. Set `enabled: false` again, remove `encryptedSseKey` and remove the reason of step 3: nothing
+   needs it any more, so GR005 would fail. The pull request takes a stateful object away, so ask a
+   maintainer for the label `approved-config-change`, then run the failed job again
+   ([GR003](../platform-guardrails.md#stateful-objects)). Argo CD deletes the copy with its volume.
+   For another time do this first: a restore happens only when the cluster is created.
 
 A time before an upgrade of the major version needs the image of that version in `restore.image`
 (`tag` and `digest`, both), and its pin in `platform/versions.yaml`. The archive follows from the

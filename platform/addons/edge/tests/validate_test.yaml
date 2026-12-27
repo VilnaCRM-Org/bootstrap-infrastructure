@@ -191,3 +191,38 @@ tests:
     set: {gateway: {loadNamespaces: [other]}}
     asserts:
       - failedTemplate: {errorPattern: "other has no listener"}
+  - it: an access log that keeps unknown fields fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.defaultMode: keep}
+    asserts:
+      - failedTemplate: {errorPattern: "drop every field and header by default"}
+  - it: an access log that keeps unknown headers fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.headers.defaultMode: redact}
+    asserts:
+      - failedTemplate: {errorPattern: "drop every field and header by default"}
+  - it: an access log in text form fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.format: common}
+    asserts:
+      - failedTemplate: {errorPattern: "must write json to stdout only"}
+  - it: an access log in a file fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.filePath: /tmp/access.log}
+    asserts:
+      - failedTemplate: {errorPattern: "must write json to stdout only"}
+  - it: an access log with the path fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.names.RequestPath: keep}
+    asserts:
+      - failedTemplate: {errorPattern: "must not name the field RequestPath"}
+  - it: an access log with the client address fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.names.ClientAddr: keep}
+    asserts:
+      - failedTemplate: {errorPattern: "must not name the field ClientAddr"}
+  - it: an access log with a cookie fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/access-log.yaml]
+    set: {traefik.accessLog.fields.headers.names.Cookie: redact}
+    asserts:
+      - failedTemplate: {errorPattern: "must not name the header Cookie"}

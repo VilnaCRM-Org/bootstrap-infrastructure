@@ -64,7 +64,12 @@ spec:
             type: {{ $match.path.type | quote }}
             value: {{ $match.path.value | quote }}
         {{- end }}
-      {{- $request := include "vilna-service.headerFilter" (dict "type" "RequestHeaderModifier" "key" "requestHeaderModifier" "m" $rule.requestHeaders) }}
+      {{- $requestHeaders := $rule.requestHeaders }}
+      {{- if $v.canary.shadow.enabled }}
+      {{- /* No visitor may send the internal headers of the platform to the service. */}}
+      {{- $requestHeaders = include "vilna-service.withoutheaders" (dict "m" $requestHeaders "names" (list "x-vilna-shadow" "x-vilna-shadow-verified" "x-vilna-synthetic" "x-vilna-variant")) | fromYaml }}
+      {{- end }}
+      {{- $request := include "vilna-service.headerFilter" (dict "type" "RequestHeaderModifier" "key" "requestHeaderModifier" "m" $requestHeaders) }}
       {{- $response := include "vilna-service.headerFilter" (dict "type" "ResponseHeaderModifier" "key" "responseHeaderModifier" "m" $rule.responseHeaders) }}
       {{- if or $request $response }}
       filters:

@@ -72,8 +72,9 @@ exporter).
 - **The kill within 2 minutes (ADR-39) is not guaranteed.** It holds while the relay can
   read all files. While GitHub is down or one file is broken, a running relay keeps the
   last flags, and a merged kill waits. Turning the relay off then needs kube credentials
-  and affects all services. Who accepts this record accepts that, or asks for flag sets
-  and a second way to kill first.
+  and affects all services. **Accepted for now by the owner on 2026-12-27**, because the
+  relay is off. Condition: before it is switched on, in test or prod, there must be a second
+  way to kill a flag that also works while GitHub is down or a flag file is broken.
 - All files share one set of names. Nothing in the relay stops a file from defining the
   flag of another service; `flags-lint` must refuse a foreign prefix.
 - One broken flag file of any service stops the updates of all. Until `flags-lint` (S9.6)

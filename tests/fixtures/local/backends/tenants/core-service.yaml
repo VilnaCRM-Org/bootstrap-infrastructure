@@ -1,0 +1,12 @@
+# As in the catalog of the platform, where it takes the place of this file once it exists.
+tenant:
+  name: core-service
+  team: platform
+  ingress:
+    from: api-gateway
+    ports: [8080]
+  scrapePorts: [9464]
+  egress: [databases, kafka, valkey, flags, gateway-control]
+  kafka: false
+  gateway: false
+  size: small

@@ -1,5 +1,6 @@
 tenant:
   name: svc-b
+  gateway: false
   deploy:
     test: true
     prod: true

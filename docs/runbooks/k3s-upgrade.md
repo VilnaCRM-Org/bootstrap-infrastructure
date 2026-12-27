@@ -15,7 +15,8 @@ checksum of the download, takes a snapshot, keeps the old binary, replaces k3s, 
    `sha256sum-amd64.txt` of the k3s release.
 3. Change the k3d node image in `platform/versions.yaml` to the same version. The reinstall plan refuses another one
    (RI013). [Platform versions](../platform-versions.md) names the other pins that depend on the Kubernetes version.
-4. CI installs the whole platform on k3d with the new version. Merge when it is green.
+4. Add the entry of the upgrade to `platform/k3s-upgrades.yaml`: [the record](../k3s-upgrades.md) with its rules KU001 to KU005.
+5. CI installs the whole platform on k3d with the new version. Merge when it is green.
    **The merge changes no server,** but it stops joins in prod: [known limit](#known-limit-joins-after-an-upgrade).
 
 **To Kubernetes 1.35 or later** the servers need cgroup v2, else the kubelet does not start. Ubuntu 24.04 has it. Check it

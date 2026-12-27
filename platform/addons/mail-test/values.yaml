@@ -1,0 +1,21 @@
+# Mail catcher of the TEST cluster (docs/backend-launch.md). PT017 refuses it in prod.
+# Services with the egress class `mail` send their mails to
+# mailpit.mail-test.svc:1025 and read them at mailpit.mail-test.svc:8025/api/v1.
+enabled: false
+# Repository, tag and digest equal the pin addons.mail-test (PT009).
+image:
+  repository: docker.io/axllent/mailpit
+  tag: v1.34.1
+  digest: sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+# The oldest mails go first. Everything is gone after a restart of the pod.
+maxMessages: 500
+maxAge: 24h
+maxMessageMegabytes: 5
+# Memory for the mails, part of the memory limit below.
+storage: 64Mi
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 192Mi
