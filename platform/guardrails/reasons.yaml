@@ -89,6 +89,13 @@ rbac:
       - binds:Role/observability-scrape:ServiceAccount/observability/vmagent
     reason: vmagent finds the metrics of Argo CD (docs/observability.md). It reads no Secret.
   - addon: argocd
+    object: RoleBinding/release-report-reader
+    allow:
+      - binds:Role/release-report-reader:ServiceAccount/release-report/release-report
+    reason: >-
+      The release report reads the Applications that its Role names, one by one
+      (docs/release-report.md). It reads no Secret and writes nothing.
+  - addon: argocd
     object: RoleBinding/status-page-reader
     allow:
       - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
