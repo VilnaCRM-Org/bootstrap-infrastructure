@@ -554,7 +554,7 @@ addons:
       path: platform/addons/flags
       upstream: false
       version: 0.1.0
-      digest: sha256:410226b855df41416822931d1081aaf87c81520d03e64691c3ef47b7fb1be6cc
+      digest: sha256:c40dd721e12249ec3d4fcb1600416ef676073f1d2fbfb6046c58cbec46d0818d
     # Date of the relay; 1.60.0 is from 2026-12-22 and may be adopted from 2027-01-05.
     released: 2026-11-18
     adopted: 2026-12-23
@@ -574,7 +574,7 @@ addons:
       path: platform/addons/flags-public
       upstream: false
       version: 0.1.0
-      digest: sha256:5f665eac9596564ee4d7264079e3cfa404e18c1596c38ba1aa01f553229c6620
+      digest: sha256:2a2ddbf3684979b530ab7ea93a1390660027a123c2a1448ced56917ae17d3088
     # Date of nginx.
     released: 2026-10-28
     adopted: 2026-12-27

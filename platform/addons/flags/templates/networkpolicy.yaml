@@ -12,8 +12,8 @@ spec:
     - Egress
 ---
 # The relay asks for no key, so this policy is its access control. The edge is not in
-# it: the public host `flags` gets only what the proxy of the add-on flags-public passes on. Kubelet probes come from the node, which
-# kube-router accepts.
+# it: the public host `flags` gets only what the proxy of the add-on flags-public passes
+# on. Kubelet probes come from the node, which kube-router accepts.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

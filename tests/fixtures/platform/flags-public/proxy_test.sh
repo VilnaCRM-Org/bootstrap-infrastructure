@@ -3,7 +3,7 @@
 set -eu
 
 nginx -e stderr -c /test/upstream.conf
-nginx -e stderr -c /etc/flags-public/nginx.conf
+nginx -e stderr -c /etc/flags-public/nginx.conf 2> /tmp/proxy.log
 
 readonly page="https://app.example.com" evaluate=/ofrep/v1/evaluate/flags
 readonly question='{"context":{"targetingKey":"3b3b"}}'
@@ -20,6 +20,7 @@ ask() {
 
 fail() {
   echo "FAIL $1: $2"
+  cat /tmp/proxy.log
   exit 1
 }
 
@@ -68,6 +69,23 @@ for origin in https://evil.example https://app.example.com.evil.example http://a
   refuse "the origin '${origin}'" "${answer}" Access-Control
 done
 
+# raw <lines before the body>: a question whose Origin lines are given as they are.
+raw() {
+  number=$((number + 1))
+  {
+    printf 'POST %s HTTP/1.0\r\nHost: test\r\n%b' "${evaluate}" "$1"
+    printf 'Content-Length: %s\r\nCF-Connecting-IP: 192.0.2.%s\r\n\r\n%s' "${#question}" "${number}" "${question}"
+    sleep 0.3
+  } | nc 127.0.0.1 8080 | tr -d '\r'
+}
+answer="$(raw "Origin: ${page}\r\n")"
+expect "one listed Origin line" "${answer}" "HTTP/1.1 200 "
+for lines in "" "Origin: ${page}\r\nOrigin: https://evil.example\r\n" "Origin: https://evil.example\r\nOrigin: ${page}\r\n"; do
+  answer="$(raw "${lines}")"
+  expect "the Origin lines '${lines}' are refused" "${answer}" "HTTP/1.1 403 "
+  refuse "the Origin lines '${lines}'" "${answer}" Access-Control "path["
+done
+
 status "the browser of a listed page gets permission" OPTIONS "${evaluate}" "${page}" "" 204
 expect "the permission" "${answer}" "Allow-Origin: ${page}" "Allow-Methods: POST" \
   "Allow-Headers: content-type, if-none-match" "Max-Age: 600"
@@ -110,9 +128,39 @@ flood() {
   done
   echo "ok a flood of $1"
 }
+# crowd <name> <visitor>: right after a flood fifteen questions of another visitor all pass.
+# With a limit that both share, the flood has just used it up.
+crowd() {
+  rm -f /tmp/crowd.*
+  for part in 1 2 3 4 5 6 7 8 9 a b c d e f; do
+    ask POST "${evaluate}" "${page}" "${question}" "$2" > "/tmp/crowd.${part}" &
+    questions="${questions:-} $!"
+  done
+  # shellcheck disable=SC2086 # one word for each process
+  wait ${questions}
+  questions=""
+  passed="$(grep -l '^HTTP/1.1 200 ' /tmp/crowd.* | wc -l)"
+  if [ "${passed}" != 15 ]; then fail "$1" "only ${passed} of 15 questions passed"; fi
+  echo "ok $1"
+}
 flood 198.51.100.7 ""
+crowd "another visitor in the flood" 198.51.100.8
 flood 2001:db8:1:2:: 5:
+crowd "another network in the flood" 2001:db8:1:3::1
 flood 2001:db8:: 5:
-status "another visitor in the flood" POST "${evaluate}" "${page}" "${question}" 200
-answer="$(ask POST "${evaluate}" "${page}" "${question}" 2001:db8:1:3::1)"
-expect "another network in the flood" "${answer}" "HTTP/1.1 200 "
+crowd "another short network in the flood" 2001:db9::1
+
+# All visitors together: 900 visitors with one question each, in one connection.
+visitor=0
+while [ "${visitor}" -lt 900 ]; do
+  visitor=$((visitor + 1))
+  printf 'POST %s HTTP/1.1\r\nHost: test\r\nOrigin: %s\r\nContent-Length: %s\r\n' "${evaluate}" "${page}" "${#question}"
+  printf 'CF-Connecting-IP: 203.0.%s.%s\r\n\r\n%s' "$((visitor / 250))" "$((visitor % 250))" "${question}"
+done > /tmp/visitors
+{ cat /tmp/visitors; sleep 5; } | nc 127.0.0.1 8080 > /tmp/answers
+expect "the limit of all visitors" "$(grep -a -m1 '^HTTP/1.1 429 ' /tmp/answers || true)" "HTTP/1.1 429 "
+expect "a part of all visitors passes" "$(grep -a -m1 '^HTTP/1.1 200 ' /tmp/answers || true)" "HTTP/1.1 200 "
+
+# Neither the long question nor the floods above may write a line.
+if [ -s /tmp/proxy.log ]; then fail "the log" "it is not empty"; fi
+echo "ok the log stays empty"
