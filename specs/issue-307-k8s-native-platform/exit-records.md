@@ -171,10 +171,10 @@ after the stories of the last column:
 | PM-199 | Threat detection: GuardDuty detector (15-minute publishing) [PLT-P-18] | proposed accepted exception (S0.13) | S36.21 |
 | PM-200 | Security Hub with default standards and auto-enabled controls [PLT-P-19] | proposed accepted exception (S0.13) | S36.21 |
 | PM-201 | AWS Config recorder (all supported types, daily) and delivery bucket [PLT-P-20] | proposed accepted exception (S0.13) | S36.21 |
-| PM-204 | Pulumi runner image in ECR used by the automation [PLT-P-36] | weaker, fixed by S36.33 |  |
+| PM-204 | Pulumi runner image in ECR used by the automation [PLT-P-36] | accepted exception: S36.33 dropped by the owner on 2026-12-27 |  |
 | PM-215 | IAM policy validation with AWS Access Analyzer on previewed policies (LIVE) [TPL-P-5] | accepted exception (S0.13) |  |
 | PM-252 | Kafka durability for policy state [GW-P-36] | weaker, fixed by S16.18; residual accepted exception (P-D7, owner budget decision, verified by S36.44 and signed in S0.13) | S16.18 |
-| PM-269 | Version-level A/B for the frontends [OP-11] | better |  |
+| PM-269 | Version-level A/B for the frontends [OP-11] | accepted exception: S37.14 dropped by the owner on 2026-12-27 |  |
 | PM-275 | Sites and APIs stay up while the platform is replaced: the legacy estate served live; now they are down until first serve | accepted exception (S0.13) | S39.12, S39.7 |
 | PM-277 | IaC state durability: the old S3 bucket with KMS versus Pulumi Cloud Free under a personal account with a daily export to R2 [GF-2] | accepted exception (S0.13) | S39.6, S1.14, S39.4 |
 
