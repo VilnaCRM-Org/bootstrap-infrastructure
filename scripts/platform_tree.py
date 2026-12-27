@@ -173,7 +173,8 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # ROLLOUTS_SERVICES writes one Role and RoleBinding in the namespace whose Rollouts it
 # runs.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
-# those that it reports on (their Roles in `argocd` are part of the add-on `argocd`).
+# those that it reports on (their Roles in `argocd` are part of the add-on `argocd`),
+# and so does `release-report`.
 # `api-gateway-access` writes the rights of the gateway in its own namespaces and in
 # those of the services behind it.
 # `databases` puts one sealed password into those of core-service and user-service
@@ -218,6 +219,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "website-test",
     ),
     "kafka": ("kafka-test",),
+    "release-report": ("user-service", "user-service-test"),
     "replicator": ("edge",),
     "sealed-secrets": (
         "kube-system",
@@ -232,7 +234,13 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
             for suffix in ("", "-test")
         ),
     ),
-    "status-page": ("crm-test", "edge", "holding-page", "website-test"),
+    "status-page": (
+        "crm-test",
+        "edge",
+        "holding-page",
+        "user-service-test",
+        "website-test",
+    ),
     "valkey": ("valkey-test",),
 }
 # The only objects besides RBAC that an add-on may write outside its own namespace
@@ -274,6 +282,7 @@ RBAC_PINNED = (
     "edge",
     "observability",
     "policy-controller",
+    "release-report",
     "replicator",
     "sealed-secrets",
     "status-page",

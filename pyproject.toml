@@ -125,6 +125,7 @@ known_first_party = [
     "cloudflare_audit",
     "_bundle_images",
     "_canary_gate",
+    "_dark_gate",
     "_deploy_switch",
     "_flag_change",
     "_flag_file",
@@ -136,6 +137,7 @@ known_first_party = [
     "_release_history",
     "_release_http",
     "_release_origin",
+    "_release_report",
     "_release_signatures",
     "_run_plan",
     "_site_probe",
@@ -229,6 +231,7 @@ source_modules = [
     "scripts._release_history",
     "scripts._release_http",
     "scripts._release_origin",
+    "scripts._release_report",
     "scripts._release_signatures",
     "scripts._run_plan",
     "scripts._site_probe",
@@ -248,6 +251,7 @@ source_modules = [
 ]
 forbidden_modules = [
     "_canary_gate",
+    "_dark_gate",
     "_flag_file",
     "cryptography",
     "flags_lint",
@@ -276,6 +280,7 @@ source_modules = [
     "scripts._release_history",
     "scripts._release_http",
     "scripts._release_origin",
+    "scripts._release_report",
     "scripts._release_signatures",
     "scripts._run_plan",
     "scripts._site_probe",
@@ -295,6 +300,7 @@ source_modules = [
     "scripts.release_record",
     "scripts.release_shape",
     "scripts._canary_gate",
+    "scripts._dark_gate",
     "scripts._soak",
     "scripts.promote",
 ]

@@ -38,7 +38,8 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # status-page, uptime-page, cluster-view and the second controller argo-rollouts-crm,
 # which gets what the first one has. Kafka and Valkey are still off: three brokers
 # request 3221 (plan 2400), the pods of Valkey 587 (600). The databases are off too:
-# 2181 in prod with the backup sidecars, and 604 more for the copy of a restore.
+# 2181 in prod with the backup sidecars, and 604 more for the copy of a restore. The
+# release report is off as well.
 SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,
@@ -49,6 +50,7 @@ SHARES = {
     "edge": 210,
     "kafka": 3225,
     "observability": 800,
+    "release-report": 55,
     "replicator": 30,
     "sealed-secrets": 70,
     "holding-page": 70,

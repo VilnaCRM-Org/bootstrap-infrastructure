@@ -404,8 +404,8 @@ def test_the_review_reports_secrets_in_route_namespaces_by_name(capsys: Any) -> 
     assert "holding-page" not in captured.out
 
 
-def test_the_route_namespaces_are_the_edge_tenants_and_the_holding_page() -> None:
-    wanted = {"holding-page"}
+def test_the_route_namespaces_are_the_edge_tenants_and_two_add_ons() -> None:
+    wanted = {"holding-page", "release-report"}
     for path in (ROOT / pt.TENANTS_DIR).glob("*.yaml"):
         tenant = load(ROOT, f"{pt.TENANTS_DIR}/{path.name}")["tenant"]
         if tenant["ingress"]["from"] == "edge":
@@ -671,6 +671,7 @@ def test_sealed_secrets_is_bound_where_its_rbac_puts_it() -> None:
         "sealed-secrets/sealed-secrets-controller": backends,
         "observability/victoria-metrics-operator": measured,
         "observability/vmagent": measured,
+        "release-report/release-report": {"user-service", "user-service-test"},
     }
     # Traefik reads the Secrets of the route namespaces, so none is unsealed there, and
     # it may be bound nowhere else.

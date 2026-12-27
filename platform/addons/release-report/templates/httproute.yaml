@@ -1,0 +1,35 @@
+{{- if .Values.enabled }}
+# One exact path for each service on the host of the website. Gateway API prefers an exact
+# path to the prefix `/` of the website, and nothing else of the host leads here.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: release-report
+  labels:
+    {{- include "release-report.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: {{ .Values.gateway.name | quote }}
+      namespace: {{ .Values.gateway.namespace | quote }}
+      sectionName: {{ required "gateway.sectionName is required" .Values.gateway.sectionName | quote }}
+  hostnames:
+    - {{ required "host is required when enabled" .Values.host | quote }}
+  rules:
+    - matches:
+        {{- range .Values.services }}
+        - path:
+            type: Exact
+            value: /platform/release/{{ . }}.json
+          method: GET
+        {{- end }}
+      backendRefs:
+        # group, kind and weight are the server defaults. They are set because Argo CD
+        # compares this list as a whole and would report a difference forever.
+        - group: ""
+          kind: Service
+          name: release-report
+          port: 80
+          weight: 1
+{{- end }}

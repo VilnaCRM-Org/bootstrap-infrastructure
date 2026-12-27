@@ -1,7 +1,8 @@
 """Give every deployment to prod a verdict (S8.8, issue 464).
 
 ``watch`` needs no key. When the head of ``deploy/prod`` has no known state, it asks the
-prod site which commit it serves, whoever made the deployment and whatever happened to
+prod site which commit it serves (for a service without a public page the report about
+its image, ``_release_report.py``), whoever made the deployment and whatever happened to
 that run. So a watch that was cancelled or crashed is simply started by the next run.
 The cluster aborts a bad canary by itself, and then only the old commit answers.
 
@@ -41,6 +42,7 @@ from _deploy_switch import is_deployed
 from _holds import HOLD_LABEL, active_holds
 from _release_http import GitHub, HttpError, Opener, default_opener
 from _release_origin import OWNER_LOGIN
+from _release_report import REPORTED, SERVICES, check_route, running
 from _site_probe import SITES, StateError, answers
 from prod_branch import (
     FAILED,
@@ -83,7 +85,8 @@ CHECKS = """What to check:
   or load were missing;
 - the scrape targets and recording rules of the add-on `observability`;
 - the Job of the synthetic load, if the service uses one;
-- `/version.json` on every host of prod.
+- `/version.json` on every host of prod, or the release report of a service without a
+  public page (docs/release-report.md).
 """
 # Argo Rollouts v1.10.2 names a run `<rollout>-<pod hash>-<revision>[-<step index>]`
 # (rollout/analysis.go, newAnalysisRunFromRollout). The Rollout has the service name.
@@ -108,6 +111,20 @@ Which AnalysisRun to open, when you can read the prod cluster:
   the same from outside.
 - Argo Rollouts keeps only the five newest unsuccessful runs, and only while their
   ReplicaSet exists.
+"""
+# The chart of a service without a public page names its Rollout and analyses itself.
+REPORTED_CHECKS = """
+Which object to open, when you can read the prod cluster, all in the namespace
+`{service}`:
+
+- The Application `{service}-prod` in `argocd`. Its last operation says whether the sync
+  has ended, and its health names what is not ready. The release report says healthy
+  only after a whole sync that ended well.
+- The AnalysisRun of the Rollout `{service}-web` whose phase is `Failed` or `Error`.
+  `status.message` names the metric; compare its last `value` with its
+  `successCondition`.
+- No such run of this deployment: look whether the canary pod was ready, and at the Job
+  that migrates the database, which runs before the pods.
 """
 MAX_DIGITS = 10
 
@@ -173,32 +190,42 @@ def _pause(seen: set[str], commit: str, remaining: float) -> float:
     return max(0.0, min(CANARY_PAUSE if slow else PAUSE, remaining))
 
 
-def _verdict(window: Sequence[set[str]], commit: str, appeared: bool) -> str:
+def _verdict(
+    window: Sequence[set[str]], commit: str, appeared: bool, indirect: bool
+) -> str:
     """Judge a full window of answers; an unhealthy site is an empty set.
 
     Before the new commit has answered once, Argo CD may not have deployed it yet, and
-    the site may not exist at all. Then only the end of the time decides.
+    the site may not exist at all. Then only the end of the time decides. A report that
+    does not answer (``indirect``) says nothing about the service, unlike a dead site.
     """
     if all(seen == {commit} for seen in window):
         return HEALTHY
-    gone = not any(commit in seen for seen in window)
+    gone = not any(commit in seen or (indirect and not seen) for seen in window)
     return FAILED if gone and appeared else ""
 
 
-def watch(opener: Opener, hosts: Sequence[str], commit: str, clock: Clock) -> Watched:
-    """Return the verdict about the rollout of ``commit`` and when it answered."""
+def watch(
+    ask: Callable[[], set[str]], commit: str, clock: Clock, indirect: bool = False
+) -> Watched:
+    """Return the verdict about the rollout of ``commit`` and when it answered.
+
+    ``ask`` returns the commits that answer now, or raises ``StateError``. It asks the
+    service itself, or a report about it (``indirect``).
+    """
     window: deque[set[str]] = deque(maxlen=WINDOW)
     trace = _Trace(commit)
     end = clock.now() + LIMIT
     while clock.now() < end:
         try:
-            window.append(answers(opener, hosts))
+            window.append(ask())
         except StateError as error:
             print(f"prod is not healthy: {error}")
             window.append(set())
         trace.note(window[-1], int(clock.wall()))
         appeared = trace.first is not None
-        verdict = _verdict(window, commit, appeared) if len(window) == WINDOW else ""
+        full = len(window) == WINDOW
+        verdict = _verdict(window, commit, appeared, indirect) if full else ""
         if verdict:
             return Watched(verdict, trace.times())
         clock.sleep(_pause(window[-1], commit, end - clock.now()))
@@ -214,7 +241,8 @@ def _notes(verdict: str, service: str, times: Times) -> tuple[str, str]:
     """Return the line about the times and the hint which object to open."""
     if verdict != FAILED:
         return "", ""
-    hint = FAILED_CHECKS.format(service=service)
+    checks = REPORTED_CHECKS if service in REPORTED else FAILED_CHECKS
+    hint = checks.format(service=service)
     if times.first is None or times.last is None:
         return "", hint
     line = (
@@ -318,6 +346,23 @@ def _unwatched(branch: ProdBranch, root: Path) -> tuple[str, str]:
     return head, ""
 
 
+def _asker(
+    branch: ProdBranch, root: Path, opener: Opener, head: str, clock: Clock
+) -> Callable[[], set[str]]:
+    """Return how to ask prod what it serves: its pages, or the report of its image."""
+    service = branch.service
+    if service in REPORTED:
+        named = branch.releases.history(head, strict=False)
+        records = [record for _commit, record in named]
+
+        def ask() -> set[str]:
+            check_route(root, "prod")
+            return running(opener, service, "prod", records, clock.wall)
+
+        return ask
+    return lambda: answers(opener, SITES[service]["prod"])
+
+
 def _watch(
     args: argparse.Namespace, branch: ProdBranch, opener: Opener, clock: Clock
 ) -> None:
@@ -328,8 +373,8 @@ def _watch(
     record = branch.releases.record(head)
     if record is None:
         raise RefusedError(f"{head} holds no release")
-    hosts = SITES[branch.service]["prod"]
-    found = watch(opener, hosts, record.source_sha, clock)
+    ask = _asker(branch, args.root, opener, head, clock)
+    found = watch(ask, record.source_sha, clock, branch.service in REPORTED)
     print(f"{record.source_sha}: {found.verdict}")
     seen = found.times
     first, last, gone = (
@@ -361,7 +406,7 @@ def _parser() -> argparse.ArgumentParser:
     for name in ("first", "last", "gone"):
         act.add_argument(f"--{name}", type=_seconds, default=None)
     for command in (look, act):
-        command.add_argument("--service", choices=sorted(SITES), required=True)
+        command.add_argument("--service", choices=sorted(SERVICES), required=True)
     return parser
 
 

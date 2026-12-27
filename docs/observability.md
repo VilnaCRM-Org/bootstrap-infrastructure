@@ -407,9 +407,9 @@ it is off, a canary of a quiet site pauses.
   ServiceMonitor, not of the target, so a service cannot report under another name. The policy `vilna-tenancy-metrics`
   closes the one gap of this, a `metricRelabelings` with `labelmap`. vmagent reaches the store, which has no login,
   so the policy also refuses `relabelings`, `params`, `proxyUrl`, a foreign `namespaceSelector`, an `interval` under 15 s
-  and every path but `/metrics` and `/metrics/app`. **One way stays open:** vmagent follows redirects, so a program that
-  was broken into can answer a scrape with the address of another endpoint, for example the snapshots of the store. The
-  answer does not reach that program. It must be closed [before the metrics of a service are on](backend-launch.md#switch-on-the-metrics).
+  and every path but `/metrics` and `/metrics/app`. vmagent follows redirects by default, so a program that was broken into
+  could answer a scrape with the address of another endpoint, for example the snapshots of the store. So the policy
+  requires `followRedirects: false` in each endpoint; the library chart sets it from 0.13.0 on.
   The one for Traefik is in `observability`, because PT015 allows an add-on only RBAC
   in another namespace. A `namespace` label of the target becomes
   `exported_namespace`.

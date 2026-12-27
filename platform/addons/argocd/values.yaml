@@ -5,6 +5,10 @@ argo-cd:
   # Read by extraObjects below. PT017 refuses it in prod.
   statusPageReader:
     enabled: false
+  # Read by extraObjects below: the Applications that the add-on release-report may read,
+  # each by its name (docs/release-report.md). None: no Role.
+  releaseReport:
+    applications: []
   # Read by extraObjects below: vmagent of the add-on observability may find the metrics.
   metricsReader:
     enabled: false
@@ -72,6 +76,35 @@ argo-cd:
         - kind: ServiceAccount
           name: vmagent
           namespace: observability
+      {{- end }}
+    # The release report reads whether a deployment ended well. Only the named Applications,
+    # and nothing else here. tests/releasereport_test.yaml pins it.
+    - |
+      {{- if .Values.releaseReport.applications }}
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: release-report-reader
+        namespace: argocd
+      rules:
+        - apiGroups: [argoproj.io]
+          resources: [applications]
+          resourceNames: {{ .Values.releaseReport.applications | toJson }}
+          verbs: [get]
+      ---
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: release-report-reader
+        namespace: argocd
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: Role
+        name: release-report-reader
+      subjects:
+        - kind: ServiceAccount
+          name: release-report
+          namespace: release-report
       {{- end }}
   crds:
     install: true
