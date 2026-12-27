@@ -8,7 +8,7 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.13.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.14.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
@@ -18,7 +18,8 @@ class `databases` to the namespace `databases` in test too, and 0.12.0 adds, all
 default, the egress classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)),
 `contentSmoke` (S36.2, S36.4), the shadow canary (S37.7), a migration Job, workers and a
 flags ConfigMap (S7.5) and the route registration (S7.7). 0.13.0 sets
-`followRedirects: false` in the ServiceMonitor. A published version never
+`followRedirects: false` in the ServiceMonitor. 0.14.0 sends the egress class
+`flags` to the namespace `flags` in test too. A published version never
 changes.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
@@ -1338,10 +1339,16 @@ cosign on the runner.
 | 0.9.1 | `sha256:b5f4060147d1d749922d2b9bcfa29d3c5abe81973d9fda18e1fc99231324f671` | Only for a service with the class `databases`; the others need no upgrade |
 | 0.12.0 | `sha256:4708df543b4864fe5f8c3cfbb817e7a569d3de3fc4771c3dcbae6ea9d3f8995f` | The current one, read from GHCR on 2026-12-27 |
 | 0.13.0 | In the summary of the publish job after the merge | Only for a service with `metrics.serviceMonitor.enabled`: the platform refuses the older ServiceMonitor |
+| 0.14.0 | In the summary of the publish job after the merge | Only for a service with the class `flags` and `platformObjects.enabled`; the others need no upgrade |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway
 of the edge.
+
+### Upgrade to 0.14.0
+
+In test the class `flags` leads to the namespace `flags`, not `flags-test`. Only a service that renders its own
+network policies (`platformObjects.enabled`) sees a change.
 
 ### Upgrade to 0.13.0
 

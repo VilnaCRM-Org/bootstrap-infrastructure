@@ -54,8 +54,8 @@ Checked by hand in the same cluster:
   rules. `FlagsStale` fired after 7 minutes without GitHub and ended after the first read.
 - The container `relay`, stopped while GitHub was down, came back with the last flags.
 - A client in the test namespace of the tenant could not reach the relay, even with
-  `environment: test`, because its policy allows only `flags-test`. With the namespace
-  `flags` in that policy it could.
+  `environment: test`, because its policy allowed only `flags-test`. With the namespace
+  `flags` in that policy it could. The policy has it since the library chart 0.14.0.
 
 Not covered: the real GitHub API with a real token, the rule of the chart for egress to
 port 443, SCRAM and TLS of the real Kafka, Argo

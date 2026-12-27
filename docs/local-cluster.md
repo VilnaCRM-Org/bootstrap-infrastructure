@@ -134,8 +134,7 @@ turns it on by itself. The cluster remembers the choice until `make stack-down`.
 | `flags` | `flags` | None; the flags come from the chart |
 
 A service gets into a store only when its tenant in `platform/tenancy/tenants` names the
-store under `egress`. For `flags` the script also opens the one namespace that the relay has
-on a cluster, which test does when it turns the relay on.
+store under `egress`.
 
 The databases are empty. Their tables and test data come from the migrations of the services.
 

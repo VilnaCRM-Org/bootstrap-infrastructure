@@ -430,8 +430,6 @@ def write_snapshot(run: Local) -> tuple[list[lc.Service], list[str]]:
             generated |= ld.database_values(tree, _sealed_values(run, tree))
         lc.apply_overlays(cfg.root, tree, services, addons, generated)
         lc.allow_controllers(tree, lc.uncontrolled(tree, services))
-        if ld.FLAGS in addons:
-            lc.share_class(tree, ld.FLAGS)
         if not (cfg.tree / ".git").is_dir():
             init = ["git", "init", "--quiet", "--initial-branch=main", str(cfg.tree)]
             run.call(init)

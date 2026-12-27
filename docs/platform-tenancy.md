@@ -205,9 +205,9 @@ acceptance) is not done yet: [how to measure it](vilna-service-chart.md#measure-
 
 Namespace selectors use `kubernetes.io/metadata.name`; no ingress rule uses an
 `ipBlock`. A test namespace never names a prod namespace and the reverse
-(shared: `databases`, `edge`, `observability`, `kube-system`). Data-plane class
-namespaces get the `-test` suffix in the test env (`flags-test`, `kafka-test`,
-`valkey-test`, `api-gateway-test`). `databases` has none: it is the namespace of an
+(shared: `databases`, `edge`, `flags`, `logs`, `observability`, `kube-system`). Data-plane class
+namespaces get the `-test` suffix in the test env (`kafka-test`,
+`valkey-test`, `api-gateway-test`). `databases` and `flags` have none: each is the namespace of an
 add-on, which has the same name in every cluster, and each cluster has one environment.
 
 ## Egress classes and pod labels
@@ -218,7 +218,7 @@ Pods opt in with labels; the platform keeps the only copy of the rules.
 | --- | --- | --- |
 | DNS (always) | none | CoreDNS, 53 |
 | `observability` | `vilna.io/egress-observability: "true"` | `observability` 8428, 9428 |
-| `flags` | `vilna.io/egress-flags: "true"` | `flags[-test]` 1031 |
+| `flags` | `vilna.io/egress-flags: "true"` | `flags` 1031 |
 | `kafka` | `vilna.io/egress-kafka: "true"` | `kafka[-test]` 9093 |
 | `valkey` | `vilna.io/egress-valkey: "true"` | `valkey[-test]` 6379, 26379 (Sentinel) |
 | `valkey-history` | `vilna.io/egress-valkey-history: "true"` | `valkey[-test]` 6379, 16379 |

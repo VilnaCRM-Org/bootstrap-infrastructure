@@ -10,6 +10,7 @@ observability:
   ports: [8428, 9428]
 flags:
   namespace: flags
+  shared: true
   ports: [1031]
 kafka:
   namespace: kafka

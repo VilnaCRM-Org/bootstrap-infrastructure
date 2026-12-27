@@ -158,8 +158,116 @@ def test_it_is_off_everywhere() -> None:
     assert load("platform/addons/flags/values.yaml")["enabled"] is False
     for env in ENVIRONMENTS:
         assert load(f"platform/addons/flags/values-{env}.yaml")["enabled"] is False
-        spaces = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
-        assert not spaces.get("flags", {}).get("enabled", False)
+
+
+def looks_sealed(value: str) -> bool:
+    """Base64 with room for the RSA part, 512 bytes, that every sealed value starts with."""
+    return re.fullmatch(r"[A-Za-z0-9+/]{684,}=*", value) is not None
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_no_raw_token_is_committed_also_while_the_relay_is_off(env: str) -> None:
+    values = load(f"platform/addons/flags/values-{env}.yaml")
+    value = values.get("retriever", {}).get("encryptedToken") or ""
+    # No value in the message: it could be the token.
+    assert value == "" or looks_sealed(value), "not a sealed value"
+
+
+def test_a_token_of_github_does_not_look_sealed() -> None:
+    assert not looks_sealed("github_pat_" + "a" * 700)
+    assert not looks_sealed("0" * 40)
+    assert looks_sealed("Ag" + "A" * 750 + "==")
+
+
+def switch_inputs(env: str) -> dict[str, Any]:
+    register = load("docs/registers/secret-rotation.json")["rotations"]
+    return {
+        "relay": load(f"platform/addons/flags/values-{env}.yaml"),
+        "spaces": load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"],
+        "sealed": load(f"platform/addons/sealed-secrets/values-{env}.yaml"),
+        "metrics": load(f"platform/addons/observability/values-{env}.yaml"),
+        "token": next(i for i in register if i["name"] == "flags/flags-github"),
+    }
+
+
+def not_ready(given: dict[str, Any]) -> list[str]:
+    """What is missing for a relay that is on (docs/feature-flags.md, "Switch on")."""
+    if not given["relay"]["enabled"]:
+        return []
+    sealed, metrics = given["sealed"], given["metrics"]
+    targets = {item["namespace"]: item["ports"] for item in metrics["targets"]}
+    operator = metrics.get("victoria-metrics-operator", {})
+    checks = {
+        "sealed token": given["relay"]["retriever"].get("encryptedToken"),
+        "rotation dates": given["token"]["class"] != "planned",
+        "namespace": given["spaces"].get("flags", {}).get("enabled"),
+        "Sealed Secrets": sealed["enabled"],
+        "unsealing": "flags" in sealed["sealed-secrets"]["additionalNamespaces"],
+        "rules": "flags" in metrics.get("watch", []),
+        "operator": "flags" in operator.get("watchNamespaces", []),
+        "targets": targets.get("flags") == [1032, 9102],
+    }
+    return [name for name, done in checks.items() if not done]
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_our_relay_goes_on_only_with_everything_it_needs(env: str) -> None:
+    assert not_ready(switch_inputs(env)) == []
+
+
+def test_every_missing_part_of_the_switch_is_named() -> None:
+    ready: dict[str, Any] = {
+        "relay": {"enabled": True, "retriever": {"encryptedToken": "c2VhbGVk"}},
+        "spaces": {"flags": {"enabled": True}},
+        "sealed": {
+            "enabled": True,
+            "sealed-secrets": {"additionalNamespaces": ["flags"]},
+        },
+        "metrics": {
+            "watch": ["flags"],
+            "victoria-metrics-operator": {"watchNamespaces": ["flags"]},
+            "targets": [{"namespace": "flags", "ports": [1032, 9102]}],
+        },
+        "token": {"class": "personal-token"},
+    }
+    assert not_ready(ready) == []
+    bare: dict[str, Any] = {
+        "relay": {"enabled": True, "retriever": {}},
+        "spaces": {},
+        "sealed": {"enabled": False, "sealed-secrets": {"additionalNamespaces": []}},
+        "metrics": {"targets": []},
+        "token": {"class": "planned"},
+    }
+    assert len(not_ready(bare)) == 8
+
+
+def test_only_test_has_the_namespace() -> None:
+    """It comes before the rights in it (docs/feature-flags.md, "Switch on")."""
+    on = [
+        env
+        for env in ENVIRONMENTS
+        if load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
+        .get("flags", {})
+        .get("enabled")
+    ]
+    assert on == ["test"]
+
+
+def test_user_service_reaches_the_relay_of_test() -> None:
+    """The class has no namespace with -test, because each cluster has one relay."""
+    chosen = load("platform/tenancy/values.yaml")["classes"]["flags"]
+    assert chosen["shared"] is True
+    tenant = load("platform/tenancy/tenants/user-service.yaml")["tenant"]
+    assert "flags" in tenant["egress"]
+    values = load("platform/addons/flags/values-test.yaml")
+    assert values["environment"] == "test"
+    assert values["retriever"]["sources"] == [
+        {
+            "repository": "VilnaCRM-Org/user-service",
+            "branch": "main",
+            "path": "deploy/flags/test.yaml",
+        }
+    ]
 
 
 def test_the_public_host_stays_closed() -> None:

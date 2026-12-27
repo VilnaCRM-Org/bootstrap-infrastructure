@@ -91,7 +91,7 @@ ENVS = ("prod", "test")
 INGRESS_FROM = ("edge", GATEWAY_NAME)
 # `logs` holds the one log store of a cluster (owner decision of 2026-12-26).
 SHARED_NAMESPACES = frozenset(
-    {"databases", "edge", "observability", "logs", "kube-system"}
+    {"databases", "edge", "flags", "observability", "logs", "kube-system"}
 )
 PEER_KEYS = frozenset({"podSelector", "namespaceSelector", "ipBlock"})
 TENANT_KEYS = frozenset(
@@ -237,7 +237,7 @@ CLASSES: dict[str, dict[str, Any]] = {
         "shared": True,
         "ports": [8428, 9428],
     },
-    "flags": {"namespace": "flags", "ports": [1031]},
+    "flags": {"namespace": "flags", "shared": True, "ports": [1031]},
     "kafka": {"namespace": "kafka", "ports": [9093]},
     "valkey": {"namespace": "valkey", "ports": [6379, 26379]},
     "valkey-history": {"namespace": "valkey", "ports": [6379, 16379]},
@@ -2223,7 +2223,7 @@ PODS: dict[str, Pod] = {
         ("open-l", "tenancy-open", "open-l", {}, (443,)),
         ("edge", "edge", "edge", {}, (8080,)),
         ("obs", "observability", "obs", {}, (8428, 9428, 9999)),
-        ("flags", "flags-test", "flags", {}, (1031,)),
+        ("flags", "flags", "flags", {}, (1031,)),
         ("kafka-t", "kafka-test", "kafka", {}, (9093,)),
         ("kafka-p", "kafka", "kafka", {}, (9093,)),
         ("valkey", "valkey-test", "valkey", {}, (6379, 16379, 26379)),
@@ -2252,7 +2252,7 @@ STANDIN_NAMESPACES = (
     "tenancy-open",
     "edge",
     "observability",
-    "flags-test",
+    "flags",
     "kafka-test",
     "kafka",
     "valkey-test",

@@ -13,6 +13,8 @@ namespaces:
     enabled: true
   edge:
     enabled: true
+  flags:
+    enabled: true
   holding-page:
     enabled: true
   kafka-test:

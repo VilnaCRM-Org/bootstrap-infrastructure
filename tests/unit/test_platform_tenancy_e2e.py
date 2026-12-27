@@ -1153,7 +1153,7 @@ def test_probe_pods_and_jobs_carry_the_test_priority_only_in_tenant_test_ns(
     for pod in tpt.PODS.values():
         want = "vilna-test" if tpt._tenant_test_namespace(pod.ns) else None
         assert classes[(pod.ns, pod.name)] == want, pod.ref
-    assert not tpt._tenant_test_namespace("flags-test")
+    assert not tpt._tenant_test_namespace("kafka-test")
     assert tpt._tenant_test_namespace("probe-svc-test")
     assert not tpt._tenant_test_namespace("probe-svc")
     assert made["np-t13-ok"]["spec"]["priorityClassName"] == "vilna-test"

@@ -360,17 +360,6 @@ def published_name(service: Service) -> str:
     return ps.repository(service.name)
 
 
-def share_class(tree: Path, name: str) -> None:
-    """Let the services of test reach the namespace ``name``, not ``name``-test.
-
-    The flag relay has one namespace on each cluster, so turning it on includes this
-    step (pull request 904).
-    """
-    target = tree / "platform/tenancy/values.yaml"
-    values = merge(pt._load_yaml_file(target), {"classes": {name: {"shared": True}}})
-    target.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
-
-
 def allow_controllers(tree: Path, services: Sequence[Service]) -> None:
     """Let the policies admit the exact binding of each extra controller."""
     target = tree / pt.ADDONS_DIR / "admission-policies" / "values-local.yaml"

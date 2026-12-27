@@ -56,12 +56,12 @@ The packages were run in small scratch programs against the relay, not in `crm`,
 | S28.2 and "the provider for PHP" in S28.5 | Not planned; user-service is Rust |
 | "relay down or GitHub unreachable: code default off" (S28.1) | GitHub unreachable: the last flags stay |
 | "exporter to Kafka topic" as a setting of the relay (S28.4, S37.11) | Log, then Vector, then Kafka |
-| Two relays in one cluster, namespaces `flags` and `flags-test` | One cluster for each environment, one relay each in `flags`. The class `flags` of the tenancy still points test services to `flags-test` |
+| Two relays in one cluster, namespaces `flags` and `flags-test` | One cluster for each environment, one relay each in `flags`. The class `flags` of the tenancy points test services there too since the library chart 0.14.0 |
 | Poll of about 60 s (FR-52) | 30 s, because ADR-39 wants a kill within 2 minutes |
 | 0.10 GB for two relays | 0.18 GB requested, less in use |
 
-The token stays a SealedSecret, as FR-52 says. It is not part of this change, because
-`sealed-secrets` is off in both clusters; the switch-on adds it.
+The token stays a SealedSecret, as FR-52 says. The chart has its template since
+2026-12-27; the owner adds the sealed value with the switch-on.
 
 After the maintainers accept this record, the architecture needs the same corrections:
 ADR-14, and the rows "Flags" and "Flag ladder and guardrails" of its table (poll,
