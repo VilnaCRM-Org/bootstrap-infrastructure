@@ -91,7 +91,8 @@ For a server whose disk or hardware is lost. It gets the same name and the same 
    number. The steps are in
    [Re-joining a former member](../k3s-node-bootstrap.md#re-joining-a-former-member-generation-2-or-later). For main-1
    too the role is `join`, because the cluster lives.
-3. Before you approve, read `joinServer` in the plan. It must be a server that lives. The plan takes the first server by name
+3. Before you approve, read `joinServer` in the plan. It must be a server that lives. The only exception is step 9 of
+   [Restore etcd](etcd-restore-contabo.md#restore), when only main-3 is left. The plan takes the first server by name
    that has a verified report, and does not know which one is lost.
    The plan also does not ask the servers for their version: `kubectl get nodes` must show the version of the pin for every other server.
    Otherwise the first boot stops k3s on the new server, after its disk was wiped.
