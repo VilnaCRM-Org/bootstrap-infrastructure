@@ -1,0 +1,134 @@
+{{- if and .Values.enabled .Values.tlsCopy.enabled }}
+{{- $name := .Values.secrets.tls }}
+{{- $labels := dict "app.kubernetes.io/name" "tls-copy" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/managed-by" .Release.Service }}
+{{- $image := .Values.tlsCopy.image }}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" ($image.digest | default "")) }}
+{{- fail "tlsCopy.image.digest must match ^sha256:[0-9a-f]{64}$" }}
+{{- end }}
+# Copies the certificate of the store from `cert-manager`, first when the add-on goes on and
+# then after each renewal (docs/kafka.md, "How the certificate gets there"). The add-ons
+# kafka and valkey have the same file. The other half of the rights is in the add-on
+# cert-manager, templates/store-certificates.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tls-copy
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Only this one name, also for `create`: the write is a server-side apply.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tls-copy
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ $name }}]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tls-copy
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tls-copy
+subjects:
+  - kind: ServiceAccount
+    name: tls-copy
+    namespace: {{ .Values.namespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tls-copy
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tls-copy
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tls-copy
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+data:
+  tls-copy.py: |
+    {{- .Files.Get "files/tls-copy.py" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: tls-copy
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  schedule: "*/10 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 120
+      template:
+        metadata:
+          labels:
+            {{- toYaml $labels | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: tls-copy
+          automountServiceAccountToken: true
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: tls-copy
+              image: {{ printf "%s:%s@%s" $image.repository $image.tag $image.digest | quote }}
+              command: [python3, -I, -B, /app/tls-copy.py]
+              env:
+                - name: SOURCE_NAMESPACE
+                  value: cert-manager
+                - name: SECRET_NAME
+                  value: {{ $name | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 64Mi}
+              volumeMounts:
+                - name: script
+                  mountPath: /app
+                  readOnly: true
+          volumes:
+            - name: script
+              configMap:
+                name: tls-copy
+{{- end }}

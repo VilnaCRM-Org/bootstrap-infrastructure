@@ -94,16 +94,13 @@ class Cluster:
             (r"counts", "counts 6000 0 1 0"),
             (r"wc -l", lambda _c: next(self.outbox)),
             (r"grep '\^event-'", "\n".join(f"event-{n}" for n in range(10))),
-            (
-                r"must-fail.*enable\.idempotence=false",
-                "org.apache.kafka.common.errors.NotEnoughReplicasException: x",
-            ),
+            (r"must-fail", "org.apache.kafka.common.errors.TimeoutException: x"),
             (
                 r"properties acks=all.*anonymous|/client/anonymous",
                 "WARN Bootstrap broker kafka:9093 (id: -1) disconnected",
             ),
             (r"/client/wrong", "SaslAuthenticationException: failed"),
-            (r"iam-control\.properties .*echo|'x' \|.*iam-control", me.DENIED),
+            (r"echo 'x' \|.*iam-control", me.DENIED),
             (r"iam\.events\.v1.*/client/user-service", me.DENIED),
             (r"/client/user-service.*iam\.events\.v1", me.DENIED),
             (r"--group notification-history.*", me.DENIED),
@@ -160,7 +157,8 @@ class Cluster:
         """Admit the objects that the drill tries first."""
         count = self.jobs["dry"] = self.jobs.get("dry", 0) + 1
         assert "--- input" in command
-        return "" if count <= 2 + len(me.platform_objects()) else 1
+        admitted = 2 + len(me.platform_objects()) + len(me.unseal_objects())
+        return "" if count <= admitted else 1
 
     def pod(self, _command: str) -> str:
         """Return a pod that is ready."""
@@ -306,6 +304,23 @@ def test_without_the_topics_the_drills_stop(
     assert [item["drill"] for item in evidence(repo)["results"]] == ["start"]
 
 
+@pytest.mark.parametrize("answer", ["", f"{me.NO_ANSWER} 143"])
+def test_a_failed_quorum_drill_gives_the_brokers_back(
+    cluster: Cluster, run: Any, answer: str
+) -> None:
+    cluster.add(r"must-fail", answer)
+    with pytest.raises(pt.E2EError, match="one broker"):
+        me.quorum_drill(run)
+    scaled = [call for call in cluster.calls if "statefulset/kafka --replicas" in call]
+    assert [call[-1] for call in scaled] == ["1", "3"]
+
+
+def test_the_refused_write_needs_no_producer_id(cluster: Cluster, run: Any) -> None:
+    me.quorum_drill(run)
+    plain = [call for call in cluster.calls if "enable.idempotence=false" in call]
+    assert len(plain) == 1 and "must-fail" in plain[0] and "acks=all" in plain[0]
+
+
 def test_keep_leaves_the_cluster(cluster: Cluster, deps: Any, repo: Path) -> None:
     argv = ["--root", str(repo), "--keep", "--only", "memory", "--network", "own"]
     assert me.main(argv, deps) == 0
@@ -346,6 +361,7 @@ FAILURES = [
     ("policy", r"--dry-run=server", "", "the policy admits: the grants"),
     ("isolation", r"'own'", "AuthorizationException", "own topic failed"),
     ("isolation", r"'own'", "TimeoutException", "own topic failed"),
+    ("isolation", r"'own'", f"{me.NO_ANSWER} 143", "own topic failed"),
     ("isolation", r"user-events", "TimeoutException", "read shows no message"),
     ("isolation", r"/client/anonymous", "TimeoutException", "no login was not"),
     ("isolation", r"/client/wrong", "", "a wrong password was not refused"),
@@ -360,14 +376,13 @@ FAILURES = [
     ("broker", r"nohup", 1, "the producer did not start"),
     ("broker", r"counts", "", "no counts"),
     ("broker", r"counts", "counts 0 0 0 0", "nothing was written"),
-    ("quorum", r"must-fail", "", "no lack of replicas"),
-    ("quorum", r"must-fail", "SaslAuthenticationException", "no lack of replicas"),
-    # The producer was killed: no exception, but no message either.
-    ("quorum", r"'back'", 1, "the next write did not happen"),
+    ("quorum", r"must-fail", "", "with one broker succeeded"),
+    ("quorum", r"must-fail", f"{me.NO_ANSWER} 143", "for another reason"),
+    ("quorum", r"must-fail", "SaslAuthenticationException", "for another reason"),
+    ("quorum", r"echo 'back'", f"{me.NO_ANSWER} 143", "the next write did not happen"),
     ("failover", r"set us:kept", "READONLY", "cannot write"),
     ("failover", r"get us:kept", "", "the key is gone"),
     ("history", r"printf 'event", "TimeoutException", "cannot write the events"),
-    ("history", r"printf 'event", 1, "cannot write the events"),
     ("history", r"history\.valkey.* zcard", "0", "0 of 10 events are kept"),
     ("history", r"history-0\.valkey.* zcard", "0", "a restart lost the history"),
     ("history", r"exists nh:{drill}:z", "1", "the history is not empty"),
@@ -429,7 +444,6 @@ def test_a_history_that_comes_back_short_fails(cluster: Cluster, run: Any) -> No
     [
         (r"get job .*-o json", '{"status": {"failed": 1}}', "failed after the loss"),
         (r"cat /tmp/outbox \|", "TimeoutException", "the replay failed"),
-        (r"cat /tmp/outbox \|", 1, "the replay failed"),
         (r"user-service-check", "3", "7 messages before, 3 after"),
     ],
 )

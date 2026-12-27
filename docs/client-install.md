@@ -202,7 +202,11 @@ pods. Three settings of the service open the way; the bundle sets none of them:
 - The label `vilna.io/tier: service` on the namespace of the service.
 - The label `vilna.io/env` on the same namespace, with the value of `kafka.clientEnv` (`prod` if you set none).
 
-The service also needs the certificate of your authority (`ca.crt` of `kafka-tls`), which is public.
+The service also needs the certificate of your authority (`ca.crt` of `kafka-tls`), which is public, and its
+own copy of the password: the Secret `kafka-user-<service>` in its namespace. Sealed Secrets writes only into
+the namespaces of `sealed-secrets.sealed-secrets.additionalNamespaces`. So add the namespace of the service
+there and update the release `sealed-secrets` before you install the service. The namespace must exist, or the
+controller does not start. Such a service gets no route yet ([Install](#install), step 3).
 
 **Whoever may change anything in the namespace `kafka` is an administrator of Kafka.** That covers
 creating or changing a workload of any kind, changing a ConfigMap (they hold the scripts and the rights
@@ -279,7 +283,9 @@ kubectl -n <namespace> get secret <name> -o jsonpath='{.metadata.resourceVersion
   A connection that is already open keeps its rights for up to an hour. After a leak, restart the brokers
   as above, which ends it, and check that nobody added users or rights in the meantime.
 - **Password of a service:** it exists twice, in the namespace `kafka` and in that of the service. Seal the
-  same new password for both: `kafka.sealedUsers.platform` and `kafka.sealedUsers.service`. Then, with Helm:
+  same new password for both: `kafka.sealedUsers.platform` and `kafka.sealedUsers.service`. Check first that
+  `additionalNamespaces` of `sealed-secrets` has both namespaces: otherwise the password changes in Kafka and
+  never reaches the service. Then, with Helm:
 
   1. Update the release `<service>-kafka` and wait for the Secret `kafka-user-<service>` in `kafka`.
   2. Delete the Job `provision-<service>`, update the same release once more and wait for the new Job. Only

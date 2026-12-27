@@ -70,6 +70,7 @@ EXCLUDED = {
     "databases": "the databases of our own backend services",
     "holding-page": "only for our own domains",
     "mail-test": "a mail catcher only for our own test cluster",
+    "release-report": "shows our own release automation what runs",
     "status-page": "only for our own test cluster",
     "valkey": "the cache of our own backend services",
 }
@@ -227,7 +228,7 @@ def _schema_problems(bundle: Bundle, text: str, label: str) -> list[Finding]:
     argv += _definition_schemas(bundle, bundle.work / "definition-schemas")
     # Kubernetes publishes no schema for a definition itself.
     skip = ("-skip", "CustomResourceDefinition")
-    done = bundle.run(*argv, *skip, str(file))
+    done = pv.retry_schema_downloads(lambda: bundle.run(*argv, *skip, str(file)))
     if done.returncode == 0:
         return []
     failures = [

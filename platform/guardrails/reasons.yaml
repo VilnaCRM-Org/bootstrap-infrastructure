@@ -131,6 +131,14 @@ rbac:
     object: Role/cert-manager-webhook
     allow: [named-secret-read]
     reason: Reads and renews the authority of its own webhook, by name.
+  - addon: cert-manager
+    object: Role/kafka-tls-read
+    allow: [named-secret-read]
+    reason: &copy The Job that copies the certificate of the store reads this one Secret, by name.
+  - addon: cert-manager
+    object: Role/valkey-tls-read
+    allow: [named-secret-read]
+    reason: *copy
   - addon: cluster-view
     object: ClusterRole/cluster-view
     allow: [cluster-wide]
@@ -177,6 +185,12 @@ rbac:
       - binds:ClusterRole/edge-traefik-test:ServiceAccount/edge/traefik
       - binds:ClusterRole/edge-traefik-prod:ServiceAccount/edge/traefik
     reason: Lets Traefik route to the page. The add-on edge defines the role.
+  - addon: release-report
+    object: RoleBinding/edge-traefik
+    allow:
+      - foreign-role:edge-traefik-test
+      - foreign-role:edge-traefik-prod
+    reason: Lets Traefik route to the report. The add-on edge defines the role.
   - addon: observability
     object: Role/victoria-metrics-operator
     allow: [secret-read]
@@ -218,6 +232,10 @@ rbac:
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
+    object: Role/databases/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
     object: Role/core-service/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
@@ -239,6 +257,14 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/user-service-test/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/kafka-test/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/valkey-test/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
 

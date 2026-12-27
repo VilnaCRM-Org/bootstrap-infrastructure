@@ -42,13 +42,13 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | S5.2 | A valid envelope passes, a breaking change fails in CI | Proven (unit, `make test-platform-versions`) |
 | S5.2 | Failed events go to PostgreSQL | **Contradicts user-service**, see above |
 | S5.3 | No Strimzi CRD, no external listener; a foreign topic fails the render | Proven (unit, helm unittest). Since 2026-12-27 `service-ci.yml` also compares the declared topics and rights with `grants.yaml`; it renders nothing, see above |
-| S5.3 | Policy `vilna-kafka-tenant` in `Deny` | Proven (drill), with the deviation above. `kafka: true` stays refused (TN001) |
+| S5.3 | Policy `vilna-kafka-tenant` in `Deny` | Proven (drill), with the deviation above. `kafka: true` is accepted since 2026-12-27, no tenant has it. Since then the policy also lets Sealed Secrets write its one Role and RoleBinding in `kafka-test`: a second exception to the criterion, needed to open the passwords. The owner decided against the replicator: a Job copies one certificate |
 | S5.4 | Topics and ACLs return after the loss of the cluster | Proven on k3d (drill), with a file that stands in for the outbox. **Not done** on the live test cluster, and the state of the gateway was not part of it |
 | S5.4 | Loss window of a topic without an outbox | No such topic exists today. Kafka has no snapshot, so such a topic would lose everything |
 | S5.4 | One broker with `acks=all` | Proven (drill) |
 | S5.5 | The history comes back from Kafka; read marks reset | Proven with a stand-in for the consumer (drill). It does not happen by itself: a person must reset the offsets of the group first (`docs/valkey.md`). The real service repeats it later |
 | S5.6 | A new service entry reaches nothing of others; a wildcard fails | Proven: topics, every entry of the grants against every other (unit) and three services on a real cluster (drill); keys, every user against every other (drill) |
-| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was not tested. `service-ci.yml` compares the declaration with the grants, see the deviation above |
+| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was tested once by hand, on 2026-12-27 with `kafka-admin`. `service-ci.yml` compares the declaration with the grants, see the deviation above |
 
 ## Drill results
 
@@ -67,17 +67,17 @@ The producer of the drill has no retries; `docs/kafka.md` says what a real produ
 1. An exporter for under-replicated partitions, consumer lag, Valkey memory and disk space.
 2. A setting for the private CA of Valkey in user-service and notification-service.
 3. An alert that is seen to fire on a real cluster.
-4. A drill with the values of test. The drills use those of prod; one broker and single Valkey pods
-   were only rendered, never started.
+4. A drill with the values of test. They were started once by hand on 2026-12-27 (`docs/kafka.md`,
+   "Drills"); the drills use those of prod.
 5. The unread counts of notification-service. It writes them to `notifications`, which belongs to
    user-service, and a grant never gives `Write`. Without a decision the history works, but every
    unread count is refused. **The owner decides:** a topic of its own (`notification.` belongs to
    the service already), which its code must support, or a grant that may write.
    S17.3 plans that write, so it cannot be delivered as written today. Once the counts may be
    written, record what a loss of Kafka costs, because they go through no outbox.
-6. The second Application `<service>-kafka`, its order before the pods of the service, and
-   lifting TN001. Then TN016 must also require `vilna-kafka-tenant` for a service with
-   `kafka: true`; today only a unit test keeps the policy on.
+6. The order of the second Application before the pods of the service. The Application itself
+   (ApplicationSet `services-kafka`) exists since 2026-12-27, TN001 accepts `kafka: true`, and TN016
+   requires `vilna-kafka-tenant` for it.
 7. The exception of `vilna-kafka-tenant` for observability checks only the kind and the name of the
    Role and RoleBinding `kube-state-metrics`. It should also check their rules and subject, with a
    refused case in the drill. Until then PT015 pins them.

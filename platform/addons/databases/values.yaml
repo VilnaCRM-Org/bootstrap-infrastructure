@@ -53,7 +53,11 @@ databases:
     pooled: true
     direct: 5
     encryptedPassword: ""
-  # Advisory locks and LISTEN need a session, so the gateway never uses the Pooler.
+    copy:
+      secret: pg-role-core
+      encryptedPassword: ""
+  # Advisory locks and LISTEN need a session, so the gateway never uses the Pooler. It has no
+  # copy here: Traefik can read the Secrets of its namespace (docs/databases.md, ADR-52).
   gateway:
     namespace: api-gateway
     pooled: false

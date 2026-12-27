@@ -6,8 +6,9 @@
 # with the script of the platform. The project of Argo CD limits only the kinds.
 # Argo CD writes the tracking id itself and overwrites one from a chart. An object that
 # Argo CD writes without one counts as foreign. This policy always refuses: it has no
-# Audit mode, because `kafka: true` in the catalog depends on it (TN001). A client gets it
+# Audit mode, because `kafka: true` in the catalog depends on it (TN016). A client gets it
 # switched off: it would refuse a Kafka of the client in a namespace with this name.
+# The rules of the Role sealed-secrets-unseal are not checked here: PT015 pins them.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -63,6 +64,13 @@ spec:
         variables.kind in ['rbac.authorization.k8s.io/roles',
         'rbac.authorization.k8s.io/rolebindings'] &&
         object.metadata.name == 'kube-state-metrics') ||
+        (variables.application == 'sealed-secrets' && request.namespace == 'kafka-test' &&
+        object.metadata.name == 'sealed-secrets-unseal' &&
+        (variables.kind == 'rbac.authorization.k8s.io/roles' ||
+        (variables.kind == 'rbac.authorization.k8s.io/rolebindings' &&
+        object.roleRef.kind == 'Role' && object.roleRef.name == 'sealed-secrets-unseal' &&
+        has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' &&
+        s.name == 'sealed-secrets-controller' && s.namespace == 'sealed-secrets')))) ||
         variables.service != '' && (
         (variables.kind in ['/configmaps', 'batch/jobs'] &&
         object.metadata.name == variables.provision) ||

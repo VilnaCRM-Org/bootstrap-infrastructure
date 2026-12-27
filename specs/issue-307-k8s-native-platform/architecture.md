@@ -257,6 +257,8 @@ One CloudNativePG cluster per environment holds every database. In prod it has t
 
 ### PostgreSQL 19 gate and the `pg_upgrade` path
 
+**No longer used.** The owner decided on 2026-12-27 that prod starts on the newest release of 19 without waiting for 19.1: [PostgreSQL 19 in prod](../../docs/databases.md#postgresql-19-in-prod).
+
 ```mermaid
 flowchart TD
   A["P0 to P3: local, CI and test on PostgreSQL 19 with CNPG 1.31"] --> B{"At prod data move (P3): 19.1 or later released AND CNPG 1.31 stable?"}
@@ -750,6 +752,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 - Status: Accepted (version 1.0 of the strategy).
 - Context: PostgreSQL 19 was released on 19 November 2026; prod data moves in P3 (§3.2, R40).
 - Decision: 19 in local, CI and test from P0; prod 19 only when 19.1 and CNPG 1.31 stable; otherwise prod 18 then `pg_upgrade`.
+- Changed: The owner decided on 2026-12-27 that prod starts on the newest release of 19 without waiting for 19.1: [PostgreSQL 19 in prod](../../docs/databases.md#postgresql-19-in-prod).
 - Consequences: a possible in-place major upgrade with restore drills.
 - Rejected: PostgreSQL 18 as the plan of record.
 

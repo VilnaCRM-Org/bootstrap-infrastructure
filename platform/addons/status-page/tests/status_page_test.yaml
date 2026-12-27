@@ -11,7 +11,7 @@ tests:
     values: [../values.yaml, ../values-test.yaml]
     template: templates/rbac.yaml
     asserts:
-      - hasDocuments: {count: 8}
+      - hasDocuments: {count: 10}
   - it: renders nothing with the committed values of prod
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
@@ -63,7 +63,7 @@ tests:
           path: spec.template.spec.containers[0].env
           content:
             name: STATUS_NAMESPACES
-            value: argocd crm-test edge holding-page website-test
+            value: argocd crm-test edge holding-page user-service-test website-test
   - it: admits only the connector and reaches only the DNS, the API server and vmalert
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}
@@ -117,6 +117,10 @@ tests:
           path: rules
           content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list]}
         documentIndex: 6
+      - contains:
+          path: rules
+          content: {apiGroups: [argoproj.io], resources: [rollouts], verbs: [list]}
+        documentIndex: 8
       - lengthEqual: {path: rules, count: 3}
         documentIndex: 2
       - lengthEqual: {path: rules, count: 3}

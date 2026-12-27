@@ -37,10 +37,10 @@
 | `ghcr.io/twin/gatus` | v5.38.0 | Apache-2.0 | no: Uptime page of our own domains |
 | `quay.io/argoproj/argo-rollouts` | v1.10.2 | Apache-2.0 | yes |
 | `quay.io/argoproj/argocd` | v3.6.3 | Apache-2.0 | no: A client uses Helm or its own Argo CD |
-| `quay.io/jetstack/cert-manager-acmesolver` | v1.21.3 | Apache-2.0 | yes |
-| `quay.io/jetstack/cert-manager-cainjector` | v1.21.3 | Apache-2.0 | yes |
-| `quay.io/jetstack/cert-manager-controller` | v1.21.3 | Apache-2.0 | yes |
-| `quay.io/jetstack/cert-manager-webhook` | v1.21.3 | Apache-2.0 | yes |
+| `quay.io/jetstack/cert-manager-acmesolver` | v1.21.4 | Apache-2.0 | yes |
+| `quay.io/jetstack/cert-manager-cainjector` | v1.21.4 | Apache-2.0 | yes |
+| `quay.io/jetstack/cert-manager-controller` | v1.21.4 | Apache-2.0 | yes |
+| `quay.io/jetstack/cert-manager-webhook` | v1.21.4 | Apache-2.0 | yes |
 | `quay.io/mittwald/kubernetes-replicator` | v2.12.6 | Apache-2.0 | yes |
 | `registry.k8s.io/kube-state-metrics/kube-state-metrics` | v2.20.0 | Apache-2.0 | yes |
 | gateway-api (definitions) | - | Apache-2.0 | yes |

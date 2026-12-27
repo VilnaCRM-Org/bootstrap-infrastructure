@@ -10,8 +10,8 @@
 ## Result
 
 1. **CloudNativePG 1.31 with PostgreSQL 19.0 passes every case of E25 that this repository
-   decides.** The services are not all on PostgreSQL 19 yet (S25.5). Prod still waits for
-   19.1 by the rule of the plan.
+   decides.** The services are not all on PostgreSQL 19 yet (S25.5). Prod no longer waits
+   for 19.1: the owner decided on 2026-12-27 that it starts on 19.0.
 2. **The pgBackRest plugin fails on PostgreSQL 19.** Both published sidecar images refuse the
    server version. It works on PostgreSQL 18.
 3. **The Barman Cloud plugin passes on PostgreSQL 19**, including a restore to a timestamp.
@@ -37,9 +37,9 @@ failures are the result.
 
 The first runs used the manifests of the vendors. The last ones used
 `platform/addons/databases` as it was before the reviews, with its own RBAC and network
-policies, plain Secrets and one more policy for the local store. The helper scripts are
-not committed; S25.1, S25.2 and S25.3 ask for them in the repository, so the maintainers accept that
-difference when they close these stories.
+policies, plain Secrets and one more policy for the local store. The helper scripts of
+these runs were not committed. Since 2026-12-27 `scripts/platform_databases_e2e.py` repeats the
+cases of S25.1 to S25.3 in CI ([Drills](../../docs/databases.md#drills)).
 
 ## E25: cluster, logins, Pooler, sizing
 
@@ -54,7 +54,7 @@ difference when they close these stories.
 | S25.3 prepared statements | Pass | `pgbench -M prepared` through the Pooler without an error; `max_prepared_statements=200` |
 | S25.4 sizing | Pass | `scripts/platform_databases.py size`, below |
 | S25.5 fallback to 18 | Pass | 18.7 upgraded in place to 19.0 in 42 s with one instance; 200,000 rows, the same sum, checksums on |
-| S25.5 files of the services | **Open** | user-service has PostgreSQL 19, api-gateway still 16, core-service is on MongoDB; the CI check for it does not exist |
+| S25.5 files of the services | **Open** | user-service has PostgreSQL 19, api-gateway still 16, core-service is on MongoDB. The check exists since 2026-12-27 (`platform_databases.py versions`); this repository runs it, the services do not yet |
 
 Timeouts in `options` of the connection string reach the server through the Pooler
 (`statement_timeout` was `1234ms` on both ways), although PgBouncer lists `options` under
@@ -196,8 +196,8 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 
 | Decision | Recommendation |
 | --- | --- |
-| Backup plugin (S31.5) | Barman Cloud. It adds a Python program (barman-cloud) to the sidecar, so the language policy (NFR-32) needs an exception, as S31.4 foresees. pgBackRest leaves the component table |
-| PostgreSQL in prod (S2.9) | 19.1 when it is out, else 18.7. 19.0 does not render in prod |
+| Backup plugin (S31.5) | Barman Cloud. It adds a Python program (barman-cloud) to the sidecar, so the language policy (NFR-32) needs an exception, as S31.4 foresees. pgBackRest leaves the component table. On 2026-12-27 the owner asked for open source only. Barman is: GPL-3.0-only, and the plugin around it Apache-2.0. So Barman stays |
+| PostgreSQL in prod (S2.9) | **Decided by the owner on 2026-12-27:** the newest release of 19, from the start. That is 19.0 now, and 19.1 when it is out. Before, the recommendation was to wait for 19.1 or to start on 18.7. What the owner accepts: [PostgreSQL 19 in prod](../../docs/databases.md#postgresql-19-in-prod) |
 | Kubernetes version | CloudNativePG 1.31 supports 1.35 to 1.37 and lists 1.34 as tested only. Nothing failed on 1.34; plan the k3s update before prod data moves |
 
 ## What the plan says and what is true now

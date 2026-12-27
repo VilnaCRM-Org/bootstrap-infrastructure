@@ -1,0 +1,41 @@
+suite: Role of the release report in argocd
+templates:
+  - charts/argo-cd/templates/extra-manifests.yaml
+tests:
+  - it: gives the report no right with the values of test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - notEqual: {path: metadata.name, value: release-report-reader}
+  - it: gives the report no right with the values of prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - notEqual: {path: metadata.name, value: release-report-reader}
+  - it: grants only to read the named Applications
+    values: [../values.yaml]
+    set: {argo-cd.releaseReport.applications: [user-service-test]}
+    asserts:
+      - hasDocuments: {count: 2}
+      - documentIndex: 0
+        isKind: {of: Role}
+      - documentIndex: 0
+        equal:
+          path: metadata
+          value: {name: release-report-reader, namespace: argocd}
+      - documentIndex: 0
+        equal:
+          path: rules
+          value:
+            - apiGroups: [argoproj.io]
+              resources: [applications]
+              resourceNames: [user-service-test]
+              verbs: [get]
+      - documentIndex: 1
+        isKind: {of: RoleBinding}
+      - documentIndex: 1
+        equal:
+          path: roleRef
+          value: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: release-report-reader}
+      - documentIndex: 1
+        equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: release-report, namespace: release-report}]

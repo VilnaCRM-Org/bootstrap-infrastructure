@@ -64,6 +64,9 @@ of GitHub, so **a 403 is possible there, and only the first run can show it.**
 The monitor says who it is: `VilnaCRM-Uptime/1.0 (+https://uptime.vilnacrm.com)`. It does
 not pretend to be a browser. A refusal is shown as a failed check, never as healthy.
 
+On 2026-12-27 the owner decided to turn Bot Fight Mode off for prod
+([steps](edge-and-logs.md#bot-fight-mode-of-prod)). Once that is done, a 403 has another reason.
+
 If it happens, do not switch off a protection of Cloudflare for it. Look in the Cloudflare
 dashboard at Security, Events of `vilnacrm.com`, filter by the User-Agent and read which
 service blocked it. What to do then is a decision of the owner.
@@ -223,8 +226,8 @@ mistake.
 
 So `noindex` and the other headers of the proxy arrive unchanged. The code does not show what
 somebody set in the dashboard by hand (Cache Rules, Redirect Rules, Page Rules, Workers Routes), so
-the owner looks there once, in the steps below. Bot Fight Mode counts for the whole zone. It can add
-its script to the page, and it can refuse the site probe on GitHub with a 403.
+the owner looks there once, in the steps below. Bot Fight Mode counts for the whole zone. While
+it is on, it can add its script to the page, and it can refuse the site probe on GitHub with a 403.
 
 ### The risk of the parent domain
 

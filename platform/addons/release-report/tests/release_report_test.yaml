@@ -1,0 +1,119 @@
+suite: release report
+templates:
+  - templates/configmap.yaml
+  - templates/deployment.yaml
+  - templates/httproute.yaml
+  - templates/networkpolicy.yaml
+  - templates/rbac.yaml
+  - templates/service.yaml
+  - templates/serviceaccount.yaml
+tests:
+  - it: renders nothing with the committed values of test
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed values of prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing with the committed local values
+    values: [../values.yaml, ../values-local.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: answers one exact path on the host of the website of prod
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/httproute.yaml
+    asserts:
+      - equal: {path: spec.hostnames, value: [vilnacrm.com]}
+      - equal: {path: "spec.parentRefs[0].sectionName", value: apex}
+      - equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path: {type: Exact, value: /platform/release/user-service.json}
+                  method: GET
+              backendRefs:
+                - {group: "", kind: Service, name: release-report, port: 80, weight: 1}
+  - it: gives only the reporter the token, and only the server a port
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - lengthEqual: {path: spec.template.spec.containers, count: 2}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: token, mountPath: /var/run/secrets/release-report, readOnly: true}
+      - notExists: {path: "spec.template.spec.containers[0].ports"}
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - {name: REPORT_SERVICES, value: user-service}
+            - {name: REPORT_ENVIRONMENT, value: test}
+            - {name: REPORT_INTERVAL_SECONDS, value: "30"}
+      - equal:
+          path: spec.template.spec.containers[1].volumeMounts
+          value:
+            - {name: config, mountPath: /etc/static-web-server, readOnly: true}
+            - {name: report, mountPath: /public, readOnly: true}
+      # The page `/` does not exist, so the probe asks for the health of the server.
+      - equal: {path: "spec.template.spec.containers[1].readinessProbe.httpGet.path", value: /health}
+  - it: admits only Traefik and reaches only the DNS and the API server
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: spec.podSelector, value: {}}
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels: {kubernetes.io/metadata.name: edge}
+                  podSelector:
+                    matchLabels: {app.kubernetes.io/name: traefik}
+              ports: [{protocol: TCP, port: 8080}]
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal:
+          path: spec.egress[1]
+          value:
+            to: [{ipBlock: {cidr: 10.89.1.1/32}}]
+            ports: [{protocol: TCP, port: 6443}]
+  - it: only lists the pods of each service, in the namespace of the environment
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - documentIndex: 1
+        equal: {path: metadata.namespace, value: user-service}
+      - documentIndex: 1
+        equal:
+          path: rules
+          value: [{apiGroups: [""], resources: [pods], verbs: [list]}]
+      - documentIndex: 2
+        equal: {path: metadata.namespace, value: user-service}
+      - documentIndex: 2
+        equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: release-report, namespace: release-report}]
+  - it: refuses another environment
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, environment: local}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: environment must be test or prod}
+  - it: refuses to run without a service
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, services: []}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: services must name at least one service}
+  - it: refuses a name that is no service
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, services: ["../x"]}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorPattern: is no name of a service}

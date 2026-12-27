@@ -115,7 +115,8 @@ What the check cannot see:
 
 `.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
 works for one service. The CRM has its own schedule, its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
-environment ([CRM launch](crm-launch.md)). This page describes the website. It decides
+environment ([CRM launch](crm-launch.md)). user-service has [other gates](#a-service-without-a-public-page). This page
+describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
 no key. The job `promote` starts only for a release that passes; see [How prod moves](#how-prod-moves).
 
@@ -180,6 +181,28 @@ input, variable or label changes the time. A read that fails is no answer: the l
 row fails the run. Right before the write the job `promote` asks again and refuses when the branch exists. From then on
 every promotion needs the 2 hours.
 
+### A service without a public page
+
+user-service has no public page of its own. Everything on this page is the same for it, except:
+
+| Subject | Website and CRM | user-service |
+| --- | --- | --- |
+| What runs | `/version.json` on its hosts | The [release report](release-report.md) on the host of the website. It names the image digest, and the run finds the commit in the release records. One image counts only when its whole deployment ended well, in test with the smoke test after the sync |
+| Gates of the chart | Weights by traffic, `minRequestRate` | No visitor reaches it, so the canary is judged by queries about its pods. The chart needs in test **and** prod: the Rollout and its analysis on, `analysis.smoke.provider: prometheus` with an address, steps that begin with a weight, end with an analysis right before `setWeight: 100` and take at most 40 minutes. In prod both `canary-smoke` and `canary-health`, in test the smoke test after the sync |
+| Availability record | Not needed | `deploy/flags/availability-record.yaml` in the service must say `signed: true` with `signed_by` and a `signed_at` that is not in the future, in the released commit **and** on `main` now. Without it nothing is promoted (S14.13 of the plan) |
+| Switch | `PROMOTION_AUTOMATION_ENABLED`, `CRM_PROMOTION_AUTOMATION_ENABLED` | `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` |
+| Start | A schedule, and the end of a `Release PR` run | The end of a `Release PR` run, or by hand with `service` `user-service`. No schedule yet |
+
+The workflow checks that the record is signed, not who signed it. That is the review of the pull request in the service,
+so the ruleset there must require the owner for this file. To take a signature back, set `signed: false` on `main`: this
+stops the next promotion, and it does not remove what runs.
+
+`service-rollback.yml` works the same for it. The records of prod decide, and no public page is asked.
+
+**An aborted canary takes the whole hour of the watch.** The workers of user-service have no canary and keep the new
+image, so two images run until the watch ends with `unfinished` and puts the old release back. No visitor is on the new
+version of the web pods meanwhile.
+
 ## How prod moves
 
 `deploy/prod` in the service repository holds one file, `deploy/chart/release.yaml`. It has no history of `main` and no
@@ -200,7 +223,7 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
+| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`, for user-service `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
 lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads

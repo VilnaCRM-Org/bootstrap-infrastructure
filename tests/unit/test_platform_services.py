@@ -28,6 +28,7 @@ from test_platform_tree_support import (
 
 WEBSITE = "platform/tenancy/tenants/website.yaml"
 APPSET = "platform/applicationsets/services.yaml"
+KAFKA_APPSET = "platform/applicationsets/services-kafka.yaml"
 ON = {"test": True, "prod": False}
 BOTH = {"test": True, "prod": True}
 
@@ -65,6 +66,7 @@ def findings(root: Path, docs: dict[str, list[Any]] | None = None) -> list[str]:
 
 def test_the_committed_objects_are_the_expected_ones() -> None:
     assert load(ROOT, APPSET) == tps.expected_appset()
+    assert load(ROOT, KAFKA_APPSET) == tps.expected_kafka_appset()
     assert load(ROOT, WEBSITE)["tenant"]["deploy"] == {"test": True, "prod": True}
     crm = load(ROOT, "platform/tenancy/tenants/crm.yaml")["tenant"]["deploy"]
     assert crm == {"test": True, "prod": True}
@@ -354,6 +356,12 @@ def test_tn015_the_set_exists_once_and_in_its_file(site: Path) -> None:
     assert findings(site) == want
     (site / APPSET).write_text(text)
     assert findings(site) == want
+    (site / "platform/applicationsets/other.yaml").unlink()
+    (site / KAFKA_APPSET).unlink()
+    assert findings(site) == [
+        "TN015 platform/applicationsets services-kafka: ApplicationSet services-kafka "
+        f"must exist once, in {KAFKA_APPSET}"
+    ]
 
 
 # The deploy switch
@@ -385,12 +393,69 @@ def test_tn001_the_switch_is_optional_and_other_keys_are_not(site: Path) -> None
     assert any("and optionally deploy" in item for item in findings(site))
 
 
-def test_tn001_prod_needs_test_and_kafka_needs_its_own_application() -> None:
+def test_tn001_prod_needs_test() -> None:
     problems = tps.deploy_problems({"deploy": {"test": False, "prod": True}})
     assert [path for path, _message in problems] == ["tenant.deploy.prod"]
-    problems = tps.deploy_problems({"deploy": ON, "kafka": True})
-    assert "S5.3" in problems[0][1]
-    assert tps.deploy_problems({"deploy": BOTH, "kafka": False}) == []
+    assert tps.deploy_problems({"deploy": BOTH, "kafka": True}) == []
+
+
+def test_tn016_a_service_with_kafka_also_needs_its_policy(site: Path) -> None:
+    deploy(site, ON)
+    add_policy_addon(site)
+    assert findings(site, {"test": ENFORCED}) == []
+    edit(site, WEBSITE, lambda data: data["tenant"].update(kafka=True))
+    found = [item for item in findings(site, {"test": ENFORCED}) if "TN016" in item]
+    assert len(found) == 1 and "['vilna-kafka-tenant'] with Deny in test" in found[0]
+    closed = [policy(tps.KAFKA_POLICY), binding(tps.KAFKA_POLICY, "Deny")]
+    render = {"test": [*ENFORCED, *closed]}
+    assert not [item for item in findings(site, render) if "TN016" in item]
+
+
+def test_the_application_of_kafka_differs_only_where_it_must() -> None:
+    """S5.3: the policy and the chart read the names, the option protects the rest."""
+    services, kafka = tps.expected_appset(), tps.expected_kafka_appset()
+    spec, other = (doc["spec"]["template"]["spec"] for doc in (services, kafka))
+    assert other["source"] == spec["source"]
+    assert "ignoreDifferences" not in other
+    assert other["syncPolicy"]["automated"] == {"prune": True, "selfHeal": True}
+    assert "FailOnSharedResource=true" in other["syncPolicy"]["syncOptions"]
+    keys = [
+        item["key"]
+        for item in kafka["spec"]["generators"][0]["matrix"]["generators"][0][
+            "selector"
+        ]["matchExpressions"]
+    ]
+    assert keys == ["tenant.deploy.ENV", "tenant.kafka"]
+    drill = load(ROOT, "tests/fixtures/platform/tenancy/apps/t34.yaml")["spec"]
+    assert drill["syncPolicy"] == other["syncPolicy"]
+
+
+@pytest.mark.parametrize(
+    ("tenant", "gateway", "env", "want"),
+    [
+        ("user-service", False, "test", "user-service-test-kafka"),
+        ("user-service", False, "prod", "user-service-kafka"),
+        ("api-gateway", True, "test", "api-gateway-service-test-kafka"),
+        ("api-gateway", True, "prod", "api-gateway-service-kafka"),
+    ],
+)
+def test_the_name_of_the_application_of_kafka(
+    tenant: str, gateway: bool, env: str, want: str
+) -> None:
+    def fill(text: str) -> str:
+        """The three constructs that the names use; Argo CD runs them in the e2e."""
+        text = text.replace("{{ .tenant.name }}", tenant)
+        text = text.replace(
+            '{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}',
+            "-service" if gateway else "",
+        )
+        return text.replace(tps.TEST_SUFFIX, "" if env == "prod" else "-test")
+
+    assert fill(tps.KAFKA_APPLICATION) == want
+    assert fill(tps.KAFKA_NAMESPACE) == ("kafka" if env == "prod" else "kafka-test")
+    projects = tpt.tenant_projects(tenant, True)
+    project = tps.expected_kafka_appset()["spec"]["template"]["spec"]["project"]
+    assert fill(project) in projects
 
 
 def test_tn016_no_service_is_deployed_without_the_policies(site: Path) -> None:
@@ -448,15 +513,17 @@ def test_tn016_the_real_addon_passes_only_with_deny() -> None:
         return run
 
     for env in tps.DEPLOY_ENVS:
-        assert tps.enforced_policies(ROOT, env, render("Audit", "Audit")) == set()
+        always = {tps.KAFKA_POLICY}
+        assert tps.enforced_policies(ROOT, env, render("Audit", "Audit")) == always
         found = tps.enforced_policies(ROOT, env, render("Deny", "Deny"))
-        assert found == set(tps.REQUIRED_POLICIES)
+        assert found == set(tps.KNOWN_POLICIES)
         # Each switch alone leaves the other policies open, so it is not enough.
         load = {"vilna-tenancy-load-jobs", "vilna-tenancy-load-cronjobs"}
         images = {"vilna-tenancy-images", *load}
-        assert tps.enforced_policies(ROOT, env, render("Audit", "Deny")) == images
+        found = tps.enforced_policies(ROOT, env, render("Audit", "Deny"))
+        assert found == images | always
         found = tps.enforced_policies(ROOT, env, render("Deny", "Audit"))
-        assert found == set(tps.REQUIRED_POLICIES) - images
+        assert found == set(tps.KNOWN_POLICIES) - images
 
 
 def test_tn016_a_failed_render_is_a_finding(site: Path) -> None:
