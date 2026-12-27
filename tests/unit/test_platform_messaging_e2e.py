@@ -94,7 +94,10 @@ class Cluster:
             (r"counts", "counts 6000 0 1 0"),
             (r"wc -l", lambda _c: next(self.outbox)),
             (r"grep '\^event-'", "\n".join(f"event-{n}" for n in range(10))),
-            (r"must-fail", "org.apache.kafka.common.errors.TimeoutException: x"),
+            (
+                r"must-fail.*enable\.idempotence=false",
+                "org.apache.kafka.common.errors.TimeoutException: x",
+            ),
             (
                 r"properties acks=all.*anonymous|/client/anonymous",
                 "WARN Bootstrap broker kafka:9093 (id: -1) disconnected",

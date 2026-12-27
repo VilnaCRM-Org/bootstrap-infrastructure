@@ -767,9 +767,11 @@ def quorum_drill(run: Run) -> None:
         return not any(run.attempt(*argv)[0] for argv in pods)
 
     wait_for(run, "the stop of two brokers", alone, 200)
-    _done, text = run.shell(
-        "user-service", KAFKA_CLIENT, produce(STREAM, "user-service", "must-fail")
-    )
+    # An idempotent producer asks the controllers for its ID first. Without their
+    # majority it asks for ever, and closing it waits just as long.
+    write = produce(STREAM, "user-service", "must-fail")
+    write += " --command-property enable.idempotence=false"
+    _done, text = run.shell("user-service", KAFKA_CLIENT, write)
     failed = re.search(r"(\w+Exception)", text)
     expect(failed is not None, f"a write succeeded with one broker: {text[-1500:]}")
     start = run.now()
