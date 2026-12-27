@@ -166,6 +166,11 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon release-report",
+      "matchDepTypes": ["release-report"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon status-page",
       "matchDepTypes": ["status-page"],
       "matchFileNames": ["platform/versions.yaml"]

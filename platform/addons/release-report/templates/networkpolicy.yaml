@@ -1,0 +1,28 @@
+{{- if .Values.enabled }}
+# Everything is denied but these paths: Traefik reads the files, and the reporter reads the
+# API server. Kubelet probes come from the node, which kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: release-report
+  labels:
+    {{- include "release-report.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.gateway.namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    {{- include "platform.apiServerEgress" . | nindent 4 }}
+{{- end }}

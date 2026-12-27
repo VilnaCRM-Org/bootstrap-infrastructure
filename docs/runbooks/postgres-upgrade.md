@@ -1,8 +1,8 @@
 # Upgrade PostgreSQL from 18 to 19 in place
 
-For stories S2.9 (dry run outside prod) and S2.11 (prod). Only needed when prod data moved to 18
-because 19.1 was not out ([the rule](../databases.md#postgresql-19-in-prod)). If prod started on
-19, record S2.11 as not applicable.
+The general way to a new major version, written and drilled with 18 and 19. **No cluster needs it
+now:** test and prod start on 19 ([decision](../databases.md#postgresql-19-in-prod)), so S2.11 is not
+applicable. For a later step, for example from 19 to 20, read the numbers one higher.
 
 The operator runs `pg_upgrade` when the major version of the image changes. The services are down
 until it has finished. No restore crosses the upgrade: a time before it needs the image and the
@@ -10,7 +10,7 @@ archive of 18.
 
 ## Before
 
-1. The gate is met: 19.1 or later is released and CloudNativePG supports it.
+1. The new version is released, CloudNativePG supports it, and the owner has decided to take it.
 2. The same upgrade has passed with the same images outside prod. Test starts on 19 and cannot go
    back to 18, so use a throwaway cluster that starts on 18, as in the
    [drill](../../specs/issue-328-databases-spike/drill-record.md).

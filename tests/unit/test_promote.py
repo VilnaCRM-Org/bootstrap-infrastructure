@@ -15,6 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import _dark_gate as dg  # noqa: E402
 import _release_origin as ro  # noqa: E402
 import _release_signatures as sig  # noqa: E402
 import _site_probe as probe  # noqa: E402
@@ -24,6 +25,7 @@ import promote as pm  # noqa: E402
 import release_record as rr  # noqa: E402
 from _release_http import HttpError, NotTextError  # noqa: E402
 
+SERVICE = "website"
 REPO = "VilnaCRM-Org/website"
 C1, C2, C3, C4 = ("1" * 40, "2" * 40, "3" * 40, "4" * 40)
 ORDER = [C1, C2, C3, C4]
@@ -51,7 +53,7 @@ FILES = {
 
 def record(sha: str, image: str = "b") -> rr.ReleaseRecord:
     digest = "sha256:" + "c" * 64
-    return rr.ReleaseRecord("website", sha, "sha256:" + image * 64, "1.2.3", digest)
+    return rr.ReleaseRecord(SERVICE, sha, "sha256:" + image * 64, "1.2.3", digest)
 
 
 class FakeGitHub:
@@ -67,6 +69,8 @@ class FakeGitHub:
         }
         self.source = [*ORDER]
         self.chart: dict[str, str] = dict(FILES)
+        # The availability record at the release and on main.
+        self.signed: dict[str, str] = {}
         self.issues: list[dict[str, int]] = []
         self.events: list[dict[str, Any]] = []
         self.merged = "1970-01-12T13:46:40Z"  # NOW
@@ -89,6 +93,9 @@ class FakeGitHub:
 
     def file(self, repo: str, path: str, commit: str) -> tuple[str, str] | None:
         assert repo == REPO
+        if path == dg.RECORD_PATH:
+            place = "main" if commit == self.commit("main", 0) else "release"
+            return (self.signed[place], "blob") if place in self.signed else None
         if path == rr.RELEASE_PATH:
             branch = "main" if commit[0] == "a" else "deploy/prod"
             text = self.history[branch][int(commit[1:], 16)]
@@ -133,7 +140,7 @@ class FakeGitHub:
 
     def _own(self, tail: str) -> Any:
         if tail.startswith("actions/artifacts?"):
-            query = "?name=promotion-state-website&per_page=100&page="
+            query = f"?name=promotion-state-{SERVICE}&per_page=100&page="
             page = int(tail.removeprefix(f"actions/artifacts{query}"))
             return {"artifacts": self.artifacts[(page - 1) * 100 : page * 100]}
         if tail.startswith("compare/"):
@@ -202,9 +209,11 @@ class World:
 
     def deploy(self, test: str) -> None:
         """Write the tenant catalog."""
-        catalog = self.root / "platform/tenancy/tenants/website.yaml"
+        catalog = self.root / f"platform/tenancy/tenants/{SERVICE}.yaml"
         catalog.parent.mkdir(parents=True, exist_ok=True)
-        catalog.write_text(TENANT.format(test), encoding="utf-8")
+        catalog.write_text(
+            TENANT.format(test).replace("website", SERVICE), encoding="utf-8"
+        )
 
     def _client(self, token: str, _opener: Any) -> Any:
         self.github.token = token
@@ -226,7 +235,7 @@ class World:
     def run(self, command: str = "select") -> int:
         (self.root / "output").unlink(missing_ok=True)
         (self.root / "plan.json").unlink(missing_ok=True)
-        argv = ["--root", str(self.root), command, "--service", "website"]
+        argv = ["--root", str(self.root), command, "--service", SERVICE]
         argv += ["--github-output", str(self.root / "output")]
         if command == "select":
             state = str(self.root / "state.json")
@@ -413,6 +422,101 @@ def test_two_artifacts_of_one_commit_are_unclear(world: World) -> None:
     world.serve(C2)
     assert world.serve(C3, runs=9) is None
     assert "main names several artifacts for it" in world.text
+
+
+# A service without a public page
+
+DARK = """
+rollout:
+  enabled: true
+  canary:
+    steps:
+      - setWeight: 50
+      - analysis: canary-smoke
+      - analysis: canary-health
+      - setWeight: 100
+analysis:
+  enabled: true
+  smoke: {provider: prometheus}
+  prometheus: {address: "http://metrics:8428"}
+gate: {enabled: true, lanes: {smoke: {enabled: true}}}
+"""
+SIGNED = "signed: true\nsigned_by: Kravalg\nsigned_at: 1970-01-02\n"
+
+
+@pytest.fixture
+def dark(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
+    """user-service, which the report shows and no page."""
+    monkeypatch.setitem(globals(), "SERVICE", "user-service")
+    monkeypatch.setitem(globals(), "REPO", "VilnaCRM-Org/user-service")
+    world.deploy("false")
+    github = world.github
+    lines = github.history["main"]
+    lines[:] = [record(item).render() for item in (C3, C2, C1)]
+    github.chart = {**dict.fromkeys(FILES, "{}"), "values.yaml": DARK}
+    github.signed = {"main": SIGNED, "release": SIGNED}
+
+    def running(_opener: Any, service: str, env: str, records: Any, now: Any) -> Any:
+        assert (service, env, now()) == ("user-service", "test", world.now + 0.5)
+        assert {item.source_sha for item in records} <= {*ORDER, C4}
+        if world.serves is None:
+            raise probe.StateError("no report")
+        return set(world.serves.split())
+
+    def check_route(root: Path, env: str) -> None:
+        assert (root, env) == (world.root, "test")
+
+    monkeypatch.setattr(pm, "running", running)
+    monkeypatch.setattr(pm, "check_route", check_route)
+    monkeypatch.setattr(pm, "observe", None)
+    return world
+
+
+def test_a_service_without_a_page_soaks_by_its_report(dark: World) -> None:
+    assert dark.serve(C2) is None
+    assert dark.serve(None) is None
+    assert "test is not healthy: no report" in dark.text
+    # A canary is two versions at once and does not count.
+    assert dark.serve(f"{C2} {C3}") is None
+    assert "several commits answer" in dark.text
+    assert dark.serve(C3, runs=8) is None
+    assert "healthy for 105 of 120 minutes" in dark.text
+    assert dark.serve(C3) == C3
+    (call,) = dark.verifier.calls
+    assert call[:3] == ("user-service", C3, "ghcr.io/vilnacrm-org/user-service")
+
+
+@pytest.mark.parametrize("place", ["main", "release"])
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [(None, "is missing at"), ("signed: false", "is not signed at")],
+)
+def test_without_a_signed_availability_record_nothing_is_promoted(
+    dark: World, place: str, text: str | None, reason: str
+) -> None:
+    del dark.github.signed[place]
+    if text is not None:
+        dark.github.signed[place] = text
+    assert soaked(dark) is None
+    commit = C3 if place == "release" else dark.github.commit("main", 0)
+    want = f"the availability record {dg.RECORD_PATH} {reason} {commit}"
+    assert want in dark.text and dark.verifier.calls == []
+    # The time in test still counts once the record is signed.
+    dark.github.signed[place] = SIGNED
+    assert dark.serve(C3) == C3
+
+
+def test_the_chart_of_a_service_without_a_page_must_run_its_checks(
+    dark: World,
+) -> None:
+    dark.github.chart["values-prod.yaml"] = "analysis: {enabled: false}"
+    assert soaked(dark) is None
+    assert "the canary analysis is off in prod" in dark.text
+
+
+def test_a_site_needs_no_availability_record(world: World) -> None:
+    assert world.github.signed == {}
+    assert soaked(world) == C3
 
 
 # The other gates

@@ -2,11 +2,11 @@ apiVersion: v2
 name: cert-manager
 description: cert-manager and its issuers (S4.3 and S4.11, issues 421 and 429). Umbrella over the vendored upstream cert-manager chart pinned in platform/versions.yaml.
 type: application
-version: 1.21.3
+version: 1.21.4
 annotations:
-  vilnacrm.io/upstream-sha256: 9ec67938b2981d8b333af61b3fcf53e26b4f6f5deb7ccda3de4ea116bb373a17
+  vilnacrm.io/upstream-sha256: 5c5c7bc9ef81192ea5b4e3f32cf5d1524557d39c26b86ef4f3ebd96429750ae2
 dependencies:
   - name: cert-manager
-    version: v1.21.3
+    version: v1.21.4
     repository: https://charts.jetstack.io
     condition: enabled

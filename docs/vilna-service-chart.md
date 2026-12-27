@@ -8,7 +8,7 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.12.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.13.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
@@ -17,7 +17,8 @@ absolute limits for a canary and `canary.fastRollbackMinutes`, 0.9.0 added `kafk
 class `databases` to the namespace `databases` in test too, and 0.12.0 adds, all off by
 default, the egress classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)),
 `contentSmoke` (S36.2, S36.4), the shadow canary (S37.7), a migration Job, workers and a
-flags ConfigMap (S7.5) and the route registration (S7.7). A published version never
+flags ConfigMap (S7.5) and the route registration (S7.7). 0.13.0 sets
+`followRedirects: false` in the ServiceMonitor. A published version never
 changes.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
@@ -1252,8 +1253,7 @@ change its own chart: the Job compares every line with
 admits no other Job. To see before a release whether a foreign topic is granted, pass the key
 `grants` of that file as `kafka.grants`.
 
-The real catalog refuses `kafka: true` (TN001) until Kafka is switched on, so no service can
-use this in test or prod yet.
+No tenant has `kafka: true` yet, and Kafka is off. [Kafka](kafka.md#turn-it-on) has the order.
 
 ## Publish and consume the library chart (S7.11)
 
@@ -1332,19 +1332,26 @@ cosign on the runner.
 | Version | Digest | State |
 | --- | --- | --- |
 | 0.7.0 | `sha256:286aa4e4e4699dbdbaa4625bc80c5897672bc3ea8383620dbe90a446ee87e41d` | The first one; signed, and the package is public |
-| 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one; 0.12.0 is published by the merge that adds it, and its digest comes here after that |
-| 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The current one |
-| 0.9.0 | In the summary of the publish job after the merge | Adds `kafka` |
-| 0.9.1 | published by the merge | Only for a service with the class `databases`; the others need no upgrade |
+| 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The one of the website and the CRM |
+| 0.9.0 | `sha256:df92899a9707d96e6ab42e6a4e88a7c472ee6a54dee3e235fccc927bf0a4ba11` | Adds `kafka` |
+| 0.9.1 | `sha256:b5f4060147d1d749922d2b9bcfa29d3c5abe81973d9fda18e1fc99231324f671` | Only for a service with the class `databases`; the others need no upgrade |
+| 0.12.0 | `sha256:4708df543b4864fe5f8c3cfbb817e7a569d3de3fc4771c3dcbae6ea9d3f8995f` | The current one, read from GHCR on 2026-12-27 |
+| 0.13.0 | In the summary of the publish job after the merge | Only for a service with `metrics.serviceMonitor.enabled`: the platform refuses the older ServiceMonitor |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway
 of the edge.
 
+### Upgrade to 0.13.0
+
+The ServiceMonitor sets `followRedirects: false` in its endpoint, which the policy
+`vilna-tenancy-metrics` requires in test and prod. Without a ServiceMonitor the manifests are
+the same as with 0.12.0.
+
 ### Upgrade from 0.8.0 to 0.12.0
 
 Pin the new version and its digest. Everything new is off, and then the manifests are the
-same as with 0.8.0. 0.12.0 is published when it is on `main`.
+same as with 0.8.0.
 
 ### Upgrade from 0.7.0 to 0.8.0
 

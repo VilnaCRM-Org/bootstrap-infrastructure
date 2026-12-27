@@ -1,0 +1,81 @@
+name: Database drills (k3d)
+
+# The drills of the add-on databases on a disposable k3d cluster (S2.3, S25.1 to S25.3):
+# the isolation of the logins, the places of the passwords, the Pooler and the session of
+# the gateway. It is informational and intentionally NOT a required check. It uses no
+# cloud account, no variable and no secret; its passwords live only in the run. See
+# docs/databases.md, "Drills".
+
+on:
+  pull_request:
+    paths:
+      - platform/addons/databases/**
+      - platform/addons/sealed-secrets/**
+      - platform/versions.yaml
+      - scripts/_cluster_secrets_keys.py
+      - scripts/platform_databases.py
+      - scripts/platform_databases_e2e.py
+      - scripts/platform_messaging_e2e.py
+      - scripts/platform_secrets_e2e.py
+      - scripts/platform_tree.py
+      - scripts/platform_versions.py
+      - .github/workflows/databases-e2e.yml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: Kravalg,dmytrocraft
+
+  databases_e2e:
+    name: Database drills
+    needs: dispatch-guard
+    if: github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install the uv release pinned in the Dockerfile
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "x86_64" ] || { echo "unsupported runner architecture" >&2; exit 1; }
+          version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile)"
+          sha256="$(sed -n 's/^ARG UV_SHA256_AMD64=//p' Dockerfile)"
+          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv version" >&2; exit 1; }
+          [[ "${sha256}" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid uv sha256" >&2; exit 1; }
+          archive="${RUNNER_TEMP}/uv.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "${archive}" \
+            "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha256}  ${archive}" | sha256sum -c -
+          tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
+
+      - name: Refuse a PostgreSQL that is older than 19 and run the drills
+        run: make test-platform-databases
+
+      - name: Upload the measured results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: databases-e2e
+          path: .artifacts/platform-databases/
+          if-no-files-found: ignore
+          retention-days: 30

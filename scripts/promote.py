@@ -17,6 +17,10 @@ soak, after another commit; its canary analysis is on in test and prod; every co
 to it was merged by a trusted person; its artifacts carry the signatures of the trusted
 build. Only the soak of the very first promotion is shorter.
 
+A service without a public page is judged by the digest of its running image
+(``_release_report.py``) and by the smoke test of its deployment. Its chart must run the
+checks of ``_dark_gate.py``, and its availability record must be signed.
+
 Two more gates are off until the owner names a service in a repository variable: the
 suites of the release against the test site have passed (``DEPLOYED_VERIFY_REQUIRED``),
 and so has the cross-service suite (``CROSS_SERVICE_E2E_REQUIRED``).
@@ -37,15 +41,17 @@ from pathlib import Path
 from typing import Any
 
 from _canary_gate import CHART_FILES, analysis_gap
+from _dark_gate import RECORD_PATH, dark_gap, record_gap
 from _deploy_switch import is_deployed
 from _holds import HOLD_LABEL, active_holds
 from _release_change import ChangeError
 from _release_history import Releases
 from _release_http import GitHub, HttpError, NotTextError, Opener, default_opener
+from _release_report import REPORTED, SERVICES, check_route, running
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from _run_plan import PlanError, seal
-from _site_probe import SITES, StateError, observe
+from _site_probe import SITES, StateError, observe, only
 from _soak import SoakError, Stretch, advance, dump, load, soaked
 from _verification import (
     PENDING,
@@ -218,7 +224,19 @@ class Selector:
 
     def _canary_gap(self, sha: str) -> str:
         files = self._chart(sha)
-        return analysis_gap(files, "test") or analysis_gap(files, "prod")
+        gap = dark_gap if self.service in REPORTED else analysis_gap
+        return gap(files, "test") or gap(files, "prod")
+
+    def _record_gap(self, seen: Seen, sha: str) -> str:
+        """Return why the availability record stops the service, or ``""``."""
+        if self.service not in REPORTED:
+            return ""
+
+        def read(commit: str) -> str | None:
+            found = self.github.file(self.releases.repo, RECORD_PATH, commit)
+            return found[0] if found else None
+
+        return record_gap(read, [sha, seen.main], seen.now)
 
     def _chart(self, sha: str) -> dict[str, str]:
         files = {}
@@ -238,7 +256,11 @@ class Selector:
             return "main names several artifacts for it, so it is unclear which soaked"
         if seen.holds:
             return f"{HOLD_LABEL} issues that the owner has not lifted: {seen.holds}"
-        return self._order_gap(sha, seen.main, seen.prod) or self._state_gap(seen.prod)
+        return (
+            self._order_gap(sha, seen.main, seen.prod)
+            or self._record_gap(seen, sha)
+            or self._state_gap(seen.prod)
+        )
 
     def gap(self, seen: Seen, in_test: bool) -> tuple[str, bool]:
         """Return the first gate that the current release does not pass, or ``""``.
@@ -337,10 +359,17 @@ def _stored(args: argparse.Namespace, now: int) -> tuple[list[Stretch], list[int
         ) from None
 
 
-def _observed(world: World, service: str, known: Sequence[str]) -> str | None:
-    """Return the released commit that the test site serves, or ``None``."""
+def _observed(
+    world: World, root: Path, service: str, named: Sequence[ReleaseRecord]
+) -> str | None:
+    """Return the released commit that test serves, or ``None``."""
+    known = {item.source_sha for item in named}
     try:
-        commit = observe(world.opener, SITES[service]["test"])
+        if service in REPORTED:
+            check_route(root, "test")
+            commit = only(running(world.opener, service, "test", named, world.now))
+        else:
+            commit = observe(world.opener, SITES[service]["test"])
         if commit not in known:
             raise StateError(f"{commit} is not a release on main")
     except StateError as error:
@@ -375,7 +404,7 @@ def _look(
     release = releases.record(main)
     named = [item for _commit, item in releases.history(main, strict=False)]
     commits = [item.source_sha for item in dict.fromkeys(named)]
-    commit = _observed(world, args.service, commits)
+    commit = _observed(world, args.root, args.service, named)
     now = int(world.now())
     before, holds = known
     stretches = advance(before, commit, now)
@@ -436,7 +465,7 @@ def _wait_for(
 
 def _select(args: argparse.Namespace, world: World, github: GitHub) -> None:
     verify, e2e = (
-        required(world.env.get(name, ""), args.service, SITES)
+        required(world.env.get(name, ""), args.service, SERVICES)
         for name in ("DEPLOYED_VERIFY_REQUIRED", "CROSS_SERVICE_E2E_REQUIRED")
     )
     verifier = Verifier(args.root, world.runner)
@@ -459,7 +488,7 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     locate, select = commands.add_parser("locate"), commands.add_parser("select")
     for command in (locate, select):
-        command.add_argument("--service", choices=sorted(SITES), required=True)
+        command.add_argument("--service", choices=sorted(SERVICES), required=True)
         command.add_argument("--github-output", type=Path, required=True)
     for flag in ("--state-in", "--state-out", "--plan"):
         select.add_argument(flag, type=Path, required=True)

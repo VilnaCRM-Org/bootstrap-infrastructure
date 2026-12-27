@@ -10,8 +10,7 @@ tenant:
   # `logs` is for the control service, which reads the access log. In prod the policy of the
   # store must not admit it (docs/backend-launch.md, "The log store").
   egress: [databases, kafka, valkey, logs]
-  # True as soon as the admission controls for Kafka are there (S5.3, S6.5);
-  # TN001 refuses it until then.
+  # True only when Kafka runs: docs/kafka.md, "Turn it on".
   kafka: false
   gateway: true
   size: small

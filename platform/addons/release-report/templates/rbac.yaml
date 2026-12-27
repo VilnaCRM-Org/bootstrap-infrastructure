@@ -1,0 +1,55 @@
+{{- if .Values.enabled }}
+# Lets Traefik of the edge add-on read the route and the Service of this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: edge-traefik
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "release-report.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ required "edgeRole is required when enabled" .Values.edgeRole | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: {{ .Values.gateway.namespace | quote }}
+{{- range $service := .Values.services }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $service) }}
+{{- fail (printf "services: %q is no name of a service" $service) }}
+{{- end }}
+{{- $namespace := ternary $service (printf "%s-test" $service) (eq $.Values.environment "prod") }}
+---
+# Read-only: the pods and nothing else. A change here must also change
+# platform/rbac/release-report.yaml (PT015). The right to read the state of the deployment
+# belongs to the add-on argocd (releaseReport).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: release-report-reader
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "release-report.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: release-report-reader
+  namespace: {{ $namespace }}
+  labels:
+    {{- include "release-report.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: release-report-reader
+subjects:
+  - kind: ServiceAccount
+    name: release-report
+    namespace: release-report
+{{- end }}
+{{- end }}

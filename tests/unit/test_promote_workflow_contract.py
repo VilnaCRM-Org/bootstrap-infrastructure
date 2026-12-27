@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -13,6 +14,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import _release_report as rt  # noqa: E402
 import _site_probe as st  # noqa: E402
 import _soak as st_soak  # noqa: E402
 import prod_watch as pw  # noqa: E402
@@ -31,13 +33,26 @@ CRONS = {"website": "3,18,33,48 * * * *", "crm": "10,25,40,55 * * * *"}
 SERVICE_EXPR = (
     "inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' "
     "|| github.event.workflow_run.display_title == 'Release PR crm') "
-    "&& 'crm') || 'website'"
+    "&& 'crm') || (github.event.workflow_run.display_title "
+    "== 'Release PR user-service' && 'user-service') || 'website'"
 )
-CRM_SWITCH, WEBSITE_SWITCH = (
-    "CRM_PROMOTION_AUTOMATION_ENABLED",
-    "PROMOTION_AUTOMATION_ENABLED",
+SWITCHES = {
+    "crm": "CRM_PROMOTION_AUTOMATION_ENABLED",
+    "user-service": "USER_SERVICE_PROMOTION_AUTOMATION_ENABLED",
+    "website": "PROMOTION_AUTOMATION_ENABLED",
+}
+SUFFIXES = {"crm": "-crm", "user-service": "-user-service", "website": ""}
+
+
+def table(values: dict[str, str]) -> str:
+    return f"fromJSON('{json.dumps(values, separators=(',', ':'))}')"
+
+
+SWITCH = (
+    f"(vars[({SERVICE_EXPR}) == 'crm' && '{SWITCHES['crm']}' "
+    f"|| ({SERVICE_EXPR}) == 'user-service' && '{SWITCHES['user-service']}' "
+    f"|| '{SWITCHES['website']}'])"
 )
-SWITCH = f"(vars[({SERVICE_EXPR}) == 'crm' && '{CRM_SWITCH}' || '{WEBSITE_SWITCH}'])"
 SAME_ACTOR = (
     "(github.event_name != 'workflow_dispatch' "
     "|| github.triggering_actor == github.actor)"
@@ -72,7 +87,7 @@ def test_only_the_schedule_a_release_run_and_the_maintainers_can_start_it() -> N
                     "required": False,
                     "default": "website",
                     "type": "choice",
-                    "options": ["website", "crm"],
+                    "options": ["website", "crm", "user-service"],
                 }
             }
         },
@@ -110,9 +125,10 @@ def test_a_workflow_with_the_name_of_the_release_run_starts_nothing() -> None:
         assert "needs.dispatch-guard.result == 'success'" in JOBS[name]["if"]
     assert "always()" not in SELECT["if"] + JOBS["promote"]["if"]
     # Of the run that started this one only its title is used, to compare it.
-    used = TEXT.replace(
-        "github.event.workflow_run.display_title == 'Release PR crm'", ""
-    )
+    used = TEXT
+    for name in ("crm", "user-service"):
+        title = f"github.event.workflow_run.display_title == 'Release PR {name}'"
+        used = used.replace(title, "")
     assert used.count("github.event.workflow_run.") == 3
 
 
@@ -132,6 +148,7 @@ def test_the_job_outlives_the_longest_wait() -> None:
 
 def test_one_run_serves_one_service_the_same_everywhere() -> None:
     assert list(st.SITES) == ["website", "crm"]
+    assert rt.SERVICES == ("website", "crm", "user-service")
     assert DOCUMENT["env"]["SERVICE"] == "${{ " + SERVICE_EXPR + " }}"
     for job in (SELECT, PROMOTE, JOBS["watch"]):
         assert "strategy" not in job and "SERVICE" not in str(job.get("env"))
@@ -155,6 +172,7 @@ def evaluate(
             )
         ),
         "vars": defaultdict(str, switches),
+        "fromJSON": json.loads,
     }
     return eval(text, {"__builtins__": {}}, names)  # noqa: S307  # nosec B307
 
@@ -173,18 +191,23 @@ def test_the_service_follows_the_cron_the_input_and_the_default() -> None:
         ("", "website", ""): "website",
         ("", "", "Release PR website"): "website",
         ("", "", "Release PR crm"): "crm",
+        ("", "user-service", ""): "user-service",
+        ("", "", "Release PR user-service"): "user-service",
     }
+    group = JOBS["promote"]["concurrency"]["group"].removeprefix("deploy-prod${{")
     for (schedule, service, title), want in runs.items():
         assert evaluate(real, schedule, service, title) == want
-        on = {CRM_SWITCH: "of crm", WEBSITE_SWITCH: "of website"}
+        on = {name: f"of {owner}" for owner, name in SWITCHES.items()}
         assert evaluate(SWITCH, schedule, service, title, **on) == f"of {want}"
-        # A switch without a value never falls back to the one of the other service.
-        other = WEBSITE_SWITCH if want == "crm" else CRM_SWITCH
-        assert evaluate(SWITCH, schedule, service, title, **{other: "true"}) == ""
+        # A switch without a value never falls back to the one of another service.
+        del on[SWITCHES[want]]
+        assert evaluate(SWITCH, schedule, service, title, **on) == ""
+        suffix = evaluate(group.removesuffix("}}").strip(), schedule, service, title)
+        assert suffix == SUFFIXES[want]
     # A dispatch always carries the input, whose default is the website.
     choice = DOCUMENT[True]["workflow_dispatch"]["inputs"]["service"]
     assert choice["default"] == "website"
-    assert choice["options"] == sorted(st.SITES, reverse=True) == ["website", "crm"]
+    assert choice["options"] == list(rt.SERVICES)
     assert "required" in choice and choice["type"] == "choice"
 
 
@@ -201,19 +224,21 @@ def test_each_service_has_its_own_switch_and_never_reads_the_other() -> None:
         # Every read of `vars` goes through the one index; no direct variable.
         assert condition.replace(SWITCH, "").count("vars.") == 0
         assert condition.count("vars[") == 1
-    # The crm switch is never the website one, so an empty crm variable stays off.
-    rest = str(JOBS).replace(str(SWITCH), "")
-    assert CRM_SWITCH not in rest and WEBSITE_SWITCH not in rest
+    # No switch is the one of another service, so an empty variable stays off.
+    rest = str(
+        list(
+            JOBS[name]["if"].replace(SWITCH, "") for name in JOBS if "if" in JOBS[name]
+        )
+    )
+    assert "AUTOMATION_ENABLED" not in rest
+    assert len(set(SWITCHES.values())) == len(rt.SERVICES)
     assert f"{SWITCH} == 'true'" in SELECT["if"]
     assert f"{SWITCH} == 'true'" in PROMOTE["if"]
     assert f"{SWITCH} != ''" in JOBS["watch"]["if"]
-    # The name picked is a literal pair: crm gets its own, anything else the website's.
-    assert SWITCH.count(CRM_SWITCH) == 1
-    assert SWITCH.endswith(f"|| '{WEBSITE_SWITCH}'])")
 
 
 def test_groups_are_separate_per_service_and_website_names_are_unchanged() -> None:
-    suffix = "${{ (" + SERVICE_EXPR + ") == 'crm' && '-crm' || '' }}"
+    suffix = "${{ " + f"{table(SUFFIXES)}[{SERVICE_EXPR}]" + " }}"
     for job, base in (
         ("select", "promote-select"),
         ("promote", "deploy-prod"),
@@ -221,9 +246,9 @@ def test_groups_are_separate_per_service_and_website_names_are_unchanged() -> No
     ):
         group = JOBS[job]["concurrency"]["group"]
         assert group == base + suffix
-        # The website evaluates to exactly the old name; crm to the suffixed one.
-        assert group.replace(suffix, "") == base
-    assert "-crm" in suffix
+    # The website keeps exactly the old names; no two services share a group.
+    assert SUFFIXES["website"] == "" and SUFFIXES["crm"] == "-crm"
+    assert len(set(SUFFIXES.values())) == len(rt.SERVICES)
 
 
 def test_only_a_selected_release_reaches_the_job_with_the_key() -> None:
@@ -381,7 +406,7 @@ def test_only_a_maintainer_starts_a_rollback() -> None:
     choice = ROLLBACK[True]["workflow_dispatch"]["inputs"]["service"]
     assert choice["type"] == "choice" and choice["default"] == "website"
     assert choice["required"] is True
-    assert choice["options"] == ["website", "crm"] == list(reversed(sorted(st.SITES)))
+    assert choice["options"] == list(rt.SERVICES)
     assert ROLLBACK["env"]["SERVICE"] == "${{ inputs.service }}"
     assert set(ROLLBACK["jobs"]) == {"dispatch-guard", "rollback"}
     # The same guard, without the condition for a start by the end of `release-pr.yml`.
@@ -399,8 +424,8 @@ def test_no_stop_and_no_waiting_promotion_blocks_a_rollback() -> None:
     assert "vars.PROMOTION" not in str(job)
     group = job["concurrency"]["group"]
     assert not group.startswith(("promote-", "deploy-prod", "watch-prod"))
-    # The website keeps its name; the crm has its own.
-    assert group == "service-rollback${{ inputs.service == 'crm' && '-crm' || '' }}"
+    # The website keeps its name; the others have their own.
+    assert group == "service-rollback${{ " + table(SUFFIXES) + "[inputs.service] }}"
     assert job["concurrency"]["cancel-in-progress"] is False
 
 
@@ -411,7 +436,7 @@ def test_the_rollback_uses_the_same_steps_as_the_promotion() -> None:
     mint = dict(promote[3]["with"])
     del mint["permission-issues"]
     # An empty name would give the token every repository of the App.
-    allowed = " || ".join(f'"$SERVICE" == {name}' for name in st.SITES)
+    allowed = " || ".join(f'"$SERVICE" == {name}' for name in rt.SERVICES)
     assert steps[2]["run"] == f"[[ {allowed} ]]" and "if" not in steps[2]
     assert steps[3] == {**promote[3], "with": mint}
     assert ROLLBACK_TEXT.count("secrets.") == 1

@@ -20,6 +20,8 @@ spec:
   endpoints:
     - port: {{ $v.metrics.name | quote }}
       path: {{ $v.metrics.path | quote }}
+      # The platform refuses a ServiceMonitor whose scrape follows a redirect.
+      followRedirects: false
 {{- end -}}
 {{- end -}}
 

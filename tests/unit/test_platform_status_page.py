@@ -65,10 +65,14 @@ def rights() -> dict[str, set[tuple[str, str]]]:
     texts = load("platform/addons/argocd/values.yaml")["argo-cd"]["extraObjects"]
     switch = "{{- if .Values.statusPageReader.enabled }}"
     (text,) = [text for text in texts if text.startswith(switch)]
-    # The only other object is for vmagent (tests/metricsreader_test.yaml there).
-    (other,) = [item for item in texts if item != text]
-    assert other.startswith("{{- if .Values.metricsReader.enabled }}")
-    assert "status-page" not in other
+    # The others are for vmagent and the release report (metricsreader_test.yaml and
+    # releasereport_test.yaml there).
+    others = [item for item in texts if item != text]
+    assert [item.splitlines()[0] for item in others] == [
+        "{{- if .Values.metricsReader.enabled }}",
+        "{{- if .Values.releaseReport.applications }}",
+    ]
+    assert "status-page" not in "".join(others)
     lines = [line for line in text.splitlines() if not line.startswith("{{")]
     role, binding = yaml.safe_load_all("\n".join(lines))
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
@@ -129,8 +133,8 @@ def test_the_whole_page_is_on_only_in_test() -> None:
         assert pt._dig(base, *path) is False, name
         for env in pt.ENVIRONMENTS:
             values = pt._merge(base, load(f"platform/addons/{name}/values-{env}.yaml"))
-            # The mail catcher is off in test too, until a service sends mail.
-            on = env == "test" and "mail-test" not in (name, *path)
+            # The mail catcher itself waits for its namespace.
+            on = env == "test" and name != "mail-test"
             assert pt._dig(values, *path) is on, (name, env)
 
 
