@@ -245,6 +245,7 @@ def test_case_names_and_objects_are_unique_and_cover_both_verdicts() -> None:
     policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
     policies |= {pa.PLATFORM_IMAGE_POLICY}
     policies |= {pa.CRON_POLICY, pa.routes.ROUTE_POLICY}
+    policies |= {pa.analyses.ANALYSIS_POLICY}
     policies |= {pa.POD_POLICY, pa.HOLDING_POD_POLICY, pa.DATA_POLICY}
     policies |= {pa.PLATFORM_IMAGE_POLICY}
     assert {case.policy for case in cases} == {"", *policies}

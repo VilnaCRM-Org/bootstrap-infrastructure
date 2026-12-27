@@ -66,6 +66,7 @@ REQUIRED_POLICIES = (
     "vilna-tenancy-externalips",
     "vilna-route-secrets",
     "vilna-tenancy-metrics",
+    "vilna-tenancy-analysis",
     "vilna-tenancy-images",
     "vilna-tenancy-load-jobs",
     "vilna-tenancy-load-cronjobs",

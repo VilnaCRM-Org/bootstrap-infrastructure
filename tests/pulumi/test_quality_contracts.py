@@ -160,6 +160,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "release_shape",
         "runner_minutes",
         "_component_languages",
+        "_analysis_cases",
         "_route_job_cases",
         "addon_exemptions",
         "arm64_images",
