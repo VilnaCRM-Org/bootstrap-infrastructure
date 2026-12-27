@@ -23,15 +23,20 @@ tests:
         values: 1x420
       - series: node_cpu_seconds_total{namespace="observability",node="b",cpu="1",mode="idle"}
         values: 1x420
-      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="p",resource="memory"}
-        values: 130x420
-      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="p",resource="cpu"}
+      - series: kube_pod_container_resource_requests{job="kube-state-metrics",namespace="observability",exported_namespace="x",exported_pod="p",resource="memory"}
+        values: 100x420
+      # vmagent gives a pod of `workloads` its own `namespace`.
+      - series: kube_pod_container_resource_requests{job="kube-state-metrics",namespace="y",exported_namespace="y",exported_pod="q",resource="memory"}
+        values: 30x420
+      - series: kube_pod_status_phase{job="kube-state-metrics",namespace="y",exported_namespace="y",exported_pod="q",phase="Running"}
         values: 1x420
-      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="ended",resource="memory"}
+      - series: kube_pod_container_resource_requests{job="kube-state-metrics",namespace="observability",exported_namespace="x",exported_pod="p",resource="cpu"}
+        values: 1x420
+      - series: kube_pod_container_resource_requests{job="kube-state-metrics",namespace="observability",exported_namespace="x",exported_pod="ended",resource="memory"}
         values: 50x420
-      - series: kube_pod_status_phase{namespace="observability",exported_namespace="x",exported_pod="p",phase="Running"}
+      - series: kube_pod_status_phase{job="kube-state-metrics",namespace="observability",exported_namespace="x",exported_pod="p",phase="Running"}
         values: 1x420
-      - series: kube_pod_status_phase{namespace="observability",exported_namespace="x",exported_pod="ended",phase="Running"}
+      - series: kube_pod_status_phase{job="kube-state-metrics",namespace="observability",exported_namespace="x",exported_pod="ended",phase="Running"}
         values: 0x420
     metricsql_expr_test:
       - expr: capacity:requests:share
@@ -53,9 +58,9 @@ tests:
     input_series:
       - series: node_memory_MemTotal_bytes{namespace="observability",node="a"}
         values: 100x30
-      - series: kube_pod_container_resource_requests{namespace="observability",exported_namespace="x",exported_pod="p",resource="memory"}
+      - series: kube_pod_container_resource_requests{job="kube-state-metrics",namespace="observability",exported_namespace="x",exported_pod="p",resource="memory"}
         values: 25x30
-      - series: kube_pod_status_phase{namespace="observability",exported_namespace="x",exported_pod="p",phase="Pending"}
+      - series: kube_pod_status_phase{job="kube-state-metrics",namespace="observability",exported_namespace="x",exported_pod="p",phase="Pending"}
         values: 1x30
     metricsql_expr_test:
       - expr: capacity:requests:share

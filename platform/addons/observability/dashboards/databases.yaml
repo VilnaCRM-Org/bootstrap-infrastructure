@@ -44,11 +44,16 @@ rows:
         unit: decimal
         queries:
           - {expr: 'max by (pod) (cnpg_collector_pg_wal_archive_status{namespace="observability",job="pg-metrics",value="ready"})', legend: '{{pod}}'}
-      # An idle server archives nothing, so a high age alone is no fault. -1: none ever left.
+      # An idle server archives nothing, so a high age alone is no fault. -1 means that no
+      # segment ever left. The axis begins at 0, so that state has a panel of its own.
       - title: Since the last archived segment
         unit: seconds
         queries:
-          - {expr: 'max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics"})', legend: '{{pod}}'}
+          - {expr: 'max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics"} >= 0)', legend: '{{pod}}'}
+      - title: 1 if no segment was ever archived (a fault on the primary only)
+        unit: decimal
+        queries:
+          - {expr: 'max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics"} == bool -1)', legend: '{{pod}}'}
       # 0 means that there is no backup; without the filter it would show as 50 years.
       - title: Age of the newest base backup (an alert above 26 hours)
         unit: seconds

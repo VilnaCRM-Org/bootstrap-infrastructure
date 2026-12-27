@@ -9,8 +9,8 @@
   unless the pull request is approved;
 - GR004 a CRITICAL finding of Trivy without a reason;
 - GR005 a recorded reason that is malformed or that nothing needs any more;
-- GR006 a workload without the label of its owner (``docs/registers/owners.json``), or
-  an exception of that register that nothing needs any more.
+- GR006 a workload without the label of its owner (``docs/registers/owners.json``), with
+  that label on its pods, or an exception of that register that nothing needs any more.
 
 The reasons are in ``platform/guardrails/reasons.yaml`` (docs/platform-guardrails.md).
 """
@@ -33,6 +33,7 @@ import yaml
 REASONS_FILE = "platform/guardrails/reasons.yaml"
 OWNERS_FILE = "docs/registers/owners.json"
 OWNER_LABEL = "vilna.io/owner"
+UNLABELLED = "unlabelled"
 WORKLOADS = frozenset({"Deployment", "StatefulSet", "DaemonSet", "CronJob"})
 ENVIRONMENTS = ("test", "prod")
 SECTIONS = ("rbac", "stateful", "scan")
@@ -352,25 +353,45 @@ def reason_findings(
 # ----------------------------------------------------------------- GR006 owners
 
 
+def _labels_pods(doc: Object) -> bool:
+    """Tell whether the pod template carries the owner, which would restart the pods."""
+    job = pt._dig(doc, "spec", "jobTemplate") or doc
+    labels = pt._dig(job, "spec", "template", "metadata", "labels")
+    return pt._dig(labels, OWNER_LABEL) is not None
+
+
+def _owner_faults(doc: Object, want: str | None) -> Iterator[tuple[str, str]]:
+    """Yield ``(path, message)`` for each fault of one workload."""
+    have = pt._dig(doc, "metadata", "labels", OWNER_LABEL)
+    if have is None:
+        yield UNLABELLED, f"{OWNER_LABEL} is missing"
+    elif have != want:
+        yield "metadata.labels", f"{OWNER_LABEL} is {have}, not {want}"
+    if _labels_pods(doc):
+        yield "spec.template", f"{OWNER_LABEL} on the pods restarts them"
+
+
 def owner_findings(renders: Renders, owners: Mapping[str, Any]) -> Iterator[pt.Finding]:
     """GR006. ``unlabelled`` of the register maps ``add-on: Kind/name`` to a reason."""
-    excused: Mapping[str, str] = owners.get("unlabelled", {})
-    wrong: dict[tuple[str, str], str] = {}
-    for (name, _env), docs in renders.items():
-        want = owners["addons"].get(name)
-        for doc in docs:
-            if doc.get("kind") not in WORKLOADS:
-                continue
-            have = pt._dig(doc, "metadata", "labels", OWNER_LABEL)
-            if have is None or have != want:
-                message = f"{OWNER_LABEL} is {have}, not {want}"
-                wrong[name, object_id(doc, name)] = message
-    for (name, what), message in sorted(wrong.items()):
-        if len(excused.get(f"{name}: {what}", "")) < MIN_REASON:
-            yield _finding("GR006", name, "metadata.labels", f"{what}: {message}")
-    for key in sorted(set(excused) - {f"{name}: {what}" for name, what in wrong}):
+    excused = owners.get(UNLABELLED, {})
+    faults = {
+        (name, object_id(doc, name), path, message)
+        for (name, _env), docs in renders.items()
+        for doc in docs
+        if doc.get("kind") in WORKLOADS
+        for path, message in _owner_faults(doc, owners.get("addons", {}).get(name))
+    }
+    # An exception covers a label that is missing, never a wrong one.
+    missing = {
+        f"{name}: {what}" for name, what, path, _ in faults if path == UNLABELLED
+    }
+    for name, what, path, message in sorted(faults):
+        reason = str(excused.get(f"{name}: {what}", ""))
+        if path != UNLABELLED or len(reason) < MIN_REASON:
+            yield _finding("GR006", name, path, f"{what}: {message}")
+    for key in sorted(set(excused) - missing):
         message = f"{key}: nothing needs this exception"
-        yield pt.Finding("GR006", OWNERS_FILE, "unlabelled", message)
+        yield pt.Finding("GR006", OWNERS_FILE, UNLABELLED, message)
 
 
 # -------------------------------------------------------------------------- CLI

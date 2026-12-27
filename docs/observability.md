@@ -447,7 +447,7 @@ sync and memory use need an exporter, which does not exist yet.
 
 `Cost` splits the net price of the servers by requested memory, the resource that runs out
 first. `capacity.serverEurPerMonth` holds the price of one server, and a unit test compares
-it with `pulumi/clusters/cost-ledger.json`. The split is an estimate and shows neither VAT nor storage. `make
+it with `pulumi/clusters/cost-ledger.json`. The split is an estimate and shows no VAT, no storage and not the rehearsal server. `make
 report-owners` has the total of the ledger.
 
 No address leads to Perses, and its NetworkPolicy admits nobody. With kube credentials:

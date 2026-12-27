@@ -52,6 +52,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "scripts/platform_*.py",
         "scripts/addon_exemptions.py",
         "scripts/k3s_upgrades.py",
+        # GR006 of make test-platform-guardrails.
+        "docs/registers/owners.json",
         "pulumi/clusters/k3s-pin.json",
         "scripts/_script_support.py",
         "tests/charts/**",

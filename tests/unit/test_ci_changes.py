@@ -164,6 +164,8 @@ def test_components_run_for_their_own_files_only():
 def test_platform_change_also_runs_python_contract_tests():
     groups = ci_changes.classify(["platform/apps/argocd/values.yaml"])
     assert _only(groups, "platform", "cluster", "python")
+    groups = ci_changes.classify(["docs/registers/owners.json"])
+    assert groups["platform"] and groups["python"]
     groups = ci_changes.classify(["scripts/platform_tree.py"])
     assert groups["platform"] and groups["python"] and groups["bats"]
 

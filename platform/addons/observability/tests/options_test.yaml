@@ -161,7 +161,7 @@ tests:
       - exists: {path: 'data["capacity.yaml"]'}
         template: templates/dashboards.yaml
         documentIndex: 1
-      - matchRegex: {path: 'data["cost.yaml"]', pattern: '\* 20\.25'}
+      - matchRegex: {path: 'data["cost.yaml"]', pattern: '\* 17\b'}
         template: templates/dashboards.yaml
         documentIndex: 1
   - it: no dashboard of a part that is off
@@ -184,6 +184,11 @@ tests:
       - matchRegex: {path: 'data["messaging-kafka-kafka.yaml"]', pattern: 'exported_namespace="kafka",exported_pod=~"kafka-\[0-9\]\+'}
       - matchRegex: {path: 'data["messaging-kafka-kafka.yaml"]', pattern: 'vector\(2\)'}
       - notMatchRegex: {path: 'data["messaging-kafka-kafka.yaml"]', pattern: 'NAME|REPLICAS|MINREADY'}
+  - it: refuses a messaging store whose name is no name of an object
+    template: templates/metrics.yaml
+    set: {messaging: [{namespace: kafka, name: 'a"b', replicas: 3, minReady: 2}]}
+    asserts:
+      - failedTemplate: {errorPattern: messaging needs the names}
   - it: the requests of tests have a row only next to a shadow canary
     template: templates/dashboards.yaml
     documentIndex: 1

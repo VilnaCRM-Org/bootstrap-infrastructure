@@ -12,7 +12,7 @@ whether the others become required. GR001 to GR006 look at the add-ons, not at
 | GR003 | A stateful object that the pull request no longer renders, without the label `approved-config-change` | the same job |
 | GR004 | A CRITICAL finding of Trivy in the rendered manifests without a reason | the same job |
 | GR005 | A reason that is malformed, that nothing needs, or that allows too much | the same job |
-| GR006 | A workload of an add-on without the label of its [owner](#owners) | the same job |
+| GR006 | A workload of an add-on without the label of its [owner](#owners), or with that label on its pods | the same job |
 | Pin rule | A `uses:` that is not a full commit SHA | `Python static checks` |
 | Registers | A layer, add-on or team without an owner, a secret without a date, a control without evidence, a deleted control | `Cost delta and controls` |
 | Cost | A monthly total over the cap, or a price scenario that is gone | `Cost delta and controls` |
@@ -137,8 +137,8 @@ team. The team of a tenant is in `platform/tenancy/tenants` and becomes the labe
 `vilna.io/team` of its namespaces.
 
 Each Deployment, StatefulSet, DaemonSet and CronJob of an add-on has the label `vilna.io/owner`
-with the owner from this file, and GR006 compares them. The label is on the workload only.
-Never put it on the pod template: a new pod label restarts the pods. `unlabelled` in the same
+with the owner from this file, and GR006 compares them. GR006 refuses the label on a pod
+template: a new pod label restarts the pods. `unlabelled` in the same
 file lists the workloads whose chart cannot do that, each with the reason. GR006 does not see:
 
 - Jobs, because they end;

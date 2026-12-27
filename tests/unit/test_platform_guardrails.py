@@ -358,11 +358,13 @@ def test_a_workload_carries_the_label_of_its_owner(
     assert ("GR006 platform/addons/demo" in capsys.readouterr().err) is bool(code)
 
 
-def test_a_label_on_the_pods_alone_is_not_enough(repo: Path) -> None:
-    doc = workload()
-    pods = {"metadata": {"labels": {gr.OWNER_LABEL: "ops"}}}
-    doc["spec"] = {"template": pods}
+@pytest.mark.parametrize("kind", ["Deployment", "CronJob"])
+def test_the_label_on_the_pods_fails(repo: Path, capsys: Capture, kind: str) -> None:
+    doc = workload(kind, owner="ops")
+    spec = {"template": {"metadata": {"labels": {gr.OWNER_LABEL: "ops"}}}}
+    doc["spec"] = {"jobTemplate": {"spec": spec}} if kind == "CronJob" else spec
     assert run(repo, Runner([doc])) == 1
+    assert "on the pods restarts them" in capsys.readouterr().err
 
 
 def test_an_unlabelled_workload_needs_a_reason_that_is_still_true(
@@ -376,6 +378,11 @@ def test_an_unlabelled_workload_needs_a_reason_that_is_still_true(
     capsys.readouterr()
     assert run(repo, Runner([workload(owner="ops")])) == 1
     assert "nothing needs this exception" in capsys.readouterr().err
+
+
+def test_an_exception_never_covers_a_wrong_label(repo: Path) -> None:
+    owners(repo, **{"demo: Deployment/web": "the chart has no value for this label"})
+    assert run(repo, Runner([workload(owner="someone-else")])) == 1
 
 
 def test_an_add_on_without_an_owner_fails(repo: Path) -> None:

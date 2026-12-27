@@ -140,5 +140,5 @@ def test_the_cost_dashboard_uses_the_server_price_of_the_ledger() -> None:
     ordered = ledger["scenarios"][ORDERED]
     values = ROOT / "platform/addons/observability/values.yaml"
     capacity = yaml.safe_load(values.read_text("utf-8"))["capacity"]
-    price = ordered["serverEur"] + ordered["regionFeeEur"]
-    assert capacity["serverEurPerMonth"] == pytest.approx(price)
+    # The region fee is once in the ledger, for the rehearsal server.
+    assert capacity["serverEurPerMonth"] == pytest.approx(ordered["serverEur"])
