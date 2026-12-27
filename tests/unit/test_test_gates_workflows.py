@@ -263,6 +263,12 @@ def test_untested_and_not_refused_are_never_a_pass(
     assert text == f"conclusion={want}\nrun-url=https://run\n"
 
 
+def test_a_service_without_a_site_is_untested_and_red(tmp_path: Path) -> None:
+    more = {"SUITES": "[]", "SUITE": "skipped", "UNTESTED": "true"}
+    code, text = conclude(tmp_path, 0, **more)
+    assert code == 1 and text.startswith("conclusion=untested\n")
+
+
 def test_a_suite_without_its_token_does_not_start(tmp_path: Path) -> None:
     (tmp_path / "Makefile").write_text("a:\n\t@echo ran\n")
     run = steps(VERIFY["jobs"]["suite"])["Run the suite"]["run"]

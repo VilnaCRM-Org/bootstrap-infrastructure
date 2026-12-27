@@ -167,7 +167,7 @@ The other suites run as usual. A backend that names no `api-suites` is untested 
 | Service | Synthetic tenant | In a run with the profile `prod` |
 | --- | --- | --- |
 | `website`, `crm` | Not needed: they keep no data of a tenant. A suite in `api-suites` makes them untested | Tested by their read-only suites |
-| Every backend | None | Untested |
+| Every backend | None, and no site in `scripts/_site_probe.py` | Untested, and no suite runs |
 
 The list is `SYNTHETIC_TENANTS` in `scripts/deployed_verify.py`, so a service cannot put itself on it. To add one, when its tenant and
 the policy of the gateway exist in that environment:
@@ -176,7 +176,8 @@ the policy of the gateway exist in that environment:
    `VERIFY_SYNTHETIC_TOKEN`, a token of the class synthetic for the holder `verify`, and `VERIFY_ACCOUNT_TOKEN`, an access token of
    a normal account. The access token must live long enough; how the account signs in is open until the gateway has a login for it.
 2. The caller of the service passes both in its block `secrets:`.
-3. A pull request here adds the service with its environment and the path for the refusal test.
+3. A pull request here adds the service with its environment and the path for the refusal test, and its hosts to `SITES` in
+   `scripts/_site_probe.py`. Without hosts it stays untested in prod, and a run in test fails.
 
 From then on every run for this environment, in test too, also sends the refusal test, and is red without a 403.
 

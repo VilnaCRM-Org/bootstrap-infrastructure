@@ -507,7 +507,7 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 | Key | Meaning |
 | --- | --- |
 | `enabled` | Declares one proxied CNAME per listed host to the ingress tunnel. Needs `zeroTrust.enabled` and a real `zoneId` (not the Access IdP or team). Only the boolean `true` counts; the switches sit inside `zeroTrust`, so Pulumi's string rewrite of top-level values does not touch them. |
-| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until S9.6, and `api` and `shadow-api` until their services exist. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
+| `hosts` | Required once `enabled` is true: a non-empty list from `apex`, `www`, `app`, `flags`, `api`, `shadow-api` (order is ignored). Exposing a host is always an explicit choice. The committed value is `[apex, www, app]` in both stacks: `flags` stays out until the owner [opens it](feature-flags.md#open-it), and `api` and `shadow-api` until their services exist. A host that is not listed does not resolve at all. Adding one later is one reviewed change that adds its record and its rules (two for `flags`). |
 | `serve` | Also routes the hosts in the ingress tunnel config. `flags` accepts only the OFREP evaluation paths; any other `flags` path gets a 404 from cloudflared. `serve` without `enabled` fails the preview. |
 | `edgeService` | `http://traefik.edge.svc.cluster.local:80`. Any other value, the https form included, fails the preview. |
 
@@ -550,7 +550,7 @@ Enable order. Test was opened this way. Prod opens after the website runs there,
    Grafana or kube API. With `flags` listed (S9.6): `curl -sI
    https://flags.<zone>/` gives 404 and `curl -s -o /dev/null -w
    '%{http_code}' -X POST https://flags.<zone>/ofrep/v1/evaluate/flags` gives
-   404 until the relay route exists.
+   403, because it names no origin. 404 means that the [route of the relay](feature-flags.md#open-it) is missing.
 
 ### Hosts without a backend: `api`, `shadow-api` and `flags` (S3.7)
 
@@ -765,7 +765,7 @@ By hand: `uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.*.y
 - A console login on running nodes (reviewed `rootPassword` or user path).
 - A separate Cloudflare account (or narrower grants) for the test environment.
 - SSH over Access with short-lived certificates.
-- Edge Service and routes for the public hosts (S3.1, S7.8, S39.12); `flags`
-  host and OFREP relay (S9.6).
+- Edge Service and routes for the public hosts (S3.1, S7.8, S39.12); the
+  host `flags` is prepared ([Public host](feature-flags.md#public-host)).
 - Retire the shared `CLOUDFLARE_R2_ADMIN_TOKEN` after the new secrets exist.
 - Edge TLS settings and managed WAF: see [Cloudflare edge TLS](cloudflare-edge-tls.md).

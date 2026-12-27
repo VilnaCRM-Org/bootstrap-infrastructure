@@ -286,16 +286,18 @@ jobs:
           set -euo pipefail
           conclusion=failure
           if [[ "$PLAN" == success && "$SUITES" == '[]' ]]; then
-            conclusion=none
+            # Without a site in our list nothing ran, and that is no release to wait for.
+            conclusion="${UNTESTED:+untested}"
+            conclusion="${conclusion:-none}"
           elif [[ "$PLAN" == success && "$SUITE" == success ]] \
             && [[ -z "$REFUSAL" || "$REFUSED" == success ]] \
             && python3 scripts/deployed_verify.py check --service "$SERVICE" \
               --profile "$PROFILE" --commit "$COMMIT"; then
-            conclusion=success
-            if [[ -n "$UNTESTED" ]]; then
-              conclusion=untested
-              echo "::error::$SERVICE is untested in prod, the job of the plan says why"
-            fi
+            conclusion="${UNTESTED:+untested}"
+            conclusion="${conclusion:-success}"
+          fi
+          if [[ "$conclusion" == untested ]]; then
+            echo "::error::$SERVICE is untested in prod, the job of the plan says why"
           fi
           {
             echo "conclusion=$conclusion"

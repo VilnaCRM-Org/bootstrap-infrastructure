@@ -165,6 +165,25 @@ def test_a_suite_that_writes_waits_in_prod_for_the_tenant(
     assert plan(tmp_path, *api, profile="prod") == (0, want)
 
 
+def test_prod_lists_a_backend_without_a_site_and_asks_nobody(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backend = ("--service", "user-service")
+    api = ("--api-suites", '["e2e"]')
+    want = outputs("[]", untested="true")
+    assert plan(tmp_path, *backend, *api, profile="prod") == (0, want)
+    out = capsys.readouterr().out
+    assert "**Untested: user-service**, it has no synthetic tenant" in out
+    tenants = {"user-service": {"prod": "/api/users/{id}"}}
+    monkeypatch.setattr(dv, "SYNTHETIC_TENANTS", tenants)
+    assert plan(tmp_path, *backend, *api, profile="prod") == (0, want)
+    assert "its site is not in scripts/_site_probe.py" in capsys.readouterr().out
+    assert plan(tmp_path, *backend, *api) == (1, "")
+    assert "no site of user-service" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        plan(tmp_path, "--service", "a b")
+
+
 @pytest.mark.parametrize("text", ['["one"]', '["-f"]', "{}"])
 def test_a_wrong_list_of_api_suites_is_refused(tmp_path: Path, text: str) -> None:
     assert plan(tmp_path, "--api-suites", text) == (1, "")

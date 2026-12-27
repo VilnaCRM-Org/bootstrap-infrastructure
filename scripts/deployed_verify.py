@@ -189,8 +189,21 @@ def _chosen(args: argparse.Namespace, shadow: bool) -> tuple[list[str], str]:
     return names, reason
 
 
+def _without_site(args: argparse.Namespace, reason: str) -> None:
+    """List a service in prod whose site nobody has named here; refuse it in test."""
+    if args.profile != "prod":
+        raise RefusedError(f"no site of {args.service} is in scripts/_site_probe.py")
+    why = reason or "its site is not in scripts/_site_probe.py"
+    print(f"**Untested: {args.service}**, {why}")
+    found = {"suites": "[]", "untested": "true"}
+    _output(args.github_output, dict.fromkeys(OUTPUTS, "") | found)
+
+
 def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) -> None:
     names, reason = _chosen(args, shadow)
+    if args.service not in SITES:
+        _without_site(args, reason)
+        return
     record = expected(github, args.service, args.profile, args.commit)
     if record is None and not args.digest:
         print(f"{args.profile} has no release of {args.service}; nothing to verify")
@@ -370,12 +383,21 @@ def report_paths(text: str, base: Path) -> list[Path]:
 # ---------------------------------------------------------------------- main
 
 
+def _service(text: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", text):
+        raise argparse.ArgumentTypeError("not a name of a repository")
+    return text
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Checks around the deployed suites.")
     commands = parser.add_subparsers(dest="command", required=True)
     plan, check, look = (commands.add_parser(n) for n in ("plan", "check", "scan"))
-    for command in (plan, check, look):
+    # Prod lists a service without a site as untested, so the plan takes any repository.
+    plan.add_argument("--service", type=_service, required=True)
+    for command in (check, look):
         command.add_argument("--service", choices=sorted(SITES), required=True)
+    for command in (plan, check, look):
         command.add_argument("--profile", choices=("test", "prod"), required=True)
     for command in (plan, check):
         command.add_argument("--commit", required=True)
@@ -391,7 +413,6 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Opener) -> None:
-    hosts = SITES[args.service][args.profile]
     token = env.get("SHADOW_TOKEN", "")
     if token and not TOKEN_RE.fullmatch(token):
         # A line break in it would end in a traceback that shows the token.
@@ -400,7 +421,9 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Opener) -> No
     site = shadowed(opener, token)
     if args.command == "plan":
         _plan(args, GitHub(env.get("GH_TOKEN", ""), opener), site, bool(token))
-    elif args.command == "check":
+        return
+    hosts = SITES[args.service][args.profile]
+    if args.command == "check":
         await_commit(site, hosts, args.commit, 120, time.sleep, strict=True)
     else:
         allowed = {*hosts, RELAYS[args.profile]}
