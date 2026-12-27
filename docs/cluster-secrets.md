@@ -177,6 +177,26 @@ new `sealingCertSha256`, store a new custody row and re-seal every
 SealedSecret ([how](platform-tree.md#switch-on-order)). Rotation of the k3s token takes effect on the next reinstall of
 every node.
 
+## The passphrase is lost
+
+The offline bundle of a sealing key is useless without its passphrase, but GitHub still holds the key while the environments
+`contabo-test` and `contabo-prod` exist. Make new bundles from it. Neither the key nor a server changes.
+
+1. The owner makes a key of [age](https://github.com/FiloSottile/age) on an own computer, stores it, and commits only its public
+   half as `pulumi/clusters/recovery-recipient.txt` by pull request. Before the merge the owner compares that line with the own
+   key: **whoever holds the other half can read every sealed Secret.**
+2. The owner starts **Sealing Key Recovery** on `main` and approves both environments. Each job checks the key against
+   `sealingCertSha256`, encrypts it to that public key and keeps the file for one day. This repository is public, so others can
+   download the file too, but only the key of the owner opens it.
+3. Download both files, and write each one as a new bundle with a new passphrase of at least 16 characters:
+
+   ```bash
+   uv run python scripts/custody.py escrow-import --environment test --file sealing-test.age --identity <key file> --escrow-dir <private folder>
+   ```
+
+4. Check them with `make cluster-secrets-verify-escrow`, and store the passphrase apart from the bundles **before** anything else.
+5. Delete both artifacts and the key of step 1, then remove the workflow and the public key by pull request.
+
 ## Deferred
 
 Not claimed here:
