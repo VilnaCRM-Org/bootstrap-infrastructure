@@ -432,3 +432,5 @@ prod:
     metadata: {name: kube-state-metrics, namespace: user-service}
     roleRef: *pods-ref
     subjects: *kube-state-metrics
+  - *scrape-databases-role
+  - *scrape-databases-binding

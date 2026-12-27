@@ -157,16 +157,12 @@ def test_the_images_of_the_values_are_the_pinned_ones() -> None:
     assert len(pin_problems(pins[1:])) == 1
 
 
-def test_it_is_on_in_test_only() -> None:
-    test = load(ROOT, f"{pd.ADDON}/values-test.yaml")
-    assert test["enabled"] is True and test["cluster"]["enabled"] is True
-    values = [load(ROOT, f"{pd.ADDON}/values.yaml")]
-    values += [
-        load(ROOT, f"{pd.ADDON}/values-{env}.yaml")
-        for env in pt.ENVIRONMENTS
-        if env != "test"
-    ]
-    for item in values:
+def test_it_is_on_in_test_and_prod_only() -> None:
+    for env in ("test", "prod"):
+        item = load(ROOT, f"{pd.ADDON}/values-{env}.yaml")
+        assert item["enabled"] is True and item["cluster"]["enabled"] is True
+    for name in ("values.yaml", "values-local.yaml"):
+        item = load(ROOT, f"{pd.ADDON}/{name}")
         assert item["enabled"] is False
         assert item.get("cluster", {}).get("enabled", False) is False
 

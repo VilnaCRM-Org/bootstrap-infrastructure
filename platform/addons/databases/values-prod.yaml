@@ -1,20 +1,38 @@
-# Off until test is proven (docs/databases.md, "What prod still needs").
-enabled: false
+# On, operator and cluster together. Never turn a switch back off: Argo CD would delete the
+# cluster and its data (docs/databases.md).
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
   cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
 # One instance per node; a commit waits for one of the two standbys.
 cluster:
+  enabled: true
   # The owner decided on 2026-12-27 to start on 19.0; back to false with 19.1.
   allowFirstRelease: true
   instances: 3
   synchronousStandbys: 1
+databases:
+  core:
+    encryptedPassword: ""  # owner step 4
+  gateway:
+    encryptedPassword: ""  # owner step 4
+  users:
+    encryptedPassword: ""  # owner step 4
+    copy:
+      encryptedPassword: ""  # owner step 4
 pooler:
   instances: 2
 # Two each, on different nodes. The operator needs an answer from the plugin to fail over,
 # so a single pod on the node of the primary would block the failover when that node dies.
 plugin:
   instances: 2
+  encryptedTls:
+    server:
+      crt: ""  # owner step 3
+      key: ""  # owner step 3
+    client:
+      crt: ""  # owner step 3
+      key: ""  # owner step 3
 cloudnative-pg:
   replicaCount: 2
   topologySpreadConstraints:
@@ -27,4 +45,9 @@ cloudnative-pg:
       matchLabelKeys: [pod-template-hash]
 backup:
   bucket: backups-pg
+  endpoint: ""  # https://<account>.r2.cloudflarestorage.com
+  encryptedCredentials:
+    id: ""  # owner step 1
+    secret: ""  # owner step 1
+    sse-key: ""  # owner step 2
   retention: 14d
