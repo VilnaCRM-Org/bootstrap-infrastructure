@@ -145,6 +145,36 @@ def test_a_day_in_the_future_is_refused(tmp_path: Path) -> None:
     assert ku.check(root, TODAY) == ["KU004 v1.35.8+k3s1 has a day in the future"]
 
 
+DONE = {"start": date(2027, 1, 24), "snapshot": SNAPSHOT, "done": date(2027, 1, 25)}
+
+
+def test_a_server_runs_what_prod_is_done_with(tmp_path: Path) -> None:
+    old, new, newer = "v1.34.13+k3s1", "v1.35.8+k3s1", "v1.36.1+k3s1"
+    root = repo(tmp_path, entry(prod=DONE), entry(newer))
+    assert ku.check(root, TODAY) == []
+    # The next upgrade has only started, so some servers may still have the old version.
+    assert ku.running(root, old) == new
+    # A server that was reinstalled later reports a newer version itself.
+    assert ku.running(root, newer) == newer
+    assert ku.running(root, "unknown") == "unknown"
+    assert ku.running(repo(tmp_path, entry()), old) == old
+
+
+def test_a_broken_record_says_nothing_about_a_server(tmp_path: Path) -> None:
+    old = "v1.34.13+k3s1"
+    assert ku.running(tmp_path, old) == old
+    assert ku.running(repo(tmp_path, entry(test={}, prod=DONE)), old) == old
+
+
+def test_prod_is_not_done_before_it_starts(tmp_path: Path) -> None:
+    early = {**DONE, "done": date(2027, 1, 23)}
+    found = ku.check(repo(tmp_path, entry(prod=early)), TODAY)
+    assert found == ["KU005 v1.35.8+k3s1: prod.done is before prod.start"]
+    late = {**DONE, "done": date(2027, 3, 2)}
+    found = ku.check(repo(tmp_path, entry(prod=late)), TODAY)
+    assert found == ["KU004 v1.35.8+k3s1 has a day in the future"]
+
+
 def test_prod_may_start_only_after_the_wait(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

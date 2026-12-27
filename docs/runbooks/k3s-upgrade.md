@@ -104,6 +104,9 @@ R2. Tell the others not to merge prod changes during the upgrade. Then do sectio
 after the other**, with all checks between them. A drained server and a broken one at the same time are two lost servers,
 and etcd needs two of three.
 
+**When all three run the new version,** write `prod.done` into [the record](../k3s-upgrades.md) in a pull request on the same
+day. Until it is merged, a lost server cannot join again.
+
 ## Way back
 
 **One server does not come back, the other two work.** Do not touch the others. The kubelet of the server is down, so this
@@ -126,18 +129,18 @@ you had not upgraded keeps its binary; one whose kept binary has another version
 `pre-upgrade-<old version>-<node>-<unix time>` of the first server that you upgraded. **Everything that changed in the
 cluster after that snapshot is lost.** Argo CD brings back what is in git.
 
-Then revert the pull request of section 1.
+Then revert the pull request of section 1, and take `prod.done` of the new version out of the record if it is there. Otherwise the
+plan believes that the servers still run the new version.
 
 ## Known limit: joins after an upgrade
 
-RI016 allows a join only when the pin equals the k3s version in the last boot report of every other server. An upgrade
-writes no such report. So a lost prod server cannot be reinstalled as a `join`:
+RI016 allows a join only when the pin equals the k3s version of every other server: that of its last boot report, or a newer
+one with `prod.done` in [the record](../k3s-upgrades.md). So a lost prod server cannot be reinstalled as a `join`:
 
 - **From the merge of the pin until prod is upgraded,** also during the two weeks of waiting. Remedy: revert the pull request
   of the pin, join the server, then merge the pin again.
-- **After prod is upgraded,** until the record of the upgrade exists
-  ([Upgrade seam](../k3s-node-bootstrap.md#upgrade-seam-system-upgrade-controller)). There is no remedy today, so this must be
-  solved before the first upgrade of prod.
+- **After prod is upgraded, until `prod.done` is written.** Remedy: write it, but only when `kubectl get nodes` shows the new
+  version for every server that is left. If a server was lost in the middle of the upgrade, first upgrade the others.
 
 Test is not affected, because its one server is always an `init`.
 

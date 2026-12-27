@@ -86,7 +86,7 @@ For a server whose disk or hardware is lost. It gets the same name and the same 
    too the role is `join`, because the cluster lives.
 3. Before you approve, read `joinServer` in the plan. It must be a server that lives. The plan takes the first server by name
    that has a verified report, and does not know which one is lost.
-4. If RI016 refuses the join, the pin differs from the k3s version in the last reports. The cause and the remedy are in
+4. If RI016 refuses the join, the pin differs from the k3s version of another server. The cause and the remedy are in
    [Upgrade k3s](k3s-upgrade.md#known-limit-joins-after-an-upgrade).
 5. **A new server with another id cannot take the place today.** Ask Contabo to repair the server under the same id. A changed
    `importId` replaces a protected server in the Pulumi state, and the preview guard refuses that for every server. It needs a

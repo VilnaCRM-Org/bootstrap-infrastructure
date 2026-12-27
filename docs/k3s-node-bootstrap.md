@@ -507,9 +507,7 @@ Until that controller exists, upgrades go by hand: [Upgrade k3s](runbooks/k3s-up
 
 `pulumi/clusters/k3s-pin.json` is the only version source. A later
 system-upgrade-controller Plan reads it, so every upgrade is a pin bump and a
-later join uses the same pin. RI016 refuses a join unless the pin equals the
-`k3sVersion` of the newest verified done report of every verified peer. After a
-pin bump and a controller upgrade those reports still show the old version, so
-RI016 refuses joins until the controller story writes an upgrade record that
-RI016 reads, or relaxes RI016 to "pin >= newest report version and the cluster
-upgraded".
+later join uses the same pin. RI016 refuses a join unless the pin equals the k3s
+version of every verified peer. That is the `k3sVersion` of its newest verified
+done report, or a newer version whose `prod.done` stands in
+[the record of upgrades](k3s-upgrades.md): an upgrade writes no done report.

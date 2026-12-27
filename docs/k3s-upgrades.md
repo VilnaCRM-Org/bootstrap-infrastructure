@@ -23,7 +23,7 @@ python scripts/k3s_upgrades.py check
 | KU002 | A minor newer than the pin has been out for more than 90 days |
 | KU003 | Nobody has compared the list with <https://kubernetes.io/releases/> for 90 days, or it lacks the pinned minor |
 | KU004 | An upgrade of test or of prod skips a minor, goes back or has a day in the future, or the pinned version has no entry |
-| KU005 | Prod started less than 14 days after test, or without the name of the etcd snapshot |
+| KU005 | Prod started less than 14 days after test, or without the name of the etcd snapshot, or `prod.done` is before `prod.start` |
 
 With `--warn` only KU002 and KU003 are warnings; the others fail.
 
@@ -40,6 +40,9 @@ With `--warn` only KU002 and KU003 are warnings; the others fail.
    ```
 
 6. Upgrade prod one server after the other.
+7. When every server of prod is `Ready` with the new version, write `prod.done` in a pull request at once. An upgrade writes
+   no boot report, so without this day the plan refuses to join a reinstalled server (RI016). After a way back to the
+   old version, take the day out again.
 
 The script reads and changes no cluster. The commands for a server are in
 [Upgrade k3s](runbooks/k3s-upgrade.md).

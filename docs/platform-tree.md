@@ -154,9 +154,10 @@ python3 -I scripts/platform_tree.py bootstrap \
   `root` and `argocd` as described above. Runbook:
   [k3s node bootstrap](k3s-node-bootstrap.md).
 - Upgrade seam: `pulumi/clusters/k3s-pin.json` is the only k3s version source. A
-  later system-upgrade-controller Plan reads it. Until that story records an
-  upgrade that the reinstall plan (RI016) reads, a join is refused when the pin
-  differs from the version in the newest verified done report of a peer.
+  later system-upgrade-controller Plan reads it. The reinstall plan
+  (RI016) refuses a join when the pin differs from the version of a peer: that of its
+  newest verified done report, or a newer one that is done in
+  [`platform/k3s-upgrades.yaml`](k3s-upgrades.md).
 
 ## Offline check
 
