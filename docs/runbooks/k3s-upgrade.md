@@ -120,22 +120,24 @@ Prod has no reserve then: do not restart, upgrade or drain another server ([node
 
 | The two others run | Do |
 | --- | --- |
-| Both the old version, or one the old and one the new | Revert the pull request of the pin and join the server with the old version. Then merge the pin again, with the record as it was, and upgrade every server that runs the old version |
+| Both the old version | Revert the pull request of the pin and join the server with the old version. Then merge the pin again, with the record as it was, and go on with the upgrade |
 | Both the new version | Write `prod.done`, then join the server with the new version |
+| One the old, one the new | No server can join. Upgrade the last old one, as below |
 
-An upgrade writes no boot report, so the plan (RI016) cannot see that one of the two is newer: with the old pin it allows the join, with the new pin it
-refuses. **Once every server that is left runs the new version, never join one with the old version.** A join into a cluster with both versions restarts
-nobody and keeps the majority of the two, but nobody has drilled it.
+**One old and one new: do not try a join.** With the old pin the plan allows it, because an upgrade writes no boot report and so RI016 does not see the new
+version. But the first boot asks the cluster, and stops k3s on the new server with
+[exit 5](../k3s-node-bootstrap.md) when the servers have different versions. Was it tried? Delete that node again first.
 
-**The old version does not join a cluster with both?** Then the last old server must be upgraded without a reserve. The owner decides it: etcd has no
-majority while k3s restarts there, so the API is away for some minutes, and running pods go on. Nobody has drilled this either. The lost node must be deleted.
+**So the last old server must be upgraded without a reserve.** The owner decides it: etcd has no majority while k3s restarts there, so the API is away for
+some minutes, and running pods go on. Nobody has drilled this. The lost node must be deleted.
 
 1. See in the bucket `backups-etcd` that a snapshot of today is there ([how](etcd-restore-contabo.md#choose-the-snapshot)).
-2. Merge the pin again, then do section 2 for that server **without the drain** in step 2. Step 5 shows the name of the newest snapshot.
+2. Do section 2 for that server **without the drain** in step 2.
 3. It is `Ready`: write `prod.done`, then join the lost server with the new version.
 4. It does not come back: [restore](etcd-restore-contabo.md#restore) the newest snapshot on the **other** server, which runs the new version, **without**
-   `--previous-binary`. That loses only minutes, or up to 6 hours if the snapshot of the upgrade did not reach R2. The [way back of the whole
-   cluster](#way-back) loses everything since the first upgrade, so take it only when this fails too.
+   `--previous-binary`. The API is away then, so take the full name of the snapshot from the bucket. That loses only minutes, or up to 6 hours if the
+   snapshot of the upgrade did not reach R2. The [way back of the whole cluster](#way-back) loses everything since the first upgrade, so take it only
+   when this fails too.
 
 **Write `prod.done` without the lost server only when it cannot come back with its old disk:** its node is deleted, the Contabo panel shows it as
 stopped, and it comes back only by a reinstall. The plan takes the version in the record for every other server, so an old server that comes back
