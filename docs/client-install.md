@@ -200,8 +200,13 @@ The brokers read both Secrets only when they start. A new Secret alone changes n
 
 - **Password of the administrator:** set the new one in Kafka first and only then change the Secret
   `kafka-admin`. In the other order the old password stays valid and every Job is locked out. After a leak
-  do both at once. Write the new password, 24 to 128 letters and digits, into the file `new-password`.
-  The command needs no old password, because it uses the key of the broker:
+  do both at once. Create the new password in a file that only you can read:
+
+  ```bash
+  (umask 077; openssl rand -hex 20 > new-password)
+  ```
+
+  The next command needs no old password, because it uses the key of the broker:
 
   ```bash
   kubectl -n kafka exec -i kafka-0 -- bash -c '
@@ -209,17 +214,20 @@ The brokers read both Secrets only when they start. A new Secret alone changes n
     umask 077
     password="$(cat)"
     [[ "$password" =~ ^[A-Za-z0-9]{24,128}$ ]] || { echo "24 to 128 letters and digits" >&2; exit 1; }
-    trap "rm -f /tmp/client /tmp/scram" EXIT
+    trap "rm -f /run/kafka/new-client /run/kafka/new-scram" EXIT
     printf "%s\n" security.protocol=SSL ssl.keystore.type=PEM ssl.truststore.type=PEM \
-      ssl.keystore.location=/run/kafka/keystore.pem ssl.truststore.location=/run/kafka/truststore.pem > /tmp/client
-    echo "SCRAM-SHA-512=iterations=8192,password=$password" > /tmp/scram
+      ssl.keystore.location=/run/kafka/keystore.pem ssl.truststore.location=/run/kafka/truststore.pem > /run/kafka/new-client
+    echo "SCRAM-SHA-512=iterations=8192,password=$password" > /run/kafka/new-scram
     KAFKA_HEAP_OPTS=-Xmx128m /opt/kafka/bin/kafka-configs.sh \
-      --bootstrap-server kafka-0.kafka-headless.kafka.svc.cluster.local:9094 --command-config /tmp/client \
-      --alter --entity-type users --entity-name admin --add-config-file /tmp/scram
+      --bootstrap-server kafka-0.kafka-headless.kafka.svc.cluster.local:9094 --command-config /run/kafka/new-client \
+      --alter --entity-type users --entity-name admin --add-config-file /run/kafka/new-scram
   ' < new-password
   ```
 
   Then seal the new Secret and delete the file.
+
+  A connection that is already open keeps its rights for up to an hour. After a leak, restart the brokers
+  as above, which ends it, and check that nobody added users or rights in the meantime.
 - **Password of a service:** its Job sets the new one with the next release; with Helm, delete the Job first.
   Restart the pods of the service then.
 
