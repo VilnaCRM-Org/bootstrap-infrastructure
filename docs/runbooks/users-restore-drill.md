@@ -18,6 +18,9 @@ It never changes the backups or a table of a service. About 20 minutes, 7 of the
   [owner steps](../databases.md#owner-steps).
 - user-service does not write. Since 2026-12-27 it is switched on in test, so first do [With the service](#with-the-service).
 
+- Nobody else does a drill: ask first, because both would use the same names. And `restore.enabled` is not `true` in
+  `platform/addons/databases/values-test.yaml`, and no open pull request switches it on: else Argo CD owns the objects of the drill.
+
 The copy is made by hand and not through git, because it lives for a few minutes and is deleted at the end. Every other change
 still goes through git. Argo CD does not know the copy and leaves it alone.
 
@@ -42,18 +45,19 @@ export PATH="$HOME/.local/bin:$PATH" KUBECONFIG="$HOME/.config/vilna-kube/test-$
 Run the other commands in this first terminal, in this order. Stop at the first one that does not show what must be seen.
 
 **1. The backup exists, and nothing is left of an earlier drill.** Must be seen: `Cluster in healthy state`, a backup with the phase
-`completed`, and nothing from the second command. If it prints something, do step 9 first: else the drill compares an old copy.
+`completed`, and nothing from the second command. If it prints something, make sure
+that it is no drill of somebody else that still runs. Then do step 9 first: else the drill compares an old copy.
 
 ```bash
 kubectl -n databases get clusters.postgresql.cnpg.io,backups.postgresql.cnpg.io
 ```
 
 ```bash
-kubectl -n databases get clusters.postgresql.cnpg.io,objectstores.barmancloud.cnpg.io,sealedsecrets,secrets,jobs,pvc,networkpolicies -o name | grep -E 'restore|users-drill'
+kubectl -n databases get clusters.postgresql.cnpg.io,objectstores.barmancloud.cnpg.io,sealedsecrets,secrets,configmaps,jobs,pvc,networkpolicies -o name | grep -E 'restore|users-drill'
 ```
 
 **2. Write the test rows.** One row every 5 seconds for 5 minutes, then 90 seconds of waiting. Must be seen at the end: 60 `rows`, a
-`data_loss` of about 1 minute, and `t` under `all_in_backup`. **Write down `data_loss`.** If the connection breaks, run the second command of
+`data_loss` of about 1 minute, and `t` under `all_in_backup`. **Write down `data_loss`.** If the connection breaks, run the third command of
 step 9 and then this step again.
 
 ```bash
@@ -102,20 +106,22 @@ empty and say `(no table)` and `OK`. For every other end see the table in [Resto
 kubectl -n databases get cluster.postgresql.cnpg.io/pg-restore -o jsonpath='{.metadata.creationTimestamp}{"\n"}' && kubectl -n databases get pods -l app.kubernetes.io/name=pg-restore-check -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.finishedAt}{"\n"}'
 ```
 
-**9. Clean up,** also after a failed drill, once its log is saved. Must be seen: the last command lists `pg-1` and no
-`pg-restore`; it can take a minute, so repeat it. A second drill always starts after this step.
+**9. Clean up,** also after a failed drill, once its log is saved. It goes by name, so it needs no file and anybody with the login can do it,
+also when the drill broke off on another computer. A second drill always starts after this step.
 
 ```bash
-kubectl -n databases delete --ignore-not-found -f /tmp/users-drill.yaml
+kubectl -n databases delete --ignore-not-found clusters.postgresql.cnpg.io/pg-restore objectstores.barmancloud.cnpg.io/pg-restore sealedsecrets.bitnami.com/backup-s3-restore secret/backup-s3-restore configmap/pg-restore-check networkpolicy/pg-restore networkpolicy/pg-restore-check networkpolicy/users-drill-operator networkpolicy/users-drill-pg
 ```
 
 ```bash
-echo 'drop schema restore_drill cascade;' | kubectl -n databases exec -i pg-1 -c postgres -- psql -v ON_ERROR_STOP=1 -Xq -d users
+kubectl -n databases get jobs -o name | grep '/pg-restore-check-' | xargs -r kubectl -n databases delete
 ```
 
 ```bash
-kubectl -n databases get pvc
+echo 'drop schema if exists restore_drill cascade;' | kubectl -n databases exec -i pg-1 -c postgres -- psql -v ON_ERROR_STOP=1 -Xq -d users
 ```
+
+Then run the second command of step 1 again. Must be seen: nothing. It can take a minute, so repeat it.
 
 ## Passed or not
 
@@ -143,7 +149,14 @@ data_loss: '5 minutes'
 
 Both are the planning values of the platform (NFR-43 and NFR-6 in the [PRD](../../specs/issue-307-k8s-native-platform/prd.md)). `signed`,
 `signed_by` and `signed_at` stay as they are in the pull request that Claude or a colleague prepares. **Only the owner sets and signs them.**
-If the drill has not passed, both values stay empty: then the check `flags-lint` of user-service refuses every step above 5 percent, also with a signature.
+If the drill has not passed, both values stay empty.
+
+The signature decides two things, and neither check knows whether the drill has passed:
+
+- **The promotion to prod** asks only for `signed`, `signed_by` and `signed_at` ([Service release](../service-release.md)). So sign only after a
+  passed drill. To sign without one is an exception that the owner makes knowingly: write `# data_loss: not measured` and the reason above the value.
+- **More than 5 percent of the visitors:** the shared check `flags-lint` reads no record yet, and its form is another one (`rto`, `rpo`,
+  `signedBy`). So it refuses these steps also after a passed drill, until S36.44 joins the two.
 
 What the owner accepts with the signature:
 
@@ -167,7 +180,7 @@ Git and Argo CD alone can do a part of it, **but not the whole drill**:
 | `recovery_time` | Yes, from the creation of the pod of that Job to its end |
 | `data_loss` | **No.** Nobody writes the rows that measure it, and nobody can read them. The archive setting of one minute is a design value, not a result |
 
-So it cannot fill `data_loss` with a proof. The owner can still sign on the design value, but then knows that it was not measured.
+So it cannot fill `data_loss` with a proof. The owner can still sign on the design value, as the [written exception](#fill-the-availability-record) above.
 
 ## With the service
 
@@ -190,4 +203,4 @@ them, exact to about 5 seconds. For the first rows, before any of them was saved
 Tried on 2026-12-27 in containers with the PostgreSQL 19.0 image of the add-on and a local archive: the drill said 61 seconds at most, the server was
 killed while it wrote, and the restored copy missed the last 60 seconds. The comparison of step 7 passed with 60 rows and failed after one row
 was deleted. The commands of steps 1, 4, 5, 6, 8 and 9 ran against an empty Kubernetes 1.34 API without the operator, with placeholders for the
-sealed values, and step 2 against the PostgreSQL. **Not tried:** steps 0 and 3, R2, the operator, the network policies in force, and a real cluster.
+sealed values, and step 2 against the PostgreSQL. The clean-up by name removed all 9 objects and the Job of an older drill, and nothing else. **Not tried:** steps 0 and 3, R2, the operator, the network policies in force, and a real cluster.
