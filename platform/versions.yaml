@@ -247,7 +247,7 @@ addons:
       path: platform/addons/policy-controller
       upstream: false
       version: 0.1.0
-      digest: sha256:11bdd7eef3d4b8efe1ca6bb0213a84fa4848a948e69032abd6b179de5274c30b
+      digest: sha256:baa536bbc6ea3b64f801aa4ce2cace5a5693eb75cbe8b52484099a2350638121
     released: 2026-03-26
     adopted: 2026-12-23
     images:
