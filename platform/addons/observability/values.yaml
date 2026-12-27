@@ -221,8 +221,8 @@ capacity:
   cpuShare: 0.7
   forDays: 7
   # For the dashboard `Cost`: the net price of one server a month in euros, as in
-  # pulumi/clusters/cost-ledger.json. A unit test compares them. The region fee of the
-  # ledger is for the rehearsal server alone, which is in neither cluster.
+  # pulumi/clusters/cost-ledger.json. A unit test compares them. The server of
+  # test costs the region fee more (values-test.yaml).
   serverEurPerMonth: 17
 
 # Perses with the dashboards of `dashboards/` (S36.18, S36.19). It has no login, so it is

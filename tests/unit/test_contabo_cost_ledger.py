@@ -135,10 +135,17 @@ def test_a_dropped_price_scenario_fails(
     assert code == 1 and "these prices are gone: 12-month term, monthly term" in text
 
 
-def test_the_cost_dashboard_uses_the_server_price_of_the_ledger() -> None:
+def test_the_cost_dashboard_uses_the_server_prices_of_the_ledger() -> None:
     ledger = json.loads((cost.CLUSTERS / "cost-ledger.json").read_text("utf-8"))
     ordered = ledger["scenarios"][ORDERED]
-    values = ROOT / "platform/addons/observability/values.yaml"
-    capacity = yaml.safe_load(values.read_text("utf-8"))["capacity"]
-    # The region fee is once in the ledger, for the rehearsal server.
-    assert capacity["serverEurPerMonth"] == pytest.approx(ordered["serverEur"])
+    addon = ROOT / "platform/addons/observability"
+    price = {
+        name: yaml.safe_load((addon / name).read_text("utf-8"))["capacity"]
+        for name in ("values.yaml", "values-test.yaml")
+    }
+    # The region fee is once in the ledger: only the server of test is in the UK.
+    server, fee = ordered["serverEur"], ordered["regionFeeEur"]
+    assert price["values.yaml"]["serverEurPerMonth"] == pytest.approx(server)
+    assert price["values-test.yaml"]["serverEurPerMonth"] == pytest.approx(server + fee)
+    prod = yaml.safe_load((addon / "values-prod.yaml").read_text("utf-8"))
+    assert "serverEurPerMonth" not in prod.get("capacity", {})

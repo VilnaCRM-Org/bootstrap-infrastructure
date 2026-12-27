@@ -248,6 +248,10 @@ and the project `addon-observability` allows none on purpose. The specs of pods 
 than any other of this add-on, so it is an owner decision. Until then `platform_budget.py check` holds the same limits on every
 pull request, for all that is in Git.
 
+Before both `capacity.enabled` and `watch` are used: these queries find kube-state-metrics by `job`, which is the name of the
+Service. A service in `watch` with a Service of that name could add false numbers to `Cost` and `Capacity`, and hide
+`RequestsGrow`. Let an admission policy refuse that name first. Nothing else reads these numbers.
+
 ### A new metric
 
 vmagent keeps only the series that the keep list of a ServiceMonitor names, so an alert on any
@@ -447,7 +451,7 @@ sync and memory use need an exporter, which does not exist yet.
 
 `Cost` splits the net price of the servers by requested memory, the resource that runs out
 first. `capacity.serverEurPerMonth` holds the price of one server, and a unit test compares
-it with `pulumi/clusters/cost-ledger.json`. The split is an estimate and shows no VAT, no storage and not the rehearsal server. `make
+it with `pulumi/clusters/cost-ledger.json`. The split is an estimate and shows no VAT and no storage. `make
 report-owners` has the total of the ledger.
 
 No address leads to Perses, and its NetworkPolicy admits nobody. With kube credentials:
