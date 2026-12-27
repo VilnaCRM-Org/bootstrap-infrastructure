@@ -60,6 +60,11 @@ the new `DATABASE_URL`, its new connections fail. Plan a short interruption.
 Step 4 also prints new values for `core` and `gateway`: discard them, or their passwords change
 too. For core-service the same rule holds with its two values.
 
+**Take the copy away from a service.** To remove `copy` in git is not enough: the SealedSecret
+carries `Prune=false`, so it and its Secret stay, and the service knows the password. Stop the
+service or give it another login, remove `copy`, delete the SealedSecret in the namespace of the
+service by hand, and seal a new `encryptedPassword`. Only the new password ends the access.
+
 ## Pooler
 
 | Service | Address | Why |
@@ -287,8 +292,9 @@ It reads the YAML files, Dockerfiles and Tiltfiles and fails on an image of Post
 older than 19 or does not name its major version. In this repository it also fails on an operator
 older than 1.31. A unit test runs it here on every pull request. It does not read `.env`
 files, shell scripts, `node_modules`, `vendor`, `target` and the folders of tools such as `.venv`.
-A version that comes from a variable or a matrix counts as unknown, so a workflow has to name
-`postgres:19`. This holds for `image:`, `container:`, `uses: docker://` and `FROM`. In other places,
+A version from a variable without a default, or from a matrix, counts as unknown. A default in the
+line, as in `${POSTGRES_VERSION:-19}`, is checked, not the value at run time. So a workflow has to
+name `postgres:19`. This holds for `image:`, `container:`, `uses: docker://` and `FROM`. In other places,
 such as `docker run` or `{image: …}` on one line, the check sees only a version that is written out.
 It does not see `{repository: postgres, tag: 16}` on one line, `newTag` of Kustomize, or an image
 under another name.
