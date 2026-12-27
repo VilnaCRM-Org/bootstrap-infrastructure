@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import importlib
 import json
+import os
 import re
 import subprocess
 from collections.abc import Callable, Sequence
@@ -80,7 +81,6 @@ class Cluster:
             (r"SHOW io_method", "worker\n"),
             (r"SHOW server_version_num", "190000\n"),
             (r"pg_size_bytes", f"{256 * 1024**2}\n"),
-            (r"current_database", self.login),
             (r"NOTIFY.*drill host=pg-rw", SESSION),
             (r"NOTIFY.*drill host=pg-pooler", POOLED),
             (r"get pods -n databases -l", '{"items": [{"metadata": {"name": "p"}}]}'),
@@ -88,6 +88,7 @@ class Cluster:
             (r"SHOW CONFIG", config_rows()),
             (r"pgbench", "number of transactions actually processed: 80/80\n"),
             (r"get secrets --all-namespaces", secret_list({})),
+            (r"drill host=", self.login),
         ]
 
     def add(self, pattern: str, answer: Answer) -> None:
@@ -114,7 +115,10 @@ class Cluster:
         found = re.search(r"user=(\w+) dbname=(\w+) sslmode=(\w+)", command)
         assert found
         user, database, tls = found.groups()
-        self.error = "server does not support plain connections"
+        self.error = "connection failed: Connection refused"
+        if de.STRANGER in command or de.UNLABELLED in command:
+            return 1
+        self.error = "no encryption" if "host=pg-rw" in command else "SSL required"
         if tls == "disable":
             return 1
         self.error = "password authentication failed"
@@ -202,10 +206,11 @@ def test_the_whole_run_passes_and_deletes_the_cluster(
     text = (repo / de.ARTIFACT_DIR / "evidence.json").read_text(encoding="utf-8")
     evidence = json.loads(text)
     assert evidence["passed"] is True
+    assert evidence["drills"] == [name for name, _drill in de.DRILLS]
     drills = {item["drill"] for item in evidence["results"]}
     assert drills == {
-        *("start", "settings", "floating tags", "isolation", "session"),
-        *("pooler", "pool shared", "secrets"),
+        *("start", "settings", "floating tags", "isolation", "network"),
+        *("session", "pooler", "pool shared", "secrets"),
     }
     assert "k3d cluster delete pgdrill-1" in cluster.calls[-1]
     assert not (tmp_path / "work").exists()
@@ -216,7 +221,7 @@ def test_the_whole_run_passes_and_deletes_the_cluster(
 
 
 def test_objects_get_their_namespace_and_the_cluster_comes_last(
-    cluster: Cluster, run: Any
+    cluster: Cluster, run: Any, fixed_passwords: None
 ) -> None:
     overlay = de.install(run, VALUES)
     lists = [json.loads(text) for text in cluster.inputs if '"kind": "List"' in text]
@@ -304,10 +309,15 @@ def test_a_password_in_the_wrong_place_fails(
     [
         ("user=core dbname=core sslmode=require", 1, "does not reach its own"),
         ("host=pg-pooler.*dbname=core", "users in core", "its own database on pg-pool"),
-        ("user=core dbname=users", "core in users", "not refused in users on pg-rw"),
-        ("user=core dbname=app", 1, "not refused in app on pg-rw: .*failed"),
-        ("user=users dbname=users", "users in users", "password of core works for"),
-        ("sslmode=disable", "core in core", "pg-rw accepts core without TLS"),
+        (
+            "user=core dbname=users",
+            "core in users",
+            "refused as core in users on pg-rw",
+        ),
+        ("user=core dbname=template1", 1, "as core in template1 on pg-rw .*failed"),
+        ("user=users dbname=users", "users in users", "refused as users in users"),
+        ("sslmode=disable", "core in core", "with sslmode=disable: core in core"),
+        ("pg-pooler.*sslmode=disable", 1, "pg-pooler with sslmode=disable: .*failed"),
     ],
 )
 def test_a_login_that_gets_further_fails(
@@ -322,10 +332,10 @@ def test_each_login_asks_from_the_namespace_of_its_service(
     cluster: Cluster, run: Any
 ) -> None:
     de.isolation_drill(run, VALUES, OVERLAY)
-    # Two other logins, the two shared databases, two foreign users and no TLS.
-    assert [item["refused"] for item in run.evidence] == [14, 14, 14]
+    # Two other databases, the three shared ones, two foreign users and no TLS.
+    assert [item["refused"] for item in run.evidence] == [16, 16, 16]
     owners = {f"{token}\n": login for login, token in TOKENS.items()}
-    assert len(cluster.calls) == 3 * (2 + 14)
+    assert len(cluster.calls) == 3 * (2 + 16)
     for call, password in zip(cluster.calls, cluster.inputs, strict=True):
         space = VALUES["databases"][owners[password]]["namespace"]
         assert f"exec -i -n {space} drill-client" in call
@@ -337,6 +347,7 @@ def test_each_login_asks_from_the_namespace_of_its_service(
         ("pg-rw", 1, "the session on pg-rw failed"),
         ("pg-rw", SESSION.replace("true", "false", 1), "no lock on pg-rw"),
         ("pg-rw", SESSION.replace("end=true", ""), "ended early"),
+        ("pg-rw", SESSION.replace("after=t", ""), "no session on pg-rw"),
         ("pg-rw", SESSION.replace("second=f", "second=t"), "no session on pg-rw"),
         ("pg-rw", SESSION.replace("after=t", "after=f"), "no session on pg-rw"),
         ("pg-rw", SESSION.replace("drill", "other"), "no session on pg-rw"),
@@ -358,6 +369,7 @@ def test_the_session_must_be_real_only_on_the_direct_address(
         ("pgbouncer --version", "PgBouncer 1.20.1", "PgBouncer is too old"),
         ("pgbouncer --version", "no version", "PgBouncer is too old"),
         ("SHOW CONFIG", config_rows(pool_mode="session"), "is in session mode"),
+        ("SHOW CONFIG", "NOTICE", "is in None mode"),
         ("SHOW CONFIG", config_rows(max_prepared_statements="0"), "no prepared"),
         (
             "SHOW CONFIG",
@@ -399,9 +411,11 @@ def test_a_failure_shows_every_fault_and_deletes_the_cluster(
     err = capsys.readouterr().err
     assert "settings: io_method is sync; pooler: PgBouncer is too old" in err
     text = (repo / de.ARTIFACT_DIR / "evidence.json").read_text(encoding="utf-8")
-    assert json.loads(text)["passed"] is False
+    evidence = json.loads(text)
+    assert evidence["passed"] is False
+    assert evidence["drills"] == ["settings", "pooler"]
     assert "k3d cluster delete pgdrill-1" in cluster.calls[-1]
-    assert not any("current_database" in call for call in cluster.calls)
+    assert not any("current_database()" in call for call in cluster.calls)
 
 
 def test_a_run_without_a_cluster_deletes_none(
@@ -413,11 +427,132 @@ def test_a_run_without_a_cluster_deletes_none(
 
 
 def test_keep_leaves_the_cluster(
-    cluster: Cluster, deps: Any, repo: Path, tmp_path: Path, fixed_passwords: None
+    cluster: Cluster,
+    deps: Any,
+    repo: Path,
+    tmp_path: Path,
+    fixed_passwords: None,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert de.main(["--root", str(repo), "--keep", "--only", "secrets"], deps) == 0
     assert not any("cluster delete" in call for call in cluster.calls)
     assert (tmp_path / "work").is_dir()
+    assert (
+        f"kept: cluster pgdrill-1, work directory {tmp_path}" in capsys.readouterr().out
+    )
+
+
+def test_a_failed_cleanup_does_not_hide_the_fault(
+    cluster: Cluster,
+    deps: Any,
+    repo: Path,
+    tmp_path: Path,
+    fixed_passwords: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    cluster.add("SHOW io_method", "sync")
+    cluster.add("cluster delete", 1)
+    assert de.main(["--root", str(repo), "--only", "settings"], deps) == 1
+    err = capsys.readouterr().err
+    assert "the drills failed: settings: io_method is sync" in err
+    assert "cluster delete pgdrill-1 exited 1" in err
+    assert not (tmp_path / "work").exists()
+
+
+def test_a_run_removes_the_results_of_the_one_before(
+    cluster: Cluster, deps: Any, repo: Path
+) -> None:
+    old = repo / de.ARTIFACT_DIR / "evidence.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}", encoding="utf-8")
+    cluster.add("k3d cluster create", 1)
+    assert de.main(["--root", str(repo)], deps) == 1
+    assert not old.exists()
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answer"),
+    [
+        (f"{de.STRANGER} drill-client.*pg-rw", "1"),
+        (f"{de.UNLABELLED}.*pg-pooler", "1"),
+        (f"{de.UNLABELLED}.*pg-rw", 2),
+    ],
+)
+def test_a_stranger_that_reaches_a_database_fails(
+    cluster: Cluster, run: Any, pattern: str, answer: Answer
+) -> None:
+    cluster.add(pattern, answer)
+    if isinstance(answer, int):
+        # An answer of the server means that the network let the pod through.
+        cluster.add(pattern, lambda _c: setattr(cluster, "error", "FATAL: x") or 1)
+    with pytest.raises(pt.E2EError, match="was not kept away from pg-"):
+        de.network_drill(run, VALUES, OVERLAY)
+
+
+def test_the_clients_may_need_a_moment_to_get_in(cluster: Cluster, run: Any) -> None:
+    answers = iter((1, 1, *("1",) * 6))
+    cluster.add("SELECT 1$", lambda _c: next(answers))
+    de.install_clients(run, VALUES)
+    assert cluster.clock == 2.0
+    pods = [json.loads(text) for text in cluster.inputs if '"kind": "Pod"' in text]
+    labels = {
+        (pod["metadata"]["namespace"], pod["metadata"]["name"]): pod["metadata"][
+            "labels"
+        ]
+        for pod in pods
+    }
+    assert labels.pop(("api-gateway", de.UNLABELLED)) == {}
+    assert set(labels) == {
+        (space, de.CLIENT)
+        for space in ("api-gateway", "core-service", "user-service", de.STRANGER)
+    }
+    assert all(
+        item == {"vilna.io/egress-databases": "true"} for item in labels.values()
+    )
+
+
+# A psql that keeps the lock in a file and knows the messages of the session.
+PSQL_STUB = r"""#!/bin/bash
+echo "$*" >> "$STATE/calls"
+[ "$PGPASSWORD" = right ] || exit 2
+case "$*" in
+  *NOTIFY*) [ -e "$STATE/broken" ] && exit 1; touch "$STATE/sent"; exit 0 ;;
+  *advisory*) [ -e "$STATE/lock" ] && echo f || echo t; exit 0 ;;
+esac
+while IFS= read -r line; do
+  case "$line" in
+    *first*) touch "$STATE/lock"; echo first=true ;;
+    '\!'*) sh -c "${line#??}" ;;
+    *end*) [ -e "$STATE/sent" ] && echo 'notification "drill"'; echo end=true ;;
+  esac
+done
+rm "$STATE/lock"
+"""
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_session_script_ends_in_any_case(tmp_path: Path, broken: bool) -> None:
+    stub = tmp_path / "psql"
+    stub.write_text(PSQL_STUB, encoding="utf-8")
+    stub.chmod(0o755)
+    if broken:
+        (tmp_path / "broken").touch()
+    paths = f"{tmp_path}:{os.environ['PATH']}"
+    done = subprocess.run(
+        ["bash", "-c", de.SESSION, "drill", "host=a", "host=b", "7"],
+        input="right\n",
+        env={"PATH": paths, "STATE": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert done.returncode == int(broken), done.stderr
+    if not broken:
+        assert done.stdout.split("\n") == [
+            *("second=f", "after=t", "first=true", 'notification "drill"'),
+            *("end=true", ""),
+        ]
 
 
 def test_the_workflow_runs_for_its_paths_without_credentials() -> None:

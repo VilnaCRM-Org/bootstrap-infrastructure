@@ -18,7 +18,7 @@ import argparse
 import os
 import re
 import sys
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,24 +44,33 @@ FALLBACK_MAJOR = 18
 FALLBACK_FILES = frozenset({ADDON / "values-prod.yaml", Path("platform/versions.yaml")})
 # Render tests of the fallback; nothing in them runs.
 RENDER_TESTS = ADDON / "tests"
-SKIPPED_FOLDERS = frozenset({"node_modules", "vendor", "target", "__pycache__"})
-_HOST = r"(?:[\w.-]+(?::[0-9]+)?/)*"
-_IMAGE = _HOST + r"(?:postgres(?:ql)?|postgis|pgvector|timescaledb(?:-ha)?)"
-_TAG = r"(?:\$\{[^}\n]*\}|[\w.-])+"
-# `image:tag` and `image@digest`, but no connection string (`postgres://a:b@c`).
-_REFERENCE = re.compile(
-    rf"(?:(?<![\w./@:$-])|(?<=docker://)){_IMAGE}"
-    rf"(?::(?P<tag>{_TAG})(?![\w.-]|@(?!sha256:))|(?=@sha256:))"
+# Tools and dependencies.
+SKIPPED_FOLDERS = frozenset(
+    {
+        *(".artifacts", ".cache", ".git", ".pulumi-backend", ".terraform", ".venv"),
+        *("__pycache__", "node_modules", "target", "vendor"),
+    }
 )
-# An image without a tag, which means `latest`.
-_BARE = re.compile(
-    rf"^[ \t-]*(?:image:|FROM)[ \t]+[\"']?{_IMAGE}[\"']?[ \t]*(?:$|AS\b)", re.M | re.I
+_NAME = r"(?:postgres(?:ql)?(?:-repmgr)?|postgis|pgvector|timescaledb(?:-ha)?)"
+# A registry and a path, also from variables. A colon there is a port, never a scheme.
+_IMAGE = rf"(?:(?:\$\{{[^}}\n]*\}}|[\w.$-]|:[0-9]+(?=/))+/)*{_NAME}"
+_TAG = r"(?:\$\{[^}\n]*\}|\$\w+|[\w.-])+"
+# `name:tag` anywhere, but not in a connection string (`postgres://a:b@c`), nor the
+# address of a host (`postgres:10.0.0.1`).
+_REFERENCE = re.compile(
+    rf"(?:(?<![\w.-])|(?<=:-)){_NAME}:(?!(?:[0-9]+\.){{3}})(?P<tag>{_TAG})"
+    r"(?![\w.-]|@(?!sha256:))"
+)
+# The places that hold nothing but an image. Without a version there it could be any.
+_PLACE = re.compile(
+    rf"^[ \t-]*(?:image:|uses:|FROM(?:[ \t]+--\S+)*)[ \t]+[\"']?(?:docker://)?{_IMAGE}"
+    rf"(?::(?P<tag>{_TAG}))?(?:@sha256:\w*)?[\"']?[ \t]*(?:$|#|AS\b)",
+    re.I,
 )
 # The name and the tag as two values, as in the values of a chart.
-_PAIR = re.compile(
-    rf"^[ \t-]*(?:repository|name):[ \t]*[\"']?{_IMAGE}[\"']?[ \t]*\n\s*tag:"
-    rf"[ \t]*[\"']?(?P<tag>{_TAG})",
-    re.M,
+_PART = re.compile(
+    r"^[ \t]*(?:-[ \t]+)?(?P<key>repository|name|tag):[ \t]*"
+    r"[\"']?(?P<value>[^\"'#\s]*)"
 )
 _COMMENT = re.compile(r"^[ \t]*#.*$", re.M)
 _MAJOR = re.compile(r"([0-9]+)(?![0-9])")
@@ -161,21 +170,77 @@ def major(tag: str | None) -> int | None:
     return int(found[1]) if found else None
 
 
+def _column(line: str) -> tuple[int, bool]:
+    """Where the first key of a line of YAML starts, and whether it starts an item."""
+    plain = line.lstrip()
+    item = plain.startswith("- ")
+    return len(line) - len(plain[2:].lstrip() if item else plain), item
+
+
+def _beside(lines: Iterable[str], column: int, down: bool) -> Iterator[str]:
+    """The lines with a key in ``column``, until the mapping ends."""
+    for line in filter(str.strip, lines):
+        where, item = _column(line)
+        if where < column or (where == column and item and down):
+            return
+        if where == column:
+            yield line
+            if item:
+                return
+
+
+def _tag_beside(lines: Sequence[str], start: int) -> str | None:
+    """The value of ``tag`` in the same mapping as the line ``start``."""
+    column, item = _column(lines[start])
+    found = list(_beside(lines[start + 1 :], column, True))
+    if not item:
+        found += _beside(reversed(lines[:start]), column, False)
+    for part in filter(None, map(_PART.match, found)):
+        if part["key"] == "tag":
+            return part["value"]
+    return None
+
+
+def _pair(lines: Sequence[str], start: int) -> tuple[str, int | None] | None:
+    """The image whose name is on the line ``start`` and whose tag stands beside it."""
+    name = _PART.match(lines[start])
+    if not name or name["key"] == "tag" or not re.fullmatch(_IMAGE, name["value"]):
+        return None
+    tag = _tag_beside(lines, start)
+    # A container or a job may be called postgres; a repository is always an image.
+    if tag is None and name["key"] == "name":
+        return None
+    return f"{name['value']} with the tag {tag or 'missing'}", major(tag)
+
+
+def _line_images(lines: Sequence[str], index: int) -> Iterator[tuple[str, int | None]]:
+    line = lines[index]
+    place = _PLACE.match(line)
+    known = [(ref[0], major(ref["tag"])) for ref in _REFERENCE.finditer(line)]
+    known = [(ref, version) for ref, version in known if version is not None]
+    yield from known
+    if place and not known:
+        yield " ".join(place[0].split()), None
+    pair = _pair(lines, index)
+    if pair:
+        yield pair
+
+
 def images(text: str) -> Iterator[tuple[int, str, int | None]]:
     """Every image of PostgreSQL in a file: its line, its text and its major version."""
-    text = _COMMENT.sub("", text)
-    for pattern in (_REFERENCE, _BARE, _PAIR):
-        for found in pattern.finditer(text):
-            tag = found.groupdict().get("tag")
-            line = text.count("\n", 0, found.start()) + 1
-            yield line, " ".join(found[0].split()), major(tag)
+    lines = _COMMENT.sub("", text).split("\n")
+    for index in range(len(lines)):
+        for image, version in _line_images(lines, index):
+            yield index + 1, image, version
 
 
 def _names_images(name: str) -> bool:
-    return (
-        name.endswith((".yml", ".yaml", ".Dockerfile"))
-        or name.startswith(("Dockerfile", "Containerfile"))
-        or name == "Tiltfile"
+    """Whether a file can name an image; one called `.env` may hold secrets."""
+    plain = name.lower()
+    return not plain.startswith(".env") and (
+        plain.endswith((".yml", ".yaml", ".dockerfile"))
+        or plain.startswith(("dockerfile", "containerfile"))
+        or plain == "tiltfile"
     )
 
 
@@ -186,9 +251,7 @@ def image_files(root: Path) -> Iterator[Path]:
         below[:] = sorted(
             name
             for name in below
-            if name not in SKIPPED_FOLDERS
-            and (name == ".github" or not name.startswith("."))
-            and here / name != RENDER_TESTS
+            if name not in SKIPPED_FOLDERS and here / name != RENDER_TESTS
         )
         yield from (here / name for name in sorted(names) if _names_images(name))
 
@@ -262,7 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "versions":
             return check_versions(args.root)
         return check_sizes(args.root, args.env or pt.ENVIRONMENTS)
-    except (OSError, pt.UsageError) as exc:
+    except (OSError, UnicodeDecodeError, pt.UsageError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 3
 

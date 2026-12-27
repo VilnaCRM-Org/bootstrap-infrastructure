@@ -88,7 +88,8 @@ required check. `--only isolation` runs one drill.
 | Drill | What it proves |
 | --- | --- |
 | `settings` | `data_checksums` is `on`, `io_method` is `worker`, `shared_buffers` is 25 % of the memory limit and the server is PostgreSQL 19 or newer. The chart refuses an image with a floating tag (S25.1) |
-| `isolation` | From the namespace of its service and on both addresses, each login reaches its own database only. The other databases, `postgres` and `app`, another login and a connection without TLS are refused (S2.3, S25.2) |
+| `isolation` | From the namespace of its service and on both addresses, each login reaches its own database only. The other databases, `postgres`, `app` and `template1`, another login and a connection without TLS are refused (S2.3, S25.2) |
+| `network` | With a right password, a pod without the label and a pod of a foreign namespace reach neither address (S2.3) |
 | `session` | On `pg-rw` the gateway keeps an advisory lock against others, loses it when it leaves, and receives a `NOTIFY`. The same test fails on `pg-pooler` (S25.3) |
 | `pooler` | PgBouncer is 1.21 or newer and runs with the settings of the values. 15 clients more than it has server connections work with prepared statements while each pauses for 7 seconds; in session mode they would be cut off after 5 (S25.3) |
 | `secrets` | Each password is in exactly the Secrets that `databases` names, in a search through all Secrets of the cluster, and there is no Secret of a superuser (S2.3, S25.2) |
@@ -236,19 +237,19 @@ stable. On 2026-12-24 the second is true and the first is not: 19.0 is the only 
 chart enforces it: a tag `X.0-...` renders only with `cluster.allowFirstRelease: true`, which
 test and local have and prod does not.
 
-A second check covers everything that names an image, in this repository or in the checkout of a
-service (S25.5):
+A second check covers the other files that name an image, in this repository or in the checkout
+of a service (S25.5):
 
 ```bash
 uv run python ./scripts/platform_databases.py versions --root .
 ```
 
 It reads the YAML files, Dockerfiles and Tiltfiles and fails on an image of PostgreSQL that is
-older than 19 or does not name its major version, and on an operator older than 1.31. A unit test
-runs it here on every pull request. Only `values-prod.yaml` and the pins in
-`platform/versions.yaml` may name 18, for the fallback below. It does not see a version in an
-`.env` file, except as an image tag without a default, which it refuses. The services do not run it
-yet: on 2026-12-24 api-gateway still had 16.
+older than 19 or does not name its major version. In this repository it also fails on an operator
+older than 1.31. A unit test runs it here on every pull request. Only `values-prod.yaml` and the
+pins in `platform/versions.yaml` may name 18, for the fallback below. It does not read `.env`
+files, shell scripts, `node_modules`, `vendor`, `target` and the folders of tools such as `.venv`.
+The services do not run it yet: on 2026-12-24 api-gateway still had 16.
 
 If prod data must move before 19.1, add 18.7 to the `images` of the add-on in
 `platform/versions.yaml`, next to 19 (one pin per major version is allowed), and set in

@@ -10,6 +10,7 @@ and checks what the plan promises:
 * ``secrets``: every password is in exactly the Secrets that the values name, and there
   is no Secret of a superuser;
 * ``isolation``: a login reaches its own database and no other one;
+* ``network``: only labelled pods of the services reach the databases at all;
 * ``session``: the gateway has a real session on ``pg-rw`` and none through the Pooler;
 * ``pooler``: PgBouncer shares its connections by transaction, with prepared statements.
 
@@ -44,15 +45,20 @@ ENV = "local"
 SPACE = "databases"
 SEALER = "sealed-secrets"
 CLIENT = "drill-client"
+# A namespace that no database belongs to, and a pod of a service without the label.
+STRANGER = "drill-stranger"
+UNLABELLED = "drill-no-label"
 DIRECT = "pg-rw"
 POOLER = "pg-pooler"
 ADDRESSES = (DIRECT, POOLER)
 GATEWAY = "gateway"
 CNPG = "postgresql.cnpg.io/v1"
-# Everybody may ask for these; a login of a service gets into none of them.
-SHARED_DATABASES = ("postgres", "app")
+# The databases that belong to no service.
+SHARED_DATABASES = ("postgres", "app", "template1")
 REFUSED = "permission denied for database"
-WRONG_PASSWORD = "authentication failed"
+WRONG_LOGIN = "authentication failed"
+WITHOUT_TLS = {DIRECT: "no encryption", POOLER: "SSL required"}
+UNREACHABLE = re.compile("Connection refused|timeout expired")
 FLOATING_TAGS = ("19-minimal-trixie", "19.0-minimal-trixie", "latest")
 MIN_PGBOUNCER = (1, 21)
 # Kinds of the two charts that have no namespace.
@@ -75,6 +81,8 @@ PSQL = (
 SESSION = r"""
 IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=10
 d=$(mktemp -d)
+# Whatever fails below, the session in the background ends.
+trap 'touch "$d/sent"' EXIT
 ask() { psql -XAtq -v ON_ERROR_STOP=1 "$1" -c "$2" || exit 1; }
 psql -XAtq -v ON_ERROR_STOP=1 "$1" > "$d/session" <<EOF &
 SELECT 'first=' || pg_try_advisory_lock($3);
@@ -84,11 +92,16 @@ SELECT 'end=true';
 EOF
 holder=$!
 until [ -e "$d/ready" ]; do kill -0 "$holder" || exit 1; sleep 0.1; done
-second=$(ask "$1" "SELECT pg_try_advisory_lock($3)") || { touch "$d/sent"; exit 1; }
+second=$(ask "$1" "SELECT pg_try_advisory_lock($3)") || exit 1
 ask "$1" "NOTIFY drill, 'hello'" > "$d/sender"
 touch "$d/sent"
 wait "$holder" || exit 1
-after=$(ask "$2" "SELECT pg_try_advisory_lock($3)") || exit 1
+# The server needs a moment to see that the session is gone.
+for _ in $(seq 25); do
+  after=$(ask "$2" "SELECT pg_try_advisory_lock($3)") || exit 1
+  [ "$after" = t ] && break
+  sleep 0.2
+done
 echo "second=$second"
 echo "after=$after"
 cat "$d/session"
@@ -172,7 +185,9 @@ def wait_ready(run: Run, space: str, *objects: str, condition: str) -> None:
     run.kube.retry(*argv, deadline=deadline)
 
 
-def client_pod(space: str, image: str) -> dict[str, Any]:
+def client_pod(
+    space: str, image: str, name: str = CLIENT, labelled: bool = True
+) -> dict[str, Any]:
     """Return a pod of a service with psql, which waits for commands."""
     context = {
         "runAsNonRoot": True,
@@ -194,8 +209,8 @@ def client_pod(space: str, image: str) -> dict[str, Any]:
         "containers": [container],
         "volumes": [{"name": "tmp", "emptyDir": {}}],
     }
-    labels = {"vilna.io/egress-databases": "true"}
-    meta = {"name": CLIENT, "namespace": space, "labels": labels}
+    labels = {"vilna.io/egress-databases": "true"} if labelled else {}
+    meta = {"name": name, "namespace": space, "labels": labels}
     return {"apiVersion": "v1", "kind": "Pod", "metadata": meta, "spec": spec}
 
 
@@ -204,17 +219,35 @@ def install(run: Run, values: Mapping[str, Any]) -> dict[str, Any]:
     for name in values["databases"]:
         run.tokens[name] = secrets.token_hex(24)
     services = {entry["namespace"] for entry in values["databases"].values()}
-    for name in (SPACE, SEALER, *sorted(services)):
+    for name in (SPACE, SEALER, STRANGER, *sorted(services)):
         run.apply(pme.namespace(name, {}))
     cert = install_sealer(run, values)
     overlay = sealed_values(run, values, cert)
     install_databases(run, values, render(run, SPACE, overlay))
+    install_clients(run, values)
+    return overlay
+
+
+def install_clients(run: Run, values: Mapping[str, Any]) -> None:
+    """Start a client per service and two strangers; wait until the clients get in."""
     image = values["cluster"]["image"]
     reference = f"{image['repository']}:{image['tag']}@{image['digest']}"
-    for name in sorted(services):
-        run.apply(client_pod(name, reference))
-        wait_ready(run, name, f"pod/{CLIENT}", condition="condition=Ready")
-    return overlay
+    owners = {entry["namespace"]: name for name, entry in values["databases"].items()}
+    pods = [client_pod(space, reference) for space in (*sorted(owners), STRANGER)]
+    pods.append(client_pod(min(owners), reference, UNLABELLED, labelled=False))
+    run.apply(*pods)
+    for pod in pods:
+        meta = pod["metadata"]
+        what = f"pod/{meta['name']}"
+        wait_ready(run, meta["namespace"], what, condition="condition=Ready")
+    for login in owners.values():
+        # The network plugin admits a new pod some seconds after its start.
+        for address in ADDRESSES:
+
+            def enters(target: str = connection(login, address, login)) -> bool:
+                return client(run, values, login, PSQL, target, "SELECT 1")[0]
+
+            wait_for(run, f"the first connection of {login} to {address}", enters, 60)
 
 
 def install_sealer(run: Run, values: Mapping[str, Any]) -> Any:
@@ -355,47 +388,63 @@ def secrets_drill(
     run.record("secrets", **places)
 
 
+def forbidden(
+    logins: Sequence[str], login: str, address: str
+) -> list[tuple[str, str, str, str]]:
+    """Return what a login must not reach: user, database, sslmode and the refusal."""
+    others = [name for name in logins if name != login]
+    return [
+        *((login, name, "require", REFUSED) for name in (*others, *SHARED_DATABASES)),
+        *((name, name, "require", WRONG_LOGIN) for name in others),
+        (login, login, "disable", WITHOUT_TLS[address]),
+    ]
+
+
 def isolation_drill(
     run: Run, values: Mapping[str, Any], _overlay: dict[str, Any]
 ) -> None:
     """S2.3, S25.2: a login gets into its own database and into no other one."""
-    logins = list(values["databases"])
-    for login in logins:
+    sql = "SELECT current_user || ' in ' || current_database()"
+    for login in values["databases"]:
         refused = 0
         for address in ADDRESSES:
-
-            def ask(database: str, user: str = login, tls: str = "require") -> Any:
-                target = connection(user, address, database, tls)
-                sql = "SELECT current_user || ' in ' || current_database()"
-                return client(run, values, login, PSQL, target, sql)
-
-            done, text = ask(login)
+            target = connection(login, address, login)
+            done, text = client(run, values, login, PSQL, target, sql)
             expect(
                 done and text.strip() == f"{login} in {login}",
                 f"{login} does not reach its own database on {address}: {text}",
             )
-            for other in (*logins, *SHARED_DATABASES):
-                if other == login:
-                    continue
-                done, text = ask(other)
+            cases = forbidden(list(values["databases"]), login, address)
+            for user, database, tls, reason in cases:
+                target = connection(user, address, database, tls)
+                done, text = client(run, values, login, PSQL, target, sql)
                 expect(
-                    not done and REFUSED in text,
-                    f"{login} was not refused in {other} on {address}: {text}",
+                    not done and reason in text,
+                    f"{login} was not refused as {user} in {database} on {address}"
+                    f" with sslmode={tls}: {text}",
                 )
-                refused += 1
-            for other in logins:
-                if other == login:
-                    continue
-                done, text = ask(other, user=other)
-                expect(
-                    not done and WRONG_PASSWORD in text,
-                    f"the password of {login} works for {other} on {address}: {text}",
-                )
-                refused += 1
-            done, text = ask(login, tls="disable")
-            expect(not done, f"{address} accepts {login} without TLS")
-            refused += 1
+            refused += len(cases)
         run.record("isolation", login=login, own=len(ADDRESSES), refused=refused)
+
+
+def network_drill(
+    run: Run, values: Mapping[str, Any], _overlay: dict[str, Any]
+) -> None:
+    """S2.3: with a right password, a pod that the policies do not name gets nowhere."""
+    owners = {entry["namespace"]: name for name, entry in values["databases"].items()}
+    space = min(owners)
+    login = owners[space]
+    for where, pod in ((STRANGER, CLIENT), (space, UNLABELLED)):
+        for address in ADDRESSES:
+            target = connection(login, address, login)
+            argv = ("exec", "-i", "-n", where, pod, "--", "bash", "-c", PSQL, "drill")
+            password = f"{run.tokens[login]}\n"
+            done, text = run.attempt(*argv, target, "SELECT 1", input_text=password)
+            expect(
+                not done and UNREACHABLE.search(text) is not None,
+                f"{where}/{pod} was not kept away from {address}: {text}",
+            )
+    run.record("network", refused=2 * len(ADDRESSES))
 
 
 def session_facts(run: Run, values: Mapping[str, Any], address: str) -> dict[str, bool]:
@@ -408,8 +457,8 @@ def session_facts(run: Run, values: Mapping[str, Any], address: str) -> dict[str
     expect(facts.get("first") == "true", f"no lock on {address}: {text}")
     expect("end" in facts, f"the session on {address} ended early: {text}")
     return {
-        "lock_excludes_others": facts["second"] == "f",
-        "lock_ends_with_the_session": facts["after"] == "t",
+        "lock_excludes_others": facts.get("second") == "f",
+        "lock_ends_with_the_session": facts.get("after") == "t",
         "notification_arrives": 'notification "drill"' in text,
     }
 
@@ -434,7 +483,7 @@ def pooler_config(run: Run, pod: str) -> dict[str, str]:
     """Return the settings that the running PgBouncer reports."""
     script = "psql -XAtq -h /controller/run -U pgbouncer pgbouncer -c 'SHOW CONFIG'"
     text = run.kube.run("exec", "-n", SPACE, pod, "--", "sh", "-c", script)
-    rows = (line.split("|") for line in text.splitlines())
+    rows = (line.split("|") for line in text.splitlines() if "|" in line)
     return {row[0]: row[1] for row in rows}
 
 
@@ -449,9 +498,11 @@ def pooler_drill(run: Run, values: Mapping[str, Any], _overlay: dict[str, Any]) 
         version = (int(found[1]), int(found[2])) if found else (0, 0)
         expect(version >= MIN_PGBOUNCER, f"PgBouncer is too old: {text}")
         config = pooler_config(run, pod)
-        mode = config["pool_mode"]
+        mode = config.get("pool_mode")
         expect(mode == "transaction", f"the Pooler is in {mode} mode")
-        expect(int(config["max_prepared_statements"]) > 0, "no prepared statements")
+        expect(
+            config.get("max_prepared_statements", "0") != "0", "no prepared statements"
+        )
         differ = {
             name: config.get(name)
             for name, value in wanted.items()
@@ -476,6 +527,7 @@ Drill = Callable[[Run, Mapping[str, Any], dict[str, Any]], None]
 DRILLS: tuple[tuple[str, Drill], ...] = (
     ("settings", settings_drill),
     ("isolation", isolation_drill),
+    ("network", network_drill),
     ("session", session_drill),
     ("pooler", pooler_drill),
     # Last, so that it also sees what the other drills and the operator left behind.
@@ -498,11 +550,12 @@ def run_drills(run: Run, only: Sequence[str] = ()) -> None:
     expect(not problems, "; ".join(problems))
 
 
-def write_evidence(run: Run, passed: bool) -> None:
-    """Write the results; they hold no password."""
+def write_evidence(run: Run, passed: bool, only: Sequence[str]) -> None:
+    """Write the results and which drills were chosen; they hold no password."""
     folder = run.cfg.repo / ARTIFACT_DIR
     folder.mkdir(parents=True, exist_ok=True)
-    data = {"passed": passed, "results": run.evidence}
+    chosen = [name for name, _drill in DRILLS if not only or name in only]
+    data = {"passed": passed, "drills": chosen, "results": run.evidence}
     text = json.dumps(data, indent=2, sort_keys=True) + "\n"
     (folder / "evidence.json").write_text(text, encoding="utf-8")
 
@@ -523,6 +576,7 @@ def diagnose(run: Run) -> None:
 def execute(cfg: pt.E2EConfig, deps: pt.Deps, only: Sequence[str]) -> None:
     """Create the cluster, run the drills and delete the cluster again."""
     state = pt.E2EState()
+    (cfg.repo / ARTIFACT_DIR / "evidence.json").unlink(missing_ok=True)
     try:
         state.tools = pt._install_tools(cfg, deps)
         pt._create_cluster(cfg, deps, state, pt._node_image(cfg.repo, cfg.cluster))
@@ -532,17 +586,28 @@ def execute(cfg: pt.E2EConfig, deps: pt.Deps, only: Sequence[str]) -> None:
         run = Run(cfg, deps, kube, state.tools["helm"])
         try:
             run_drills(run, only)
-        except Exception:
+        except Exception as error:
+            # Printed here, because an error of the cleanup would replace it.
+            print(f"the drills failed: {error}", file=sys.stderr, flush=True)
             diagnose(run)
-            write_evidence(run, False)
+            write_evidence(run, False, only)
             raise
-        write_evidence(run, True)
+        write_evidence(run, True, only)
     finally:
-        if not cfg.keep:
-            if state.cluster_started:
-                argv = [state.tools["k3d"], "cluster", "delete", cfg.name]
-                pt._call(deps.runner, argv, timeout=180)
-            shutil.rmtree(cfg.work, ignore_errors=True)
+        clean_up(cfg, deps, state)
+
+
+def clean_up(cfg: pt.E2EConfig, deps: pt.Deps, state: pt.E2EState) -> None:
+    """Delete the cluster and the work directory, or say where they are."""
+    if cfg.keep:
+        print(f"kept: cluster {cfg.name}, work directory {cfg.work}", flush=True)
+        return
+    try:
+        if state.cluster_started:
+            argv = [state.tools["k3d"], "cluster", "delete", cfg.name]
+            pt._call(deps.runner, argv, timeout=180)
+    finally:
+        shutil.rmtree(cfg.work, ignore_errors=True)
 
 
 def main(argv: Sequence[str] | None = None, deps: pt.Deps | None = None) -> int:

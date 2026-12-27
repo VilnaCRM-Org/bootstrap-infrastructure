@@ -166,8 +166,20 @@ def test_the_alerts_read_the_job_and_port_of_the_metrics_service() -> None:
         ("from postgres as base", None),
         ("image: postgres:latest", None),
         ("image: postgres@sha256:aa", None),
-        ('repository: x.io/a/postgresql\n    # Why.\n    tag: "16.1"', 16),
+        ('repository: x.io/a/postgresql\n# Why.\ntag: "16.1"', 16),
         ("- name: x.io/a/postgresql\n  tag: 18.7-1", 18),
+        ("image: ${POSTGRES_IMAGE:-postgres:16}", 16),
+        ("image: ${REGISTRY:-docker.io}/library/postgres:16-alpine", 16),
+        ("image: $REGISTRY/postgres:16", 16),
+        ("FROM postgres:$PG", None),
+        ("FROM --platform=linux/amd64 postgres", None),
+        ("image: postgres # Any.", None),
+        ("uses: docker://postgres", None),
+        ("run: docker run -d postgres:16", 16),
+        ("image: bitnami/postgresql-repmgr:16", 16),
+        ("- repository: x.io/postgresql\n  digest: sha256:aa\n- tag: 19", None),
+        ("repository: x.io/postgresql\ntag: ''", None),
+        ("repository: x.io/postgresql\nname: pg\npull:\n  tag: 19\n\ntag: 17", 17),
     ],
 )
 def test_it_finds_the_version_of_every_image(text: str, version: int | None) -> None:
@@ -178,6 +190,22 @@ def test_it_finds_the_version_of_every_image(text: str, version: int | None) -> 
 @pytest.mark.parametrize(
     "text",
     [
+        "- pull: Always\n  tag: 16\n  name: x.io/postgresql\n- tag: 19",
+        "- tag: 19\n- tag: 16\n  sub:\n    a: b\n  name: x.io/postgresql\nx: y",
+        "a:\n  tag: 19\nb:\n  tag: 16\n  name: x.io/postgresql\nc:\n  tag: 19",
+    ],
+)
+def test_the_tag_may_stand_before_the_name(text: str) -> None:
+    assert [major for _line, _image, major in pd.images(text)] == [16]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "RUN chown -R postgres:postgres /data",
+        "user: postgres:postgres",
+        "- postgres:10.0.0.1",
+        "- name: postgres\n  ports: [5432]\n- tag: 16",
         "url: postgres://core:x@pg-rw:5432/core",
         "url: postgres://postgres:16@db/x",
         "login: postgres:16@db",
@@ -218,10 +246,12 @@ def test_an_old_or_unknown_version_of_a_service_fails(
         "readme.md": old,
         "node_modules/x/compose.yml": old,
         ".cache/compose.yml": old,
+        ".devcontainer/compose.yml": "image: postgres:19\n",
+        ".env.yaml": old,
     }
     assert pd.main(["versions", "--root", str(checkout(tmp_path, files))]) == 1
     found = capsys.readouterr()
-    assert found.out == "6 images of PostgreSQL, 5 problems\n"
+    assert found.out == "7 images of PostgreSQL, 5 problems\n"
     assert found.err.splitlines() == [
         "error: Dockerfile.db:1: FROM postgres does not say its major version of"
         " PostgreSQL",
@@ -263,3 +293,9 @@ def test_a_checkout_that_is_not_there_is_a_usage_error(
 ) -> None:
     assert pd.main(["versions", "--root", str(tmp_path / "x")]) == 3
     assert "is not a folder" in capsys.readouterr().err
+
+
+def test_a_file_that_is_not_text_is_a_usage_error(tmp_path: Path, capsys: Any) -> None:
+    (tmp_path / "x.yml").write_bytes(b"\xff\xfe")
+    assert pd.main(["versions", "--root", str(tmp_path)]) == 3
+    assert "codec can't decode" in capsys.readouterr().err
