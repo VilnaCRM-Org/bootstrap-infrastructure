@@ -15,7 +15,9 @@ resources:
   - addon-admission-policies.yaml
   - addon-cloudflared.yaml
   - addon-edge.yaml
+  - addon-flag-events.yaml
   - addon-flags.yaml
+  - addon-flags-public.yaml
   - addon-sealed-secrets.yaml
   - addon-cert-manager.yaml
   - addon-policy-controller.yaml

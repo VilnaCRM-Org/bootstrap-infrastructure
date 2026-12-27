@@ -33,6 +33,10 @@ retriever:
 # part of it, so the services must send a hashed one (docs/feature-flags.md).
 evaluationLog:
   enabled: false
+# Lets the proxy of the add-on flags-public ask, and with it the visitors of the listed pages.
+# Off: only the owner opens the host (docs/feature-flags.md, "Public host").
+publicProxy:
+  enabled: false
 networkPolicy:
   # Not reachable on port 443, which GitHub needs. The first five entries equal the
   # class `external` of platform/tenancy/values.yaml, the others its nodeCidrs.

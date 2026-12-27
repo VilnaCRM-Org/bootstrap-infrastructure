@@ -37,6 +37,8 @@ not in it, before it changes anything.
 | User | A name that `grants.yaml` lists for the service | `iam-control` |
 | Consumer group, transactional id | Begins with a prefix of the service | `iam-relay` |
 
+The platform itself owns `flags.`: the evaluations of the feature flags ([Flag events](flag-events.md#what-kafka-needs)).
+
 `notifications` is the one topic without a version. user-service already writes it.
 
 A service declares its topics, users and ACLs in the values of its own chart, under

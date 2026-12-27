@@ -41,6 +41,7 @@ TLS_PORT = 8443
 TLS_VALUES = f"{CHART}/tests/values/origin-tls.yaml"
 # The host of the gateway in test: prepared, and in no values file of a cluster.
 API_VALUES = f"{CHART}/tests/values/api-host.yaml"
+FLAGS_VALUES = f"{CHART}/tests/values/flags-host.yaml"
 SHADOW_VALUES = f"{CHART}/tests/values/shadow.yaml"
 GUARD = "shadow-guard"
 # The project gets the kind together with the guard (docs/shadow-canary.md).
@@ -70,9 +71,12 @@ CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
 API_PORT = 6443
 HOLDING = "holding-page"
+# The proxy before the flag relay, the only owner that the host `flags` may have.
+FLAGS = "flags-public"
 GATEWAYS = {"test": "api-gateway-test", "prod": "api-gateway"}
 ROUTE_NAMESPACES = {
     HOLDING,
+    FLAGS,
     "crm",
     "crm-test",
     "website",
@@ -534,6 +538,9 @@ def _want_listeners(
     # Optional until the launch of the gateway; only the gateway may ever own it.
     if "edge/api" in _listeners(docs):
         hosts["edge/api"] = (f"api.{zone}", [GATEWAYS[env]])
+    # Optional until the owner opens the host (docs/feature-flags.md, "Public host").
+    if "edge/flags" in _listeners(docs):
+        hosts["edge/flags"] = (f"flags.{zone}", [FLAGS])
     want: dict[str, tuple[str, int, str | None, list[str]]] = {
         name: ("HTTP", WEB_PORT, *rest) for name, rest in hosts.items()
     }
@@ -721,14 +728,16 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
         docs = render(helm, root, env, ADDON, runner, _tls_values(root))
         found += findings(env, docs, pin, project, tls=True)
         if env == "test":
-            api = pt._merge(_plain_values(True), pt._load_yaml_file(root / API_VALUES))
-            docs = render(helm, root, env, ADDON, runner, api)
-            found += findings(env, docs, pin, project, load=True)
-        page = render(helm, root, env, HOLDING, runner)
-        found += [
-            pt.Finding("ED009", HOLDING, f"render[{env}]", f"{kind} is not allowed")
-            for _group, kind in sorted({_group_kind(doc) for doc in page} & SECRETS)
-        ]
+            for file in (API_VALUES, FLAGS_VALUES):
+                host = pt._merge(_plain_values(True), pt._load_yaml_file(root / file))
+                docs = render(helm, root, env, ADDON, runner, host)
+                found += findings(env, docs, pin, project, load=True)
+        for name in (HOLDING, FLAGS):
+            page = render(helm, root, env, name, runner)
+            found += [
+                pt.Finding("ED009", name, f"render[{env}]", f"{kind} is not allowed")
+                for _group, kind in sorted({_group_kind(doc) for doc in page} & SECRETS)
+            ]
     found += [*_guard_project(guarded, project)]
     found += [*_token_dates(root), *_unsealed(root)]
     return found + secret_findings(root)

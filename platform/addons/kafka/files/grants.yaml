@@ -21,6 +21,11 @@ owners:
     topicPrefixes: [notification.]
     users: [notification-service]
     groupPrefixes: [notification-]
+  # The evaluations of the feature flags (docs/flag-events.md). The add-on flag-events writes
+  # them, and only the A/B analysis reads them.
+  flags:
+    topicPrefixes: [flags.]
+    users: [flags-shipper, flags-analysis]
 # Read access to a topic of another service. `operations` is a subset of Read and
 # Describe, never more; `consumer` is the user and `group` the consumer group.
 grants:

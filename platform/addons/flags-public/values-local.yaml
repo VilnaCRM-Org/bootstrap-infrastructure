@@ -1,0 +1,9 @@
+# The disposable clusters: the test values.
+enabled: false
+replicas: 1
+zone: vilnacrmtest.com
+origins:
+  - https://vilnacrmtest.com
+  - https://www.vilnacrmtest.com
+  - https://app.vilnacrmtest.com
+edgeRole: edge-traefik-test

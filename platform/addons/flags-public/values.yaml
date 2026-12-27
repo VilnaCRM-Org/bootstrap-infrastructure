@@ -1,0 +1,22 @@
+# The public host of the flag relay. Off by default; the owner opens it
+# (docs/feature-flags.md, "Public host").
+enabled: false
+# repository, tag and digest equal the pin addons.flags-public (PT009).
+image:
+  repository: docker.io/nginxinc/nginx-unprivileged
+  tag: 1.30.6-alpine-slim
+  digest: sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
+replicas: 1
+# The Cloudflare zone of the environment. The route answers only flags.<zone>.
+zone: ""
+# The pages that may ask, each `https://<host>` of the zone. Every other origin gets 403.
+origins: []
+# ClusterRole that the edge add-on creates for its environment (docs/edge.md, "Access
+# of Traefik").
+edgeRole: ""
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi

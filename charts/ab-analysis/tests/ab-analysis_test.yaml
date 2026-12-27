@@ -1,0 +1,83 @@
+suite: ab-analysis
+values: [../values.yaml, ../values-prod.yaml]
+release: {name: ab-analysis, namespace: ab-analysis}
+set:
+  enabled: true
+  kafka.authority: "-----BEGIN CERTIFICATE-----\nMADEUP\n-----END CERTIFICATE-----"
+  image.tag: 0.1.0
+  image.digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  encryptedPassword: AgB
+  encryptedApp: {app-id: AgC, installation-id: AgD, private-key: AgE}
+tests:
+  - it: renders nothing with the values of the chart
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the namespace of the shipper fails the render
+    template: templates/analysis.yaml
+    release: {namespace: flag-events}
+    asserts:
+      - failedTemplate: {errorPattern: the namespace must be ab-analysis}
+  - it: another environment fails the render
+    template: templates/analysis.yaml
+    set: {environment: dev}
+    asserts:
+      - failedTemplate: {errorPattern: environment must be test or prod}
+  - it: Kafka needs the certificate of its authority
+    template: templates/analysis.yaml
+    set: {kafka.authority: ""}
+    asserts:
+      - failedTemplate: {errorPattern: must be the certificate of the authority}
+  - it: a private key as the authority fails the render
+    template: templates/analysis.yaml
+    set: {kafka.authority: "-----BEGIN CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----"}
+    asserts:
+      - failedTemplate: {errorPattern: must not hold a private key}
+  - it: another namespace of Kafka fails the render
+    template: templates/analysis.yaml
+    set: {kafka.namespace: website}
+    asserts:
+      - failedTemplate: {errorPattern: kafka.namespace must be kafka or kafka-test}
+  - it: an image without a digest fails the render
+    template: templates/analysis.yaml
+    set: {image.digest: ""}
+    asserts:
+      - failedTemplate: {errorPattern: an image needs a digest}
+  - it: two runs of the analysis never share the state
+    template: templates/analysis.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.jobTemplate.spec.backoffLimit, value: 0}
+      - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].args"
+          content: kafka://flags-analysis@kafka.kafka.svc:9093/flags.evaluations.v1
+  - it: every login is a sealed one of this namespace
+    template: templates/analysis.yaml
+    documentSelector: {path: metadata.name, value: flags-analysis-github}
+    asserts:
+      - isKind: {of: SealedSecret}
+      - equal: {path: metadata.namespace, value: ab-analysis}
+      - equal: {path: spec.encryptedData, value: {app-id: AgC, installation-id: AgD, private-key: AgE}}
+  - it: nothing reaches the analysis, and it reaches no private address but Kafka and the metrics
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: ab-analysis}
+    asserts:
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 4}
+      - contains: {path: "spec.egress[3].to[0].ipBlock.except", content: 10.0.0.0/8}
+  - it: a login that is not sealed fails the render
+    template: templates/analysis.yaml
+    set: {encryptedPassword: ""}
+    asserts:
+      - failedTemplate: {errorPattern: the Secret flags-analysis-kafka needs password}
+  - it: in test it reads the topic of the namespace kafka-test
+    template: templates/analysis.yaml
+    values: [../values-test.yaml]
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - contains:
+          path: "spec.jobTemplate.spec.template.spec.containers[0].args"
+          content: kafka://flags-analysis@kafka.kafka-test.svc:9093/flags.evaluations.v1

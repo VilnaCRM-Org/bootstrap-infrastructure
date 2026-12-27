@@ -3,7 +3,8 @@
 * ``plan`` turns the declared suites into the matrix and waits until the site serves the
   release that is expected. The site names only a commit; ``release.yaml`` says which
   image digest belongs to it. With the shadow token it asks the canary instead of the
-  version of the visitors (docs/shadow-canary.md).
+  version of the visitors (docs/shadow-canary.md). In prod it takes out the suites that
+  write, and lists the service as untested, while it has no synthetic tenant (S37.17).
 * ``check`` asks the site once more after the suites, so that a result never mixes two
   releases.
 * ``scan`` refuses a report that holds the shadow token, or a request with one of our
@@ -47,6 +48,13 @@ PROD_SUFFIX = "-prod-safe"
 # version of the visitors and pass without having seen the canary.
 SHADOW_SUFFIX = "-shadow"
 TOKEN_RE = re.compile(r"[0-9a-f]{64}")
+# Services that keep no data of a tenant, so nothing of them waits for one.
+WITHOUT_TENANTS = frozenset({"crm", "website"})
+# The services with a synthetic tenant (docs/qa-hooks.md, "Synthetic tenants"), none so
+# far: service, environment, and a path of the gateway that ends with /{id} and belongs
+# to a tenant that is not synthetic. The refusal test sends its delete there. The entry
+# stands here and not in the caller, so that no service can say it of itself.
+SYNTHETIC_TENANTS: Mapping[str, Mapping[str, str]] = {}
 PAUSE = 60
 # The relay of the flags is an own host of the same environment (epic E37).
 RELAYS = {"test": "flags.vilnacrmtest.com", "prod": "flags.vilnacrm.com"}
@@ -77,14 +85,16 @@ class LeakError(Exception):
 # ---------------------------------------------------------------------- plan
 
 
-def _names(text: str) -> list[str]:
+def _names(text: str, least: int = 1) -> list[str]:
     """Return the declared targets; refuse anything that is not a list of names."""
     try:
         names = json.loads(text)
     except ValueError:
         names = None
-    if not isinstance(names, list) or not 0 < len(names) <= MAX_SUITES:
-        raise RefusedError(f"suites must be a JSON list of 1 to {MAX_SUITES} targets")
+    if not isinstance(names, list) or not least <= len(names) <= MAX_SUITES:
+        raise RefusedError(
+            f"suites must be a JSON list of {least} to {MAX_SUITES} targets"
+        )
     if not all(isinstance(name, str) and TARGET_RE.fullmatch(name) for name in names):
         raise RefusedError("a suite must be one make target of [a-z0-9_-]")
     if len(set(names)) != len(names):
@@ -97,6 +107,18 @@ def suites(text: str, profile: str, shadow: bool = False) -> list[str]:
     end = SHADOW_SUFFIX if shadow else ""
     end += PROD_SUFFIX if profile == "prod" else ""
     return [name + end for name in _names(text)]
+
+
+def untested(service: str, profile: str, api: Sequence[str]) -> str:
+    """Say why a run in prod does not test the service, or return an empty text."""
+    if profile != "prod":
+        return ""
+    if not api:
+        # A backend that names none would pass without one test of its interface.
+        return "" if service in WITHOUT_TENANTS else "it names no suite in api-suites"
+    if SYNTHETIC_TENANTS.get(service, {}).get("prod"):
+        return ""
+    return f"it has no synthetic tenant in prod, so these did not run: {list(api)}"
 
 
 def expected(
@@ -155,12 +177,42 @@ def await_commit(
         left -= PAUSE
 
 
-def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) -> None:
+def _chosen(args: argparse.Namespace, shadow: bool) -> tuple[list[str], str]:
+    """Return the targets that run, and why the service is untested or an empty text."""
     names = suites(args.suites, args.profile, shadow)
+    api = _names(args.api_suites, 0)
+    if set(api) & set(_names(args.suites)):
+        raise RefusedError("a suite is named in suites and in api-suites")
+    reason = untested(args.service, args.profile, api)
+    if api and not reason:
+        names += suites(args.api_suites, args.profile, shadow)
+    return names, reason
+
+
+def _without_site(args: argparse.Namespace, reason: str) -> None:
+    """List a service in prod whose site nobody has named here; refuse it in test."""
+    if args.profile != "prod":
+        raise RefusedError(f"no site of {args.service} is in scripts/_site_probe.py")
+    _nothing(args, reason or "its site is not in scripts/_site_probe.py")
+
+
+def _nothing(args: argparse.Namespace, reason: str) -> None:
+    """Start no suite, and list the service as untested when there is a reason."""
+    if reason:
+        print(f"\n**Untested: {args.service}**, {reason}")
+    found = {"suites": "[]", "untested": "true" if reason else ""}
+    _output(args.github_output, dict.fromkeys(OUTPUTS, "") | found)
+
+
+def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) -> None:
+    names, reason = _chosen(args, shadow)
+    if args.service not in SITES:
+        _without_site(args, reason)
+        return
     record = expected(github, args.service, args.profile, args.commit)
     if record is None and not args.digest:
         print(f"{args.profile} has no release of {args.service}; nothing to verify")
-        _output(args.github_output, {"suites": "[]", "commit": "", "url": ""})
+        _nothing(args, reason)
         return
     if record is None or args.digest not in {"", record.image_digest}:
         raise RefusedError(f"{args.profile} should not serve the digest of this run")
@@ -170,8 +222,17 @@ def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) 
     await_commit(site, hosts, record.source_sha, args.wait * 60, time.sleep)
     host = args.target_host or hosts[0]
     print(f"{host} serves {record.source_sha}, image {record.image_digest}")
-    values = {"suites": json.dumps(names), "commit": record.source_sha}
-    _output(args.github_output, {**values, "url": f"https://{host}"})
+    if reason:
+        print(f"\n**Untested: {args.service}**, {reason}")
+    refusal = SYNTHETIC_TENANTS.get(args.service, {}).get(args.profile, "")
+    values = (json.dumps(names), record.source_sha, f"https://{host}")
+    found = (*values, "true" if reason else "", refusal)
+    _output(args.github_output, dict(zip(OUTPUTS, found, strict=True)))
+
+
+# What the jobs of the workflow get: `untested` is true or empty, `refusal` a path or
+# empty.
+OUTPUTS = ("suites", "commit", "url", "untested", "refusal")
 
 
 def _output(path: Path, values: Mapping[str, str]) -> None:
@@ -327,16 +388,26 @@ def report_paths(text: str, base: Path) -> list[Path]:
 # ---------------------------------------------------------------------- main
 
 
+def _service(text: str) -> str:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", text):
+        raise argparse.ArgumentTypeError("not a name of a repository")
+    return text
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Checks around the deployed suites.")
     commands = parser.add_subparsers(dest="command", required=True)
     plan, check, look = (commands.add_parser(n) for n in ("plan", "check", "scan"))
-    for command in (plan, check, look):
+    # Prod lists a service without a site as untested, so the plan takes more names.
+    plan.add_argument("--service", type=_service, required=True)
+    for command in (check, look):
         command.add_argument("--service", choices=sorted(SITES), required=True)
+    for command in (plan, check, look):
         command.add_argument("--profile", choices=("test", "prod"), required=True)
     for command in (plan, check):
         command.add_argument("--commit", required=True)
     plan.add_argument("--suites", required=True)
+    plan.add_argument("--api-suites", default="[]")
     plan.add_argument("--digest", default="")
     plan.add_argument("--target-host", default="")
     plan.add_argument("--wait", type=int, choices=range(0, 121), default=0)
@@ -347,7 +418,6 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Opener) -> None:
-    hosts = SITES[args.service][args.profile]
     token = env.get("SHADOW_TOKEN", "")
     if token and not TOKEN_RE.fullmatch(token):
         # A line break in it would end in a traceback that shows the token.
@@ -356,7 +426,9 @@ def _run(args: argparse.Namespace, env: Mapping[str, str], opener: Opener) -> No
     site = shadowed(opener, token)
     if args.command == "plan":
         _plan(args, GitHub(env.get("GH_TOKEN", ""), opener), site, bool(token))
-    elif args.command == "check":
+        return
+    hosts = SITES[args.service][args.profile]
+    if args.command == "check":
         await_commit(site, hosts, args.commit, 120, time.sleep, strict=True)
     else:
         allowed = {*hosts, RELAYS[args.profile]}

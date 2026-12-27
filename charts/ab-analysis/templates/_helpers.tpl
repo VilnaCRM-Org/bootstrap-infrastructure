@@ -1,9 +1,12 @@
-{{- define "flagEvents.validate" -}}
-{{- if ne .Release.Namespace "flag-events" -}}
-{{- fail "the alerts name the namespace flag-events" -}}
+{{- define "abAnalysis.validate" -}}
+{{- if ne .Release.Namespace "ab-analysis" -}}
+{{- fail "the namespace must be ab-analysis; the key of an App is in it" -}}
 {{- end -}}
 {{- if not (has .Values.environment (list "test" "prod")) -}}
 {{- fail "environment must be test or prod" -}}
+{{- end -}}
+{{- if not (has .Values.kafka.namespace (list "kafka" "kafka-test")) -}}
+{{- fail "kafka.namespace must be kafka or kafka-test" -}}
 {{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" .Values.kafka.authority) -}}
 {{- fail "kafka.authority must be the certificate of the authority of Kafka" -}}
@@ -13,21 +16,21 @@
 {{- end -}}
 {{- end -}}
 
-{{- define "flagEvents.labels" -}}
-app.kubernetes.io/name: {{ . }}
-app.kubernetes.io/instance: flag-events
+{{- define "abAnalysis.broker" -}}
+kafka.{{ .Values.kafka.namespace }}.svc:9093
 {{- end -}}
 
-{{- define "flagEvents.config" -}}
-{{- .Files.Get "files/ship.yaml" | replace "${ENVIRONMENT}" .Values.environment | replace "${BROKER}" .Values.kafka.broker | replace "${TOPIC}" .Values.kafka.topic | replace "${USERNAME}" .Values.shipper.user -}}
+{{- define "abAnalysis.labels" -}}
+app.kubernetes.io/name: ab-analysis
+app.kubernetes.io/instance: ab-analysis
 {{- end -}}
 
-{{- define "flagEvents.image" -}}
+{{- define "abAnalysis.image" -}}
 {{ required "an image needs a repository" .repository }}:{{ required "an image needs a tag" .tag }}@{{ required "an image needs a digest" .digest }}
 {{- end -}}
 
-{{/* DNS and Kafka, which both programs need. */}}
-{{- define "flagEvents.egress" -}}
+{{/* DNS and Kafka. */}}
+{{- define "abAnalysis.egress" -}}
 - to:
     - namespaceSelector:
         matchLabels:
@@ -43,13 +46,16 @@ app.kubernetes.io/instance: flag-events
 - to:
     - namespaceSelector:
         matchLabels:
-          kubernetes.io/metadata.name: kafka
+          kubernetes.io/metadata.name: {{ .Values.kafka.namespace }}
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: kafka
   ports:
     - protocol: TCP
       port: 9093
 {{- end -}}
 
-{{- define "flagEvents.sealed" -}}
+{{- define "abAnalysis.sealed" -}}
 apiVersion: bitnami.com/v1alpha1
 kind: SealedSecret
 metadata:

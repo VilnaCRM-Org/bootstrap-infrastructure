@@ -1,0 +1,38 @@
+# Project of the add-on Application `flag-events` (shipper of the flag evaluations, issue 737).
+# It may write only the kinds of the shipper in the namespace `flag-events`, which the add-on
+# `namespaces` creates (docs/flag-events.md). It has no RBAC and no cluster-scoped kinds, and
+# Argo CD's own objects are blacklisted so the add-on cannot widen its own privileges.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-flag-events
+  namespace: argocd
+spec:
+  description: Add-on flag-events (platform/addons/flag-events)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: flag-events
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: DaemonSet
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: bitnami.com
+      kind: SealedSecret
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+    - group: monitoring.coreos.com
+      kind: PrometheusRule
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

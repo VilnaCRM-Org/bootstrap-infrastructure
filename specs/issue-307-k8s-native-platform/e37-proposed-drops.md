@@ -77,7 +77,7 @@ These parts are built, but not as the story says. A "no" of the owner makes the 
 | S37.6 | The smoke test runs again at later weights | Once, before the first visitor | Later the analysis of real traffic judges |
 | S37.6 | A chart without a choice about the shadow canary fails its render | It is off by default. Refused is only on in prod and off in test | Else every service would need the setting before the tokens exist |
 | S37.6 | An abort in test sets a failed status and sends a message | An alert after 15 minutes, no status | S8.8 dropped the status |
-| S37.12 | The job runs in the namespace `flags` | In `flag-events`, better in one of its own | The key of an App does not belong next to a public service |
+| S37.12 | The job runs in the namespace `flags` | In `ab-analysis`, a namespace of its own | The key of an App does not belong next to a public service |
 | S37.12 | It posts the result, with a recommendation (FR-97), to the issue of the experiment | A new issue with the users of each variant | No experiment has an issue field, and the method is open (OQ-ABSTATS) |
 | S37.16 | Test traffic counts in the analysis of the canary | It does not | A few tests must not hide or cause an error rate |
 | S37.11 | A full buffer drops the oldest events | The newest | Vector can only do this, and it has no counter. An alert notices a full buffer, or a loss of more than 100 events in 15 minutes |

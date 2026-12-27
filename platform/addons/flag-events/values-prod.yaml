@@ -1,0 +1,3 @@
+# Off until the steps of docs/flag-events.md, "Switch it on", are done.
+enabled: false
+environment: prod

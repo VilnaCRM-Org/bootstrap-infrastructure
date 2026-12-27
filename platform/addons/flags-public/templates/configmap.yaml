@@ -1,0 +1,16 @@
+{{- if .Values.enabled }}
+{{- include "flags-public.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flags-public
+  labels:
+    {{- include "flags-public.labels" . | nindent 4 }}
+data:
+  nginx.conf: |
+    {{- .Files.Get "files/nginx.conf" | nindent 4 }}
+  origins.conf: |
+    {{- range .Values.origins }}
+    {{ printf "%s %s;" (quote .) (quote .) }}
+    {{- end }}
+{{- end }}

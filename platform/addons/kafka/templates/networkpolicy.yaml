@@ -37,6 +37,14 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: kafka-provision
+        {{- range .Values.platformClients }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+          podSelector:
+            matchLabels:
+              vilna.io/egress-kafka: "true"
+        {{- end }}
       ports:
         - protocol: TCP
           port: 9093

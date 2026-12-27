@@ -336,7 +336,7 @@ them on every pull request: only `api-gateway-test` may own the host.
 
 When the gateway runs in test:
 
-1. Copy the lines of `api-host.yaml` to `platform/addons/edge/values-test.yaml` and keep the file: the check reads it. This restarts Traefik once.
+1. Copy the lines of `api-host.yaml` to `platform/addons/edge/values-test.yaml` and keep the file: the check reads it. Also add `api-gateway-test` to the list in `flags-host.yaml` beside it. This restarts Traefik once.
 2. **Owner decides** who may reach the API in test, and approves the apply that adds `api` to `publicHosts.hosts` of the test
    stack ([Hosts without a backend](cloudflare-access.md#hosts-without-a-backend-api-shadow-api-and-flags-s37)).
 

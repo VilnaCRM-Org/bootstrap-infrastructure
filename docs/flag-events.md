@@ -2,8 +2,8 @@
 
 How an evaluation of a flag gets into Kafka, and how the program that ends a harmful experiment runs (S37.11, S37.12).
 
-**Nothing here is on.** No cluster has the chart `charts/flag-events`, because it does not lie below `platform/addons`.
-Its switch `enabled` is `false` too.
+**Nothing here is on.** The shipper is the add-on `platform/addons/flag-events`, off in every environment, and its namespace is
+off too. The analysis is the prepared chart `charts/ab-analysis`, which no cluster has.
 
 ```mermaid
 flowchart LR
@@ -43,53 +43,69 @@ The relay fills `.Metadata` only from `gofeatureflag.exporterMetadata` in the co
 
 ## What Kafka needs
 
-[Kafka](kafka.md) is on `main`, off. It needs:
+[Kafka](kafka.md) is off. The parts are in the repository, and off with it:
 
-| Thing | Value |
+| Part | Where |
 | --- | --- |
-| Owner in `files/grants.yaml` | `flags`, with `topicPrefixes: [flags.]` |
-| Topic | `flags.evaluations.v1`, 3 partitions, retention 7 days **and** a size |
-| User `flags-shipper` | Write and Describe on the topic |
-| User `flags-analysis` | Read and Describe on the topic. It has no consumer group: the offsets are in its own state |
-| Way in | Port 9093 for the namespace `flag-events` and pods with `vilna.io/egress-kafka: "true"` |
+| Owner `flags` of the prefix `flags.` and of the two users | `files/grants.yaml` of the add-on `kafka` |
+| Topic `flags.evaluations.v1`: 3 partitions, 7 days, at most 1 GiB for each | `files/kafka-declaration.yaml` of the add-on `flag-events` |
+| User `flags-shipper`: only Write and Describe on the topic | the same file |
+| User `flags-analysis`: only Read and Describe. It has no consumer group: the offsets are in its own state | the same file |
+| Way in on port 9093 | `platformClients` in the values of the add-on `kafka`, empty |
+
+A unit test runs the declaration through the real `provision.sh` with the real grants, and renders it with the library chart
+for both namespaces.
+
+**Nothing brings the declaration to Kafka yet.** The policy `vilna-kafka-tenant` admits the Job only from an Application
+`flags-kafka` (test: `flags-test-kafka`), like the one of a service, and none exists. The add-on `kafka` must not run the Job
+itself: its project allows no Job and no Secret.
 
 ## Switch it on
 
 For the owner. First in test, one step at a time.
 
 1. The relay, Kafka and the add-on `observability` run. The relay has `evaluationLog.enabled: true`.
-2. Kafka has the topic and the two users.
-3. Move the chart to `platform/addons/flag-events`, and give it a pin, a project and a namespace like any other
-   [add-on](platform-tree.md). The namespace needs the Pod Security level `privileged`, because the shipper reads files of the
-   node. The [admission policies](admission-policies.md) need an exception for these two `hostPath` volumes.
-4. Seal the password of `flags-shipper` ([Cluster secrets](cluster-secrets.md)) for the Secret `flags-shipper-kafka` in
+2. An Application brings the declaration to Kafka, with a sealed password for each of the two users.
+3. The namespace `flag-events` exists. It needs the Pod Security level `privileged`, because the shipper reads files of the node.
+   PT014 refuses this level in our own values, so it needs a reviewed exception for `flag-events` first, as for the
+   [log store](edge-and-logs.md#turn-on-the-log-store).
+4. Let the add-on `sealed-secrets` reach the namespace: `additionalNamespaces`, its project, `ADDON_EXTRA_NAMESPACES` and
+   `platform/rbac/sealed-secrets.yaml`. The namespace must exist first, or the controller does not start.
+5. Seal the password of `flags-shipper` ([Cluster secrets](cluster-secrets.md)) for the Secret `flags-shipper-kafka` in
    `flag-events`, key `password`, **without a line break at the end**: Vector would take it as a part of the password. Put the
    result into `shipper.encryptedPassword`.
-5. Put the public certificate of the authority of Kafka into `kafka.authority`, and set `enabled: true`.
-6. Add `flag-events` to `watch` and `targets` of the add-on `observability`, and to its clients of the metrics store.
-7. Check: ask the relay once, and read the topic. The record has the form of
+6. Set `platformClients: [flag-events]` in the add-on `kafka`. Put the public certificate of the authority of Kafka into
+   `kafka.authority`, and set `enabled: true`. The same pull request needs an entry for `vector`, which runs as root, in
+   `platform/addon-exemptions.yaml`, and a share of the memory plan in `SHARES` of `scripts/platform_budget.py`. The checks
+   refuse the add-on without them, and refuse the entry for `vector` before the add-on is on.
+7. Let the add-on `observability` read the metrics: `watch` and `targets`, and everything else that
+   [Feature flags](feature-flags.md#switch-on), step 5, names for the namespace `flags`. The shipper does not ask the metrics store, so
+   do not make it a client.
+8. Check: ask the relay once, and read the topic. The record has the form of
    [the example](../components/ab-analysis/schema/examples/valid/evaluation.json).
 
-Then the analysis. **Decide first where it runs.** It holds the key of `vilna-dispatch`, and here it shares a `privileged`
-namespace with the shipper: whoever may create a pod in it can take the node and the key. Better is a namespace of its own
-with the level `restricted`. The chart cannot do that yet. It is a small change of `templates/analysis.yaml`, its network
-policies and its alerts.
+Then the analysis. It holds the key of `vilna-dispatch`, so it does not share the `privileged` namespace of the shipper: it has a
+chart of its own, `charts/ab-analysis`, for the namespace `ab-analysis` with the level `restricted`. The chart is no add-on yet,
+because an add-on needs a pinned image, and none is published.
 
 1. The registry runs ([Experiments](experiments.md#switch-it-on)), and the App `vilna-dispatch` exists
    ([QA hooks](qa-hooks.md#create-the-apps)).
 2. Publish the image of `components/ab-analysis` with a signature. No workflow does this yet.
-3. Seal the password of `flags-analysis` and the three keys of the App, as `values.yaml` names them.
-4. Set `analysis.enabled: true`, the tag and the digest of the image. The cluster needs a storage class.
-5. Check the log of the first Job. Without an experiment it ends green, and `ab_analysis_errors` is 0.
+3. Move the chart to `platform/addons/ab-analysis`, and give it a pin, a project and a namespace like any other
+   [add-on](platform-tree.md). Do steps 4, 6 and 7 above for this namespace too. The analysis does
+   ask the metrics store, so it also needs an entry in `clients` of `observability`.
+4. Seal the password of `flags-analysis` and the three keys of the App, as `values.yaml` names them.
+5. Set `enabled: true`, the tag and the digest of the image. The cluster needs a storage class.
+6. Check the log of the first Job. Without an experiment it ends green, and `ab_analysis_errors` is 0.
 
-**Way back.** `analysis.enabled: false` stops the analysis; then no experiment ends by itself any more. `enabled: false` stops
-both. Remove `/var/lib/vector-flag-events` on each node: waiting events lie there. Revoke the two users in Kafka.
+**Way back.** `enabled: false` in `ab-analysis` stops the analysis; then no experiment ends by itself any more. `enabled: false`
+in `flag-events` stops the shipper. Remove `/var/lib/vector-flag-events` on each node: waiting events lie there. Revoke the two users in Kafka.
 
 ## Tests
 
 | Command | What it proves |
 | --- | --- |
 | `make test-flag-events` | The pipeline in Vector and all alerts, without a network |
-| `make test-platform-tenancy` | This and the templates of the chart |
+| `make test-platform-tenancy` | This and the templates of both charts |
 | `make test-ab-analysis` | The analysis |
 | `tests/k3d/flag-events/prove.py` | The whole way with the real relay, Kafka with TLS and logins, and Vector: [16 of 16 checks](../tests/k3d/flag-events/README.md). Not part of CI |

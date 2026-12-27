@@ -1,8 +1,16 @@
-{{- if and .Values.enabled .Values.analysis.enabled }}
-{{- $a := .Values.analysis }}
-{{ include "flagEvents.sealed" (dict "name" "flags-analysis-kafka" "namespace" .Release.Namespace "data" (dict "password" $a.encryptedPassword)) }}
+{{- if .Values.enabled }}
+{{- include "abAnalysis.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ab-analysis-kafka-ca
+data:
+  ca.crt: |
+    {{- .Values.kafka.authority | trim | nindent 4 }}
 ---
-{{ include "flagEvents.sealed" (dict "name" "flags-analysis-github" "namespace" .Release.Namespace "data" $a.encryptedApp) }}
+{{ include "abAnalysis.sealed" (dict "name" "flags-analysis-kafka" "namespace" .Release.Namespace "data" (dict "password" .Values.encryptedPassword)) }}
+---
+{{ include "abAnalysis.sealed" (dict "name" "flags-analysis-github" "namespace" .Release.Namespace "data" .Values.encryptedApp) }}
 ---
 # The counts and the offsets. A new volume starts with the oldest event of the topic.
 apiVersion: v1
@@ -13,16 +21,16 @@ spec:
   accessModes: [ReadWriteOnce]
   resources:
     requests:
-      storage: {{ $a.storage }}
+      storage: {{ .Values.storage }}
 ---
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: ab-analysis
   labels:
-    {{- include "flagEvents.labels" "ab-analysis" | nindent 4 }}
+    {{- include "abAnalysis.labels" . | nindent 4 }}
 spec:
-  schedule: {{ $a.schedule | quote }}
+  schedule: {{ .Values.schedule | quote }}
   # Two runs must never share the state.
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 200
@@ -35,7 +43,7 @@ spec:
       template:
         metadata:
           labels:
-            {{- include "flagEvents.labels" "ab-analysis" | nindent 12 }}
+            {{- include "abAnalysis.labels" . | nindent 12 }}
             vilna.io/egress-kafka: "true"
         spec:
           restartPolicy: Never
@@ -50,14 +58,14 @@ spec:
               type: RuntimeDefault
           containers:
             - name: ab-analysis
-              image: {{ include "flagEvents.image" $a.image }}
+              image: {{ include "abAnalysis.image" .Values.image }}
               args:
                 - --environment
                 - {{ .Values.environment }}
                 - --experiments
-                - {{ $a.registry | quote }}
+                - {{ .Values.registry | quote }}
                 - --events
-                - {{ printf "kafka://%s@%s/%s" $a.user .Values.kafka.broker .Values.kafka.topic | quote }}
+                - {{ printf "kafka://%s@%s/%s" .Values.user (include "abAnalysis.broker" .) .Values.kafka.topic | quote }}
                 - --kafka-credentials
                 - /etc/kafka
                 - --state
@@ -65,11 +73,11 @@ spec:
                 - --report
                 - /state/report.json
                 - --metrics-url
-                - {{ $a.metricsUrl | quote }}
+                - {{ .Values.metricsUrl | quote }}
                 - --credentials
                 - /etc/github
               resources:
-                {{- toYaml $a.resources | nindent 16 }}
+                {{- toYaml .Values.resources | nindent 16 }}
               securityContext:
                 allowPrivilegeEscalation: false
                 readOnlyRootFilesystem: true
@@ -95,7 +103,7 @@ spec:
                   - secret:
                       name: flags-analysis-kafka
                   - configMap:
-                      name: flag-events-kafka-ca
+                      name: ab-analysis-kafka-ca
             - name: github
               secret:
                 secretName: flags-analysis-github

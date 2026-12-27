@@ -21,6 +21,11 @@
 {{- if ne (eq .Values.clientEnv "test") (hasSuffix "-test" .Values.namespace) -}}
 {{- fail (printf "namespace %q does not fit clientEnv %q" .Values.namespace .Values.clientEnv) -}}
 {{- end -}}
+{{- range .Values.platformClients -}}
+{{- if not (has . (list "flag-events" "ab-analysis")) -}}
+{{- fail (printf "platformClients: %q is not flag-events or ab-analysis; a service connects by its labels" .) -}}
+{{- end -}}
+{{- end -}}
 {{- if .Values.connectS3Sink.enabled -}}
 {{- fail "connectS3Sink.enabled: no image with an S3 connector is reviewed yet (docs/kafka.md)" -}}
 {{- end -}}

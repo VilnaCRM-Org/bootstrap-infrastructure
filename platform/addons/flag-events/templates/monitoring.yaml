@@ -21,13 +21,4 @@ metadata:
   name: flag-events
 spec:
   {{- .Files.Get "files/alerts.yaml" | nindent 2 }}
-{{- if .Values.analysis.enabled }}
----
-apiVersion: monitoring.coreos.com/v1
-kind: PrometheusRule
-metadata:
-  name: ab-analysis
-spec:
-  {{- .Files.Get "files/analysis-alerts.yaml" | nindent 2 }}
-{{- end }}
 {{- end }}

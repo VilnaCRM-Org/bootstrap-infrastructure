@@ -84,6 +84,7 @@ refuses it.
   the origin and nothing in this list needs a Secret. cert-manager would bring rights on
   Secrets and a DNS token into the cluster for a certificate that nobody reads. Their own order
   is in [Platform tree](platform-tree.md#switch-on-order).
-- **The host `flags`.** It has no route yet ([feature flags](feature-flags.md), "Public host").
+- **The host `flags`.** Its route is prepared and off; opening it is a decision of its own
+  ([feature flags](feature-flags.md#open-it)).
 - **A signature check in the cluster** (policy-controller). The release workflows verify the
   signatures before a digest gets into a release ([Images](admission-policies.md#images)).

@@ -2,8 +2,9 @@
 """Asks a running gateway whether it keeps two contracts. No gateway has them yet.
 
 * ``tenant`` is the refusal test of S37.17 (docs/qa-hooks.md, "The refusal test"). It
-  sends one delete of an id that does not exist to a tenant that is not synthetic, with
-  the synthetic token. Only 403 passes. A broken guard cannot change data that way.
+  deletes an id that does not exist in a tenant that is not synthetic, first without and
+  then with the synthetic token. Only 403 for the second one passes, and only when reads
+  with the token get 404 before and after it. So a broken guard changes no data.
 * ``shadow`` checks the hosts ``api`` and ``shadow-api`` (S37.8, docs/shadow-canary.md).
 
 A token comes from a file and goes only to these hosts, over HTTPS, and no redirect is
@@ -86,11 +87,27 @@ def tenant(gateway: Gateway, path: str, bearer: str, qa_token: str) -> list[str]
     found = gateway.ask("api", target, account).status
     if found != 404:
         raise ConformanceError(f"the id must not exist: got {found}, not 404. Stopped")
+    # Without the token the same delete must reach the service. Otherwise something else
+    # refuses it, such as the role of the account, and a 403 would prove nothing.
+    plain = gateway.ask("api", target, account, "DELETE").status
+    if plain != 404:
+        text = f"the same delete without the token got {plain}, not 404. Stopped"
+        raise ConformanceError(text)
     sent = {**account, SYNTHETIC: qa_token}
+    # A token that is not valid gets 403 for everything, a valid one may read.
+    read = gateway.ask("api", target, sent).status
+    if read != 404:
+        text = f"a read with the token got {read}, not 404: is it valid? Stopped"
+        raise ConformanceError(text)
     status = gateway.ask("api", target, sent, "DELETE").status
-    if status == 403:
-        return []
-    return [f"the write came through to the service: got {status}, not 403"]
+    if status != 403:
+        return [f"the write came through to the service: got {status}, not 403"]
+    # Once more with a new id, which no cache knows: the token must still be valid.
+    fresh = path.replace("{id}", str(uuid.uuid4()))
+    read = gateway.ask("api", fresh, sent).status
+    if read != 404:
+        raise ConformanceError(f"a last read with the token got {read}, not 404")
+    return []
 
 
 def shadow(gateway: Gateway, path: str, shadow_token: str) -> list[str]:

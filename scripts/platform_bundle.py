@@ -68,6 +68,8 @@ EXCLUDED = {
     "api-gateway-secrets": "sealed values of our own API gateway",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
     "databases": "the databases of our own backend services",
+    "flag-events": "ships the flag evaluations to our own event bus",
+    "flags-public": "only for our own domains",
     "holding-page": "only for our own domains",
     "mail-test": "a mail catcher only for our own test cluster",
     "kafka": "the event bus of our own backend services",

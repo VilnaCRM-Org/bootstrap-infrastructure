@@ -54,6 +54,30 @@ def test_anything_else_is_refused(text: str) -> None:
         dv.suites(text, "test")
 
 
+def test_nobody_has_a_synthetic_tenant_yet() -> None:
+    """An entry needs the tenant and the policy first (docs/qa-hooks.md)."""
+    assert dv.SYNTHETIC_TENANTS == {}
+    assert dv.WITHOUT_TENANTS <= set(SITES)
+
+
+def test_a_service_without_a_tenant_is_untested_in_prod_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert dv.untested("website", "prod", []) == ""
+    assert "['e2e']" in dv.untested("website", "prod", ["e2e"])
+    # A backend that forgets to name its suites is not tested either.
+    assert "names no suite" in dv.untested("core-service", "prod", [])
+    assert dv.untested("core-service", "test", ["e2e"]) == ""
+    tenants = {"core-service": {"test": "/api/a/{id}"}}
+    monkeypatch.setattr(dv, "SYNTHETIC_TENANTS", tenants)
+    assert dv.untested("core-service", "prod", ["e2e"])
+    tenants["core-service"]["prod"] = ""
+    assert dv.untested("core-service", "prod", ["e2e"])
+    tenants["core-service"]["prod"] = "/api/a/{id}"
+    assert dv.untested("core-service", "prod", ["e2e"]) == ""
+    assert "names no suite" in dv.untested("core-service", "prod", [])
+
+
 # The release
 
 
@@ -109,9 +133,65 @@ def plan(tmp_path: Path, *extra: str, profile: str = "test") -> tuple[int, str]:
     return code, path.read_text() if path.exists() else ""
 
 
+def outputs(
+    suites: str, commit: str = "", url: str = "", untested: str = "", refusal: str = ""
+) -> str:
+    return (
+        f"suites={suites}\ncommit={commit}\nurl={url}\n"
+        f"untested={untested}\nrefusal={refusal}\n"
+    )
+
+
+@pytest.mark.usefixtures("github")
+def test_a_suite_that_writes_waits_in_prod_for_the_tenant(
+    tmp_path: Path,
+    served: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    api = ("--api-suites", '["e2e"]')
+    want = outputs('["one", "e2e"]', A, "https://vilnacrmtest.com")
+    assert plan(tmp_path, *api) == (0, want)
+    assert "Untested" not in capsys.readouterr().out
+    served[:] = [B]
+    site = "https://vilnacrm.com"
+    want = outputs('["one-prod-safe"]', B, site, untested="true")
+    assert plan(tmp_path, *api, profile="prod") == (0, want)
+    assert "**Untested: website**" in capsys.readouterr().out
+    path = "/api/users/{id}"
+    monkeypatch.setattr(dv, "SYNTHETIC_TENANTS", {"website": {"prod": path}})
+    names = '["one-prod-safe", "e2e-prod-safe"]'
+    want = outputs(names, B, site, refusal=path)
+    assert plan(tmp_path, *api, profile="prod") == (0, want)
+
+
+def test_prod_lists_a_backend_without_a_site_and_asks_nobody(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backend = ("--service", "user-service")
+    api = ("--api-suites", '["e2e"]')
+    want = outputs("[]", untested="true")
+    assert plan(tmp_path, *backend, *api, profile="prod") == (0, want)
+    out = capsys.readouterr().out
+    assert "**Untested: user-service**, it has no synthetic tenant" in out
+    tenants = {"user-service": {"prod": "/api/users/{id}"}}
+    monkeypatch.setattr(dv, "SYNTHETIC_TENANTS", tenants)
+    assert plan(tmp_path, *backend, *api, profile="prod") == (0, want)
+    assert "its site is not in scripts/_site_probe.py" in capsys.readouterr().out
+    assert plan(tmp_path, *backend, *api) == (1, "")
+    assert "no site of user-service" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        plan(tmp_path, "--service", "a b")
+
+
+@pytest.mark.parametrize("text", ['["one"]', '["-f"]', "{}"])
+def test_a_wrong_list_of_api_suites_is_refused(tmp_path: Path, text: str) -> None:
+    assert plan(tmp_path, "--api-suites", text) == (1, "")
+
+
 @pytest.mark.usefixtures("github", "served")
 def test_the_expected_release_starts_the_suites(tmp_path: Path) -> None:
-    want = f'suites=["one"]\ncommit={A}\nurl=https://vilnacrmtest.com\n'
+    want = outputs('["one"]', A, "https://vilnacrmtest.com")
     assert plan(tmp_path) == (0, want)
     assert plan(tmp_path, "--digest", DIGEST) == (0, want)
 
@@ -119,7 +199,7 @@ def test_the_expected_release_starts_the_suites(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("github")
 def test_prod_follows_its_own_branch(tmp_path: Path, served: list[Any]) -> None:
     served[:] = [B]
-    want = f'suites=["one-prod-safe"]\ncommit={B}\nurl=https://vilnacrm.com\n'
+    want = outputs('["one-prod-safe"]', B, "https://vilnacrm.com")
     assert plan(tmp_path, profile="prod") == (0, want)
 
 
@@ -183,10 +263,14 @@ def test_without_a_release_there_is_nothing_to_verify(
     tmp_path: Path, github: type[FakeGitHub]
 ) -> None:
     github.records[HEAD] = rr.placeholder("website")
-    assert plan(tmp_path) == (0, "suites=[]\ncommit=\nurl=\n")
+    assert plan(tmp_path) == (0, outputs("[]"))
     assert plan(tmp_path, "--digest", DIGEST) == (1, "")
     github.prod = None
-    assert plan(tmp_path, profile="prod")[0] == 0
+    assert plan(tmp_path, profile="prod") == (0, outputs("[]"))
+    # Without a release it is untested all the same, and must not look like a pass.
+    api = ("--api-suites", '["e2e"]')
+    want = outputs("[]", untested="true")
+    assert plan(tmp_path, *api, profile="prod") == (0, want)
 
 
 @pytest.mark.usefixtures("github")

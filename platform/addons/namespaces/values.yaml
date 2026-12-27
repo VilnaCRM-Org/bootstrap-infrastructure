@@ -28,7 +28,14 @@ namespaces:
     enabled: false
   edge:
     enabled: false
+  # Needs the level `privileged`, which PT014 refuses until its reviewed exception
+  # (docs/flag-events.md).
+  flag-events:
+    enabled: false
   flags:
+    enabled: false
+  # Together with the add-on that opens the public host (docs/feature-flags.md).
+  flags-public:
     enabled: false
   holding-page:
     enabled: false

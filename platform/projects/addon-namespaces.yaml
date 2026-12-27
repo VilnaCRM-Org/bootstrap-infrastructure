@@ -51,7 +51,13 @@ spec:
       name: edge
     - group: ''
       kind: Namespace
+      name: flag-events
+    - group: ''
+      kind: Namespace
       name: flags
+    - group: ''
+      kind: Namespace
+      name: flags-public
     - group: ''
       kind: Namespace
       name: holding-page

@@ -931,7 +931,7 @@ def test_committed_real_pins_pass_with_the_committed_renovate_config() -> None:
     found = pv.run_check(
         ROOT / "platform/versions.yaml",
         root=ROOT,
-        deps=deps(dt.date(2026, 12, 25)),
+        deps=deps(dt.date(2026, 12, 27)),
         renovate_config=str(ROOT / ".github/renovate.json"),
     )
     assert found == []
@@ -1756,7 +1756,7 @@ def test_pv015_malformed_key_file_is_a_finding(tmp_path: Path, text: str) -> Non
 # --- PV016: the one-time age waiver -------------------------------------------
 
 # A day of the waiver on which no pin of the real file is from the future.
-WAIVER_DAY = dt.date(2026, 12, 25)
+WAIVER_DAY = dt.date(2026, 12, 27)
 WAIVER_END = dt.date(2026, 12, 31)
 
 

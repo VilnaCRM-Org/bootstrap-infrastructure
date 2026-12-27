@@ -144,7 +144,7 @@ Like all alerts, these reach nobody until Alertmanager has a receiver
 `evaluationLog.enabled: true` writes one JSON line per evaluation to the log of the
 relay: flag, variation, user key, time, whether the default was served and whether a test
 forced the variation. A log shipper sends the lines to the Kafka topic
-`flags.evaluations.v1`: the chart `charts/flag-events`, which no cluster runs yet
+`flags.evaluations.v1`: the add-on `flag-events`, off as well
 ([Flag events](flag-events.md)).
 
 **The Kafka exporter of the relay is not used.** While Kafka is down, it keeps one
@@ -169,15 +169,63 @@ For the shipper:
 
 ## Public host
 
-`flags.vilnacrm.com` and `flags.vilnacrmtest.com` stay closed. There is no DNS record, no
-route in this add-on, no listener in the edge, and the Argo CD project may not create a
-route. Unit tests check this.
+`flags.vilnacrm.com` and `flags.vilnacrmtest.com` are closed: no DNS record, no listener in the
+edge and no route. The way to open them is built and off: the add-on `flags-public` (S3.10, S28.3).
+Unit tests check that it stays off. **Only the owner opens the host.**
 
-Before the host opens (S28.3, S9.6), the edge must refuse origins that are not on a list.
-**The relay cannot do it**: it answers every origin with
-`Access-Control-Allow-Origin: *`, and this is fixed in its code. The edge must also let
-only the evaluation paths through, because the same port serves all flag files at
-`/v1/flag/configuration` and takes events at `/v1/data/collector`.
+```text
+browser -> Cloudflare -> connector -> Traefik -> flags-public (nginx) -> flags (relay)
+```
+
+**The relay cannot protect itself.** It answers every origin with `Access-Control-Allow-Origin: *`,
+serves all flag files at `/v1/flag/configuration` and takes events at `/v1/data/collector`, all on
+one port. So a small proxy stands before it, in a namespace of its own: Traefik can read the Secrets of a
+namespace with a route, and `flags` holds a GitHub token.
+
+| Request | Answer |
+| --- | --- |
+| `POST /ofrep/v1/evaluate/flags` or `.../flags/<key>` from a listed page | The answer of the relay |
+| The same from another page, or without an `Origin` | 403, without a CORS header |
+| Another method | 404 at the edge, 405 at the proxy |
+| Another path | 404, already at the connector |
+| More than 5 per second from one visitor (with IPv6 one /64 network), after a burst of 20, or 200 per second from all, for each pod of the proxy | 429 |
+| A question above 8 KB | 413 |
+| A question with `qa`, `qa-agents` or `gofeatureflag`, or with a backslash | 400. [Only a server may set these fields](experiments.md#force-a-variant). The proxy does not read JSON, so it refuses the words wherever they stand |
+| The relay is down | 503. The page uses the default in its code |
+
+The listed pages are `https://` with the apex, `www` and `app` of the zone (`origins` in the values). Cookies and
+`Authorization` never reach the relay. A visitor is told apart by `CF-Connecting-IP`, which Cloudflare sets.
+
+CORS binds browsers only. A program can send any `Origin`, so **the names and the values of all flags are public** once
+the host is open. Never put a secret or an unannounced name into a flag file.
+
+`make test-platform-tenancy` tests the proxy in its image against a stand-in. On 2026-12-27 it was also tried by hand with
+the pinned relay and Chromium: a listed page got the value of a flag, and the browser blocked an unlisted page.
+
+### Open it
+
+First in test, then in prod. Each step is a pull request of its own, after the relay is on.
+
+1. **Owner decides** that the names and values of all flags may be public, and that visitors choose their own user key. A
+   visitor can ask again with another key and so shift the numbers of an experiment. Experiments that must be exact
+   need the server of the page to ask. A key that is no hash also reaches the log of the relay, and with the
+   [flag events](flag-events.md) on, anybody can so keep the alert `FlagEventsUnreadable` firing.
+2. Set `namespaces.flags-public.enabled: true` in `platform/addons/namespaces/values-<env>.yaml`.
+3. Add `flags-public` to the list `routes` in `platform/addons/admission-policies/values.yaml`. The cluster then
+   refuses every Secret in this namespace, which Traefik can read. `test_platform_admission.py` and the tests of that chart
+   hold the list, so they change too.
+4. Set `enabled: true` in `platform/addons/flags-public/values-<env>.yaml`, and `publicProxy.enabled: true` in
+   `platform/addons/flags/values-<env>.yaml`. In the same pull request add its share of the memory plan to `SHARES` of
+   `scripts/platform_budget.py`; the budget check asks for it.
+5. Copy the lines of `platform/addons/edge/tests/values/flags-host.yaml` to `platform/addons/edge/values-test.yaml` and
+   keep the file: the check reads it. Also add `flags-public` to the list in `api-host.yaml` beside it: that list replaces the one of the cluster in the check. For prod write the names of prod. This restarts Traefik once. Do it after step 4: Traefik loads no
+   route at all while it may not read one of its namespaces.
+6. **Owner** approves the apply that adds `flags` to `publicHosts.hosts` of the stack
+   ([Hosts without a backend](cloudflare-access.md#hosts-without-a-backend-api-shadow-api-and-flags-s37)).
+7. Check from outside: the page evaluates, another origin gets 403, and `/v1/flag/configuration` gives 404.
+
+The unit tests that hold the host closed change in the same pull requests. To close it again, take `flags` out
+of `publicHosts.hosts`, then undo step 5 and step 4 in this order.
 
 ## Memory
 

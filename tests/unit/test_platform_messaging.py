@@ -25,6 +25,8 @@ pt = importlib.import_module("platform_tree")
 ADDONS = ROOT / "platform/addons"
 KAFKA = ADDONS / "kafka"
 FIXTURES = ROOT / "tests/fixtures/platform/messaging"
+# The platform itself owns the topic of the flag events (S37.11).
+FLAGS = ADDONS / "flag-events/files/kafka-declaration.yaml"
 GRANTS = yaml.safe_load((KAFKA / "files/grants.yaml").read_text(encoding="utf-8"))
 KINDS = {
     "topicPrefixes": "topic-prefix",
@@ -121,7 +123,8 @@ def provision(tmp_path: Path) -> Provision:
 
 def declaration(service: str) -> list[str]:
     """Return the lines that the library chart writes for a fixture."""
-    values = yaml.safe_load((FIXTURES / f"{service}.yaml").read_text(encoding="utf-8"))
+    file = FLAGS if service == "flags" else FIXTURES / f"{service}.yaml"
+    values = yaml.safe_load(file.read_text(encoding="utf-8"))
     kafka = values["vilna-service"]["kafka"]
     lines = []
     for topic in kafka.get("topics", []):
@@ -140,7 +143,7 @@ def declaration(service: str) -> list[str]:
 SERVICES = sorted(path.stem for path in FIXTURES.glob("*.yaml"))
 
 
-@pytest.mark.parametrize("service", SERVICES)
+@pytest.mark.parametrize("service", [*SERVICES, "flags"])
 def test_what_a_service_declares_today_is_allowed(
     provision: Provision, service: str
 ) -> None:
@@ -411,6 +414,61 @@ def test_the_e2e_covers_every_service_with_a_declaration() -> None:
     values = load("platform/addons/valkey/values.yaml")["users"]
     names = {item["name"] for store in values.values() for item in store}
     assert set(me.VALKEY_USERS) == names
+
+
+def test_only_the_shipper_writes_and_only_the_analysis_reads_the_flag_events() -> None:
+    """S37.11: the topic keeps 7 days, has a size, and each user has one right."""
+    lines = declaration("flags")
+    shared = "topic literal flags.evaluations.v1"
+    assert [line for line in lines if line.startswith("acl")] == [
+        f"acl flags-shipper {shared} Write,Describe",
+        f"acl flags-analysis {shared} Read,Describe",
+    ]
+    (topic,) = [line for line in lines if line.startswith("topic")]
+    assert topic.startswith("topic flags.evaluations.v1 3 ")
+    assert f"retention.ms={7 * 24 * 3600 * 1000}" in topic
+    assert "retention.bytes=" in topic
+    assert not [item for item in GRANTS["grants"] if item["topic"].startswith("flags.")]
+    shipper = load("platform/addons/flag-events/values.yaml")
+    analysis = load("charts/ab-analysis/values.yaml")
+    for chart in (shipper, analysis):
+        assert chart["kafka"]["topic"] == "flags.evaluations.v1"
+    users = [shipper["shipper"]["user"], analysis["user"]]
+    assert users == GRANTS["owners"]["flags"]["users"]
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("namespace", ["kafka", "kafka-test"])
+def test_the_library_renders_the_declaration_of_the_flag_events(
+    namespace: str, tmp_path: Path
+) -> None:
+    chart = tmp_path / "consumer"
+    shutil.copytree(ROOT / "tests/charts/vilna-service-consumer", chart)
+    library = chart / "charts" / "vilna-service"
+    shutil.copytree(ROOT / "charts/vilna-service", library, dirs_exist_ok=True)
+    values = yaml.safe_load(FLAGS.read_text(encoding="utf-8"))
+    kafka = values["vilna-service"]["kafka"]
+    # The passwords do not exist yet; kubeseal prints them (docs/flag-events.md).
+    sealed = {user["name"]: "A" * 64 for user in kafka["users"]}
+    kafka["sealedUsers"] = {"platform": sealed, "service": {}}
+    argv = ["helm", "template", "flags", str(chart), "--namespace", namespace]
+    text = subprocess.run(
+        [*argv, "--values", "-"],
+        input=yaml.safe_dump(values),
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    docs = [item for item in yaml.safe_load_all(text) if item]
+    names = {(item["kind"], item["metadata"]["name"]) for item in docs}
+    assert names == {
+        ("ConfigMap", "provision-flags"),
+        ("SealedSecret", "kafka-user-flags"),
+        ("Job", "provision-flags"),
+    }
+    config = next(item for item in docs if item["kind"] == "ConfigMap")
+    written = config["data"]["declaration"].strip().splitlines()
+    assert sorted(written) == sorted(declaration("flags"))
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
