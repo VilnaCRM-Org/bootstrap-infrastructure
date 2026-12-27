@@ -73,6 +73,7 @@ def test_a_service_without_a_tenant_is_untested_in_prod_only(
     assert dv.untested("core-service", "prod", ["e2e"])
     tenants["core-service"]["prod"] = "/api/a/{id}"
     assert dv.untested("core-service", "prod", ["e2e"]) == ""
+    assert "names no suite" in dv.untested("core-service", "prod", [])
 
 
 # The release

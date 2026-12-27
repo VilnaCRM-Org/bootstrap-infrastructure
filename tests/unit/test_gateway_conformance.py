@@ -74,23 +74,33 @@ def test_the_refusal_passes_and_sends_only_a_delete_of_a_new_id(
     assert tenant(files, stub) == 0
     assert tenant(files, stub) == 0
     assert "the contract tenant holds in prod" in capsys.readouterr().out
-    assert [call[0] for call in stub.calls] == ["GET", "DELETE"] * 2
+    assert [call[0] for call in stub.calls] == ["GET", "DELETE", "DELETE"] * 2
     urls = [call[1] for call in stub.calls]
-    assert urls[0] == urls[1] != urls[2]
+    assert urls[0] == urls[1] == urls[2] != urls[3]
     assert all(url.startswith("https://api.vilnacrm.com/api/users/") for url in urls)
-    assert gc.SYNTHETIC not in stub.calls[0][2]
-    assert stub.calls[1][2][gc.SYNTHETIC] == TOKEN
+    assert not any(gc.SYNTHETIC in call[2] for call in stub.calls[:2])
+    assert stub.calls[2][2][gc.SYNTHETIC] == TOKEN
 
 
 @pytest.mark.parametrize("status", [204, 404, 401, 500])
 def test_every_other_answer_to_the_write_fails(
     status: int, files: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stub = Stub(lambda method, *_: (status if method == "DELETE" else 404, {}))
+    stub = Stub(lambda _m, _u, sent: (status if gc.SYNTHETIC in sent else 404, {}))
     assert tenant(files, stub) == 1
     error = capsys.readouterr().err
     assert f"got {status}, not 403" in error
     assert TOKEN not in error
+
+
+@pytest.mark.parametrize("status", [403, 405])
+def test_a_delete_that_is_refused_anyway_proves_nothing(
+    status: int, files: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = Stub(lambda method, *_: (status if method == "DELETE" else 404, {}))
+    assert tenant(files, stub) == 1
+    assert f"without the token got {status}, not 404" in capsys.readouterr().err
+    assert len(stub.calls) == 2
 
 
 def test_an_id_that_exists_stops_the_test(files: list[str]) -> None:

@@ -162,7 +162,7 @@ The contract for a backend (S37.17). No backend has it yet.
 
 A service without a synthetic tenant is **untested** in a run of `deployed-verify.yml` with the profile `prod`, and never counts as
 passed: its `api-suites` do not run, the summary names them and the service, the conclusion is `untested` and the run is red.
-The other suites run as usual.
+The other suites run as usual. A backend that names no `api-suites` is untested too, also with a tenant.
 
 | Service | Synthetic tenant | In a run with the profile `prod` |
 | --- | --- | --- |
@@ -186,7 +186,8 @@ The test proves rule 4, in test and in prod. In prod it must do no harm even whe
 request: **delete an id that does not exist, in a tenant that is not synthetic.**
 
 1. Make a new random id for each run. Read it first with a normal account: the answer must be 404. Otherwise stop.
-2. Send the delete with the QA token.
+2. Send the delete without the QA token: 404 again. Another answer means that something else refuses it, and the test
+   would prove nothing. Then send it with the QA token.
 3. **403 passes. Everything else fails**, also 404: it means that the request came through the gateway to the service.
 4. Look for the log line of the refusal in the gateway.
 

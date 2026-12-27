@@ -86,6 +86,12 @@ def tenant(gateway: Gateway, path: str, bearer: str, qa_token: str) -> list[str]
     found = gateway.ask("api", target, account).status
     if found != 404:
         raise ConformanceError(f"the id must not exist: got {found}, not 404. Stopped")
+    # Without the token the same delete must reach the service. Otherwise something else
+    # refuses it, such as the role of the account, and a 403 would prove nothing.
+    plain = gateway.ask("api", target, account, "DELETE").status
+    if plain != 404:
+        text = f"the same delete without the token got {plain}, not 404. Stopped"
+        raise ConformanceError(text)
     sent = {**account, SYNTHETIC: qa_token}
     status = gateway.ask("api", target, sent, "DELETE").status
     if status == 403:

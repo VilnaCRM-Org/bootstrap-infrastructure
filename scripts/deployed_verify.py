@@ -111,13 +111,14 @@ def suites(text: str, profile: str, shadow: bool = False) -> list[str]:
 
 def untested(service: str, profile: str, api: Sequence[str]) -> str:
     """Say why a run in prod does not test the service, or return an empty text."""
-    if profile != "prod" or "prod" in SYNTHETIC_TENANTS.get(service, {}):
+    if profile != "prod":
         return ""
-    if api:
-        return f"it has no synthetic tenant in prod, so these did not run: {list(api)}"
-    if service in WITHOUT_TENANTS:
+    if not api:
+        # A backend that names none would pass without one test of its interface.
+        return "" if service in WITHOUT_TENANTS else "it names no suite in api-suites"
+    if "prod" in SYNTHETIC_TENANTS.get(service, {}):
         return ""
-    return "it has no synthetic tenant in prod, and names no suite that needs one"
+    return f"it has no synthetic tenant in prod, so these did not run: {list(api)}"
 
 
 def expected(

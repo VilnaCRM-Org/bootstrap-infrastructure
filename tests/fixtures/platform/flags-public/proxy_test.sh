@@ -97,14 +97,22 @@ status "a long question" POST "${evaluate}" "${page}" "${long}" 413
 status "an error of the relay" POST "${evaluate}/broken" "${page}" "${question}" 503
 refuse "an error of the relay" "${answer}" internals
 
-# One visitor asks without a pause; another one is not touched.
-tries=0
-until ask POST "${evaluate}" "${page}" "${question}" 198.51.100.7 | grep -q '^HTTP/1.1 429 '; do
-  tries=$((tries + 1))
-  if [ "${tries}" -ge 40 ]; then fail "a flood" "the limit never answered"; fi
-  for _ in 1 2 3 4 5 6 7 8 9 10; do
-    ask POST "${evaluate}" "${page}" "${question}" 198.51.100.7 > /dev/null &
+# One visitor asks without a pause; another one is not touched. With IPv6 the visitor takes
+# another address of the same network for each question.
+flood() {
+  tries=0
+  until ask POST "${evaluate}" "${page}" "${question}" "$1" | grep -q '^HTTP/1.1 429 '; do
+    tries=$((tries + 1))
+    if [ "${tries}" -ge 40 ]; then fail "a flood" "the limit never answered $1"; fi
+    for part in 1 2 3 4 5 6 7 8 9 a; do
+      ask POST "${evaluate}" "${page}" "${question}" "$1$2${2:+${tries}${part}}" > /dev/null &
+    done
   done
-done
-echo "ok a flood of one visitor"
+  echo "ok a flood of $1"
+}
+flood 198.51.100.7 ""
+flood 2001:db8:1:2:: 5:
+flood 2001:db8:: 5:
 status "another visitor in the flood" POST "${evaluate}" "${page}" "${question}" 200
+answer="$(ask POST "${evaluate}" "${page}" "${question}" 2001:db8:1:3::1)"
+expect "another network in the flood" "${answer}" "HTTP/1.1 200 "

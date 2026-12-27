@@ -574,7 +574,7 @@ addons:
       path: platform/addons/flags-public
       upstream: false
       version: 0.1.0
-      digest: sha256:ca832cc47b019eb75c3d1bcacb11b9740cedd006ca2b2b14f1d10eb070534e8b
+      digest: sha256:5f665eac9596564ee4d7264079e3cfa404e18c1596c38ba1aa01f553229c6620
     # Date of nginx.
     released: 2026-10-28
     adopted: 2026-12-27

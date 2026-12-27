@@ -188,7 +188,7 @@ namespace with a route, and `flags` holds a GitHub token.
 | The same from another page, or without an `Origin` | 403, without a CORS header |
 | Another method | 404 at the edge, 405 at the proxy |
 | Another path | 404, already at the connector |
-| More than 5 per second from one visitor, after a burst of 20, or 200 per second from all, for each pod of the proxy | 429 |
+| More than 5 per second from one visitor (with IPv6 one /64 network), after a burst of 20, or 200 per second from all, for each pod of the proxy | 429 |
 | A question above 8 KB | 413 |
 | A question with `qa`, `qa-agents` or `gofeatureflag`, or with a backslash | 400. [Only a server may set these fields](experiments.md#force-a-variant). The proxy does not read JSON, so it refuses the words wherever they stand |
 | The relay is down | 503. The page uses the default in its code |
