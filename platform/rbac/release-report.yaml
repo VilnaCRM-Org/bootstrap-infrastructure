@@ -52,6 +52,15 @@ prod:
     roleRef: *role
     subjects: *reader
   - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: release-report-reader, namespace: api-gateway}
+    rules: *rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: release-report-reader, namespace: api-gateway}
+    roleRef: *role
+    subjects: *reader
+  - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: edge-traefik, namespace: release-report}
     roleRef:

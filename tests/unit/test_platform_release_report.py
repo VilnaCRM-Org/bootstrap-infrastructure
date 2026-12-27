@@ -25,8 +25,6 @@ from release_pr import REPOSITORIES  # noqa: E402
 
 ADDON = ROOT / "platform/addons/release-report"
 TENANTS = {repository: tenant for tenant, repository in REPOSITORIES.items()}
-# The gateway follows in prod once test has shown its report.
-NAMED = {"test": reader.REPORTED, "prod": ("user-service",)}
 OLD, NEW = ("sha256:" + letter * 64 for letter in "ab")
 IMAGE = "ghcr.io/vilnacrm-org/user-service"
 
@@ -382,11 +380,11 @@ def test_it_is_on_in_both_and_agrees_with_the_reader() -> None:
         values = load(f"platform/addons/release-report/values-{env}.yaml")
         assert values["enabled"] is True and values["host"] == host
         assert values["environment"] == env
-        assert tuple(values["services"]) == NAMED[env]
+        assert tuple(values["services"]) == reader.REPORTED
         # The Role in `argocd` names exactly the Applications that the reporter reads.
         argocd = load(f"platform/addons/argocd/values-{env}.yaml")["argo-cd"]
         assert argocd["releaseReport"]["applications"] == [
-            f"{TENANTS.get(name, name)}-{env}" for name in NAMED[env]
+            f"{TENANTS.get(name, name)}-{env}" for name in reader.REPORTED
         ]
     assert base["tenants"] == TENANTS
     # Two rounds may fail before a reader calls the report out of date.
@@ -400,11 +398,11 @@ def test_its_rights_reach_only_the_pods_of_the_services() -> None:
         roles = [item for item in pins[env] if item["kind"] == "Role"]
         end = "" if env == "prod" else "-test"
         assert sorted(item["metadata"]["namespace"] for item in roles) == sorted(
-            f"{TENANTS.get(name, name)}{end}" for name in NAMED[env]
+            f"{TENANTS.get(name, name)}{end}" for name in reader.REPORTED
         )
         assert [item["rules"] for item in roles] == [
             [{"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]}]
-        ] * len(NAMED[env])
+        ] * len(reader.REPORTED)
     assert "release-report" not in pt.ADDON_CLUSTER_KINDS
 
 

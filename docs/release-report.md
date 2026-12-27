@@ -4,8 +4,7 @@
 service can say it. user-service is the first one, api-gateway-service the second. The owner decided this way for a service behind the gateway
 ([Backend launch](backend-launch.md#owner-decisions)): by the digest of its image and a smoke test.
 
-**It is on in test and prod for user-service, and in test for api-gateway-service.** Without the report of test,
-`promote.yml` promotes nothing.
+**It is on in test and prod.** Without the report of test, `promote.yml` promotes nothing.
 
 ## What it says
 
@@ -97,7 +96,3 @@ add-on argocd names the Application. `GAPS` in `scripts/_dark_gate.py` says whic
 
 A change of the add-on restarts the reporter, and for some seconds there is no report. One look in that moment starts the soak
 of every service in the report again. So merge it while none of them soaks.
-
-**api-gateway-service in prod** needs three lines, after test has shown its report: the service in
-`platform/addons/release-report/values-prod.yaml`, `api-gateway-prod` in `platform/addons/argocd/values-prod.yaml`, and the
-Role and RoleBinding in `platform/rbac/release-report.yaml`. Until then the watch of prod does not trust the path.

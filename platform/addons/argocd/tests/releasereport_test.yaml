@@ -7,11 +7,11 @@ tests:
     documentSelector: {path: "$[?(@.kind == 'Role')].metadata.name", value: release-report-reader}
     asserts:
       - equal: {path: "rules[0].resourceNames", value: [user-service-test, api-gateway-test]}
-  - it: gives the report only user-service with the values of prod
+  - it: gives the report only the named services with the values of prod
     values: [../values.yaml, ../values-prod.yaml]
     documentSelector: {path: "$[?(@.kind == 'Role')].metadata.name", value: release-report-reader}
     asserts:
-      - equal: {path: "rules[0].resourceNames", value: [user-service-prod]}
+      - equal: {path: "rules[0].resourceNames", value: [user-service-prod, api-gateway-prod]}
   - it: grants only to read the named Applications
     values: [../values.yaml]
     set: {argo-cd.releaseReport.applications: [user-service-test]}

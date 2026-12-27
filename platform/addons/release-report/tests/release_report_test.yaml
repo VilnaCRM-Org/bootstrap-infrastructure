@@ -35,6 +35,8 @@ tests:
             - matches:
                 - path: {type: Exact, value: /platform/release/user-service.json}
                   method: GET
+                - path: {type: Exact, value: /platform/release/api-gateway-service.json}
+                  method: GET
               backendRefs:
                 - {group: "", kind: Service, name: release-report, port: 80, weight: 1}
   - it: gives only the reporter the token, and only the server a port
