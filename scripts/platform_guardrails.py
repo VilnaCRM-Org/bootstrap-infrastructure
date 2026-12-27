@@ -9,8 +9,8 @@
   unless the pull request is approved;
 - GR004 a CRITICAL finding of Trivy without a reason;
 - GR005 a recorded reason that is malformed or that nothing needs any more;
-- GR006 a workload without the label of its owner (``docs/registers/owners.json``), or an
-  exception of that register that nothing needs any more.
+- GR006 a workload without the label of its owner (``docs/registers/owners.json``), or
+  an exception of that register that nothing needs any more.
 
 The reasons are in ``platform/guardrails/reasons.yaml`` (docs/platform-guardrails.md).
 """
@@ -352,9 +352,7 @@ def reason_findings(
 # ----------------------------------------------------------------- GR006 owners
 
 
-def owner_findings(
-    renders: Renders, owners: Mapping[str, Any]
-) -> Iterator[pt.Finding]:
+def owner_findings(renders: Renders, owners: Mapping[str, Any]) -> Iterator[pt.Finding]:
     """GR006. ``unlabelled`` of the register maps ``add-on: Kind/name`` to a reason."""
     excused: Mapping[str, str] = owners.get("unlabelled", {})
     wrong: dict[tuple[str, str], str] = {}
@@ -365,7 +363,8 @@ def owner_findings(
                 continue
             have = pt._dig(doc, "metadata", "labels", OWNER_LABEL)
             if have is None or have != want:
-                wrong[name, object_id(doc, name)] = f"{OWNER_LABEL} is {have}, not {want}"
+                message = f"{OWNER_LABEL} is {have}, not {want}"
+                wrong[name, object_id(doc, name)] = message
     for (name, what), message in sorted(wrong.items()):
         if len(excused.get(f"{name}: {what}", "")) < MIN_REASON:
             yield _finding("GR006", name, "metadata.labels", f"{what}: {message}")
