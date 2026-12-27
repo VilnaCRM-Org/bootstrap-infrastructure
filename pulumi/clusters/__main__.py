@@ -43,8 +43,8 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
 
 * Cloudflare rate limit, country and probe block (issues 689 and 690; module
   ``_edge_guard.py``, object ``edgeProtection``) and cache request rules (issue
-  694; module ``_edge_cdn.py``, object ``edgeCdn``). No stack sets the objects yet,
-  so neither is declared.
+  694; module ``_edge_cdn.py``, object ``edgeCdn``). Both stacks set the first with
+  the country block only; no stack sets the second, so it is not declared.
 
 * The five public DNS records of the mail relay (issue 774; module ``_mail.py``),
   declared only when the committed ``mail`` object has ``enabled: true`` and every

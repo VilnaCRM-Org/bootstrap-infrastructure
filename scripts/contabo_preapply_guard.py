@@ -126,7 +126,8 @@ CACHE_ACTION_PARAMETERS = {
     "maxAge": {"operation": "remove"},
 }
 # Issues 689, 690 and 694: exact copies of the rules of ``_edge_guard.py`` and
-# ``_edge_cdn.py`` in pulumi/clusters, which no committed stack turns on yet.
+# ``_edge_cdn.py`` in pulumi/clusters. The committed stacks turn on only the
+# country block.
 CUSTOM_PHASE = "http_request_firewall_custom"
 RATE_PHASE = "http_ratelimit"
 CDN_PHASE = "http_request_cache_settings"

@@ -1,9 +1,9 @@
-# Edge protection and logs, prepared and off
+# Edge protection and logs
 
 Issues 470, 689, 690, 692, 694, 697 and 698 (S9.3, S36.7, S36.8, S36.10, S36.12, S36.15 and
-S36.16). Everything on this page is off. No committed stack file sets the keys below, no
-cluster has the log chart, and no values file of the edge turns on an access log. The state of
-each story and the open decisions are in
+S36.16). **Only the country block is on in the stack files**; it works from its
+[apply](#apply-the-country-block) on. Everything else on this page is off: no cluster has the log
+chart, and no values file of the edge turns on an access log. The state of each story and the open decisions are in
 [the status table](../specs/issue-307-k8s-native-platform/edge-logs-status.md).
 
 | Part | Switch | Runs at | Way back |
@@ -17,15 +17,67 @@ each story and the open decisions are in
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |
 | Copy in the locked bucket | `archive.enabled` of that chart | collector | `false`; written lines stay |
 
-A unit test says for each part that it is off, in `tests/unit/test_platform_logs.py` or
+A unit test says for each part whether it is on or off, in `tests/unit/test_platform_logs.py` or
 `tests/unit/test_contabo_clusters_edge_switches_program.py`. The pull request that turns a part on
 changes that test too.
 
 After the way back of the log chart, delete `/var/lib/vector-logs` on each node: it holds the read
 positions and the lines that were still waiting.
 
-The Cloudflare rules have run in the Pulumi mocks and in the pre-apply guard only. The facts
+Until the first apply the Cloudflare rules have run in the Pulumi mocks and in the pre-apply guard only. The facts
 about the Free plan come from the documentation of Cloudflare, not from a call with our zone.
+
+## Apply the country block
+
+The owner decided on 2026-12-27 to block visitors from Russia at Cloudflare. They get a 403 of
+Cloudflare on every host of both zones, before any login. This also stops search robots from
+there, for example Yandex, and an admin who works from there has no `kubectl` and no cluster view.
+A webhook from a Russian address is refused too. The tunnels connect outwards and are not affected.
+A VPN goes around the block. Cloudflare tells the country from the address.
+
+**Do all steps between two runs of the nightly drift check (`Contabo Drift`).** It is planned for
+01:43 UTC, but GitHub starts it late, in December 2026 at about 08:00 UTC. So wait until the run of
+the day is finished, then do test, prod and the merge on that day. The rules are protected, so until
+the merge the check fails, and an open drift issue of test refuses the apply of prod.
+Run no `up` of another pull request in between: its code does not know the rules, so the apply is refused.
+
+1. The owner looks at **Security > Security rules** of both zones in the dashboard. There must be no
+   custom rule and no rate limiting rule made by hand, else the create fails. It can also fail on an
+   empty ruleset that an old, deleted rule left behind. Then stop and ask; do not work around it.
+2. `/pulumi test preview` shows exactly two creates, `edge-protection-custom` and
+   `edge-protection-rate`, and nothing else. In both only the rule "Blocked countries" is enabled.
+3. `/pulumi test up`; the owner approves it in `contabo-test`. Then the checks below.
+4. `/pulumi prod preview` shows the same two creates. `/pulumi prod up`; the owner approves it in
+   `contabo-prod`. Then the checks below.
+5. The owner merges.
+
+Checks, for each zone:
+
+- The website and the CRM open in a browser, and the cluster view and `kubectl` work through
+  Cloudflare Access.
+- `Contabo Site Probe` is as good as before.
+- **Security > Events** shows only blocked requests with the country Russia for this rule. We have no
+  address there, so the first such line is the proof that the rule works.
+
+The way back is `countryBlock: false` with a preview and an apply, in the same order.
+
+## Bot Fight Mode of prod
+
+The owner decided on 2026-12-27 to turn it off for `vilnacrm.com`. It is **not in this code**, and
+the owner does it by hand. Pulumi has a resource for it (`cloudflare.BotManagement`), but its API needs the
+right **Bot Management Write**, which no token here has, and the same resource holds the other bot
+settings of the zone. That is too much for one switch that is set once.
+
+1. In the dashboard open the zone `vilnacrm.com`, then **Security > Settings**, filter by **Bot
+   traffic**, and turn **Bot Fight Mode** off. In an older dashboard it is under **Security > Bots**.
+   Change nothing else there, and do not touch `vilnacrmtest.com`.
+2. Check: run `Contabo Site Probe`. The hosts of prod should no longer answer 403. If one
+   does, **Security > Events** names the reason: nobody has proven that this mode was it. In the source of
+   `https://vilnacrm.com` there is no `/cdn-cgi/challenge-platform/`; other bot settings can also add
+   it, so it alone proves nothing.
+
+The free managed rules (S36.9) stay on. What is lost is the challenge for simple bots. No drift
+check sees this setting, so a change by hand goes unnoticed.
 
 ## Turn on the Cloudflare rules
 
@@ -36,9 +88,13 @@ pull request with its plan and apply. The admin tokens already have the rights f
 ```yaml
 contabo-clusters:edgeProtection:
   countryBlock: true
-  probeBlock: false
+  probeBlock: true
   rateLimit: false
 ```
+
+Recommended next: first `probeBlock`, a few days after the country block. It blocks only scanner
+paths that no own host has, and plain injection texts in the address. Then `rateLimit`, when the
+load suites are known to stay below it. The owner has not decided either yet.
 
 1. Turn on one rule at a time, and wait a day in between. All three keys must be there. The
    rules count for every host of the zone: also for the cluster view, the uptime page and the

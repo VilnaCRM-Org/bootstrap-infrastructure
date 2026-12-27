@@ -69,6 +69,13 @@ config:
   # docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeTls:
     enabled: true
+  # Block of visitors by country, today Russia (issue 690, S36.8; decided by the owner on
+  # 2026-12-27). The other two rules are declared and off. See docs/edge-and-logs.md. Way back:
+  # `countryBlock: false`. Keep the key: the rules are protected.
+  contabo-clusters:edgeProtection:
+    countryBlock: true
+    probeBlock: false
+    rateLimit: false
   # No-store cache response rule for static 404s (issue 694). The apply needs
   # Cache Settings Write on the admin token; see docs/cloudflare-edge-tls.md.
   contabo-clusters:edgeCache:

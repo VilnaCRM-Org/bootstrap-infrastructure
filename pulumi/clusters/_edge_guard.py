@@ -8,8 +8,8 @@ Two zone rulesets, on the rules that the Free plan already includes:
 * phase ``http_ratelimit``: one rule, ``RATE_LIMIT_REQUESTS`` requests in 10 seconds
   per client address. Cloudflare answers 429 for 10 seconds.
 
-Gated by the committed non-secret stack config object ``edgeProtection``, which no
-stack sets yet. The zone id comes from ``zeroTrust``.
+Gated by the committed non-secret stack config object ``edgeProtection``. Both stacks
+set it with the country block only. The zone id comes from ``zeroTrust``.
 
 * object unset: nothing is declared.
 * object set: it must hold exactly the booleans of ``SWITCHES``. Both rulesets are
