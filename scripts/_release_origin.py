@@ -29,6 +29,8 @@ from release_record import RELEASE_PATH, SHA_RE, parse
 # Who may merge code that is released: account id and login. The id decides, because a
 # login can be given up and registered again by somebody else.
 OWNER, OWNER_LOGIN = 9444106, "Kravalg"
+# api-gateway-service is in neither list until the owner names its mergers and its first
+# reviewed commit, so every release of it is refused.
 MERGERS = {
     "website": {OWNER: OWNER_LOGIN},
     "crm": {OWNER: OWNER_LOGIN},

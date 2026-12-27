@@ -84,7 +84,7 @@ def test_the_report_counts_only_while_its_route_is_on(tmp_path: Path, env: str) 
     assert count == 2
     write("release-report", on)
     write("edge", edge)
-    rt.check_route(tmp_path, env)
+    rt.check_route(tmp_path, SERVICE, env)
     half = re.sub(lists, r"\1holding-page, release-report", now["edge"], count=1)
     for addon, text in (
         ("edge", half),
@@ -94,7 +94,42 @@ def test_the_report_counts_only_while_its_route_is_on(tmp_path: Path, env: str) 
         write("edge", edge)
         write(addon, text)
         with pytest.raises(probe.StateError, match=f"is off in {env}"):
-            rt.check_route(tmp_path, env)
+            rt.check_route(tmp_path, SERVICE, env)
+
+
+@pytest.mark.parametrize(
+    ("services", "routed"),
+    [
+        ("[user-service]", {"user-service"}),
+        ("[user-service, api-gateway-service]", {*rt.REPORTED}),
+        ("[api-gateway-service, user-service]", {*rt.REPORTED}),
+        ("[api-gateway, my-user-service, user-service-2]", set()),
+        ("[]  # user-service, api-gateway-service", set()),
+    ],
+)
+def test_a_service_without_its_own_route_has_no_report(
+    tmp_path: Path, services: str, routed: set[str]
+) -> None:
+    for addon, text in (
+        ("release-report", f"enabled: true\nservices: {services}\n"),
+        (
+            "edge",
+            "    apex: {hostname: x, namespaces: [release-report]}\n"
+            "    kubernetesGateway:\n      namespaces: [release-report]\n",
+        ),
+    ):
+        path = tmp_path / f"platform/addons/{addon}/values-prod.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text(text, encoding="utf-8")
+    found = set()
+    for service in rt.REPORTED:
+        try:
+            rt.check_route(tmp_path, service, "prod")
+        except probe.StateError as error:
+            assert f"of {service} is off in prod" in str(error)
+        else:
+            found.add(service)
+    assert found == routed
 
 
 def test_a_digest_that_nobody_released_is_no_commit() -> None:
@@ -155,7 +190,7 @@ def test_a_cached_or_missing_report_is_not_healthy() -> None:
 
 
 def test_the_services_with_and_without_a_page_are_different_ones() -> None:
-    assert rt.SERVICES == ("website", "crm", "user-service")
+    assert rt.SERVICES == ("website", "crm", "user-service", "api-gateway-service")
     assert not set(rt.REPORTED) & set(probe.SITES)
     # The report is on the host of the website of the same environment.
     for env, host in rt.HOSTS.items():

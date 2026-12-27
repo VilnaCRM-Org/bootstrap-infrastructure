@@ -51,7 +51,7 @@ tests:
       - equal:
           path: spec.template.spec.containers[0].env
           value:
-            - {name: REPORT_SERVICES, value: user-service}
+            - {name: REPORT_SERVICES, value: user-service api-gateway-service=api-gateway}
             - {name: REPORT_ENVIRONMENT, value: test}
             - {name: REPORT_INTERVAL_SECONDS, value: "30"}
       - equal:
@@ -85,7 +85,7 @@ tests:
             ports: [{protocol: TCP, port: 6443}]
   - it: only lists the pods of each service, in the namespace of the environment
     values: [../values.yaml, ../values-prod.yaml]
-    set: {enabled: true}
+    set: {enabled: true, services: [user-service]}
     template: templates/rbac.yaml
     asserts:
       - hasDocuments: {count: 3}
@@ -101,6 +101,32 @@ tests:
         equal:
           path: subjects
           value: [{kind: ServiceAccount, name: release-report, namespace: release-report}]
+  - it: names the gateway by its repository outside and by its tenant inside
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 5}
+      - documentIndex: 3
+        equal: {path: metadata.namespace, value: api-gateway-test}
+      - documentIndex: 4
+        equal: {path: metadata.namespace, value: api-gateway-test}
+  - it: routes the report of the gateway by its repository
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/httproute.yaml
+    asserts:
+      - equal:
+          path: spec.rules[0].matches
+          value:
+            - path: {type: Exact, value: /platform/release/user-service.json}
+              method: GET
+            - path: {type: Exact, value: /platform/release/api-gateway-service.json}
+              method: GET
+  - it: refuses a tenant that is no name
+    values: [../values.yaml, ../values-test.yaml]
+    set: {tenants: {user-service: "x=y"}}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorPattern: is no name of a service}
   - it: refuses another environment
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true, environment: local}

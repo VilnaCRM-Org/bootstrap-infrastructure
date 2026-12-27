@@ -115,7 +115,7 @@ What the check cannot see:
 
 `.github/workflows/promote.yml` runs on a [schedule](#when-the-workflows-run) and at the end of every `release-pr.yml` run, on its own switch `PROMOTION_AUTOMATION_ENABLED`. One run
 works for one service. The CRM and user-service have their own schedules. The CRM has its own switch `CRM_PROMOTION_AUTOMATION_ENABLED` and one host per
-environment ([CRM launch](crm-launch.md)). user-service has [other gates](#a-service-without-a-public-page). This page
+environment ([CRM launch](crm-launch.md)). user-service and api-gateway-service have [other gates](#a-service-without-a-public-page). This page
 describes the website. It decides
 whether the release that `main` names now may go to prod, and says which gate it does not pass. The job that decides holds
 no key. The job `promote` starts only for a release that passes; see [How prod moves](#how-prod-moves).
@@ -203,7 +203,22 @@ The workflow checks that the record is signed, not who signed it. That is the re
 so the ruleset there must require the owner for this file. To take a signature back, set `signed: false` on `main`: this
 stops the next promotion, and it does not remove what runs.
 
-`service-rollback.yml` works the same for it. The records of prod decide, and no public page is asked.
+**api-gateway-service** follows the same rules with three differences:
+
+- Its chart is built on the library chart, so its gate is the one of the website: weights by traffic and `minRequestRate`. The
+  synthetic load must be on in test **and** prod too, because no visitor reaches the gateway before its public name exists. The
+  chart has no smoke test after the sync, so `healthy` in its report does not include one.
+- Its switch is `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED`. Start it by the end of a `Release PR` run, or by hand with `service`
+  `api-gateway-service`. It has no schedule yet.
+- In the cluster it is called `api-gateway`: the Application, the namespace and the tenant file. The Rollout is `iam-gateway`.
+
+**Nothing measures `iam-control`.** Only `iam-gateway` has an analysis. A release whose `iam-control` gets ready but answers
+wrongly passes every gate here. After an aborted canary of `iam-gateway` it also keeps the new image until the watch ends.
+
+It is refused until the owner has named its first reviewed commit and its mergers in `scripts/_release_origin.py`. The first
+promotion soaks 30 minutes, as for every service without `deploy/prod`.
+
+`service-rollback.yml` works the same for both. The records of prod decide, and no public page is asked.
 
 **An aborted canary takes the whole hour of the watch.** The workers of user-service have no canary and keep the new
 image, so two images run until the watch ends with `unfinished` and puts the old release back. No visitor is on the new
@@ -229,7 +244,7 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`, for user-service `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
+| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`, for user-service `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED`, for api-gateway-service `API_GATEWAY_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
 lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads
