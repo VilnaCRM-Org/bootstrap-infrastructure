@@ -63,6 +63,8 @@ When it returns something for `forMinutes`, the alert `FlagGuardrailBroken` fire
 `flag-kill.yml` with the name of the flag, the environment and a reason. The workflow writes the kill
 ([Experiments](experiments.md)). Limits:
 
+- **only in test.** The chart refuses `flagKill.enabled` in prod, where a person starts the kill. The workflow itself still
+  accepts prod from the App, so the key must never leave the test cluster;
 - **the example watches the whole website.** While 1 percent of the visitors see the flag, a broken variant hardly moves that
   number. A guardrail for the first steps must ask for the visitors with the flag, and the services do not measure that yet;
 - only a flag of up to 63 characters whose name starts with a service that the add-on watches; the render refuses another one;

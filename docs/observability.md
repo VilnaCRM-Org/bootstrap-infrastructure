@@ -348,7 +348,7 @@ release workflow sees a waiting canary from outside. Only nobody gets a message.
 The receiver is prepared and off. Three are possible, together or alone:
 
 - **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
-- **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
+- **Slack** (`alertmanager.receiver: slack`, to `alertmanager.slack.channel`): one message for
   each group of alerts, again after 12 hours, and one when it is resolved.
 - **Heartbeat** (`alertmanager.heartbeat.enabled: true`): the alert `Heartbeat` fires all the
   time and goes to a monitor outside the cluster about every 2 minutes. That monitor raises the
@@ -358,7 +358,8 @@ Each needs an address, which is a secret. Alertmanager reads it from the key `ur
 `alertmanager-slack` or `alertmanager-heartbeat` in `observability`. Never put an address in a
 values file or into `configRawYaml`: Git is public.
 
-1. **Owner:** decide the Slack channel (ADR-30) and create an incoming webhook, or create a
+1. **Owner:** create the Slack channel `#platform-events` (already set as `alertmanager.slack.channel`)
+   and an incoming webhook for it, or create a
    heartbeat at the monitor. Let the monitor wait 10 minutes.
 2. Turn on Sealed Secrets ([Switch-on order](platform-tree.md#switch-on-order), step 1).
 3. **Owner:** seal the address for the namespace `observability` under the name of the Secret,

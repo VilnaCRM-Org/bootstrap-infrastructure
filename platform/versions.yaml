@@ -447,7 +447,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:08bbe75df60ac04e330b5489e6eb10812e0db113f2207602e8b7c28702962aaf
+      digest: sha256:ccb7cdbb58af0577b8d83d5c14675f80ac4c6b0ac965b68f6965b9c4bf711964
     released: 2026-11-27
     adopted: 2026-12-22
     images:

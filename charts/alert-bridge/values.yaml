@@ -10,7 +10,7 @@ repository: VilnaCRM-Org/bootstrap-infrastructure
 # with the right to write issues of `repository`, and no other right.
 credentialsSecret: alert-bridge-issues
 # Lets a broken guardrail start flag-kill.yml. Its App has another right, to start workflows,
-# so it has a Secret of its own with the same three keys.
+# so it has a Secret of its own with the same three keys. Only in test: prod refuses it.
 flagKill:
   enabled: false
   repository: VilnaCRM-Org/bootstrap-infrastructure

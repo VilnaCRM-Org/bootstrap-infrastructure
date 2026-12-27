@@ -46,6 +46,14 @@ tests:
     template: templates/deployment.yaml
     asserts:
       - failedTemplate: {errorPattern: Secret of its own}
+  - it: refuses the kill in prod
+    set:
+      <<: *on
+      environment: prod
+      flagKill.enabled: true
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {errorPattern: flagKill is for test only}
   - it: shows lines of the log only when that is turned on
     set:
       <<: *on

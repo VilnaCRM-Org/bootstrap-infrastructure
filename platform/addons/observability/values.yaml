@@ -117,7 +117,7 @@ alertmanager:
   # Needed for `slack`. The address of the webhook is a secret, so it is not in Git: it is
   # the key `url` of a Secret in this namespace, which this add-on does not create.
   slack:
-    channel: ""
+    channel: "#platform-events"
     secretName: alertmanager-slack
   # The alert Heartbeat goes to a monitor outside the cluster, which raises the alarm
   # when it stops (S36.23). Its address is the key `url` of the Secret.
