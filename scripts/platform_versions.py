@@ -202,7 +202,7 @@ _SCHEMA_IMAGE = {"name": str, "tag": None}
 _SCHEMA_AGE_WAIVER = {
     "addon": str,
     "chart": dict,
-    "image": dict,
+    "images": list,
     "released": dt.date,
     "approved_by": str,
     "approved": dt.date,
@@ -211,6 +211,8 @@ _SCHEMA_AGE_WAIVER = {
 }
 _SCHEMA_WAIVER_CHART = {"version": str, "archive_sha256": str}
 _SCHEMA_WAIVER_IMAGE = {"name": str, "tag": str, "digest": str}
+# The releases that the owner approved. Another one needs a change of this line.
+WAIVED_RELEASES = {("edge", "43.3.1"), ("cert-manager", "v1.21.4")}
 _SOURCE_REQUIRES = {"local": "path", "helm": "repository", "oci": "repository"}
 
 Runner = Callable[..., Any]
@@ -445,7 +447,7 @@ def _check_root(ctx: Context, data: Any) -> list[Finding]:
     required: dict[str, Any] = {"schema_version": None, "addons": dict}
     optional: dict[str, Any] = {"tools": dict, "build_images": dict}
     if not ctx.fixture_mode:
-        optional["age_waiver"] = dict
+        optional["age_waivers"] = list
     findings = _check_keys(ctx, "", data, required, optional)
     root = _as_map(data)
     version = root.get("schema_version")
@@ -512,8 +514,10 @@ def _waiver_pin_problems(
         for key, (want, got) in wanted.items()
         if want != got
     ]
-    if addon.get("images") != [waiver["image"]]:
-        problems.append("the pin must have exactly the image of the waiver")
+    if not waiver["images"] or addon.get("images") != waiver["images"]:
+        problems.append("the pin must have exactly the images of the waiver")
+    if (waiver["addon"], waiver["chart"]["version"]) not in WAIVED_RELEASES:
+        problems.append("the owner approved no waiver for this release")
     return problems
 
 
@@ -534,27 +538,30 @@ def _waiver_date_problems(
     return problems
 
 
-def _check_age_waiver(
-    ctx: Context, data: Mapping[Any, Any]
-) -> tuple[str | None, list[Finding]]:
-    """PV016: the add-on whose PV007 is waived, or why the waiver is void."""
-    waiver = data.get("age_waiver")
-    if ctx.fixture_mode or not isinstance(waiver, dict):
-        return None, []
-    path = "age_waiver"
+def _waiver_shape_findings(ctx: Context, path: str, waiver: Any) -> list[Finding]:
+    """PV001: every key and type of one waiver."""
     findings = _check_keys(ctx, path, waiver, _SCHEMA_AGE_WAIVER, {})
-    for key, schema in (
-        ("chart", _SCHEMA_WAIVER_CHART),
-        ("image", _SCHEMA_WAIVER_IMAGE),
-    ):
-        if isinstance(waiver.get(key), dict):
-            child = _join(path, key)
-            findings += _check_keys(ctx, child, waiver[key], schema, {})
+    waiver = _as_map(waiver)
+    if isinstance(waiver.get("chart"), dict):
+        child = _join(path, "chart")
+        findings += _check_keys(ctx, child, waiver["chart"], _SCHEMA_WAIVER_CHART, {})
+    images = waiver.get("images")
+    for index, image in enumerate(images if isinstance(images, list) else []):
+        child = f"{path}.images[{index}]"
+        findings += _check_keys(ctx, child, image, _SCHEMA_WAIVER_IMAGE, {})
     findings += [
         _finding(ctx, "PV001", _join(path, key), "must be a date without a time")
         for key in ("released", "approved", "expires")
         if isinstance(waiver.get(key), dt.datetime)
     ]
+    return findings
+
+
+def _check_age_waiver(
+    ctx: Context, data: Mapping[Any, Any], path: str, waiver: Any
+) -> tuple[str | None, list[Finding]]:
+    """PV016: the add-on whose PV007 is waived, or why the waiver is void."""
+    findings = _waiver_shape_findings(ctx, path, waiver)
     if findings:
         return None, findings
     addon = _as_map(_as_map(data.get("addons")).get(waiver["addon"]))
@@ -562,24 +569,40 @@ def _check_age_waiver(
     problems += _waiver_date_problems(waiver, addon.get("adopted"), ctx.today)
     if not problems:
         return waiver["addon"], []
-    message = f"{'; '.join(problems)}. Delete age_waiver, which no longer applies"
+    message = f"{'; '.join(problems)}. Delete this waiver, which no longer applies"
     return None, [_finding(ctx, "PV016", path, message)]
 
 
-def age_waiver_notice(data: Any, today: dt.date) -> str:
-    """The reminder to remove an age waiver from its end date on, or ``""``.
+def _check_age_waivers(
+    ctx: Context, data: Mapping[Any, Any]
+) -> tuple[set[str], list[Finding]]:
+    """The paths whose PV007 is waived, and the findings of all waivers."""
+    waivers = data.get("age_waivers")
+    if ctx.fixture_mode or not isinstance(waivers, list):
+        return set(), []
+    paths, findings = set(), []
+    for index, waiver in enumerate(waivers):
+        addon, found = _check_age_waiver(ctx, data, f"age_waivers[{index}]", waiver)
+        findings += found
+        if addon is not None:
+            paths.add(f"addons.{addon}.adopted")
+    return paths, findings
+
+
+def age_waiver_notice(waiver: Any, today: dt.date) -> str:
+    """The reminder to remove one age waiver from its end date on, or ``""``.
 
     It is a warning and not a finding. The date alone must not turn ``main`` red,
     and from that date on the waived release has reached the required age.
     """
-    waiver = _as_map(_as_map(data).get("age_waiver"))
+    waiver = _as_map(waiver)
     expires = waiver.get("expires")
     if type(expires) is not dt.date or today < expires:
         return ""
     addon = waiver.get("addon")
     return (
         f"PV016 the age waiver of {addon} ended on {expires}. In one change, delete "
-        f"the age_waiver block from {PINS_PATH} and set addons.{addon}.adopted to "
+        f"its age_waivers entry from {PINS_PATH} and set addons.{addon}.adopted to "
         "the date of that change. This is a warning; the check still passes."
     )
 
@@ -587,11 +610,15 @@ def age_waiver_notice(data: Any, today: dt.date) -> str:
 def _notices(pins: Path, today: dt.date) -> list[str]:
     """Print the reminders as GitHub annotations and return them."""
     data, _findings = load_pins(pins, str(pins))
-    notice = age_waiver_notice(data, today)
-    if not notice:
-        return []
-    print(f"::warning file={PINS_PATH}::{notice}")
-    return [notice]
+    waivers = _as_map(data).get("age_waivers")
+    found = [
+        age_waiver_notice(waiver, today)
+        for waiver in (waivers if isinstance(waivers, list) else [])
+    ]
+    notices = [notice for notice in found if notice]
+    for notice in notices:
+        print(f"::warning file={PINS_PATH}::{notice}")
+    return notices
 
 
 def _tool_version_ok(name: str, version: Any) -> bool:
@@ -1064,9 +1091,8 @@ def check_document(ctx: Context, data: Any, base: Any) -> list[Finding]:
                 ctx, data["build_images"], _as_map(base).get("build_images")
             )
         )
-    waived, waiver_findings = _check_age_waiver(ctx, data)
+    waived, waiver_findings = _check_age_waivers(ctx, data)
     findings.extend(waiver_findings)
-    waived_path = f"addons.{waived}.adopted"
     base_addons = _as_map(_as_map(base).get("addons")) if base is not None else {}
     for key, addon in _as_map(data.get("addons")).items():
         base_addon = (
@@ -1075,7 +1101,7 @@ def check_document(ctx: Context, data: Any, base: Any) -> list[Finding]:
         findings.extend(
             item
             for item in _check_addon(ctx, key, addon, base_addon)
-            if (item.rule, item.path) != ("PV007", waived_path)
+            if item.rule != "PV007" or item.path not in waived
         )
     return findings
 

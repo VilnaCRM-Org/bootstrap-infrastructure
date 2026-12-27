@@ -221,7 +221,7 @@ def order_problems(root: Path, env: str) -> list[str]:
             needs[f"sealed-secrets needs {name}"] = name in there or name not in known
     if values_of(root, "cert-manager", env)["enabled"]:
         needs["cert-manager needs its namespace"] = "cert-manager" in there
-        needs["cert-manager 1.21.3 has CVE-2026-97054"] = safe_cert_manager(root)
+        needs["cert-manager before 1.21.4 has CVE-2026-97054"] = safe_cert_manager(root)
     kafka = values_of(root, "kafka", env)["enabled"]
     for path in (root.parent / "tenancy/tenants").glob("*.yaml"):
         tenant = yaml.safe_load(path.read_text("utf-8"))["tenant"]
@@ -257,6 +257,11 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     chart = tmp_path / "cert-manager/Chart.yaml"
     old = "version: 1.21.4\ndependencies: [{version: v1.21.3}]\n"
     chart.write_text(old, "utf-8")
+    safe = "enabled: true\n" + "".join(
+        f"image{number}:\n  tag: v1.21.4\n" for number in range(4)
+    )
+    one_old = safe.replace("v1.21.4", "v1.21.3", 1)
+    (tmp_path / "cert-manager/values.yaml").write_text(one_old, "utf-8")
     edit("kafka", enabled=True)
     assert order_problems(tmp_path, "test") == [
         "kafka needs cert-manager",
@@ -273,14 +278,12 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     spaces = ("cert-manager", "observability", "kafka-test", "valkey-test")
     edit("namespaces", namespaces=dict.fromkeys(spaces, on))
     edit("kafka", sealed={"admin": "AgBmaXh0dXJl"})
-    want = ["cert-manager 1.21.3 has CVE-2026-97054"]
+    want = ["cert-manager before 1.21.4 has CVE-2026-97054"]
     assert order_problems(tmp_path, "test") == want
     chart.write_text(old.replace("v1.21.3", "v1.21.4"), "utf-8")
     assert order_problems(tmp_path, "test") == want
-    images = "enabled: true\n" + "".join(
-        f"image{number}:\n  tag: v1.21.4\n" for number in range(4)
-    )
-    (tmp_path / "cert-manager/values.yaml").write_text(images, "utf-8")
+    images = tmp_path / "cert-manager/values.yaml"
+    images.write_text(safe, "utf-8")
     assert order_problems(tmp_path, "test") == []
     tenants = tmp_path.parent / "tenancy/tenants"
     tenants.mkdir(parents=True)

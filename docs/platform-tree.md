@@ -496,8 +496,8 @@ key of its own ACME account there.
   deletes the CRDs, and with them every Certificate or every SealedSecret and the Secrets
   that came from them. To stop Sealed Secrets, set `sealed-secrets.createController: false`.
   To stop cert-manager, set `cert-manager.replicaCount: 0`.
-- **Bump cert-manager before it is turned on in test.** v1.21.3 has the known bug
-  CVE-2026-97054. v1.21.4 of 2026-12-17 has the fix and is 14 days old on 2026-12-31.
+- **Never go back below v1.21.4.** v1.21.3 has the known bug CVE-2026-97054. A unit test refuses
+  an older version as soon as cert-manager is on.
 - To bump it, replace `charts/*.tgz`, then set the versions and the annotation in
   `Chart.yaml`, the four images in `values.yaml` and the pins. Compare `templates/rbac.yaml`
   with the upstream `rbac.yaml` files of the new version. `platform_tree.py vendor` does not

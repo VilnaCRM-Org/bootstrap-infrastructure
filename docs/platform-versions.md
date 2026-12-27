@@ -192,7 +192,7 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
 | PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `COSIGN_VERSION`, `COSIGN_SHA256`, `HELM_VERSION`, `HELM_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
 | PV015 | The signing public key is inconsistent: `platform/signing/cosign.pub` is missing while `COSIGN_PUBLIC_KEY` in the workflow `env:` is set, the file is not exactly one PEM public key, contains `PRIVATE KEY`, or differs from the workflow copy (compared without surrounding whitespace). Both absent and empty is valid until the owner publishes the key. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
-| PV016 | `age_waiver` does not match the pin it names, or is not needed any more. The waiver is then void, so PV007 applies again. From its end date on, the same rule number appears as a warning that does not fail. See [Age waiver](#age-waiver). |
+| PV016 | An entry of `age_waivers` does not match the pin it names, is not needed any more, or is for a release that the owner did not approve. The waiver is then void, so PV007 applies again. From its end date on, the same rule number appears as a warning that does not fail. See [Age waivers](#age-waivers). |
 | PV020 | A rendered image is not listed in the pins, or lacks a tag and digest. |
 | PV021 | `kubeconform -strict` rejected a rendered resource. |
 | PV022 | Rendering failed, or the chart source cannot be rendered (fail closed; `oci` is not rendered yet). |
@@ -254,29 +254,35 @@ diffed. Local-chart rendering uses isolated `HELM_*_HOME` directories.
 enforces real age; for a manual bump the reviewer must verify the date against
 the upstream release page.
 
-## Age waiver
+## Age waivers
 
-PV007 has one exception, `age_waiver` at the top of `platform/versions.yaml`. The
-owner approved it once, on 2026-12-22, for Traefik v3.8.3 with chart 43.3.1 in the
-add-on `edge`: it is the latest version, it fixes three security advisories, and it
-had already passed the k3d edge harness.
+PV007 has two exceptions, `age_waivers` at the top of `platform/versions.yaml`:
 
-- It names the add-on, the chart version, the sha256 of the upstream chart archive,
-  the image with its digest, the release date, the approver, the approval date, the
+- **Traefik v3.8.3** with chart 43.3.1 in the add-on `edge`, approved by the owner on
+  2026-12-22: it is the latest version, it fixes three security advisories, and it had
+  already passed the k3d edge harness.
+- **cert-manager v1.21.4**, approved on 2026-12-27: it is the first version with the fix
+  of CVE-2026-97054, and Kafka and Valkey in test wait for it.
+
+What the check does with them:
+
+- Each names the add-on, the chart version, the sha256 of the upstream chart archive,
+  every image with its digest, the release date, the approver, the approval date, the
   reason and the end date. The check compares all of them with the pin and with the
   vendored archive. Any other version, digest, date or add-on fails.
 - The archive sha256 is used and not `chart.digest`. That one covers our own files
   too, so it changes with every values edit.
-- The file can hold only one waiver. `adopted` keeps the true adoption date.
+- Only these two releases can have one. Another needs a change of `WAIVED_RELEASES` in
+  `scripts/platform_versions.py`. `adopted` keeps the true adoption date.
 - Renovate's `minimumReleaseAge` and every other rule stay as they are.
 
-**Remove it from 2026-12-31 on.** From that day the check prints a GitHub warning
-that names the block to delete, and it still passes, so the date alone never turns
+**Remove both from 2026-12-31 on.** From that day the check prints a GitHub warning for
+each that names the entry to delete, and it still passes, so the date alone never turns
 `main` red. The release is then 14 days old, so the warning hides no risk. In one
-change, delete the `age_waiver` block and set `addons.edge.adopted` to the date of
+change, delete `age_waivers` and set `adopted` of `edge` and `cert-manager` to the date of
 that change. The second step is needed because PV007 compares `adopted` with
-`released`, and the first adoption stays younger than 14 days forever. A new Traefik
-version makes the waiver void, and the check then fails until the block is deleted.
+`released`, and the first adoption stays younger than 14 days forever. A new
+version of either makes its waiver void, and the check then fails until the entry is deleted.
 
 **Why the pinned digest is not the current tag.** The tag `traefik:v3.8.3` was pushed
 again on Docker Hub: on 2026-12-20 the official-images build added the `riscv64`
