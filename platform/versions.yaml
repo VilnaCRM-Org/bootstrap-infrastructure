@@ -469,7 +469,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:76214cf8ef3a870cb76b13622d266af51bcda0d4460f3a59ca90b323863fbfd7
+      digest: sha256:7b5922b97747a5467cc8989ad567d5c8ed17b207de214c59a7320f17c4b21a19
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:3e3d5191d9cb5f8700993b5b83ed4405a951a88a948d65a8d2d05ba93bb3f2e8
+      digest: sha256:c8af2dce62e7783e3e1bf40c4f39bfc850701853086862591b660e668932b748
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -694,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:7e4ea7ba0ae79138152744ca87d25476bc222c4200ebd2603da83c8d3d6719fa
+      digest: sha256:d970f75c9f777ad0d445c471b0cf622357335a6fb62525482b37c3569908507e
     released: 2026-12-09
     adopted: 2026-12-23
     images:
