@@ -193,9 +193,14 @@ def _without_site(args: argparse.Namespace, reason: str) -> None:
     """List a service in prod whose site nobody has named here; refuse it in test."""
     if args.profile != "prod":
         raise RefusedError(f"no site of {args.service} is in scripts/_site_probe.py")
-    why = reason or "its site is not in scripts/_site_probe.py"
-    print(f"**Untested: {args.service}**, {why}")
-    found = {"suites": "[]", "untested": "true"}
+    _nothing(args, reason or "its site is not in scripts/_site_probe.py")
+
+
+def _nothing(args: argparse.Namespace, reason: str) -> None:
+    """Start no suite, and list the service as untested when there is a reason."""
+    if reason:
+        print(f"\n**Untested: {args.service}**, {reason}")
+    found = {"suites": "[]", "untested": "true" if reason else ""}
     _output(args.github_output, dict.fromkeys(OUTPUTS, "") | found)
 
 
@@ -207,7 +212,7 @@ def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) 
     record = expected(github, args.service, args.profile, args.commit)
     if record is None and not args.digest:
         print(f"{args.profile} has no release of {args.service}; nothing to verify")
-        _output(args.github_output, dict.fromkeys(OUTPUTS, "") | {"suites": "[]"})
+        _nothing(args, reason)
         return
     if record is None or args.digest not in {"", record.image_digest}:
         raise RefusedError(f"{args.profile} should not serve the digest of this run")
@@ -393,7 +398,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Checks around the deployed suites.")
     commands = parser.add_subparsers(dest="command", required=True)
     plan, check, look = (commands.add_parser(n) for n in ("plan", "check", "scan"))
-    # Prod lists a service without a site as untested, so the plan takes any repository.
+    # Prod lists a service without a site as untested, so the plan takes other names too.
     plan.add_argument("--service", type=_service, required=True)
     for command in (check, look):
         command.add_argument("--service", choices=sorted(SITES), required=True)

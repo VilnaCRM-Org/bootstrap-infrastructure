@@ -266,7 +266,11 @@ def test_without_a_release_there_is_nothing_to_verify(
     assert plan(tmp_path) == (0, outputs("[]"))
     assert plan(tmp_path, "--digest", DIGEST) == (1, "")
     github.prod = None
-    assert plan(tmp_path, profile="prod")[0] == 0
+    assert plan(tmp_path, profile="prod") == (0, outputs("[]"))
+    # Without a release it is untested all the same, and must not look like a pass.
+    api = ("--api-suites", '["e2e"]')
+    want = outputs("[]", untested="true")
+    assert plan(tmp_path, *api, profile="prod") == (0, want)
 
 
 @pytest.mark.usefixtures("github")
