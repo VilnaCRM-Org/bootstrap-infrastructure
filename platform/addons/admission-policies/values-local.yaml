@@ -16,6 +16,7 @@ images:
     command: [gateway-routes, apply]
 kafkaTenant:
   enabled: true
+  unsealNamespace: kafka
 hygiene:
   mode: Deny
 platformImages:

@@ -1254,7 +1254,7 @@ admits no other Job. To see before a release whether a foreign topic is granted,
 `grants` of that file as `kafka.grants`. The job [`Kafka grants`](service-release.md#kafka-grants)
 of `service-ci.yml` compares them on each pull request of a service.
 
-No tenant has `kafka: true` yet, and Kafka is off. [Kafka](kafka.md#turn-it-on) has the order.
+No tenant has `kafka: true` yet. [Kafka](kafka.md#turn-it-on) has the order.
 
 ## Publish and consume the library chart (S7.11)
 

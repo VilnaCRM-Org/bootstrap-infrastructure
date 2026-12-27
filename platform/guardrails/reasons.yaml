@@ -89,6 +89,13 @@ rbac:
       - binds:Role/observability-scrape:ServiceAccount/observability/vmagent
     reason: vmagent finds the metrics of Argo CD (docs/observability.md). It reads no Secret.
   - addon: argocd
+    object: RoleBinding/release-report-reader
+    allow:
+      - binds:Role/release-report-reader:ServiceAccount/release-report/release-report
+    reason: >-
+      The release report reads the Applications that its Role names, one by one
+      (docs/release-report.md). It reads no Secret and writes nothing.
+  - addon: argocd
     object: RoleBinding/status-page-reader
     allow:
       - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
@@ -267,6 +274,14 @@ rbac:
     object: Role/valkey-test/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
+  - addon: sealed-secrets
+    object: Role/kafka/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/valkey/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
 
 # Stateful objects without `Prune=false,Delete=false`. A name may end in `*`.
 stateful:
@@ -280,7 +295,8 @@ stateful:
     reason: >-
       The upstream chart has no value for the options. Its `helm.sh/resource-policy: keep` counts
       as `Delete=false` only, so docs/databases.md forbids turning the add-on off with data.
-      Open: add `Prune=false` before a cluster holds data.
+      Argo CD also refuses a sync that would remove everything. Open: add `Prune=false` before
+      prod holds data; test may be lost.
   - addon: edge
     object: CustomResourceDefinition/*
     reason: The Traefik custom resources hold no data and no route uses them.

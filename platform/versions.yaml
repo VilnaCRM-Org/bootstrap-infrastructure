@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:45ec5653605f6692147e95426e255d99741e7dfab6b8e669ef86587d1c849d7c
+      digest: sha256:eb16bf3124d14d46d002738c4063bd4b922df458b98be20f3c873d1321843b63
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -205,7 +205,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:daf6c58ae9f16b559767158f65bcdfacf46219e03dcbc5f1febbc637f7a47646
+      digest: sha256:2b38e80284936b63574613f866c50590a90b40c4518d1a9a3f7b6ab38afcdccb
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:ac30b1080a5c86b1ec33863cd32052a1ff384c0d214f3c72cbb3fb60d6cd376c
+      digest: sha256:db8516de18177329cee4036da3aaed67d3fd39e48346a2e859f6eb33fced9056
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:6816f3fa5c8736d7e337350dfe6b8821a805098e19db3117f53aac2f59dece52
+      digest: sha256:1944af40b45edec919a58ceb6f6ae361189a945d86b7abbc1b31c0710fffd938
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:b3bdf740cb8248d46caa7d31914f55ba9695cb135214718b7c1a103950d9de4c
+      digest: sha256:74d52624a49a3d67342c85fc98e219f144e8100cd6de1eaa02d1da030ee475f3
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -438,7 +438,7 @@ addons:
       path: platform/addons/argo-rollouts-user-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-user-service
       version: 2.43.12
-      digest: sha256:442088d41f84086be9d4944fe7d82c94b84100ef4f8e1809364f7acb50762050
+      digest: sha256:8995ac9f7a72a39faf3e73d9889b07bd942717f84458139036d0780c824cc037
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -469,7 +469,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:cfafa2c1e147df4d8e66d35ec7aa78a7366c8b6a1ec7e0974c898b3b40fb20b0
+      digest: sha256:7b5922b97747a5467cc8989ad567d5c8ed17b207de214c59a7320f17c4b21a19
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -614,7 +614,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:d556c7fb382298b492fbe093a785ed02f6f8809f9b979a84cfbd82adedc3f48f
+      digest: sha256:5078091b4f5c257bbc1fac478b214323bdd4b9806e52f5b0b8f3c69a12c41d4f
     released: 2026-11-15
     adopted: 2026-12-27
     images:
@@ -660,7 +660,7 @@ addons:
       path: platform/addons/mail-test
       upstream: false
       version: 0.1.0
-      digest: sha256:142d85c8f377dcbb008f9f80144a068c92235f95ff251d57f66bd661ab50881f
+      digest: sha256:cd87b6c7c2f9776516053acd3f953e0cee716562296735d2e61237da5fa97448
     released: 2026-11-30
     adopted: 2026-12-23
     images:
@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:3e3d5191d9cb5f8700993b5b83ed4405a951a88a948d65a8d2d05ba93bb3f2e8
+      digest: sha256:ec68d0c0fd2970c21559bf1535b9cbaf8613b095025f64ad061998542cba7465
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -694,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:7e4ea7ba0ae79138152744ca87d25476bc222c4200ebd2603da83c8d3d6719fa
+      digest: sha256:a375a65c1aef6f9c3f91ce339d37d0fa6bbc513987aa08d3d85cdb2779206252
     released: 2026-12-09
     adopted: 2026-12-23
     images:

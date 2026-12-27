@@ -1,0 +1,64 @@
+{{- if .Values.enabled }}
+# Argo Rollouts may reach the metrics store, which has no login, and sends there what an
+# AnalysisTemplate of the service says. With the provider `web`, another address or the login
+# of the provider `prometheus` (it posts to a token address) a service could write or delete
+# metrics, and so stop or pass the canary of another service. So a measurement only asks the
+# store a question, runs a Job, which has policies of its own, or asks the plugin of the
+# platform. An argument in the address does not match either.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-tenancy-analysis
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        vilna.io/tier: service
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [analysistemplates, analysisruns]
+  # `dyn`, because the type of a provider names its fields and is no map to go through.
+  validations:
+    - expression: >-
+        !has(object.spec.metrics) || object.spec.metrics.all(m,
+        dyn(m.provider).all(k, k in ['job', 'plugin', 'prometheus']))
+      message: >-
+        an analysis in this namespace may measure only with the providers prometheus, job
+        and plugin
+      reason: Forbidden
+    # The controller writes `authentication: {oauth2: {}, sigv4: {}}` into every
+    # AnalysisRun it creates. Empty blocks are no login.
+    - expression: >-
+        !has(object.spec.metrics) || object.spec.metrics.all(m,
+        !has(m.provider.prometheus) ||
+        (has(m.provider.prometheus.address) &&
+        m.provider.prometheus.address == 'http://vmsingle-metrics.observability.svc:8428' &&
+        dyn(m.provider.prometheus).all(k,
+        k in ['address', 'authentication', 'insecure', 'query', 'rangeQuery', 'timeout']) &&
+        (!has(m.provider.prometheus.authentication) ||
+        dyn(m.provider.prometheus.authentication).all(k, k in ['oauth2', 'sigv4'] &&
+        dyn(m.provider.prometheus.authentication)[k].size() == 0))))
+      message: >-
+        an analysis in this namespace may only query
+        http://vmsingle-metrics.observability.svc:8428, without headers and authentication
+      reason: Forbidden
+    - expression: >-
+        !has(object.spec.metrics) || object.spec.metrics.all(m,
+        !has(m.provider.plugin) ||
+        dyn(m.provider.plugin).all(k, k == 'vilnacrm/github-verify'))
+      message: an analysis in this namespace may use only the plugin vilnacrm/github-verify
+      reason: Forbidden
+    # The controller puts the arguments into the JSON text of a measurement and reads it
+    # again. A name with a quote could cut out a piece and so make another provider.
+    - expression: >-
+        !has(object.spec.args) || object.spec.args.all(a,
+        a.name.matches('^[A-Za-z0-9_.-]+$'))
+      message: >-
+        the name of an argument may have only letters, digits, dots, dashes and underscores
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-analysis" "mode" .Values.mode) }}
+{{- end }}

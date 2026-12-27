@@ -42,13 +42,23 @@ tests:
       - matchRegex:
           path: spec.validations[4].expression
           pattern: "c\\.image in \\['docker\\.io/apache/kafka@sha256:[0-9a-f]{64}'\\]"
-  - it: admits the rights of Sealed Secrets only in test, with its own role and account
+  - it: admits the rights of Sealed Secrets only in the namespace of the cluster
     values: [../values-test.yaml]
     documentIndex: 0
     asserts:
       - matchRegex:
           path: spec.validations[0].expression
-          pattern: "variables\\.application == 'sealed-secrets' && request\\.namespace == 'kafka-test' &&\\s+object\\.metadata\\.name == 'sealed-secrets-unseal' &&"
+          pattern: "variables\\.application == 'sealed-secrets' &&\\s+request\\.namespace == 'kafka-test' &&\\s+object\\.metadata\\.name == 'sealed-secrets-unseal' &&"
       - matchRegex:
           path: spec.validations[0].expression
           pattern: "s\\.name == 'sealed-secrets-controller' && s\\.namespace == 'sealed-secrets'"
+  - it: admits them in prod only in kafka, and never a rule that the chart does not have
+    values: [../values-prod.yaml]
+    documentIndex: 0
+    asserts:
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "request\\.namespace == 'kafka' &&\\s+object\\.metadata\\.name == 'sealed-secrets-unseal'"
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "roles' && variables\\.unsealRules"

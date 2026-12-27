@@ -700,7 +700,7 @@ def test_a_merger_of_one_service_is_not_trusted_for_another(
 
 def test_the_lists_are_short_and_hold_no_app() -> None:
     owner = {9444106: "Kravalg"}
-    assert ro.MERGERS == {"website": owner, "crm": owner}
+    assert ro.MERGERS == {"website": owner, "crm": owner, "user-service": owner}
     assert all(rr.SHA_RE.fullmatch(sha) for sha in ro.BASELINES.values())
-    assert set(ro.BASELINES) == {"website", "crm"}
+    assert set(ro.BASELINES) == set(ro.MERGERS)
     assert web.GITHUB_API == "https://api.github.com"

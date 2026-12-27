@@ -1,2 +1,1 @@
-# Off until a service sends mail (docs/backend-launch.md).
-enabled: false
+enabled: true

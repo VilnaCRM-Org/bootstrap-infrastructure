@@ -16,10 +16,12 @@ tests:
     values: [../values-prod.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in test
+  - it: is on in test
     values: [../values-test.yaml]
+    template: templates/statefulsets.yaml
+    documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 2}
   - it: has a replica of each store and three Sentinels in prod
     values: [../values-prod.yaml]
     set: {enabled: true}

@@ -31,7 +31,7 @@ serves `app` in both. The holding page may take it back ([CRM launch](crm-launch
 - The backend's own NetworkPolicy must admit pods labelled
   `app.kubernetes.io/name: traefik` in namespace `edge`.
 - **Release report.** `apex` may also admit `release-report`, for one exact path of each
-  reported service. It is not admitted yet ([release report](release-report.md)).
+  reported service. The edge of test does not admit it yet: that is [step 3](release-report.md#switch-it-on), one merge after the report itself ([release report](release-report.md)).
 - **Remaining overlap.** The holding page and the website may both claim the apex
   and `www`. For equal matches Gateway API lets the older route win, so the
   holding page keeps a host until it is removed from its `hostnames`
