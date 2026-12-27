@@ -369,8 +369,8 @@ def test_the_add_ons_are_off_and_pinned(name: str) -> None:
     spaces = load("platform/addons/namespaces/values.yaml")["namespaces"]
     for home in (name, f"{name}-test"):
         assert spaces[home] == {"enabled": False}
-    # Only test has the empty namespace (docs/platform-tree.md, "Switch-on order").
-    for env, wanted in (("test", {f"{name}-test"}), ("prod", set())):
+    # Each cluster has only its own one (docs/platform-tree.md, "Switch-on order").
+    for env, wanted in (("test", {f"{name}-test"}), ("prod", {name})):
         live = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
         assert {name, f"{name}-test"} & set(live) == wanted, env
 
@@ -390,17 +390,20 @@ def test_the_project_has_no_secret_and_only_the_rights_of_the_copy(name: str) ->
     kinds = {item["kind"] for item in spec["namespaceResourceWhitelist"]}
     assert not kinds & {"Secret", "Job"}
     pins = load(f"platform/rbac/{name}.yaml")
-    assert pins["local"] == pins["prod"] == []
-    role, binding = pins["test"]
-    assert role["rules"] == [
-        {
-            "apiGroups": [""],
-            "resources": ["secrets"],
-            "resourceNames": [f"{name}-tls"],
-            "verbs": ["create", "patch"],
-        }
-    ]
-    assert binding["subjects"][0]["name"] == "tls-copy"
+    assert pins["local"] == []
+    for env, home in (("test", f"{name}-test"), ("prod", name)):
+        role, binding = pins[env]
+        assert role["metadata"]["namespace"] == home
+        assert role["rules"] == [
+            {
+                "apiGroups": [""],
+                "resources": ["secrets"],
+                "resourceNames": [f"{name}-tls"],
+                "verbs": ["create", "patch"],
+            }
+        ]
+        account = {"kind": "ServiceAccount", "name": "tls-copy", "namespace": home}
+        assert binding["subjects"] == [account]
 
 
 def test_no_operator_of_kafka_and_no_way_in_from_outside() -> None:

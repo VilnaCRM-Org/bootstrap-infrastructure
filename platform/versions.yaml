@@ -192,7 +192,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:075f27f16853458ab2f83d2e09e02b8e3de3fb6d141e66c5e021953df929fd31
+      digest: sha256:d2621c2f8508aacfc43365c0f2f9fdd2ba34e858c980b3c8834a7a3d8a6f30e5
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:245234d85a51b07c1a25b0244002adcd846697ea53ca661fcf491ac9a3f6b216
+      digest: sha256:02db4329aed70188fe91e291a16c37603cc36edeaa1c11d4bfd4793e2e379101
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:d90517d70870be30e3e0165aca9700e4c9197487c3e2ae9c608ac172d08a16f0
+      digest: sha256:01cbb966cb3eb92482198adddabf22dd3153e8c99a50766f3aefb1b7e6e15ed5
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -656,7 +656,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:3e3d5191d9cb5f8700993b5b83ed4405a951a88a948d65a8d2d05ba93bb3f2e8
+      digest: sha256:96e5339a2a0b7725ae1b2c881d8af9f8cc742bc21f73f233e6574b269bf8ba06
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -675,7 +675,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:7e4ea7ba0ae79138152744ca87d25476bc222c4200ebd2603da83c8d3d6719fa
+      digest: sha256:5eb95fa736bd5ba79aa09a4039a31c00730fc01f5ebc9acb7c03c936efa4fc31
     released: 2026-12-09
     adopted: 2026-12-23
     images:
