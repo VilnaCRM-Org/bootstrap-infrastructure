@@ -27,6 +27,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `codeql.yml` | GitHub-native | Scans Python code and workflow code with CodeQL |
 | `nightly-quality.yml` | `make report-quality` | Publishes maintainability, dead-code, docstring, and SBOM reports |
 | `messaging-e2e.yml` | `make test-platform-messaging` | Messaging drills (k3d), the drills of [Kafka](kafka.md#drills) and Valkey, about half an hour. Runs on pull requests that change the two add-ons and by `workflow_dispatch`. Not a required check |
+| `databases-e2e.yml` | `scripts/platform_databases_e2e.py` | Database drills (k3d), the [drills](databases.md#drills) of the logins and the Pooler, a few minutes. Runs on pull requests that change the add-ons databases or sealed-secrets and by `workflow_dispatch`. Not a required check |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
 

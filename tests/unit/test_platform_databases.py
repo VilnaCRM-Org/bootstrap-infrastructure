@@ -145,3 +145,121 @@ def test_the_alerts_read_the_job_and_port_of_the_metrics_service() -> None:
     assert kept
     used = set(re.findall(r"\b((?:cnpg|barman_cloud)_\w+)\{", alerts))
     assert used and all(re.fullmatch(kept[1], name) for name in used)
+
+
+# -------------------------------------------------------- the version of PostgreSQL
+
+
+@pytest.mark.parametrize(
+    ("text", "version"),
+    [
+        ("image: postgres:16-alpine", 16),
+        ("FROM postgres:18.7 AS base", 18),
+        ("uses: docker://postgres:15", 15),
+        ("image: localhost:5000/library/postgres:19.1", 19),
+        ("image: postgres:19@sha256:aa", 19),
+        ("image: pgvector/pgvector:pg16", 16),
+        ("image: timescale/timescaledb:2.21.3-pg17", 17),
+        ("image: postgres:${POSTGRES_VERSION:-16}-alpine", 16),
+        ("image: postgres:${POSTGRES_VERSION}", None),
+        ("image: 'postgres'", None),
+        ("from postgres as base", None),
+        ("image: postgres:latest", None),
+        ("image: postgres@sha256:aa", None),
+        ('repository: x.io/a/postgresql\n    # Why.\n    tag: "16.1"', 16),
+        ("- name: x.io/a/postgresql\n  tag: 18.7-1", 18),
+    ],
+)
+def test_it_finds_the_version_of_every_image(text: str, version: int | None) -> None:
+    found = list(pd.images(f"a: b\n{text}\n"))
+    assert [(line, major) for line, _image, major in found] == [(2, version)]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "url: postgres://core:x@pg-rw:5432/core",
+        "url: postgres://postgres:16@db/x",
+        "login: postgres:16@db",
+        "image: x.io/postgres-exporter:v0.15",
+        "# image: postgres:16",
+        "postgresql:\n  parameters: {}",
+    ],
+)
+def test_other_text_is_no_image(text: str) -> None:
+    assert list(pd.images(text)) == []
+
+
+def checkout(root: Path, files: dict[str, str]) -> Path:
+    """A checkout with these files."""
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def test_this_repository_uses_postgresql_19(capsys: Any) -> None:
+    assert pd.main(["versions"]) == 0
+    count = int(capsys.readouterr().out.split()[0])
+    assert count >= 3, "the values, their pin and the drill of the restore"
+
+
+def test_an_old_or_unknown_version_of_a_service_fails(
+    tmp_path: Path, capsys: Any
+) -> None:
+    old = "image: postgres:16\n"
+    files = {
+        "docker-compose.yml": old,
+        ".github/workflows/ci.yaml": old,
+        "docker/db.Dockerfile": "FROM postgres:18\n",
+        "Dockerfile.db": "FROM postgres\n",
+        "Tiltfile": "docker_build('postgres:17', '.')\n",
+        "good.yml": "image: postgres:19.1\n",
+        "readme.md": old,
+        "node_modules/x/compose.yml": old,
+        ".cache/compose.yml": old,
+    }
+    assert pd.main(["versions", "--root", str(checkout(tmp_path, files))]) == 1
+    found = capsys.readouterr()
+    assert found.out == "6 images of PostgreSQL, 5 problems\n"
+    assert found.err.splitlines() == [
+        "error: Dockerfile.db:1: FROM postgres does not say its major version of"
+        " PostgreSQL",
+        "error: Tiltfile:1: postgres:17 is older than PostgreSQL 19",
+        "error: docker-compose.yml:1: postgres:16 is older than PostgreSQL 19",
+        "error: .github/workflows/ci.yaml:1: postgres:16 is older than PostgreSQL 19",
+        "error: docker/db.Dockerfile:1: postgres:18 is older than PostgreSQL 19",
+    ]
+
+
+def test_only_prod_may_fall_back_and_only_to_18(tmp_path: Path) -> None:
+    image = "repository: x.io/postgresql\ntag: {}.7-1\n"
+    allowed = checkout(tmp_path / "a", {str(f): "" for f in pd.FALLBACK_FILES})
+    for file in pd.FALLBACK_FILES:
+        (allowed / file).write_text(image.format(18), encoding="utf-8")
+    assert pd.version_problems(allowed) == (2, [])
+    for file in pd.FALLBACK_FILES:
+        (allowed / file).write_text(image.format(17), encoding="utf-8")
+    assert len(pd.version_problems(allowed)[1]) == 2
+    files = {f"{pd.ADDON}/values-test.yaml": image.format(18)}
+    files[f"{pd.RENDER_TESTS}/databases_test.yaml"] = image.format(18)
+    count, problems = pd.version_problems(checkout(tmp_path / "b", files))
+    assert (count, len(problems)) == (1, 1)
+
+
+@pytest.mark.parametrize("tag", ["1.30.4@sha256:aa", "main"])
+def test_an_old_operator_fails(tmp_path: Path, capsys: Any, tag: str) -> None:
+    root = tree(tmp_path, {"cloudnative-pg": {"image": {"tag": tag}}})
+    for env in ("local", "test"):
+        text = (ADDON / f"values-{env}.yaml").read_text(encoding="utf-8")
+        (root / pd.ADDON / f"values-{env}.yaml").write_text(text, encoding="utf-8")
+    assert pd.main(["versions", "--root", str(root)]) == 1
+    err = capsys.readouterr().err
+    assert err == f"error: prod: CloudNativePG {tag} is older than 1.31\n"
+
+
+def test_a_checkout_that_is_not_there_is_a_usage_error(
+    tmp_path: Path, capsys: Any
+) -> None:
+    assert pd.main(["versions", "--root", str(tmp_path / "x")]) == 3
+    assert "is not a folder" in capsys.readouterr().err
