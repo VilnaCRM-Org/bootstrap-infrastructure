@@ -76,4 +76,14 @@ spec:
         - protocol: TCP
           port: {{ . }}
         {{- end }}
+    {{- if .Values.shadow.enabled }}
+    # The guard of the shadow canary.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shadow-guard
+      ports:
+        - protocol: TCP
+          port: 8000
+    {{- end }}
 {{- end }}

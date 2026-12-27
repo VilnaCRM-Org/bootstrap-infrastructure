@@ -1,0 +1,64 @@
+{{- if and .Values.enabled .Values.alertmanager.issues.enabled }}
+# alert-bridge watches itself and the restore drills (S9.4, S9.11). The objects stay here
+# because an add-on may write only RBAC into another namespace (PT015).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: alert-bridge
+spec:
+  namespaceSelector:
+    matchNames: [alert-bridge]
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alert-bridge
+  endpoints:
+    - port: numbers
+      metricRelabelings:
+        - action: keep
+          sourceLabels: [__name__]
+          regex: alert_bridge_.+
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: issues
+spec:
+  groups:
+    - name: issues
+      rules:
+        # No issue can tell about these two. NotificationsFail and the other receiver do.
+        - alert: AlertBridgeDown
+          expr: absent(up{namespace="observability",job="alert-bridge"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: alert-bridge does not answer, so no alert becomes an issue and no broken flag is switched off.
+        - alert: AlertBridgeFails
+          expr: sum by (target) (increase_prometheus(alert_bridge_failures_total{namespace="observability"}[15m])) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ `alert-bridge cannot do its work ({{ $labels.target }}). Its log has the reason.` }}
+        - alert: RestoreDrillFailed
+          expr: max by (drill) (alert_bridge_restore_drill_failed{namespace="observability"}) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: {{ `The last restore drill {{ $labels.drill }} failed, so the backups may be useless.` }}
+        {{- range $drill, $days := .Values.alertmanager.issues.drills }}
+        # A drill that never started reports nothing. After a restart alert-bridge reads the
+        # date of the last report from the issue.
+        - alert: RestoreDrillMissing
+          expr: >-
+            (time() - max by (drill) (alert_bridge_restore_drill_timestamp_seconds{namespace="observability",drill="{{ $drill }}"}) > {{ mul 86400 (int $days) }}
+            or absent(alert_bridge_restore_drill_timestamp_seconds{namespace="observability",drill="{{ $drill }}"}))
+            and on () (up{namespace="observability",job="alert-bridge"} == 1)
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: The restore drill {{ $drill }} has not reported for {{ int $days }} days.
+        {{- end }}
+{{- end }}

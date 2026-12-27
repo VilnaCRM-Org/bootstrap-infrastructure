@@ -9,6 +9,28 @@
 # named-secret-read (only the Secrets of resourceNames), foreign-role:<ClusterRole>,
 # binds:<role kind>/<role>:<subject> (each subject, for an add-on that PT015 does not pin).
 rbac:
+  - addon: api-gateway-access
+    object: ClusterRole/api-gateway-token-review
+    allow: [cluster-wide]
+    reason: >-
+      A TokenReview has no namespace. It only tells who the holder of a token is, and the
+      role has no right on a Secret.
+  - addon: api-gateway-secrets
+    object: Role/read-iam-bootstrap
+    allow: [named-secret-read]
+    reason: &iam Reads only the Secrets that are listed by name for this account (docs/backend-launch.md), no list.
+  - addon: api-gateway-secrets
+    object: Role/read-iam-control
+    allow: [named-secret-read]
+    reason: *iam
+  - addon: api-gateway-secrets
+    object: Role/read-iam-gateway
+    allow: [named-secret-read]
+    reason: *iam
+  - addon: api-gateway-secrets
+    object: Role/read-iam-migrate
+    allow: [named-secret-read]
+    reason: *iam
   - addon: argocd
     object: ClusterRole/argocd-application-controller
     allow: [cluster-wide, wildcard, secret-read]
@@ -71,7 +93,13 @@ rbac:
     allow:
       - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
     reason: The status page reads the state of the Applications (docs/status-page.md).
-  - addon: [argo-rollouts, argo-rollouts-crm]
+  - addon:
+      - argo-rollouts
+      - argo-rollouts-api-gateway
+      - argo-rollouts-core-service
+      - argo-rollouts-crm
+      - argo-rollouts-notification-service
+      - argo-rollouts-user-service
     object: Role/argo-rollouts-controller
     allow: [named-secret-read]
     reason: Reads only its own notification Secret, by name.
@@ -184,9 +212,33 @@ rbac:
   - addon: sealed-secrets
     object: Role/cert-manager/sealed-secrets-unseal
     allow: [secret-read]
-    reason: &unseal Compares and updates the unsealed Secret in this one namespace.
+    reason: &unseal Can read and overwrite every Secret of this one namespace. RBAC cannot narrow it to the unsealed ones.
   - addon: sealed-secrets
     object: Role/observability/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/core-service/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/core-service-test/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/notification-service/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/notification-service-test/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/user-service/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/user-service-test/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
 

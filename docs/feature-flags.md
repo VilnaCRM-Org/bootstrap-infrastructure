@@ -72,6 +72,54 @@ website.new-search:
   relay is off, down or has no value, so another default would leave them on a wrong variant.
 - A user who has a flag at 1 percent keeps it at 5 and 25 percent.
 
+## Expose a feature
+
+New behaviour goes to QA first, then to 1, 5, 25, 50 and 100 percent (S9.10). All steps are in the flag file of the
+service, with their dates, so one review covers them. The relay moves on by itself at each date. The service that calls the
+feature asks the flag, for a backend too: for the visitor it is the caller who knows the user key.
+
+1. Put the flag into the code. Its default must be the old behaviour.
+2. Open a pull request in the service with the flag file for test, up to 5 percent. Use the template: add
+   `?template=flag-ladder.md` to the address of the new pull request. The same steps follow for prod.
+3. Look at the errors and the latency of the service before each date. Something is wrong: kill the flag. Two
+   minutes until it is off are the target; nobody measured it yet.
+4. More than 5 percent needs the signed availability record (S36.44), which does not exist yet. The second pull request
+   adds the other steps and leaves the first ones as they are.
+5. At 100 percent take the flag out of the code, and then out of the file.
+
+A whole ladder looks like this ([file](../tests/fixtures/flags/ladder.yaml)):
+
+```yaml
+website.new-search:
+  codeDefault: false
+  variations: {"on": true, "off": false}
+  targeting:
+    - {name: qa, query: qa eq true, variation: "on"}
+  defaultRule: {variation: "off"}
+  scheduledRollout:
+    # The first pull request.
+    - date: 2027-01-11T09:00:00Z
+      defaultRule: {percentage: {"on": 1, "off": 99}}
+    - date: 2027-01-12T09:00:00Z
+      defaultRule: {percentage: {"on": 5, "off": 95}}
+    # The second pull request. It needs the signed availability record.
+    - date: 2027-01-14T09:00:00Z
+      defaultRule: {percentage: {"on": 25, "off": 75}}
+    - date: 2027-01-18T09:00:00Z
+      defaultRule: {percentage: {"on": 50, "off": 50}}
+    - date: 2027-01-20T09:00:00Z
+      defaultRule: {percentage: {"on": 100, "off": 0}}
+```
+
+The check `flags / Flags lint` of the service refuses a step that is left out, a step in the past, a
+missing QA rule and more than 5 percent without the record. A flag with a block `experiment` follows the rules of
+experiments as well. The check is a job that
+each service must call ([Experiments](experiments.md)); until it does, only the review
+protects the ladder. The linter accepts the example above and refuses it without the step of 5 percent.
+
+**Let an alert switch the flag off.** Add it to `flagGuardrails` in `platform/addons/observability/values-<env>.yaml`.
+[The alert bridge](alert-bridge.md#a-broken-guardrail-stops-a-flag) has the form and what must be on for it.
+
 ## When something breaks
 
 | Event | What services get | What tells you |
@@ -83,7 +131,7 @@ website.new-search:
 | No flag is loaded | The default in the code | `FlagsNotLoaded` |
 
 While `FlagsStale` fires, a kill of a flag has no effect, also in the 6 minutes before it
-fires. So the kill within 2 minutes (ADR-39) holds only while the relay can read every file.
+fires. So the kill within 2 minutes, the target of ADR-39, is possible only while the relay can read every file.
 Repair the file, or [turn the relay off](#turn-off) for all services. Read the log of the
 container `relay`: it names the file and the error. A restart of the container resets the age once,
 so the alert may come up to 5 minutes later.
@@ -94,9 +142,10 @@ Like all alerts, these reach nobody until Alertmanager has a receiver
 ## Evaluation events
 
 `evaluationLog.enabled: true` writes one JSON line per evaluation to the log of the
-relay: flag, variation, user key, time and whether the default was served. A log shipper
-sends the lines to the Kafka topic `flags.evaluations.v1`. That shipper (Vector) is not on
-the platform yet; it comes with S37.11.
+relay: flag, variation, user key, time, whether the default was served and whether a test
+forced the variation. A log shipper sends the lines to the Kafka topic
+`flags.evaluations.v1`: the chart `charts/flag-events`, which no cluster runs yet
+([Flag events](flag-events.md)).
 
 **The Kafka exporter of the relay is not used.** While Kafka is down, it keeps one
 goroutine for every evaluation: 9212 evaluations left 9208 of them and 58 MiB, and
@@ -153,6 +202,10 @@ request, and without init containers. The plan has 0.10 GB for two relays; two p
 is small against the free memory of both clusters. During a rollout there are two pods.
 
 ## Switch on
+
+**Not yet.** First there must be a second way to kill a flag, which also works while GitHub is
+down or a flag file is broken. The owner accepted the gap only while the relay is off
+([record](../specs/issue-331-feature-flags/P0-flag-relay.md#risks)).
 
 Test first, then prod. Each step is a reviewed pull request that is merged before the
 next one. Nobody needs `kubectl` to switch it on; to turn it off, somebody does.

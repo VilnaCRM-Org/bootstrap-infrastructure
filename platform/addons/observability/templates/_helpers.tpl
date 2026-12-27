@@ -39,6 +39,16 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if ne (len $services) (len ($services | uniq)) -}}
 {{- fail "services must name each service once" -}}
 {{- end -}}
+{{- range .Values.workloads -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" .) -}}
+{{- fail "workloads must be names of namespaces" -}}
+{{- end -}}
+{{- end -}}
+{{- range .Values.services -}}
+{{- if has .namespace $.Values.workloads -}}
+{{- fail "a namespace belongs in services or in workloads, not in both" -}}
+{{- end -}}
+{{- end -}}
 {{- if and .Values.messaging (not .Values.services) -}}
 {{- fail "messaging needs an entry in services, which turns kube-state-metrics on" -}}
 {{- end -}}
@@ -49,6 +59,41 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- end -}}
 {{- if not (regexMatch "^[1-9][0-9]*d$" (toString .Values.metrics.retention)) -}}
 {{- fail "metrics.retention must be a number of days such as 7d" -}}
+{{- end -}}
+{{- if .Values.alertmanager.issues.enabled -}}
+{{- $ports := list -}}
+{{- range .Values.targets -}}
+{{- if eq .namespace "alert-bridge" -}}
+{{- $ports = .ports -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (toJson $ports) "[8081]" -}}
+{{- fail "alertmanager.issues needs the namespace alert-bridge in targets with the port 8081" -}}
+{{- end -}}
+{{- end -}}
+{{- range .Values.flagGuardrails -}}
+{{- $service := first (splitList "." (toString .flag)) -}}
+{{- if or (not (has $service $services)) (not (regexMatch "^[a-z0-9-]+[.][a-z0-9][a-z0-9-]*$" (toString .flag))) (gt (len (toString .flag)) 63) -}}
+{{- fail (printf "flagGuardrails: %v must be <service>.<name> of an entry in services, with up to 63 characters" .flag) -}}
+{{- end -}}
+{{- if or (not .query) (not (regexMatch "^[a-z0-9][a-z0-9-]*$" (toString .name))) (lt (int .forMinutes) 1) -}}
+{{- fail (printf "flagGuardrails: %s needs a name, a query and forMinutes of 1 or more" .flag) -}}
+{{- end -}}
+{{- end -}}
+{{- if .Values.probes.enabled -}}
+{{- $names := list -}}
+{{- range .Values.probes.targets -}}
+{{- $names = append $names .name -}}
+{{- if not (and (regexMatch "^[a-z0-9][a-z0-9-]*$" (toString .name)) (regexMatch "^https://[a-z0-9.-]+/[^ ]*$" (toString .url)) .contains) -}}
+{{- fail (printf "probes.targets: %v needs a name, a url https://<host>/ and contains" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- if or (not $names) (ne (len $names) (len ($names | uniq))) -}}
+{{- fail "probes needs targets with different names" -}}
+{{- end -}}
+{{- end -}}
+{{- if and .Values.capacity.enabled (not .Values.services) -}}
+{{- fail "capacity needs at least one entry in services, which brings kube-state-metrics" -}}
 {{- end -}}
 {{- if and (or .Values.alertmanager.heartbeat.enabled .Values.alertmanager.testAlert) (not .Values.services) -}}
 {{- fail "alertmanager.heartbeat and testAlert need at least one entry in services, which brings the rules" -}}
@@ -96,7 +141,7 @@ name>-<index>. `namespace` is the one of the ServiceMonitor, and `exported_servi
 `service` of Traefik, because the scrape already has a label of that name.
 */}}
 {{- define "observability.router" -}}
-httproute-{{ .service.namespace }}-{{ .service.name }}{{ if eq .source "synthetic" }}-synthetic{{ end }}-gw-edge-{{ ternary "edge-load-ep-load" "edge-ep-web" (eq .source "synthetic") }}-[0-9]+-[0-9a-f]{20}
+httproute-{{ .service.namespace }}-{{ .service.name }}{{ get (dict "synthetic" "-synthetic" "shadow" "-shadow" "qa-agent" "-qa") .source }}-gw-edge-{{ ternary "edge-load-ep-load" "edge-ep-web" (eq .source "synthetic") }}-[0-9]+-[0-9a-f]{20}
 {{- end -}}
 
 {{- define "observability.selector" -}}

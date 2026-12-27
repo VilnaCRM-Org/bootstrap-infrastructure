@@ -1,0 +1,29 @@
+# Service project of tenant notification-service (notification-service). Workloads only: the project cannot
+# write Argo CD objects, NetworkPolicy, ResourceQuota or LimitRange, or any
+# cluster-scoped kind.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: notification-service
+  namespace: argocd
+spec:
+  description: Workloads of service notification-service in namespace notification-service
+  sourceRepos:
+    - oci://ghcr.io/vilnacrm-org/charts/notification-service
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: notification-service
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: ''
+      kind: ResourceQuota
+    - group: ''
+      kind: LimitRange

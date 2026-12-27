@@ -163,8 +163,10 @@ of the owner. The order matters.
    the cluster, with the certificates in `cert-manager` and the replicator that copies them.
    cert-manager, the replicator and sealed-secrets are still off
    ([Platform tree](platform-tree.md)).
-2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Today its
-   `additionalNamespaces` lists only `cert-manager` and `observability`.
+2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Today its `additionalNamespaces`
+   lists neither. Add them in `values-test.yaml` and `values-prod.yaml` and keep the entries that
+   are there. Before that the policy `vilna-kafka-tenant` must admit the Role and RoleBinding
+   `sealed-secrets-unseal` of that add-on: today it refuses them, so the sync would fail.
 3. Create the secrets above. A person does this; no key passes through this repository.
 4. Leave `clusterId` in `values-test.yaml` and `values-prod.yaml` as it is. It is not secret,
    and it must never change after the first start.
@@ -180,7 +182,9 @@ of the owner. The order matters.
    sees no deletions. Test this case with a real Argo CD first.
 8. Run the drills again, watch test for a week, and repeat the steps for prod.
 
-**To turn it off again**, set `enabled: false`. Argo CD then removes everything except the StatefulSet
+**To turn it off again**, set `enabled: false`. The pull request takes stateful objects away, so its
+`Platform checks` need the label `approved-config-change` of a maintainer
+([GR003](platform-guardrails.md#stateful-objects)). Argo CD then removes everything except the StatefulSet
 `kafka`, which it never deletes. Its network policies are gone too, so delete it at once, with an
 [approval](admission-policies.md#deleting-what-holds-data). The same holds for `valkey-history`. The volumes stay.
 

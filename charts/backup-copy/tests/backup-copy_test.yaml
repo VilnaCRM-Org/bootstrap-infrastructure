@@ -1,0 +1,49 @@
+suite: backup copy
+templates: [templates/backup-copy.yaml]
+release: {name: databases, namespace: databases}
+tests:
+  - it: renders nothing with the committed values
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: needs an image with a digest
+    values: [backup-copy_on.yaml]
+    set: {backupCopy.pythonImage.digest: ""}
+    asserts:
+      - failedTemplate: {errorPattern: sha256 digest}
+  - it: needs the account
+    values: [backup-copy_on.yaml]
+    set: {backupCopy.accountId: ""}
+    asserts:
+      - failedTemplate: {errorPattern: accountId}
+  - it: copies the databases twice an hour, and never the snapshots of etcd
+    values: [backup-copy_on.yaml]
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: spec.schedule, value: "13,43 * * * *"}
+        documentIndex: 2
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          content: --bucket=backups-pg
+        documentIndex: 2
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+        documentIndex: 2
+  - it: gives the key of the databases only to their copy
+    values: [backup-copy_on.yaml]
+    documentSelector: {path: metadata.name, value: copy-backups-pg}
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: BACKUP_SSE_KEY, valueFrom: {secretKeyRef: {name: backup-s3, key: sse-key}}}
+  - it: carries the whole script
+    values: [backup-copy_on.yaml]
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["backup_copy.py"]', pattern: "def prove_lock"}
+      - matchRegex: {path: 'data["r2_objects.py"]', pattern: "class Bucket"}
+      - matchRegex: {path: 'data["_sigv4.py"]', pattern: "def sigv4_signature"}
+  - it: lets nothing connect to the pod
+    values: [backup-copy_on.yaml]
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - contains: {path: spec.policyTypes, content: Ingress}
+      - notExists: {path: spec.ingress}

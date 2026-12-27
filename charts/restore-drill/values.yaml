@@ -20,6 +20,9 @@ restoreDrill:
   # A restore that takes longer fails. The whole Job gets 30 minutes more.
   restoreMinutes: 60
   storage: {size: 10Gi, storageClass: local-path}
+  # Sends the verdict to alert-bridge, which writes it into an issue and feeds the alert of a
+  # failed drill (docs/alert-bridge.md).
+  report: false
   resources:
     requests: {cpu: 100m, memory: 512Mi}
     limits: {memory: 1Gi}

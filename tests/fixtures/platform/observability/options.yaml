@@ -1,0 +1,26 @@
+# Turns on every part of the add-on observability that all environments have off, so that
+# `make test-platform-tenancy` tests the rules of these parts too. Nothing deploys it.
+targets:
+  - {namespace: alert-bridge, ports: [8081]}
+  - {namespace: argocd, ports: [8082]}
+  - {namespace: argo-rollouts, ports: [8090]}
+  - {namespace: argo-rollouts-crm, ports: [8090]}
+  - {namespace: cloudflared, ports: [2000]}
+  - {namespace: edge, ports: [9100]}
+alertmanager:
+  issues:
+    enabled: true
+    drills: {latest: 8}
+flagGuardrails:
+  - flag: website.hero
+    name: errors
+    query: service:http_error_ratio:rate5m{service="website",revision="all",source="visitors"} > 0.01
+    forMinutes: 1
+probes:
+  enabled: true
+  targets:
+    - {name: website, url: "https://example.org/", contains: a}
+    - {name: website-www, url: "https://www.example.org/", contains: a}
+    - {name: app, url: "https://app.example.org/", contains: a}
+# A week takes minutes to test. A chart test holds the default of 7 days.
+capacity: {enabled: true, forDays: 1}

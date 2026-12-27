@@ -1,8 +1,8 @@
 name: Nightly Clusters
 
 # Issue #951: the kind runs that a pull request no longer makes. The jobs repeat
-# the steps of `cluster` in pr-heavy.yml and of `bundle` and `install` in
-# platform-ci.yml; a test fails when they differ. This workflow has no pull
+# the steps of `cluster` in pr-heavy.yml, of `bundle` and `install` in
+# platform-ci.yml and of `scenario` in local-cluster.yml; a test fails when they differ. This workflow has no pull
 # request trigger and no required check name, so no run of it can satisfy a
 # check of a pull request. No secret and no write permission.
 on:
@@ -251,3 +251,57 @@ jobs:
         run: |
           kubectl --kubeconfig "$KUBECONFIG_FILE" get pods --all-namespaces --output wide || true
           kubectl --kubeconfig "$KUBECONFIG_FILE" get events --all-namespaces --sort-by .lastTimestamp | tail -n 60 || true
+
+  local:
+    name: Nightly local cluster (${{ matrix.scenario }})
+    needs: [dispatch-guard, nightly_gate]
+    if: >-
+      needs.nightly_gate.outputs.run == 'true'
+      && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # start: a clean computer (S10.1, S10.4, S10.5); tilt: S10.3; faults: a broken
+        # hook Job and a Secret with data (S36.32, S10.2); backends: the whole product
+        # with stand-ins for the services without an image (S10.2, S10.4).
+        scenario: [start, tilt, faults, backends]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install the uv release pinned in the Dockerfile
+        run: |
+          set -euo pipefail
+          [ "$(uname -m)" = "x86_64" ] || { echo "unsupported runner architecture" >&2; exit 1; }
+          version="$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile)"
+          sha256="$(sed -n 's/^ARG UV_SHA256_AMD64=//p' Dockerfile)"
+          [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid uv version" >&2; exit 1; }
+          [[ "${sha256}" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid uv sha256" >&2; exit 1; }
+          archive="${RUNNER_TEMP}/uv.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "${archive}" \
+            "https://github.com/astral-sh/uv/releases/download/${version}/uv-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${sha256}  ${archive}" | sha256sum -c -
+          tar --extract --gzip --file "${archive}" --directory "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/uv-x86_64-unknown-linux-gnu" >> "${GITHUB_PATH}"
+
+      # A checkout beside this one, as local/services.yaml expects it, so the CRM is built.
+      # The website has none here, so it runs from its released image.
+      - name: Clone the CRM
+        if: matrix.scenario == 'start'
+        run: git clone --depth 1 https://github.com/VilnaCRM-Org/crm.git ../crm
+
+      - name: Run the scenario
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          services=()
+          [ "$SCENARIO" != start ] || services=(website crm)
+          uv run python tests/e2e/local_cluster_e2e.py "$SCENARIO" "${services[@]}"

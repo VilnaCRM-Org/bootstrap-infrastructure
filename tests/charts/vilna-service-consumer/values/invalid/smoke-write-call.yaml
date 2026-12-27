@@ -1,0 +1,43 @@
+# expect-error: additional properties 'method' not allowed
+vilna-service:
+  name: website
+  image:
+    repository: ghcr.io/vilnacrm-org/website
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  metrics:
+    enabled: false
+  httpRoute:
+    enabled: true
+    parentRefs:
+      - name: edge
+        namespace: edge
+    hostnames:
+      - vilnacrmtest.com
+    rules:
+      - port: http
+  canary:
+    trafficRouting:
+      enabled: true
+    steps:
+      - setWeight: 20
+      - analysis: &analysis
+          templates:
+            - templateName: error-rate
+            - templateName: latency-p95
+            - templateName: restarts
+            - templateName: content-smoke
+      - setWeight: 50
+      - analysis: *analysis
+  analysis:
+    enabled: true
+    minRequestRate: 0.5
+  syntheticLoad:
+    enabled: true
+    paths:
+      - /
+      - /swagger
+  contentSmoke:
+    enabled: true
+    marker: VilnaCRM
+    headers: [x-content-type-options]
+    method: POST

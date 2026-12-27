@@ -8,6 +8,12 @@ images:
     - alpine:3.22.8@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
     # The canary phase runs the pinned Traefik image as the website. Never in test or prod.
     - docker.io/library/traefik@sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+  # The Job of tests/fixtures/platform/admission/route-job.yaml, sent as a dry run only:
+  # no such image exists.
+  routes:
+    images:
+      - ghcr.io/vilnacrm-org/api-gateway-service@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    command: [gateway-routes, apply]
 kafkaTenant:
   enabled: true
 hygiene:

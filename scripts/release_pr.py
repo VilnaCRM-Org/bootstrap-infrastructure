@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from _flag_change import FLAG_PATHS, requires_flags_lint
 from _release_change import Change, ChangeError
 from _release_http import GitHub, HttpError, Manifest, Registry, default_opener
 from _release_origin import PROD_BRANCH, PROTECTED, Origin
@@ -48,6 +49,8 @@ from release_record import (
 )
 
 TENANTS_DIR = "platform/tenancy/tenants"
+# A tenant whose repository has another name, as in platform_services.py.
+REPOSITORIES = {"api-gateway": "api-gateway-service"}
 IMAGE_PREFIX = "ghcr.io/vilnacrm-org"
 SEARCH_DEPTH = 50
 BRANCH_PREFIX = "release/"
@@ -118,8 +121,9 @@ class Plan:
 
 
 def catalog_services(root: Path) -> list[str]:
-    """Return the services that may be released: the stems of the tenant catalog."""
-    names = sorted(item.stem for item in (root / TENANTS_DIR).glob("*.yaml"))
+    """Return the services that may be released: the repositories of the tenants."""
+    tenants = (item.stem for item in (root / TENANTS_DIR).glob("*.yaml"))
+    names = sorted(REPOSITORIES.get(name, name) for name in tenants)
     if not names or not all(SERVICE_RE.fullmatch(name) for name in names):
         raise RefusedError("the tenant catalog is empty or holds an invalid name")
     return names
@@ -354,6 +358,8 @@ class Publisher:
     auto_merge: bool = False
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
+    # Name the checks of the released commit in the pull request (S36.1).
+    link_checks: bool = False
 
     def open(self, plan: Plan) -> str:
         """Open the release pull request; return what was done."""
@@ -399,8 +405,8 @@ class Publisher:
             text
             for text, there in (
                 ("the rules of main", MAIN_RULES <= {item["type"] for item in main}),
-                (f"the required check {RELEASE_CHECK[0]}", _requires_check(main)),
-                ("the review of code by a person", _requires_person(main)),
+                (f"the required check {RELEASE_CHECK[0]}", requires_check(main)),
+                ("the review of code by a person", requires_person(main)),
                 ("rules of main that bind the App", self._binds_app(repo, main)),
                 ("the rules of release/*", self._has(repo, branch, BRANCH_RULES)),
                 (
@@ -535,11 +541,18 @@ class Publisher:
                 "title": title,
                 "head": branch,
                 "base": "main",
-                "body": _body(record, stale),
+                "body": _body(record, stale) + self._checks(repo, record),
                 "maintainer_can_modify": False,
             },
         )
         return int(created["number"])
+
+    def _checks(self, repo: str, record: ReleaseRecord) -> str:
+        """Return the link to the quality target and the publish of the commit."""
+        if not self.link_checks:
+            return ""
+        page = f"https://github.com/{repo}/commit/{record.source_sha}/checks"
+        return f"\nThe quality target and the publish of the commit: {page}\n"
 
     def _verify(self, repo: str, number: int, base: str, record: ReleaseRecord) -> str:
         """Return the head; close the pull request unless it is exactly the release.
@@ -581,7 +594,7 @@ class Publisher:
                 self._close(repo, item["number"], item["head"]["ref"], reason)
 
 
-def _requires_check(rules: Sequence[Any]) -> bool:
+def requires_check(rules: Sequence[Any]) -> bool:
     """Return whether a merge needs the release check, as GitHub Actions reports it."""
     return RELEASE_CHECK in {
         (check["context"], check.get("integration_id"))
@@ -591,16 +604,31 @@ def _requires_check(rules: Sequence[Any]) -> bool:
     }
 
 
-def _requires_person(rules: Sequence[Any]) -> bool:
-    """Return whether a person must approve every file but ``release.yaml``."""
+def requires_person(rules: Sequence[Any], flags: bool = False) -> bool:
+    """Return whether a person must approve every file but ``release.yaml``.
+
+    Where ``flags-lint`` is required, the flag files may be excepted too: it lets the
+    App write nothing but a kill (S37.13). With ``flags`` they must be excepted.
+    """
+    allowed = [] if flags else [[RELEASE_PATH]]
+    if requires_flags_lint(rules):
+        allowed.append([RELEASE_PATH, *FLAG_PATHS.values()])
+    excepted = [sorted(f"!{path}" for path in paths) for paths in allowed]
     return any(
-        reviewer["minimum_approvals"] > 0
-        and ALL_FILES <= set(reviewer["file_patterns"])
-        and [item for item in reviewer["file_patterns"] if item.startswith("!")]
-        == [f"!{RELEASE_PATH}"]
+        _covers(reviewer, excepted)
         for rule in rules
         if rule["type"] == "pull_request"
         for reviewer in rule["parameters"].get("required_reviewers") or []
+    )
+
+
+def _covers(reviewer: Mapping[str, Any], excepted: Sequence[Sequence[str]]) -> bool:
+    """Return whether an approval is needed for all files but one list of exceptions."""
+    patterns = reviewer["file_patterns"]
+    return (
+        reviewer["minimum_approvals"] > 0
+        and ALL_FILES <= set(patterns)
+        and sorted(item for item in patterns if item.startswith("!")) in excepted
     )
 
 
@@ -644,6 +672,7 @@ def _parser() -> argparse.ArgumentParser:
     opening.add_argument("--plan", type=Path, required=True)
     opening.add_argument("--bot", required=True)
     opening.add_argument("--auto-merge", default="")
+    opening.add_argument("--link-checks", default="")
     return parser
 
 
@@ -746,7 +775,12 @@ def _dispatch(
     if not github.token:
         raise RefusedError("GH_TOKEN is not set")
     if args.command == "open":
-        publisher = Publisher(github, args.bot, args.auto_merge == "true")
+        publisher = Publisher(
+            github,
+            args.bot,
+            args.auto_merge == "true",
+            link_checks=args.link_checks == "true",
+        )
         text = args.plan.read_text(encoding="utf-8")
         print(publisher.open(Plan(**unseal(text, env, time.time()))))
         return

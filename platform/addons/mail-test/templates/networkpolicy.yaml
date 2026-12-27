@@ -1,0 +1,31 @@
+{{- if .Values.enabled }}
+# Only pods of the test namespaces of the services that have the label of the egress class
+# `mail` reach the catcher, and it reaches nothing, so no mail can leave the cluster. The
+# API shows the mails of all services to each of these pods. Kubelet probes come from the
+# node, which kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mailpit
+  labels:
+    {{- include "mail-test.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              vilna.io/tier: service
+              vilna.io/env: test
+          podSelector:
+            matchLabels:
+              vilna.io/egress-mail: "true"
+      ports:
+        - protocol: TCP
+          port: 1025
+        - protocol: TCP
+          port: 8025
+{{- end }}

@@ -1,0 +1,17 @@
+# expect-error: at '/routeRegister/audience'
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  routeRegister:
+    enabled: true
+    image:
+      repository: ghcr.io/vilnacrm-org/api-gateway-service
+      digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    command: [gateway-routes, apply]
+    audience: https://kubernetes.default.svc
+    routes:
+      service: user-service
+      routes:
+        - {path: /api/users, methods: [GET, POST]}

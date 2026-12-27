@@ -125,6 +125,46 @@ CACHE_ACTION_PARAMETERS = {
     "immutable": {"operation": "remove"},
     "maxAge": {"operation": "remove"},
 }
+# Issues 689, 690 and 694: exact copies of the rules of ``_edge_guard.py`` and
+# ``_edge_cdn.py`` in pulumi/clusters, which no committed stack turns on yet.
+CUSTOM_PHASE = "http_request_firewall_custom"
+RATE_PHASE = "http_ratelimit"
+CDN_PHASE = "http_request_cache_settings"
+PROTECTION_SWITCHES = ("countryBlock", "probeBlock", "rateLimit")
+COUNTRY_EXPRESSION = '(ip.src.country in {"RU"})'
+PROBE_EXPRESSION = (
+    '(starts_with(lower(http.request.uri.path), "/.env")'
+    ' or starts_with(lower(http.request.uri.path), "/.git/")'
+    ' or starts_with(lower(http.request.uri.path), "/wp-login.php")'
+    ' or starts_with(lower(http.request.uri.path), "/wp-admin/")'
+    ' or starts_with(lower(http.request.uri.path), "/xmlrpc.php")'
+    ' or lower(url_decode(http.request.uri.query)) contains "union select"'
+    ' or lower(url_decode(http.request.uri.query)) contains "union all select"'
+    " or lower(url_decode(http.request.uri.query)) contains \"' or '1'='1\""
+    ' or lower(url_decode(http.request.uri.query)) contains "<script"'
+    ' or lower(url_decode(http.request.uri.query)) contains "../../"'
+    ' or lower(url_decode(http.request.uri.query)) contains "/etc/passwd")'
+)
+RATE_EXPRESSION = 'starts_with(http.request.uri.path, "/")'
+RATE_LIMIT = {
+    "characteristics": ["ip.src", "cf.colo.id"],
+    "period": 10,
+    "requestsPerPeriod": 333,
+    "mitigationTimeout": 10,
+}
+CDN_STATIC_PARAMETERS = {
+    "cache": True,
+    "edgeTtl": {"mode": "respect_origin"},
+    "browserTtl": {"mode": "respect_origin"},
+    "serveStale": {"disableStaleWhileUpdating": False},
+}
+CDN_UNCACHED_PARAMETERS = {"cache": False}
+# Phase -> the stack config object that declares it.
+EXACT_PHASES: dict[str, str] = {
+    CUSTOM_PHASE: "edgeProtection",
+    RATE_PHASE: "edgeProtection",
+    CDN_PHASE: "edgeCdn",
+}
 EDGE_TLS_TYPES = frozenset({ZONE_SETTING_TYPE, RULESET_TYPE})
 R2_TYPES = frozenset({R2_BUCKET_TYPE, R2_LIFECYCLE_TYPE, R2_LOCK_TYPE})
 ZERO_TRUST_TYPES = frozenset(
@@ -191,6 +231,23 @@ ZT_TEAM_DOMAIN = re.compile(
     r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 )
 EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
+# Issue 774: the public mail records of ``pulumi/clusters/_mail.py``. They are the only
+# records that are not a proxied CNAME to a tunnel; ``check_zero_trust`` compares the
+# values with the committed config.
+MAIL_RELAY = "brevo"
+MAIL_VERIFICATION = re.compile(r"brevo-code:[0-9a-f]{32}")
+MAIL_DKIM_TARGET = re.compile(r"([a-z0-9][a-z0-9-]{0,62}\.){1,6}brevo\.com")
+MAIL_DMARC_POLICIES = ("none", "quarantine", "reject")
+MAIL_SPF = "v=spf1 include:spf.brevo.com ~all"
+MAIL_DMARC = "v=DMARC1; p={policy}; rua=mailto:rua@dmarc.brevo.com"
+MAIL_SETTING_KEYS = frozenset({"enabled", "relay", "verification", "dkim", "dmarc"})
+MAIL_RECORD_TYPES = {
+    "mail-dns-spf": "TXT",
+    "mail-dns-verification": "TXT",
+    "mail-dns-dkim-1": "CNAME",
+    "mail-dns-dkim-2": "CNAME",
+    "mail-dns-dmarc": "TXT",
+}
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
 UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
@@ -258,6 +315,10 @@ ATTACH_KEY = f"{CONFIG_NAMESPACE}:firewallAttach"
 ZERO_TRUST_KEY = f"{CONFIG_NAMESPACE}:zeroTrust"
 EDGE_TLS_KEY = f"{CONFIG_NAMESPACE}:edgeTls"
 EDGE_CACHE_KEY = f"{CONFIG_NAMESPACE}:edgeCache"
+EDGE_PROTECTION_KEY = f"{CONFIG_NAMESPACE}:edgeProtection"
+EDGE_CDN_KEY = f"{CONFIG_NAMESPACE}:edgeCdn"
+API_AUDIT_KEY = f"{CONFIG_NAMESPACE}:apiAudit"
+MAIL_KEY = f"{CONFIG_NAMESPACE}:mail"
 ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -937,6 +998,15 @@ class StackNode:
 
 
 @dataclass(frozen=True)
+class MailConfig:
+    """The public DNS values of the mail relay in one committed stack file."""
+
+    verification: str
+    dkim: tuple[str, str]
+    dmarc: str
+
+
+@dataclass(frozen=True)
 class StackConfig:
     """The non-secret config of one committed ``Pulumi.<stack>.yaml`` file."""
 
@@ -959,6 +1029,14 @@ class StackConfig:
     edge_tls_enabled: bool = False
     edge_cache_enabled: bool = False
     edge_cache_app: bool = False
+    # Rule switches of ``edgeProtection`` in the order of PROTECTION_SWITCHES, and
+    # the rule switch of ``edgeCdn`` in mode cloudflare; None declares nothing.
+    edge_protection: tuple[bool, bool, bool] | None = None
+    edge_cdn: bool | None = None
+    # ``apiAudit`` (issue 698): the audit log of the API server of a reinstalled node.
+    api_audit: bool = False
+    # ``mail`` (issue 774); None while its switch is off or a value is a placeholder.
+    mail: MailConfig | None = None
     cluster_rebuild: int | None = None
     # Declared public host keys (issue 416) in the program's fixed order; empty
     # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
@@ -1250,6 +1328,10 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_tls_enabled=_edge_tls_enabled(config),
         edge_cache_enabled=_edge_cache_enabled(config),
         edge_cache_app=_edge_cache_app(config),
+        edge_protection=_edge_protection(config, label),
+        edge_cdn=_edge_cdn(config, label),
+        api_audit=_api_audit(config, label),
+        mail=_parse_mail(config, label),
         cluster_rebuild=_parse_rebuild(config, stack, label),
         **_parse_public_hosts(config, stack, label),
         **_parse_status_page(config, stack, label),
@@ -1515,6 +1597,103 @@ def _edge_cache_app(config: Mapping[str, Any]) -> bool:
         and isinstance(edge_cache, Mapping)
         and edge_cache.get("app") is True
     )
+
+
+def _edge_protection(
+    config: Mapping[str, Any], label: str
+) -> tuple[bool, bool, bool] | None:
+    """Return the three rule switches; refuse any other shape, as the program does."""
+    raw = config.get(EDGE_PROTECTION_KEY)
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, Mapping)
+        or set(raw) != set(PROTECTION_SWITCHES)
+        or not all(isinstance(value, bool) for value in raw.values())
+    ):
+        raise GuardInputError(
+            f"{label} edgeProtection must hold exactly the booleans "
+            f"{PROTECTION_SWITCHES}"
+        )
+    return (raw["countryBlock"], raw["probeBlock"], raw["rateLimit"])
+
+
+def _edge_cdn(config: Mapping[str, Any], label: str) -> bool | None:
+    """Return the rule switch in mode cloudflare; None when unset or mode none."""
+    raw = config.get(EDGE_CDN_KEY)
+    if raw is None:
+        return None
+    if (
+        not isinstance(raw, Mapping)
+        or set(raw) != {"mode", "enabled"}
+        or raw["mode"] not in ("none", "cloudflare")
+        or not isinstance(raw["enabled"], bool)
+    ):
+        raise GuardInputError(
+            f"{label} edgeCdn must hold mode (none or cloudflare) and the boolean "
+            "enabled"
+        )
+    return raw["enabled"] if raw["mode"] == "cloudflare" else None
+
+
+def _api_audit(config: Mapping[str, Any], label: str) -> bool:
+    """Return the ``apiAudit`` switch; Pulumi may store a boolean as a string."""
+    raw = config.get(API_AUDIT_KEY, False)
+    if isinstance(raw, bool):
+        return raw
+    if raw in ATTACH_STRINGS:
+        return raw == "true"
+    raise GuardInputError(f"{label} {API_AUDIT_KEY} must be true or false")
+
+
+def _mail_values(raw: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the verification code and both DKIM targets, or none if not a pair."""
+    dkim = raw.get("dkim")
+    if not isinstance(dkim, list) or len(dkim) != 2:
+        return ()
+    return (raw.get("verification"), *dkim)
+
+
+def _mail_ready(raw: Mapping[str, Any]) -> bool:
+    """Return True when the switch is on and every value is committed."""
+    values = _mail_values(raw)
+    return (
+        raw.get("enabled") is True
+        and bool(values)
+        and all(_is_committed(item) for item in values)
+    )
+
+
+def _parse_mail(config: Mapping[str, Any], label: str) -> MailConfig | None:
+    """Return the mail records of the stack (issue 774), or None while it is off.
+
+    Mirrors the program: only ``enabled: true`` counts, and a missing or a
+    placeholder value declares nothing. Any other value must have its exact form.
+    """
+    raw = config.get(MAIL_KEY)
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or set(raw) - MAIL_SETTING_KEYS:
+        raise GuardInputError(
+            f"{label} mail must be an object with only {sorted(MAIL_SETTING_KEYS)}"
+        )
+    if not _mail_ready(raw):
+        return None
+    policy = raw.get("dmarc")
+    if raw.get("relay") != MAIL_RELAY or policy not in MAIL_DMARC_POLICIES:
+        raise GuardInputError(
+            f"{label} mail.relay must be {MAIL_RELAY} and mail.dmarc one of "
+            f"{', '.join(MAIL_DMARC_POLICIES)}"
+        )
+    code, *targets = _mail_values(raw)
+    if not MAIL_VERIFICATION.fullmatch(code) or not all(
+        MAIL_DKIM_TARGET.fullmatch(target) for target in targets
+    ):
+        raise GuardInputError(
+            f"{label} mail.verification must be brevo-code:<32 hex digits> and "
+            "each mail.dkim target a name below brevo.com"
+        )
+    return MailConfig(code, (targets[0], targets[1]), str(policy))
 
 
 def _optional_string(value: object) -> str | None:
@@ -1883,10 +2062,24 @@ def canonical_rules(rules: object) -> str:
     return json.dumps(_normalized(rules), sort_keys=True, default=str)
 
 
+def _mail_shape_findings(urn: str, values: Mapping[str, Any]) -> list[str]:
+    """Require the fixed type of a mail record, and that it is not proxied."""
+    kind = MAIL_RECORD_TYPES[resource_name(urn)]
+    if values.get("type") == kind and values.get("proxied") is False:
+        return []
+    return [f"{urn} mail record must be a {kind} with proxied false"]
+
+
 def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host."""
+    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host.
+
+    A mail record (issue 774) has a fixed name and type instead and is never proxied;
+    ``check_zero_trust`` compares its values with the committed config.
+    """
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
+    if resource_name(urn) in MAIL_RECORD_TYPES:
+        return _mail_shape_findings(urn, values)
     findings = []
     if values.get("type") != "CNAME":
         findings.append(
@@ -1993,18 +2186,28 @@ def _cache_rule_findings(rules: object, urn: str) -> list[str]:
 
 
 def _ruleset_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a zone ruleset of the managed-WAF or cache phase, exact rule."""
+    """Require a zone ruleset of a known phase with its exact rule.
+
+    The rules of the phases in ``EXACT_PHASES`` depend on the committed switches, so
+    ``_exact_rule_findings`` compares them.
+    """
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
     findings = []
     if values.get("kind") != "zone":
         findings.append(f"{urn} ruleset kind must be 'zone'")
     cache = values.get("phase") == CACHE_PHASE
-    if values.get("phase") != WAF_PHASE and not cache:
-        findings.append(f"{urn} ruleset phase must be {WAF_PHASE!r} or {CACHE_PHASE!r}")
+    exact = str(values.get("phase")) in EXACT_PHASES
+    if values.get("phase") != WAF_PHASE and not cache and not exact:
+        findings.append(
+            f"{urn} ruleset phase must be {WAF_PHASE!r}, {CACHE_PHASE!r} or one of "
+            f"{list(EXACT_PHASES)}"
+        )
     if values.get("accountId") is not None:
         findings.append(f"{urn} ruleset must not set accountId; it is zone scoped")
     rules = values.get("rules")
+    if exact:
+        return findings
     if cache:
         findings.extend(_cache_rule_findings(rules, urn))
     else:
@@ -2077,6 +2280,75 @@ def check_preview(document: object) -> GuardResult:
     return GuardResult("preview", tuple(findings))
 
 
+def _block_rule(
+    expression: str, enabled: bool, **more: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Return one exact block rule."""
+    rule = {"action": "block", "expression": expression, "enabled": enabled}
+    return {**rule, **more}
+
+
+def _exact_rules(phase: object, config: StackConfig) -> list[dict[str, Any]] | None:
+    """Return the exact rules of a phase of ``EXACT_PHASES``; None if it is off."""
+    if phase == CDN_PHASE:
+        if config.edge_cdn is None:
+            return None
+        zone = str(config.zone_name)
+        static = (
+            f'((http.host in {{"{zone}" "www.{zone}"}} and '
+            f'starts_with(http.request.uri.path, "{CACHE_STATIC_PATH}")) or '
+            f'(http.host eq "app.{zone}" and '
+            f'starts_with(http.request.uri.path, "{CACHE_APP_STATIC_PATH}")))'
+        )
+        uncached = f'(http.host in {{"api.{zone}" "shadow-api.{zone}" "flags.{zone}"}})'
+        return [
+            {
+                "action": "set_cache_settings",
+                "actionParameters": parameters,
+                "expression": expression,
+                "enabled": config.edge_cdn,
+            }
+            for parameters, expression in (
+                (CDN_STATIC_PARAMETERS, static),
+                (CDN_UNCACHED_PARAMETERS, uncached),
+            )
+        ]
+    if config.edge_protection is None:
+        return None
+    country, probe, rate = config.edge_protection
+    if phase == RATE_PHASE:
+        return [_block_rule(RATE_EXPRESSION, rate, ratelimit=RATE_LIMIT)]
+    return [
+        _block_rule(COUNTRY_EXPRESSION, country),
+        _block_rule(PROBE_EXPRESSION, probe),
+    ]
+
+
+def _same_json(left: object, right: object) -> bool:
+    """Compare as JSON text: ``True`` is not 1 and 10 is not 10.0."""
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+def _exact_rule_findings(
+    values: Mapping[str, Any], config: StackConfig, urn: str
+) -> list[str]:
+    """Compare every rule of an ``EXACT_PHASES`` ruleset, but for its description."""
+    rules = values.get("rules")
+    got = [
+        {key: value for key, value in _normalized(rule).items() if key != "description"}
+        if isinstance(rule, Mapping)
+        else rule
+        for rule in (rules if isinstance(rules, list) else [])
+    ]
+    wanted = _exact_rules(values.get("phase"), config)
+    if _same_json(got, wanted) and not _key_collisions(rules):
+        return []
+    return [
+        f"{urn} rules of phase {values.get('phase')!r} differ from the committed "
+        f"switches of stack {config.stack}; they must be exactly {wanted!r}"
+    ]
+
+
 def _wanted_expressions(values: Mapping[str, Any], config: StackConfig) -> list[str]:
     """Return the exact rule expressions, in order, of the phase and the zone."""
     if values.get("phase") != CACHE_PHASE:
@@ -2128,30 +2400,33 @@ def _edge_step_findings(step: Mapping[str, Any], config: StackConfig) -> list[st
         ]
     if step_state(step).get("type") != RULESET_TYPE:
         return []
+    if str(values.get("phase")) in EXACT_PHASES:
+        return _exact_rule_findings(values, config, urn)
     return _ruleset_expression_findings(values, config, urn)
 
 
-def _is_cache_step(step: Mapping[str, Any]) -> bool:
-    """Return True for a Ruleset step of the cache response phase."""
+def _ruleset_phase(step: Mapping[str, Any]) -> object:
+    """Return the phase of a Ruleset step, None for any other type."""
     inputs = step_state(step).get("inputs")
-    phase = inputs.get("phase") if isinstance(inputs, Mapping) else None
-    return step_state(step).get("type") == RULESET_TYPE and phase == CACHE_PHASE
+    if step_state(step).get("type") != RULESET_TYPE or not isinstance(inputs, Mapping):
+        return None
+    return inputs.get("phase")
 
 
-def _edge_switch_name(step: Mapping[str, Any]) -> str:
-    """Return the config object that gates this edge step."""
-    return "edgeCache" if _is_cache_step(step) else "edgeTls"
-
-
-def _edge_switch_on(step: Mapping[str, Any], config: StackConfig) -> bool:
-    """Return True when the committed switch of this edge step is on."""
-    if _is_cache_step(step):
-        return config.edge_cache_enabled
-    return config.edge_tls_enabled
+def _edge_switch_problem(step: Mapping[str, Any], config: StackConfig) -> str:
+    """Return why the committed switch of this edge step is off, or ``""``."""
+    phase = str(_ruleset_phase(step))
+    if phase in EXACT_PHASES:
+        off = _exact_rules(phase, config) is None
+        name = EXACT_PHASES[phase]
+        return f"{name} does not declare the phase {phase!r}" if off else ""
+    if phase == CACHE_PHASE:
+        return "" if config.edge_cache_enabled else "edgeCache.enabled is not true"
+    return "" if config.edge_tls_enabled else "edgeTls.enabled is not true"
 
 
 def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
-    """Require the edgeTls or edgeCache switch and the committed zone and hosts.
+    """Require the switch of the edge resource and the committed zone and hosts.
 
     Applies to every non-destructive, non-read step of a ZoneSetting or Ruleset
     (create, update and import); destructive steps are refused by
@@ -2163,10 +2438,10 @@ def check_edge_tls(document: object, config: StackConfig) -> GuardResult:
             continue
         if step.get("op") in DESTRUCTIVE_OPS or step.get("op") in SAME_OR_READ_OPS:
             continue
-        if not _edge_switch_on(step, config):
+        problem = _edge_switch_problem(step, config)
+        if problem:
             findings.append(
-                f"{step_urn(step)} changes an edge resource while "
-                f"{_edge_switch_name(step)}.enabled is not true in the "
+                f"{step_urn(step)} changes an edge resource while {problem} in the "
                 f"committed config of stack {config.stack}"
             )
             continue
@@ -2204,8 +2479,8 @@ ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT})
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
-    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, accessGithubTeam "
-    "and the declared nodes)"
+    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, "
+    "accessGithubTeam, mail and the declared nodes)"
 )
 
 
@@ -2534,6 +2809,36 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
     return expected
 
 
+def mail_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
+    """Return the DNS records that the committed ``mail`` object declares."""
+    if config.mail is None or not (
+        _is_committed(config.zone_id) and _is_committed(config.zone_name)
+    ):
+        return {}
+    zone, mail = config.zone_name, config.mail
+    dmarc = MAIL_DMARC.format(policy=mail.dmarc)
+    records = {
+        "mail-dns-spf": (zone, f'"{MAIL_SPF}"'),
+        "mail-dns-verification": (zone, f'"{mail.verification}"'),
+        "mail-dns-dkim-1": (f"brevo1._domainkey.{zone}", mail.dkim[0]),
+        "mail-dns-dkim-2": (f"brevo2._domainkey.{zone}", mail.dkim[1]),
+        "mail-dns-dmarc": (f"_dmarc.{zone}", f'"{dmarc}"'),
+    }
+    return {
+        (DNS_RECORD_TYPE, key): _Expected(
+            {
+                "zoneId": config.zone_id,
+                "name": name,
+                "type": MAIL_RECORD_TYPES[key],
+                "ttl": 1,
+                "proxied": False,
+                "content": content,
+            }
+        )
+        for key, (name, content) in records.items()
+    }
+
+
 def _normalized(value: object) -> Any:
     """Return the value with every mapping key in camelCase and nulls dropped.
 
@@ -2843,11 +3148,13 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     computed value (``tunnel.id.apply(lambda _: "<other id>")``) is caught by
     review of the program diff on first-enable and add-node applies, and by the
     next preview, which compares the ``same`` step with literal ids.
-    Destructive steps are refused by ``check_preview``. The record of the uptime page
-    holds the committed id of the tunnel of the test stack; the preview of that stack
-    compares the id with the real tunnel, and ``check_nodes`` compares both files.
+    Destructive steps are refused by ``check_preview``. The mail records of
+    ``mail_expected`` (issue 774) are part of the same exact set. The record of the
+    uptime page holds the committed id of the tunnel of the test stack; the preview of
+    that stack compares the id with the real tunnel, and ``check_nodes`` compares both
+    files.
     """
-    expected = zero_trust_expected(config)
+    expected = {**zero_trust_expected(config), **mail_expected(config)}
     steps = [
         step
         for step in preview_steps(document)
