@@ -45,7 +45,7 @@ The gate of a story does not look at its own "Depends on" line.
    ```
 
 `issueOpen` follows the issue on GitHub. An issue that was closed after a check against `main` makes its story `done`; the closing
-comment is the evidence. After a merge, look for texts that still name the pull request as open, also in `phase-gates.json`,
+comment is the evidence. The issue of a dropped story closes as "not planned": the story stays `dropped`, only `issueOpen` becomes `false`. After a merge, look for texts that still name the pull request as open, also in `phase-gates.json`,
 `p0-records.md` and `backlog-triage.json`.
 
 ## When a phase ends

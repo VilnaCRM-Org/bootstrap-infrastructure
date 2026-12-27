@@ -311,6 +311,18 @@ def test_a_name_of_aws_iam_is_a_mention(text: str) -> None:
     assert close_out.REFERENCE.search(text)
 
 
+@pytest.mark.parametrize(
+    "name", ["EC2_INSTANCE_ID", "EBS_VOLUME_ID", "SES_SMTP_HOST", "ACM_CERTIFICATE_ARN"]
+)
+def test_a_service_inside_a_setting_is_a_mention(name: str) -> None:
+    assert close_out.REFERENCE.search(name)
+
+
+@pytest.mark.parametrize("text", ["9ec29904bc", "4d50ebs1", "sessions", "acme"])
+def test_a_checksum_or_a_word_is_no_mention_of_a_service(text: str) -> None:
+    assert close_out.REFERENCE.search(text) is None
+
+
 @pytest.mark.parametrize(("limit", "code"), [(2, 0), (1, 1), (None, 1)])
 def test_a_pull_request_may_not_add_to_an_open_file(
     tmp_path: Path, limit: int | None, code: int

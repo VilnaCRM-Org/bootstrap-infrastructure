@@ -41,7 +41,8 @@ With `--warn` only KU002 and KU003 are warnings; the others fail.
 
 6. Upgrade prod one server after the other.
 7. When every server of prod is `Ready` with the new version, write `prod.done` in a pull request at once. An upgrade writes
-   no boot report, so without this day the plan refuses to join a reinstalled server (RI016). After a way back to the
+   no boot report, so without this day the plan refuses to join a reinstalled server (RI016). A lost server may be missing only when its node is
+   deleted and it comes back only by a reinstall ([why](runbooks/k3s-upgrade.md#a-server-is-lost-in-the-middle-of-the-upgrade)). After a way back to the
    old version, take the whole `prod` of this version out **before the pin is raised again**.
 
 The script reads and changes no cluster. The commands for a server are in

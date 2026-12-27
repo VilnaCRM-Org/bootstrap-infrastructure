@@ -57,7 +57,7 @@ starts elsewhere. That is one more reason not to wait for the 6 minutes.
 
 6. Check the site: `make edge-tls-probe HOST=vilnacrm.com WAF=1`.
 7. Server back, or lost for good? Continue below. Until then prod has no reserve: **do not restart, upgrade or drain
-   another server.**
+   another server.** The one exception is in [Upgrade k3s](k3s-upgrade.md#a-server-is-lost-in-the-middle-of-the-upgrade).
 
 **The taint was set and the server still runs?** Remove it at once, and look for two running copies of a pod:
 
@@ -69,6 +69,9 @@ kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExec
 
 Start it in the panel, wait until `kubectl get nodes` shows it `Ready`, then remove the taint with the command above. It
 stays on the node otherwise, and no pod starts there. etcd catches up by itself.
+
+**Its node was deleted, or `prod.done` was written while it was away?** Do not start it. It may have an old k3s:
+[replace it](#replace-the-server).
 
 ## Replace the server
 

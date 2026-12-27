@@ -107,6 +107,31 @@ and etcd needs two of three.
 **When all three run the new version,** write `prod.done` into [the record](../k3s-upgrades.md) in a pull request on the same
 day. Until it is merged, a lost server cannot join again.
 
+**A server is lost in the middle?** Stop the upgrade and go on with [the section below](#a-server-is-lost-in-the-middle-of-the-upgrade).
+
+## A server is lost in the middle of the upgrade
+
+Prod has no reserve then: do not restart, upgrade or drain another server ([node loss](node-loss.md)). First bring the third server back.
+
+- **It starts again with its disk:** wait until all three are `Ready`, then go on with the upgrade, also of this server.
+- **It is lost for good:** delete its node (step 1 of [Replace the server](node-loss.md#replace-the-server)). How it joins again (the
+  steps after that) depends on what the two others run (`kubectl get nodes`):
+
+| The two others run | Do |
+| --- | --- |
+| Both the old version | Revert the pull request of the pin, join the server, then start again with section 1 |
+| Both the new version | Write `prod.done`, then join the server with the new version |
+| One the old, one the new | No version can join (RI016). See below |
+
+**One old and one new:** the only way to a third server is to upgrade the last old one, and that is the one exception from the rule above.
+The owner decides it, because etcd has no majority while k3s restarts there: the API is away for some minutes, and running pods go on. If
+that server does not come back, only the [way back of the whole cluster](#way-back) is left. First delete the lost node, so that it does not
+count. Do section 2 **without the drain** in step 2, then write `prod.done` and join the server. Nobody has drilled this case.
+
+**Write `prod.done` without the lost server only when it cannot come back with its old disk:** its node is deleted, the Contabo panel shows it as
+stopped, and it comes back only by a reinstall. The plan takes the version in the record for every other server, so an old server that comes back
+would be taken for a new one.
+
 ## Way back
 
 **One server does not come back, the other two work.** Do not touch the others. The kubelet of the server is down, so this
@@ -129,6 +154,12 @@ you had not upgraded keeps its binary; one whose kept binary has another version
 `pre-upgrade-<old version>-<node>-<unix time>` of the first server that you upgraded. **Everything that changed in the
 cluster after that snapshot is lost.** Argo CD brings back what is in git.
 
+**A server that was reinstalled after the upgrade has no old binary,** so `--previous-binary` is refused there. Do the restore on a server that was
+upgraded, not reinstalled. After it, [replace](node-loss.md#replace-the-server) the reinstalled one once more in place of step 8, when the
+pull request below is merged: it gets the old version, and with it a boot report that is right again. **Were two or three servers
+reinstalled since the upgrade?** Then the plan refuses this join, because the report of the other one still names the new version (RI016), or no server has the
+old binary. [Rebuild from git](../k3s-node-bootstrap.md#rebuilding-the-main-cluster) instead.
+
 Then revert the pull request of section 1, and take the whole `prod` of the new version out of the record **in the same pull request**.
 Otherwise the plan believes that the servers run the new version as soon as the pin is raised again.
 
@@ -140,7 +171,8 @@ one with `prod.done` in [the record](../k3s-upgrades.md). So a lost prod server 
 - **From the merge of the pin until prod is upgraded,** also during the two weeks of waiting. Remedy: revert the pull request
   of the pin, join the server, then merge the pin again.
 - **After prod is upgraded, until `prod.done` is written.** Remedy: write it, but only when `kubectl get nodes` shows the new
-  version for every server that is left. If a server was lost in the middle of the upgrade, first upgrade the others.
+  version for every other server and the lost one cannot come back with its old disk.
+- **When a server was lost in the middle of the upgrade.** Remedy: [the section above](#a-server-is-lost-in-the-middle-of-the-upgrade).
 
 Test is not affected, because its one server is always an `init`.
 

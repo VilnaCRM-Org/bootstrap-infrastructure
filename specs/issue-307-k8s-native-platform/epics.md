@@ -6815,7 +6815,7 @@ As an SRE, I want load tests and a Citus run for the new tables, so that the fea
 - **Decision:** P-D2 (decided 2026-12-07): D3 becomes (b): frontend pull-request previews in the test cluster, at most 3 at once, 72 hour TTL (ADR-28).
 - **Decision:** P-D3 to P-D6, P-D8 to P-D10 (decided 2026-12-07): log archive, Slack, Perses, three CD test-gate layers, immutable backup copy, stateful prune safety and the account baseline (ADR-29 to ADR-36).
 - **Open item:** P-D7 is settled in favour of HA (ADR-45); the single EU site and the shared cluster stay with the owner. S36.44 records RTO and RPO per service and the owner signs before any flag goes above 5 percent.
-- **Closed on 2026-12-27, S36.41 is dropped:** S36.41 (a reviewer on prod promotion) conflicts with automatic promotion; the default is user-service and api-gateway-service only and the owner decides the final set.
+- **Closed on 2026-12-27, S36.41 is dropped:** S36.41 (a reviewer on prod promotion) conflicts with automatic promotion. No service has a reviewer on prod promotion.
 
 ### S36.1 Publish precondition: the declared quality target on the exact commit
 
