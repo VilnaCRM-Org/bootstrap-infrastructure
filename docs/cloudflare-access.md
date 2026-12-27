@@ -514,6 +514,8 @@ enables it. The object is `zeroTrust.publicHosts` in the stack file:
 Two more keys, `standInFor` in the test stack and `standInTunnel` in the prod stack, let the test
 cluster answer for a lost prod site. They are unset in normal times: [Site loss](runbooks/site-loss.md).
 
+`apiLogin` belongs to the test stack only: [The host api](#the-host-api).
+
 Any other key under `publicHosts` (a typo such as `host`, or the removed
 `importIds`) is refused by the program and the guard, also while the switches
 are off. There is no import path: the preview and plan jobs run with the R2
@@ -558,7 +560,7 @@ Issue #413. The code, the guard and the tests know these hosts, but no stack fil
 them, so they have no record and do not resolve. A unit test refuses them in a stack file:
 the pull request that opens one changes that test too. Open a host only when:
 
-- **`api`:** the gateway runs behind a route of the edge.
+- **`api`:** the gateway runs behind a route of the edge, and the steps of [The host api](#the-host-api) are done.
 - **`shadow-api`:** as `api`, and the gateway checks the shadow token, answers with
   `Cache-Control: no-store`, and Cloudflare bypasses the cache for the host (S37.8).
 - **`flags`:** the flag relay runs behind a route of the edge (S9.6).
@@ -578,8 +580,8 @@ What a host answers after the apply, while it has no backend:
 | `flags`, an OFREP evaluation path | The same 404 from Traefik |
 | `flags`, any other path | 404 without a text, from the connector |
 
-The site probe (`contabo-site-probe.yml`) asks only the uptime page and the hosts with a page (apex, `www`, `app`), so
-the story that opens another host also adds its check.
+The site probe (`contabo-site-probe.yml`) asks the uptime page, the hosts with a page (apex, `www`, `app`) and `/version.json` of
+`api`. The story that opens `shadow-api` or `flags` also adds its check.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched.
@@ -618,6 +620,47 @@ service, path or `originRequest` key is refused; with `publicHosts` off the
 ingress config must be the bare 404. The nightly drift edge pass already
 covers `DnsRecord` and tunnel config URNs, so the new resources are checked
 without a change to the token.
+
+### The host api
+
+S16.5 and S16.11. Prepared and off in both stacks. In prod `api.vilnacrm.com` is public. In test only the team may reach
+`api.vilnacrmtest.com`, through Cloudflare Access (owner, 2026-12-26).
+
+`zeroTrust.publicHosts.apiLogin` holds exactly two keys, `enabled` and `teamDomain`. With `enabled: true` Pulumi declares
+the Access application `zt-app-api`, with the policy, login and session of the other hosts. The program and the pre-apply guard both
+refuse:
+
+- `api` in `hosts` of the test stack without this login, or with an incomplete Access configuration;
+- `apiLogin` in the prod stack, because a login there would look like protection and stop every client.
+
+The record of the host waits for the application. The tunnel rule carries the login check with the audience of exactly this
+application, so the connector refuses a request without a login even if the application disappears.
+
+**Test, two pull requests.** The guard refuses a route in the same apply that creates its application, because the
+audience is not known yet:
+
+1. `apiLogin.enabled: true`. The preview shows one create, `zt-app-api`. Approved `up`.
+2. The listener and the route of the gateway work inside ([edge](edge.md#the-host-api)). Then add `api` to `hosts`, and change the
+   unit test that refuses it there. The preview shows one create, `zt-dns-public-api`, and one update,
+   `zt-config-rehearsal-ingress`. Approved `up`.
+3. From outside, without a login, `https://api.vilnacrmtest.com/` leads to the login page of our team. The site probe asks
+   for this from then on. After the login, `/version.json` answers.
+
+**A browser client of another host cannot call the API of test.** Its request carries no login of this host, and the preflight
+request of CORS never carries one. Tests from outside that need this ask the owner first.
+
+**Prod, one pull request, only after the yes of the owner to the public name:** the listener is in prod, the gateway serves
+its reviewed list of routes, and test has worked. Read the [decision record on Coraza](../specs/issue-356-api-gateway-launch/coraza.md)
+first. Then add `api` to `hosts`. The preview shows the same two steps for `main`. After the `up`,
+[prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, take the host back**,
+because every limit per address could then be passed by.
+
+Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. Revert the listener or the
+route, and the host answers 404 without touching the other hosts. To remove the name, use the steps for a record above.
+Keep `apiLogin.enabled: true` in test as long as the record exists.
+
+While test [stands in for a lost prod site](runbooks/site-loss.md), `api.vilnacrm.com` is not served: the API of test has other data
+and a login.
 
 ## Uptime page
 
@@ -741,9 +784,9 @@ The same steps, with these differences:
 `contabo-site-probe.yml` asks every published name from outside, without a secret (issue
 392). Its schedule asks for two runs an hour; GitHub can start them late or drop some, so a
 short outage can pass unseen. The list comes from the stack files, so a new host is probed
-when its switch is merged. A served public host must answer 200, and so must `uptime.vilnacrm.com` while the test
+when its switch is merged. A served public host must answer 200, `api` on `/version.json`, and so must `uptime.vilnacrm.com` while the test
 stack has its route. A `kube-<node>`, `status` or `cluster`
-host must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
+host, and `api` in test, must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
 managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. The
 team comes from `teamDomain` of `statusPage` or `clusterView`, and it counts for every stack of the same
 Cloudflare account. After three failed tries the job opens the

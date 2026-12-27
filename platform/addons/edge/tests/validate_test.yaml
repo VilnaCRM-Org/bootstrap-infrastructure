@@ -226,3 +226,27 @@ tests:
     set: {traefik.accessLog.fields.headers.names.Cookie: redact}
     asserts:
       - failedTemplate: {errorPattern: "must not name the header Cookie"}
+  - it: the host of the API with a load that keeps the client address fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml]
+    set: {traefik: {ports: {load: {http: {middlewares: [drop-forwarded@file]}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "with the middlewares drop-forwarded@file, drop-client-address@file"}
+  - it: the host of the API without the middleware fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml]
+    set: {traefik: {providers: {file: {content: {http: {middlewares: {drop-client-address: null}}}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "needs the middleware drop-client-address"}
+  - it: the host of the API without the client address of the tunnel fails the render
+    values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml, values/no-load.yaml]
+    set: {traefik: {ports: {web: {http: {middlewares: [drop-client-address@file]}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "ports.web must keep CF-Connecting-IP in edge.mode tunnel"}
+  - it: the host of the API outside the tunnel fails while web keeps the client address
+    values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml, values/no-load.yaml, values/servicelb.yaml]
+    asserts:
+      - failedTemplate: {errorPattern: "ports.web must drop CF-Connecting-IP in edge.mode serviceLB"}
+  - it: the host of the API outside the tunnel fails while websecure keeps the client address
+    values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml, values/no-load.yaml, values/hostport.yaml]
+    set: {traefik: {ports: {web: {http: {middlewares: [drop-client-address@file]}}}}}
+    asserts:
+      - failedTemplate: {errorPattern: "ports.websecure must drop CF-Connecting-IP in edge.mode hostPort"}

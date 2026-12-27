@@ -138,7 +138,40 @@ tests:
       - equal: {path: "spec.listeners[0].port", value: 8001}
       - equal:
           path: "spec.listeners[0].allowedRoutes.namespaces.selector.matchExpressions[0].values"
-          value: [website-test, crm-test]
+          value: [website-test, crm-test, api-gateway-test]
+  - it: only the gateway of test may own the host of the API
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge}
+    asserts:
+      - lengthEqual: {path: spec.listeners, count: 4}
+      - equal: {path: "spec.listeners[?(@.name == 'api')].hostname", value: api.vilnacrmtest.com}
+      - equal:
+          path: "spec.listeners[?(@.name == 'api')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [api-gateway-test]
+  - it: prod has no host of the API yet
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/gateway.yaml
+    documentSelector: {path: metadata.name, value: edge}
+    asserts:
+      - notContains: {path: spec.listeners, content: {name: api}, any: true}
+  - it: a pod in the cluster cannot name a client address, the tunnel can
+    values: [../values.yaml, ../values-test.yaml]
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].args"
+          content: "--entryPoints.load.http.middlewares=drop-forwarded@file,drop-client-address@file"
+      - contains:
+          path: "spec.template.spec.containers[0].args"
+          content: "--entryPoints.web.http.middlewares=drop-forwarded@file"
+  - it: the prepared host of prod drops the client address of the load as well
+    values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml]
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].args"
+          content: "--entryPoints.load.http.middlewares=drop-forwarded@file,drop-client-address@file"
   - it: the load has its own ClusterIP Service
     values: [../values.yaml, ../values-prod.yaml]
     template: charts/traefik/templates/service.yaml

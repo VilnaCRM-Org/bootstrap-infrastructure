@@ -42,8 +42,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}-{{ .Release.Namespace }}
 {{- if ne (toJson $service.spec) (toJson (dict "type" "ClusterIP")) -}}
 {{- fail "traefik.service.additionalServices.load.spec must be only type ClusterIP" -}}
 {{- end -}}
-{{- if or $port.forwardedHeaders (ne (toJson $port.http) (toJson (pick $t.ports.web.http "aliasHeadersStrategy" "middlewares"))) -}}
-{{- fail "traefik.ports.load must treat request headers as traefik.ports.web does" -}}
+{{- $middlewares := $t.ports.web.http.middlewares -}}
+{{- if (.Values.gateway.listeners | default dict).api -}}
+{{- $middlewares = append $middlewares "drop-client-address@file" -}}
+{{- end -}}
+{{- if or $port.forwardedHeaders (ne (toJson $port.http) (toJson (dict "aliasHeadersStrategy" $t.ports.web.http.aliasHeadersStrategy "middlewares" $middlewares))) -}}
+{{- fail (printf "traefik.ports.load must treat request headers as traefik.ports.web does, with the middlewares %s" (join ", " $middlewares)) -}}
 {{- end -}}
 {{- if not .Values.gateway.loadNamespaces -}}
 {{- fail "traefik.ports.load needs gateway.loadNamespaces" -}}
@@ -52,6 +56,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}-{{ .Release.Namespace }}
 {{- range .Values.gateway.loadNamespaces -}}
 {{- if not (has . $routes) -}}
 {{- fail (printf "gateway.loadNamespaces: %s has no listener in gateway.listeners" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+The gateway behind the listener `api` believes CF-Connecting-IP (S16.5). Only a request of
+the tunnel may bring it, and only `web` and `websecure` in the mode `tunnel` get those.
+Every other entry point drops the header; edge.validateLoad has the check for the load.
+*/}}
+{{- define "edge.validateClientAddress" -}}
+{{- if (.Values.gateway.listeners | default dict).api -}}
+{{- $t := .Values.traefik -}}
+{{- $drop := dict "headers" (dict "customRequestHeaders" (dict "CF-Connecting-IP" "")) -}}
+{{- if ne (toJson (index $t.providers.file.content.http.middlewares "drop-client-address")) (toJson $drop) -}}
+{{- fail "gateway.listeners.api needs the middleware drop-client-address, which drops CF-Connecting-IP" -}}
+{{- end -}}
+{{- $tunnel := eq .Values.edge.mode "tunnel" -}}
+{{- range $name := list "web" "websecure" -}}
+{{- $port := index $t.ports $name -}}
+{{- $drops := has "drop-client-address@file" (($port.http).middlewares | default list) -}}
+{{- if and (ne $port.enabled false) (eq $drops $tunnel) -}}
+{{- fail (printf "traefik.ports.%s must %s CF-Connecting-IP in edge.mode %s" $name (ternary "keep" "drop" $tunnel) $.Values.edge.mode) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
@@ -209,6 +236,7 @@ variables.hostPorts.all(ports, ports.all(p, p.hostPort in {{ toJson $ports }} &&
 {{- end -}}
 {{- end -}}
 {{- include "edge.validateLoad" . -}}
+{{- include "edge.validateClientAddress" . -}}
 {{- include "edge.validateTls" . -}}
 {{- include "edge.validateAccessLog" . -}}
 {{- include "edge.validateShadow" . -}}

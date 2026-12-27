@@ -1,0 +1,50 @@
+# Must Coraza be on for the host `api` before its public name?
+
+- **Status: proposed on 2026-12-27. The owner decides.** Story S36.7, work package 4 of the [plan](plan.md).
+- **Proposal: no.** The public name of `api` does not wait for Coraza, under the conditions below. S36.7 follows directly after it.
+
+## Why it is a question
+
+- ADR-27 asks for Coraza with the OWASP Core Rule Set in blocking mode on every HTTP host. Prod serves the website and the CRM without it today.
+- On 2026-12-27 the owner moved S36.7: "it waits until the first backend is live". The gateway and user-service are that first
+  backend. The sentence can mean "before the public name" or "right after it".
+
+## What protects the host without Coraza
+
+| Layer | What it does | State |
+| --- | --- | --- |
+| Cloudflare Free Managed Ruleset | Blocks widespread known attacks, for all hosts of the zone | On for both zones in code ([edge TLS](../../docs/cloudflare-edge-tls.md)). It is much smaller than the Core Rule Set |
+| Country block | Blocks the countries the owner chose | On in both stacks |
+| Gateway | Passes on only the paths and methods of a reviewed list; its own request rules and limits per address | Written, not run on a cluster. Package 1 shows the evidence |
+| user-service | Checks every input itself | Runs behind it |
+| Test | Only the team reaches the host | Prepared, off |
+
+**What is missing without it:** a second look at request bodies and parameters (injection, path traversal) that does not depend on the
+code of the gateway, and its log lines.
+
+## Options
+
+| | For | Against |
+| --- | --- | --- |
+| **A. Name first, Coraza next (proposed)** | No new component between the first visitor and the first API. One change at a time | A mistake in the gateway or in user-service has only the small rule set of Cloudflare in front of it |
+| B. Coraza in blocking mode first | Meets ADR-27 | Traefik has no built-in WAF. It needs a third-party plugin or a proxy of our own, both untested here (ADR-52, open point 3). S36.7 asks for 5 days of work and 7 days in detection mode. It then sits in front of the website and the CRM too, and an error there stops all hosts |
+| C. Coraza in detection mode first | Shows false alarms early | Blocks nothing, so the name is not safer, and it costs the same work |
+
+About 77 MiB of memory for each edge pod is an earlier estimate and was not measured. Prod has two edge pods.
+
+## Conditions of the proposal
+
+All must be seen before the public name:
+
+1. `edge-waf-managed` is active on the zone of prod: `make edge-tls-probe HOST=vilnacrm.com WAF=1` passes.
+2. The gateway refuses a path outside its reviewed list, and an injection probe against a real path in test does not reach
+   user-service or is refused by it. Package 1 names the test.
+3. The client address is proven right after the name is on ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)), and one address reaches its limit.
+4. The way back was tried in test: the route of the gateway is reverted and the host answers 404.
+
+Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
+ADR-27 is not met for any host. That is a deviation that only the owner can accept.
+
+## Owner question
+
+**Is the public name of `api` allowed before Coraza blocks, under these four conditions?** Without an answer the name stays off.

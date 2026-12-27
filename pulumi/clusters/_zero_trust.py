@@ -19,6 +19,9 @@ the stack, so no API token enters Pulumi state.
   OAuth for the AI agents, and CNAME for ``cluster.<zone>``. No route yet, so a login
   that passes gets a 404. ``clusterView.serve`` true adds the tunnel rule, always with
   the login check of the connector.
+* ``publicHosts.apiLogin.enabled`` true (S16.5, not in the prod stack): one more Access
+  application, for ``api.<zone>``. In the test stack the public host ``api`` needs it,
+  and its tunnel rule then always carries the login check of the connector.
 * ``uptimePage.enabled`` true (issue 475): the public uptime page of the test cluster
   under the prod domain, ``uptime.vilnacrm.com``. The stacks share it, because each
   token writes only its own zone: ``rehearsal`` adds the rule of its ingress tunnel,
@@ -82,8 +85,21 @@ PUBLIC_LABELS = {
     "flags": "flags",
 }
 PUBLIC_SETTING_KEYS = frozenset(
-    {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
+    {
+        "enabled",
+        "serve",
+        "hosts",
+        "edgeService",
+        "standInFor",
+        "standInTunnel",
+        "apiLogin",
+    }
 )
+# In test only the team may reach the host ``api`` (S16.5, docs/backend-launch.md,
+# "Owner decisions"). The prod stack refuses the switch: there the host is public.
+API_KEY = "api"
+API_LOGIN_KEYS = frozenset({"enabled", "teamDomain"})
+API_LOGIN_REFUSED_STACK = "main"
 # Loss of the prod site (issue 645, docs/runbooks/site-loss.md). ``standInFor`` makes
 # the ingress tunnel of the test cluster answer the prod names too; ``standInTunnel``
 # points the public records of the prod zone to that tunnel, by its id. Both are unset
@@ -133,7 +149,7 @@ VIEW_AGENT_LOGIN = {
     },
 }
 # First label of the hosts that belong to no node.
-LABELS = {STATUS_KEY: STATUS_LABEL, VIEW_KEY: "cluster"}
+LABELS = {STATUS_KEY: STATUS_LABEL, VIEW_KEY: "cluster", API_KEY: "api"}
 # The public host of the Access login page; its first label is the team name.
 TEAM_DOMAIN = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 # OFREP bulk and single-flag evaluation; the first key character excludes
@@ -423,16 +439,48 @@ def _check_stand_in(raw: dict[str, Any], stack: str) -> None:
         )
 
 
+def _check_api_login(raw: dict[str, Any], stack: str) -> None:
+    """Refuse a wrong ``apiLogin``, also while it is off."""
+    login = raw.get("apiLogin")
+    if login is None:
+        return
+    if not isinstance(login, dict) or set(login) != API_LOGIN_KEYS:
+        raise ValueError(
+            "zeroTrust.publicHosts.apiLogin must be an object with only enabled "
+            "and teamDomain"
+        )
+    if stack == API_LOGIN_REFUSED_STACK:
+        raise ValueError("zeroTrust.publicHosts.apiLogin is only for the test cluster")
+    if login["teamDomain"] is None:
+        raise ValueError("zeroTrust.publicHosts.apiLogin requires teamDomain")
+    _check_team_domain("publicHosts.apiLogin", login)
+
+
+def _api_login(public: dict[str, Any] | None, settings: dict[str, Any]) -> bool:
+    """Return whether the host ``api`` has an Access application in this stack."""
+    login = (public or {}).get("apiLogin") or {}
+    return login.get("enabled") is True and _access_ready(settings)
+
+
 def _public_settings(settings: dict[str, Any], stack: str) -> dict[str, Any] | None:
     """Return the validated ``publicHosts`` object, or None when it is off."""
     raw = _public_object(settings) or {}
     _check_stand_in(raw, stack)
+    _check_api_login(raw, stack)
     enabled = raw.get("enabled") is True
     if raw.get("serve") is True and not enabled:
         raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
     if not enabled:
         return None
-    _public_keys(raw)
+    if (
+        API_KEY in _public_keys(raw)
+        and stack != API_LOGIN_REFUSED_STACK
+        and not _api_login(raw, settings)
+    ):
+        raise ValueError(
+            "zeroTrust.publicHosts.hosts may name api in the test cluster only with "
+            "apiLogin.enabled and a complete Access configuration"
+        )
     if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
         raise ValueError(
             f"zeroTrust.publicHosts.edgeService must be one of {sorted(EDGE_SERVICES)}"
@@ -468,14 +516,26 @@ def _public_fqdn(key: str, settings: dict[str, Any]) -> str:
     return zone if label is None else f"{label}.{zone}"
 
 
-def _public_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[Any]:
-    """Return the ingress rules of the public hosts, in match order."""
+def _public_rules(
+    public: dict[str, Any], settings: dict[str, Any], api_app: Any
+) -> list[Any]:
+    """Return the ingress rules of the public hosts, in match order.
+
+    ``api_app`` is the Access application of the host ``api``. With it, the connector
+    refuses a request to that host without a login, also if the application is removed
+    by hand.
+    """
     edge = public["edgeService"]
     keys = _public_keys(public)
     rules: list[dict[str, Any]] = [
         {
             "hostname": _public_fqdn(key, settings),
             "service": edge,
+            **(
+                _login_check(public["apiLogin"]["teamDomain"], api_app)
+                if key == API_KEY and api_app is not None
+                else {}
+            ),
         }
         for key in keys
         if key != "flags"
@@ -491,7 +551,8 @@ def _stand_in_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[An
     """Return the rules that answer the names of the lost zone, if one is set.
 
     The edge knows only its own names, so each rule sends the matching own name as
-    the ``Host`` header. ``flags`` has no rule here.
+    the ``Host`` header. ``flags`` has no rule here, and neither has ``api``: the lost
+    name has no login, so a rule would open the gateway of test to everybody.
     """
     if public.get("standInFor") is None:
         return []
@@ -503,7 +564,7 @@ def _stand_in_rules(public: dict[str, Any], settings: dict[str, Any]) -> list[An
             "origin_request": {"http_host_header": _public_fqdn(key, settings)},
         }
         for key in _public_keys(public)
-        if key != "flags"
+        if key not in ("flags", API_KEY)
     ]
 
 
@@ -544,16 +605,17 @@ def _ingress_rules(
     uptime: list[dict[str, str]],
     app: Any,
     view_app: Any,
+    api_app: Any,
 ) -> list[Any]:
     """Return the rules: public hosts, uptime page, status page, view, then 404.
 
-    ``uptime`` is the rule of the uptime page, empty where it does not run. ``app`` and
-    ``view_app`` are the Access applications of the status page and of the cluster view,
-    None while they are off.
+    ``uptime`` is the rule of the uptime page, empty where it does not run. ``app``,
+    ``view_app`` and ``api_app`` are the Access applications of the status page, of the
+    cluster view and of the host ``api``, None while they are off.
     """
     rules: list[dict[str, Any]] = []
     if public is not None and public.get("serve") is True:
-        rules += _public_rules(public, settings)
+        rules += _public_rules(public, settings, api_app)
     rules += uptime
     if app is not None:
         rules.append(_status_rule(settings, app))
@@ -565,8 +627,12 @@ def _public_records(
     public: dict[str, Any] | None,
     settings: dict[str, Any],
     provider: Any,
+    api_app: Any,
 ) -> list[str]:
-    """Declare one proxied CNAME per public host, if any; return the names."""
+    """Declare one proxied CNAME per public host, if any; return the names.
+
+    The host ``api`` does not resolve before its Access application, if it has one.
+    """
     if public is None:
         return []
     if not _is_set(settings.get("zoneId")):
@@ -589,7 +655,10 @@ def _public_records(
             ttl=1,
             proxied=True,
             content=pulumi.Output.format("{0}." + TUNNEL_DOMAIN, tunnel.id),
-            opts=_protected(provider),
+            opts=_protected(
+                provider,
+                depends_on=[api_app] if key == API_KEY and api_app is not None else [],
+            ),
         )
     return [_public_fqdn(key, settings) for key in keys]
 
@@ -656,11 +725,16 @@ def declare(
         else None
     )
     view_app = _view_app(settings, policy, account_id, provider)
+    api_app = (
+        _access_app(API_KEY, policy, account_id, settings, provider)
+        if _api_login(public, settings)
+        else None
+    )
     ingress = _tunnel(
         f"{stack}-ingress",
         f"{stack}-ingress",
         account_id,
-        _ingress_rules(settings, public, uptime_rules, status_app, view_app),
+        _ingress_rules(settings, public, uptime_rules, status_app, view_app, api_app),
         provider,
     )
     tunnels = {"ingress": ingress.id}
@@ -677,7 +751,7 @@ def declare(
             provider,
         )
         tunnels[f"host-{node}"] = hosts[node].id
-    names = _public_records(ingress, public, settings, provider)
+    names = _public_records(ingress, public, settings, provider, api_app)
     _uptime_record(settings, stack, uptime, provider)
     if not ready:
         pulumi.log.warn(

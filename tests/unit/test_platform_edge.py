@@ -443,6 +443,76 @@ def test_the_crm_may_use_the_load_only_after_the_handover(env: str) -> None:
     assert {"ED004", "ED008"} <= rules_of(docs, env, load=True)
 
 
+def address_documents(env: str = "prod") -> list[dict[str, Any]]:
+    """The render with the load and the host of the gateway."""
+    docs = load_documents(env)
+    owner, website = pe.GATEWAYS[env], pe.WEBSITES[env]
+    entry = listener("api", owner, env=env)
+    spec(docs, "Gateway")["listeners"].append(entry)
+    names = sorted([owner, website])
+    load = next(d for d in docs if d["metadata"]["name"] == "edge-load")
+    load["spec"]["listeners"] = [{**listener("load", *names, env=env), "port": 8001}]
+    del load["spec"]["listeners"][0]["hostname"]
+    policy = spec(docs, "NetworkPolicy")
+    pods = {"matchLabels": dict(pe.LOAD_PODS)}
+    policy["ingress"][2]["from"] = [
+        {**namespace_peer(name), "podSelector": pods} for name in names
+    ]
+    policy["egress"][2]["to"].insert(0, namespace_peer(owner))
+    pod(docs)["containers"][0]["args"] += [
+        "--entryPoints.load.http.middlewares=x@file,drop-client-address@file",
+        "--entryPoints.web.http.middlewares=x@file",
+    ]
+    drop_it = {"headers": {"customRequestHeaders": {"CF-Connecting-IP": ""}}}
+    content = {"http": {"middlewares": {"drop-client-address": drop_it}}}
+    data = {"traefik.yml": yaml.safe_dump(content)}
+    docs.append(obj("v1", "ConfigMap", "traefik-file-provider", data=data))
+    return docs
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_only_the_tunnel_names_the_client_with_the_host_of_the_gateway(
+    env: str,
+) -> None:
+    assert rules_of(address_documents(env), env, load=True) == set()
+
+
+def swap_argument(old: str, new: str) -> Callable[[Any], None]:
+    def change(docs: Any) -> None:
+        args = pod(docs)["containers"][0]["args"]
+        assert old in args
+        args[args.index(old)] = new
+
+    return change
+
+
+LOAD_OPTION = "--entryPoints.load.http.middlewares="
+ADDRESS_DEFECTS: dict[str, Callable[[Any], None]] = {
+    "the load keeps the header": swap_argument(
+        f"{LOAD_OPTION}x@file,drop-client-address@file", f"{LOAD_OPTION}x@file"
+    ),
+    "the tunnel loses the header": swap_argument(
+        "--entryPoints.web.http.middlewares=x@file",
+        "--entryPoints.web.http.middlewares=drop-client-address@file",
+    ),
+    "no middleware": lambda docs: docs.pop(),
+    "another header": lambda docs: docs[-1].update(
+        data={
+            "traefik.yml": yaml.safe_dump(
+                {"http": {"middlewares": {"drop-client-address": {"headers": {}}}}}
+            )
+        }
+    ),
+}
+
+
+@pytest.mark.parametrize("name", ADDRESS_DEFECTS)
+def test_each_defect_of_the_client_address_is_reported(name: str) -> None:
+    docs = address_documents()
+    ADDRESS_DEFECTS[name](docs)
+    assert rules_of(docs, load=True) == {"ED012"}
+
+
 @pytest.mark.parametrize("env", ["test", "prod"])
 def test_the_gateway_gets_the_load_together_with_its_host(env: str) -> None:
     owner, website = pe.GATEWAYS[env], pe.WEBSITES[env]
@@ -846,6 +916,7 @@ class Cluster:
         self.starting = 1
         self.page = PAGE
         self.echo = ECHOED
+        self.load = [OK]
         self.unknown = "HTTP/1.1 404 Not Found\r\n\r\n"
         self.intruder = "blocked\n"
         self.metrics = METRICS
@@ -936,6 +1007,8 @@ class Cluster:
             self.metrics_delay -= 1
             return "" if self.metrics_delay >= 0 else self.metrics
         host, path = requested(script)
+        if "traefik-load.edge.svc.cluster.local 8001" in script:
+            return self.load.pop(0) if len(self.load) > 1 else self.load[0]
         if host not in HOSTS:
             return self.unknown
         if self.starting:
@@ -1013,7 +1086,7 @@ def test_e2e_turns_on_https_in_the_order_of_the_docs(
     cluster.bad_header = "HTTP/1.1 400 Bad Request\r\n\r\n"
     assert cluster.run() == 0
     assert "header 'X Probe' is refused" in capsys.readouterr().out
-    spaces, copy, listeners = cluster.commits[2:]
+    spaces, copy, listeners = cluster.commits[2:5]
     assert spaces["namespaces"]["namespaces"]["replicator"] == {"enabled": True}
     assert spaces["replicator"]["enabled"] is copy["edge"].get("tls", False) is False
     certificate = {"enabled": True, "issuer": "private-ca", "dnsNames": HOSTS}
@@ -1059,6 +1132,7 @@ def test_e2e_enables_the_add_ons_in_two_commits(cluster: Cluster) -> None:
         ["application/edge", "application/holding-page", "application/observability"],
         ["application/namespaces"],
         ["application/cert-manager", "application/replicator"],
+        ["application/edge"],
         ["application/edge"],
     ]
     before = [
@@ -1126,6 +1200,36 @@ def test_e2e_request_carries_every_forged_header(cluster: Cluster) -> None:
     assert f"CF-Connecting-IP: {pe.CLIENT_ADDRESS}" in script
 
 
+def test_e2e_proves_that_the_load_cannot_name_a_client(
+    cluster: Cluster, capsys: Any
+) -> None:
+    cluster.load = ["", OK]
+    assert cluster.run() == 0
+    out = capsys.readouterr().out
+    assert "edge: CF-Connecting-IP of a pod in the cluster is dropped\n" in out
+    # The tunnel still brings the address after the change.
+    assert out.count("CF-Connecting-IP kept, forged address headers dropped") == 2
+    route, load_pod = cluster.applied[3]
+    gateway = {"name": "edge-load", "namespace": "edge"}
+    assert route["spec"]["parentRefs"] == [gateway]
+    assert route["spec"]["hostnames"] == [WWW]
+    assert load_pod["metadata"]["labels"] == pe.LOAD_PODS
+    assert load_pod["metadata"]["namespace"] == "website-test"
+    edge = cluster.commits[5]["edge"]
+    test = load(ROOT / pe.CHART / "values-test.yaml")
+    api = test["gateway"]["listeners"]["api"]
+    assert edge["gateway"]["listeners"]["api"] == api
+    assert edge["gateway"]["loadNamespaces"] == ["website-test"]
+    assert (
+        edge["traefik"]["providers"]["file"]["content"]["http"]
+        == (test["traefik"]["providers"]["file"]["content"]["http"])
+    )
+    spaces = edge["traefik"]["providers"]["kubernetesGateway"]["namespaces"]
+    assert spaces == ["api-gateway-test", "edge", "holding-page", "website-test"]
+    script = next(c[-1] for c in cluster.calls if "traefik-load.edge" in c[-1])
+    assert f"CF-Connecting-IP: {pe.CLIENT_ADDRESS}" in script
+
+
 def test_e2e_skips_the_network_probe_on_kind(cluster: Cluster, capsys: Any) -> None:
     cluster.intruder = "open\n"
     assert cluster.run("kind") == 0
@@ -1162,6 +1266,9 @@ def test_e2e_skips_the_network_probe_on_kind(cluster: Cluster, capsys: Any) -> N
         ),
         ({"bad_header": f"{OK}{pe.BAD_VALUE}"}, "'X_Probe' was not dropped or"),
         ({"bad_header": "HTTP/1.1 502 x"}, "'X_Probe' was not dropped or refused"),
+        ({"load": [""]}, f"no 200 for the load of {WWW}"),
+        ({"load": [ECHOED]}, "the load names a client address"),
+        ({"load": [f"{OK}{pe.FORGED_ADDRESS}"]}, "the load names a client address"),
         ({"policy_delay": 1000}, "the hostPort policy did not become active"),
         ({"refuse": lambda *_: True}, "policy case 'no hostPort' was refused"),
     ],
@@ -1201,10 +1308,10 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert pe.main(argv, pe.Deps(cluster)) == 0
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
-        *[("edge", "values-test.yaml")] * 6,
+        *[("edge", "values-test.yaml")] * 5,
         ("holding-page", "values-test.yaml"),
         ("release-report", "values-test.yaml"),
-        *[("edge", "values-prod.yaml")] * 5,
+        *[("edge", "values-prod.yaml")] * 6,
         ("holding-page", "values-prod.yaml"),
         ("release-report", "values-prod.yaml"),
     ]
@@ -1221,13 +1328,14 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert plain == values * 2
     guard = cluster.switches[2]["providers"]["kubernetesCRD"]
     assert guard["namespaces"] == [pe.WEBSITES["test"]]
-    # Test once more with the prepared host of the gateway, and prod without it.
+    # Prod once more with the prepared host of the gateway. Test has it already.
+    edges = [item for item in cluster.switches if item]
     prepared = [
-        cluster.switches[at]["providers"]["kubernetesGateway"]["namespaces"]
-        for at in (4, 5)
+        edges[at]["providers"]["kubernetesGateway"]["namespaces"] for at in (4, 9, 10)
     ]
-    assert pe.REPORT in prepared[0] and "api-gateway-test" not in prepared[0]
-    assert "api-gateway-test" in prepared[1] and pe.REPORT in prepared[1]
+    assert "api-gateway-test" in prepared[0]
+    assert pe.REPORT in prepared[1] and "api-gateway" not in prepared[1]
+    assert "api-gateway" in prepared[2] and pe.REPORT in prepared[2]
     https = cluster.switches[3]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True

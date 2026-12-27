@@ -3561,6 +3561,88 @@ def test_public_hosts_without_a_backend_are_ready_but_in_no_stack_file() -> None
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
         assert not set(zone["publicHosts"]["hosts"]) & set(later)
+        # Prepared and off: the login of the host api in test, and none in prod.
+        login = zone["publicHosts"].get("apiLogin")
+        assert login == (
+            None
+            if name == "main"
+            else {
+                "enabled": False,
+                "teamDomain": zone["statusPage"]["teamDomain"],
+            }
+        )
+        assert guard.parse_stack_config(text, name).api_access_team is None
+
+
+API_TEAM = "example-team.cloudflareaccess.com"
+
+
+def _api_config() -> Any:
+    """Return the status config with the host api behind its login."""
+    zone = {
+        "enabled": True,
+        "zoneName": "example.test",
+        "zoneId": "zone",
+        "accessIdentityProviderId": "idp",
+        "accessGithubTeam": "t",
+        "statusPage": {"enabled": True, "teamDomain": API_TEAM},
+        "publicHosts": {
+            "enabled": True,
+            "serve": True,
+            "hosts": ["api"],
+            "edgeService": PUBLIC_EDGE,
+            "apiLogin": {"enabled": True, "teamDomain": API_TEAM},
+        },
+    }
+    extra = {
+        "contabo-clusters:zeroTrust": zone,
+        "contabo-clusters:cloudflareAccountId": "acc",
+    }
+    return guard.parse_stack_config(_stack_yaml(MAIN_NODES, **extra), "rehearsal")
+
+
+def _api_document(op: str = "same", tag: str = "api-tag") -> Any:
+    """Return a preview of the status page, which exists, and of the host api."""
+    steps = _status_document("same", "update", "tag", outputs={"aud": "tag"})
+    text = json.dumps(steps[2]).replace("status-page", "api")
+    app = json.loads(text.replace("status.example.test", "api.example.test"))
+    app["op"] = op
+    app["newState"]["outputs"] = {"aud": "api-tag"} if op == "same" else {}
+    login = {"required": True, "teamName": "example-team", "audTags": [tag]}
+    rule = {
+        "hostname": "api.example.test",
+        "service": PUBLIC_EDGE,
+        "originRequest": {"access": login},
+    }
+    config = steps[-1]["newState"]
+    config["inputs"]["config"]["ingresses"].insert(0, rule)
+    config["propertyDependencies"]["config"].append(app["urn"])
+    return [*steps[:-1], app, steps[-1]]
+
+
+def test_the_rule_of_the_api_carries_the_audience_of_its_own_application() -> None:
+    assert _zt_check(_api_document(), _api_config()) == []
+    (finding,) = _zt_check(_api_document(tag="tag"), _api_config())
+    assert "not the aud of zt-app-api" in finding
+
+
+def test_the_route_of_the_api_must_wait_for_an_application_that_exists() -> None:
+    steps = _api_document("create", guard.UNKNOWN_PLACEHOLDER)
+    findings = _zt_check(steps, _api_config())
+    assert any("created in this preview" in item for item in findings)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"required": False}, {"teamName": "other"}, {"audTags": ["api-tag", "tag"]}],
+)
+def test_the_login_check_of_the_api_cannot_be_weakened(change: dict[str, Any]) -> None:
+    steps = _api_document()
+    rule = steps[-1]["newState"]["inputs"]["config"]["ingresses"][0]
+    rule["originRequest"]["access"].update(change)
+    assert _zt_check(steps, _api_config())
+    del rule["originRequest"]
+    assert _zt_check(steps, _api_config())
 
 
 def test_public_hosts_are_required_when_enabled() -> None:

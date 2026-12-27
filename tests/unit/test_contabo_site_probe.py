@@ -112,10 +112,28 @@ def test_a_login_without_a_known_team_is_a_problem() -> None:
 
 def test_public_hosts_count_only_while_they_are_served() -> None:
     on = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
-    public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
-    assert public == ["app.vilnacrm.com", "vilnacrm.com", "www.vilnacrm.com"]
+    public = [t for t in _targets(_config("main", on), "main") if not t.login]
+    assert public == [
+        probe.Target("api.vilnacrm.com", False, path="/version.json"),
+        probe.Target("app.vilnacrm.com", False),
+        probe.Target("vilnacrm.com", False),
+        probe.Target("www.vilnacrm.com", False),
+    ]
     off = on | {"serve": False}
     assert all(t.login for t in _targets(_config("main", off), "main"))
+
+
+def test_the_api_of_test_must_ask_for_a_login_as_soon_as_it_has_a_name() -> None:
+    team = "team.cloudflareaccess.com"
+    login = {"apiLogin": {"enabled": True, "teamDomain": team}}
+    host = "api.vilnacrmtest.com"
+
+    def found(*hosts: str) -> list[probe.Target]:
+        text = _config("rehearsal", login | {"hosts": ["apex", *hosts]})
+        return [item for item in _targets(text, "rehearsal") if item.host == host]
+
+    assert found() == []
+    assert found("api") == [probe.Target(host, True)]
 
 
 @pytest.mark.parametrize("enabled", [True, False])

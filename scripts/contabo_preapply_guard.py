@@ -205,8 +205,20 @@ ZT_TUNNEL_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ZT_UPTIME_RECORD = "zt-dns-uptime-page"
 ZT_UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
 PUBLIC_SETTING_KEYS = frozenset(
-    {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
+    {
+        "enabled",
+        "serve",
+        "hosts",
+        "edgeService",
+        "standInFor",
+        "standInTunnel",
+        "apiLogin",
+    }
 )
+# The login of the host ``api`` in test (S16.5), an independent copy as well.
+ZT_API_KEY = "api"
+ZT_API_LOGIN_KEYS = frozenset({"enabled", "teamDomain"})
+ZT_API_LOGIN_REFUSED_STACK = "main"
 # Loss of the prod site (issue 645), an independent copy as well.
 STAND_IN_ZONES = frozenset({"vilnacrm.com"})
 STAND_IN_TARGET_STACK = "main"
@@ -1050,6 +1062,9 @@ class StackConfig:
     # docs/runbooks/site-loss.md; both None in normal times.
     stand_in_for: str | None = None
     stand_in_tunnel: str | None = None
+    # Team of ``publicHosts.apiLogin.teamDomain`` (S16.5), None while the switch is off:
+    # the host ``api`` of the test cluster asks for a login.
+    api_access_team: str | None = None
     # ``zeroTrust.statusPage.enabled`` (issue 384); refused for the prod stack.
     status_page: bool = False
     # Team of ``zeroTrust.statusPage.teamDomain``: the connector checks the login too.
@@ -1398,6 +1413,32 @@ def _parse_stand_in(raw: Mapping[str, Any], stack: str, label: str) -> dict[str,
     return {"stand_in_for": zone, "stand_in_tunnel": tunnel_id}
 
 
+def _parse_api_login(raw: Mapping[str, Any], stack: str, label: str) -> str | None:
+    """Return the team of the login of ``api`` (S16.5), None while it is off.
+
+    Its shape is checked while the public hosts are off too, as the program does.
+    """
+    login = raw.get("apiLogin")
+    if login is None:
+        return None
+    if not isinstance(login, Mapping) or set(login) != ZT_API_LOGIN_KEYS:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.apiLogin must be an object with only "
+            "enabled and teamDomain"
+        )
+    if stack == ZT_API_LOGIN_REFUSED_STACK:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.apiLogin is only for the test cluster"
+        )
+    domain = login["teamDomain"]
+    if domain is None or not _is_team_domain(domain):
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.apiLogin.teamDomain must be "
+            "<team>.cloudflareaccess.com"
+        )
+    return str(domain).partition(".")[0] if login["enabled"] is True else None
+
+
 def _parse_public_hosts(
     config: Mapping[str, Any], stack: str, label: str
 ) -> dict[str, Any]:
@@ -1413,6 +1454,7 @@ def _parse_public_hosts(
     """
     raw = _public_settings(config, label)
     stand_in = _parse_stand_in(raw, stack, label)
+    api_team = _parse_api_login(raw, stack, label)
     if raw.get("enabled") is not True:
         if raw.get("serve") is True:
             raise GuardInputError(
@@ -1420,6 +1462,15 @@ def _parse_public_hosts(
             )
         return {}
     keys = _public_host_keys(raw.get("hosts"), label)
+    ready = api_team is not None and all(
+        _is_committed(_zone_value(config, name))
+        for name in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
+    )
+    if ZT_API_KEY in keys and stack != ZT_API_LOGIN_REFUSED_STACK and not ready:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.hosts may name api in the test cluster "
+            "only with apiLogin.enabled and a complete Access configuration"
+        )
     serve = raw.get("serve") is True
     edge = raw.get("edgeService")
     if serve and edge not in EDGE_SERVICES:
@@ -1431,6 +1482,7 @@ def _parse_public_hosts(
         "public_hosts": keys,
         "public_serve": serve,
         "public_edge": edge if serve else None,
+        "api_access_team": api_team,
         **stand_in,
     }
 
@@ -2482,7 +2534,10 @@ ZT_METADATA_KEYS = frozenset({"__defaults", "__meta"})
 ZT_SLOT = "<reference slot>"
 ZT_AUDIENCE_SLOT = "<audience slot>"
 ZT_VIEW_AUDIENCE_SLOT = "<audience slot of the cluster view>"
-ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT})
+ZT_API_AUDIENCE_SLOT = "<audience slot of the host api>"
+ZT_SLOTS = frozenset(
+    {ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT, ZT_API_AUDIENCE_SLOT}
+)
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
@@ -2561,6 +2616,19 @@ def _zt_view_expected(config: StackConfig) -> dict[Any, _Expected]:
     return found
 
 
+def _zt_api_expected(config: StackConfig) -> dict[Any, _Expected]:
+    """Return the Access application of the host ``api``, if its login is on.
+
+    Its DNS record belongs to the public hosts and may follow in a later apply.
+    """
+    if config.api_access_team is None:
+        return {}
+    host = f"{PUBLIC_KEYS[ZT_API_KEY]}{config.zone_name}"
+    found = _zt_access_expected(config, ZT_API_KEY, host, f"{config.stack}-ingress")
+    key = (ZT_ACCESS_APPLICATION_TYPE, f"zt-app-{ZT_API_KEY}")
+    return {key: found[key]}
+
+
 def _zt_access_expected(
     config: StackConfig, node: str, host: str, tunnel_key: str
 ) -> dict[Any, _Expected]:
@@ -2612,8 +2680,8 @@ def _zt_policy_expected(config: StackConfig) -> dict[Any, _Expected]:
     return {(ZT_ACCESS_POLICY_TYPE, "zt-policy-admins"): _Expected(inputs)}
 
 
-def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
-    """Return the ingress rules of the declared public hosts, in match order."""
+def _zt_public_rules(config: StackConfig) -> tuple[list[dict[str, Any]], list[_Ref]]:
+    """Return the ingress rules of the public hosts, in match order, and their slots."""
     edge = str(config.public_edge)
     zone = config.zone_name
     rules: list[dict[str, Any]] = [
@@ -2624,6 +2692,13 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
         for key in config.public_hosts
         if key != "flags"
     ]
+    refs: list[_Ref] = []
+    if ZT_API_KEY in config.public_hosts and config.api_access_team is not None:
+        check, ref = _zt_login_check(
+            config.api_access_team, ZT_API_KEY, ZT_API_AUDIENCE_SLOT
+        )
+        rules[config.public_hosts.index(ZT_API_KEY)].update(check)
+        refs.append(ref)
     if "flags" in config.public_hosts:
         flags = f"flags.{zone}"
         rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
@@ -2636,9 +2711,9 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
                 "originRequest": {"httpHostHeader": f"{PUBLIC_KEYS[key]}{zone}"},
             }
             for key in config.public_hosts
-            if key != "flags"
+            if key not in ("flags", ZT_API_KEY)
         )
-    return rules
+    return rules, refs
 
 
 def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
@@ -2723,12 +2798,13 @@ def _zt_ingress_expected(config: StackConfig) -> dict[tuple[str, str], _Expected
     rules: list[dict[str, Any]] = []
     refs: list[_Ref] = []
     if config.public_serve:
-        rules.extend(_zt_public_rules(config))
+        rules, refs = _zt_public_rules(config)
     if config.uptime_page and config.stack == ZT_UPTIME_ROUTE_STACK:
         rules.append({"hostname": ZT_UPTIME_HOST, "service": ZT_UPTIME_SERVICE})
     if config.status_page and _zt_access_ready(config):
-        rule, refs = _zt_status_rule(config)
+        rule, status_refs = _zt_status_rule(config)
         rules.append(rule)
+        refs.extend(status_refs)
     if config.view_access_team and config.view_serve and _zt_access_ready(config):
         host = f"{ZT_VIEW_LABEL}.{config.zone_name}"
         check, ref = _zt_login_check(
@@ -2813,6 +2889,7 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
             expected.update(_zt_access_expected(config, node, host, f"host-{node}"))
         expected.update(_zt_status_expected(config))
         expected.update(_zt_view_expected(config))
+        expected.update(_zt_api_expected(config))
     return expected
 
 
