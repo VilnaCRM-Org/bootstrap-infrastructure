@@ -48,7 +48,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.15 (#697) Log archive | Waits | S9.3 |
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
 | S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Then a reviewed change of the checks lets the sealed address in ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
-| S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |
+| S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka, Valkey and cost are code too, and appear when their part is switched on. Consumer lag and partitions wait for an exporter |
 | S36.19 (#701) Dashboard per service | Partly done | This pull request: the dashboard of the website, and one for the CRM, rendered by the add-on for each entry of `services` and not by the library chart (amendment of ADR-31, accepted on 2026-12-24). A check fails for a deployed service without a dashboard. The duration of a deploy is the time of the sync of Argo CD, without the canary after it. Open: a look at the panel with real data |
 | S36.20 (#702) Previews | Waits | The frontends |
 | S36.21 (#703) Account baseline | Waits | S36.16; the AWS part is a proposed drop |
@@ -69,7 +69,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.36 (#718) Rotation and expiry | Done, dates open | This pull request: a register of names and dates, and a weekly check that fails 30 days or more before a date. Owner: the real dates. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
 | S36.37 (#719) Evidence collector | Done | This pull request: one file for each layer every month. Its AWS part is a proposed drop |
 | S36.38 (#720) Argo CD alerts | Done | This pull request |
-| S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. Open: an owner label on the workloads of the add-ons. In most upstream charts it can only be set together with the label of the pods, so it would restart pods of prod: for a pull request of its own. The cost-center label is a proposed drop |
+| S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. The owner label is on the workloads of the add-ons, never on their pods, and GR006 checks it. Open: cert-manager and the CloudNativePG operator, whose charts cannot label the workload alone. The cost-center label is a proposed drop |
 | S36.40 (#722) Cost delta | Done | This pull request: the monthly difference on pull requests that change `pulumi/clusters`, with the cap enforced. Owner: confirm that Contabo charges no egress |
 | S36.41 (#723) Reviewer for prod | Waits | `user-service` and the gateway |
 | S36.42 (#724) Valkey TLS and AUTH | Code done, off | [Valkey](../../docs/valkey.md) requires TLS and a password for each user. Open: the owner turns it on |

@@ -5,6 +5,7 @@ metadata:
   name: mailpit
   labels:
     {{- include "mail-test.labels" . | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   # The mails are in the memory of one pod, so there is never a second one.
   replicas: 1

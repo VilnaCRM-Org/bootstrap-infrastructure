@@ -189,6 +189,9 @@ traefik:
   readinessProbe:
     initialDelaySeconds: 10
   deployment:
+    # On the workload, never on its pods: a new pod label restarts them (S36.39).
+    labels:
+      vilna.io/owner: platform
     replicas: 1
     revisionHistoryLimit: 3
   resources:

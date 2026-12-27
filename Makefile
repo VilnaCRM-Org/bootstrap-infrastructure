@@ -114,7 +114,7 @@ test-platform-versions: ## Check platform pins, run pin-policy fixtures, render 
 PLATFORM_REMOVAL_APPROVED ?= false
 
 .PHONY: test-platform-guardrails
-test-platform-guardrails: ## Check RBAC reasons, stateful objects and critical findings of the add-on renders (GR001-GR005); run make test-platform-versions first.
+test-platform-guardrails: ## Check RBAC reasons, stateful objects and critical findings and owner labels of the add-on renders (GR001-GR006); run make test-platform-versions first.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only trivy
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_guardrails.py check \

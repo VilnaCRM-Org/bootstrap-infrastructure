@@ -1,4 +1,4 @@
-"""Gates on the rendered platform manifests (epic E36, S36.27, S36.29, S36.30).
+"""Gates on the rendered platform manifests (epic E36, S36.27, S36.29, S36.30, S36.39).
 
 ``check`` renders every add-on for test and prod with ``enabled=true`` and fails on:
 
@@ -8,7 +8,9 @@
 - GR003 a stateful object of the base revision that the pull request no longer renders,
   unless the pull request is approved;
 - GR004 a CRITICAL finding of Trivy without a reason;
-- GR005 a recorded reason that is malformed or that nothing needs any more.
+- GR005 a recorded reason that is malformed or that nothing needs any more;
+- GR006 a workload without the label of its owner (``docs/registers/owners.json``), or an
+  exception of that register that nothing needs any more.
 
 The reasons are in ``platform/guardrails/reasons.yaml`` (docs/platform-guardrails.md).
 """
@@ -29,6 +31,9 @@ import platform_tree as pt
 import yaml
 
 REASONS_FILE = "platform/guardrails/reasons.yaml"
+OWNERS_FILE = "docs/registers/owners.json"
+OWNER_LABEL = "vilna.io/owner"
+WORKLOADS = frozenset({"Deployment", "StatefulSet", "DaemonSet", "CronJob"})
 ENVIRONMENTS = ("test", "prod")
 SECTIONS = ("rbac", "stateful", "scan")
 MIN_REASON = 20
@@ -344,6 +349,31 @@ def reason_findings(
     return [*found, *reasons.findings, *reasons.stale()]
 
 
+# ----------------------------------------------------------------- GR006 owners
+
+
+def owner_findings(
+    renders: Renders, owners: Mapping[str, Any]
+) -> Iterator[pt.Finding]:
+    """GR006. ``unlabelled`` of the register maps ``add-on: Kind/name`` to a reason."""
+    excused: Mapping[str, str] = owners.get("unlabelled", {})
+    wrong: dict[tuple[str, str], str] = {}
+    for (name, _env), docs in renders.items():
+        want = owners["addons"].get(name)
+        for doc in docs:
+            if doc.get("kind") not in WORKLOADS:
+                continue
+            have = pt._dig(doc, "metadata", "labels", OWNER_LABEL)
+            if have is None or have != want:
+                wrong[name, object_id(doc, name)] = f"{OWNER_LABEL} is {have}, not {want}"
+    for (name, what), message in sorted(wrong.items()):
+        if len(excused.get(f"{name}: {what}", "")) < MIN_REASON:
+            yield _finding("GR006", name, "metadata.labels", f"{what}: {message}")
+    for key in sorted(set(excused) - {f"{name}: {what}" for name, what in wrong}):
+        message = f"{key}: nothing needs this exception"
+        yield pt.Finding("GR006", OWNERS_FILE, "unlabelled", message)
+
+
 # -------------------------------------------------------------------------- CLI
 
 
@@ -370,7 +400,9 @@ def check(args: argparse.Namespace, runner: pt.Runner) -> list[pt.Finding]:
     write_scan_input(renders, scan_dir)
     scanned = scan(str(tools / "trivy"), scan_dir, runner)
     data = yaml.safe_load((root / REASONS_FILE).read_text(encoding="utf-8"))
+    owners = json.loads((root / OWNERS_FILE).read_text(encoding="utf-8"))
     found = reason_findings(renders, scanned, Reasons(data))
+    found += owner_findings(renders, owners)
     return found + removed_findings(Path(args.render_dir), args.approved == "true")
 
 

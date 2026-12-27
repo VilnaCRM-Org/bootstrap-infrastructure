@@ -6,9 +6,23 @@
 {{- end }}
 {{- if .Values.capacity.enabled }}
 {{- $_ := set $documents "capacity" ($.Files.Get "dashboards/capacity.yaml") }}
+{{- $_ := set $documents "cost" ($.Files.Get "dashboards/cost.yaml" | replace "SERVEREUR" (toString .Values.capacity.serverEurPerMonth)) }}
+{{- end }}
+{{- range .Values.targets }}
+{{- if eq .namespace "databases" }}
+{{- $_ := set $documents "databases" ($.Files.Get "dashboards/databases.yaml") }}
+{{- end }}
+{{- end }}
+{{- range .Values.messaging }}
+{{- $text := $.Files.Get "dashboards/messaging.yaml" | replace "NAMESPACE" .namespace | replace "NAME" .name | replace "REPLICAS" (toString .replicas) | replace "MINREADY" (toString .minReady) }}
+{{- $_ := set $documents (printf "messaging-%s-%s" .namespace .name) $text }}
 {{- end }}
 {{- range $service := .Values.services }}
-{{- $text := $.Files.Get "dashboards/service.yaml" | replace "SERVICE" $service.name | replace "NAMESPACE" $service.namespace }}
+{{- $text := $.Files.Get "dashboards/service.yaml" }}
+{{- if $service.shadow }}
+{{- $text = printf "%s%s" $text ($.Files.Get "dashboards/service-tests.yaml") }}
+{{- end }}
+{{- $text = $text | replace "SERVICE" $service.name | replace "NAMESPACE" $service.namespace }}
 {{- $_ := set $documents (printf "service-%s" $service.name) $text }}
 {{- end }}
 # Dashboards as code. `readonly` refuses every write, and the data is an empty volume, so
@@ -86,6 +100,7 @@ metadata:
   name: perses
   labels:
     app.kubernetes.io/name: perses
+    vilna.io/owner: platform
 spec:
   replicas: 1
   selector:

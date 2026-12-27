@@ -5,6 +5,7 @@ metadata:
   name: policy-controller
   labels:
     {{- include "policy-controller.labels" . | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   replicas: {{ .Values.replicas }}
   selector:

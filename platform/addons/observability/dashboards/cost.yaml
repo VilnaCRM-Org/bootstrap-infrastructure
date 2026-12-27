@@ -1,0 +1,26 @@
+# What the servers cost and who needs them (S36.18). Rendered only with `capacity.enabled`,
+# because it needs the requests of the pods of every namespace. SERVEREUR is the net price of
+# one server a month (`capacity.serverEurPerMonth`). The report by owner is
+# `make report-owners`.
+title: Cost
+rows:
+  - title: Money
+    panels:
+      - title: Servers, EUR a month without VAT
+        unit: decimal
+        queries:
+          - {expr: 'count(node_memory_MemTotal_bytes{namespace="observability"}) * SERVEREUR', legend: 'servers'}
+      - title: EUR a month by namespace, split by requested memory
+        unit: decimal
+        queries:
+          - {expr: 'sum by (exported_namespace) (kube_pod_container_resource_requests{namespace="observability",resource="memory"} and on (exported_namespace, exported_pod) (kube_pod_status_phase{namespace="observability",phase=~"Pending|Running"} == 1)) / on () group_left () sum(kube_pod_container_resource_requests{namespace="observability",resource="memory"} and on (exported_namespace, exported_pod) (kube_pod_status_phase{namespace="observability",phase=~"Pending|Running"} == 1)) * on () group_left () (count(node_memory_MemTotal_bytes{namespace="observability"}) * SERVEREUR)', legend: '{{exported_namespace}}'}
+  - title: What the pods request
+    panels:
+      - title: Memory by namespace
+        unit: bytes
+        queries:
+          - {expr: 'sum by (exported_namespace) (kube_pod_container_resource_requests{namespace="observability",resource="memory"} and on (exported_namespace, exported_pod) (kube_pod_status_phase{namespace="observability",phase=~"Pending|Running"} == 1))', legend: '{{exported_namespace}}'}
+      - title: CPUs by namespace
+        unit: decimal
+        queries:
+          - {expr: 'sum by (exported_namespace) (kube_pod_container_resource_requests{namespace="observability",resource="cpu"} and on (exported_namespace, exported_pod) (kube_pod_status_phase{namespace="observability",phase=~"Pending|Running"} == 1))', legend: '{{exported_namespace}}'}

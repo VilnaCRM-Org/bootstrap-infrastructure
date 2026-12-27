@@ -5,6 +5,7 @@ metadata:
   name: uptime-page
   labels:
     {{- include "uptime-page.labels" . | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   replicas: 1
   selector:

@@ -11,6 +11,7 @@ metadata:
   namespace: {{ $.Values.namespace }}
   labels:
     {{- include "valkey.labels" $context | nindent 4 }}
+    vilna.io/owner: platform
   {{- if $history }}
   annotations:
     {{- toYaml $.Values.history.annotations | nindent 4 }}

@@ -1,0 +1,22 @@
+# One dashboard per entry of `messaging`: Kafka and Valkey (S36.18). NAME, NAMESPACE,
+# REPLICAS and MINREADY are replaced. Consumer lag, partitions that are not in sync and the
+# use of memory are missing: they need an exporter (docs/kafka.md, "Alerts").
+title: "Messaging: NAMESPACE/NAME"
+rows:
+  - title: Pods
+    panels:
+      # Without the second half a stopped kube-state-metrics would look like no ready pod.
+      - title: Ready pods, needed and wanted
+        unit: decimal
+        queries:
+          - {expr: '(count(kube_pod_status_ready{namespace="observability",exported_namespace="NAMESPACE",exported_pod=~"NAME-[0-9]+",condition="true"} == 1) or vector(0)) and on () max(up{namespace="observability",job="kube-state-metrics"}) == 1', legend: 'ready'}
+          - {expr: 'vector(MINREADY)', legend: 'needed'}
+          - {expr: 'vector(REPLICAS)', legend: 'wanted'}
+      - title: Pods by readiness
+        unit: decimal
+        queries:
+          - {expr: 'max by (exported_pod) (kube_pod_status_ready{namespace="observability",exported_namespace="NAMESPACE",exported_pod=~"NAME-[0-9]+",condition="true"})', legend: '{{exported_pod}}'}
+      - title: Container restarts in 1 hour
+        unit: decimal
+        queries:
+          - {expr: 'sum by (exported_pod) (increase(kube_pod_container_status_restarts_total{namespace="observability",exported_namespace="NAMESPACE",exported_pod=~"NAME-[0-9]+"}[1h]))', legend: '{{exported_pod}}'}

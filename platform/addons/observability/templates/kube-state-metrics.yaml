@@ -108,6 +108,7 @@ metadata:
   name: kube-state-metrics
   labels:
     app.kubernetes.io/name: kube-state-metrics
+    vilna.io/owner: platform
 spec:
   replicas: 1
   selector:

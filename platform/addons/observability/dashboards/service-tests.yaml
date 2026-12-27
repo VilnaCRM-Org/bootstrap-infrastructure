@@ -1,0 +1,20 @@
+# More rows of the dashboard of a service with `shadow: true` (S37.16): the requests of the
+# tests, in series of their own. No alert reads these two sources.
+  - title: Requests of tests (qa-agent reached the stable version, shadow the canary)
+    panels:
+      - title: Requests of tests per second
+        unit: requests/sec
+        queries:
+          - {expr: 'service:http_requests:rate5m{namespace="observability",service="SERVICE",source=~"qa-agent|shadow"}', legend: '{{source}}'}
+      - title: Share of 5xx answers to tests
+        unit: percent-decimal
+        queries:
+          - {expr: 'service:http_error_ratio:rate5m{namespace="observability",service="SERVICE",source=~"qa-agent|shadow"}', legend: '{{source}}'}
+      - title: 5xx answers to tests in 15 minutes
+        unit: decimal
+        queries:
+          - {expr: 'service:http_errors:increase15m{namespace="observability",service="SERVICE",source=~"qa-agent|shadow"}', legend: '{{source}}'}
+      - title: Latency of tests, 95th percentile
+        unit: seconds
+        queries:
+          - {expr: 'service:http_server_request_duration_seconds:p95_5m{namespace="observability",service="SERVICE",source=~"qa-agent|shadow"}', legend: '{{source}}'}

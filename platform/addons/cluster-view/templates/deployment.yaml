@@ -12,6 +12,7 @@ metadata:
   name: cluster-view
   labels:
     app.kubernetes.io/name: cluster-view
+    vilna.io/owner: platform
 spec:
   replicas: 1
   selector:

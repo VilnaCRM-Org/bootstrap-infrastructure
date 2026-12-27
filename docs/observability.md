@@ -428,10 +428,26 @@ it is off, a canary of a quiet site pauses.
 
 ## Dashboards
 
-Perses shows three kinds of dashboards from `platform/addons/observability/dashboards`: the
-platform, the edge, and one for each entry of `services`. They are on in test and in
-prod. Git is the only place to change one: Perses refuses every write, and its data is an empty
-volume. There is no dashboard for databases, Kafka or cost yet, because nothing reports those.
+Perses shows dashboards from `platform/addons/observability/dashboards`:
+
+| Dashboard | Appears with | In test and prod |
+| --- | --- | --- |
+| Platform, Edge | always | yes |
+| One per service | its entry in `services`; with `shadow: true` it gets a row for the requests of tests | yes, without that row |
+| Databases | `databases` in `targets` | no |
+| One per Kafka or Valkey | its entry in `messaging` | no |
+| Capacity, Cost | `capacity.enabled`, which [cannot be switched on today](#capacity) | no |
+
+A dashboard of a part that is off is not rendered, and no dashboard has an alert. Git is the only place to change one: Perses refuses every write, and its data is an empty
+volume. Adding or changing one restarts the Perses pod, and nothing else.
+
+The messaging dashboards show pods and restarts only. Consumer lag, partitions that are not in
+sync and memory use need an exporter, which does not exist yet.
+
+`Cost` splits the net price of the servers by requested memory, the resource that runs out
+first. `capacity.serverEurPerMonth` holds the price of one server, and a unit test compares
+it with `pulumi/clusters/cost-ledger.json`. The split is an estimate and shows neither VAT nor storage. `make
+report-owners` has the total of the ledger.
 
 No address leads to Perses, and its NetworkPolicy admits nobody. With kube credentials:
 
