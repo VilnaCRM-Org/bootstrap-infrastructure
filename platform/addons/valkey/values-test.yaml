@@ -1,5 +1,4 @@
-# Off until the steps of docs/valkey.md, "Turn it on", are done.
-enabled: false
+enabled: true
 namespace: valkey-test
 clientEnv: test
 # The certificate comes from the private CA of the cluster (docs/kafka.md).

@@ -1,5 +1,4 @@
-# Off until the steps of docs/kafka.md, "Turn it on", are done.
-enabled: false
+enabled: true
 namespace: kafka-test
 clientEnv: test
 clusterId: pzNaTqrLRYubbhcOyfeAhg
