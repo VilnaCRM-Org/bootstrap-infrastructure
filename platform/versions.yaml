@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:02db4329aed70188fe91e291a16c37603cc36edeaa1c11d4bfd4793e2e379101
+      digest: sha256:33b3dc4cc11a252c1c710b195042bb410040265c8f5fa12108f3744ac80b5c5d
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:01cbb966cb3eb92482198adddabf22dd3153e8c99a50766f3aefb1b7e6e15ed5
+      digest: sha256:cc74f815d6c333a40a17b110307b00a90e19e652c3e3f9c64919ac1ecf8b5296
     released: 2026-10-26
     adopted: 2026-12-23
     images:
