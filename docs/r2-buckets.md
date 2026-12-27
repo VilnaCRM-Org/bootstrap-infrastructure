@@ -15,13 +15,13 @@ rule that aborts incomplete multipart uploads after 7 days.
 | Stack | Bucket | Lock | Purpose |
 | --- | --- | --- | --- |
 | main (prod) | `backups-etcd` | none | k3s etcd snapshots (14 days, kept by k3s) |
-| main (prod) | `backups-pg` | none | pgBackRest repository of the prod databases |
+| main (prod) | `backups-pg` | none | Barman backups and WAL of the prod databases |
 | main (prod) | `log-archive` | Age, 400 days | log archive |
 | main (prod) | `backups-copy-locked` | Age, 30 days | second copy of the backups |
 | main (prod) | `pulumi-state-backup` | none | encrypted Pulumi state exports |
 | main (prod) | `key-escrow` | Indefinite | keys encrypted to the custodian |
 | rehearsal (test) | `backups-etcd-rehearsal` | none | rehearsal etcd snapshots |
-| rehearsal (test) | `backups-pg-rehearsal` | none | rehearsal pgBackRest repository |
+| rehearsal (test) | `backups-pg-rehearsal` | none | rehearsal Barman backups and WAL |
 
 A lock covers the whole bucket. It stops mistakes and every token that may only read and
 write objects: such a token cannot delete or overwrite an object before the period ends.
@@ -32,8 +32,8 @@ of `key-escrow` has no end, so write there only what the escrow story asks for.
 
 All buckets but the etcd buckets are empty until their stories write to them. Their
 tokens do not exist yet (issue 803). The add-on `databases` writes the layout of Barman, not of
-pgBackRest ([In-cluster databases](databases.md)); the checks below follow once the maintainers
-accept that choice.
+pgBackRest ([In-cluster databases](databases.md)). The owner chose Barman on 2026-12-27; `pg-base` and `pg-wal` below still
+look for the layout of pgBackRest and must change before the databases are switched on.
 
 Lock check after the first prod `up`, with a token that can write objects in the
 bucket: put one empty object in `backups-copy-locked`, then delete it. The delete must
@@ -194,7 +194,7 @@ Limits:
   disables scheduled workflows after 60 days without repository activity.
 - WAL freshness needs `archive_timeout` of 5 minutes or less. S2.5 must set it.
 - The pg directory walk is tested against fixtures only until S2.5 creates a
-  real pgBackRest repository.
+  real repository, and they have the layout of pgBackRest, not of Barman.
 - `pg-base` and `pg-wal` judge the newest object across all stanzas of the
   bucket. A per-stanza rule is left to issue 803 for a bucket with several
   stanzas.

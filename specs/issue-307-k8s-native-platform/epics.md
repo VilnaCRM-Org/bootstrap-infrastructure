@@ -7156,11 +7156,11 @@ As a platform maintainer, I want R2 buckets with bucket lock (access and WAF log
 
 **Traces:** FR-84, NFR-34, NFR-35
 
-### S36.14 Immutable second copy of the pgBackRest repository and etcd snapshots
+### S36.14 Immutable second copy of the database backups and etcd snapshots
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 3 days · **Human-only:** no
 
-As an SRE, I want the pgBackRest repository and the k3s etcd snapshots copied to the locked backup bucket, so that a deleted or encrypted primary backup can still be restored.
+As an SRE, I want the Barman backups of the databases and the k3s etcd snapshots copied to the locked backup bucket, so that a deleted or encrypted primary backup can still be restored.
 
 **Acceptance criteria:**
 
@@ -7361,7 +7361,7 @@ As a security engineer, I want the control-plane alerts of the old design (key r
 
 - **Given** a Cloudflare token-misuse or DNS-change event, **When** it is seen, **Then** an email and an issue exist
 - **Given** a harmless read event, **When** it is seen, **Then** nothing is sent
-- **Given** a failed pgBackRest backup, **When** it is seen, **Then** the alert fires
+- **Given** a failed database backup, **When** it is seen, **Then** the alert fires
 
 **Tasks:**
 

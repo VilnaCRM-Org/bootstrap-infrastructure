@@ -4,7 +4,8 @@ Issue [#640](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/640
 keeps running with two. Test has one server: if it is lost, go to [Test](#test).
 
 **Two or three prod servers are down:** the API does not answer and nothing can be moved. Do not taint anything. Start the
-servers in the panel, and if that does not help, [restore etcd](etcd-restore-contabo.md).
+servers in the panel, but **not one that was away before and that a case of
+[the list](#the-server-comes-back) fits**: it stays off for now. If that does not help, [restore etcd](etcd-restore-contabo.md).
 
 `kubectl` needs [personal kube credentials](../cloudflare-access.md#personal-kube-credentials) and the path through a server
 that lives, for example `kube-main-2.vilnacrm.com`.
@@ -67,12 +68,13 @@ kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExec
 
 ## The server comes back
 
-**Look before you start it:**
+**Look before you start it.** The first case that fits counts:
 
-- Its node was deleted? Do not start it, [replace it](#replace-the-server).
-- `prod.done` was written in [the record](../k3s-upgrades.md) while it was away, and `kubectl get nodes` shows an older version for it than for the
-  others? Do not start it, [replace it](#replace-the-server).
-- etcd was restored while it was away? Do not just start it: do step 8 of [Restore etcd](etcd-restore-contabo.md#restore).
+1. `prod.done` was written in [the record](../k3s-upgrades.md) while it was away, and it still has the older version, or you cannot tell, because
+   its node was deleted or the API does not answer? Do not start it, also not for a restore: [replace it](#replace-the-server).
+2. etcd was restored while it was away? Do not just start it: do step 8 of [Restore etcd](etcd-restore-contabo.md#restore). Its disk is kept,
+   also when its node was deleted.
+3. Its node was deleted? Do not start it, [replace it](#replace-the-server).
 
 None of these: start it in the panel, wait until `kubectl get nodes` shows it `Ready`, then remove the taint with the command above. It
 stays on the node otherwise, and no pod starts there. etcd catches up by itself.
