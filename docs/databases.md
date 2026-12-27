@@ -435,7 +435,7 @@ State of 2026-12-27. Nothing here is switched on. Test runs first, through step 
 
 | # | What | Who | State |
 | --- | --- | --- | --- |
-| 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Open. The tenancy has already made those of the services |
+| 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
 | 2 | Sealed Secrets on in prod, after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Open |
 | 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Open. As in test |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |

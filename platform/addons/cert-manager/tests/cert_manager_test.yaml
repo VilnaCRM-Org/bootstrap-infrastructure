@@ -14,11 +14,11 @@ tests:
     template: templates/networkpolicies.yaml
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in test (the dependency condition drops the subchart)
+  - it: is on in test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/networkpolicies.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 3}
   - it: is off in prod (the dependency condition drops the subchart)
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/networkpolicies.yaml
