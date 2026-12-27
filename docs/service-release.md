@@ -389,6 +389,8 @@ The job helps to find a mistake early; it is no protection. A service can change
 library chart or templates of its own are not seen here. The Job in the cluster decides.
 
 A grant and the service that uses it are two pull requests: merge the grant first, then run the job again.
+The job reads `main`, the Job in the cluster reads the rights that Argo CD has synced there. So release the service only
+when the add-on `kafka` of that environment is synced with the grant.
 
 The service gets the job when it raises the commit SHA of `service-ci.yml`. It is not a required check: the owner adds
 `release / Kafka grants` to the ruleset once every service has it.

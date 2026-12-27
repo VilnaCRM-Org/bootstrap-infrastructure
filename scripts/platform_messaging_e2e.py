@@ -561,9 +561,12 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
 
 
 def produce(topic: str, user: str, value: str) -> str:
-    """Return a command that writes one message and waits for every replica in sync."""
+    """Return a command that writes one message and waits for every replica in sync.
+
+    Only SIGKILL ends a producer that waits for its ID.
+    """
     return (
-        f"echo '{value}' | {BIN}/kafka-console-producer.sh"
+        f"echo '{value}' | timeout -s KILL 90 {BIN}/kafka-console-producer.sh"
         f" --bootstrap-server {KAFKA_ADDRESS} --topic {topic}"
         f" --command-config /client/{user}.properties --command-property acks=all"
         " --command-property delivery.timeout.ms=20000"
@@ -772,17 +775,18 @@ def quorum_drill(run: Run) -> None:
     write = produce(STREAM, "user-service", "must-fail")
     write += " --command-property enable.idempotence=false"
     _done, text = run.shell("user-service", KAFKA_CLIENT, write)
-    failed = re.search(r"(\w+Exception)", text)
-    expect(failed is not None, f"a write succeeded with one broker: {text[-1500:]}")
+    # A refused login or a wrong option also ends in an exception, but proves nothing.
+    failed = re.search(r"((?:NotEnoughReplicas\w*|Timeout)Exception)", text)
+    expect(failed is not None, f"no lack of replicas with one broker: {text[-1500:]}")
     start = run.now()
     run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
 
     def writes() -> bool:
         command = produce(STREAM, "user-service", "back")
-        text = run.shell("user-service", KAFKA_CLIENT, command)[1]
+        done, text = run.shell("user-service", KAFKA_CLIENT, command)
         # The brokers had to keep the users too: a new pod must find its volume.
         expect(ALWAYS_REFUSED not in text, f"the users are gone: {text[-1500:]}")
-        return "Exception" not in text
+        return done and "Exception" not in text
 
     wait_for(run, "the next write", writes, 300)
     back = round(run.now() - start, 1)

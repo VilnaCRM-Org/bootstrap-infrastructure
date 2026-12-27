@@ -84,6 +84,9 @@ def _library(text: str, path: str) -> Mapping[str, Any]:
 
 
 def _field(value: Any, what: str) -> str:
+    # To the schema of the chart ``3.0`` is an integer too.
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
     text = str(value) if type(value) in (str, int) else ""
     if not FIELD_RE.fullmatch(text):
         raise DeclarationError(f"{what}: {str(value)[:80]!r} is not allowed")

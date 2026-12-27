@@ -96,7 +96,7 @@ class Cluster:
             (r"grep '\^event-'", "\n".join(f"event-{n}" for n in range(10))),
             (
                 r"must-fail.*enable\.idempotence=false",
-                "org.apache.kafka.common.errors.TimeoutException: x",
+                "org.apache.kafka.common.errors.NotEnoughReplicasException: x",
             ),
             (
                 r"properties acks=all.*anonymous|/client/anonymous",
@@ -360,7 +360,10 @@ FAILURES = [
     ("broker", r"nohup", 1, "the producer did not start"),
     ("broker", r"counts", "", "no counts"),
     ("broker", r"counts", "counts 0 0 0 0", "nothing was written"),
-    ("quorum", r"must-fail", "", "a write succeeded with one broker"),
+    ("quorum", r"must-fail", "", "no lack of replicas"),
+    ("quorum", r"must-fail", "SaslAuthenticationException", "no lack of replicas"),
+    # The producer was killed: no exception, but no message either.
+    ("quorum", r"'back'", 1, "the next write did not happen"),
     ("failover", r"set us:kept", "READONLY", "cannot write"),
     ("failover", r"get us:kept", "", "the key is gone"),
     ("history", r"printf 'event", "TimeoutException", "cannot write the events"),

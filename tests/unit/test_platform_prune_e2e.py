@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import signal
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -140,7 +141,17 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """Replace everything outside the drill; return a function that runs it."""
     calls: list[str] = []
 
+    def teardown(*_: Any) -> list[str]:
+        # A second signal must not end the cleanup half way.
+        for sig in pt._TEARDOWN_SIGNALS:
+            assert signal.getsignal(sig) == signal.SIG_IGN
+        calls.append("teardown")
+        return list(problems_now)
+
+    problems_now: list[str] = []
+
     def start(world: World, renders: Any = None, problems: Any = ()) -> Any:
+        problems_now[:] = problems
         clock = Clock()
         kube = SimpleNamespace(
             run=world.run,
@@ -163,7 +174,7 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
             "_applications": lambda _kube: {pe.APP: world.app} if world.app else {},
             "Kube": lambda *_: kube,
             "_dump_diagnostics": lambda *_: calls.append("dump"),
-            "_teardown": lambda *_: calls.append("teardown") or list(problems),
+            "_teardown": teardown,
         }
         for name, fake in fakes.items():
             monkeypatch.setattr(pt, name, fake)
@@ -182,8 +193,10 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 def test_what_holds_data_stays(setup: Any, capsys: pytest.CaptureFixture[str]) -> None:
     world = World()
+    before = [signal.getsignal(sig) for sig in pt._TEARDOWN_SIGNALS]
     done = setup(world)
     assert (done.code, done.calls) == (0, ["create", "daemon", "teardown"])
+    assert [signal.getsignal(sig) for sig in pt._TEARDOWN_SIGNALS] == before
     out = capsys.readouterr().out
     assert "4 kept objects and 3 controls are live" in out
     assert "prune: kept StatefulSet kafka/kafka" in out

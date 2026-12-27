@@ -373,9 +373,13 @@ def run(cfg: pt.E2EConfig, deps: pt.Deps) -> None:
         pt._dump_diagnostics(cfg, state)
         raise
     finally:
-        problems = pt._teardown(cfg, deps, state)
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
+        signals = pt._TEARDOWN_SIGNALS
+        ignored = {sig: signal.signal(sig, signal.SIG_IGN) for sig in signals}
+        try:
+            problems = pt._teardown(cfg, deps, state)
+        finally:
+            for sig, handler in ignored.items():
+                signal.signal(sig, previous.get(sig, handler))
     if problems:
         raise pt.ToolError(f"teardown failed: {'; '.join(problems)}")
 

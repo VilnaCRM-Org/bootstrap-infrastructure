@@ -87,6 +87,18 @@ def test_the_lines_are_those_of_the_job(service: str) -> None:
     assert sk.grant_lines(messaging.GRANTS) == messaging.grant_lines()
 
 
+def test_a_whole_number_may_have_a_decimal_point() -> None:
+    kafka = fixture("user-service")["vilna-service"]["kafka"]
+    lines = sk.declaration(kafka)
+    kafka["topics"][0]["partitions"] = float(kafka["topics"][0]["partitions"])
+    kafka["users"][0]["producerByteRate"] = float(kafka["users"][0]["producerByteRate"])
+    assert sk.declaration(kafka) == lines
+    for wrong in (3.5, float("inf"), float("nan"), True):
+        kafka["topics"][0]["partitions"] = wrong
+        with pytest.raises(sk.DeclarationError):
+            sk.declaration(kafka)
+
+
 @pytest.mark.parametrize(
     "files",
     [
