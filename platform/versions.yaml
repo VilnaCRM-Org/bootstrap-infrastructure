@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:eb16bf3124d14d46d002738c4063bd4b922df458b98be20f3c873d1321843b63
+      digest: sha256:6c9c27b9f5c3e796f5dbd3ca24e18ed466cf50085b09414c33e3026b3e813a68
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -614,7 +614,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:5078091b4f5c257bbc1fac478b214323bdd4b9806e52f5b0b8f3c69a12c41d4f
+      digest: sha256:0b9e57a5ddbfa4ea18394387da702c76173595408771e3d3d43fa12721bfbec0
     released: 2026-11-15
     adopted: 2026-12-27
     images:
