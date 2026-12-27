@@ -127,7 +127,7 @@ class Cluster:
             (r"incr |zadd |eval ", "1"),
             (r"get us:kept|get nh:\{drill\}:kept", "1"),
             (r"valkey-history-\d.* info replication", "slave0:ip=x,state=online"),
-            (r"info replication", "role:slave"),
+            (r"info replication", "role:slave\nslave0:ip=x,state=online"),
             (r"zcard ", "10"),
             (r"exists ", "0"),
             (r"cluster nodes", NODES),
@@ -481,10 +481,23 @@ def test_without_an_answer_of_sentinel_there_is_no_primary(
 def test_a_failover_waits_until_sentinel_names_the_replica(
     cluster: Cluster, run: Any
 ) -> None:
-    answers = iter(("valkey-0", "valkey-0", "", "valkey-1", "valkey-1"))
+    answers = iter(("valkey-0", "valkey-0", "", "valkey-1"))
     cluster.add("get-master-addr-by-name", lambda _c: next(answers))
+    # A Sentinel that is late would lead to the old pod, which came back empty.
+    cluster.add(r"-h valkey-0\..* get us:kept", "")
     me.failover_drill(run)
     assert run.evidence[0]["no_writes_seconds"] == 2.0
+
+
+def test_a_failover_starts_only_when_the_replica_has_the_data(
+    cluster: Cluster, run: Any
+) -> None:
+    states = iter(("role:master", "slave0:ip=x,state=online", "role:slave"))
+    cluster.add(r"info replication", lambda _c: next(states))
+    me.failover_drill(run)
+    killed = next(i for i, c in enumerate(cluster.calls) if "delete pod" in c)
+    asked = [i for i, c in enumerate(cluster.calls) if "info replication" in c]
+    assert asked[1] < killed < asked[2]
 
 
 def test_the_guide_has_the_command_that_the_drill_runs() -> None:
