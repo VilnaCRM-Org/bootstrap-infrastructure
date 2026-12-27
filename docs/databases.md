@@ -449,7 +449,7 @@ State of 2026-12-27. The merge that switches the databases of prod on needs the 
 | # | What | Who | State |
 | --- | --- | --- | --- |
 | 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
-| 2 | Sealed Secrets on in prod, only after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Switched on. The check and the record are open until the owner has done them |
+| 2 | Sealed Secrets on in prod, only after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Done. The copy was opened and its key compared on 2026-12-27. An offline copy and a second custodian are open |
 | 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Done |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
 | 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Open. k3s brings CoreDNS itself, so this is a change of the cluster, not of an add-on |

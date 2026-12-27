@@ -162,7 +162,7 @@ compares the fingerprint printed by `verify-escrow` with the committed
 | Environment | Fingerprint (SHA-256 of the certificate DER) | Custodian A | Custodian B | Medium | Date | Owner |
 | --- | --- | --- | --- | --- | --- | --- |
 | test | to be recorded by the owner | to be recorded | to be recorded | to be recorded | to be recorded by the owner | Kravalg |
-| prod | to be recorded by the owner | to be recorded | to be recorded | to be recorded | to be recorded by the owner | Kravalg |
+| prod | `4fcad2cbace24bd18f27ef9e1c6a0c69ae8615815833288c567d11719abecaeb` | Kravalg | none: the owner decided to stay the only custodian for now | encrypted file in the password manager of the owner; an offline copy is still to be made | 2026-12-27 | Kravalg |
 
 A third copy in R2 opens with the key of either custodian: [Custody](custody.md) (S39.9).
 
