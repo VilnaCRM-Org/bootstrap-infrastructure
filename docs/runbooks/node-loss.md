@@ -68,12 +68,14 @@ kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExec
 
 ## The server comes back
 
-**Look before you start it.** The first case that fits counts:
+**Look before you start it.** Was the whole cluster taken back to the old k3s version while it was away, or is that being done? Then the list does not
+apply: do [Way back](k3s-upgrade.md#way-back) for this server too. Its step 8 needs `--previous-binary`, also here, and only a server without an old
+k3s is replaced. In every other situation the first case that fits counts:
 
 1. `prod.done` was written in [the record](../k3s-upgrades.md) while it was away, and it still has the older version, or you cannot tell, because
    its node was deleted or the API does not answer? Do not start it, also not for a restore: [replace it](#replace-the-server).
 2. etcd was restored while it was away? Do not just start it: do step 8 of [Restore etcd](etcd-restore-contabo.md#restore). Its disk is kept,
-   also when its node was deleted.
+   also when its node was deleted. The snapshot can hold the taint, so step 8 ends with a look at it.
 3. Its node was deleted? Do not start it, [replace it](#replace-the-server).
 
 None of these: start it in the panel, wait until `kubectl get nodes` shows it `Ready`, then remove the taint with the command above. It

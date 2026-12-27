@@ -185,7 +185,7 @@ Epic numbers are those of §9.3.
 | R1 Assumption A1 (superseded, greenfield, ADR-47)                                | Medium likelihood, high impact | Void: the AWS accounts are empty.                                                 |
 | R4 ORM move changes behaviour; R39 it lengthens P3                               | Medium, high                   | Behaviour-pinning tests first; spike E21 early.                                   |
 | R17 and R37 Node loss and database outage (superseded)                           | Medium, high                   | Three-node HA cluster, node-loss drill in P1; the single EU site is R54.          |
-| R35 Backup plugin (Barman since 2026-12-27) fails                                            | Medium, high                   | Spike E31 passed with Barman; drills.                                               |
+| R35 Backup plugin (Barman since 2026-12-27) fails                                            | Medium, high                   | Spike E31: the restore with Barman passed in a lab; R2 and a full disk are not tested (S31.3 is open); drills.                                               |
 | R40 PostgreSQL 19 readiness                                                      | Low, medium                    | Gate; prod starts on 18 if needed.                                                |
 | R14 Human access lost with Terraform IAM stacks (superseded, greenfield, ADR-47) | Medium, high                   | Void: the IAM stacks are gone.                                                    |
 | R23 Licence drift                                                                | Low, high                      | Reviewed licence table in every platform PR.                                      |

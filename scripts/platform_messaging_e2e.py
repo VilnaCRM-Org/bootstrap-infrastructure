@@ -45,6 +45,7 @@ KAFKA_USERS = {
 }
 VALKEY_USERS = (*SERVICES, "core-service")
 KAFKA = "kafka"
+BROKERS = "statefulset/kafka"
 VALKEY = "valkey"
 EXPORTER = "kafka-exporter"
 KAFKA_CLIENT = "kafka-client"
@@ -792,13 +793,13 @@ def quorum_drill(run: Run) -> None:
         return not any(run.attempt(*argv)[0] for argv in pods)
 
     try:
-        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=1")
+        run.kube.run("scale", "-n", KAFKA, BROKERS, "--replicas=1")
         wait_for(run, "the stop of two brokers", alone, 200)
         error = refused_write(run)
     finally:
         # The next drills need all three brokers, also after a failure here.
         start = run.now()
-        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", "--replicas=3")
+        run.kube.run("scale", "-n", KAFKA, BROKERS, "--replicas=3")
 
     def writes() -> bool:
         command = produce(STREAM, "user-service", "back")
@@ -1149,7 +1150,7 @@ def metrics_drill(run: Run) -> None:
 
     def scale(count: int) -> None:
         size = f"--replicas={count}"
-        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", size)
+        run.kube.run("scale", "-n", KAFKA, BROKERS, size)
 
     # The exporter ends while no broker answers, and each restart waits longer.
     wait_for(run, "the metrics", lambda: under_replicated(run) == 0, 400)

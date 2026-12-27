@@ -51,7 +51,10 @@ Do steps 1 to 7 on **one** server with a good disk: main-1 if it is alive, else 
 first one by name. **All other servers must be off or in the rescue system until step 8.** An old server that runs k3s
 next to the restored one is a second cluster with the same name.
 
-**Leave out a server that was away when `prod.done` was written** and still has the older version, or you cannot tell (case 1 of
+**Do you take the whole cluster back to the old k3s version?** Then do not leave out a server because of its version: one that still has the old version is
+as good as the others, and its disk can be the only good one. Follow [Way back](k3s-upgrade.md#way-back), with `--previous-binary` in steps 6 and 8.
+
+**In every other restore, leave out a server that was away when `prod.done` was written** and still has the older version, or you cannot tell (case 1 of
 [the list](node-loss.md#the-server-comes-back)): do not restore on it and do not do step 8 there. It goes to step 9. Is no other
 good disk left? Then [rebuild from git](../k3s-node-bootstrap.md#rebuilding-the-main-cluster). That wipes every server.
 
@@ -106,7 +109,14 @@ good disk left? Then [rebuild from git](../k3s-node-bootstrap.md#rebuilding-the-
    ```
 
    and step 7. The address is `wireguardIp` in `pulumi/clusters/Pulumi.main.yaml`. The old datastore is renamed, not
-   deleted. One server at a time: the next one starts when the last one is `Ready`. **Without this step an old server does
+   deleted. One server at a time: the next one starts when the last one is `Ready`. Then take away
+   the taint of [a lost node](node-loss.md), which the snapshot can bring back; `not found` is right too. Else no pod starts there:
+
+   ```bash
+   kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute-
+   ```
+
+   **Without this step an old server does
    not start:** k3s stops with a cluster ID mismatch.
 9. A server that is lost for good, or left out above: [replace it](node-loss.md#replace-the-server), the lowest name first. **Only main-3 is
    left, and main-1 and main-2 are both lost?** The plan sends each of the two to the other one, so the first join fails. Repair one of

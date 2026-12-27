@@ -672,7 +672,7 @@ the gateway capacity, so that P3 starts only on evidence.
   S16.10, **When** the exit review runs, **Then** each P2 exit criterion links
   its record
 - **Given** an add-on not running under enforcement or a pilot promoted outside git, **When** the review runs, **Then** P3 stays blocked and the item is raised to the product owner
-- **Given** a parity story of this phase that is not merged, **When** the exit record is prepared, **Then** it is refused
+- **Given** a parity story of this phase that is not merged and that the owner has not dropped ([decision](owner-decisions.md#dropped-stories)), **When** the exit record is prepared, **Then** it is refused
 - **Given** no rehearsal record of the shadow canary and the QA hooks (S37.21), or a bundle that has not recorded the principles (S37.22), **When** the exit record is prepared, **Then** it is refused
 - **Given** the website first serve of S19.6, **When** the exit review runs,
   **Then** the record links the first-serve probes and the date the 7-day
@@ -684,7 +684,7 @@ the gateway capacity, so that P3 starts only on evidence.
 
 **Verification:** Gate script of S0.8; exit checklist review
 
-**Depends on:** S0.9, S19.6, S37.21, S37.22, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.33, S36.34, S36.35, S36.38, S36.39, S36.40, S36.41, S36.42, S36.43, S12.11, S17.10
+**Depends on:** S0.9, S19.6, S37.21, S37.22, S17.8, S17.9, S8.6, S8.4, S6.6, S8.2, S16.10, S16.11, S36.1, S36.2, S36.3, S36.4, S36.6, S36.7, S36.8, S36.10, S36.11, S36.13, S36.14, S36.15, S36.16, S36.17, S36.18, S36.19, S36.25, S36.28, S36.29, S36.30, S36.32, S36.34, S36.35, S36.38, S36.39, S36.40, S36.42, S36.43, S12.11, S17.10
 
 **Traces:** FR-80
 
