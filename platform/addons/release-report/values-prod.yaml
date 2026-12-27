@@ -1,4 +1,4 @@
-# The edge of prod admits its route one merge later (docs/release-report.md, "Switch it on").
+# The edge of prod does not admit its route yet (docs/release-report.md, "Switch it on").
 enabled: true
 environment: prod
 host: vilnacrm.com

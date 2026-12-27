@@ -213,19 +213,22 @@ def tenant_needs(root: Path, env: str, tenant: dict[str, Any]) -> dict[str, Any]
     """What a service that is on in ``env`` needs, and whether it is there."""
     name = tenant["name"]
     needs: dict[str, Any] = {}
+    platform = yaml.safe_load((root.parent / "tenancy/values.yaml").read_text("utf-8"))
+    # A class leads to the namespace of a store: `valkey-history` is in `valkey` too.
+    classes = (platform["classes"][item] for item in tenant["egress"])
+    reached = {item["namespace"] for item in classes if "namespace" in item}
     if tenant["kafka"]:
         needs["kafka"] = values_of(root, "kafka", env)["enabled"]
-    if "databases" in tenant["egress"]:
+    if "databases" in reached:
         values = values_of(root, "databases", env)
         on = values["enabled"] and values["cluster"].get("enabled", False)
         needs["the cluster of databases"] = on
-    if "valkey" in tenant["egress"]:
+    if "valkey" in reached:
         needs["valkey"] = values_of(root, "valkey", env)["enabled"]
     # Without it the ConfigMap <store>-ca is missing and no pod of the service starts.
-    platform = yaml.safe_load((root.parent / "tenancy/values.yaml").read_text("utf-8"))
-    for store in set(STORES) & set(tenant["egress"]):
+    for store in set(STORES) & reached:
         needs[f"authorities.{store}.{env}"] = platform["authorities"][store][env]
-    if {"databases", "valkey"} & set(tenant["egress"]):
+    if {"databases", "valkey"} & reached:
         needs["sealed-secrets"] = values_of(root, "sealed-secrets", env)["enabled"]
     controller = f"argo-rollouts-{name}"
     if (root / controller).is_dir():
@@ -314,14 +317,20 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     tenant: dict[str, Any] = {"name": "x", "kafka": True, "egress": []}
     tenant["deploy"] = {"test": True, "prod": False}
     (tenants / "x.yaml").write_text(yaml.safe_dump({"tenant": tenant}), "utf-8")
-    none = {"authorities": {name: {"test": "", "prod": ""} for name in STORES}}
-    known = {"authorities": {name: {"test": "PEM", "prod": ""} for name in STORES}}
+    classes = load("platform/tenancy/values.yaml")["classes"]
+    none, known = (
+        {
+            "classes": classes,
+            "authorities": {name: {"test": pem, "prod": ""} for name in STORES},
+        }
+        for pem in ("", "PEM")
+    )
     authorities = tmp_path.parent / "tenancy/values.yaml"
     authorities.write_text(yaml.safe_dump(known), "utf-8")
     assert order_problems(tmp_path, "test") == []
     edit("kafka", enabled=False)
     assert order_problems(tmp_path, "test") == ["tenant x needs kafka"]
-    tenant |= {"kafka": False, "egress": ["databases", "valkey"]}
+    tenant |= {"kafka": False, "egress": ["databases", "valkey-history"]}
     (tenants / "x.yaml").write_text(yaml.safe_dump({"tenant": tenant}), "utf-8")
     controller = tmp_path / "argo-rollouts-x"
     controller.mkdir()
