@@ -1,4 +1,3 @@
-# The edge of prod does not admit its route yet (docs/release-report.md, "Switch it on").
 enabled: true
 environment: prod
 host: vilnacrm.com

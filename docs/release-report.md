@@ -4,7 +4,7 @@
 service can say it. user-service is the first one. The owner decided this way for a service behind the gateway
 ([Backend launch](backend-launch.md#owner-decisions)): by the digest of its image and a smoke test.
 
-**It is on in test. In prod the add-on runs, but the edge does not admit its route yet (step 3), so nobody can read the report.** Without the report of test, `promote.yml` promotes nothing.
+**It is on in test and prod.** Without the report of test, `promote.yml` promotes nothing.
 
 ## What it says
 
@@ -66,7 +66,7 @@ One exception: after step 2 `release-report` itself is not Healthy until step 3.
        applications: [user-service-test]
    ```
 
-   In prod the name is `user-service-prod`. The edge does not admit the route yet.
+   In prod the name is `user-service-prod`. The edge does not admit the route before step 3.
 3. The edge, in `platform/addons/edge/values-<env>.yaml`: add `release-report` to `gateway.listeners.apex.namespaces` and to
    `traefik.providers.kubernetesGateway.namespaces`. **This restarts Traefik once.** Merge it only when no canary of the website
    or the CRM runs, and start none for 20 minutes after ([why](edge.md#restart-traefik)). Not together with step 2: Traefik must

@@ -351,7 +351,7 @@ review or gate.** The soak of the first promotion stays at 30 minutes, because t
 | 8 | Owner | Set `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` to `true` and start **Promote** with `service` `user-service`. Only a release that follows an observed one can be promoted | The run says `test serves` this release |
 | 9 | Owner | In the service, one pull request: the sealed values of prod, no placeholder left, `vilna-service.kafka.enabled: true` for prod, and the availability record with real targets and your signature. Before it a ruleset lets only you change that record. Then merge the release that follows, and no other | `platform-readiness.py --env prod` passed before the merge, and the canary in test has ended well |
 | 10 | Owner | Start **Promote** again. Test must serve the release for 30 minutes | `git ls-remote https://github.com/VilnaCRM-Org/user-service deploy/prod` shows one line |
-| 11 | Owner | Delete the variable of step 8. While the edge of prod does not admit the release report, the watch would call the deployment `failed` after an hour | The variable is gone |
+| 11 | Owner | Nothing to do since the edge of prod admits the release report. Without that route, delete the variable of step 8: the watch would call the deployment `failed` after an hour | `https://vilnacrm.com` answers as before |
 | 12 | Claude, owner merges | `deploy.prod: true` in the tenant, alone and last. With `kafka: true` there it also creates the Application `user-service-kafka` | Both Applications are Healthy, and the pods run the digest of `deploy/prod` |
 
 Step 5 needs only the certificate from the escrow file, so it can run beside steps 3 and 4. Whether a value opens shows in step 6.
@@ -373,7 +373,7 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 
 | # | What | Why it can wait |
 | --- | --- | --- |
-| a | The route of the release report in prod ([step 3](release-report.md#switch-it-on); the add-on runs there already), then the variable of step 8 again and the verdict of **Promote** | It restarts Traefik of the live website. **Until it is on, no second release reaches prod and the automatic rollback does not work.** So this comes first |
+| a | Done: the route of the release report in prod ([step 3](release-report.md#switch-it-on)) | Without it no second release reaches prod and the automatic rollback does not work |
 | b | A second release, whose canary is the first one in prod, then a [rollback](service-release.md#roll-back) | Needs a |
 | c | Somebody gets the alerts of prod ([today nobody does](observability.md#who-sees-an-alert)) | Nobody is hurt by an outage. Until then look at the state by hand |
 | d | A restore that was tried and the locked copy of the backups. [Databases](databases.md) asks for the copy before the cluster, so this needs a yes of the owner | There is no data of users. Both come before the first row of a user |
