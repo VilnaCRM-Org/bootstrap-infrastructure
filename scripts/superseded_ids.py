@@ -25,11 +25,12 @@ from pathlib import Path
 
 REGISTER = Path("docs/registers/superseded-ids.json")
 SPECS = Path("specs/issue-307-k8s-native-platform")
+PRD = "prd.md"
 DOCUMENTS = (
     "architecture.md",
     "epics.md",
     "migration-strategy.md",
-    "prd.md",
+    PRD,
     "product-brief.md",
 )
 ROW = re.compile(r"^\| \**([A-Z][A-Z0-9-]*\d)\** +\| *(.*)")
@@ -93,6 +94,17 @@ def gap_problems(names: Sequence[str]) -> Iterator[str]:
             yield f"{prefix}{number} is defined in no document; an id is never deleted"
 
 
+def document_problems(
+    document: str, kept: Mapping[str, str], found: Texts
+) -> Iterator[str]:
+    """Yield every finding of one document against its part of the register."""
+    for problem in kept_problems(kept, found):
+        yield f"{document}: {problem}"
+    for name, texts in found.items():
+        if name not in kept and any(mark for _text, mark in texts):
+            yield f"{document}: {name} is superseded; add it to {REGISTER}"
+
+
 def problems(root: Path, register: Mapping[str, Mapping[str, str]]) -> Iterator[str]:
     """Yield every finding of the documents against the register."""
     names: list[str] = []
@@ -100,16 +112,11 @@ def problems(root: Path, register: Mapping[str, Mapping[str, str]]) -> Iterator[
         yield f"{REGISTER}: {document} is no document of the plan"
     for document in DOCUMENTS:
         text = (root / SPECS / document).read_text(encoding="utf-8")
-        found = read_ids(text, traced=document == "prd.md")
-        kept = register.get(document, {})
+        found = read_ids(text, traced=document == PRD)
         # The epics repeat every requirement in a table; only the PRD defines one.
-        repeated = () if document == "prd.md" else ("FR-", "NFR-")
+        repeated = () if document == PRD else ("FR-", "NFR-")
         names += [name for name in found if not name.startswith(repeated)]
-        for problem in kept_problems(kept, found):
-            yield f"{document}: {problem}"
-        for name, texts in found.items():
-            if name not in kept and any(mark for _text, mark in texts):
-                yield f"{document}: {name} is superseded; add it to {REGISTER}"
+        yield from document_problems(document, register.get(document, {}), found)
     yield from gap_problems(names)
 
 
