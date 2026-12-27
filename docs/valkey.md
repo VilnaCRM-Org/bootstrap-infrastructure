@@ -85,7 +85,7 @@ when it starts:
 
 The steps and the open decisions are the same as for [Kafka](kafka.md#turn-it-on): the source
 of the certificates, sealed-secrets in the namespaces `valkey` and `valkey-test`, the Secrets
-above, the namespace, then `enabled: true` in `platform/addons/valkey/values-test.yaml` and
+above, the namespace (on in test already), then `enabled: true` in `platform/addons/valkey/values-test.yaml` and
 the entries in `messaging` of the add-on observability. Test first, prod a week later.
 
 The [alerts](kafka.md#alerts) tell when pods are missing. They do not see how full a store
