@@ -22,7 +22,7 @@ decides:
 | Test of ADR-52 | Proposal | Why |
 | --- | --- | --- |
 | A stream that stays open (SSE) | **Test it** | No run covers it, and the notifications depend on it. Cloudflare and Traefik each have their own idle limit |
-| Rate limit in the edge | Leave to S36.8 | The limit is prepared at Cloudflare instead, in open pull request 925. Its test is in that guide |
+| Rate limit in the edge | Leave to S36.8 | The limit is prepared at Cloudflare instead (pull request 948), and off. Its test is in that guide |
 | Images for arm64 | Leave to S24.1 | All our servers are amd64. It matters only for a client with arm64 |
 | Gateway API conformance | Drop | The harness and the end-to-end test cover the features that we use: hosts, weights, filters and refused routes |
 
