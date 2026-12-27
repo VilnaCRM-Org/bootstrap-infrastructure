@@ -221,6 +221,10 @@ def tenant_needs(root: Path, env: str, tenant: dict[str, Any]) -> dict[str, Any]
         needs["the cluster of databases"] = on
     if "valkey" in tenant["egress"]:
         needs["valkey"] = values_of(root, "valkey", env)["enabled"]
+    # Without it the ConfigMap <store>-ca is missing and no pod of the service starts.
+    platform = yaml.safe_load((root.parent / "tenancy/values.yaml").read_text("utf-8"))
+    for store in set(STORES) & set(tenant["egress"]):
+        needs[f"authorities.{store}.{env}"] = platform["authorities"][store][env]
     if {"databases", "valkey"} & set(tenant["egress"]):
         needs["sealed-secrets"] = values_of(root, "sealed-secrets", env)["enabled"]
     controller = f"argo-rollouts-{name}"
@@ -310,6 +314,10 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     tenant: dict[str, Any] = {"name": "x", "kafka": True, "egress": []}
     tenant["deploy"] = {"test": True, "prod": False}
     (tenants / "x.yaml").write_text(yaml.safe_dump({"tenant": tenant}), "utf-8")
+    none = {"authorities": {name: {"test": "", "prod": ""} for name in STORES}}
+    known = {"authorities": {name: {"test": "PEM", "prod": ""} for name in STORES}}
+    authorities = tmp_path.parent / "tenancy/values.yaml"
+    authorities.write_text(yaml.safe_dump(known), "utf-8")
     assert order_problems(tmp_path, "test") == []
     edit("kafka", enabled=False)
     assert order_problems(tmp_path, "test") == ["tenant x needs kafka"]
@@ -328,6 +336,9 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
         "tenant x needs valkey",
     ]
     edit("databases", cluster={"enabled": True})
+    authorities.write_text(yaml.safe_dump(none), "utf-8")
+    assert "tenant x needs authorities.valkey.test" in order_problems(tmp_path, "test")
+    authorities.write_text(yaml.safe_dump(known), "utf-8")
     edit("argo-rollouts-x", **on)
     assert order_problems(tmp_path, "test") == [
         "tenant x needs sealed-secrets",

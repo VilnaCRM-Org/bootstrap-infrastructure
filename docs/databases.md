@@ -436,7 +436,7 @@ tries again every 30 seconds; the message goes away when the login is there.
 
 ## What prod still needs
 
-State of 2026-12-27. The databases of prod are off. Test runs first, through step 5.
+State of 2026-12-27. The merge that switches the databases of prod on needs the rows 2 and 4 done. The owner decides about the open rows 5 to 8 before it, and all of them are done before the first real data. Test runs first, through step 5.
 
 | # | What | Who | State |
 | --- | --- | --- | --- |
@@ -448,7 +448,7 @@ State of 2026-12-27. The databases of prod are off. Test runs first, through ste
 | 6 | The locked copy of the databases: an own locked bucket, a rule that deletes old copies, and `charts/backup-copy` in this add-on. All steps of [Backup copy](backup-copy.md#switch-it-on), from the drill `backup-lock` to the variable `BACKUP_COPY_DATABASES` | Claude, owner | Open. The script and the chart exist |
 | 7 | `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` read the layout of Barman. Today they look for pgBackRest, so the daily check would not see these backups | Claude, owner merges | Open |
 | 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. Needs the databases on in test |
-| 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | Open |
+| 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | The target is on. The test alert is open |
 | 10 | The owner accepts the [open risk](#open-risk) and the backup plugin | Owner | Open |
 | 11 | The version of PostgreSQL | Owner | Decided on 2026-12-27: 19.0 now, 19.1 when it is out ([PostgreSQL 19 in prod](#postgresql-19-in-prod)) |
 

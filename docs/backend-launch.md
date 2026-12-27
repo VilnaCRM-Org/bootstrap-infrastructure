@@ -2,7 +2,7 @@
 
 What the platform has ready for `user-service`, `notification-service`, `api-gateway` and `core-service`, what each of
 them still needs and from whom, and the order in which they are switched on in the test cluster. Everything here is
-**switched off**, except for the stores (databases, Kafka and Valkey) in test, and there for user-service its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. In prod Sealed Secrets, cert-manager and the controller and metrics of user-service are on, but the stores and the service are not. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
+**switched off**, except for the stores (databases, Kafka and Valkey) in test and prod, user-service in test, and there for user-service its controller of Argo Rollouts, its metrics, its entry on the status page, the mail catcher and the release report. In prod Sealed Secrets, cert-manager and the controller and metrics of user-service are on, but the service is not. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
