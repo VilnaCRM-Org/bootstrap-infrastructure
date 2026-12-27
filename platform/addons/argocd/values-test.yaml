@@ -4,6 +4,8 @@ argo-cd:
     enabled: true
   statusPageReader:
     enabled: true
+  releaseReport:
+    applications: [user-service-test]
   controller:
     replicas: 1
   repoServer:
