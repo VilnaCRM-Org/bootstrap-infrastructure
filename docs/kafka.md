@@ -186,8 +186,8 @@ restart, and **nothing reminds them yet**.
 
 This is the order for each cluster, here with the files of test. Each row is a pull request of its own, one after the other.
 `tests/unit/test_messaging_certificates.py` refuses an add-on that goes on before its namespaces,
-its sealed values, Sealed Secrets or a safe cert-manager, and a service before Kafka. The CA of
-step 4 and the alerts of step 6 are checked by hand. The databases go on
+its sealed values, Sealed Secrets or a safe cert-manager, and a service before Kafka or before the CA of
+step 4. The alerts of step 6 are checked by hand. The databases go on
 [before all this](backend-launch.md#order-in-test).
 
 | # | Change, in the files of test | Before the next step |
@@ -282,7 +282,7 @@ pods. `MessagingUnavailable` fires when fewer pods are ready than a write needs,
 `MessagingPodRestarts` when one keeps restarting.
 
 **Not covered yet:** under-replicated partitions, consumer lag and the free space of the
-volumes. Kafka shows the first two only through JMX. Add an exporter before prod.
+volumes. Kafka shows the first two only through JMX. Add an exporter before the first real data in prod.
 
 ## Memory
 
