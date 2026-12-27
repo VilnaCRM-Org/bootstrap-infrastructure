@@ -358,3 +358,21 @@ prod:
   - *scrape-argo-rollouts-crm-binding
   - *scrape-cloudflared-role
   - *scrape-cloudflared-binding
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: kafka}
+    rules: *pods
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: kafka}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: valkey}
+    rules: *pods
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: valkey}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics

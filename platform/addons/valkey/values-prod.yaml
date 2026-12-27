@@ -1,5 +1,4 @@
-# Off until the steps of docs/valkey.md, "Turn it on", are done.
-enabled: false
+enabled: true
 replicas: 2
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
 apiServer:
