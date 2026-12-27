@@ -329,8 +329,7 @@ def install_addons(run: Run) -> None:
         )
     )
     for name in (KAFKA, VALKEY):
-        text = render_addon(run, name, "prod")
-        run.kube.run("apply", "-f", "-", input_text=text)
+        apply_store(run, name)
     start = run.now()
     for space, name in workloads():
         wait_rollout(run, space, name)
@@ -341,6 +340,17 @@ def render_addon(run: Run, name: str, env: str) -> str:
     """Render one add-on, switched on."""
     runner = run.deps.runner
     return pt.render_enabled_addon(run.cfg.repo, name, env, run.helm, runner)
+
+
+def apply_store(run: Run, name: str) -> None:
+    """Apply Kafka or Valkey as in prod, without its SealedSecrets.
+
+    This cluster has neither their controller nor its key. ``install_secrets`` made
+    throwaway Secrets with the same names.
+    """
+    items = pt._objects(pt._yaml().safe_load_all(render_addon(run, name, "prod")))
+    kept = [json.dumps(item) for item in items if item["kind"] != "SealedSecret"]
+    run.kube.run("apply", "-f", "-", input_text="\n---\n".join(kept))
 
 
 def workloads() -> tuple[tuple[str, str], ...]:
@@ -899,8 +909,7 @@ def restore_drill(run: Run, chart: Path) -> None:
     run.kube.run("delete", "statefulset", "-n", KAFKA, "kafka")
     claims = [f"data-kafka-{number}" for number in range(3)]
     run.kube.run("delete", "pvc", "-n", KAFKA, *claims)
-    text = render_addon(run, KAFKA, "prod")
-    run.kube.run("apply", "-f", "-", input_text=text)
+    apply_store(run, KAFKA)
     wait_rollout(run, KAFKA, "kafka")
     counts = {}
     for service in SERVICES:
