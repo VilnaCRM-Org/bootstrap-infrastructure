@@ -70,6 +70,11 @@ _PLACE = re.compile(
     re.I,
 )
 _STAGE = re.compile(r"[ \t]AS[ \t].*$", re.I)
+# An image that a Dockerfile builds on, and the name it gives to this stage.
+_FROM = re.compile(
+    r"^[ \t]*FROM[ \t]+(?:--\S+[ \t]+)*(?P<image>\S+)(?:[ \t]+AS[ \t]+(?P<stage>\S+))?",
+    re.I,
+)
 _MENTION = re.compile(rf"(?<![\w.-]){_NAME}(?![\w/-])|(?<=:-){_NAME}(?![\w/-])")
 # The name and the tag as two values, as in the values of a chart.
 _PART = re.compile(
@@ -235,7 +240,15 @@ def _line_images(lines: Sequence[str], index: int) -> Iterator[tuple[str, int | 
 def images(text: str) -> Iterator[tuple[int, str, int | None]]:
     """Every image of PostgreSQL in a file: its line, its text and its major version."""
     lines = _COMMENT.sub("", text).split("\n")
-    for index in range(len(lines)):
+    stages: set[str] = set()
+    for index, line in enumerate(lines):
+        base = _FROM.match(line)
+        # An earlier stage of the same file, whose own image is checked where it starts.
+        reused = base is not None and base["image"].lower() in stages
+        if base and base["stage"]:
+            stages.add(base["stage"].lower())
+        if reused:
+            continue
         for image, version in _line_images(lines, index):
             yield index + 1, image, version
 

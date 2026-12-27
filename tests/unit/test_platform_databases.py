@@ -233,6 +233,23 @@ def test_other_text_is_no_image(text: str) -> None:
     assert list(pd.images(text)) == []
 
 
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("FROM postgres:19 AS postgres\nFROM postgres AS runtime", [(1, 19)]),
+        ("FROM postgres:16 AS Postgres\nfrom --platform=x postgres", [(1, 16)]),
+        # A stage counts only after the line that names it.
+        ("FROM postgres AS postgres\nFROM postgres", [(1, None)]),
+        ("FROM postgres\nFROM postgres:19 AS postgres", [(1, None), (2, 19)]),
+        ("FROM debian AS postgres\nFROM postgres:16", [(2, 16)]),
+    ],
+)
+def test_an_earlier_stage_is_no_image(
+    text: str, found: list[tuple[int, int | None]]
+) -> None:
+    assert [(line, major) for line, _image, major in pd.images(text)] == found
+
+
 def checkout(root: Path, files: dict[str, str]) -> Path:
     """A checkout with these files."""
     for name, text in files.items():
