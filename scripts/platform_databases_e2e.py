@@ -434,9 +434,9 @@ def network_drill(
     owners = {entry["namespace"]: name for name, entry in values["databases"].items()}
     space = min(owners)
     login = owners[space]
-    for where, pod in ((STRANGER, CLIENT), (space, UNLABELLED)):
-        for address in ADDRESSES:
-            target = connection(login, address, login)
+    for address in ADDRESSES:
+        target = connection(login, address, login)
+        for where, pod in ((STRANGER, CLIENT), (space, UNLABELLED)):
             argv = ("exec", "-i", "-n", where, pod, "--", "bash", "-c", PSQL, "drill")
             password = f"{run.tokens[login]}\n"
             done, text = run.attempt(*argv, target, "SELECT 1", input_text=password)
@@ -444,6 +444,9 @@ def network_drill(
                 not done and UNREACHABLE.search(text) is not None,
                 f"{where}/{pod} was not kept away from {address}: {text}",
             )
+        # The refusals mean something only while the address answers a client.
+        done, text = client(run, values, login, PSQL, target, "SELECT 1")
+        expect(done, f"{address} does not answer {login} any more: {text}")
     run.record("network", refused=2 * len(ADDRESSES))
 
 

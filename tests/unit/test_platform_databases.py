@@ -169,6 +169,13 @@ def test_the_alerts_read_the_job_and_port_of_the_metrics_service() -> None:
         ('repository: x.io/a/postgresql\n# Why.\ntag: "16.1"', 16),
         ("- name: x.io/a/postgresql\n  tag: 18.7-1", 18),
         ("image: ${POSTGRES_IMAGE:-postgres:16}", 16),
+        ("image: ${POSTGRES_IMAGE:-postgres}", None),
+        ("image: postgres:${{ matrix.postgres }}", None),
+        ("image: postgres:${{ matrix.pg || '16' }}-alpine", None),
+        ("image: ${{ env.HOST }}/postgres:16", 16),
+        ("image: &pg postgres", None),
+        ("imageName: x.io/postgresql", None),
+        ("image: postgres: 16", None),
         ("image: ${REGISTRY:-docker.io}/library/postgres:16-alpine", 16),
         ("image: $REGISTRY/postgres:16", 16),
         ("FROM postgres:$PG", None),
@@ -203,6 +210,10 @@ def test_the_tag_may_stand_before_the_name(text: str) -> None:
     "text",
     [
         "RUN chown -R postgres:postgres /data",
+        "RUN chown postgres:0 /data",
+        "FROM debian:trixie AS postgres",
+        "image: x.io/postgres/exporter:v1",
+        "uses: x/postgres@v1",
         "user: postgres:postgres",
         "- postgres:10.0.0.1",
         "- name: postgres\n  ports: [5432]\n- tag: 16",
@@ -253,8 +264,7 @@ def test_an_old_or_unknown_version_of_a_service_fails(
     found = capsys.readouterr()
     assert found.out == "7 images of PostgreSQL, 5 problems\n"
     assert found.err.splitlines() == [
-        "error: Dockerfile.db:1: FROM postgres does not say its major version of"
-        " PostgreSQL",
+        "error: Dockerfile.db:1: postgres does not say its major version of PostgreSQL",
         "error: Tiltfile:1: postgres:17 is older than PostgreSQL 19",
         "error: docker-compose.yml:1: postgres:16 is older than PostgreSQL 19",
         "error: .github/workflows/ci.yaml:1: postgres:16 is older than PostgreSQL 19",

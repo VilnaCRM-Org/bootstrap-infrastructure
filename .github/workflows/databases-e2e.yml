@@ -18,6 +18,7 @@ on:
       - scripts/platform_messaging_e2e.py
       - scripts/platform_secrets_e2e.py
       - scripts/platform_tree.py
+      - scripts/platform_versions.py
       - .github/workflows/databases-e2e.yml
   workflow_dispatch:
 

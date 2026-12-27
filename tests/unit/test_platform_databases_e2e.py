@@ -489,6 +489,14 @@ def test_a_stranger_that_reaches_a_database_fails(
         de.network_drill(run, VALUES, OVERLAY)
 
 
+def test_a_refusal_counts_only_while_the_address_answers(
+    cluster: Cluster, run: Any
+) -> None:
+    cluster.add("core-service|api-gateway drill-client", 1)
+    with pytest.raises(pt.E2EError, match="pg-rw does not answer gateway any more"):
+        de.network_drill(run, VALUES, OVERLAY)
+
+
 def test_the_clients_may_need_a_moment_to_get_in(cluster: Cluster, run: Any) -> None:
     answers = iter((1, 1, *("1",) * 6))
     cluster.add("SELECT 1$", lambda _c: next(answers))

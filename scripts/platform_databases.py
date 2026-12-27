@@ -54,19 +54,21 @@ SKIPPED_FOLDERS = frozenset(
 _NAME = r"(?:postgres(?:ql)?(?:-repmgr)?|postgis|pgvector|timescaledb(?:-ha)?)"
 # A registry and a path, also from variables. A colon there is a port, never a scheme.
 _IMAGE = rf"(?:(?:\$\{{[^}}\n]*\}}|[\w.$-]|:[0-9]+(?=/))+/)*{_NAME}"
-_TAG = r"(?:\$\{[^}\n]*\}|\$\w+|[\w.-])+"
+# With the variables of a shell, of Compose and of a GitHub workflow.
+_TAG = r"(?:\$\{\{.*?\}\}|\$\{[^{}\n]*\}|\$\w+|[\w.-])+"
 # `name:tag` anywhere, but not in a connection string (`postgres://a:b@c`), nor the
 # address of a host (`postgres:10.0.0.1`).
 _REFERENCE = re.compile(
     rf"(?:(?<![\w.-])|(?<=:-)){_NAME}:(?!(?:[0-9]+\.){{3}})(?P<tag>{_TAG})"
     r"(?![\w.-]|@(?!sha256:))"
 )
-# The places that hold nothing but an image. Without a version there it could be any.
+# The places that hold nothing but an image. If one names PostgreSQL in any form that is
+# not understood, the check fails instead of passing it by.
 _PLACE = re.compile(
-    rf"^[ \t-]*(?:image:|uses:|FROM(?:[ \t]+--\S+)*)[ \t]+[\"']?(?:docker://)?{_IMAGE}"
-    rf"(?::(?P<tag>{_TAG}))?(?:@sha256:\w*)?[\"']?[ \t]*(?:$|#|AS\b)",
-    re.I,
+    r"^[ \t-]*(?:image(?:Name)?:|uses:[ \t]*[\"']?docker:|FROM[ \t])(?P<image>.*)", re.I
 )
+_STAGE = re.compile(r"[ \t](?:AS[ \t].*|#.*)$", re.I)
+_MENTION = re.compile(rf"(?<![\w.-]){_NAME}(?![\w/-])|(?<=:-){_NAME}(?![\w/-])")
 # The name and the tag as two values, as in the values of a chart.
 _PART = re.compile(
     r"^[ \t]*(?:-[ \t]+)?(?P<key>repository|name|tag):[ \t]*"
@@ -167,7 +169,8 @@ def major(tag: str | None) -> int | None:
     plain = _DEFAULT.sub(r"\1", tag or "")
     # `2.21.3-pg19` names the version of an extension first.
     found = re.search(r"pg([0-9]+)", plain) or _MAJOR.match(plain)
-    return int(found[1]) if found else None
+    # 0 is no version, but the group in `chown postgres:0`.
+    return int(found[1]) or None if found else None
 
 
 def _column(line: str) -> tuple[int, bool]:
@@ -216,11 +219,12 @@ def _pair(lines: Sequence[str], start: int) -> tuple[str, int | None] | None:
 def _line_images(lines: Sequence[str], index: int) -> Iterator[tuple[str, int | None]]:
     line = lines[index]
     place = _PLACE.match(line)
+    image = _STAGE.sub("", place["image"]).strip() if place else ""
     known = [(ref[0], major(ref["tag"])) for ref in _REFERENCE.finditer(line)]
     known = [(ref, version) for ref, version in known if version is not None]
     yield from known
-    if place and not known:
-        yield " ".join(place[0].split()), None
+    if not known and _MENTION.search(image):
+        yield image, None
     pair = _pair(lines, index)
     if pair:
         yield pair
