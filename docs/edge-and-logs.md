@@ -42,15 +42,15 @@ the merge the check fails, and an open drift issue of test refuses the apply of 
 Run no `up` of another pull request in between: its code does not know the rules, so the apply is refused.
 
 1. The owner looks at **Security > Security rules** of both zones in the dashboard. There must be no
-   custom rule and no rate limiting rule made by hand, else the create fails. It can also fail on an
+   custom rule made by hand, else the create fails. It can also fail on an
    empty ruleset that an old, deleted rule left behind. Then stop and ask; do not work around it.
-2. `/pulumi test preview` shows exactly two creates, `edge-protection-custom` and
-   `edge-protection-rate`. The many other lines are unchanged resources and must all say `same`. The first has the rule "Blocked countries", enabled, and
-   "Scanners and probes", disabled. The second has only "Requests per client address", disabled.
-   The comment does not show the states. With the two creates, its line `edge-tls: ok` says that they are
-   exactly these.
+   The rate limiting rule "Leaked credential check" of `vilnacrm.com` is not ours and stays as it is.
+2. `/pulumi test preview` shows exactly one create, `edge-protection-custom`. The many other lines are
+   unchanged resources and must all say `same`. It has the rule "Blocked countries", enabled, and
+   "Scanners and probes", disabled. The comment does not show the states. With the create, its line
+   `edge-tls: ok` says that they are exactly these.
 3. `/pulumi test up`; the owner approves it in `contabo-test`. Then the checks below.
-4. `/pulumi prod preview` shows the same two creates. `/pulumi prod up`; the owner approves it in
+4. `/pulumi prod preview` shows the same create. `/pulumi prod up`; the owner approves it in
    `contabo-prod`. Then the checks below.
 5. The owner merges.
 
@@ -66,6 +66,16 @@ After the merge, look at **Security > Events** again in the next days. We have n
 the first blocked request from there is the proof that the rule works. Until then it is not proven.
 
 The way back is `countryBlock: false` with a preview and an apply, in the same order.
+
+If it stops halfway:
+
+- An apply fails: look at the rules of the zone, fix the cause, and start again with a new preview. If
+  the preview shows no create, the rule is already there and in the state.
+- Test is good, but prod cannot go on: merge on the same day anyway. `main` then knows the rule of test,
+  so the drift check of test can be clean. Prod is `pending` until its apply, and that refuses no apply.
+  The next `/pulumi prod up` of any pull request then also turns on the block in prod.
+- The block does harm: `countryBlock: false` in both stack files of the same pull request, apply it
+  where the rule is, and merge. Do not delete the rule.
 
 ## Bot Fight Mode of prod
 
@@ -95,14 +105,19 @@ pull request with its plan and apply. The admin tokens already have the rights f
 contabo-clusters:edgeProtection:
   countryBlock: true
   probeBlock: true
-  rateLimit: false
 ```
 
 Recommended next: first `probeBlock`, a few days after the country block. It blocks only scanner
 paths that no own host has, and plain injection texts in the address. Then `rateLimit`, when the
 load suites are known to stay below it. The owner has not decided either yet.
 
-1. Turn on one rule at a time, and wait a day in between. All three keys must be there. The
+**Leave the key `rateLimit` out until the rate limit is wanted.** Without it the program does not declare
+that ruleset; with `false` it creates one with a disabled rule. A zone takes one ruleset per phase, and on
+2026-12-27 `vilnacrm.com` already had one there, not from this code: "Leaked credential check", which blocks. The Free
+plan has one rate limiting rule. So in prod the owner first has to choose between that rule and ours.
+Once the key is in a stack and applied, keep it: the ruleset is protected.
+
+1. Turn on one rule at a time, and wait a day in between. `countryBlock` and `probeBlock` must be there. The
    rules count for every host of the zone: also for the cluster view, the uptime page and the
    access of the admins to the cluster.
 2. The Free plan has no log action for a rule, so there is no dry run. Check after each step:

@@ -76,7 +76,7 @@ existing token gets a new right. The names of the rights are those of the dashbo
    set and the sign-in test set mean something. This changes ADR-27, which should then also say
    that the rules of the gateway stay as a second layer.
 2. **S36.8: Cloudflare instead of a plugin and a country database.** The country block is decided:
-   on 2026-12-27 the owner chose to block Russia at Cloudflare. The rate limit is still open. 333 requests in 10 seconds
+   on 2026-12-27 the owner chose to block Russia at Cloudflare. The rate limit is still open, and not declared: prod already has a rate limiting rule that is not ours ("Leaked credential check"), and the Free plan has one. 333 requests in 10 seconds
    is the same rate as 10000 in 5 minutes. It is stricter for a burst and milder afterwards,
    because the block lasts 10 seconds. Cloudflare counts in each data centre on
    its own. It drops the DB-IP licence, the update job and its alert.

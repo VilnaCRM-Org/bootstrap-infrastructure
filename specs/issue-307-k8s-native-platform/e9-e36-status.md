@@ -102,7 +102,8 @@ Only the owner decides. Each one made sense only with AWS, or repeats something 
    a check of the website each minute. Until then nobody gets a message.
 2. **Rate limit:** the recommendation is a rate limiting rule at Cloudflare in `pulumi/clusters`,
    in a pull request of its own. It stops a flood before the server. The Free plan has one such rule with
-   a short window, so the numbers of S36.8 would change; check the terms of the plan first.
+   a short window, so the numbers of S36.8 would change; check the terms of the plan first. Prod already uses that one rule
+   for "Leaked credential check", which is not in this code: choose one of the two.
 3. **Country block (RU): yes, decided on 2026-12-27.** One custom rule at Cloudflare in
    `pulumi/clusters` instead of a country database in the cluster. It costs nothing, needs no
    monthly update and stops the request before the server.
