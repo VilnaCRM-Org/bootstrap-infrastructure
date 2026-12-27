@@ -4,7 +4,7 @@
 service can say it. user-service is the first one. The owner decided this way for a service behind the gateway
 ([Backend launch](backend-launch.md#owner-decisions)): by the digest of its image and a smoke test.
 
-**It is on in test and off in prod.** Without the report of test, `promote.yml` promotes nothing.
+**It is on in test. In prod the add-on runs, but the edge does not admit its route yet (step 3), so nobody can read the report.** Without the report of test, `promote.yml` promotes nothing.
 
 ## What it says
 

@@ -350,7 +350,7 @@ def test_every_owner_uses_prefixes_that_no_other_owner_has() -> None:
 
 
 @pytest.mark.parametrize("name", ["kafka", "valkey"])
-def test_the_add_ons_are_pinned_and_on_only_in_test(name: str) -> None:
+def test_the_add_ons_are_pinned_and_off_in_local(name: str) -> None:
     pin = load("platform/versions.yaml")["addons"][name]
     values = load(f"platform/addons/{name}/values.yaml")
     assert values["enabled"] is False
@@ -363,7 +363,7 @@ def test_the_add_ons_are_pinned_and_on_only_in_test(name: str) -> None:
     assert image["tag"].split("-")[0] == chart["appVersion"]
     for env, home in (("local", name), ("test", f"{name}-test"), ("prod", name)):
         merged = {**values, **load(f"platform/addons/{name}/values-{env}.yaml")}
-        assert merged["enabled"] is (env == "test"), env
+        assert merged["enabled"] is (env != "local"), env
         assert merged["namespace"] == home, env
         assert merged["clientEnv"] == ("test" if env == "test" else "prod"), env
     spaces = load("platform/addons/namespaces/values.yaml")["namespaces"]
