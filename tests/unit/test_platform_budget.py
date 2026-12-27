@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import shutil
 import subprocess  # nosec B404
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,27 @@ def test_pods_and_containers_are_summed() -> None:
     assert demand.memory == (240 + 100 + 30) * MIB
     assert demand.cpu == pytest.approx(0.05 * 8)
     assert demand.limit == 200 * MIB * 8
+
+
+@pytest.mark.parametrize(("more", "pods"), [({}, 1), ({"parallelism": 2}, 2)])
+def test_a_cronjob_counts_with_its_pods(more: Any, pods: int) -> None:
+    job = workload("Job", resources("32Mi"), **more)["spec"]
+    docs = [{"kind": "CronJob", "spec": {"jobTemplate": {"spec": job}}}]
+    assert pb.addon_demand("kafka", docs, nodes=3).memory == 32 * MIB * pods
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("name", ["kafka", "valkey"])
+def test_the_stores_of_test_fit_their_share_when_they_go_on(name: str) -> None:
+    """They are off, so the check of the committed values does not see them."""
+    chart = ROOT / "platform/addons" / name
+    argv = ["helm", "template", name, str(chart), "--set", "enabled=true"]
+    argv += ["-f", str(chart / "values-test.yaml")]
+    text = subprocess.run(argv, capture_output=True, text=True, check=True)  # nosec
+    docs = [doc for doc in yaml.safe_load_all(text.stdout) if doc]
+    assert "CronJob" in [doc["kind"] for doc in docs]
+    demand = pb.addon_demand(name, docs, nodes=1)
+    assert 0 < demand.memory <= pb.SHARES[name] * 1e6
 
 
 def test_the_template_of_a_sealed_secret_brings_no_pod() -> None:

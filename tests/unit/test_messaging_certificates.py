@@ -238,6 +238,12 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
         path = tmp_path / name / "values-test.yaml"
         path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **changes}))
 
+    # Everything off, whatever the committed values say.
+    off: dict[str, Any] = {"enabled": False}
+    edit("namespaces", namespaces={})
+    for name in names[1:]:
+        edit(name, **off)
+    edit("kafka", sealed={"admin": ""})
     chart = tmp_path / "cert-manager/Chart.yaml"
     chart.write_text("version: 1.21.3\n", "utf-8")
     edit("kafka", enabled=True)

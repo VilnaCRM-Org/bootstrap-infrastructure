@@ -230,7 +230,7 @@ and 905. Prod is judged with one node down. The limits of the plan are 60 percen
 - user-service fits `small`: at its peak 300m, 352 MiB, limits of 960 MiB in test, and 525m, 768 MiB, 1,920 MiB in prod. In
   test only 64 MiB of limits are left.
 - The plan counts all test apps together with 1.95 GB. The quotas allow 6 GiB of limits for the six services in test.
-- cert-manager is not in the sum, about 0.1 GB. Kafka and Valkey need it.
+- cert-manager is not in the sum, about 0.17 GB. Kafka and Valkey need it.
 
 ## Order in test
 

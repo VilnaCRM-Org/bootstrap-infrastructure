@@ -194,12 +194,16 @@ step 4 and the alerts of step 6 are checked by hand. The databases go on
 | --- | --- | --- |
 | 1 | `platform/addons/namespaces`: `sealed-secrets`, `cert-manager`, `kafka-test` and `valkey-test` with `enabled: true` | The four namespaces exist. Sealed Secrets does not start while one of its namespaces is missing. **If it is on already, this step comes before the change that adds the two stores to its list** |
 | 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)) | The Application is Healthy |
-| 3 | cert-manager with a version that has the fix of CVE-2026-97054 (v1.21.4, not before 2026-12-31), then `enabled: true` | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
-| 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test` | The namespaces of the services have `kafka-ca` and `valkey-ca` |
+| 3 | cert-manager with a version that has the fix of CVE-2026-97054 (v1.21.4, not before 2026-12-31), then `enabled: true`. **It requests 168 MB, and its share in `scripts/platform_budget.py` is 120 MB**, so the owner raises that share first | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
+| 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test`, and the recorded renders of the tenants | The namespaces of the services have `kafka-ca` and `valkey-ca` |
 | 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true` | `kafka-0` is ready, after 10 minutes at the latest |
 | 6 | `messaging` of [observability](observability.md#kafka-and-valkey) with Kafka, and its rights in `platform/rbac/observability.yaml` | No alert fires |
 | 7 | The same as 5 and 6 for [Valkey](valkey.md#turn-it-on) | |
-| 8 | For each service: `kafka: true` in its tenant. That creates its projects, and with `deploy.test: true` the second Application | The Job `provision-<service>` ends with `changes:` |
+| 8 | For each service: `kafka: true` in its tenant, then `uv run python scripts/platform_tenancy.py projects --write`, which writes its two projects and their kustomization. With `deploy.test: true` it gets the second Application | The Job `provision-<service>` ends with `changes:` |
+
+Each step also needs the new digest in `platform/versions.yaml` and changes the tests that say "is
+off". These are the `tests/` of the add-on, in steps 1 and 7 also
+`tests/unit/test_platform_messaging.py`, and in step 8 `tests/unit/test_platform_tenancy.py`.
 
 Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/secret-rotation.json`.
 `clusterId` stays as it is. It is not secret, and it must never change after the first start.

@@ -1787,6 +1787,8 @@ def test_a_service_gets_the_authority_of_the_stores_that_it_reaches() -> None:
         found = tpt.expected_objects(tenant, values).items()
         return {key[1:]: item for key, item in found if key[0] == "ConfigMap"}
 
+    for store in ("kafka", "valkey"):
+        values["authorities"][store]["test"] = ""
     assert maps() == {}
     values["authorities"]["valkey"]["test"] = CERTIFICATE
     values["authorities"]["kafka"]["test"] = CERTIFICATE
