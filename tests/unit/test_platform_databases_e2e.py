@@ -45,6 +45,7 @@ def secret_list(more: dict[str, dict[str, str]]) -> str:
         "databases/core-login": {"password": TOKENS["core"]},
         "databases/gateway-login": {"password": TOKENS["gateway"]},
         "databases/users-login": {"password": TOKENS["users"], "username": "users"},
+        "core-service/pg-role-core": {"password": TOKENS["core"]},
         "user-service/pg-role-users": {"password": TOKENS["users"]},
         **more,
     }
@@ -236,10 +237,13 @@ def test_objects_get_their_namespace_and_the_cluster_comes_last(
     assert "namespace" not in role["metadata"]
     assert overlay["backup"] == {"enabled": False}
     assert set(overlay["databases"]["users"]) == {"encryptedPassword", "copy"}
-    assert set(overlay["databases"]["core"]) == {"encryptedPassword"}
+    assert set(overlay["databases"]["core"]) == {"encryptedPassword", "copy"}
+    assert set(overlay["databases"]["gateway"]) == {"encryptedPassword"}
     watched = json.loads((run.cfg.work / "sealed-secrets-values.json").read_text())
     assert watched == {
-        "sealed-secrets": {"additionalNamespaces": ["databases", "user-service"]}
+        "sealed-secrets": {
+            "additionalNamespaces": ["core-service", "databases", "user-service"]
+        }
     }
 
 
@@ -289,7 +293,7 @@ def test_wrong_settings_fail(
     [
         (
             {"api-gateway/x": {"url": f"postgres://core:{TOKENS['core']}@pg"}},
-            r"password of core is in \['api-gateway/x', 'databases/core-login'\]",
+            r"core is in \['api-gateway/x', 'core-service/pg-role-core', 'databases/",
         ),
         ({"user-service/pg-role-users": {}}, "password of users is in"),
         ({"core-service/x": {"username": "postgres"}}, r"superuser: \['core-service/x"),

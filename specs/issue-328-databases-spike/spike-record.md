@@ -196,7 +196,7 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 
 | Decision | Recommendation |
 | --- | --- |
-| Backup plugin (S31.5) | Barman Cloud. It adds a Python program (barman-cloud) to the sidecar, so the language policy (NFR-32) needs an exception, as S31.4 foresees. pgBackRest leaves the component table |
+| Backup plugin (S31.5) | Barman Cloud. It adds a Python program (barman-cloud) to the sidecar, so the language policy (NFR-32) needs an exception, as S31.4 foresees. pgBackRest leaves the component table. On 2026-12-27 the owner asked for open source only. Barman is: GPL-3.0-only, and the plugin around it Apache-2.0. So Barman stays |
 | PostgreSQL in prod (S2.9) | 19.1 when it is out, else 18.7. 19.0 does not render in prod |
 | Kubernetes version | CloudNativePG 1.31 supports 1.35 to 1.37 and lists 1.34 as tested only. Nothing failed on 1.34; plan the k3s update before prod data moves |
 

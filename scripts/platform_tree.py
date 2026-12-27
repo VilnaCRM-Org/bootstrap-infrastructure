@@ -157,7 +157,7 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 # Rollouts they run.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (their Roles in `argocd` are part of the add-on `argocd`).
-# `databases` puts one sealed password into those of user-service
+# `databases` puts one sealed password into those of core-service and user-service
 # (ADDON_FOREIGN_OBJECTS).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the three others, and
 # `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
@@ -165,7 +165,12 @@ ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "argo-rollouts": ("website", "website-test"),
     "argo-rollouts-crm": ("crm", "crm-test"),
-    "databases": ("user-service", "user-service-test"),
+    "databases": (
+        "core-service",
+        "core-service-test",
+        "user-service",
+        "user-service-test",
+    ),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
@@ -193,6 +198,8 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
 ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
     "databases": frozenset(
         {
+            "SealedSecret/core-service/pg-role-core",
+            "SealedSecret/core-service-test/pg-role-core",
             "SealedSecret/user-service/pg-role-users",
             "SealedSecret/user-service-test/pg-role-users",
         }

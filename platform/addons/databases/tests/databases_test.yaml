@@ -183,9 +183,18 @@ tests:
       - equal: {path: spec.template.metadata.namespace, value: user-service-test}
       - equal: {path: spec.template.data.username, value: users}
       - equal: {path: spec.encryptedData.password, value: AgUsersCopy=}
+  - it: core-service gets its password in its own namespace
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/secrets.yaml
+    documentSelector: {path: metadata.name, value: pg-role-core}
+    asserts:
+      - equal: {path: metadata.namespace, value: core-service-test}
+      - equal: {path: spec.template.metadata.namespace, value: core-service-test}
+      - equal: {path: spec.template.data.username, value: core}
+      - equal: {path: spec.encryptedData.password, value: AgCoreCopy=}
   - it: without a sealed value there is no copy
     values: [../values.yaml, ../values-test.yaml, on.yaml]
-    set: {databases.users.copy.encryptedPassword: ""}
+    set: {databases.core.copy.encryptedPassword: "", databases.users.copy.encryptedPassword: ""}
     template: templates/secrets.yaml
     asserts:
       - hasDocuments: {count: 6}

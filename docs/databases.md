@@ -40,8 +40,8 @@ reaches the service:
 | Service | Way | State |
 | --- | --- | --- |
 | user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs the namespace and Sealed Secrets in it |
-| core-service | The same way, with `databases.core.copy`, its namespaces in the AppProject and in `ADDON_FOREIGN_OBJECTS` (PT015) | Follows with its move to PostgreSQL |
-| api-gateway | **Open.** Its namespace has routes, so Traefik reads its Secrets (ADR-52), and Sealed Secrets may not work there | Needs a decision, for example Traefik without that right |
+| core-service | The same way: `databases.core.copy` becomes the Secret `pg-role-core` in the namespace of the service | Ready; needs the same two things |
+| api-gateway | A sealed copy too, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` comes with PR 948. The gateway must first read its password through the Kubernetes API. It also asks for two logins; this add-on has one |
 
 Do not add `api-gateway` to `additionalNamespaces` as a shortcut: the password would then be
 readable by the proxy that faces the internet. The replicator is no way either: it would have
@@ -52,7 +52,7 @@ step 4) and merge the two values of this add-on and the `DATABASE_URL` of user-s
 together. The operator sets the new password at once; until user-service has restarted with
 the new `DATABASE_URL`, its new connections fail. Plan a short interruption.
 Step 4 also prints new values for `core` and `gateway`: discard them, or their passwords change
-too.
+too. For core-service the same rule holds with its two values.
 
 ## Pooler
 
@@ -95,9 +95,8 @@ required check. `--only isolation` runs one drill.
 | `secrets` | Each password is in exactly the Secrets that `databases` names, in a search through all Secrets of the cluster, and there is no Secret of a superuser (S2.3, S25.2) |
 
 What the drills do not prove: backups, which need an object store; more than one instance or Pooler
-pod; and Argo CD applying the add-on. Only `users` has a copy of its password in the namespace of a
-service, because the way for `core` and `gateway` is open
-([Databases and logins](#databases-and-logins)).
+pod; Argo CD applying the add-on; and the copy of the password for the gateway, which belongs to
+another add-on ([Databases and logins](#databases-and-logins)).
 
 ## Connection and memory sizing
 
@@ -365,14 +364,13 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    later, so every sealed form of one password comes from the same run:
 
    ```bash
-   (set -eo pipefail; seal() { kubeseal --raw --scope strict --namespace "$1" --name "$2" --cert sealing-test.crt --from-file=/dev/stdin; echo; }; for name in core gateway users; do p=$(openssl rand -hex 24); echo "databases.$name.encryptedPassword:"; printf %s "$p" | seal databases "$name-login"; [ "$name" = users ] || continue; echo "databases.users.copy.encryptedPassword:"; printf %s "$p" | seal user-service-test pg-role-users; echo "user-service, sealedSecrets.secret.encryptedData.DATABASE_URL:"; printf 'postgres://users:%s@pg-pooler.databases.svc:5432/users?sslmode=require' "$p" | seal user-service-test user-service; done)
+   (set -eo pipefail; seal() { kubeseal --raw --scope strict --namespace "$1" --name "$2" --cert sealing-test.crt --from-file=/dev/stdin; echo; }; for name in core gateway users; do p=$(openssl rand -hex 24); echo "databases.$name.encryptedPassword:"; printf %s "$p" | seal databases "$name-login"; case $name in core) service=core-service-test;; users) service=user-service-test;; *) continue;; esac; echo "databases.$name.copy.encryptedPassword:"; printf %s "$p" | seal "$service" "pg-role-$name"; [ "$name" = users ] || continue; echo "user-service, sealedSecrets.secret.encryptedData.DATABASE_URL:"; printf 'postgres://users:%s@pg-pooler.databases.svc:5432/users?sslmode=require' "$p" | seal user-service-test user-service; done)
    ```
 
-   For prod take `sealing-prod.crt` and the namespace `user-service`.
-5. Decide how the gateway gets its password ([Databases and logins](#databases-and-logins)).
-   Then make and seal `databases.gateway.encryptedPassword` again, together with the copy:
-   nobody can read the first one. The same holds for `databases.core.encryptedPassword` when
-   core-service moves to PostgreSQL.
+   For prod take `sealing-prod.crt` and the namespaces `core-service` and `user-service`.
+5. When the add-on `api-gateway-secrets` exists, make and seal
+   `databases.gateway.encryptedPassword` again, together with the copy for that namespace: nobody
+   can read the first one.
 6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
    record.
 
@@ -389,7 +387,7 @@ One pull request per step, test completely before prod. Refresh the digests in
 | 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
 | 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster (its step 2, `restore.encryptedSseKey`) | The rows of the chosen time |
-| 6. Services | For user-service, whose namespace must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet, and that also compares the environment and the type of the copied Secret; a decision whether the AppProject of `databases`, which allows all its kinds in that namespace too, gives the copy to an own Application; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
+| 6. Services | For core-service and user-service, whose namespaces must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet, and that also compares the environment and the type of the copied Secret; a decision whether the AppProject of `databases`, which allows all its kinds in that namespace too, gives the copy to an own Application; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); the sealed `copy` of each; then the connection of each service in its own chart | Its readiness probe |
 
 In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
 tries again every 30 seconds; the message goes away when the login is there.

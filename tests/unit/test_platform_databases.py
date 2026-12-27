@@ -41,6 +41,8 @@ def test_the_tree_check_allows_exactly_the_copies_of_passwords() -> None:
                 name = f"{entry['namespace']}/{entry['copy']['secret']}"
                 copies.add(f"SealedSecret/{name}")
     assert copies == pt.ADDON_FOREIGN_OBJECTS["databases"]
+    # Traefik can read every Secret of a namespace with routes (ADR-52).
+    assert not any("/api-gateway" in item for item in copies)
 
 
 def test_every_environment_fits(capsys: Any) -> None:
