@@ -399,7 +399,11 @@ def _kubeconform(ctx: Context) -> list[Finding]:
     argv = pv._kubeconform_argv(ctx.tools / "bin" / "kubeconform", pin, cache)
     env = pv.closed_env(ctx.helm_home / "home")
     crd_location = f"{ctx.crd_schemas}/{CRD_SCHEMA_TEMPLATE}"
-    argv = [*argv, "-schema-location", crd_location, *map(str, renders)]
+    # First, because kubeconform asks in this order. The pinned catalog has none of
+    # these kinds, so each run asked the network for them in vain.
+    first = argv.index("-schema-location")
+    argv[first:first] = ["-schema-location", crd_location]
+    argv += map(str, renders)
     result = pv.run_bounded(argv, env, ctx.deps.runner, pv.KUBECONFORM_TIMEOUT_SECONDS)
     if result.returncode == 0:
         return []
