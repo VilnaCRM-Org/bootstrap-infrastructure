@@ -28,6 +28,10 @@ namespaces:
     enabled: false
   edge:
     enabled: false
+  # Needs the level `privileged`, which PT014 refuses until its reviewed exception
+  # (docs/flag-events.md).
+  flag-events:
+    enabled: false
   flags:
     enabled: false
   holding-page:

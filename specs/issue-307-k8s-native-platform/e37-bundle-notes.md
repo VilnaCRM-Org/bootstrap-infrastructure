@@ -8,9 +8,3 @@ The pull requests 910, 917, 925, 926 and 927 of this repository are joined. 902 
 | `pulumi/clusters/_edge_cdn.py` | A third rule, the last one, that never caches a request with a test header. The expression is in step 6 of [Switch it on](../../docs/shadow-canary.md#switch-it-on). The pre-apply guard must allow it | S37.6, T37.6.8 |
 | `scripts/platform_evidence.py` | Use `scripts/runner_minutes.py --section` | S37.20 |
 | `dashboards/service.yaml` of `observability` | A panel for `source=~"shadow\|qa-agent"`, next to the one for `synthetic` | T37.16.3 |
-| 902, `files/grants.yaml` | The owner, the topic and the two users of [Flag events](../../docs/flag-events.md#what-kafka-needs) | S37.11, S37.12 |
-
-## Before the switch-on of `flag-events`
-
-The analysis job holds the key of `vilna-dispatch` and shares a `privileged` namespace with the shipper. It should get its
-own namespace first ([Flag events](../../docs/flag-events.md#switch-it-on)).

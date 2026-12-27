@@ -1,0 +1,29 @@
+# Off until the steps of docs/flag-events.md, "Switch it on", are done.
+enabled: false
+
+# repository, tag and digest equal the pin addons.flag-events (PT009).
+image:
+  repository: ghcr.io/vectordotdev/vector
+  tag: 0.63.0-distroless-static
+  digest: sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
+
+# test or prod. It goes into every event.
+environment: ""
+
+kafka:
+  # kafka in prod and local, kafka-test in test, like the add-on kafka.
+  namespace: kafka
+  topic: flags.evaluations.v1
+  # The public certificate of the authority of Kafka, as in the ConfigMap kafka-ca.
+  authority: ""
+
+shipper:
+  user: flags-shipper
+  # What kubeseal prints for the Secret flags-shipper-kafka, key password.
+  encryptedPassword: ""
+  resources:
+    requests:
+      cpu: 10m
+      memory: 48Mi
+    limits:
+      memory: 192Mi

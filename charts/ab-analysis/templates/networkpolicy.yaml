@@ -1,0 +1,42 @@
+{{- if .Values.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ab-analysis
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "abAnalysis.labels" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  egress:
+    {{- include "abAnalysis.egress" . | nindent 4 }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmsingle
+              app.kubernetes.io/instance: metrics
+              managed-by: vm-operator
+      ports:
+        - protocol: TCP
+          port: 8428
+    # GitHub has no fixed address. Private ranges and our own nodes stay closed.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              {{- toYaml .Values.externalExcept | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 443
+{{- end }}

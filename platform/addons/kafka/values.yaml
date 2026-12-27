@@ -33,6 +33,9 @@ secrets:
   admin: kafka-admin
   # Keys tls.crt, tls.key and ca.crt. The subject is exactly CN=kafka.
   tls: kafka-tls
+# Namespaces of the platform whose pods with the label vilna.io/egress-kafka may connect:
+# flag-events and ab-analysis, each on the day it is switched on (docs/flag-events.md).
+platformClients: []
 # Kafka Connect with an S3 sink (S27.5). The Kafka image has no S3 connector and none is
 # reviewed yet, so the render refuses `true`.
 connectS3Sink:

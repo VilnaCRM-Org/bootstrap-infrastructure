@@ -122,8 +122,8 @@ The Go and Rust programs under `components/` have their own targets on the host:
 GitHub and the metrics store are stubs. None of them is part of `make test`, `make ci-pr` or
 `make ci`. GitHub runs the three tests as steps of `Lint and test library chart`, only for a pull request that changes `components/**`.
 
-`make test-flag-events` runs the pipeline and the alerts of the prepared chart [flag-events](flag-events.md) in Vector and
-vmalert-tool. `make test-platform-tenancy` runs it too.
+`make test-flag-events` runs the pipeline of the add-on [flag-events](flag-events.md) in Vector, and its alerts and those
+of the chart `ab-analysis` in vmalert-tool. `make test-platform-tenancy` runs it too.
 
 ## Experiments
 

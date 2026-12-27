@@ -335,10 +335,13 @@ class Proof:
 
     def shipper(self) -> None:
         """Start Vector with exactly the configuration that the chart renders."""
-        chart = ROOT / "charts" / "flag-events"
+        chart = ROOT / "platform" / "addons" / "flag-events"
         values = {
             "enabled": True,
-            "kafka": {"authority": (self.folder / "ca" / "ca.crt").read_text()},
+            "kafka": {
+                "namespace": "kafka",
+                "authority": (self.folder / "ca" / "ca.crt").read_text(),
+            },
             "shipper": {"encryptedPassword": "made-up"},
         }
         rendered = run(

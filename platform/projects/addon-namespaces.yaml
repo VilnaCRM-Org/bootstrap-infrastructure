@@ -51,6 +51,9 @@ spec:
       name: edge
     - group: ''
       kind: Namespace
+      name: flag-events
+    - group: ''
+      kind: Namespace
       name: flags
     - group: ''
       kind: Namespace

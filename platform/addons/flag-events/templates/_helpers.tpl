@@ -5,6 +5,9 @@
 {{- if not (has .Values.environment (list "test" "prod")) -}}
 {{- fail "environment must be test or prod" -}}
 {{- end -}}
+{{- if not (has .Values.kafka.namespace (list "kafka" "kafka-test")) -}}
+{{- fail "kafka.namespace must be kafka or kafka-test" -}}
+{{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" .Values.kafka.authority) -}}
 {{- fail "kafka.authority must be the certificate of the authority of Kafka" -}}
 {{- end -}}
@@ -13,20 +16,24 @@
 {{- end -}}
 {{- end -}}
 
+{{- define "flagEvents.broker" -}}
+kafka.{{ .Values.kafka.namespace }}.svc:9093
+{{- end -}}
+
 {{- define "flagEvents.labels" -}}
 app.kubernetes.io/name: {{ . }}
 app.kubernetes.io/instance: flag-events
 {{- end -}}
 
 {{- define "flagEvents.config" -}}
-{{- .Files.Get "files/ship.yaml" | replace "${ENVIRONMENT}" .Values.environment | replace "${BROKER}" .Values.kafka.broker | replace "${TOPIC}" .Values.kafka.topic | replace "${USERNAME}" .Values.shipper.user -}}
+{{- .Files.Get "files/ship.yaml" | replace "${ENVIRONMENT}" .Values.environment | replace "${BROKER}" (include "flagEvents.broker" .) | replace "${TOPIC}" .Values.kafka.topic | replace "${USERNAME}" .Values.shipper.user -}}
 {{- end -}}
 
 {{- define "flagEvents.image" -}}
 {{ required "an image needs a repository" .repository }}:{{ required "an image needs a tag" .tag }}@{{ required "an image needs a digest" .digest }}
 {{- end -}}
 
-{{/* DNS and Kafka, which both programs need. */}}
+{{/* DNS and Kafka. */}}
 {{- define "flagEvents.egress" -}}
 - to:
     - namespaceSelector:
@@ -43,7 +50,10 @@ app.kubernetes.io/instance: flag-events
 - to:
     - namespaceSelector:
         matchLabels:
-          kubernetes.io/metadata.name: kafka
+          kubernetes.io/metadata.name: {{ .Values.kafka.namespace }}
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: kafka
   ports:
     - protocol: TCP
       port: 9093

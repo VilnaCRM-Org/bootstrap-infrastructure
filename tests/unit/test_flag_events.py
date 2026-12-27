@@ -19,7 +19,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 from flag_kill_pr import INPUTS, kill_inputs  # noqa: E402
 
-CHART = ROOT / "charts" / "flag-events"
+CHART = ROOT / "platform" / "addons" / "flag-events"
+ANALYSIS = ROOT / "charts" / "ab-analysis"
 COMPONENT = ROOT / "components" / "ab-analysis"
 ALERT_BRIDGE = ROOT / "docs" / "examples" / "alert-bridge"
 
@@ -28,20 +29,43 @@ def _yaml(path: Path) -> Any:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def test_no_cluster_has_the_chart() -> None:
-    """The ApplicationSet deploys every directory below platform/addons."""
+def test_it_is_off_everywhere() -> None:
     values = _yaml(CHART / "values.yaml")
     assert values["enabled"] is False
-    assert values["analysis"]["enabled"] is False
-    for environment in ("test", "prod"):
-        own = _yaml(CHART / f"values-{environment}.yaml")
-        assert own == {"environment": environment}
-    assert not (ROOT / "platform" / "addons" / "flag-events").exists()
-    assert "flag-events" not in _yaml(ROOT / "platform" / "versions.yaml")["addons"]
+    addons = CHART.parent
+    assert _yaml(addons / "kafka" / "values.yaml")["platformClients"] == []
+    for environment in ("local", "test", "prod"):
+        file = f"values-{environment}.yaml"
+        own = _yaml(CHART / file)
+        assert own.pop("enabled") is False
+        assert own.pop("environment") == environment.replace("local", "test")
+        # The namespace is the one of the brokers of this environment.
+        kafka = {**_yaml(addons / "kafka" / "values.yaml")}
+        kafka |= _yaml(addons / "kafka" / file)
+        home = {**values["kafka"], **own.pop("kafka", {})}["namespace"]
+        assert home == kafka["namespace"], environment
+        assert own == {}
+        assert kafka["platformClients"] == [], environment
+        spaces = _yaml(addons / "namespaces" / file)["namespaces"]
+        assert not spaces.get("flag-events", {}).get("enabled", False), environment
+    spaces = _yaml(addons / "namespaces" / "values.yaml")["namespaces"]
+    # The level `privileged` needs a reviewed exception in PT014 first.
+    assert spaces["flag-events"] == {"enabled": False}
+
+
+def test_the_analysis_is_no_add_on_and_not_next_to_the_shipper() -> None:
+    """It holds the key of an App; the namespace of the shipper must be privileged."""
+    assert _yaml(ANALYSIS / "values.yaml")["enabled"] is False
+    assert not (CHART.parent / "ab-analysis").exists()
+    spec = _yaml(ROOT / "platform/projects/addon-flag-events.yaml")["spec"]
+    allowed = {item["kind"] for item in spec["namespaceResourceWhitelist"]}
+    kinds = "ConfigMap DaemonSet NetworkPolicy PrometheusRule SealedSecret Service"
+    assert allowed == {*kinds.split(), "ServiceMonitor"}
+    assert "clusterResourceWhitelist" not in spec
 
 
 def test_the_tested_vector_is_the_deployed_one() -> None:
-    image = _yaml(CHART / "values.yaml")["shipper"]["image"]
+    image = _yaml(CHART / "values.yaml")["image"]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     pinned = "{repository}:{tag}@{digest}".format(**image)
     assert f"VECTOR_IMAGE = {pinned}\n" in makefile
@@ -80,7 +104,7 @@ def test_the_shipper_and_the_schema_have_the_same_fields() -> None:
 
 
 def test_the_analysis_gets_only_options_that_it_knows() -> None:
-    template = (CHART / "templates" / "analysis.yaml").read_text(encoding="utf-8")
+    template = (ANALYSIS / "templates" / "analysis.yaml").read_text(encoding="utf-8")
     program = (COMPONENT / "src" / "main.rs").read_text(encoding="utf-8")
     options = set(re.findall(r"- (--[a-z-]+)$", template, re.M))
     known = set(re.findall(r'"(--[a-z-]+)"', program))
@@ -88,7 +112,7 @@ def test_the_analysis_gets_only_options_that_it_knows() -> None:
 
 
 def test_every_alert_of_the_analysis_uses_a_number_that_it_sends() -> None:
-    rules = (CHART / "files" / "analysis-alerts.yaml").read_text(encoding="utf-8")
+    rules = (ANALYSIS / "files" / "alerts.yaml").read_text(encoding="utf-8")
     program = (COMPONENT / "src" / "metrics.rs").read_text(encoding="utf-8")
     used = set(re.findall(r"\bab_[a-z_]+", rules))
     assert used

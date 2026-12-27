@@ -141,6 +141,11 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon flag-events",
+      "matchDepTypes": ["flag-events"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon flags",
       "matchDepTypes": ["flags"],
       "matchFileNames": ["platform/versions.yaml"]

@@ -151,6 +151,7 @@ RESERVED_NAMES = frozenset(
         "edge",
         "cloudflared",
         "observability",
+        "flag-events",
         "flags",
         "kafka",
         "valkey",

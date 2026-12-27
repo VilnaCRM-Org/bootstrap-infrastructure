@@ -1,7 +1,7 @@
 # An experiment from its flag file to its kill
 
 `prove.py` runs the relay, Kafka, Vector and `ab-analysis` in containers, with the configuration that
-`charts/flag-events` renders. GitHub and the metrics store are a stand-in in the script: it applies the kill with the
+`platform/addons/flag-events` renders. GitHub and the metrics store are a stand-in in the script: it applies the kill with the
 code of `flag-kill.yml`. CI does not run it. It needs Docker, `helm` and `openssl`.
 
 ```bash

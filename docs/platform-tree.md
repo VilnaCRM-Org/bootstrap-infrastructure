@@ -23,6 +23,7 @@ platform/
 │   ├── monitoring-crds/             # the CRDs ServiceMonitor and PrometheusRule
 │   ├── observability/               # metrics, alerts, node-exporter and Perses (see observability.md)
 │   ├── kafka/                       # event bus, off (see kafka.md)
+│   ├── flag-events/                 # ships flag evaluations to Kafka, off (see flag-events.md)
 │   ├── valkey/                      # cache and history, off (see valkey.md)
 │   ├── admission-policies/          # policies of the service namespaces (admission-policies.md)
 │   ├── cluster-view/                # read-only cluster view for people and agents (kube-access.md)
@@ -804,6 +805,11 @@ PT015 pins them; see [status page](status-page.md).
 everywhere. Its project `addon-flags` allows ConfigMap, Service, Deployment,
 NetworkPolicy, ServiceMonitor and PrometheusRule in the `flags` namespace, and no route
 or RBAC; see [feature flags](feature-flags.md).
+
+`platform/addons/flag-events` (issue 737) ships the evaluations of the relay to Kafka, off
+everywhere. Its project `addon-flag-events` allows ConfigMap, Service, DaemonSet, NetworkPolicy,
+SealedSecret, ServiceMonitor and PrometheusRule in its own namespace, and no RBAC. The namespace
+needs the level `privileged`, which PT014 still refuses; see [flag events](flag-events.md).
 
 `platform/addons/uptime-page` is the fifth (issue 475): the public uptime page, on only in
 test and refused in prod (PT017). Its project allows ConfigMap, Service, Deployment,

@@ -62,6 +62,7 @@
     "cluster-view": "platform",
     "databases": "platform",
     "edge": "platform",
+    "flag-events": "platform",
     "flags": "platform",
     "holding-page": "platform",
     "kafka": "platform",

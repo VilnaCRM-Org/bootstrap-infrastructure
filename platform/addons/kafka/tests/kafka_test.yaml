@@ -68,6 +68,32 @@ tests:
       - equal: {path: 'spec.ingress[0].from[0].namespaceSelector.matchLabels["vilna.io/env"]', value: test}
         template: templates/networkpolicy.yaml
         documentSelector: {path: metadata.name, value: kafka}
+  - it: lets in no namespace of the platform by itself
+    values: [../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: kafka}
+    asserts:
+      - lengthEqual: {path: "spec.ingress[0].from", count: 2}
+  - it: a listed namespace of the platform reaches only 9093, and only with the label
+    values: [../values-test.yaml]
+    set: {enabled: true, platformClients: [flag-events]}
+    template: templates/networkpolicy.yaml
+    documentSelector: {path: metadata.name, value: kafka}
+    asserts:
+      - equal:
+          path: "spec.ingress[0].from[2]"
+          value:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: flag-events}}
+            podSelector: {matchLabels: {vilna.io/egress-kafka: "true"}}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 9093}]}
+      - lengthEqual: {path: "spec.ingress[1].from", count: 1}
+  - it: another namespace in the list fails the render
+    values: [../values-test.yaml]
+    set: {enabled: true, platformClients: [website]}
+    template: templates/configmaps.yaml
+    asserts:
+      - failedTemplate: {errorPattern: is not flag-events or ab-analysis}
   - it: keeps the volumes, has a small heap and no token
     values: [../values-prod.yaml]
     set: {enabled: true}

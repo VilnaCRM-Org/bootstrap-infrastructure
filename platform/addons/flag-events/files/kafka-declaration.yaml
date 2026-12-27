@@ -1,0 +1,21 @@
+# What Kafka must have for the flag events: the values of the library chart for the release
+# `flags-kafka`, in test `flags-test-kafka`, like the ones of a service (docs/kafka.md, "Names").
+# The chart does not read this file. A unit test runs it through the real provision.sh. Each user
+# has one right: the shipper writes and the analysis reads.
+vilna-service:
+  name: flags
+  # The chart asks for an image. Nothing of the release in the namespace of Kafka uses it.
+  image:
+    repository: docker.io/gofeatureflag/go-feature-flag
+    digest: sha256:6491e4ff62e2f9cd6e9d26abb409c4d856ffb24c89977c34da841d42768a0f74
+  kafka:
+    enabled: true
+    topics:
+      # At most 1 GiB per partition, and small segments, because Kafka deletes only whole ones.
+      - {name: flags.evaluations.v1, partitions: 3, config: {retention.ms: "604800000", retention.bytes: "1073741824", segment.bytes: "134217728"}}
+    users:
+      - {name: flags-shipper, producerByteRate: 5242880, consumerByteRate: 1048576}
+      - {name: flags-analysis, producerByteRate: 1048576, consumerByteRate: 10485760}
+    acls:
+      - {user: flags-shipper, type: topic, name: flags.evaluations.v1, pattern: literal, operations: [Write, Describe]}
+      - {user: flags-analysis, type: topic, name: flags.evaluations.v1, pattern: literal, operations: [Read, Describe]}
