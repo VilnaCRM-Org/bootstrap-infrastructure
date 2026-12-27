@@ -209,9 +209,7 @@ Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/
 `clusterId` stays as it is. It is not secret, and it must never change after the first start.
 Then run the drills again (`make test-platform-messaging`), look at the checks of the table once more, and do the same in prod with `values-prod.yaml`, the
 namespaces `kafka` and `valkey` and the keys `authorities.<store>.prod`. The namespaces, the
-certificates and the copy of prod are prepared. Two more changes come first, because each one
-loosens a check: the policy `vilna-kafka-tenant` admits the rights of Sealed Secrets only in
-`kafka-test`, and `platform/guardrails/reasons.yaml` has no entry for `kafka` and `valkey`.
+certificates and the copy of prod are prepared.
 
 The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
 name of its repository counts: `api-gateway-service-test-kafka`. It comes from the ApplicationSet
