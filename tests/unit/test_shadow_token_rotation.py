@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import urllib.error
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from email.message import Message
 from http.client import BadStatusLine
 from pathlib import Path
@@ -27,9 +27,22 @@ import platform_tree as pt  # noqa: E402
 import shadow_token_rotation as rotation  # noqa: E402
 from _release_http import GitHub  # noqa: E402
 
-TODAY = datetime.now(UTC).date()
+TODAY = date(2027, 1, 20)
 TOKEN = "verify-shadow"
 WORKFLOW = REPO / ".github" / "workflows" / "shadow-token-rotation.yml"
+
+
+class FixedDay(datetime):
+    """A clock that stands still, so a run over midnight UTC changes no result."""
+
+    @classmethod
+    def now(cls, tz: Any = None) -> FixedDay:
+        return cls(TODAY.year, TODAY.month, TODAY.day, 12, tzinfo=tz)
+
+
+@pytest.fixture(autouse=True)
+def fixed_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(rotation, "datetime", FixedDay)
 
 
 @pytest.fixture(scope="module")
