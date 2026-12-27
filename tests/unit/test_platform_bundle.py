@@ -138,6 +138,19 @@ def test_a_schema_error_is_found(tmp_path: Path) -> None:
     assert pb._schema_problems(made, "a: 1", "four") == []
 
 
+def test_a_failed_schema_download_is_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pb.pv.time, "sleep", lambda _seconds: None)
+    message = "failed downloading schema at https://x"
+    lost = {"status": "statusError", "kind": "Pod", "name": "x", "msg": message}
+    answers = [result(1, json.dumps({"resources": [lost]})), result(0)]
+    made = bundle(tmp_path, lambda argv, **_: answers.pop(0))
+    (tmp_path / "definition-schemas").mkdir()
+    assert pb._schema_problems(made, "a: 1", "one") == []
+    assert answers == []
+
+
 @pytest.mark.parametrize(
     ("switch", "words"),
     [

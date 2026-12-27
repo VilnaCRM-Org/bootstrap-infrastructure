@@ -166,10 +166,6 @@ RESERVED_NAMES = frozenset(
     }
 )
 LINK_LOCAL = ipaddress.ip_network("169.254.0.0/16")
-KAFKA_BLOCKED = (
-    "kafka: true is not allowed in the real catalog until the Kafka admission "
-    "controls exist (S5.3, S6.5)"
-)
 # TN002 allow-list: the only words, root-context keys and variables a template
 # action may use. Anything else (index on the root, dig, get, pluck, tpl, lookup,
 # required, date, now, rand*, .Capabilities, .Files, .Template ...) is rejected.
@@ -621,7 +617,6 @@ def _catalog_entry(
     display: str,
     reserved: frozenset[str],
     sizes: Any,
-    kafka_ok: bool,
 ) -> dict[str, Any] | None:
     """Validate one catalog file; return the tenant mapping when it is valid."""
     doc = ck.read(path, display)
@@ -633,8 +628,6 @@ def _catalog_entry(
     problems = tenant_problems(path.stem, doc["tenant"], reserved, sizes)
     for where, message in problems:
         ck.add("TN001", display, where, message)
-    if not problems and doc["tenant"]["kafka"] and not kafka_ok:
-        ck.add("TN001", display, "tenant.kafka", KAFKA_BLOCKED)
     return None if problems else doc["tenant"]
 
 
@@ -642,13 +635,8 @@ def _load_catalog(
     ck: Collector,
     sizes: frozenset[str] | None,
     extras: Sequence[Path],
-    kafka_ok: frozenset[str] = frozenset(),
 ) -> list[Tenant]:
-    """Read the real catalog and the extra fixture catalogs; TN001.
-
-    ``kafka: true`` is rejected in the real catalog except for the tenant names
-    in ``kafka_ok`` (fixture tenants staged by the e2e) and in extra catalogs.
-    """
+    """Read the real catalog and the extra fixture catalogs; TN001."""
     reserved = _reserved(ck.root)
     _irregular(ck, ck.root / TENANTS_DIR)
     sources = [(ck.root / TENANTS_DIR, False), *((Path(item), True) for item in extras)]
@@ -657,8 +645,7 @@ def _load_catalog(
     for directory, extra in sources:
         for path in _catalog_files(directory):
             display = str(path.relative_to(ck.root)) if not extra else str(path)
-            allowed = extra or path.stem in kafka_ok
-            data = _catalog_entry(ck, path, display, reserved, sizes, allowed)
+            data = _catalog_entry(ck, path, display, reserved, sizes)
             if data is None:
                 continue
             if data["name"] in seen:
@@ -1893,14 +1880,13 @@ def run_check(
     root: Path,
     render: Render,
     extras: Sequence[Path] = (),
-    kafka_ok: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     """Run TN001-TN017 for the tree at ``root`` and the extra catalogs."""
     ck = Collector(root)
     values = _load_values(ck)
     _check_chart_layout(ck)
     _check_templates(ck)
-    tenants = _load_catalog(ck, _size_names(values), extras, kafka_ok)
+    tenants = _load_catalog(ck, _size_names(values), extras)
     _namespace_pairs(ck, _render_all(ck, tenants, values, render))
     real = [item for item in tenants if not item.extra]
     _check_projects(ck, real)
@@ -2109,9 +2095,7 @@ def _stage_generated(root: Path) -> None:
             print(f"stage: fixture source {case}/{name}: generated")
 
 
-def _stage_checks(
-    root: Path, helm: str, deps: Deps, kafka_ok: frozenset[str] = frozenset()
-) -> None:
+def _stage_checks(root: Path, helm: str, deps: Deps) -> None:
     """Step 3: both checks pass on the staged snapshot (canonical URLs)."""
     tree = Path(__file__).resolve().with_name("platform_tree.py")
     argv = [sys.executable, str(tree), "check", "--root", str(root)]
@@ -2123,7 +2107,7 @@ def _stage_checks(
         raise E2EError(f"platform_tree.py check failed on the staged snapshot: {tail}")
     with tempfile.TemporaryDirectory(prefix="platform-tenancy-") as home:
         render = helm_render(helm, deps.runner, home, kube_version(root))
-        findings = run_check(root, render, kafka_ok=kafka_ok)
+        findings = run_check(root, render)
     if findings:
         lines = "; ".join(item.render() for item in findings[:5])
         raise E2EError(
@@ -2139,14 +2123,12 @@ def _cmd_stage(args: argparse.Namespace, deps: Deps) -> int:
         return 0
     if not args.helm or not Path(args.helm).is_file():
         raise UsageError("stage steps 1-3 need --helm PATH to an existing file")
-    staged = frozenset(_stage_fixtures(root, fixtures))
+    _stage_fixtures(root, fixtures)
     _stage_generated(root)
-    projects = argparse.Namespace(
-        root=str(root), write=True, allow_kafka=sorted(staged)
-    )
+    projects = argparse.Namespace(root=str(root), write=True)
     if _cmd_projects(projects, deps) != 0:
         raise E2EError("the staged catalog is invalid (see the TN findings above)")
-    _stage_checks(root, args.helm, deps, staged)
+    _stage_checks(root, args.helm, deps)
     state.write_text(json.dumps(_file_hashes(root), sort_keys=True), encoding="utf-8")
     return 0
 
@@ -2362,6 +2344,10 @@ KAFKA_ESCAPE = {
         },
     },
 }
+# T34: a hook with the name of an object of T24 may not make Argo CD delete that object.
+SHARED_APP = ("t34.yaml", "fixture-t34-test-kafka")
+SHARED_OBJECT = ("configmap", "provision-fixture-t24")
+SHARED_MESSAGE = "Shared resource found: ConfigMap/provision-fixture-t24"
 ESCAPE_KINDS = (
     "configmaps,networkpolicies,resourcequotas,deployments.apps,clusterroles,"
     "appprojects.argoproj.io"
@@ -2914,7 +2900,7 @@ def _escapes(session: Session) -> list[str]:
 
 
 def _project_cases(session: Session) -> None:
-    """T18-T24: Argo CD projects reject every escape and sync the controls."""
+    """T18-T24, T34: Argo CD rejects every escape and syncs the controls."""
     _ensure_sealedsecret_crd(session)
     rejected = [
         (rel, name, project, needle)
@@ -2935,10 +2921,43 @@ def _project_cases(session: Session) -> None:
         _wait_synced(session, name)
         print(f"e2e: {name} synced (positive control)", flush=True)
     _expect_rejected(session, KAFKA_ESCAPE, KAFKA_POLICY, "foreign name in kafka-test")
+    _shared_case(session)
     _relabel_case(session)
     leaked = _escapes(session)
     if leaked:
         raise E2EError(f"escape objects exist despite rejection: {', '.join(leaked)}")
+
+
+def _shared_uid(session: Session) -> str:
+    argv = ("--namespace", "kafka-test", "get", *SHARED_OBJECT)
+    return str(pt._dig(session.kube.json(*argv), "metadata", "uid"))
+
+
+def _wait_shared(session: Session, name: str) -> str:
+    """Wait until the sync of ``name`` stops at the shared object."""
+    deadline = session.deps.monotonic() + session.args.timeout
+    while True:
+        app = pt._applications(session.kube).get(name)
+        message = str(pt._dig(app, "status", "operationState", "message"))
+        if message.startswith(SHARED_MESSAGE):
+            return message
+        if pt._dig(app, "status", "sync", "status") == "Synced":
+            raise E2EError(f"{name} synced over an object of another release")
+        if session.deps.monotonic() >= deadline:
+            raise E2EError(f"{name} did not stop: {pt._app_status(name, app)}")
+        session.deps.sleep(pt.POLL_SECONDS)
+
+
+def _shared_case(session: Session) -> None:
+    """T34: ``FailOnSharedResource`` protects an object that a foreign hook names."""
+    rel, name = SHARED_APP
+    session.made.applications.append(name)
+    before = _shared_uid(session)
+    _apply_apps(session, [rel])
+    reason = _wait_shared(session, name)
+    if _shared_uid(session) != before:
+        raise E2EError(f"{name} replaced {SHARED_OBJECT[1]} of another release")
+    print(f"e2e: {name} rejected: {reason}", flush=True)
 
 
 def _settled(app: Any, project: str) -> str:
@@ -3635,7 +3654,7 @@ def _cmd_projects(args: argparse.Namespace, deps: Deps) -> int:
     values = _load_values(ck)
     if values is None:
         return _emit(ck.findings)
-    tenants = _load_catalog(ck, _size_names(values), (), frozenset(args.allow_kafka))
+    tenants = _load_catalog(ck, _size_names(values), ())
     if ck.findings:
         return _emit(list(dict.fromkeys(ck.findings)))
     files = generated_files(root, tenants)
@@ -3677,7 +3696,6 @@ def _build_parser() -> argparse.ArgumentParser:
     check.add_argument("--catalog-extra", action="append", default=[])
     projects = sub.add_parser("projects")
     projects.add_argument("--write", action="store_true")
-    projects.add_argument("--allow-kafka", action="append", default=[])
     projects.add_argument("--root", default=str(DEFAULT_ROOT))
     stage = sub.add_parser("stage")
     stage.add_argument("--root", required=True)

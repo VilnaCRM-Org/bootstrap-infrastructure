@@ -1,0 +1,56 @@
+{{- if and .Values.enabled .Values.storeCertificates }}
+{{- if not .Values.issuers.privateCa.enabled }}
+{{- fail "storeCertificates needs issuers.privateCa.enabled" }}
+{{- end }}
+# The certificates of Kafka and Valkey, from the private CA of the cluster. The stores run
+# in namespaces of their own. A CronJob there copies the Secret, and its account may read
+# this one Secret here and no other (docs/kafka.md, "How the certificate gets there").
+{{- range .Values.storeCertificates }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .name }}
+  annotations:
+    {{- toYaml $.Values.issuers.annotations | nindent 4 }}
+spec:
+  secretName: {{ .name }}
+  commonName: {{ .commonName }}
+  dnsNames:
+    {{- toYaml .dnsNames | nindent 4 }}
+  usages: [digital signature, key encipherment, server auth, client auth]
+  # The pods read a certificate only when they start. A month is the time to restart them.
+  duration: 8760h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: private-ca
+    kind: Issuer
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .name }}-read
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ .name }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .name }}-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .name }}-read
+subjects:
+  - kind: ServiceAccount
+    name: tls-copy
+    namespace: {{ .namespace }}
+{{- end }}
+{{- end }}

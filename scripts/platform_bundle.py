@@ -225,7 +225,7 @@ def _schema_problems(bundle: Bundle, text: str, label: str) -> list[Finding]:
     argv += _definition_schemas(bundle, bundle.work / "definition-schemas")
     # Kubernetes publishes no schema for a definition itself.
     skip = ("-skip", "CustomResourceDefinition")
-    done = bundle.run(*argv, *skip, str(file))
+    done = pv.retry_schema_downloads(lambda: bundle.run(*argv, *skip, str(file)))
     if done.returncode == 0:
         return []
     failures = [

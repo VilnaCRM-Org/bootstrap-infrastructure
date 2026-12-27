@@ -169,7 +169,7 @@ make test-platform-tenancy     # TN001-TN017 on the real helm render, in Docker
 `scripts/platform_tenancy.py check --helm PATH [--root DIR] [--catalog-extra DIR]`
 renders every tenant of `platform/tenancy/tenants/` (and of each extra fixture
 catalog) with the pinned helm and applies rules TN001-TN017 to the catalog, the
-render, the tenant AppProjects and the ApplicationSets `tenancy` and `services`.
+render, the tenant AppProjects and the ApplicationSets `tenancy`, `services` and `services-kafka`.
 `scripts/platform_tenancy.py projects [--write]` prints or writes the AppProjects
 and kustomization entries derived from the catalog, so a new tenant is one
 catalog file plus one command. The `platform` job (`Platform checks`) of `PR Checks` runs both
@@ -182,12 +182,12 @@ targets.
 | PT003 | The umbrella dependency name or version differs from the pin, or its repository is not https. |
 | PT004 | The vendored `.tgz` is missing, extra, empty, or its sha256 differs from `vilnacrm.io/upstream-sha256`. |
 | PT005 | `values.yaml` or `values-{local,test,prod}.yaml` is missing. |
-| PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't patch exactly the ApplicationSets `addons` (to `values-<env>.yaml`) and `services` (to the switch, name and revision of its environment). A root Application must have exactly the keys `apiVersion`, `kind`, `metadata` (`name`, `namespace` only), `spec` (`project`, `source`, `destination`, `syncPolicy` only), source `repoURL`, `targetRevision`, `path`, destination `server`, `namespace`, and the fixed `syncPolicy`. Inline `kustomize`, `directory`, `helm`, `sources` or any other key fails. |
-| PT007 | A manifest names another repository URL or a revision other than `main`. The `sourceRepos` of a tenant project (a name derived from a `platform/tenancy/tenants/<name>.yaml` file stem) are the OCI chart repository and are skipped here; `platform_tenancy.py check` (TN011) pins them exactly. ApplicationSet `services` reads the service repositories and is skipped too; TN015 pins the whole object. |
+| PT006 | A root Application or overlay is missing or wrong, or the overlay doesn't patch exactly the ApplicationSets `addons` (to `values-<env>.yaml`) and `services` and `services-kafka` (to the switch, name and revision of its environment). A root Application must have exactly the keys `apiVersion`, `kind`, `metadata` (`name`, `namespace` only), `spec` (`project`, `source`, `destination`, `syncPolicy` only), source `repoURL`, `targetRevision`, `path`, destination `server`, `namespace`, and the fixed `syncPolicy`. Inline `kustomize`, `directory`, `helm`, `sources` or any other key fails. |
+| PT007 | A manifest names another repository URL or a revision other than `main`. The `sourceRepos` of a tenant project (a name derived from a `platform/tenancy/tenants/<name>.yaml` file stem) are the OCI chart repository and are skipped here; `platform_tenancy.py check` (TN011) pins them exactly. The ApplicationSets `services` and `services-kafka` read the service repositories and are skipped too; TN015 pins both whole objects. |
 | PT008 | A project is not named `platform-root`, `addon-<dir>`, `platform-tenancy` or a tenant project derived from the catalog (`<name>`, `<name>-test` and, for `kafka: true`, `<name>-kafka`, `<name>-test-kafka`), uses a glob character (`* ? [ ] { } !`) in any string except its description or a `Namespace` kind outside `platform-tenancy` and `addon-namespaces` (the only projects that may hold it, the latter only by exact name, see PT014), has destinations other than exactly its own namespace on the in-cluster server (extra namespaces only via `ADDON_EXTRA_NAMESPACES`), or an `addon-*` project lacks the `argoproj.io` blacklist or lists a cluster-scoped kind outside its allowlist. The root and add-on rules apply first, so a tenant file whose stem collides with an `addon-*` project name still gets the add-on rules. Also fails when a non-Argo CD add-on project targets `argocd`, or `platform-root` allows more than `AppProject`/`ApplicationSet` or has other destinations than the in-cluster `argocd`. |
 | PT009 | The merged Argo CD values of any environment break §3.3: core mode, one replica, `crds.keep`, `Prune=false,Delete=false`, `networkPolicy.create`, `admin.enabled: "false"`, no `application.namespaces`, images equal to the pinned `tag@digest`. For a local chart without upstream the base and each environment's merged `image.repository`, `image.tag` and `image.digest` must equal a pinned image, so pin drift fails even while the add-on is disabled. Only the add-on `namespaces` may have no image. |
 | PT010 | A YAML file is missing, can't be parsed, or has the wrong shape. |
-| PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons`, `services` and `tenancy` (`platform_tenancy.py` checks the shape of `tenancy` with TN013 and of `services` with TN015), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
+| PT011 | `platform/applicationsets` does not hold exactly the ApplicationSets `addons`, `services`, `services-kafka` and `tenancy` (`platform_tenancy.py` checks the shape of `tenancy` with TN013 and of the two `services` sets with TN015), or `addons` does not have one git directories generator over `platform/addons/*`, template project `addon-{{ .path.basename }}` and `preserveResourcesOnDeletion: true`. The template destination must be the in-cluster server and namespace `{{ .path.basename }}`, the source path `{{ .path.path }}` and the repository URL canonical. A `templatePatch` or a generator-level template also fails. The whole template is pinned: `metadata` is exactly `name` and `namespace`, `spec` has exactly `project`, `source`, `destination` and `syncPolicy`, `source` has exactly `repoURL`, `targetRevision`, `path` and `helm`, and `helm` has exactly `releaseName` and `valueFiles` (`values.yaml`, `values-ENV.yaml`), so `values`, `valuesObject`, `parameters`, `fileParameters`, `sources` and `kustomize` fail. Top-level keys and the template `syncPolicy` are fixed too. |
 | PT013 | `platform/addons/argocd/templates/priorityclasses.yaml` does not hold exactly `vilna-platform` > `vilna-prod` > `vilna-batch` > `vilna-test` (strictly descending integer values, pinned to the reviewed 1000000, 0, -1000 and -10000), `preemptionPolicy: Never` for batch and test and `PreemptLowerPriority` otherwise, `globalDefault: false`, the `Prune=false,Delete=false` annotation and a description. `scripts/platform_tenancy.py check` (TN010) also fails when a class is above `vilna-prod` and is missing from the prod `deny-platform-priority` quota. With `check --helm <helm>` also: the set of PriorityClass objects in the rendered Argo CD chart (any env) differs from the reviewed four (same names, `value`, `preemptionPolicy`, `globalDefault`), so a class added in another template fails. |
 | PT014 | The add-on `namespaces` names a namespace that is not the directory of another add-on or in `ADDON_EXTRA_NAMESPACES`, or that is protected (`argocd`, `default`, `kube-*`) or a tenant namespace; an entry holds anything but `enabled: true\|false`; an environment adds, removes or reorders a name; the `Prune=false,Delete=false` annotation is missing; or `clusterResourceWhitelist` of `addon-namespaces` is not exactly these names. |
 | PT015 | With `check --helm <helm>`: the RBAC objects that an add-on in `RBAC_PINNED` or `ADDON_EXTRA_NAMESPACES` renders with `enabled=true` differ from `platform/rbac/<dir>.yaml` in any environment (kind, namespace, name, rules, roleRef, subjects), or it renders a Namespace or, outside its own namespace, anything but these RBAC objects and the ones that `ADDON_FOREIGN_OBJECTS` names one by one (the NetworkPolicy of `api-gateway-access`, whose spec the same file pins, and the sealed passwords of `databases` for core-service and user-service). Objects inside a `List` count, here and in PT012, PT013 and PT016, because Argo CD applies them. |
@@ -337,7 +337,9 @@ noted.
    rejected with the real Argo CD message naming the project; T24 syncs the
    positive controls (a ConfigMap in the service namespace; Job, ConfigMap and
    SealedSecret in `kafka-test`, which the policy `vilna-kafka-tenant` refuses under
-   another name). A fixture SealedSecret CRD is installed only
+   another name). T34 then takes the name of the ConfigMap of T24 for a hook, with the sync
+   options of `services-kafka`: its sync must fail and the ConfigMap must stay the same object.
+   A fixture SealedSecret CRD is installed only
    when the real one is absent. Objects named `fixture-escape-*` must exist
    nowhere afterwards.
    Then the service discovery case (`scripts/platform_services.py`, S8.1): two
@@ -467,8 +469,8 @@ Sealed Secrets is on; in prod all of them are off.** The website needs none of t
   the upstream rights it would make a key that nobody has a copy of. Its rights include the
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
-  `observability`, in test and prod also those of `user-service`, `notification-service` and
-  `core-service`, in test and `local` also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
+  `observability`, in test also `kafka-test` and `valkey-test`, in test and prod also those of
+  `user-service`, `notification-service` and `core-service`, in test and `local` also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
   in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
   must exist: without one of them the controller does not start, and nothing unseals.
 - **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.
@@ -495,14 +497,17 @@ key of its own ACME account there.
   deletes the CRDs, and with them every Certificate or every SealedSecret and the Secrets
   that came from them. To stop Sealed Secrets, set `sealed-secrets.createController: false`.
   To stop cert-manager, set `cert-manager.replicaCount: 0`.
-- **Bump cert-manager before it is turned on in test.** v1.21.3 has the known bug
-  CVE-2026-97054. v1.21.4 of 2026-12-17 has the fix and is 14 days old on 2026-12-31.
+- **Never go back below v1.21.4.** v1.21.3 has the known bug CVE-2026-97054. A unit test refuses
+  an older version as soon as cert-manager is on.
 - To bump it, replace `charts/*.tgz`, then set the versions and the annotation in
   `Chart.yaml`, the four images in `values.yaml` and the pins. Compare `templates/rbac.yaml`
   with the upstream `rbac.yaml` files of the new version. `platform_tree.py vendor` does not
   support this chart, because it writes tag and digest as one value.
 
 ### Replicator
+
+Kafka and Valkey do not need it: a Job in each of their namespaces fetches its
+[one certificate](kafka.md#how-the-certificate-gets-there).
 
 It copies only from `cert-manager` and only to `edge`, and only an object with the annotation
 `replicator.v1.mittwald.de/replicate-to`. **`replicationEnabled.secrets` is `false`:** the
@@ -517,9 +522,9 @@ those of the environment, for example `values-test.yaml`.
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. The tenancy creates those of the services. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
+| 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager`, in test also `kafka-test` and `valkey-test`, and, if it is off, `observability` with `enabled: true`. The tenancy creates those of the services. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
 | 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs step 1 and the reviewed change of the checks that is named there | A test alert arrives |
-| 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
+| 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, in prod still without an issuer. In test its private CA starts with it ([Kafka](kafka.md#how-the-certificate-gets-there)) | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
 | 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |
 | 6. Replicator | `namespaces`: `replicator`. Then `enabled: true` in `replicator`, and under `kubernetes-replicator.replicationEnabled` both `secrets: true` and `configMaps: false`, with a block of its own for this environment in `platform/rbac/replicator.yaml` that has `secrets` in place of `configmaps`. The blocks of the other environments stay as they are. **This one needs an explicit decision of the owner** | The Secret `origin-tls` exists in `edge` |

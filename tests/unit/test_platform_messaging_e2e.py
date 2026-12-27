@@ -157,7 +157,8 @@ class Cluster:
         """Admit the objects that the drill tries first."""
         count = self.jobs["dry"] = self.jobs.get("dry", 0) + 1
         assert "--- input" in command
-        return "" if count <= 2 + len(me.platform_objects()) else 1
+        admitted = 2 + len(me.platform_objects()) + len(me.unseal_objects())
+        return "" if count <= admitted else 1
 
     def pod(self, _command: str) -> str:
         """Return a pod that is ready."""
