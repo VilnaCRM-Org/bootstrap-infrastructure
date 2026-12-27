@@ -79,6 +79,9 @@ def admitted() -> Iterator[tuple[str, dict[str, Any]]]:
     yield "a Job", analysis(_job())
     yield "the plugin of the platform", analysis({"plugin": {PLUGIN: {"a": "b"}}})
     yield "a question as a run", analysis(asked, kind="AnalysisRun")
+    # Argo Rollouts writes these empty blocks into every AnalysisRun that it creates.
+    empty = question(authentication={"oauth2": {}, "sigv4": {}})
+    yield "a question as the controller writes it", analysis(empty, kind="AnalysisRun")
     hashed = analysis(question(query='up{pod=~"{{args.canary-hash}}"}'))
     hashed["spec"]["args"] = [{"name": "canary-hash"}]
     yield "the argument of the library chart", hashed
@@ -99,6 +102,11 @@ def refused() -> Iterator[tuple[str, dict[str, Any]]]:
         ("an argument as the address", question(address="{{args.address}}")),
         ("no address", {"prometheus": {"query": "up"}}),
         ("a login", question(authentication=oauth)),
+        (
+            "a login beside an empty one",
+            question(authentication={**oauth, "sigv4": {}}),
+        ),
+        ("a login of AWS", question(authentication={"sigv4": {"region": "a"}})),
         ("a header", question(headers=header)),
         ("another plugin", {"plugin": {"example/other": {"a": "b"}}}),
         ("a second provider", {**question(), **write}),
