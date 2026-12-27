@@ -15,6 +15,7 @@ import re
 import subprocess  # nosec B404
 import sys
 import tarfile
+import time
 import urllib.request
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
@@ -31,6 +32,8 @@ MAX_MEMBER_BYTES = 256 * 1024 * 1024
 DOWNLOAD_TIMEOUT_SECONDS = 60
 HELM_TIMEOUT_SECONDS = 120
 KUBECONFORM_TIMEOUT_SECONDS = 300
+# Seconds before each new attempt when only the download of schemas failed.
+SCHEMA_DOWNLOAD_PAUSES = (5, 15, 30)
 MAX_DIFF_CHARS = 60_000
 MAX_TABLE_ROWS = 100
 ENVIRONMENTS = ("test", "prod")
@@ -1849,6 +1852,34 @@ def _kubeconform_failures(stdout: str) -> list[str]:
     ]
 
 
+def _only_downloads_failed(stdout: str) -> bool:
+    """Whether each problem is a schema that could not be downloaded."""
+    problems = [
+        str(item.get("msg"))
+        for item in _kubeconform_invalid(stdout)
+        if item.get("status") != "statusSkipped"
+    ]
+    return bool(problems) and all(
+        text.startswith("failed downloading schema") for text in problems
+    )
+
+
+def retry_schema_downloads(run: Callable[[], Any]) -> Any:
+    """Run kubeconform again while only downloads fail, and return the last result.
+
+    Its cache keeps the schemas that arrived, so each attempt asks only for the rest.
+    Any other problem ends it at once, and the last failure is still a failure.
+    """
+    result = run()
+    for pause in SCHEMA_DOWNLOAD_PAUSES:
+        if result.returncode == 0 or not _only_downloads_failed(result.stdout or ""):
+            break
+        print(f"schema download failed, next attempt in {pause} s", file=sys.stderr)
+        time.sleep(pause)
+        result = run()
+    return result
+
+
 def run_kubeconform(
     pins: Path, render_dir: Path, tools: Path, deps: Deps
 ) -> list[Finding]:
@@ -1861,11 +1892,11 @@ def run_kubeconform(
     cache.mkdir(parents=True, exist_ok=True)
     argv = _kubeconform_argv(tools / "bin" / "kubeconform", pin, cache)
     argv += _rendered_crd_schemas(files, cache / "crd-schemas")
-    result = run_bounded(
-        [*argv, *map(str, files)],
-        closed_env(cache),
-        deps.runner,
-        KUBECONFORM_TIMEOUT_SECONDS,
+    argv += map(str, files)
+    result = retry_schema_downloads(
+        lambda: run_bounded(
+            argv, closed_env(cache), deps.runner, KUBECONFORM_TIMEOUT_SECONDS
+        )
     )
     if result.returncode == 0:
         return []

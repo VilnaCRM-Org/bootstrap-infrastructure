@@ -404,7 +404,11 @@ def _kubeconform(ctx: Context) -> list[Finding]:
     first = argv.index("-schema-location")
     argv[first:first] = ["-schema-location", crd_location]
     argv += map(str, renders)
-    result = pv.run_bounded(argv, env, ctx.deps.runner, pv.KUBECONFORM_TIMEOUT_SECONDS)
+    result = pv.retry_schema_downloads(
+        lambda: pv.run_bounded(
+            argv, env, ctx.deps.runner, pv.KUBECONFORM_TIMEOUT_SECONDS
+        )
+    )
     if result.returncode == 0:
         return []
     stdout = result.stdout or ""

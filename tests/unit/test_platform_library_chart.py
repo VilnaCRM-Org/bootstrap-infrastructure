@@ -623,6 +623,19 @@ def test_lc007_kubeconform_failure_lists_invalid_resources(
     assert finding["message"] == "kubeconform failed: ServiceAccount/x: bad"
 
 
+def test_lc007_a_download_that_keeps_failing_is_a_finding_after_four_attempts(
+    repo: Path, installs: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pv.time, "sleep", lambda _seconds: None)
+    message = "failed downloading schema at https://x/namespace-v1.json"
+    item = {"kind": "K", "name": "n", "status": "statusError", "msg": message}
+    runner = FakeRunner()
+    runner.when(kubeconform, result(1, stdout=json.dumps({"resources": [item]})))
+    code, out = run(repo, runner)
+    assert code == 1 and message in report_of(out)["findings"][0]["message"]
+    assert len([call for call in runner.calls if kubeconform(call[0])]) == 4
+
+
 def test_lc007_names_the_single_failing_render_file(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:

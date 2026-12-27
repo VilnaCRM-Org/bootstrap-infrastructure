@@ -875,6 +875,58 @@ def test_u43_kubeconform_failure_without_resources_uses_stderr(
     assert "schema fetch failed" in capsys.readouterr().err
 
 
+DOWNLOAD = ("statusError", "failed downloading schema at https://x/namespace-v1.json")
+INVALID = ("statusInvalid", "problem validating schema")
+SKIPPED = ("statusSkipped", "")
+
+
+def kubeconform_result(*problems: tuple[str, str]) -> Any:
+    items = [{"kind": "K", "name": "n", "status": s, "msg": m} for s, m in problems]
+    items.append({"kind": "K", "name": "fine", "status": "statusValid"})
+    failed = any(status != "statusSkipped" for status, _ in problems)
+    out = json.dumps({"resources": items})
+    return SimpleNamespace(returncode=int(failed), stdout=out, stderr="")
+
+
+@pytest.mark.parametrize(
+    ("answers", "pauses"),
+    [
+        ([kubeconform_result()], []),
+        ([kubeconform_result(DOWNLOAD), kubeconform_result()], [5]),
+        ([kubeconform_result(DOWNLOAD, SKIPPED), kubeconform_result(SKIPPED)], [5]),
+        ([kubeconform_result(DOWNLOAD), kubeconform_result(INVALID)], [5]),
+        ([kubeconform_result(INVALID)], []),
+        ([kubeconform_result(DOWNLOAD, INVALID)], []),
+        ([kubeconform_result(("statusError", "could not find schema for K"))], []),
+        ([SimpleNamespace(returncode=1, stdout="", stderr="crash")], []),
+        ([kubeconform_result(DOWNLOAD)] * 4, [5, 15, 30]),
+    ],
+)
+def test_only_a_failed_schema_download_is_tried_again(
+    answers: list[Any], pauses: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept: list[int] = []
+    monkeypatch.setattr(pv.time, "sleep", slept.append)
+    left = list(answers)
+    assert pv.retry_schema_downloads(lambda: left.pop(0)) is answers[-1]
+    assert (left, slept) == ([], pauses)
+
+
+def test_the_pin_check_tries_a_failed_download_again_with_the_same_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(pv.time, "sleep", lambda _seconds: None)
+    root, render, tools = make_repo(tmp_path), _rendered(tmp_path), tmp_path / "t"
+    runner = FakeRunner()
+    runner.kc_rc, runner.kc_stdout = 1, kubeconform_result(DOWNLOAD).stdout
+    assert run_main(_kc_args(root, render, tools), runner=runner) == 1
+    assert "PV021" in capsys.readouterr().err
+    assert len(runner.calls) == 4
+    assert all(call["argv"] == runner.calls[0]["argv"] for call in runner.calls)
+
+
 def test_u43_kubeconform_with_nothing_to_validate_is_a_noop(tmp_path: Path) -> None:
     root, tools = make_repo(tmp_path), tmp_path / "t"
     runner = FakeRunner()

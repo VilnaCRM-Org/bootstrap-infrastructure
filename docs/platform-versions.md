@@ -160,6 +160,9 @@ A custom resource is validated against the CRDs that the renders themselves
 contain: `run_kubeconform` turns them into strict schemas in
 `kubeconform-cache/crd-schemas` and passes that directory as one more location.
 
+When only downloads of schemas fail, kubeconform runs again after 5, 15 and 30 seconds with the
+same cache. Any other problem fails at once, and so does a download that fails four times.
+
 All six cluster and render tools are required in the real pin file; `syft`,
 `buildx` and `cosign` are optional in the schema (the workflow pin check PV014
 requires `cosign` in the real file). `k3d` and `kind` must carry a
