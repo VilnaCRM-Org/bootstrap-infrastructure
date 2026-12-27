@@ -66,7 +66,7 @@ the website and the holding page hold none. Nothing creates Secrets there by its
 | Argo Rollouts, Traefik | They write none, and their roles do not allow it |
 | Image pulls | The packages are public, so no pull Secret is needed |
 
-Three add-ons could, of which only Sealed Secrets is on, and only in test: Sealed Secrets
+Three add-ons could, of which Sealed Secrets and cert-manager are on: Sealed Secrets
 unpacks into the namespace of a SealedSecret, cert-manager writes a certificate next to its
 Certificate, and the replicator copies. For these namespaces they would need a reviewed entry in
 `routeSecrets.exemptions`. It names the namespace, the Secret and the one ServiceAccount that
