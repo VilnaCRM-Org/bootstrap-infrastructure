@@ -141,6 +141,8 @@ spec:
           secret:
             secretName: {{ .Values.secrets.exporter }}
             defaultMode: 0440
+            # A lost password of the metrics must never keep a broker from starting.
+            optional: true
         {{- end }}
         # The private key in the form that Kafka reads; never on the disk of the node.
         - name: run

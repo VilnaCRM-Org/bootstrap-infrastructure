@@ -53,7 +53,8 @@ COMMAND = re.compile(
 REFERENCE = re.compile(
     r"(?<![a-z])aws|amazonaws|boto3|botocore|terraform|tfstate|codebuild|codepipeline"
     r"|cloudformation|cloudfront|cloudtrail|cloudwatch|route ?53|dynamodb|guardduty"
-    r"|secretsmanager|security ?hub|(?<![a-z])(?:ecr|eks|iam|kms|sqs)(?![a-z])",
+    r"|secretsmanager|security ?hub|(?<![a-z])(?:ecr|eks|iam|kms|sqs)(?![a-z])"
+    r"|elastic ip|\b(?:acm|ebs|ec2|ses)\b",
     re.IGNORECASE,
 )
 LIST = Path("docs/aws-references.json")

@@ -6,7 +6,8 @@ marked superseded and a few words of each. ``check`` fails when
 
 * such an id is gone, has lost its mark or has other words, so it was renumbered;
 * an id is marked superseded and is not in the register;
-* a number is missing in a row such as R1, R2, R4.
+* a number is missing in a row such as R1, R2, R4;
+* an entry of an older register, given with ``--base``, is gone.
 
 ``list`` prints the register. It reads local files only. Exit codes: 0 no finding,
 1 findings, 2 usage.
@@ -33,13 +34,16 @@ DOCUMENTS = (
 )
 ROW = re.compile(r"^\| \**([A-Z][A-Z0-9-]*\d)\** +\| *(.*)")
 HEADING = re.compile(r"^#{2,4} ((?:ADR-|S\d+\.)\d+[a-z]?) (.*)")
-# A row begins with the mark, a heading ends with it. One that is superseded in part
-# is alive.
+# A row begins with the mark or has it after its decision, a heading ends with it.
+# One that is superseded in part is alive.
 ROW_MARK = re.compile(
-    r"\**superseded(?! in part)\b|.*; superseded by the greenfield decision",
+    r"\**superseded(?! in part)\b"
+    r"|.*; superseded (?:by the greenfield decision|on \d{4}-)",
     re.IGNORECASE,
 )
 HEADING_MARK = re.compile(r"\(superseded(?! in part)(?: \([^()]*\)|[^()]*)\)$")
+# The PRD has a second table with the epics of each requirement, without the mark.
+TRACE = re.compile(r"[^|]*\| *E\d+(?:, E\d+)* *\|")
 # The rows of ids that count from 1 without a gap over all documents.
 SERIES = re.compile(r"(R|FR-|NFR-|ADR-|S\d+\.)(\d+)[a-z]?")
 
@@ -66,6 +70,8 @@ def kept_problems(kept: Mapping[str, str], found: Texts) -> Iterator[str]:
             yield f"{name} is gone; an id stays, marked as superseded"
         elif not marked:
             yield f"{name} is not marked superseded any more; a new idea needs a new id"
+        elif any(not mark and not TRACE.match(text) for text, mark in found[name]):
+            yield f"{name} is there a second time without the mark; use a new id"
         elif not words or not any(words in text for text in marked):
             yield f"{name} does not say {words!r} any more; was it renumbered?"
 
@@ -98,11 +104,21 @@ def problems(root: Path, register: Mapping[str, Mapping[str, str]]) -> Iterator[
     yield from gap_problems(names)
 
 
+def dropped(
+    base: Mapping[str, Mapping[str, str]], register: Mapping[str, Mapping[str, str]]
+) -> Iterator[str]:
+    """Yield every entry of ``base`` that the register does not have any more."""
+    for document, kept in base.items():
+        for name in kept.keys() - register.get(document, {}).keys():
+            yield f"{REGISTER}: {document}: {name} left the register; an entry stays"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Command line entry point."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("command", choices=("check", "list"))
     parser.add_argument("--root", type=Path, default=Path())
+    parser.add_argument("--base", type=Path, help="an older copy of the register")
     args = parser.parse_args(argv)
     register = json.loads((args.root / REGISTER).read_text(encoding="utf-8"))
     if args.command == "list":
@@ -111,11 +127,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(f"{document}: {name}: {words}")
         return 0
     findings = list(problems(args.root, register))
+    if args.base:
+        base = json.loads(args.base.read_text(encoding="utf-8"))
+        findings += sorted(dropped(base, register))
     for finding in findings:
         print(f"error: {finding}", file=sys.stderr)
     print(f"{sum(map(len, register.values()))} ids kept, {len(findings)} findings")
     return 1 if findings else 0
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())

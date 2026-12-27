@@ -53,7 +53,8 @@
     "R30": "the S3 deploy feed breaks during the Terraform freeze.",
     "R31": "A1-false dump problems.",
     "R36": "data migration correctness.",
-    "R37": "single PostgreSQL instance outage."
+    "R37": "single PostgreSQL instance outage.",
+    "D1": "Which AWS services count as"
   },
   "prd.md": {
     "FR-69": "The inventory of a live estate no longer applies: the AWS accounts are empty since",

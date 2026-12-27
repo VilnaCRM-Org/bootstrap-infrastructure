@@ -123,7 +123,7 @@ only letters and digits.
 | --- | --- | --- |
 | `kafka-admin` | `password` | 24 to 128 characters. For the user `admin`, which only the Jobs use. At the first start of a new cluster it is an argument of `kafka-storage.sh`, so root on the node could see it then |
 | `kafka-tls` | `tls.crt`, `tls.key`, `ca.crt` | Subject exactly `CN=kafka`; valid for server and client; the names below |
-| `kafka-exporter` | `password` | 24 to 128 characters. For the user `kafka-exporter`, which only reads names, offsets and replicas |
+| `kafka-exporter` | `password` | 24 to 128 characters. For the user `kafka-exporter`, which only reads names, offsets and replicas. At the first start it is an argument too, as for `admin`. The brokers also start without this Secret; then the user is missing |
 | `kafka-user-<service>` | One key per user | The SealedSecret of the service chart, `kafka.sealedUsers.platform` |
 
 Names in the certificate, here for prod (test: `kafka-test`):
@@ -141,7 +141,7 @@ the egress class `kafka` then has the ConfigMap `kafka-ca` with the key `ca.crt`
 
 ### Renew them
 
-The brokers read both Secrets only when they start.
+The brokers read `kafka-tls` and `kafka-admin` only when they start, and `kafka-exporter` only at their very first start.
 
 - **Certificate:** after every renewal, restart the brokers one at a time
   (`kubectl rollout restart -n kafka statefulset/kafka`). Without it they use the old
@@ -154,6 +154,9 @@ The brokers read both Secrets only when they start.
 - **Password of `kafka-exporter`:** the same command with `--entity-name kafka-exporter`, then
   the Secret, then restart the Deployment. The same command also creates the user in a cluster
   that was formatted without it. The next run of any `kafka-provision` gives it its rights.
+  Switching the exporter off removes neither. To take the access away, for example after a leak, first
+  set `exporter.enabled: false`, then delete the password with `--delete-config SCRAM-SHA-512`
+  and both rights with `kafka-acls.sh --remove`, as for a user of a service.
 - **Password of a service:** change both SealedSecrets in one release. The next sync sets it,
   and the pods of the service need a restart.
 

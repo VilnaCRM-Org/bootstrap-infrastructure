@@ -288,6 +288,28 @@ def test_an_open_entry_and_an_unused_one_are_findings(tmp_path: Path) -> None:
     assert kinds == {"open": 1}
 
 
+@pytest.mark.parametrize(
+    ("more", "listed"),
+    [
+        ("", True),
+        ("and iam.events.v1", True),
+        *(
+            (f"and {word}", False)
+            for word in ("AWS", "boto3", "dynamodb", "SQS", "EC2", "an Elastic IP")
+        ),
+        *(
+            (f"and {word}", False)
+            for word in ("cloudformation", "KMS", "ECR", "Terraform")
+        ),
+        ("with an IAM role", False),
+    ],
+)
+def test_a_kafka_user_named_iam_hides_no_other_mention(more: str, listed: bool) -> None:
+    entries = close_out.read_list(ROOT / close_out.LIST)
+    entry = next(item for item in entries if item.pattern == "docs/kafka.md")
+    assert bool(entry.lines.search(f"the user iam-control {more}")) is listed
+
+
 @pytest.mark.parametrize(("limit", "code"), [(2, 0), (1, 1), (None, 1)])
 def test_a_pull_request_may_not_add_to_an_open_file(
     tmp_path: Path, limit: int | None, code: int

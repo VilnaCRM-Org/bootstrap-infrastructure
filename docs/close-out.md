@@ -332,7 +332,9 @@ S11.9 is done when all five are true:
 Issues, commits and records name risks, requirements, decisions and stories by their id. So an id that the plan gave up stays in its
 document, marked as superseded, and its number is never used again. [`superseded-ids.json`](registers/superseded-ids.json) lists them with
 a few words of each. The same job checks it on every pull request. It fails when a listed id is gone, is not marked any more or has
-other words, when a marked id is not in the list, and when a number is missing in a row such as `R1`, `R2`, `R4`.
+other words, when it is there a second time without the mark, when a marked id is not in the list, when an entry of the base
+branch left the list, and when a number is missing in a row such as `R1`, `R2`, `R4`. It does not see that a **living** id was deleted
+at the end of its row, or that one of no row such as `OQ-GF-2` was: a reviewer must see that.
 
 To give up an id, mark it in its document and add it to the list. A table row begins with `**Superseded.**`; a heading ends with
 `(superseded by …)`. "Superseded in part" means that the id is still valid. Never take a line out of the list.

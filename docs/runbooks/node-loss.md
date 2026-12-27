@@ -20,7 +20,7 @@ that lives, for example `kube-main-2.vilnacrm.com`.
 | never | Pods with a volume or of a StatefulSet. Kubernetes cannot know if the server still writes, so a human must say it |
 
 The edge and the tunnel have two pods on two servers, so the site stays up. Until
-then it has only one of each. The times are computed from the settings; the drill S29.3 measures them. The one server of test
+then it has only one of each. The times are computed from the settings; the drill of S29.4 measures them. The one server of test
 keeps the 300 s, because a pod has no other place there.
 
 Known gap: k3s runs **one** CoreDNS pod. If it was on the lost server, no pod of the cluster resolves names until it

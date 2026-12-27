@@ -24,6 +24,7 @@ ARCHITECTURE = """## ADR-1 One old server (superseded by ADR-2)
 | **R1** | **Superseded.** A lost zone |
 | R2 | A lost node |
 | OQ-D1 | List of services: decided; superseded by the greenfield decision |
+| D1 | Which parts? | **Decided on 2026-12-07; superseded on 2026-12-12.** None |
 """
 KEPT = {
     "prd.md": {"FR-2": "The old zone is copied"},
@@ -31,6 +32,7 @@ KEPT = {
         "ADR-1": "One old server",
         "R1": "A lost zone",
         "OQ-D1": "List of services",
+        "D1": "Which parts?",
     },
     "epics.md": {"S1.2": "Move the zone"},
 }
@@ -128,7 +130,41 @@ def test_an_id_that_leaves_with_its_entry_leaves_a_gap(
     assert ids.main(["check", "--root", str(root)]) == 1
     output = capsys.readouterr()
     assert output.err == "error: FR-2 is in no document; an id is never deleted\n"
-    assert output.out == "4 ids kept, 1 findings\n"
+    assert output.out == "5 ids kept, 1 findings\n"
+
+
+def test_an_old_id_has_no_second_living_text(tmp_path: Path) -> None:
+    epics = EPICS + "### S1.2 Something new\n"
+    # The PRD repeats a requirement in the table of the epics, without the mark.
+    prd = PRD + "| FR-2 | Zones | E3, E11 | bootstrap |\n"
+    assert findings(plan(tmp_path / "story", epics=epics, prd=prd)) == [
+        "epics.md: S1.2 is there a second time without the mark; use a new id"
+    ]
+    prd += "| FR-2 | A new requirement | Test |\n"
+    assert findings(plan(tmp_path / "row", prd=prd)) == [
+        "prd.md: FR-2 is there a second time without the mark; use a new id"
+    ]
+
+
+def test_an_entry_never_leaves_the_register(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    line = (
+        "| OQ-D1 | List of services: decided; superseded by the greenfield decision |\n"
+    )
+    root = plan(tmp_path, architecture=ARCHITECTURE.replace(line, ""))
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(KEPT), encoding="utf-8")
+    register = json.loads(json.dumps(KEPT))
+    del register["architecture.md"]["OQ-D1"]
+    (root / ids.REGISTER).write_text(json.dumps(register), encoding="utf-8")
+    command = ["check", "--root", str(root)]
+    assert ids.main(command) == 0
+    assert ids.main([*command, "--base", str(base)]) == 1
+    assert capsys.readouterr().err == (
+        "error: docs/registers/superseded-ids.json: architecture.md: OQ-D1 left the"
+        " register; an entry stays\n"
+    )
 
 
 def test_an_entry_needs_words_and_a_document_of_the_plan(tmp_path: Path) -> None:
