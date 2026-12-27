@@ -6,6 +6,7 @@ templates:
   - templates/images.yaml
   - templates/load-jobs.yaml
   - templates/tenancy-metrics.yaml
+  - templates/tenancy-routes.yaml
   - templates/smoke-jobs.yaml
   - templates/route-jobs.yaml
 tests:
@@ -166,9 +167,32 @@ tests:
             ((!has(object.spec.namespaceSelector.any) || !object.spec.namespaceSelector.any) &&
             (!has(object.spec.namespaceSelector.matchNames) ||
             object.spec.namespaceSelector.matchNames.all(n, n == request.namespace)))
-      - matchRegex:
+      - equal:
           path: spec.validations[4].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            has(e.followRedirects) && e.followRedirects == false)
+      - matchRegex:
+          path: spec.validations[5].expression
           pattern: "system:serviceaccount:observability:victoria-metrics-operator'$"
+  - it: refuses a service that takes a path of the platform
+    values: [../values-test.yaml]
+    template: templates/tenancy-routes.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value: {matchLabels: {vilna.io/tier: service}}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [httproutes]}
+      - equal:
+          path: spec.validations[0].expression
+          value: >-
+            !has(object.spec.rules) || object.spec.rules.all(r,
+            !has(r.matches) || r.matches.all(m, !has(m.path) ||
+            ((!has(m.path.type) || m.path.type in ['Exact', 'PathPrefix']) &&
+            (!has(m.path.value) || (m.path.value != '/platform' &&
+            !m.path.value.startsWith('/platform/'))))))
   - it: admits the binding of Traefik only where no Secret may be
     values: [../values-test.yaml]
     template: templates/tenancy-rbac.yaml
@@ -187,7 +211,7 @@ tests:
           value:
             - key: kubernetes.io/metadata.name
               operator: In
-              values: [api-gateway, api-gateway-test, crm, crm-test, holding-page, website, website-test]
+              values: [api-gateway, api-gateway-test, crm, crm-test, holding-page, release-report, website, website-test]
       - equal: {path: 'spec.validations[0].expression', value: 'false'}
   - it: ties an exemption to one Secret and one account
     values: [../values-local.yaml]

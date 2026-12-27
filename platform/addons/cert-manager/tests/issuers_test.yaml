@@ -11,13 +11,11 @@ tests:
       - hasDocuments: {count: 3}
       - equal: {path: spec.commonName, value: vilnacrm-test-ca}
         documentIndex: 1
-  - it: only the private CA is on in prod, with a name of its own
+  - it: no issuer is on in prod
     values: [../values-prod.yaml]
-    set: {enabled: true, issuers.privateCa.enabled: true}
+    set: {enabled: true}
     asserts:
-      - hasDocuments: {count: 3}
-      - equal: {path: spec.commonName, value: vilnacrm-prod-ca}
-        documentIndex: 1
+      - hasDocuments: {count: 0}
   - it: a disabled add-on renders no issuer
     set: {enabled: false, issuers.privateCa.enabled: true}
     asserts:

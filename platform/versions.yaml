@@ -173,7 +173,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:82a5a058266f6ac18ca27b7b66522cf3b5aff3990f563d70083a9c3476ea2f1b
+      digest: sha256:45ec5653605f6692147e95426e255d99741e7dfab6b8e669ef86587d1c849d7c
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -192,7 +192,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:d2621c2f8508aacfc43365c0f2f9fdd2ba34e858c980b3c8834a7a3d8a6f30e5
+      digest: sha256:55e4e8929d75d2fe40454482cbc0288bc99600d5bb27ba66a8ce91c9a8e7fe58
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -205,7 +205,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:ec5bcda31827be89ec875ceb63735d6098f678eb832bbb11631750fd3c8ca92f
+      digest: sha256:daf6c58ae9f16b559767158f65bcdfacf46219e03dcbc5f1febbc637f7a47646
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:33b3dc4cc11a252c1c710b195042bb410040265c8f5fa12108f3744ac80b5c5d
+      digest: sha256:ac30b1080a5c86b1ec33863cd32052a1ff384c0d214f3c72cbb3fb60d6cd376c
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:cc74f815d6c333a40a17b110307b00a90e19e652c3e3f9c64919ac1ecf8b5296
+      digest: sha256:6816f3fa5c8736d7e337350dfe6b8821a805098e19db3117f53aac2f59dece52
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:6c302d5ab2d499aaaff32996e4d9997ac9a2f4b097f863ad3f4b87491a72f4c7
+      digest: sha256:b3bdf740cb8248d46caa7d31914f55ba9695cb135214718b7c1a103950d9de4c
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -469,7 +469,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:2dfe43651fc40a44ec289fdb0ac1aa9c6ff5173db7e7c4d0bb663204064c8b15
+      digest: sha256:cfafa2c1e147df4d8e66d35ec7aa78a7366c8b6a1ec7e0974c898b3b40fb20b0
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -595,7 +595,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:d07646a20accbdbec074491805ef19ed4124b57bed67039edcf68a7de0d6e782
+      digest: sha256:c8824e4b85eefa0590ba40274660f4fc7b7918b75f763f2569e8198e06e52e1c
     released: 2026-11-15
     adopted: 2026-12-22
     images:
@@ -605,6 +605,25 @@ addons:
         digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
       - name: ghcr.io/static-web-server/static-web-server
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=status-page
+        tag: 2.44.3
+        digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  release-report:
+    chart:
+      name: release-report
+      source: local
+      path: platform/addons/release-report
+      upstream: false
+      version: 0.1.0
+      digest: sha256:d556c7fb382298b492fbe093a785ed02f6f8809f9b979a84cfbd82adedc3f48f
+    released: 2026-11-15
+    adopted: 2026-12-27
+    images:
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=release-report
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+      - name: ghcr.io/static-web-server/static-web-server
+        # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=release-report
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
   api-gateway-access:
@@ -656,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:0b244b9eed6632317783f505b8a5b45454f4cd7766136b26112868ec4ddf23b8
+      digest: sha256:3e3d5191d9cb5f8700993b5b83ed4405a951a88a948d65a8d2d05ba93bb3f2e8
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -675,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:debd23dbabd9ae2506c12153928fc4158e3ed9041e896ffae941bbe773f6ed28
+      digest: sha256:7e4ea7ba0ae79138152744ca87d25476bc222c4200ebd2603da83c8d3d6719fa
     released: 2026-12-09
     adopted: 2026-12-23
     images:

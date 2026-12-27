@@ -6,7 +6,6 @@ images:
   mode: Deny
 kafkaTenant:
   enabled: true
-  unsealNamespace: kafka
 # Prepared only: these three warn until the owner decides on Deny
 # (docs/admission-policies.md, "Warning mode").
 hygiene:

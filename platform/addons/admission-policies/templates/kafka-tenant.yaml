@@ -8,7 +8,7 @@
 # Argo CD writes without one counts as foreign. This policy always refuses: it has no
 # Audit mode, because `kafka: true` in the catalog depends on it (TN016). A client gets it
 # switched off: it would refuse a Kafka of the client in a namespace with this name.
-# The Role sealed-secrets-unseal may hold at most the rights of the chart; PT015 pins them.
+# The rules of the Role sealed-secrets-unseal are not checked here: PT015 pins them.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -58,32 +58,15 @@ spec:
       expression: request.resource.group + '/' + request.resource.resource
     - name: pods
       expression: "variables.kind == 'batch/jobs' ? [object.spec.template] : []"
-    # The rights of Sealed Secrets: each rule is one of these, with these verbs at most.
-    - name: unsealRules
-      expression: >-
-        variables.kind != 'rbac.authorization.k8s.io/roles' || !has(object.rules) ||
-        object.rules.all(r, has(r.apiGroups) && r.apiGroups.size() == 1 &&
-        has(r.resources) && r.resources.size() == 1 &&
-        (r.apiGroups[0] + '/' + r.resources[0] == 'bitnami.com/sealedsecrets' ?
-        r.verbs.all(v, v in ['get', 'list', 'watch']) :
-        r.apiGroups[0] + '/' + r.resources[0] == 'bitnami.com/sealedsecrets/status' ?
-        r.verbs.all(v, v == 'update') :
-        r.apiGroups[0] + '/' + r.resources[0] == '/secrets' ?
-        r.verbs.all(v, v in ['create', 'get', 'update']) :
-        r.apiGroups[0] + '/' + r.resources[0] == '/events' ?
-        r.verbs.all(v, v in ['create', 'patch']) :
-        r.apiGroups[0] + '/' + r.resources[0] == '/namespaces' &&
-        r.verbs.all(v, v == 'get')))
   validations:
     - expression: >-
         (variables.application == 'observability' &&
         variables.kind in ['rbac.authorization.k8s.io/roles',
         'rbac.authorization.k8s.io/rolebindings'] &&
         object.metadata.name == 'kube-state-metrics') ||
-        (variables.application == 'sealed-secrets' &&
-        request.namespace == '{{ .Values.kafkaTenant.unsealNamespace }}' &&
+        (variables.application == 'sealed-secrets' && request.namespace == 'kafka-test' &&
         object.metadata.name == 'sealed-secrets-unseal' &&
-        ((variables.kind == 'rbac.authorization.k8s.io/roles' && variables.unsealRules) ||
+        (variables.kind == 'rbac.authorization.k8s.io/roles' ||
         (variables.kind == 'rbac.authorization.k8s.io/rolebindings' &&
         object.roleRef.kind == 'Role' && object.roleRef.name == 'sealed-secrets-unseal' &&
         has(object.subjects) && object.subjects.all(s, s.kind == 'ServiceAccount' &&

@@ -196,7 +196,8 @@ local: &all
       - kind: ServiceAccount
         name: cert-manager-cainjector
         namespace: cert-manager
-# In test and prod also one reader for each certificate of a store, by its name (docs/kafka.md).
+prod: *all
+# In test also one reader for each certificate of a store, by its name (docs/kafka.md).
 test:
   - *base1
   - *base2
@@ -256,62 +257,3 @@ test:
       - kind: ServiceAccount
         name: tls-copy
         namespace: valkey-test
-prod:
-  - *base1
-  - *base2
-  - *base3
-  - *base4
-  - *base5
-  - *base6
-  - *base7
-  - *base8
-  - *base9
-  - *base10
-  - *base11
-  - *base12
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata:
-      name: kafka-tls-read
-      namespace: cert-manager
-    rules:
-      - apiGroups: ['']
-        resources: [secrets]
-        resourceNames: [kafka-tls]
-        verbs: [get]
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: kafka-tls-read
-      namespace: cert-manager
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: kafka-tls-read
-    subjects:
-      - kind: ServiceAccount
-        name: tls-copy
-        namespace: kafka
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata:
-      name: valkey-tls-read
-      namespace: cert-manager
-    rules:
-      - apiGroups: ['']
-        resources: [secrets]
-        resourceNames: [valkey-tls]
-        verbs: [get]
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata:
-      name: valkey-tls-read
-      namespace: cert-manager
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: valkey-tls-read
-    subjects:
-      - kind: ServiceAccount
-        name: tls-copy
-        namespace: valkey

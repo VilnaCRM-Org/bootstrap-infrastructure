@@ -16,7 +16,6 @@ environmentBindings:
     account: status-page/status-page
 kafkaTenant:
   enabled: true
-  unsealNamespace: kafka-test
 # Prepared only: these three warn until the owner decides on Deny
 # (docs/admission-policies.md, "Warning mode").
 hygiene:

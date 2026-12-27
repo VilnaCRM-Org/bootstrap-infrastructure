@@ -1,4 +1,5 @@
-# Do not turn it back off: a sync with prune would delete the CRDs and with them every certificate.
+# Do not turn it back off: a sync with prune would delete the CRDs and every Certificate
+# (docs/platform-tree.md, "cert-manager").
 enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:

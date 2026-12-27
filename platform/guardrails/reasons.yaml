@@ -185,6 +185,12 @@ rbac:
       - binds:ClusterRole/edge-traefik-test:ServiceAccount/edge/traefik
       - binds:ClusterRole/edge-traefik-prod:ServiceAccount/edge/traefik
     reason: Lets Traefik route to the page. The add-on edge defines the role.
+  - addon: release-report
+    object: RoleBinding/edge-traefik
+    allow:
+      - foreign-role:edge-traefik-test
+      - foreign-role:edge-traefik-prod
+    reason: Lets Traefik route to the report. The add-on edge defines the role.
   - addon: observability
     object: Role/victoria-metrics-operator
     allow: [secret-read]
@@ -226,6 +232,10 @@ rbac:
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
+    object: Role/databases/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
     object: Role/core-service/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
@@ -255,14 +265,6 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/valkey-test/sealed-secrets-unseal
-    allow: [secret-read]
-    reason: *unseal
-  - addon: sealed-secrets
-    object: Role/kafka/sealed-secrets-unseal
-    allow: [secret-read]
-    reason: *unseal
-  - addon: sealed-secrets
-    object: Role/valkey/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
 

@@ -404,8 +404,8 @@ def test_the_review_reports_secrets_in_route_namespaces_by_name(capsys: Any) -> 
     assert "holding-page" not in captured.out
 
 
-def test_the_route_namespaces_are_the_edge_tenants_and_the_holding_page() -> None:
-    wanted = {"holding-page"}
+def test_the_route_namespaces_are_the_edge_tenants_and_two_add_ons() -> None:
+    wanted = {"holding-page", "release-report"}
     for path in (ROOT / pt.TENANTS_DIR).glob("*.yaml"):
         tenant = load(ROOT, f"{pt.TENANTS_DIR}/{path.name}")["tenant"]
         if tenant["ingress"]["from"] == "edge":
@@ -464,11 +464,10 @@ def test_every_environment_denies() -> None:
 
 def test_the_kafka_policy_is_on_in_our_clusters_and_off_for_a_client() -> None:
     base = load(ROOT, f"{ADDON}/values.yaml")
-    assert base["kafkaTenant"] == {"enabled": False, "unsealNamespace": ""}
+    assert base["kafkaTenant"] == {"enabled": False}
     for env in pt.ENVIRONMENTS:
         values = pt._merge(base, load(ROOT, f"{ADDON}/values-{env}.yaml"))
-        home = "kafka-test" if env == "test" else "kafka"
-        assert values["kafkaTenant"] == {"enabled": True, "unsealNamespace": home}, env
+        assert values["kafkaTenant"] == {"enabled": True}, env
 
 
 def test_what_could_block_a_running_service_only_warns_in_test_and_prod() -> None:
@@ -672,6 +671,7 @@ def test_sealed_secrets_is_bound_where_its_rbac_puts_it() -> None:
         "sealed-secrets/sealed-secrets-controller": backends,
         "observability/victoria-metrics-operator": measured,
         "observability/vmagent": measured,
+        "release-report/release-report": {"user-service", "user-service-test"},
     }
     # Traefik reads the Secrets of the route namespaces, so none is unsealed there, and
     # it may be bound nowhere else.

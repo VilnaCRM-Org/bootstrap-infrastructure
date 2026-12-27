@@ -203,8 +203,9 @@ Continuous integration runs automatically on every pull request. You can also va
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
 - [Kafka](kafka.md) describes the event bus, who owns which topic, the event
-  envelope and the drills.
-- [Valkey](valkey.md) describes the cache and the notification history.
+  envelope and the drills. It is off in test and prod.
+- [Valkey](valkey.md) describes the cache and the notification history. It is
+  off in test and prod.
 - [Observability](observability.md) describes the metrics store, where request
   metrics come from, every alert, the dashboards, the memory budget and how to enable it.
 - [Alert bridge](alert-bridge.md) turns alerts and restore drills into GitHub issues and a broken
@@ -243,6 +244,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Feature flags](feature-flags.md) describes the `flags` add-on (issue 331), the GO
   Feature Flag relay: flag files, rollouts, alerts, limits and the switch-on order. It
   is off.
+- [Release report](release-report.md) describes the small public file that names the image
+  of a service without a public page, for its promotion to prod. It is off.
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
   enable order. It is on in test, and prod refuses it.

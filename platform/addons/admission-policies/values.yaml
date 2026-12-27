@@ -21,12 +21,19 @@ platformBindings:
       - crm
       - crm-test
       - holding-page
+      - release-report
       - website
       - website-test
   - name: edge-traefik
     role: ClusterRole/edge-traefik-prod
     account: edge/traefik
     namespaces: *routes
+  # The release report lists the pods of a service without a public page
+  # (platform/rbac/release-report.yaml).
+  - name: release-report-reader
+    role: Role/release-report-reader
+    account: release-report/release-report
+    namespaces: [user-service, user-service-test]
   # Argo Rollouts runs the Rollouts of the service (platform/rbac/argo-rollouts.yaml).
   - name: argo-rollouts-workloads
     role: Role/argo-rollouts-workloads
@@ -146,8 +153,6 @@ images:
 # always refuses, so it is on only where they belong to our add-on kafka: in test and prod.
 kafkaTenant:
   enabled: false
-  # The one namespace of this cluster in which Sealed Secrets gets its rights.
-  unsealNamespace: ""
 # How pods run, and Secrets with data that Argo CD applies (S6.5). Own switch: the same
 # meaning as `mode` above.
 hygiene:

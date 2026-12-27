@@ -1,15 +1,17 @@
-# Off until the first sealed value is needed (docs/platform-tree.md, "Switch-on order").
-enabled: false
+# Do not turn it back off: a sync with prune would delete the CRD and every Secret that came
+# from a sealed value (docs/platform-tree.md, "Sealed Secrets").
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
-# The base list and the backend services, which the tenancy creates. The gateway is missing
+# The base list, the stores and the backend services, which the tenancy creates. The gateway is missing
 # on purpose (docs/backend-launch.md, "Decision: secrets of the gateway"). The controller does
 # not start while one of them is missing, so all must exist first (docs/kafka.md).
 sealed-secrets:
   additionalNamespaces:
     - cert-manager
     - observability
+    - databases
     - kafka-test
     - valkey-test
     - core-service-test

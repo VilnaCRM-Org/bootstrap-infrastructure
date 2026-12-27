@@ -317,6 +317,11 @@ test-ab-analysis: ## Check and test the A/B analysis job (needs rustup).
 	cd components/ab-analysis && cargo clippy --locked --all-targets -- -D warnings
 	cd components/ab-analysis && cargo test --locked
 
+.PHONY: test-platform-databases
+test-platform-databases: ## Check the versions of PostgreSQL and run the drills of the databases on a disposable k3d cluster (needs Docker and about 3 GB of memory; see docs/databases.md)
+	uv run python ./scripts/platform_databases.py versions
+	uv run python ./scripts/platform_databases_e2e.py
+
 .PHONY: test-platform-messaging
 test-platform-messaging: ## Run the drills of Kafka and Valkey on a disposable k3d cluster with three nodes (needs Docker and about 6 GB of memory; see docs/kafka.md).
 	uv run python ./scripts/platform_messaging_e2e.py

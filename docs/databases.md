@@ -39,9 +39,15 @@ reaches the service:
 
 | Service | Way | State |
 | --- | --- | --- |
-| user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs the namespace and Sealed Secrets in it |
-| core-service | The same way, with `databases.core.copy`, its namespaces in the AppProject and in `ADDON_FOREIGN_OBJECTS` (PT015) | Follows with its move to PostgreSQL |
-| api-gateway | **Open.** Its namespace has routes, so Traefik reads its Secrets (ADR-52), and Sealed Secrets may not work there | Needs a decision, for example Traefik without that right |
+| user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs Sealed Secrets on |
+| core-service | The same way: `databases.core.copy` becomes the Secret `pg-role-core` in the namespace of the service | Ready; needs the same. Whether the service gets a second login for its migrations, so that the running service does not own its tables, is open: decide it before sealing |
+| api-gateway | A sealed copy too, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is ready and off ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its password through the Kubernetes API. It also asks for two logins; this add-on has one |
+
+**The AppProject of this add-on stays as it is.** It lets the add-on write all its kinds in the
+namespaces of core-service and user-service, not only the copies. An Application of its own for the
+copies would narrow that. It would protect little: project and chart are in the same repository
+and pass the same review, and PT015 already refuses every other object there in each pull request.
+It would also split the two sealed forms of one password over two Applications.
 
 Do not add `api-gateway` to `additionalNamespaces` as a shortcut: the password would then be
 readable by the proxy that faces the internet. The replicator is no way either: it would have
@@ -52,7 +58,12 @@ step 4) and merge the two values of this add-on and the `DATABASE_URL` of user-s
 together. The operator sets the new password at once; until user-service has restarted with
 the new `DATABASE_URL`, its new connections fail. Plan a short interruption.
 Step 4 also prints new values for `core` and `gateway`: discard them, or their passwords change
-too.
+too. For core-service the same rule holds with its two values.
+
+**Take the copy away from a service.** To remove `copy` in git is not enough: the SealedSecret
+carries `Prune=false`, so it and its Secret stay, and the service knows the password. Stop the
+service or give it another login, remove `copy`, delete the SealedSecret in the namespace of the
+service by hand, and seal a new `encryptedPassword`. Only the new password ends the access.
 
 ## Pooler
 
@@ -72,6 +83,32 @@ client, a wait of at most 5 seconds for a connection, and the four tracked setti
 (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
 `plan_cache_mode`). `server_login_retry: 1` lets the Pooler follow a failover within about
 a second of the new primary.
+
+## Drills
+
+```bash
+make test-platform-databases
+```
+
+It checks the [versions](#postgresql-19-in-prod), builds a k3d cluster with one node, seals a random password per login with a throwaway key,
+installs [Sealed Secrets](platform-tree.md) and this add-on with the values of `local`, and deletes
+the cluster at the end. It needs Docker and about 3 GB of memory. The workflow
+`databases-e2e.yml` runs it when a file of the two add-ons or of the drills changes. It is not a
+required check. `uv run python ./scripts/platform_databases_e2e.py --only isolation`
+runs one drill.
+
+| Drill | What it proves |
+| --- | --- |
+| `settings` | `data_checksums` is `on`, `io_method` is `worker`, `shared_buffers` is 25 % of the memory limit and the server is PostgreSQL 19 or newer. The chart refuses an image with a floating tag (S25.1) |
+| `isolation` | From the namespace of its service and on both addresses, each login reaches its own database only. The other databases, `postgres`, `app` and `template1`, another login and a connection without TLS are refused (S2.3, S25.2) |
+| `network` | With a right password, a pod without the label and a pod of a foreign namespace reach neither address (S2.3) |
+| `session` | On `pg-rw` the gateway keeps an advisory lock against others, loses it when it leaves, and receives a `NOTIFY`. The same test fails on `pg-pooler` (S25.3) |
+| `pooler` | PgBouncer is 1.21 or newer and runs with the settings of the values. 15 clients more than it has server connections work with prepared statements while each pauses for 7 seconds; in session mode they would be cut off after 5 (S25.3) |
+| `secrets` | Each password is in exactly the Secrets that `databases` names, in a search through all Secrets of the cluster, and there is no Secret of a superuser (S2.3, S25.2) |
+
+What the drills do not prove: backups, which need an object store; more than one instance or Pooler
+pod; Argo CD applying the add-on; and the copy of the password for the gateway, which belongs to
+another add-on ([Databases and logins](#databases-and-logins)).
 
 ## Connection and memory sizing
 
@@ -151,10 +188,9 @@ change it in place: old objects would become unreadable. A new key needs a new
 restore from that archive, make a second ObjectStore with the old key and path.
 
 The database can delete its own backups, because its token may write to the bucket and the
-bucket has no lock. Before prod data moves, the copy to `backups-copy-locked` must work. That
-copy does not exist yet. Reading an encrypted object needs the key, so the job that copies has
-to hold it: run it in the cluster or in a protected environment, never in a workflow that
-every branch can start, and restore from the copy once.
+bucket has no lock. Before prod data moves, the [locked copy](backup-copy.md) must work, and one
+restore from it must have passed. Reading an encrypted object needs the key, so the copy runs in
+the cluster. Its chart exists and is not part of this add-on yet.
 
 A restore never touches `pg`. `restore.enabled: true` makes a second cluster, `pg-restore`,
 from the archive, at the newest state or at `restore.targetTime`, and a Job that counts the rows
@@ -206,38 +242,67 @@ condition `ContinuousArchiving` stays `True`, so neither can carry the alert.
 
 ## PostgreSQL 19 in prod
 
-The plan lets prod start on PostgreSQL 19 only when 19.1 is out and CloudNativePG 1.31 is
-stable. On 2026-12-24 the second is true and the first is not: 19.0 is the only release. The
-chart enforces it: a tag `X.0-...` renders only with `cluster.allowFirstRelease: true`, which
-test and local have and prod does not.
+**Test and prod start on the newest release of PostgreSQL 19.** The owner decided this on
+2026-12-27: "Let's use the latest PostgreSQL as we can but starting from PostgreSQL 19". Today that
+is 19.0. It replaces the rule of the plan that prod waits for 19.1. PostgreSQL 18 is no longer a
+way to start.
 
-If prod data must move before 19.1, add 18.7 to the `images` of the add-on in
-`platform/versions.yaml`, next to 19 (one pin per major version is allowed), and set in
-`values-prod.yaml`:
+**What the owner accepts with a first release:**
 
-```yaml
-cluster:
-  image:
-    tag: 18.7-202612070809-minimal-trixie
-    digest: sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
+- 19.0 has run in few places. Errors that others find in the first months are repaired in 19.1 and
+  later, not before. Such an error can cost data or give a wrong answer without any message.
+- There is no way back to 18: no server of 18 reads the data of 19. The only way back is a restore
+  into another 19.
+- The drills cover our own use, not every feature: TLS, roles, the Pooler, a restore, a failover.
+
+**What lowers the risk:**
+
+- The [restore drill](runbooks/postgres-restore.md) passes in test before the first prod data.
+- Prod has backups from the first day: without them the cluster does not render. The first base
+  backup is completed before a service writes.
+- Checksums find damaged pages, and a commit waits for a second server.
+- Update to 19.1 soon after its release.
+
+**The update to 19.1** changes files of the server only. It needs no `pg_upgrade`, and the
+archive stays `pg-19`:
+
+1. Read the release notes of 19.1. Some minor releases ask for a step after the update, such as
+   `REINDEX`.
+2. One pull request with the new tag and digest in `values.yaml` and in `platform/versions.yaml`.
+   Set `cluster.allowFirstRelease` back to `false` in every environment in the same change. The
+   [drills](#drills) run with the new image there.
+3. Both clusters update with this one merge, because `platform/versions.yaml` allows one pin per
+   major version. So before it a restore drill must pass with the new image on a throwaway cluster;
+   the drills of the pull request do not cover backups.
+4. The operator updates the standbys first and then the primary. The pod of the primary starts
+   again without a switchover, so every environment is without a primary until then. Plan some
+   minutes: a server that does not have the image yet must first load it.
+
+The switch does not know which major version it was meant for. While it is `true`, 20.0 would render
+too, so step 2 must not be forgotten. After it a tag `X.0-...` is refused again.
+
+A second check covers the other files that name an image, in this repository or in the checkout
+of a service (S25.5):
+
+```bash
+uv run python ./scripts/platform_databases.py versions --root .
 ```
 
-A later change of the tag to 19 makes the operator run `pg_upgrade` in place; the services are
-down meanwhile ([Upgrade PostgreSQL](runbooks/postgres-upgrade.md)). The chart then writes to a new archive, `pg-19`, and `pg-18` stays as it is:
+It reads the YAML files, Dockerfiles and Tiltfiles and fails on an image of PostgreSQL that is
+older than 19 or does not name its major version. In this repository it also fails on an operator
+older than 1.31. A unit test runs it here on every pull request. It does not read `.env`
+files, shell scripts, `node_modules`, `vendor`, `target` and the folders of tools such as `.venv`.
+A version from a variable without a default, or from a matrix, counts as unknown. A default in the
+line, as in `${POSTGRES_VERSION:-19}`, is checked, not the value at run time. So a workflow has to
+name `postgres:19`. This holds for `image:`, `container:`, `uses: docker://` and `FROM`. In other places,
+such as `docker run` or `{image: …}` on one line, the check sees only a version that is written out.
+It does not see `{repository: postgres, tag: 16}` on one line, `newTag` of Kustomize, or an image
+under another name.
+The services do not run it yet: on 2026-12-24 api-gateway still had 16.
 
-1. The services stop writing two minutes before the merge
-   ([step 6](runbooks/postgres-upgrade.md#before)), because `pg-18` misses the last seconds.
-2. In the same pull request set `backup.schedule` to about an hour after the merge. Until that
-   base backup is completed, version 19 has nothing to restore from.
-3. A point in time before the upgrade needs the image of 18, whose pin therefore stays in
-   `platform/versions.yaml` as long as `pg-18`. No restore crosses the upgrade.
-4. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
-5. `kubectl get backup` no longer lists the backups of 18. The plugin deletes the `Backup` objects
-   that are not in the new archive. The files in `pg-18` stay, and a restore reads them.
-
-The [drill](../specs/issue-328-databases-spike/drill-record.md) did this with one instance.
-The upgrade lost no row, and both archives could be restored. The newest state of `pg-18` missed
-the one row of the last seconds before the upgrade.
+A later major version is another matter: the operator then runs `pg_upgrade` in place, the services
+are down meanwhile, and the chart writes to a new archive. How that goes, and what the drill from 18
+to 19 showed: [Upgrade PostgreSQL](runbooks/postgres-upgrade.md).
 
 ## Scale-out path
 
@@ -317,37 +382,64 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    ```
 
 4. Make and seal the passwords. Nothing prints a password itself, and nobody can read it
-   later, so every sealed form of one password comes from the same run:
+   later, so every sealed form of one password comes from the same run. The two values of
+   `users` come from user-service, because its own connection string holds the same password:
+   its `scripts/service/seal-values.py --env test --cert sealing-test.crt`
+   ([user-service#641](https://github.com/VilnaCRM-Org/user-service/pull/641)) prints them as
+   `databases.users.encryptedPassword` and `databases.users.copy.encryptedPassword`. Run it
+   once for each environment and use all of its lines together. This makes the other two:
 
    ```bash
-   (set -eo pipefail; seal() { kubeseal --raw --scope strict --namespace "$1" --name "$2" --cert sealing-test.crt --from-file=/dev/stdin; echo; }; for name in core gateway users; do p=$(openssl rand -hex 24); echo "databases.$name.encryptedPassword:"; printf %s "$p" | seal databases "$name-login"; [ "$name" = users ] || continue; echo "databases.users.copy.encryptedPassword:"; printf %s "$p" | seal user-service-test pg-role-users; echo "user-service, sealedSecrets.secret.encryptedData.DATABASE_URL:"; printf 'postgres://users:%s@pg-pooler.databases.svc:5432/users?sslmode=require' "$p" | seal user-service-test user-service; done)
+   (set -eo pipefail; for name in core gateway; do echo "databases.$name.encryptedPassword:"; openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --scope strict --namespace databases --name "$name-login" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
    ```
 
-   For prod take `sealing-prod.crt` and the namespace `user-service`.
-5. Decide how the gateway gets its password ([Databases and logins](#databases-and-logins)).
-   Then make and seal `databases.gateway.encryptedPassword` again, together with the copy:
-   nobody can read the first one. The same holds for `databases.core.encryptedPassword` when
-   core-service moves to PostgreSQL.
-6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
-   record.
+   For prod take `sealing-prod.crt` and `--env prod`. The copy of core-service waits for the
+   decision about its second login. Nobody can read the first password later, so **make both
+   values of `core` again in one run** when the copy comes.
+5. When the add-on `api-gateway-secrets` is switched on, make and seal
+   `databases.gateway.encryptedPassword` again, together with the copy for that namespace: nobody
+   can read the first one.
+6. Accept or reject the backup plugin in the spike record.
 
 ## Switch-on order
 
-One pull request per step, test completely before prod. Refresh the digests in
+Test completely before prod. **Steps 2 to 4 go together in one pull request**: the order of the
+sync puts the operator before the cluster, and the alerts watch from the first minute. In test
+its open values are marked `OPEN` in `platform/addons/databases/values-test.yaml`. They may be
+committed before, while the add-on is off, but a certificate only together with its key. The other steps are pull requests of their own.
+Refresh the digests in
 `platform/versions.yaml` each time.
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 0. Sealed Secrets | Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
-| 1. Namespace | `databases: {enabled: true}` in `namespaces` (done in test); `databases` in `additionalNamespaces` of `sealed-secrets`, with the Roles that `local` has in `platform/rbac/sealed-secrets.yaml`. The list replaces the default, so repeat `cert-manager` and `observability`; test and prod share one block of Roles, so give test its own while prod waits | Both Applications are Healthy |
+| 0. Sealed Secrets | It is on in test and off in prod. Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
+| 1. Namespace | Done in test. `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with its two pins in `platform/rbac/sealed-secrets.yaml`. The list in the values file of the environment replaces the default, so add to it and take nothing out | Both Applications are Healthy |
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
-| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
+| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
 | 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster (its step 2, `restore.encryptedSseKey`) | The rows of the chosen time |
-| 6. Services | For user-service, whose namespace must have no routes (ADR-52): a check that refuses a route for a namespace in `ADDON_FOREIGN_OBJECTS`, which does not exist yet, and that also compares the environment and the type of the copied Secret; a decision whether the AppProject of `databases`, which allows all its kinds in that namespace too, gives the copy to an own Application; the namespace; Sealed Secrets in it (`additionalNamespaces`, `ADDON_EXTRA_NAMESPACES`, the AppProject and the pinned Roles of `sealed-secrets`); `databases.users.copy.encryptedPassword`; then the connection of each service in its own chart | Its readiness probe |
+| 6. Services | For core-service and user-service, whose namespaces are there, must have no routes (ADR-52), and are open to Sealed Secrets already: rule PT019 refuses a copy for a namespace with routes, for the other environment, or with another type or scope. The `copy` of core-service, after the decision about its second login, together with a new `core.encryptedPassword` ([step 4](#owner-steps)); then the connection of each service in its own chart | Its readiness probe |
 
 In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
 tries again every 30 seconds; the message goes away when the login is there.
+
+## What prod still needs
+
+State of 2026-12-27. Nothing here is switched on. Test runs first, through step 5.
+
+| # | What | Who | State |
+| --- | --- | --- | --- |
+| 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
+| 2 | Sealed Secrets on in prod, after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Open |
+| 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Open. As in test |
+| 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
+| 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Open. k3s brings CoreDNS itself, so this is a change of the cluster, not of an add-on |
+| 6 | The locked copy of the databases: an own locked bucket, a rule that deletes old copies, and `charts/backup-copy` in this add-on. All steps of [Backup copy](backup-copy.md#switch-it-on), from the drill `backup-lock` to the variable `BACKUP_COPY_DATABASES` | Claude, owner | Open. The script and the chart exist |
+| 7 | `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` read the layout of Barman. Today they look for pgBackRest, so the daily check would not see these backups | Claude, owner merges | Open |
+| 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. Needs the databases on in test |
+| 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | Open |
+| 10 | The owner accepts the [open risk](#open-risk) and the backup plugin | Owner | Open |
+| 11 | The version of PostgreSQL | Owner | Decided on 2026-12-27: 19.0 now, 19.1 when it is out ([PostgreSQL 19 in prod](#postgresql-19-in-prod)) |
 
 ## Open risk
 

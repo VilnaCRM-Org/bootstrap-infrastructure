@@ -53,7 +53,7 @@ class Site:
     def watch(self, *looks: set[str]) -> str:
         self.looks, self.seen, self.time, self.sleeps = list(looks), 0, 0.0, []
         hosts = probe.SITES["website"]["prod"]
-        self.found = pw.watch(None, hosts, NEW, self.clock)  # type: ignore[arg-type]
+        self.found = pw.watch(lambda: pw.answers(None, hosts), NEW, self.clock)  # type: ignore[arg-type]
         return self.found.verdict
 
 
@@ -333,6 +333,59 @@ def test_the_head_of_the_branch_gets_a_verdict(
     )
     out = capsys.readouterr().out
     assert out == f"answering now: new {NEW[:7]}\n{NEW}: healthy\n"
+
+
+def test_a_service_without_a_page_is_watched_by_its_report(
+    site: Site, github: GitHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    item = rr.ReleaseRecord(
+        "user-service", NEW, "sha256:" + "b" * 64, "1.2.3", "sha256:" + "c" * 64
+    )
+    monkeypatch.setattr(github, "text", item.render())
+    monkeypatch.setitem(globals(), "REPO", "VilnaCRM-Org/user-service")
+    asked: list[Any] = []
+
+    def running(_opener: Any, *args: Any) -> set[str]:
+        asked.append(args)
+        return {NEW}
+
+    monkeypatch.setattr(pw, "running", running)
+    routes: list[Any] = []
+    monkeypatch.setattr(pw, "check_route", lambda *args: routes.append(args))
+    catalog = tmp_path / "platform/tenancy/tenants/user-service.yaml"
+    catalog.parent.mkdir(parents=True)
+    text = TENANT.format("true").replace("website", "user-service")
+    catalog.write_text(text, encoding="utf-8")
+    argv = ["--root", str(tmp_path), "watch", "--service", "user-service"]
+    argv += ["--github-output", str(tmp_path / OUTPUT)]
+    assert pw.main(argv, {"GH_TOKEN": "test"}, clock=site.clock) == 0
+    assert "verdict=healthy" in (tmp_path / OUTPUT).read_text()
+    # The records of the branch name the commits, and the clock is the one of the wall.
+    assert asked == [("user-service", "prod", [item], site.clock.wall)] * pw.WINDOW
+    assert routes == [(tmp_path, "prod")] * pw.WINDOW
+    assert site.seen == 0
+
+
+def test_a_report_that_does_not_answer_is_no_failed_service() -> None:
+    def verdict(*looks: set[str] | None) -> str:
+        left = list(looks)
+
+        def ask() -> set[str]:
+            seen = left.pop(0) if len(left) > 1 else left[0]
+            if seen is None:
+                raise pw.StateError("no report")
+            return seen
+
+        now = [0.0]
+        clock = pw.Clock(
+            lambda: now[0], lambda s: now.__setitem__(0, now[0] + s), lambda: now[0]
+        )
+        return pw.watch(ask, NEW, clock, True).verdict
+
+    # A page that is down for five minutes after the new version came is a failure.
+    assert verdict({OLD}, {NEW}, *[None] * 30, {NEW}) == "healthy"
+    assert verdict({OLD}, {NEW}, {OLD}) == "failed"
+    assert verdict({OLD}, {NEW}, None) == "failed"
 
 
 def test_a_watch_that_never_ended_is_started_again(
