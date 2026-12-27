@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:3662e8f2d9ee2c55f96c6ddb1de91301dd52871c620957a2015e644f94b7599e
+      digest: sha256:245234d85a51b07c1a25b0244002adcd846697ea53ca661fcf491ac9a3f6b216
     released: 2026-12-17
     adopted: 2026-12-27
     images:

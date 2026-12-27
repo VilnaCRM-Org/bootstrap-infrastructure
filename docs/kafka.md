@@ -194,7 +194,7 @@ step 4 and the alerts of step 6 are checked by hand. The databases go on
 | --- | --- | --- |
 | 1 | `platform/addons/namespaces`: `sealed-secrets`, `cert-manager`, `kafka-test` and `valkey-test` with `enabled: true`. **Done in test** with [#970](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/970) | The four namespaces exist. Sealed Secrets does not start while one of its namespaces is missing |
 | 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)) | The Application is Healthy |
-| 3 | `platform/addons/cert-manager`: `enabled: true`. The pinned v1.21.4 has the fix of CVE-2026-97054. It requests 168 MB in test and 268 MB in prod; its share in `scripts/platform_budget.py` is 270 MB | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
+| 3 | `platform/addons/cert-manager`: `enabled: true`. **Done in test.** The pinned v1.21.4 has the fix of CVE-2026-97054. It requests 168 MB in test and 268 MB in prod; its share in `scripts/platform_budget.py` is 270 MB | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
 | 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test`, and the recorded renders of the tenants | The namespaces of the services have `kafka-ca` and `valkey-ca` |
 | 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true` | `kafka-0` is ready, after 10 minutes at the latest |
 | 6 | `messaging` of [observability](observability.md#kafka-and-valkey) with Kafka, and its rights in `platform/rbac/observability.yaml` | No alert fires |
