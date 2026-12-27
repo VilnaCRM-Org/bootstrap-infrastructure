@@ -121,7 +121,7 @@ test-platform-guardrails: ## Check RBAC reasons, stateful objects and critical f
 		--approved "$(PLATFORM_REMOVAL_APPROVED)"
 
 .PHONY: test-platform-upkeep
-test-platform-upkeep: ## Check the age of Kubernetes (a warning until the owner has decided the upgrade) compare the add-ons with the register of exemptions, and check that every service of prod has its branch deploy/prod.
+test-platform-upkeep: ## Check the age of Kubernetes (a warning until the owner has decided the upgrade), compare the add-ons with the register of exemptions, and check that every service of prod has its branch deploy/prod.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/k3s_upgrades.py check --warn
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only helm

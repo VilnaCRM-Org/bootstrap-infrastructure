@@ -436,13 +436,13 @@ tries again every 30 seconds; the message goes away when the login is there.
 
 ## What prod still needs
 
-State of 2026-12-27. Nothing here is switched on. Test runs first, through step 5.
+State of 2026-12-27. The databases of prod are off. Test runs first, through step 5.
 
 | # | What | Who | State |
 | --- | --- | --- | --- |
 | 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
-| 2 | Sealed Secrets on in prod, after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Open |
-| 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Open. As in test |
+| 2 | Sealed Secrets on in prod, only after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Switched on. The check and the record are open until the owner has done them |
+| 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Done |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
 | 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Open. k3s brings CoreDNS itself, so this is a change of the cluster, not of an add-on |
 | 6 | The locked copy of the databases: an own locked bucket, a rule that deletes old copies, and `charts/backup-copy` in this add-on. All steps of [Backup copy](backup-copy.md#switch-it-on), from the drill `backup-lock` to the variable `BACKUP_COPY_DATABASES` | Claude, owner | Open. The script and the chart exist |

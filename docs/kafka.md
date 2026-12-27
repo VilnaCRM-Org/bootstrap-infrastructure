@@ -2,7 +2,7 @@
 
 `platform/addons/kafka` is the event bus of the services (issues 330 and 317): Apache Kafka
 4.3.2 in KRaft mode as a plain StatefulSet, without an operator. It is on in
-test and prod; [Turn it on](#turn-it-on) has the order.
+test and off in prod; [Turn it on](#turn-it-on) has the order.
 
 | | Prod | Test |
 | --- | --- | --- |
@@ -156,7 +156,7 @@ The brokers read both Secrets only when they start.
 
 ## How the certificate gets there
 
-cert-manager writes only into its own namespace. In test it runs a private CA and issues
+cert-manager writes only into its own namespace. In test and prod it runs a private CA and issues
 `kafka-tls` and `valkey-tls` (`storeCertificates` of that add-on). A small Job of the stores,
 `tls-copy`, fetches the certificate every 10 minutes:
 
