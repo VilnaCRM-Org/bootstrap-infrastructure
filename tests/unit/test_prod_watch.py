@@ -377,6 +377,15 @@ def test_the_real_catalog_deploys_to_prod() -> None:
     assert pw.is_deployed(ROOT, "website", "prod")
 
 
+def test_a_repository_is_found_under_the_name_of_its_tenant(tmp_path: Path) -> None:
+    tenants = tmp_path / "platform/tenancy/tenants"
+    tenants.mkdir(parents=True)
+    text = "tenant:\n  name: api-gateway\n  deploy:\n    test: true\n    prod: false\n"
+    (tenants / "api-gateway.yaml").write_text(text, encoding="utf-8")
+    assert pw.is_deployed(tmp_path, "api-gateway-service", "test")
+    assert not pw.is_deployed(tmp_path, "api-gateway-service", "prod")
+
+
 def test_an_unreadable_deployment_gets_no_verdict(
     site: Site, github: GitHub, tmp_path: Path, capsys: Any
 ) -> None:

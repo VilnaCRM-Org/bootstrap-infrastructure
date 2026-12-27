@@ -2,7 +2,13 @@
 
 What the add-on `databases` ([pull request 905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905),
 S2.2) must write, and what the log collector (S9.3, `charts/platform-logs`) will then keep. This
-is only the contract: no code for it exists yet on either side, and neither is switched on.
+is the contract. Neither side is switched on.
+
+**State on 2026-12-26, with 905 on `main`:** the add-on logs statements above 500 ms, logins and no bind values, as
+asked here. **It differs in one point:** it sets `log_statement: ddl` and has no pgaudit, so a role change is logged
+with its whole text. [Databases](../../docs/databases.md#audit-log) therefore forbids a password in a statement. The
+owner decides whether that is enough or the image with pgaudit comes (decision 11 of the
+[state of the logs](edge-logs-status.md)). Open are also `log_disconnections`, `log_min_error_statement` and the route.
 
 "Measured" means a run on 2026-12-25 of the image that 905 pins (PostgreSQL 19.0, `minimal`) and
 of its `standard` sibling in a throwaway container, without the operator. Statements about the
@@ -13,7 +19,7 @@ operator CloudNativePG come from its documentation and must be checked in the k3
 | Setting | Value | Why |
 | --- | --- | --- |
 | `log_connections`, `log_disconnections` | `on` | who came from where, and for how long |
-| `log_min_duration_statement` | `500ms` | the story asks for 500 ms; 905 has `1s` today |
+| `log_min_duration_statement` | `500ms` | the story asks for 500 ms |
 | `log_parameter_max_length`, `log_parameter_max_length_on_error` | `0` | no bind values; 905 has both |
 | `log_min_error_statement` | `panic` | without it a refused `CREATE ROLE ... PASSWORD` is logged with its password (measured) |
 | `log_statement` | `none`, the default. **Never `ddl` or higher** | it writes the password of a role change in clear text (measured) |
@@ -69,5 +75,6 @@ k3d test, and leave out what only a probe does.
    real lines of that k3d run, and `database` in the list of archived kinds.
 3. Both stay off until their own switch-on order allows it.
 
-Until then the ordinary route already applies to these lines: they stay in the hot store only, and
-the password in `PASSWORD '...'` is cut out of them.
+Until then the collector sends a line of PostgreSQL only to the hot store, and never its text: the user, the
+database, the SQL state, the command, the duration, and the message up to its first colon without what is in
+quotes. Statements and the details of errors stay on the node, as [Databases](../../docs/databases.md#audit-log) asks.

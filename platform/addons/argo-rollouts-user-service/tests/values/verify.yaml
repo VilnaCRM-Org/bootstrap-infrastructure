@@ -1,0 +1,86 @@
+# A complete example of verify.enabled for values-<env>.yaml, with an invented
+# image. The first entries of initContainers, volumes and volumeMounts repeat
+# values.yaml, because Helm replaces a list as a whole; a unit test compares them.
+verify:
+  enabled: true
+  image: ghcr.io/vilnacrm-org/github-verify:v0.1.0
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000001
+  allowedRepositories: [VilnaCRM-Org/user-service]
+argo-rollouts:
+  controller:
+    initContainers:
+      - name: gatewayapi-plugin
+        image: ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi:v0.18.0@sha256:4646e8c9ef578bfa587c3f8f1fe91fa40a6d480caea226e032a2ab6218dc5541
+        command: [/bin/sh, -ec]
+        args:
+          - |
+            cp /bin/rollouts-plugin-trafficrouter-gatewayapi /plugins/gatewayapi
+            echo "${PLUGIN_SHA256}  /plugins/gatewayapi" | sha256sum -c -
+        env:
+          - name: PLUGIN_SHA256
+            value: 7b7c0a92378bcd6871142670ac6fe2a523ecdcc522a3f8be9a907665fc5ed5e8
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities:
+            drop: [ALL]
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: gatewayapi-plugin
+            mountPath: /plugins
+      - name: github-verify-plugin
+        image: ghcr.io/vilnacrm-org/github-verify:v0.1.0@sha256:0000000000000000000000000000000000000000000000000000000000000001
+        args: [install, /verify/github-verify]
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          capabilities:
+            drop: [ALL]
+          seccompProfile:
+            type: RuntimeDefault
+        volumeMounts:
+          - name: github-verify-plugin
+            mountPath: /verify
+    metricProviderPlugins:
+      - name: vilnacrm/github-verify
+        location: file:///verify/github-verify
+        args:
+          - plugin
+          - --credentials=/etc/github-verify
+          - --allow-repository=VilnaCRM-Org/user-service
+    volumes:
+      - name: gatewayapi-plugin
+        emptyDir:
+          sizeLimit: 128Mi
+      - name: github-verify-plugin
+        emptyDir:
+          sizeLimit: 128Mi
+      - name: github-verify-app
+        secret:
+          secretName: github-verify-app
+          optional: true
+    volumeMounts:
+      - name: gatewayapi-plugin
+        mountPath: /plugins
+        readOnly: true
+      - name: github-verify-plugin
+        mountPath: /verify
+        readOnly: true
+      - name: github-verify-app
+        mountPath: /etc/github-verify
+        readOnly: true

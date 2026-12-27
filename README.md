@@ -2,8 +2,7 @@
 
 [![SWUbanner](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner2-direct.svg)](https://supportukrainenow.org/)
 
-[![PR Checks](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-checks.yml)
-[![PR Heavy Suites](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/pr-heavy.yml)
+[![Nightly Clusters](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/nightly-clusters.yml/badge.svg)](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/workflows/nightly-clusters.yml)
 
 This repository holds the servers, the Kubernetes platform and the release automation of
 VilnaCRM, as code.
@@ -106,7 +105,7 @@ Use the local batteries that match the scope of your change:
 
 - `make test` runs the faster structural, policy, quality, repo-hygiene, unit, coverage, and CLI battery.
 - `make test-security` and `make test-guardrails` focus on the safety controls.
-- `make ci-pr` runs the whole non-mutation pull-request battery locally before merge; GitHub runs it as separate jobs.
+- `make ci-pr` runs the whole non-mutation pull-request battery locally before merge; GitHub runs it as steps of a few joined jobs.
 - `make ci` runs the full local superset, including the prerequisite check, image build, guard run, security scans, and mutation suite. Mutation runs only locally, never in GitHub CI.
 - `make report-quality` generates the scheduled Wily, Vulture, docstring-coverage, and SBOM reports locally.
 

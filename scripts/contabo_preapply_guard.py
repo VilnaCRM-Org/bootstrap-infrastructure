@@ -202,7 +202,12 @@ ZT_UPTIME_SETTING_KEYS = frozenset({"enabled", "tunnelId"})
 ZT_TUNNEL_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ZT_UPTIME_RECORD = "zt-dns-uptime-page"
 ZT_UPTIME_SERVICE = "http://uptime-page.uptime-page.svc.cluster.local:80"
-PUBLIC_SETTING_KEYS = frozenset({"enabled", "serve", "hosts", "edgeService"})
+PUBLIC_SETTING_KEYS = frozenset(
+    {"enabled", "serve", "hosts", "edgeService", "standInFor", "standInTunnel"}
+)
+# Loss of the prod site (issue 645), an independent copy as well.
+STAND_IN_ZONES = frozenset({"vilnacrm.com"})
+STAND_IN_TARGET_STACK = "main"
 # The status page of the test cluster (issue 384), an independent copy as well.
 ZT_STATUS_KEY = "status-page"
 ZT_STATUS_SERVICE = "http://status-page.status-page.svc.cluster.local:80"
@@ -226,6 +231,23 @@ ZT_TEAM_DOMAIN = re.compile(
     r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.cloudflareaccess\.com"
 )
 EDGE_SERVICES = frozenset({"http://traefik.edge.svc.cluster.local:80"})
+# Issue 774: the public mail records of ``pulumi/clusters/_mail.py``. They are the only
+# records that are not a proxied CNAME to a tunnel; ``check_zero_trust`` compares the
+# values with the committed config.
+MAIL_RELAY = "brevo"
+MAIL_VERIFICATION = re.compile(r"brevo-code:[0-9a-f]{32}")
+MAIL_DKIM_TARGET = re.compile(r"([a-z0-9][a-z0-9-]{0,62}\.){1,6}brevo\.com")
+MAIL_DMARC_POLICIES = ("none", "quarantine", "reject")
+MAIL_SPF = "v=spf1 include:spf.brevo.com ~all"
+MAIL_DMARC = "v=DMARC1; p={policy}; rua=mailto:rua@dmarc.brevo.com"
+MAIL_SETTING_KEYS = frozenset({"enabled", "relay", "verification", "dkim", "dmarc"})
+MAIL_RECORD_TYPES = {
+    "mail-dns-spf": "TXT",
+    "mail-dns-verification": "TXT",
+    "mail-dns-dkim-1": "CNAME",
+    "mail-dns-dkim-2": "CNAME",
+    "mail-dns-dmarc": "TXT",
+}
 OFREP_PATH = r"^/ofrep/v1/evaluate/flags(/[A-Za-z0-9][A-Za-z0-9._-]*)?$"
 # Pulumi's preview prints a not-yet-known value (a tunnel id) as this string.
 UNKNOWN_PLACEHOLDER = "04da6b54-80e4-46f7-96ec-b56ff0331ba9"
@@ -296,6 +318,7 @@ EDGE_CACHE_KEY = f"{CONFIG_NAMESPACE}:edgeCache"
 EDGE_PROTECTION_KEY = f"{CONFIG_NAMESPACE}:edgeProtection"
 EDGE_CDN_KEY = f"{CONFIG_NAMESPACE}:edgeCdn"
 API_AUDIT_KEY = f"{CONFIG_NAMESPACE}:apiAudit"
+MAIL_KEY = f"{CONFIG_NAMESPACE}:mail"
 ACCOUNT_ID_KEY = f"{CONFIG_NAMESPACE}:cloudflareAccountId"
 # Retired by S1.3 (issue 384): peers come from the instance outputs now, so a
 # committed source list would be dead config that looks authoritative.
@@ -975,6 +998,15 @@ class StackNode:
 
 
 @dataclass(frozen=True)
+class MailConfig:
+    """The public DNS values of the mail relay in one committed stack file."""
+
+    verification: str
+    dkim: tuple[str, str]
+    dmarc: str
+
+
+@dataclass(frozen=True)
 class StackConfig:
     """The non-secret config of one committed ``Pulumi.<stack>.yaml`` file."""
 
@@ -1003,6 +1035,8 @@ class StackConfig:
     edge_cdn: bool | None = None
     # ``apiAudit`` (issue 698): the audit log of the API server of a reinstalled node.
     api_audit: bool = False
+    # ``mail`` (issue 774); None while its switch is off or a value is a placeholder.
+    mail: MailConfig | None = None
     cluster_rebuild: int | None = None
     # Declared public host keys (issue 416) in the program's fixed order; empty
     # while ``publicHosts.enabled`` is not true. ``public_serve`` adds the
@@ -1010,6 +1044,10 @@ class StackConfig:
     public_hosts: tuple[str, ...] = ()
     public_serve: bool = False
     public_edge: str | None = None
+    # ``publicHosts.standInFor`` (test stack) and ``standInTunnel`` (prod stack) of
+    # docs/runbooks/site-loss.md; both None in normal times.
+    stand_in_for: str | None = None
+    stand_in_tunnel: str | None = None
     # ``zeroTrust.statusPage.enabled`` (issue 384); refused for the prod stack.
     status_page: bool = False
     # Team of ``zeroTrust.statusPage.teamDomain``: the connector checks the login too.
@@ -1293,8 +1331,9 @@ def parse_stack_config(text: str, stack: str) -> StackConfig:
         edge_protection=_edge_protection(config, label),
         edge_cdn=_edge_cdn(config, label),
         api_audit=_api_audit(config, label),
+        mail=_parse_mail(config, label),
         cluster_rebuild=_parse_rebuild(config, stack, label),
-        **_parse_public_hosts(config, label),
+        **_parse_public_hosts(config, stack, label),
         **_parse_status_page(config, stack, label),
         **_parse_cluster_view(config, label),
         **_parse_uptime_page(config, stack, label),
@@ -1333,7 +1372,33 @@ def _public_host_keys(hosts: object, label: str) -> tuple[str, ...]:
     )
 
 
-def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]:
+def _parse_stand_in(raw: Mapping[str, Any], stack: str, label: str) -> dict[str, Any]:
+    """Return the stand-in fields (issue 645); refuse them on the wrong stack.
+
+    They are checked while the public hosts are off too, as the program does.
+    """
+    prod = stack == STAND_IN_TARGET_STACK
+    zone, tunnel_id = raw.get("standInFor"), raw.get("standInTunnel")
+    if zone is not None and (
+        prod or not isinstance(zone, str) or zone not in STAND_IN_ZONES
+    ):
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.standInFor is only for the test cluster "
+            f"and must be one of {sorted(STAND_IN_ZONES)}"
+        )
+    if tunnel_id is not None and not (
+        prod and isinstance(tunnel_id, str) and ZT_TUNNEL_ID.fullmatch(tunnel_id)
+    ):
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.standInTunnel is only for the prod "
+            "cluster and must be a tunnel id"
+        )
+    return {"stand_in_for": zone, "stand_in_tunnel": tunnel_id}
+
+
+def _parse_public_hosts(
+    config: Mapping[str, Any], stack: str, label: str
+) -> dict[str, Any]:
     """Return the ``publicHosts`` fields of a stack config (issue 416).
 
     Unknown keys are refused even while the switches are off (a typo such as
@@ -1345,6 +1410,7 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
     ``"true"`` is deliberately off here, exactly as it is in the program.
     """
     raw = _public_settings(config, label)
+    stand_in = _parse_stand_in(raw, stack, label)
     if raw.get("enabled") is not True:
         if raw.get("serve") is True:
             raise GuardInputError(
@@ -1363,6 +1429,7 @@ def _parse_public_hosts(config: Mapping[str, Any], label: str) -> dict[str, Any]
         "public_hosts": keys,
         "public_serve": serve,
         "public_edge": edge if serve else None,
+        **stand_in,
     }
 
 
@@ -1577,6 +1644,56 @@ def _api_audit(config: Mapping[str, Any], label: str) -> bool:
     if raw in ATTACH_STRINGS:
         return raw == "true"
     raise GuardInputError(f"{label} {API_AUDIT_KEY} must be true or false")
+
+
+def _mail_values(raw: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the verification code and both DKIM targets, or none if not a pair."""
+    dkim = raw.get("dkim")
+    if not isinstance(dkim, list) or len(dkim) != 2:
+        return ()
+    return (raw.get("verification"), *dkim)
+
+
+def _mail_ready(raw: Mapping[str, Any]) -> bool:
+    """Return True when the switch is on and every value is committed."""
+    values = _mail_values(raw)
+    return (
+        raw.get("enabled") is True
+        and bool(values)
+        and all(_is_committed(item) for item in values)
+    )
+
+
+def _parse_mail(config: Mapping[str, Any], label: str) -> MailConfig | None:
+    """Return the mail records of the stack (issue 774), or None while it is off.
+
+    Mirrors the program: only ``enabled: true`` counts, and a missing or a
+    placeholder value declares nothing. Any other value must have its exact form.
+    """
+    raw = config.get(MAIL_KEY)
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping) or set(raw) - MAIL_SETTING_KEYS:
+        raise GuardInputError(
+            f"{label} mail must be an object with only {sorted(MAIL_SETTING_KEYS)}"
+        )
+    if not _mail_ready(raw):
+        return None
+    policy = raw.get("dmarc")
+    if raw.get("relay") != MAIL_RELAY or policy not in MAIL_DMARC_POLICIES:
+        raise GuardInputError(
+            f"{label} mail.relay must be {MAIL_RELAY} and mail.dmarc one of "
+            f"{', '.join(MAIL_DMARC_POLICIES)}"
+        )
+    code, *targets = _mail_values(raw)
+    if not MAIL_VERIFICATION.fullmatch(code) or not all(
+        MAIL_DKIM_TARGET.fullmatch(target) for target in targets
+    ):
+        raise GuardInputError(
+            f"{label} mail.verification must be brevo-code:<32 hex digits> and "
+            "each mail.dkim target a name below brevo.com"
+        )
+    return MailConfig(code, (targets[0], targets[1]), str(policy))
 
 
 def _optional_string(value: object) -> str | None:
@@ -1945,10 +2062,24 @@ def canonical_rules(rules: object) -> str:
     return json.dumps(_normalized(rules), sort_keys=True, default=str)
 
 
+def _mail_shape_findings(urn: str, values: Mapping[str, Any]) -> list[str]:
+    """Require the fixed type of a mail record, and that it is not proxied."""
+    kind = MAIL_RECORD_TYPES[resource_name(urn)]
+    if values.get("type") == kind and values.get("proxied") is False:
+        return []
+    return [f"{urn} mail record must be a {kind} with proxied false"]
+
+
 def _dns_record_findings(step: Mapping[str, Any], urn: str) -> list[str]:
-    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host."""
+    """Require a proxied CNAME that targets a ``cfargotunnel.com`` host.
+
+    A mail record (issue 774) has a fixed name and type instead and is never proxied;
+    ``check_zero_trust`` compares its values with the committed config.
+    """
     inputs = step_state(step).get("inputs")
     values = inputs if isinstance(inputs, Mapping) else {}
+    if resource_name(urn) in MAIL_RECORD_TYPES:
+        return _mail_shape_findings(urn, values)
     findings = []
     if values.get("type") != "CNAME":
         findings.append(
@@ -2348,8 +2479,8 @@ ZT_SLOTS = frozenset({ZT_SLOT, ZT_AUDIENCE_SLOT, ZT_VIEW_AUDIENCE_SLOT})
 ZT_NOT_DECLARED = (
     "is not a Zero Trust resource declared by the committed config of stack "
     "{stack} (zeroTrust.enabled, contabo-clusters:cloudflareAccountId, "
-    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, accessGithubTeam "
-    "and the declared nodes)"
+    "zeroTrust.zoneName, zoneId, accessIdentityProviderId, "
+    "accessGithubTeam, mail and the declared nodes)"
 )
 
 
@@ -2474,11 +2605,11 @@ def _zt_policy_expected(config: StackConfig) -> dict[Any, _Expected]:
     return {(ZT_ACCESS_POLICY_TYPE, "zt-policy-admins"): _Expected(inputs)}
 
 
-def _zt_public_rules(config: StackConfig) -> list[dict[str, str]]:
+def _zt_public_rules(config: StackConfig) -> list[dict[str, Any]]:
     """Return the ingress rules of the declared public hosts, in match order."""
     edge = str(config.public_edge)
     zone = config.zone_name
-    rules = [
+    rules: list[dict[str, Any]] = [
         {
             "hostname": f"{PUBLIC_KEYS[key]}{zone}",
             "service": edge,
@@ -2490,6 +2621,16 @@ def _zt_public_rules(config: StackConfig) -> list[dict[str, str]]:
         flags = f"flags.{zone}"
         rules.append({"hostname": flags, "path": OFREP_PATH, "service": edge})
         rules.append({"hostname": flags, **ZT_CATCH_ALL})
+    if config.stand_in_for is not None:
+        rules.extend(
+            {
+                "hostname": f"{PUBLIC_KEYS[key]}{config.stand_in_for}",
+                "service": edge,
+                "originRequest": {"httpHostHeader": f"{PUBLIC_KEYS[key]}{zone}"},
+            }
+            for key in config.public_hosts
+            if key != "flags"
+        )
     return rules
 
 
@@ -2498,6 +2639,11 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
     if not _is_committed(config.zone_id):
         return {}
     tunnel = (ZT_TUNNEL_TYPE, f"zt-tunnel-{config.stack}-ingress")
+    content = ZT_SLOT
+    refs: tuple[_Ref, ...] = (_Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),)
+    if config.stand_in_tunnel is not None:
+        # The target is the committed id of the stand-in, so nothing is a reference.
+        content, refs = config.stand_in_tunnel + TUNNEL_CNAME_SUFFIX, ()
     return {
         (DNS_RECORD_TYPE, f"zt-dns-public-{key}"): _Expected(
             {
@@ -2506,9 +2652,9 @@ def _zt_public_expected(config: StackConfig) -> dict[Any, _Expected]:
                 "type": "CNAME",
                 "ttl": 1,
                 "proxied": True,
-                "content": ZT_SLOT,
+                "content": content,
             },
-            (_Ref("content", tunnel, "{}" + TUNNEL_CNAME_SUFFIX),),
+            refs,
         )
         for key in config.public_hosts
     }
@@ -2661,6 +2807,36 @@ def zero_trust_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]
         expected.update(_zt_status_expected(config))
         expected.update(_zt_view_expected(config))
     return expected
+
+
+def mail_expected(config: StackConfig) -> dict[tuple[str, str], _Expected]:
+    """Return the DNS records that the committed ``mail`` object declares."""
+    if config.mail is None or not (
+        _is_committed(config.zone_id) and _is_committed(config.zone_name)
+    ):
+        return {}
+    zone, mail = config.zone_name, config.mail
+    dmarc = MAIL_DMARC.format(policy=mail.dmarc)
+    records = {
+        "mail-dns-spf": (zone, f'"{MAIL_SPF}"'),
+        "mail-dns-verification": (zone, f'"{mail.verification}"'),
+        "mail-dns-dkim-1": (f"brevo1._domainkey.{zone}", mail.dkim[0]),
+        "mail-dns-dkim-2": (f"brevo2._domainkey.{zone}", mail.dkim[1]),
+        "mail-dns-dmarc": (f"_dmarc.{zone}", f'"{dmarc}"'),
+    }
+    return {
+        (DNS_RECORD_TYPE, key): _Expected(
+            {
+                "zoneId": config.zone_id,
+                "name": name,
+                "type": MAIL_RECORD_TYPES[key],
+                "ttl": 1,
+                "proxied": False,
+                "content": content,
+            }
+        )
+        for key, (name, content) in records.items()
+    }
 
 
 def _normalized(value: object) -> Any:
@@ -2972,11 +3148,13 @@ def check_zero_trust(document: object, config: StackConfig) -> GuardResult:
     computed value (``tunnel.id.apply(lambda _: "<other id>")``) is caught by
     review of the program diff on first-enable and add-node applies, and by the
     next preview, which compares the ``same`` step with literal ids.
-    Destructive steps are refused by ``check_preview``. The record of the uptime page
-    holds the committed id of the tunnel of the test stack; the preview of that stack
-    compares the id with the real tunnel, and ``check_nodes`` compares both files.
+    Destructive steps are refused by ``check_preview``. The mail records of
+    ``mail_expected`` (issue 774) are part of the same exact set. The record of the
+    uptime page holds the committed id of the tunnel of the test stack; the preview of
+    that stack compares the id with the real tunnel, and ``check_nodes`` compares both
+    files.
     """
-    expected = zero_trust_expected(config)
+    expected = {**zero_trust_expected(config), **mail_expected(config)}
     steps = [
         step
         for step in preview_steps(document)

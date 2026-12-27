@@ -1,4 +1,6 @@
 version: 2
+# One grouped pull request per ecosystem and week, because each run of the CI uses
+# shared runners.
 updates:
   - package-ecosystem: "pip"
     directories:
@@ -15,6 +17,9 @@ updates:
     reviewers:
       - "Kravalg"
     versioning-strategy: increase-if-necessary
+    groups:
+      pip:
+        patterns: ["*"]
     open-pull-requests-limit: 5
     # The age rule of platform/versions.yaml. Security updates do not wait.
     cooldown:
@@ -29,6 +34,9 @@ updates:
       prefix: "deps(uv)"
     labels:
       - "dependencies"
+    groups:
+      uv:
+        patterns: ["*"]
     open-pull-requests-limit: 3
     cooldown:
       default-days: 14
@@ -42,21 +50,55 @@ updates:
       prefix: "deps(actions)"
     labels:
       - "dependencies"
-    # One pull request for all actions, because each run of the CI uses shared runners.
     groups:
-      actions:
+      github-actions:
         patterns: ["*"]
     open-pull-requests-limit: 3
     cooldown:
       default-days: 14
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/"
+      - "/components/*"
     schedule:
       interval: "weekly"
     commit-message:
       prefix: "deps(docker)"
     labels:
       - "dependencies"
+    groups:
+      docker:
+        patterns: ["*"]
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+  - package-ecosystem: "gomod"
+    directory: "/components/github-verify"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(components)"
+    labels:
+      - "dependencies"
+    groups:
+      gomod:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
+  - package-ecosystem: "cargo"
+    directories:
+      - "/components/ab-analysis"
+      - "/components/alert-bridge"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(components)"
+    labels:
+      - "dependencies"
+    groups:
+      cargo:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 14

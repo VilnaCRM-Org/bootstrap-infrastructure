@@ -1,0 +1,51 @@
+# Project of the add-on Application `api-gateway-access`, the rights of the API gateway at
+# the Kubernetes API (docs/backend-launch.md). It reaches namespaces that Traefik reads, so
+# it may write no kind that is or creates a Secret (ED009). platform/rbac/api-gateway-access.yaml
+# pins its rights, and ADDON_FOREIGN_OBJECTS its NetworkPolicy (PT015).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-api-gateway-access
+  namespace: argocd
+spec:
+  description: Add-on api-gateway-access (platform/addons/api-gateway-access)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway-access
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway
+    - server: https://kubernetes.default.svc
+      namespace: api-gateway-test
+    - server: https://kubernetes.default.svc
+      namespace: core-service
+    - server: https://kubernetes.default.svc
+      namespace: core-service-test
+    - server: https://kubernetes.default.svc
+      namespace: notification-service
+    - server: https://kubernetes.default.svc
+      namespace: notification-service-test
+    - server: https://kubernetes.default.svc
+      namespace: user-service
+    - server: https://kubernetes.default.svc
+      namespace: user-service-test
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  namespaceResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

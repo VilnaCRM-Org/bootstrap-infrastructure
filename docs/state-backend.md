@@ -396,7 +396,10 @@ no longer derives the backend URL the saved plan was made for. It uploads only a
   the job `watch` of `contabo-site-probe.yml` checks the age from outside.
 - Before the encryption `scripts/contabo_state_scan.py` looks for unencrypted secrets
   in the export: a private key block, the R2 key or the passphrase, or a plain text under
-  a secret-named input or output. It prints only the place. A finding does not stop the
+  a secret-named input or output. It prints only the place. It accepts two
+  things under such a name: a number, which is the id of a stored secret, and
+  `oauthConfiguration.grant.accessTokenLifetime`, the login time of the cluster view, while
+  it holds a plain duration such as `15m`. A finding does not stop the
   backup; it fails the job after the upload, which opens the issue. The way back: make the
   value a Pulumi secret, run `up`, and rotate the credential.
 
@@ -441,8 +444,8 @@ files.
 4. Delete the decrypted file: `shred -u "$dir/<stack>.json"`.
 
 The export depends on one passphrase. The owner keeps it outside GitHub (section 4).
-A copy in the bucket `pulumi-state-backup`, encrypted to the custodian keys, needs an
-R2 token for that bucket and the keys of H7 first; it is an owner step.
+A copy in the bucket `pulumi-state-backup` that opens with the key of one of two custodians is
+written and off: [Custody](custody.md).
 
 ## 7. What this stack is not
 

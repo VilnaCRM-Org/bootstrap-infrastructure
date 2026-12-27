@@ -10,9 +10,12 @@ apiServer:
 
 # Other namespaces with scrape targets, each with the pod ports that vmagent may
 # reach there: {namespace: edge, ports: [9100]}, {namespace: argo-rollouts, ports:
-# [8090]}, the same for argo-rollouts-crm, and {namespace: cert-manager, ports: [9402]}. They also turn on the
-# ServiceMonitors of Traefik, of the Argo Rollouts controller and of cert-manager, the
-# last one with its alerts. vmagent gets a Role in each.
+# [8090]}, the same for each other argo-rollouts-<service>,
+# {namespace: cert-manager, ports: [9402]},
+# {namespace: argocd, ports: [8082]} and {namespace: cloudflared, ports: [2000]}. They also
+# turn on the ServiceMonitors of Traefik, of the Argo Rollouts controllers, of cert-manager,
+# of the Argo CD controller and of the tunnel, the last three with their alerts. vmagent
+# gets a Role in each; the one in `argocd` is part of the add-on argocd (metricsReader there).
 targets: []
 
 # Other namespaces whose own ServiceMonitors count. The operator gets a Role in each.
@@ -59,7 +62,23 @@ agent:
 # `<name>-synthetic` carries the requests of a load test. kube-state-metrics reads the
 # pods of these namespaces. Without `edge` in `targets` there are no request metrics,
 # and every request rule stays without data.
+# `shadow: true` adds the sources `shadow` (tests that reached the canary) and `qa-agent`
+# (tests that reached stable) for a service with canary.shadow.enabled.
 services: []
+
+# Namespaces of services that bring their own alerts about their pods and Deployments
+# (docs/observability.md, "Metrics of the pods"). kube-state-metrics reads both there, and
+# vmagent copies `exported_namespace`, `exported_pod` and `exported_container` of these
+# series to `namespace`, `pod` and `container`, the labels that these alerts select by. A
+# namespace of `services` is refused here: the rules of the platform need the labels as
+# they are.
+workloads: []
+
+# StatefulSets of the add-ons kafka and valkey with alerts about their pods, for example
+# {namespace: kafka, name: kafka, replicas: 3, minReady: 2}. Below `minReady` ready pods
+# it refuses writes. kube-state-metrics gets a Role in each namespace. Turn an entry on
+# together with its add-on (docs/kafka.md, "Turn it on"). It needs an entry in `services`.
+messaging: []
 
 rules:
   # NFR-1: 99.5 percent availability, so 0.5 percent of the requests may fail.
@@ -68,12 +87,51 @@ rules:
   minRequests: 50
   # A Rollout that is paused or failed for this long waits for a person.
   stuckCanaryMinutes: 15
+  # The day (YYYY-MM-DD, UTC) on which each token of the edge's `shadow.tokens` was made.
+  # An alert fires after 23 days and a second one after 30. The names must be those of
+  # the tokens in use (ED011).
+  shadowTokens: {}
+  # The alarms of the old stack (S36.11), on the requests of visitors.
+  traffic:
+    # Share of 5xx answers, and how many of them in 5 minutes count at all.
+    errorRatio: 0.01
+    minErrors: 5
+    # Seconds that Traefik waits for the service, 95th percentile. It is judged only
+    # with `minRequests` requests in 5 minutes. S36.11 says 0.2, but the histogram of the
+    # edge has the bounds 0.1 and 0.25, and a value between them is a guess.
+    latencySeconds: 0.25
+    # Requests per minute, over 5 minutes, that count as a flood.
+    floodPerMinute: 1000
+    # A drop is less than this share of the quietest same hour of the last days, when
+    # that hour had at least so many requests.
+    dropShare: 0.25
+    dropMinRequests: 400
 
 alertmanager:
-  # Who is notified. Empty is refused when the add-on is on. The only value today is
-  # `none`: nobody is told, and the alert AlertsReachNobody fires all the time as a
+  # Who is notified: `none` or `slack`. Empty is refused when the add-on is on. With
+  # `none` nobody is told, and the alert AlertsReachNobody fires all the time as a
   # reminder. See docs/observability.md, "Who sees an alert".
   receiver: ""
+  # True fires the alert TestAlert, to see that a message arrives. Set it back afterwards.
+  testAlert: false
+  # Needed for `slack`. The address of the webhook is a secret, so it is not in Git: it is
+  # the key `url` of a Secret in this namespace, which this add-on does not create.
+  slack:
+    channel: ""
+    secretName: alertmanager-slack
+  # The alert Heartbeat goes to a monitor outside the cluster, which raises the alarm
+  # when it stops (S36.23). Its address is the key `url` of the Secret.
+  heartbeat:
+    enabled: false
+    secretName: alertmanager-heartbeat
+  # Each alert becomes a GitHub issue with the numbers behind it, together with the receiver
+  # above (S9.4, docs/alert-bridge.md). It needs the chart alert-bridge in the namespace of
+  # that name, and this namespace in `targets` with the port 8081.
+  issues:
+    enabled: false
+    # Restore drills that must report: the name of the drill and after how many days without
+    # a report an alert fires, such as {latest: 8} for a weekly drill (S9.11).
+    drills: {}
   image:
     repository: docker.io/prom/alertmanager
     tag: v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b
@@ -109,6 +167,73 @@ kubeStateMetrics:
       memory: 32Mi
     limits:
       memory: 96Mi
+
+# CPU, memory and disk of every node (S9.8, S38.11), without any access to the host: the
+# files in /proc that it reads describe the whole node, and its empty volume lies on the
+# disk of the node. `count` is the number of nodes, for the alert NodeMissing.
+nodes:
+  count: 1
+  image:
+    repository: docker.io/prom/node-exporter
+    tag: v1.13.1-distroless@sha256:eff07245bb583af003f21fb238cea72480a0df30856f0d75337d8ca7ded1f9af
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+
+# Pods of cloudflared that must be connected; used when `cloudflared` is in `targets`.
+tunnel:
+  connectors: 1
+
+# Guardrails of flags (S9.7, docs/alert-bridge.md). While a query returns a result for
+# `forMinutes`, the alert FlagGuardrailBroken fires, and alert-bridge asks for the kill of
+# the flag. The same queries stand in the block `experiment` of the flag file.
+#   - flag: website.hero
+#     name: errors
+#     query: service:http_error_ratio:rate5m{service="website",revision="all"} > 0.01
+#     forMinutes: 1
+flagGuardrails: []
+
+# Asks public addresses once a minute from this cluster, through the internet (S9.8,
+# docs/observability.md, "Probes"). `contains` is a text that the page must have.
+probes:
+  enabled: false
+  targets: []
+  image:
+    repository: docker.io/prom/blackbox-exporter
+    tag: v0.28.0@sha256:e753ff9f3fc458d02cca5eddab5a77e1c175eee484a8925ac7d524f04366c2fc
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+
+# The grow rule on live numbers (S38.11, docs/runbooks/grow-rule.md): what all pods request
+# against the nodes that are left when one is lost, and how long a disk takes to flush. It
+# needs a ClusterRole that lists the pods of every namespace, which the project of this
+# add-on refuses today: an owner decision.
+capacity:
+  enabled: false
+  memoryShare: 0.6
+  cpuShare: 0.7
+  forDays: 7
+
+# Perses with the dashboards of `dashboards/` (S36.18, S36.19). It has no login, so it is
+# reached only by a port-forward (docs/observability.md, "Dashboards").
+dashboards:
+  enabled: false
+  image:
+    repository: docker.io/persesdev/perses
+    tag: v0.55.1-distroless@sha256:292605f009770f07aa17217e70f877fabbc74858d0af9054d395064e1c411c06
+  resources:
+    requests:
+      cpu: 10m
+      memory: 96Mi
+    limits:
+      memory: 256Mi
 
 # Sidecar that reloads a changed configuration (its image is set on the operator).
 reloader:

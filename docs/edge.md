@@ -2,7 +2,7 @@
 
 `platform/addons/edge` runs Traefik behind the Cloudflare Tunnel: the
 `cloudflared` pods send every public host to the Service
-`traefik.edge.svc.cluster.local:80`, and HTTPRoutes send it on to the website or
+`traefik.edge.svc.cluster.local:80`, and HTTPRoutes send it on to the website, the CRM or
 the holding page. Stories: S3.1 (#407) and S4.10 (#428). The product choice is
 ADR-52 in the
 [architecture](../specs/issue-307-k8s-native-platform/architecture.md).
@@ -19,6 +19,7 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
 | `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` and the namespace of the CRM |
+| `api`, prepared, in no cluster ([The host api](backend-launch.md#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com` | the gateway namespace |
 
 The website namespace is `website-test` in test and `website` in prod, that of the CRM `crm-test` and `crm`. The CRM
 serves `app` in both. The holding page may take it back ([CRM launch](crm-launch.md#holding-page-back)).
@@ -32,7 +33,8 @@ serves `app` in both. The holding page may take it back ([CRM launch](crm-launch
 - **Remaining overlap.** The holding page and the website may both claim the apex
   and `www`. For equal matches Gateway API lets the older route win, so the
   holding page keeps a host until it is removed from its `hostnames`
-  ([holding page](holding-page.md), "Hand over to the website"). A more specific
+  ([holding page](holding-page.md), "Hand over to the website"). The same holds for the
+  holding page and the CRM on `app`. A more specific
   path of either route wins at once. When the hand-over is done for good, remove
   `holding-page` from the two listeners.
 - A new route namespace needs its name in the listener's `namespaces` and in
@@ -60,7 +62,7 @@ traefik:
   render fails outside the mode `tunnel` and with a hostPort.
 - A second Gateway, `edge-load`, has the only listener on this port. Only the
   namespaces of the services in `gateway.loadNamespaces` may attach to it: the website
-  and the CRM. The listener has no host, so a wrong route of one service could take
+  and the CRM, and the gateway as soon as it owns the host `api`. The listener has no host, so a wrong route of one service could take
   the load of the other; its canary would then pause. The public Gateway `edge` stays as it is, so a route that
   names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
   Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
@@ -71,6 +73,13 @@ traefik:
 
 ED010 checks all of this with the load on and off: both values must be equal, and while
 they are off there is no port, Service, second Gateway or rule.
+
+## Guard of the shadow canary
+
+`shadow.enabled` adds the Deployment `shadow-guard`, a second Traefik that only checks tokens, and lets the first one
+read Middlewares in the namespaces of `shadow.namespaces`. It is off in all environments.
+[Shadow canary](shadow-canary.md) describes it. ED011 checks that the guard and the reading of Middlewares are on
+together, that only Traefik reaches the guard, that it reaches nothing, and that each token has a date for its alert.
 
 ## Client address
 
@@ -213,13 +222,14 @@ to a DaemonSet `svclb-traefik-*` with the labels of Service `edge/traefik`.
 Labels alone are refused. Someone who can create a DaemonSet in `kube-system`
 could still imitate one, but that right already means control of the cluster.
 
-**Exemptions.** A DaemonSet on the node network, such as a node exporter, gets an
-entry in `hostPortPolicy.exemptions` in the same pull request that adds it:
+**Exemptions.** A DaemonSet on the node network, such as a log agent with a port, gets an
+entry in `hostPortPolicy.exemptions` in the same pull request that adds it. The
+node-exporter of the add-on `observability` runs on the pod network and must not get one.
 
 ```yaml
 hostPortPolicy:
   exemptions:
-    - {namespace: observability, daemonSet: node-exporter, ports: [9100]}
+    - {namespace: example, daemonSet: example-agent, ports: [9200]}
 ```
 
 The change needs the CODEOWNERS review of `/platform/`. A pod passes only when the
@@ -273,7 +283,7 @@ node network; only a workload created by hand could.
 Step 2 is one change because each side needs the other. The holding page needs the
 CRDs of the edge. Traefik loads no route, and the Gateway is not `Programmed`, until
 every route namespace has its RoleBinding `edge-traefik`; the holding-page chart
-creates its own, the tenancy chart that of the website. Argo CD retries a failed
+creates its own, the tenancy chart those of the website and the CRM. Argo CD retries a failed
 first sync five times within 155 seconds. If an Application still fails, sync it by
 hand as shown in [Cloudflare access](cloudflare-access.md). Without kubectl, any new
 commit on `main` also starts a new sync, because Argo CD tries each revision again.
@@ -313,13 +323,13 @@ A higher number in `traefik.deployment.podAnnotations` of `values-test.yaml` cha
 template, so Argo CD rolls the Deployment as it does for an upgrade. It needs a pull request with
 the new chart digest in `platform/versions.yaml`, and no kubectl.
 
-1. **Merge only when no canary of the website runs. Start none until 20 minutes after the start of
+1. **Merge only when no canary of the website or of the CRM runs. Start none until 20 minutes after the start of
    the new Traefik pod,** which the [status page](status-page.md) shows. Do not count from the
    merge, because the sync can be late. The
    analysis accepts no gap in the metrics of Traefik, and no more than one 5xx in 300 requests
    while the stable version has none. A restart in the middle can abort a good release, or pause
    it, and only a newer release ends a pause without kubectl.
-   Do not merge while a release waits for its promotion either, or accept the delay: one bad
+   Do not merge while a release of one of them waits for its promotion either, or accept the delay: one bad
    answer that `promote.yml` sees starts its two hours again.
 2. Start the measurement from outside before the merge. Argo CD sees the commit within about 3
    minutes:

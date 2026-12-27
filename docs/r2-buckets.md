@@ -31,11 +31,14 @@ period of this table (`R2_BUCKET_LOCKS`), and never an update or a delete. The l
 of `key-escrow` has no end, so write there only what the escrow story asks for.
 
 All buckets but the etcd buckets are empty until their stories write to them. Their
-tokens do not exist yet (issue 803).
+tokens do not exist yet (issue 803). The add-on `databases` writes the layout of Barman, not of
+pgBackRest ([In-cluster databases](databases.md)); the checks below follow once the maintainers
+accept that choice.
 
 Lock check after the first prod `up`, with a token that can write objects in the
 bucket: put one empty object in `backups-copy-locked`, then delete it. The delete must
 fail. The object expires from the lock after 30 days. Do not test in `key-escrow`.
+The script and its order are the drill [`backup-lock`](runbooks/live-drills.md#backup-lock).
 
 ## State bucket lifecycle
 
@@ -59,6 +62,15 @@ Names only. No value is ever written down, printed or committed.
 | `contabo-clusters-prod-admin` (issue 751) | same, the four zone grants on the prod zone only | same name | `contabo-prod` |
 | `k3s-etcd-main` | Item Read/Write on `backups-etcd` | env `K3S_ETCD_S3_ACCESS_KEY_ID`, `K3S_ETCD_S3_SECRET_ACCESS_KEY` | `contabo-prod` |
 | `k3s-etcd-rehearsal` | Item Read/Write on `backups-etcd-rehearsal` | same names | `contabo-test` |
+
+With `copies: true` in `Pulumi.state.yaml` there are three more ([Backup copy](backup-copy.md), [Custody](custody.md)). Cloudflare has no
+permission that writes and cannot read, so "write only" is not possible; the lock protects the copies instead.
+
+| Token | Grant | GitHub secret | Scope |
+| --- | --- | --- | --- |
+| `backup-copy-etcd-read` | Item Read on `backups-etcd` | env `SOURCE_ACCESS_KEY_ID`, `SOURCE_SECRET_ACCESS_KEY` | `backup-copy` |
+| `backup-copy-locked` | Item Read/Write on `backups-copy-locked` | env `COPY_ACCESS_KEY_ID`, `COPY_SECRET_ACCESS_KEY` | `backup-copy` |
+| `state-copy` | Item Read/Write on `pulumi-state-backup` | env `CUSTODY_ACCESS_KEY_ID`, `CUSTODY_SECRET_ACCESS_KEY` | `state-copy` |
 
 In `contabo-pulumi.yml` the token reaches Pulumi as `CLOUDFLARE_API_TOKEN`:
 
@@ -211,8 +223,9 @@ Limits:
   workflow can reach it. This is comparable to the Contabo API credentials
   that preview-run already holds. Etcd snapshots contain Kubernetes Secrets and
   later pg backups hold customer data, so before those buckets hold data enable
-  k3s `--secrets-encryption` and the pgBackRest repository cipher (tracked as
-  S1.8 and follow-up #796).
+  k3s `--secrets-encryption` (tracked as S1.8 and follow-up #796). The add-on
+  `databases` encrypts every pg object with a customer key (SSE-C) that no R2 token
+  can read, and does not render without it ([In-cluster databases](databases.md)).
 - R3 (issue 751): R2 Storage Write, Tunnel Write and Access Write are
   account-wide on one Free account, so the test token
   (`contabo-clusters-test-admin`) can reach prod buckets, tunnels and Access

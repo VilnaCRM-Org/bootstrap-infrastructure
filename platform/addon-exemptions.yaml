@@ -1,0 +1,41 @@
+# Add-ons that cannot run as the admission rules of a service ask (S4.8, FR-37, NFR-11).
+# scripts/addon_exemptions.py renders every add-on for local, test and prod and compares
+# each container with this list. An entry without a container that needs it fails too, so
+# the list never holds more than is true.
+#
+#   - addon: node-agent
+#     container: agent            # name of the container
+#     rules: [non-root]           # non-root, read-only-root or requests
+#     reason: Reads /proc of the node, which only root may
+#
+# Images by digest have no exemption here: PV020 of platform_versions.py and the
+# policy vilna-platform-images check them.
+exemptions:
+  - addon: argocd
+    container: application-controller
+    rules: [requests]
+    reason: The upstream manifest sets no requests, and adding them restarts the running Argo CD; open for its owner
+  - addon: argocd
+    container: applicationset-controller
+    rules: [requests]
+    reason: The upstream manifest sets no requests, and adding them restarts the running Argo CD; open for its owner
+  - addon: argocd
+    container: copyutil
+    rules: [requests]
+    reason: The upstream manifest sets no requests, and adding them restarts the running Argo CD; open for its owner
+  - addon: argocd
+    container: notifications-controller
+    rules: [requests]
+    reason: The upstream manifest sets no requests, and adding them restarts the running Argo CD; open for its owner
+  - addon: argocd
+    container: redis
+    rules: [requests]
+    reason: The upstream manifest sets no requests, and adding them restarts the running Argo CD; open for its owner
+  - addon: argocd
+    container: repo-server
+    rules: [requests]
+    reason: The upstream manifest sets no requests, and adding them restarts the running Argo CD; open for its owner
+  - addon: argocd
+    container: secret-init
+    rules: [requests]
+    reason: The upstream manifest sets no requests, and adding them restarts the running Argo CD; open for its owner

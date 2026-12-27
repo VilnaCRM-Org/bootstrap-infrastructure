@@ -1,0 +1,12 @@
+# As in the catalog of the platform, where it takes the place of this file once it exists.
+tenant:
+  name: notification-service
+  team: platform
+  ingress:
+    from: api-gateway
+    ports: [8080]
+  scrapePorts: []
+  egress: [kafka, valkey-history]
+  kafka: false
+  gateway: false
+  size: small

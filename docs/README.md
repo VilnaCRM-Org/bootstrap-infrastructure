@@ -108,8 +108,9 @@ Ruff and Ty as fast Rust-based quality gates.
 
 CI checks run inside the Docker workspace and are grouped by trigger profile. Required check names are job names, so they do not change when a job moves between files:
 
-- `pr-checks.yml` ("PR Checks") runs on every push of a pull request and on `main`. It holds one shared `Detect changes` job and the fast jobs: structural, unit and policy tests, the Python quality gates (Ruff, Ty, maintainability, architecture, dependency hygiene, coverage), security scans (secrets, Bandit, dependency audit/review, Actionlint, Yamllint, Hadolint), the Bats CLI suite, the platform tree, library chart and platform versions checks, and `dev_image`, which primes the cached dev image.
-- `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the offline run of the pre-apply guard) and the Argo CD e2e matrix, which runs only when a path it tests changes. Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
+- `pr-checks.yml` ("PR Checks") runs on every push of a pull request. It holds one shared `Detect changes` job and the fast jobs: unit, policy and coverage; Python static checks (structural, Ruff, Ty, maintainability, architecture, dependency hygiene); security scans (secrets, dependency audit, Bandit) and Dependency Review; workflow and file lint (Actionlint, Yamllint, Hadolint); the Bats CLI suite; platform checks and the library chart.
+- `dev-image-cache.yml` ("Main Push") primes the cached dev image on a push to `main` and scans every commit of the push with Gitleaks.
+- `pr-heavy.yml` ("PR Heavy Suites") holds Local Battery (`make ci-guardrails`, the offline run of the pre-apply guard) and the Argo CD e2e: on k3d for a pull request, when a path it tests changes (`nightly-clusters.yml` runs it on kind). Mutation testing is not part of GitHub CI: run `make ci` locally. It also runs on `ready_for_review` and defers draft PRs (see [CI architecture](ci-architecture.md)).
 - `nightly-quality.yml` publishes maintainability, dead-code, docstring, and SBOM reports.
 - `canary-e2e.yml` runs the measured canary of the website on k3d nightly and by `workflow_dispatch`, about an hour, never on pull requests (see [Canary run](platform-tree.md#canary-run)).
 - `k8s-edge-spike.yml` runs the informational k3d edge harness on the host nightly and by `workflow_dispatch`, never on pull requests; a failed nightly run opens an issue through `nightly-failure-alert.yml`; it is not a required check (see [k3d edge harness](edge-spike.md)).
@@ -126,16 +127,20 @@ only `pulumi/clusters`. See [Contabo provider](contabo-provider.md). The R2 buck
 and the scoped Cloudflare tokens are described in the
 [R2 buckets runbook](r2-buckets.md).
 
+Recovery: [Locked copy of the backups](backup-copy.md), [Custody of state and sealing keys](custody.md) and the ordered list of
+[Live drills](runbooks/live-drills.md). Accounts: [Account baseline](account-baseline.md) and [First-week acceptance](runbooks/first-week-acceptance.md)
+of the servers. Mail: [Mail relay](mail-relay.md).
+
 Cluster bootstrap secrets (k3s token, WireGuard and sealing keys, Argo CD GitHub App), their owner commands and the custody record are in [Cluster secrets](cluster-secrets.md).
 
 The Cloudflare Tunnel, the Access policies for admin `kubectl`, the in-cluster
 ingress connector and the Contabo VNC break-glass runbook are in
 [Cloudflare Tunnel and Access](cloudflare-access.md).
 What the owner and AI agents may read in a cluster, and the emergency access with `kubectl`, is in [Looking into the clusters](kube-access.md).
-The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it. [Automatic releases](automatic-releases.md) has the settings for releases without a person.
+The order of all steps up to the first serve in prod is in [Website launch](website-launch.md), the human steps and the cost in the [M-WEB record](m-web-record.md), the evidence and the open steps of its stories in the [closing record](m-web-closing.md), the [release drills](release-drills.md) and the [prod record](website-prod-record.md) after it. [Automatic releases](automatic-releases.md) has the settings for releases without a person, and [Test gates](test-gates.md) the gates that are still off.
 
 The signature check of images in the cluster (prepared, off) is in [Image signatures](image-signatures.md), the check without internet access in [Offline signatures](offline-signatures.md).
-The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).
+The installation for a client is in [Client install](client-install.md), with runbooks for [etcd](runbooks/etcd-restore.md) and the [sealing key](runbooks/sealing-key.md). The runbooks for PostgreSQL are [restore](runbooks/postgres-restore.md), [weekly drill](runbooks/postgres-restore-drill.md) and [upgrade](runbooks/postgres-upgrade.md). See also [Rolling restart under load](rolling-restart.md) and [Template sync](template-sync.md).
 
 The zone settings (Always Use HTTPS, TLS 1.2 floor), the Free managed WAF
 ruleset and the read-only probe are in
@@ -184,18 +189,32 @@ Continuous integration runs automatically on every pull request. You can also va
 - Use `make ci-pr` to run the whole non-mutation pull-request battery locally (GitHub splits it into jobs), including the prerequisite check, image build, security scans, and policy suite.
 - Execute `make ci` to run the full local battery, which adds mutation (never run on GitHub), including the prerequisite check, image build, and mutation suite.
 - Run `make report-quality` or `make nightly-quality` when you want the scheduled maintainability, dead-code, docstring, and SBOM reports locally.
-- GitHub Actions runs the targets of `make ci-pr` as separate jobs; the `Local Battery` job of `pr-heavy.yml` runs only the guard (`make ci-guardrails`). Mutation runs only locally through `make ci`.
-- The security jobs of `PR Checks` expose their focused Make entrypoints as dedicated CI checks.
+- GitHub Actions runs the targets of `make ci-pr` as steps of the joined jobs; the `Local Battery` job of `pr-heavy.yml` runs only the guard (`make ci-guardrails`). Mutation runs only locally through `make ci`.
+- The `Security scans` job of `PR Checks` runs each focused security Make entrypoint as its own step.
 
 ## Kubernetes Platform
 
+- [Local development cluster](local-cluster.md) starts the platform with the website and
+  the CRM on your computer (`make stack-up`), and installs a service pull request into a
+  throwaway cluster.
 - [Platform versions](platform-versions.md) describes `platform/versions.yaml`,
   the pin rules and `make test-platform-versions`.
 - [Platform tenancy](platform-tenancy.md) describes the tenant catalog, the
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
+- [Kafka](kafka.md) describes the event bus, who owns which topic, the event
+  envelope and the drills. It is off in test and prod.
+- [Valkey](valkey.md) describes the cache and the notification history. It is
+  off in test and prod.
 - [Observability](observability.md) describes the metrics store, where request
-  metrics come from and how to enable it.
+  metrics come from, every alert, the dashboards, the memory budget and how to enable it.
+- [Alert bridge](alert-bridge.md) turns alerts and restore drills into GitHub issues and a broken
+  guardrail into a flag kill, and [Cloudflare audit check](cloudflare-audit.md) reports changes in
+  the Cloudflare account. Both are off.
+- [Platform guardrails](platform-guardrails.md) describes the gates for RBAC, stateful objects,
+  manifests, secret dates, owners and cost, and the reasons they accept.
+- [Platform security baseline](platform-security-baseline.md) has the threats, the controls and the
+  checklist for a new add-on.
 - [Platform tree](platform-tree.md) describes `platform/`, the Argo CD core
   app-of-apps, the first-boot bootstrap contract, `make test-platform-tree`,
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
@@ -203,11 +222,28 @@ Continuous integration runs automatically on every pull request. You can also va
   routes, exposure modes, the hostPort policy and the enable order.
 - [Edge protection and logs](edge-and-logs.md) describes the prepared Cloudflare rules, access log,
   log store, archive and API audit log, all off, with the order to turn them on.
+- [Phase gates](phase-gates.md) describes the state of each story, the gates of the phases and
+  the lists of issues to close.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
+- [Backend launch](backend-launch.md) lists what the four backend services need, who delivers it,
+  whether it fits, and the order in which they are switched on in test. All of it is off.
 - [CRM launch](crm-launch.md) is the order of all steps for the second service, `crm`, with the way back.
+- [Shadow canary](shadow-canary.md) lets only tests reach a new version before its first
+  visitor: the guard, the tokens and the order to switch it on. All of it is off.
+- [QA hooks](qa-hooks.md) describes how a QA run reports a fault and stops an experiment, the
+  Apps and tokens behind it, synthetic tenants and the rehearsal. All of it is off.
+- [Experiments](experiments.md) has the rules for flag files, the kill of an experiment and the
+  list of all experiments. All of it is off.
+- [Flag events](flag-events.md) describes the way of an evaluation into Kafka and the A/B analysis that ends a harmful
+  experiment. All of it is off.
+- [In-cluster databases](databases.md) describes PostgreSQL with CloudNativePG: logins, Pooler,
+  sizing, backups, the owner steps and the switch-on order. It is off in every environment.
 - [Holding page](holding-page.md) describes the `holding-page` add-on (S39.12),
   its enabling condition and the hand-over to the website route;
   [time to first serve](time-to-first-serve.md) is the measurement record.
+- [Feature flags](feature-flags.md) describes the `flags` add-on (issue 331), the GO
+  Feature Flag relay: flag files, rollouts, alerts, limits and the switch-on order. It
+  is off.
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
   enable order. It is on in test, and prod refuses it.
@@ -216,11 +252,22 @@ Continuous integration runs automatically on every pull request. You can also va
 - [k3s node bootstrap](k3s-node-bootstrap.md) is the runbook for the pinned k3s
   install through cloud-init and the reviewed per-node reinstall of the Contabo
   nodes (prerequisites, rollout order, verification and recovery).
+- [Runbooks](runbooks/README.md) is the inventory of what to do after a loss, before an upgrade
+  or to grow the cluster, with owners and drill dates; `make test-runbooks` checks it.
+
+- [Age and upgrades of Kubernetes](k3s-upgrades.md) describes the 90-day rule, the record of
+  upgrades and the wait between test and prod.
+- [Route registration](route-registration.md) describes how the routes of a service get into
+  the API gateway, the contract of the client and how to switch it on. It is off.
+- [Promotion of the platform](platform-promotion.md) describes how platform changes could wait
+  in test first. It is off, and the owner decides.
+- [Platform components](platform-components.md) lists version, licence and language of each component.
 
 ## SRE Operations
 
 Use the [SRE operations guide](sre-operations.md) for daily work, the entry to each
 runbook when something is wrong, and the local command of each CI check.
+The [close-out runbook](close-out.md) says what an owner still removes on GitHub and in the legacy repositories.
 
 ## Detailed Test Matrix
 
@@ -228,7 +275,7 @@ Use the dedicated [testing guide](testing.md) when you need to know exactly what
 
 ## Repository Synchronization
 
-This template feeds other VilnaCRM infrastructure projects through [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). For authentication guidance, see [GitHub Actions secrets](github-actions-secrets.md#organisation-github-app-key-issue-370).
+Two workflows can copy files from the old `infrastructure-template` with [`actions-template-sync`](https://github.com/AndreasAugustin/actions-template-sync). An owner switches them off in the [close-out](close-out.md#template-sync). For authentication guidance, see [GitHub Actions secrets](github-actions-secrets.md#organisation-github-app-key-issue-370).
 
 Remember to grant least privilege, rotate secrets regularly, and monitor workflow logs.
 

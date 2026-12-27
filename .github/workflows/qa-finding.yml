@@ -1,0 +1,108 @@
+name: QA Finding
+
+# S37.19 (issue 745). Turns one finding of a QA run into one issue of the owning
+# repository. The key of the App vilna-hook-relay is kept in `hook-relay` of the
+# repository qa-hooks only, so a workflow there calls this one: a called workflow
+# reads the variables and the environments of its caller. A direct start here opens an
+# issue only when this repository has them too. See docs/qa-hooks.md.
+# Off until QA_FINDING_ENABLED is `true`.
+
+on:
+  workflow_call:
+    inputs:
+      payload:
+        description: The finding as JSON, see docs/qa-hooks.md. The run log shows it.
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      payload:
+        description: The finding as JSON, see docs/qa-hooks.md. The run log shows it.
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dispatch-guard:
+    name: Dispatch Guard
+    permissions: {}
+    uses: ./.github/workflows/dispatch-guard.yml
+    with:
+      allowlist: vilna-hook-relay[bot],Kravalg,dmytrocraft
+
+  check:
+    name: Check the finding
+    needs: dispatch-guard
+    # The guard lets every other event pass, and a caller could have one.
+    if: vars.QA_FINDING_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      repository: ${{ steps.check.outputs.repository }}
+      fingerprint: ${{ steps.check.outputs.fingerprint }}
+    steps:
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Check the payload against the schema
+        id: check
+        env:
+          PAYLOAD: ${{ inputs.payload }}
+        run: python3 scripts/qa_finding.py check --github-output "$GITHUB_OUTPUT"
+
+  open:
+    name: Open or update the issue
+    needs:
+      - dispatch-guard
+      - check
+    if: vars.QA_FINDING_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Admits only main; holds the key of the App vilna-hook-relay.
+    environment: hook-relay
+    permissions:
+      contents: read
+    # Two runs with the same finding at the same time would open two issues.
+    concurrency:
+      group: qa-finding-${{ needs.check.outputs.fingerprint }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Mint a token for this one repository
+        id: app
+        uses: actions/create-github-app-token@1b10c78c7865c340bc4f6099eb2f838309f1e8c3
+        with:
+          client-id: ${{ vars.HOOK_RELAY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOOK_RELAY_APP_PRIVATE_KEY }}
+          owner: VilnaCRM-Org
+          repositories: ${{ needs.check.outputs.repository }}
+          permission-issues: write
+      - name: Open the issue or comment on the open one
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          PAYLOAD: ${{ inputs.payload }}
+        run: |
+          set -euo pipefail
+          python3 scripts/qa_finding.py open --bot "$BOT" | tee -a "$GITHUB_STEP_SUMMARY"

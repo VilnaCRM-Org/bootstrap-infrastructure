@@ -197,6 +197,8 @@ What stays of the existing projects: the GitHub-side resources of `pulumi/github
 logging, backup, cost, security baseline, operator IAM) are removed from the code in P1 because no AWS account is used (superseded, greenfield, ADR-47). Proposed changes and drift continue to go through the existing `/pulumi main|rehearsal plan|up` controller with its destructive-diff gate. The `rehearsal` stack applies on merge.
 The `main` stack applies after a human approves in the `infra-main` environment.
 
+**Amended by the owner, 2026-12-23** ([decision 10c](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738)): `pulumi/github-ci-bootstrap` and `pulumi/governance` are retired and not imported. This holds for every place in this strategy that names the import (S39.8).
+
 **What remains on AWS (decided 2026-12-12, replaced on 2026-12-12 by the greenfield decision, ADR-49):** nothing. The earlier decision kept Amazon SES and the Pulumi state bucket with its KMS key; the owner then emptied the AWS accounts, so the state moves to Pulumi Cloud Free (ADR-49) and mail moves to an SMTP relay (ADR-50).
 The AWS account stays only because the domain is registered there (Route53 Domains);
 its charges are outside the plan. No legacy stack needs a teardown, so there is no overlap bill. Every row of the table shows the replacement of an earlier AWS service.
@@ -394,7 +396,7 @@ Observability runs in the cluster with efficient open-source tools and **short r
 | Traces  | **Deferred.** No Tempo for now.                                     | n/a            | n/a            |
 
 - **Metrics:** each service exposes Prometheus `/metrics`, or pushes OTLP metrics straight to VictoriaMetrics, which accepts OTLP. The standard metric names and three recording rules are `service:http_error_ratio:rate5m`, `service:http_server_request_duration_seconds:p95_5m` and `service:container_restarts:increase15m`, evaluated by vmalert. They feed the Rollouts AnalysisTemplates (`error-rate`, `latency-p95`, `restarts`) through the Argo Rollouts Prometheus provider pointed at VictoriaMetrics. Each template requires minimum traffic. No data counts as Inconclusive, never as success.
-- **Logs:** JSON on stdout, collected by **Vector** (Rust, MPL-2.0) as a DaemonSet and sent to VictoriaLogs. The gateway's audit lane can keep pushing with its Loki client, because VictoriaLogs accepts the Loki push API. The gateway's Grafana Alloy manifests and Loki are dropped. k3s and system logs go to VictoriaLogs too; there is no CloudWatch Logs.
+- **Logs:** JSON on stdout, collected by **Vector** (Rust, MPL-2.0) as a DaemonSet and sent to VictoriaLogs. The gateway writes its audit lane to its own output too (owner decision of 2026-12-26; before, it was to push to VictoriaLogs). The gateway's Grafana Alloy manifests and Loki are dropped. k3s and system logs go to VictoriaLogs too; there is no CloudWatch Logs.
 - **Alerts:** rules live in the service charts (`PrometheusRule`, converted by the VictoriaMetrics operator). vmalert evaluates them, **Alertmanager** groups and de-duplicates, and `alert-bridge` receives the webhook and opens a GitHub issue for the agents' intake. At fire time it **attaches the evidence** (the query result and a log excerpt of the affected service from VictoriaLogs) to the issue. Slack is an optional second receiver. This replaces the bootstrap SQS triage workflow, issue #190. AWS-side events (Budgets, Cost Anomaly Detection, GuardDuty) take the interim path of 3.2 until a later SNS ingest exists.
 - **Feature flags: GO Feature Flag.** One flag product for us and for clients: the **GO Feature Flag relay proxy** (Go, MIT, no paid tier) in the `flags` namespace, 1 replica, about 50 MB, no database and no UI. Services use the **OpenFeature SDK** with the GO Feature Flag provider (OFREP, the OpenFeature remote evaluation protocol) pointed at the in-cluster relay. Browsers (crm, website) reach it through the restricted `flags.<domain>` route (3.6). **Definitions live in git**: each service repo has `deploy/flags/test.yaml` and `deploy/flags/prod.yaml`, and the relay proxy of each environment (`flags` and `flags-test`) reads them with the `github` retriever (poll about every 60 s; the retriever list is generated from the deployable-repo allow-list; the read-only token is a SealedSecret in `flags`). Flags change **only by pull request**, by the team lead and the maintainers. Agents never write to the relay. The code default of every flag is off, so a relay outage keeps new behaviour dark. For air-gapped clients the same files are packaged into a ConfigMap and read with the `kubernetesConfigMap` retriever (3.12). The ladder, the kill path and A/B tests are in 4.4. The PHP, Rust and JS providers are checked in the P0 spike (E28).
 - **Flag guardrails.** GO Feature Flag has no guardrail metrics, safe rollouts, sequential testing, CUPED or bandits. Guardrails are evaluated by **our automation**: vmalert queries on the exposed cohort, and on a breach alert-bridge dispatches `flag-kill.yml`, which opens the kill pull request in `deploy/flags/<env>.yaml` (4.4). Because the change travels through git, a kill by pull request alone takes a few minutes, not seconds; the dispatch of `flag-kill.yml` (the relay polls at most every 30 seconds) bounds the kill at 2 minutes, proved by a drill (R26, 10.5).
@@ -601,10 +603,10 @@ PgDog (Rust, AGPL) is a later option to evaluate, not the plan. Only core-servic
 ```text
 bootstrap-infrastructure/
 ├── pulumi/
-│   ├── __main__.py, infra/            # existing AWS platform project: its AWS code is removed in P1 because no AWS resource is used (ADR-49)
-│   ├── github-ci-bootstrap/           # existing; re-scoped to GitHub environments and secrets (no AWS roles)
-│   ├── governance/                    # existing; shrinks to the bootstrap repo only
-│   ├── seed/                          # existing seed registry (superseded for AWS identities)
+│   ├── __main__.py, infra/            # retired and removed (#898), because no AWS resource is used (ADR-49)
+│   ├── github-ci-bootstrap/           # retired and removed (S39.8)
+│   ├── governance/                    # retired and removed (#898)
+│   ├── seed/                          # retired and removed (#898)
 │   ├── clusters/                      # NEW: ONE project, stacks `main` and `rehearsal`: Contabo servers and firewall, cloud-init and the first-boot script, Cloudflare zones, records, tunnel, Access and R2, the GitHub secrets and variables, and the mail-relay DNS records
 │   └── components/                    # shared ComponentResources + tag contract
 ├── policy/                            # CrossGuard (merged from infrastructure-template + compute/DNS/storage rules)
@@ -633,7 +635,7 @@ bootstrap-infrastructure/
 │   ├── service-promote.yml            # REUSABLE: soak check + fast-forward deploy/prod (org GitHub App)
 │   ├── service-rollback.yml           # REUSABLE: reset deploy/prod to a previous prod tag
 │   ├── library-chart.yml, platform-ci.yml   # platform-ci installs the umbrella chart on kind and k3d
-│   └── pulumi-*.yml                   # existing preview/up/drift controller, re-pointed from AWS OIDC roles to GitHub environment secrets (ADR-49)
+│   └── contabo-*.yml                  # preview, up and drift of the clusters (ADR-49); replaced the old controller
 └── docs/{adr,runbooks}/               # runbooks: node loss and out-of-service taint, etcd restore, sealing key, client install
 ```
 

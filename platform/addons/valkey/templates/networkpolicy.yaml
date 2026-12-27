@@ -1,0 +1,68 @@
+{{- if .Values.enabled }}
+{{- $env := .Values.clientEnv }}
+# Everything is denied but these paths. The pods of the services also need the labels
+# vilna.io/egress-valkey and vilna.io/egress-valkey-history (platform/tenancy). Port 16379
+# of the history has no login, so only its own pods reach it. Kubelet probes come from the
+# node, which kube-router accepts.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "valkey.labels" (dict "root" . "name" "valkey") | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+{{- range $workload := include "valkey.workloads" . | fromYamlArray }}
+{{- $context := dict "root" $ "name" $workload.name }}
+{{- $history := eq $workload.script "history" }}
+{{- $own := ternary (list "valkey-history") (list "valkey" "valkey-sentinel") $history }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $workload.name }}
+  namespace: {{ $.Values.namespace }}
+  labels:
+    {{- include "valkey.labels" $context | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "valkey.selector" $context | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        {{- include "valkey.clients" (dict "env" $env "label" (ternary "vilna.io/egress-valkey-history" "vilna.io/egress-valkey" $history)) | nindent 8 }}
+        {{- range $own }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ $workload.port }}
+    {{- if $history }}
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: valkey-history
+      ports:
+        - protocol: TCP
+          port: 16379
+    {{- end }}
+  egress:
+    {{- include "valkey.dnsEgress" $ | nindent 4 }}
+    - to:
+        {{- range $own }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ . }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 6379
+        - protocol: TCP
+          port: {{ ternary 16379 26379 $history }}
+{{- end }}
+{{- end }}

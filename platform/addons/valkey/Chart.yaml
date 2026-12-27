@@ -1,0 +1,6 @@
+apiVersion: v2
+name: valkey
+description: Two Valkey stores with one ACL user per service, the cache with Sentinel and the notification history as a cluster with one shard (issue 317). Local chart without an upstream; disabled in every environment.
+type: application
+version: 0.1.0
+appVersion: 9.2.2

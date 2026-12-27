@@ -100,6 +100,42 @@ k3d, kubectl and helm required). It is not part of `make test`, `make ci-pr`
 or `make ci`; GitHub runs it nightly and on demand only. Run one k3d cluster at a time. See
 [k3d edge harness](edge-spike.md).
 
+## Local cluster
+
+`make stack-test` checks a running local cluster, and
+`uv run python tests/e2e/local_cluster_e2e.py start|tilt|faults` starts one, checks it and
+deletes it (Docker required). Neither is part of `make test`, `make ci-pr` or `make ci`. See
+[Local development cluster](local-cluster.md).
+
+## Components
+
+The Go and Rust programs under `components/` have their own targets on the host:
+
+- `make test-github-verify`: the metric plugin of the canary, with the race detector. It needs Go
+  and a C compiler ([README](../components/github-verify/README.md)).
+- `make test-ab-analysis`: the A/B analysis job. It needs `rustup`
+  ([README](../components/ab-analysis/README.md)).
+- `make test-alert-bridge`: the program that turns alerts into issues. It needs `rustup`, too.
+  `make prove-alert-bridge` runs it with the real vmalert and Alertmanager, by hand
+  ([record](../tests/docker/alert-bridge/README.md)).
+
+GitHub and the metrics store are stubs. None of them is part of `make test`, `make ci-pr` or
+`make ci`. GitHub runs the three tests as steps of `Lint and test library chart`, only for a pull request that changes `components/**`.
+
+`make test-flag-events` runs the pipeline and the alerts of the prepared chart [flag-events](flag-events.md) in Vector and
+vmalert-tool. `make test-platform-tenancy` runs it too.
+
+## Experiments
+
+The rules for flag files, the kill and the registry have unit tests with a fake GitHub (`test_flags_lint.py`,
+`test_flag_kill.py`, `test_experiments_registry.py`). The time of a kill needs a cluster, see
+[the drill](experiments.md#the-drill).
+
+## QA hooks
+
+`tests/k3d/qa-hooks/stub_client.py` prints the calls of a QA client. It sends nothing without
+`--live`, and only the [rehearsal](qa-hooks.md#rehearsal) uses that.
+
 ## Which battery to run
 
 | Command | Content |
@@ -108,5 +144,5 @@ or `make ci`; GitHub runs it nightly and on demand only. Run one k3d cluster at 
 | `make ci-pr` | `make test`, plus the image build, the security scans and the guard run |
 | `make ci` | `make ci-pr`, plus the mutation tests |
 
-GitHub runs the parts of `make ci-pr` as separate jobs.
+GitHub runs the targets of `make ci-pr` as steps of the joined jobs.
 [CI architecture](ci-architecture.md) describes them.

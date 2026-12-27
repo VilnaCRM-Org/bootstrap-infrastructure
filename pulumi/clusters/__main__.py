@@ -46,6 +46,10 @@ config (``Pulumi.main.yaml``, ``Pulumi.rehearsal.yaml``):
   694; module ``_edge_cdn.py``, object ``edgeCdn``). No stack sets the objects yet,
   so neither is declared.
 
+* The five public DNS records of the mail relay (issue 774; module ``_mail.py``),
+  declared only when the committed ``mail`` object has ``enabled: true`` and every
+  value is set. Their names are then exported as ``mailRecords``.
+
 The ``pulumi_contabo`` SDK is generated in CI by ``pulumi install`` from the
 exact ``packages`` pin in ``Pulumi.yaml`` and is not committed. Unit tests run
 this module against fake SDK modules (no provider, no network).
@@ -59,6 +63,7 @@ import _edge_cache
 import _edge_cdn
 import _edge_guard
 import _edge_tls
+import _mail
 import _zero_trust
 import cluster_network
 import pulumi_cloudflare as cloudflare
@@ -197,6 +202,23 @@ def _edge_switches(
             pulumi.export(key, exported)
 
 
+def _zone_records(provider: Any) -> None:
+    """Declare what each zone needs behind its own switch, and export its names."""
+    stack, zero_trust = layout_key(pulumi.get_stack()), config.get_object("zeroTrust")
+    declared = {
+        "edgeTls": _edge_tls.declare(
+            provider, stack, config.get_object("edgeTls"), zero_trust
+        ),
+        "edgeCache": _edge_cache.declare(
+            provider, stack, config.get_object("edgeCache"), zero_trust
+        ),
+        "mailRecords": _mail.declare(provider, config.get_object("mail"), zero_trust),
+    }
+    for name, value in declared.items():
+        if value is not None:
+            pulumi.export(name, value)
+
+
 def main() -> None:
     """Declare every node and the firewall of the selected stack."""
     product_id = config.require("productId")
@@ -237,22 +259,7 @@ def main() -> None:
         pulumi.export("clusterEndpoints", _zero_trust.endpoints(node_names, zero_trust))
         if public_hosts:
             pulumi.export("publicHosts", public_hosts)
-    edge_tls = _edge_tls.declare(
-        provider,
-        layout_key(pulumi.get_stack()),
-        config.get_object("edgeTls"),
-        config.get_object("zeroTrust"),
-    )
-    if edge_tls is not None:
-        pulumi.export("edgeTls", edge_tls)
-    edge_cache = _edge_cache.declare(
-        provider,
-        layout_key(pulumi.get_stack()),
-        config.get_object("edgeCache"),
-        config.get_object("zeroTrust"),
-    )
-    if edge_cache is not None:
-        pulumi.export("edgeCache", edge_cache)
+    _zone_records(provider)
     _edge_switches(provider, zero_trust)
 
 

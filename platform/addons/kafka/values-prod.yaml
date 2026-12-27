@@ -1,0 +1,4 @@
+# Off until the steps of docs/kafka.md, "Turn it on", are done.
+enabled: false
+replicas: 3
+clusterId: DHyRIkc6RLKytLhW1gko7g

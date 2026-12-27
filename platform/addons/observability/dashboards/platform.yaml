@@ -1,0 +1,53 @@
+# Alerts, delivery, nodes and the monitoring itself (S36.18, S38.11).
+title: Platform
+rows:
+  - title: Alerts and delivery
+    panels:
+      - title: Alerts that fire
+        unit: decimal
+        queries:
+          - {expr: 'max by (alertname, service) (ALERTS{alertstate="firing"})', legend: '{{alertname}} {{service}}'}
+      - title: Apps by state of the sync
+        unit: decimal
+        queries:
+          - {expr: 'count by (sync_status) (argocd_app_info{namespace="observability"})', legend: '{{sync_status}}'}
+      - title: Apps by health
+        unit: decimal
+        queries:
+          - {expr: 'count by (health_status) (argocd_app_info{namespace="observability"})', legend: '{{health_status}}'}
+      - title: Syncs in 1 hour by result
+        unit: decimal
+        queries:
+          - {expr: 'sum by (phase) (increase(argocd_app_sync_total{namespace="observability"}[1h]))', legend: '{{phase}}'}
+  - title: Nodes
+    panels:
+      - title: CPU in use
+        unit: percent-decimal
+        queries:
+          - {expr: '1 - avg by (node) (rate(node_cpu_seconds_total{namespace="observability",mode="idle"}[5m]))', legend: '{{node}}'}
+      - title: CPU taken by other machines (steal)
+        unit: percent-decimal
+        queries:
+          - {expr: 'avg by (node) (rate(node_cpu_seconds_total{namespace="observability",mode="steal"}[5m]))', legend: '{{node}}'}
+      - title: Memory in use
+        unit: percent-decimal
+        queries:
+          - {expr: '1 - node_memory_MemAvailable_bytes{namespace="observability"} / node_memory_MemTotal_bytes{namespace="observability"}', legend: '{{node}}'}
+      - title: Disk in use
+        unit: percent-decimal
+        queries:
+          - {expr: '1 - node_filesystem_avail_bytes{namespace="observability"} / node_filesystem_size_bytes{namespace="observability"}', legend: '{{node}}'}
+  - title: Monitoring
+    panels:
+      - title: Memory of its limit
+        unit: percent-decimal
+        queries:
+          - {expr: 'process_resident_memory_anon_bytes{namespace="observability"} / vm_available_memory_bytes{namespace="observability"}', legend: '{{job}}'}
+      - title: Size of the store
+        unit: bytes
+        queries:
+          - {expr: 'sum(vm_data_size_bytes{namespace="observability"})', legend: size}
+      - title: Targets that do not answer
+        unit: decimal
+        queries:
+          - {expr: 'up{namespace="observability"} == 0', legend: '{{job}}'}

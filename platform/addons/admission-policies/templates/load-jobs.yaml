@@ -5,7 +5,7 @@
 ---
 {{- if $cron }}
 # A CronJob in a service namespace may only be the synthetic load all the time in test
-# (S9.9), whoever sends it. The Jobs that it creates are judged by the policy above as well.
+# (S9.9), whoever sends it. One other is excepted by name below. The Jobs that it creates are judged by the policy above as well.
 {{- else }}
 # Argo Rollouts may create Jobs in the namespaces of its Rollouts, but only for the
 # synthetic load of a canary (S9.9). RBAC cannot look into a Job, so this policy does.
@@ -33,8 +33,34 @@ spec:
       expression: >-
         request.userInfo.username in [
         'system:serviceaccount:argo-rollouts:argo-rollouts',
-        'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm'] ||
+        'system:serviceaccount:argo-rollouts-api-gateway:argo-rollouts-api-gateway',
+        'system:serviceaccount:argo-rollouts-core-service:argo-rollouts-core-service',
+        'system:serviceaccount:argo-rollouts-crm:argo-rollouts-crm',
+        'system:serviceaccount:argo-rollouts-notification-service:argo-rollouts-notification-service',
+        'system:serviceaccount:argo-rollouts-user-service:argo-rollouts-user-service'] ||
         {{- include "admission-policies.hasLoadLabel" "object.spec.template" | nindent 8 }}
+    {{- if $.Values.images.smokeNamespaces }}
+    # vilna-tenancy-smoke-jobs judges exactly the Jobs that this condition leaves out.
+    - name: not-the-smoke
+      expression: >-
+        !{{ include "admission-policies.isSmoke" $ | nindent 8 | trim }}
+    {{- end }}
+    {{- if $.Values.images.routes.images }}
+    # route-jobs.yaml judges these.
+    - name: not-route-register
+      expression: >-
+        !{{ include "admission-policies.hasRouteLabel" "object.spec.template" | nindent 8 | trim }}
+    {{- end }}
+  {{- else }}
+  # The reaper of user-service, only as it is reviewed (owner decision of 2026-12-26). The
+  # image policy judges its pods.
+  matchConditions:
+    - name: not-the-reaper-of-user-service
+      expression: >-
+        !(request.namespace in ['user-service', 'user-service-test'] &&
+        object.metadata.name == 'user-service-reap' &&
+        object.spec.schedule == '*/5 * * * *' &&
+        has(object.spec.concurrencyPolicy) && object.spec.concurrencyPolicy == 'Forbid')
   {{- end }}
   variables:
     - name: pod
@@ -42,7 +68,7 @@ spec:
     # The ConfigMap with the k6 script (vilna-service.loadname of the library chart).
     - name: script
       expression: >-
-        {{- include "admission-policies.serviceName" $ | nindent 8 }} + '-load'
+        {{- include "admission-policies.workload" $ | nindent 8 }} + '-load'
   validations:
     {{- if $cron }}
     - expression: request.namespace.endsWith('-test')

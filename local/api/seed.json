@@ -1,0 +1,7 @@
+{
+  "users": [
+    {"id": "00000000-0000-4000-8000-000000000001", "email": "demo@vilnacrm.localhost", "initials": "Demo User", "confirmed": true},
+    {"id": "00000000-0000-4000-8000-000000000002", "email": "anna@vilnacrm.localhost", "initials": "Anna Example", "confirmed": true},
+    {"id": "00000000-0000-4000-8000-000000000003", "email": "petro@vilnacrm.localhost", "initials": "Petro Example", "confirmed": false}
+  ]
+}

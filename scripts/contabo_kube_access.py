@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import fcntl
 import hashlib
 import http.client
 import re
@@ -27,7 +28,8 @@ import subprocess  # nosec B404
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -202,8 +204,12 @@ def kubeconfig(identity: Identity, ca: Path) -> Path:
         "current-context": name,
     }
     target = identity.file("yaml")
-    target.touch(mode=0o600)
-    target.write_text(yaml.safe_dump(document, sort_keys=False), "utf-8")
+    # Never half written: `renew` needs the old file to authenticate.
+    with tempfile.TemporaryDirectory(dir=identity.directory) as folder:
+        fresh = Path(folder) / target.name
+        fresh.touch(mode=0o600)
+        fresh.write_text(yaml.safe_dump(document, sort_keys=False), "utf-8")
+        fresh.replace(target)
     return target
 
 
@@ -383,6 +389,26 @@ def replace_pair(identity: Identity, fresh: Identity) -> None:
         identity.file(f"{kind}.old").unlink()
 
 
+@contextmanager
+def only_renewal(identity: Identity) -> Iterator[None]:
+    """Refuse a second renewal of this identity while one runs.
+
+    The kernel drops the lock when the process ends, however it ends. The empty file
+    stays: deleting it would let two runs lock two different files of the same name.
+    """
+    path = identity.file("lock")
+    path.touch(mode=0o600)
+    with path.open("rb") as file:
+        try:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise AccessError(
+                f"another renew for {identity.login} in {identity.environment} "
+                "is running: wait until it ends"
+            ) from None
+        yield
+
+
 def renew(identity: Identity) -> Path:
     """Make a new key and certificate; replace the old files only when it worked."""
     admin = identity.file("yaml")
@@ -390,16 +416,17 @@ def renew(identity: Identity) -> Path:
         raise AccessError(f"{admin} is missing: there is no access to renew")
     if not identity.ca.is_file():
         raise AccessError(f"{identity.ca} is missing: copy the CA of the cluster there")
-    restore_pair(identity)
-    with tempfile.TemporaryDirectory(dir=identity.directory) as folder:
-        fresh = replace(identity, directory=Path(folder))
-        request(fresh)
-        name = f"admin-{identity.login.lower()}-{secrets.token_hex(4)}"
-        certificate = sign_in_cluster(admin, name, manifest(fresh, name))
-        fresh.file("crt").write_text(certificate, "ascii")
-        check_certificate(fresh, fresh.file("crt"))
-        replace_pair(identity, fresh)
-    return kubeconfig(identity, identity.ca)
+    with only_renewal(identity):
+        restore_pair(identity)
+        with tempfile.TemporaryDirectory(dir=identity.directory) as folder:
+            fresh = replace(identity, directory=Path(folder))
+            request(fresh)
+            name = f"admin-{identity.login.lower()}-{secrets.token_hex(4)}"
+            certificate = sign_in_cluster(admin, name, manifest(fresh, name))
+            fresh.file("crt").write_text(certificate, "ascii")
+            check_certificate(fresh, fresh.file("crt"))
+            replace_pair(identity, fresh)
+        return kubeconfig(identity, identity.ca)
 
 
 # ------------------------------------------------------------------- command line

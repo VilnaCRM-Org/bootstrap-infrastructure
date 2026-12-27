@@ -29,8 +29,8 @@ spec:
           port: 9428
 {{- if .Values.gateway.enabled }}
 ---
-# iam-gateway writes its access decisions and iam-control reads them. A policy cannot
-# separate paths, so both can read and write every line of the store, not of the archive.
+# iam-control reads the decisions of the gateway, in test only: in prod the owner wants a
+# proxy with a login. A policy cannot separate paths, so it can also write to the store.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -44,12 +44,10 @@ spec:
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ include "logs.gatewayNamespace" . }}
+              kubernetes.io/metadata.name: api-gateway-test
           podSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/name
-                operator: In
-                values: [iam-gateway, iam-control]
+            matchLabels:
+              app.kubernetes.io/name: iam-control
       ports:
         - protocol: TCP
           port: 9428

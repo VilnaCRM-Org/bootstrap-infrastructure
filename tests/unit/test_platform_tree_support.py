@@ -77,7 +77,7 @@ argo-cd:
     install: true
     keep: true
     annotations:
-      argocd.argoproj.io/sync-options: Delete=false
+      argocd.argoproj.io/sync-options: Prune=false,Delete=false
   global:
     networkPolicy:
       create: true
@@ -322,7 +322,12 @@ def add_tenancy(root: Path, *extra: str) -> Path:
         if other.stem != "website":
             (root / TENANTS / other.name).unlink()
     for name in extra:
-        shutil.copy(FIXTURES / f"tenants/{name}.yaml", root / TENANTS / f"{name}.yaml")
+        fixture = FIXTURES / f"tenants/{name}.yaml"
+        source = fixture if fixture.is_file() else ROOT / TENANTS / f"{name}.yaml"
+        tenant = yaml.safe_load(source.read_text(encoding="utf-8"))
+        # A real tenant may not have Kafka yet; the synthetic tree shows how it looks.
+        tenant["tenant"]["kafka"] = True
+        write(root, f"{TENANTS}/{name}.yaml", tenant)
     argv = ["projects", "--write", "--root", str(root)]
     for name in extra:
         argv += ["--allow-kafka", name]

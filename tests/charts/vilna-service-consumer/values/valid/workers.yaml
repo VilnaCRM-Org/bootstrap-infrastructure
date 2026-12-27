@@ -1,0 +1,23 @@
+# Two consumers of a queue: one with a fixed number of pods, one that the HPA scales (S7.5).
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  config:
+    APP_ENV: prod
+  workers:
+    - name: mailer
+      command: [bin/console, "messenger:consume", mail]
+      replicas: 2
+      egress: {classes: [kafka], external: true}
+      resources: &small
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 256Mi}
+    - name: indexer
+      command: [bin/console, "messenger:consume", index]
+      replicas: 1
+      maxReplicas: 4
+      envFromSecrets: [user-service-index]
+      terminationGracePeriodSeconds: 120
+      resources: *small

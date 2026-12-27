@@ -1,0 +1,4 @@
+# The add-on valkey renders no RBAC in any environment (PT015).
+local: []
+test: []
+prod: []

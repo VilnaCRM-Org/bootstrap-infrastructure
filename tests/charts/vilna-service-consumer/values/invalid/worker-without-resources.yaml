@@ -1,0 +1,10 @@
+# expect-error: at '/workers/0'
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  workers:
+    - name: mailer
+      command: [consume]
+      replicas: 1

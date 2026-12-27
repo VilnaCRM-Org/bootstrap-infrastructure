@@ -91,15 +91,15 @@ The end of every `release-pr.yml` run starts `promote.yml`, also when the guard 
 dispatch a workflow can cause a start of `promote.yml`. It is only a start: that run uses the code of `main` and checks
 every gate.
 
+`qa-finding.yml` also admits `vilna-hook-relay[bot]`. That App does not exist yet. An App of somebody else with this name
+could not start the workflow, because only the owner installs an App here. The workflow is off by default ([QA hooks](qa-hooks.md)).
+
 Of the separate Apps in the plan only `vilna-release` exists, and it dispatches
-nothing. The bots below are future entries. No guard admits `vilnacrm-app[bot]`,
+nothing. No guard admits `vilnacrm-app[bot]`,
 because its key can still be read in several repositories (#370). Maintainers are always `Kravalg,dmytrocraft`.
 
-| Future workflow | Allowlist |
-| --- | --- |
-| `flag-kill.yml` | `vilna-dispatch[bot]`, `vilna-hook-relay[bot]` + maintainers |
-
-This workflow must call the guard first, and every later job must `needs:` it.
+`flag-kill.yml` admits `vilna-dispatch[bot]` and `vilna-hook-relay[bot]` with the maintainers. Neither App exists yet, and the workflow
+is off by default ([Experiments](experiments.md#kill-an-experiment)).
 
 ## Hook-input rule
 

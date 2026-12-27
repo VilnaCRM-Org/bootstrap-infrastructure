@@ -1,0 +1,17 @@
+# expect-error: vilna-service: kafka.users: crm-service does not begin with a prefix of user-service
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  kafka:
+    enabled: true
+    topics:
+      - {name: user.events.v1, partitions: 3}
+    users:
+      - {name: crm-service, producerByteRate: 10485760, consumerByteRate: 10485760}
+    acls:
+      - {user: user-service, type: topic, name: user.events.v1, pattern: literal, operations: [Write]}
+    sealedUsers:
+      platform: {user-service: AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA}
+      service: {}

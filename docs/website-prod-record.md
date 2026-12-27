@@ -50,7 +50,8 @@ Details in [After the first release](service-release.md#after-the-first-release)
 
 ## The 7-day window
 
-S0.12 needs 7 days without a breach **after the last first serve**, and that is the one of crm. So this window signs
+S0.12 needs 7 days without a breach **after the last first serve**, and that is the one of crm, on 2026-12-25 at 23:38 Asia/Tbilisi
+([time to first serve](time-to-first-serve.md)). So this window signs
 nothing yet. It counts for the P2 exit (S0.10), which names the start date and lists every breach of the website, with its
 fix. A breach before the first serve of crm does not restart a window.
 

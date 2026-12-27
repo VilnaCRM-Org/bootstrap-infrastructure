@@ -51,13 +51,6 @@ app.kubernetes.io/instance: logs
 {{- .Files.Get "files/blocks.yaml" | replace "${ZONE_ID}" .Values.blocks.zoneId -}}
 {{- end -}}
 
-{{- define "logs.gatewayNamespace" -}}
-{{- if not (has .Values.gateway.namespace (list "api-gateway" "api-gateway-test")) -}}
-{{- fail "gateway.namespace must be api-gateway or api-gateway-test" -}}
-{{- end -}}
-{{- .Values.gateway.namespace -}}
-{{- end -}}
-
 {{- define "logs.dns" -}}
 - to:
     - namespaceSelector:

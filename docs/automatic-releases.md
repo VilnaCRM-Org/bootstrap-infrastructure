@@ -151,6 +151,9 @@ jq -n --argjson team "$TEAM_ID" '{
 
    If one of them is wrong, delete the ruleset and stop. Then a person goes on merging the releases.
 
+The kill of an experiment needs two more exceptions, for the flag files. Add them only as
+[Experiments](experiments.md#switch-it-on) says, after its check is required. In the other order the App refuses to merge.
+
 Way back: **first undo step 3 and step 2,** and check that `vilna-release` is gone from the list. Only then delete the
 ruleset `main: code needs a person`. In the other order the key of the App could bring any code to prod.
 
@@ -232,6 +235,7 @@ without any person:
 | Merge a release | No | Yes | Yes, that is the purpose |
 | Merge other code to `main` of `website` | No | **Yes: every open pull request with a green `release / Release shape`.** Anybody can open one, the check passes everything that leaves `release.yaml` alone, and no other check is required | No |
 | **Bring any code to prod** | No | **Yes:** merge it, let `website` build and sign it, write its digest to `deploy/prod` | No |
+| Merge flags for up to 5 percent of the users, a new key for all of them, only after step 3 of [Experiments](experiments.md#switch-it-on) | No | No | Yes ([why](experiments.md#what-the-key-of-the-app-can-do-with-flags)) |
 | Push to `main` directly, delete or rewrite it | No | No | No |
 | Push a commit to an open pull request, which a person then merges with it | Yes | Yes | Yes |
 

@@ -62,7 +62,13 @@ def granted(rules: list[dict[str, Any]]) -> set[tuple[str, str]]:
 
 def rights() -> dict[str, set[tuple[str, str]]]:
     """The rights per namespace, from the pins and the values of the add-on argocd."""
-    (text,) = load("platform/addons/argocd/values.yaml")["argo-cd"]["extraObjects"]
+    texts = load("platform/addons/argocd/values.yaml")["argo-cd"]["extraObjects"]
+    switch = "{{- if .Values.statusPageReader.enabled }}"
+    (text,) = [text for text in texts if text.startswith(switch)]
+    # The only other object is for vmagent (tests/metricsreader_test.yaml there).
+    (other,) = [item for item in texts if item != text]
+    assert other.startswith("{{- if .Values.metricsReader.enabled }}")
+    assert "status-page" not in other
     lines = [line for line in text.splitlines() if not line.startswith("{{")]
     role, binding = yaml.safe_load_all("\n".join(lines))
     assert binding["roleRef"]["name"] == role["metadata"]["name"]
@@ -123,7 +129,9 @@ def test_the_whole_page_is_on_only_in_test() -> None:
         assert pt._dig(base, *path) is False, name
         for env in pt.ENVIRONMENTS:
             values = pt._merge(base, load(f"platform/addons/{name}/values-{env}.yaml"))
-            assert pt._dig(values, *path) is (env == "test"), (name, env)
+            # The mail catcher is off in test too, until a service sends mail.
+            on = env == "test" and "mail-test" not in (name, *path)
+            assert pt._dig(values, *path) is on, (name, env)
 
 
 # ---------------------------------------------------------------------- redaction
@@ -133,42 +141,23 @@ JWT = ".".join(("eyJ" + "hbGciOiJub25lIn0", "eyJ" + "zdWIiOiJ4In0", "c2ln"))
 GITHUB = "gh" + "p_" + "a1" * 18
 
 
+# The program alert-bridge, which writes public issues, runs the same cases.
+CASES = json.loads(
+    (ROOT / "tests/fixtures/redaction/cases.json").read_text(encoding="utf-8")
+)
+SAMPLES = {"<jwt>": JWT, "<github>": GITHUB, "<run>": "Ab1+" * 12}
+
+
+def sample(text: str) -> str:
+    """Put the made-up credentials in; in the file a secret scan would stop at them."""
+    for name, value in SAMPLES.items():
+        text = text.replace(name, value)
+    return text
+
+
 @pytest.mark.parametrize(
     ("line", "hidden"),
-    [
-        (r"{\"password\":\"hunter2 x\",\"a\":1}", "hunter2 x"),
-        (r"{\\\"api_key\\\":\\\"hunter2\\\"}", "hunter2"),
-        (r'{"password":"hun\"ter2","a":1}', "ter2"),
-        (r"{\"password\":\"hun\\\"ter2\"}", "ter2"),
-        (r"{\"Cookie\":\"sid=hunter2; b=c\"}", "hunter2"),
-        (r"{\"authorization\": \"Custom hunter2\"}", "hunter2"),
-        ('"tokens": ["hunter2", "b"]', "hunter2"),
-        ('secret="never closed hunter2', "hunter2"),
-        (f"key {'Ab1+' * 12} in a line", "Ab1+Ab1+"),
-        (f"got {JWT} from it", JWT),
-        (rf"line\n{JWT}", JWT),
-        (f"clone with {GITHUB}", GITHUB),
-        ("Authorization: Bearer abcdefghijkl", "abcdefghijkl"),
-        ("sent bearer abcdefghijkl now", "abcdefghijkl"),
-        ("pass\x1b[0mword=hunter2", "hunter2"),
-        ('{"set-cookie":"sid=abc; Path=/"}', "sid=abc"),
-        ("DB_PASSWORD=hunter2 started", "hunter2"),
-        ('{"apiKey": "k-1 2"}', "k-1 2"),
-        ("tunnel-token: 'x y'", "x y"),
-        ("redis://user:pw@host/0", "user:pw"),
-        ("GET /reset?mail=a&code=77 200", "code=77"),
-        ("mail to jane.doe+x@example.org failed", "jane.doe"),
-        ("secret-init=hunter2", "hunter2"),
-        ("client-secret-init: hunter2", "hunter2"),
-        ("SECRET-INIT: hunter2", "hunter2"),
-        ("my-argocd-redis-secret-init: hunter2", "hunter2"),
-        ("secret-init:hunter2", "hunter2"),
-        ('"secret-init": "hunter2"', "hunter2"),
-        ("secret-init-value: hunter2", "hunter2"),
-        ("client_secret: hunter2", "hunter2"),
-        ("client 203.0.113.9 and 8.8.8.8", "8.8.8.8"),
-        ("client 2606:4700::1111 said", "2606:4700::1111"),
-    ],
+    [(sample(case["line"]), sample(case["hidden"])) for case in CASES],
 )
 def test_clean_hides_credentials_and_people(line: str, hidden: str) -> None:
     assert hidden in line

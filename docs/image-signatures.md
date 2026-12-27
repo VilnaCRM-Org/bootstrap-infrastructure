@@ -15,11 +15,11 @@ one of these policies:
 | Policy | Images | Must have |
 |---|---|---|
 | `vilna-<service>` | `ghcr.io/vilnacrm-org/<service>` | The keyless build provenance of `service-publish.yml`, from a push to `main` of `VilnaCRM-Org/<service>` |
-| `vilna-exemptions` | Exactly the digests in `exemptions` | Nothing. These are images of others, today only k6 for the synthetic load |
+| `vilna-exemptions` | Exactly the digests in `exemptions` | Nothing. These are images of others: k6 for the synthetic load, and in test Schemathesis for the contract test of a service |
 
 Any other image has no policy and gets the same treatment as a missing signature. The list
-of services must equal the tenants, and the exemptions must equal `images.load` of the
-add-on `admission-policies` (`tests/unit/test_signature_policy.py`).
+of services must equal the tenants, and the exemptions must equal `images.load`, in test also
+`images.services`, of the add-on `admission-policies` (`tests/unit/test_signature_policy.py`).
 
 ## Why it reads the provenance
 
@@ -76,7 +76,8 @@ service with a private image would need more: its pull Secret is not readable.
 Each step is a pull request of its own, first in test and later in prod.
 
 1. `policy-controller.enabled: true` in `platform/addons/namespaces/values-<env>.yaml`.
-2. `enabled: true` in `platform/addons/policy-controller/values-<env>.yaml`, with `mode: warn`.
+2. `enabled: true` in `platform/addons/policy-controller/values-<env>.yaml`, with `mode: warn`, and
+   a share of the memory plan in `SHARES` of `scripts/platform_budget.py`, or the budget check fails.
    The policies need the definitions first, so Argo CD applies them in a second wave.
 3. Release a service and run its synthetic load. The log of the controller must show no
    `failed policy` for a real image.

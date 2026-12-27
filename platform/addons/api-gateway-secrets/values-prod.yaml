@@ -1,0 +1,3 @@
+# Off until the owner has decided (docs/backend-launch.md, "Decision: secrets of the gateway").
+enabled: false
+gatewayNamespace: api-gateway

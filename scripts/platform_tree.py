@@ -26,7 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -119,7 +119,18 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
             ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
         }
     ),
+    "databases": frozenset(
+        {
+            CLUSTER_KIND_CRD,
+            CLUSTER_KIND_ROLE,
+            CLUSTER_KIND_BINDING,
+            ("admissionregistration.k8s.io", "MutatingWebhookConfiguration"),
+            ("admissionregistration.k8s.io", "ValidatingWebhookConfiguration"),
+        }
+    ),
     "sealed-secrets": frozenset({CLUSTER_KIND_CRD}),
+    # Only to ask whose token a service has sent (tokenreviews).
+    "api-gateway-access": frozenset({CLUSTER_KIND_ROLE, CLUSTER_KIND_BINDING}),
     "policy-controller": frozenset(
         {
             CLUSTER_KIND_CRD,
@@ -141,39 +152,111 @@ ADDON_CLUSTER_KINDS: dict[str, frozenset[tuple[str, str]]] = {
         }
     ),
 }
+# The add-ons with an Argo Rollouts controller, and the one service whose Rollouts each
+# runs: v1.10.2 watches one namespace or all of them.
+ROLLOUTS_SERVICES: dict[str, str] = {
+    "argo-rollouts": "website",
+    "argo-rollouts-api-gateway": "api-gateway",
+    "argo-rollouts-core-service": "core-service",
+    "argo-rollouts-crm": "crm",
+    "argo-rollouts-notification-service": "notification-service",
+    "argo-rollouts-user-service": "user-service",
+}
+# Services that need a Secret and that the edge does not serve. The gateway is missing
+# on purpose: Traefik reads every Secret of its namespaces (ADR-52).
+SEALED_SERVICES = ("core-service", "notification-service", "user-service")
 # Local add-ons that run no pod, so their pin has no image (PT009).
-ADDONS_WITHOUT_IMAGE = frozenset({"namespaces", "admission-policies"})
-# Extra destination namespaces per add-on dir (reviewed policy). `argo-rollouts`
-# and `argo-rollouts-crm` each write one Role and RoleBinding in the namespace whose
-# Rollouts they run.
+ADDONS_WITHOUT_IMAGE = frozenset(
+    {"namespaces", "admission-policies", "api-gateway-access", "api-gateway-secrets"}
+)
+# Extra destination namespaces per add-on dir (reviewed policy). Each controller of
+# ROLLOUTS_SERVICES writes one Role and RoleBinding in the namespace whose Rollouts it
+# runs.
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
-# those that it reports on (its Role in `argocd` is part of the add-on `argocd`).
-# `sealed-secrets` reads its key in `kube-system` and unseals in the two others, and
-# `replicator` writes its copies in `edge`.
+# those that it reports on (their Roles in `argocd` are part of the add-on `argocd`).
+# `api-gateway-access` writes the rights of the gateway in its own namespaces and in
+# those of the services behind it.
+# `databases` puts one sealed password into those of user-service
+# (ADDON_FOREIGN_OBJECTS).
+# `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
+# `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
+# namespace only in test (TEST_NAMESPACE_ADDONS).
 ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
-    "argo-rollouts": ("website", "website-test"),
-    "argo-rollouts-crm": ("crm", "crm-test"),
+    **{
+        addon: (service, f"{service}-test")
+        for addon, service in ROLLOUTS_SERVICES.items()
+    },
+    "api-gateway-access": (
+        "api-gateway",
+        "api-gateway-test",
+        *(
+            f"{service}{suffix}"
+            for service in SEALED_SERVICES
+            for suffix in ("", "-test")
+        ),
+    ),
+    "databases": ("user-service", "user-service-test"),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
         "cert-manager",
+        "cloudflared",
         "crm",
         "crm-test",
+        "databases",
         "edge",
+        "kafka",
+        "kafka-test",
+        "valkey",
+        "valkey-test",
         "website",
         "website-test",
     ),
+    "kafka": ("kafka-test",),
     "replicator": ("edge",),
-    "sealed-secrets": ("kube-system", "cert-manager", "observability"),
+    "sealed-secrets": (
+        "kube-system",
+        "cert-manager",
+        "databases",
+        "observability",
+        *(
+            f"{service}{suffix}"
+            for service in SEALED_SERVICES
+            for suffix in ("", "-test")
+        ),
+    ),
     "status-page": ("crm-test", "edge", "holding-page", "website-test"),
+    "valkey": ("valkey-test",),
 }
+# The only objects besides RBAC that an add-on may write outside its own namespace
+# (PT015). platform/rbac/<dir>.yaml pins the spec of a NetworkPolicy.
+ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
+    # The way of the gateway to the API server.
+    "api-gateway-access": frozenset(
+        {
+            "NetworkPolicy/api-gateway/egress-api-server",
+            "NetworkPolicy/api-gateway-test/egress-api-server",
+        }
+    ),
+    "databases": frozenset(
+        {
+            "SealedSecret/user-service/pg-role-users",
+            "SealedSecret/user-service-test/pg-role-users",
+        }
+    ),
+}
+# Add-ons that write into `<dir>-test` in test, because platform/tenancy sends the pods
+# of `<service>-test` there. In every other environment they write into `<dir>`.
+TEST_NAMESPACE_ADDONS = frozenset({"kafka", "valkey"})
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
-    "argo-rollouts",
-    "argo-rollouts-crm",
+    *ROLLOUTS_SERVICES,
+    "api-gateway-access",
+    "api-gateway-secrets",
     "cert-manager",
     "cluster-view",
+    "databases",
     "edge",
     "observability",
     "policy-controller",
@@ -183,12 +266,15 @@ RBAC_PINNED = (
 )
 RBAC_GROUP = "rbac.authorization.k8s.io"
 RBAC_FIELDS = ("rules", "aggregationRule", "roleRef", "subjects")
-# PT017: only the test cluster may have the status page and the uptime page. Each entry
-# is an add-on and the switch in its values that must stay off in prod.
+# PT017: only the test cluster may have the status page, the uptime page and the mail
+# catcher. Each entry is an add-on and the switch in its values that must stay off in
+# prod.
 TEST_ONLY_SWITCHES = (
     ("argocd", ("argo-cd", "statusPageReader", "enabled")),
     ("cloudflared", ("statusPage", "enabled")),
     ("cloudflared", ("uptimePage", "enabled")),
+    ("mail-test", ("enabled",)),
+    ("namespaces", ("namespaces", "mail-test", "enabled")),
     ("namespaces", ("namespaces", "status-page", "enabled")),
     ("namespaces", ("namespaces", "uptime-page", "enabled")),
     ("status-page", ("enabled",)),
@@ -196,6 +282,11 @@ TEST_ONLY_SWITCHES = (
 )
 # FR-50: the only CRDs of the Prometheus operator, and the one add-on with them.
 MONITORING_CRDS_ADDON = "monitoring-crds"
+# A HorizontalPodAutoscaler (autoscaling/v2) adds pods, not nodes, and is allowed.
+NODE_AUTOSCALER = re.compile(
+    r"(?im)^(?:[^#\n]*\bimage:|apiVersion:)\s*[\"']?"
+    r"(\S*(?:autoscaler|karpenter|autoscaling\.k8s\.io)[^\s\"']*)"
+)
 MONITORING_GROUP = "monitoring.coreos.com"
 MONITORING_PLURALS = ("prometheusrules", "servicemonitors")
 OBSERVABILITY_ADDON = "observability"
@@ -206,6 +297,9 @@ SCRAPE_EXPRESSION = (
     'count(up{job="victoria-metrics-operator"} == 1)'
     ' and count(up{job="kube-state-metrics"} == 1)'
     ' and count(up{job="argo-rollouts-metrics"} == 1)'
+    ' and count(up{job="argocd-application-controller-metrics"} == 1)'
+    ' and count(argocd_app_info{namespace="observability"})'
+    ' and count(up{job="node-exporter"} == 1)'
     ' and count(ALERTS{alertname="AlertsReachNobody"} == 1)'
 )
 SCRAPE_QUERY = (
@@ -300,7 +394,9 @@ ARGOCD_VALUES: dict[tuple[str, ...], object] = {
     ("configs", "cm", "admin.enabled"): "false",
     ("crds", "install"): True,
     ("crds", "keep"): True,
-    ("crds", "annotations", "argocd.argoproj.io/sync-options"): "Delete=false",
+    ("crds", "annotations", "argocd.argoproj.io/sync-options"): (
+        "Prune=false,Delete=false"
+    ),
 }
 PRIORITY_FILE = f"{ADDONS_DIR}/{SELF_ADDON}/templates/priorityclasses.yaml"
 PLATFORM_PRIORITY = "vilna-platform"
@@ -388,21 +484,33 @@ _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Any mention of Argo CD in a local add-on template (not parsed as YAML: PT012).
 _ARGO_TEXT = re.compile(r"argoproj\.io|\b(?:AppProject|ApplicationSet|Application)\b")
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# PT012 lets four files name the API group of Argo CD and the Rollouts, and only as the
-# apiGroups of a rule; PT015 pins the resources and verbs of these rules. The fifth may
-# name the label that Argo Rollouts sets on the pods of an analysis Job.
-ARGO_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts/templates/rbac.yaml"
-CRM_RBAC_FILE = f"{ADDONS_DIR}/argo-rollouts-crm/templates/rbac.yaml"
+# PT012 lets the files with the Roles of the controllers and of the two readers name the
+# API group of the Rollouts CRDs, and only as the apiGroups of a rule; PT015 pins the
+# resources and verbs of these rules. The three Job policies may name the label that
+# Argo Rollouts sets on the pods of an analysis Job, the policy of the
+# data the annotation with the sync options, and the policy of Kafka the annotation by
+# which it tells who writes into its namespaces.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
+SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
+ROUTE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/route-jobs.yaml"
+_ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
+STATEFUL_FILE = f"{ADDONS_DIR}/admission-policies/templates/stateful-delete.yaml"
+KAFKA_TENANT_FILE = f"{ADDONS_DIR}/admission-policies/templates/kafka-tenant.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
 _ARGO_EXEMPT = {
-    ARGO_RBAC_FILE: _ARGO_RBAC_GROUP,
-    CRM_RBAC_FILE: _ARGO_RBAC_GROUP,
+    **{
+        f"{ADDONS_DIR}/{addon}/templates/rbac.yaml": _ARGO_RBAC_GROUP
+        for addon in ROLLOUTS_SERVICES
+    },
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
-    LOAD_JOBS_FILE: re.compile(r"'analysisrun\.argoproj\.io/uid'"),
+    LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
+    SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
+    ROUTE_JOBS_FILE: _ARGO_RUN_LABEL,
+    STATEFUL_FILE: re.compile(r"'argocd\.argoproj\.io/sync-options'"),
+    KAFKA_TENANT_FILE: re.compile(r"'argocd\.argoproj\.io/tracking-id'"),
 }
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -1006,7 +1114,7 @@ def _values(ck: Checker, name: str, env: str = "") -> dict[Any, Any]:
 
 
 def _check_test_only(ck: Checker) -> None:
-    """PT017: prod keeps every part of the two pages off, with a literal false."""
+    """PT017: prod keeps every part of a test-only add-on off, with a literal false."""
     for name, path in TEST_ONLY_SWITCHES:
         merged = _merge(_values(ck, name), _values(ck, name, "prod"))
         parent = _dig(merged, *path[:-1])
@@ -1014,7 +1122,7 @@ def _check_test_only(ck: Checker) -> None:
         # A missing switch is off in the chart; a null or a 0 is no reviewed "off".
         if switches.get(path[-1], False) is not False:
             file = f"{ADDONS_DIR}/{name}/values-prod.yaml"
-            message = "must stay false: this page is only for the test cluster"
+            message = "must stay false: this part is only for the test cluster"
             ck.add("PT017", file, ".".join(path), message)
 
 
@@ -1549,6 +1657,14 @@ def monitoring_crd_problem(addon: str, rendered: str) -> str | None:
     return f"{MONITORING_GROUP} CRDs must be exactly {want}, got {got}"
 
 
+def node_autoscaler_problem(rendered: str) -> str | None:
+    """Why one render brings a node autoscaler: a grown cluster is a stack change."""
+    found = NODE_AUTOSCALER.search(rendered)
+    if not found:
+        return None
+    return f"node autoscaler {found[1]}: docs/runbooks/grow-rule.md is the only way"
+
+
 def _check_root(ck: Checker) -> None:
     for env in ENVIRONMENTS:
         _check_root_application(ck, env)
@@ -1908,14 +2024,22 @@ def _helm_template(argv: list[str], runner: Runner) -> str:
 
 
 def render_enabled_addon(
-    root: Path, name: str, env: str, helm: str, runner: Runner
+    root: Path,
+    name: str,
+    env: str,
+    helm: str,
+    runner: Runner,
+    extra: Sequence[Path] = (),
 ) -> str:
-    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed."""
+    """Render one add-on with ``enabled: true`` and its CRDs, whatever is committed.
+
+    ``extra`` are more values files, for tests of what no environment uses yet.
+    """
     chart = root / ADDONS_DIR / name
     argv = [helm, "template", name, str(chart), "--namespace", name]
     argv += ["--include-crds"]
-    for file in ("values.yaml", f"values-{env}.yaml"):
-        argv += ["--values", str(chart / file)]
+    for file in (chart / "values.yaml", chart / f"values-{env}.yaml", *extra):
+        argv += ["--values", str(file)]
     argv += ["--set", "enabled=true"]
     return _helm_template(argv, runner)
 
@@ -2945,18 +3069,26 @@ def _render_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     return findings
 
 
-def _monitoring_crd_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
-    """PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two."""
+def _addon_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
+    """PT016 and PT018 on every add-on, rendered as test and prod.
+
+    PT016: only ``monitoring-crds`` ships Prometheus operator CRDs, and only two.
+    PT018: no add-on brings a node autoscaler.
+    """
     findings = []
     for name in _addon_dirs(root):
         for env in ("test", "prod"):
             rendered = render_enabled_addon(root, name, env, helm, runner)
-            message = monitoring_crd_problem(name, rendered)
-            if message:
-                where = f"render[{env}]"
-                findings.append(
-                    Finding("PT016", f"{ADDONS_DIR}/{name}", where, message)
-                )
+            problems = {
+                "PT016": monitoring_crd_problem(name, rendered),
+                "PT018": node_autoscaler_problem(rendered),
+            }
+            where = f"render[{env}]"
+            findings += [
+                Finding(rule, f"{ADDONS_DIR}/{name}", where, message)
+                for rule, message in problems.items()
+                if message
+            ]
     return findings
 
 
@@ -2986,28 +3118,54 @@ def _rendered_objects(
     return list(_objects(_yaml().safe_load_all(rendered)))
 
 
-def _foreign_objects(docs: Iterable[Any], namespace: str) -> list[str]:
-    """Return the objects outside the add-on's own namespace that are not RBAC."""
+def _foreign_objects(docs: Iterable[Any], namespace: str, home: str) -> list[str]:
+    """Return the objects outside ``home`` that are not RBAC.
+
+    Argo CD writes an object without a namespace into ``namespace``.
+    """
     found = []
     for doc in docs:
         where = _dig(doc, "metadata", "namespace") or namespace
         rbac = str(doc.get("apiVersion")).startswith(f"{RBAC_GROUP}/")
-        if where != namespace and not rbac:
+        if where != home and not rbac:
             found.append(f"{doc.get('kind')}/{where}/{_dig(doc, 'metadata', 'name')}")
     return sorted(found)
 
 
-def _pinned_problems(docs: Sequence[Any], reviewed: Any, name: str) -> list[str]:
-    """Why the rendered objects of an add-on break its RBAC pins (PT015)."""
-    got, want = _rbac_objects(docs, name), _rbac_objects(reviewed or [], name)
+def _foreign_policies(
+    docs: Iterable[Any], allowed: Collection[str]
+) -> dict[tuple[str, ...], Any]:
+    """Return the specs of the allowed NetworkPolicies, which are pinned like RBAC."""
+    found: dict[tuple[str, ...], list[Any]] = {}
+    for doc in _objects(docs):
+        meta = doc.get("metadata") or {}
+        key = (str(doc.get("kind")), str(meta.get("namespace")), str(meta.get("name")))
+        if doc.get("kind") == "NetworkPolicy" and "/".join(key) in allowed:
+            found.setdefault(key, []).append(doc.get("spec"))
+    return found
+
+
+def _pinned_problems(
+    docs: Sequence[Any], reviewed: Any, name: str, home: str
+) -> list[str]:
+    """Why the rendered objects of an add-on break its pins (PT015).
+
+    ``home`` is the only namespace that may hold objects that are not RBAC, except for
+    those of ``ADDON_FOREIGN_OBJECTS``.
+    """
+    allowed = ADDON_FOREIGN_OBJECTS.get(name, frozenset())
+    got, want = (
+        _rbac_objects(items, name) | _foreign_policies(items, allowed)
+        for items in (docs, reviewed or [])
+    )
     keys = got.keys() | want.keys()
     changed = {key for key in keys if got.get(key) != want.get(key)}
     problems = [
         f"{'/'.join(filter(None, key))} differs from the render"
         for key in sorted(changed)
     ]
-    for item in _foreign_objects(docs, name):
-        problems.append(f"{item} is not allowed outside the namespace {name}")
+    for item in (i for i in _foreign_objects(docs, name, home) if i not in allowed):
+        problems.append(f"{item} is not allowed outside the namespace {home}")
     return problems
 
 
@@ -3027,7 +3185,9 @@ def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
         reviewed = _load_yaml_file(root / rel)
         for env in ENVIRONMENTS:
             docs = _rendered_objects(root, name, env, helm, runner)
-            for message in _pinned_problems(docs, reviewed.get(env), name):
+            test = env == "test" and name in TEST_NAMESPACE_ADDONS
+            home = f"{name}-test" if test else name
+            for message in _pinned_problems(docs, reviewed.get(env), name, home):
                 findings.append(Finding("PT015", rel, env, message))
     return findings
 
@@ -3039,7 +3199,7 @@ def _cmd_check(args: argparse.Namespace, deps: Deps) -> int:
             raise UsageError(f"--helm {args.helm} is not a file")
         findings += _render_findings(Path(args.root), args.helm, deps.runner)
         findings += _rbac_findings(Path(args.root), args.helm, deps.runner)
-        findings += _monitoring_crd_findings(Path(args.root), args.helm, deps.runner)
+        findings += _addon_findings(Path(args.root), args.helm, deps.runner)
     for item in findings:
         print(item.render(), file=sys.stderr)
     return 1 if findings else 0

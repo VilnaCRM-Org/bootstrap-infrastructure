@@ -11,7 +11,7 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | Story | Criterion | State | What is there, what is missing | Memory per node |
 | --- | --- | --- | --- | --- |
 | S9.3 logs | line with trace id searchable | prepared | chart `charts/platform-logs`, tested in a local k3s. To turn it on, the add-on `namespaces` first needs a reviewed exception for the Pod Security level (proposal 9). System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
-| | from the text of the story: the store takes the push of the API gateway | partly | network rule `gateway.enabled`, off; a push and a query of its form worked with the store (M). Needs changes in api-gateway-service and an egress class (`docs/edge-and-logs.md`, "Let the API gateway in") | not measured under its load |
+| | from the text of the story: the store takes the push of the API gateway | partly | the owner decided against the push. Network rule `gateway.enabled` for the reading of `iam-control` in test, off; a query of its form worked with the store (M). Needs changes in api-gateway-service (`docs/edge-and-logs.md`, "Let the API gateway read") | not measured under its load |
 | | Vector down: pods go on, alert | prepared | pod kept running, lines caught up, also from a rotated file; alert rule tested, but no alert reaches a person yet (`docs/observability.md`) | Vector 60 MiB, 171 in a burst (M), every node |
 | S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |
 | | sign-up and sign-in not blocked | partly | a set of addresses of visitors, sign-in and sign-up passes the own rule in a unit test, and the rule never reads a body; the run of the e2e suite needs the backend | 0 |
@@ -34,14 +34,14 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | S36.13 buckets | delete denied inside the period | partly | locks of 400 and 30 days in code since S1.5. They stop every token for objects, but a holder of the account-wide R2 admin token can remove a lock, so "including an administrator" cannot be met on R2; the delete attempt is an owner step in prod (`docs/r2-buckets.md`), because the test stack has no locked bucket | 0 |
 | | plan shows period and token scope | partly | period yes; the token is made by hand | 0 |
 | | shorter period fails the check | met | the pre-apply guard allows only the exact period | 0 |
-| S36.15 archive | each kind in the bucket, counts equal | partly | edge, block, gateway, auth and audit prepared; 500 of 500 edge and 927 of 927 audit lines against a local S3 server. user-service still has to write its lines (S14.18) by the contract in `docs/edge-and-logs.md`. The gateway sends its decisions to the store, not through the collector, so they do not reach the bucket yet (S16.15). Needs a token right (below) | inside Vector |
+| S36.15 archive | each kind in the bucket, counts equal | partly | edge, block, gateway, auth and audit prepared; 500 of 500 edge and 927 of 927 audit lines against a local S3 server. user-service still has to write its lines (S14.18) by the contract in `docs/edge-and-logs.md`. The gateway must write its decisions to its own output (S16.15, proposal 13); today it does not. Needs a token right (below) | inside Vector |
 | | bucket away: queue on disk, alert | prepared | 2000 of 2000 lines after an outage and a restart; alert tested | 0; up to 512 MiB of disk |
 | | line from a year ago can be found | prepared | runbook tried with made-up lines | 0 |
 | S36.16 audit | secret read gives a line | prepared, with less content than the story asks (proposal 8) | tried in k3s v1.34.13; in the bucket only after S36.15 is on | 0 seen (M) |
 | | first boot twice: no change | prepared | the user data holds the whole policy file and no time or random value, so a second run writes the same; not tried on a node | 0 |
 | | too much volume fails the check | prepared | files are capped at 250 MB; alert at 40 MB an hour | 0 |
-| S36.43 PostgreSQL | role change gives a line | open | [contract](postgres-logging-contract.md) for pull request 905; needs an image with pgaudit (decision 11) | no difference seen (M) |
-| | statement above 500 ms is logged | open | contract; 905 has 1 second today | 0 |
+| S36.43 PostgreSQL | role change gives a line | part | the add-on `databases` logs it with `log_statement: ddl`; without the password only when nobody writes one into a statement ([contract](postgres-logging-contract.md), decision 11) | no difference seen (M) |
+| | statement above 500 ms is logged | prepared | the add-on `databases` sets 500 ms; the route of the collector is open | 0 |
 
 Turned on in prod with three servers, the logs request 352 MiB in the whole cluster (3 x 64 for
 Vector, 96 for the store, 64 for the reader of the blocks) and may use up to 1152 MiB. In test
@@ -102,17 +102,19 @@ existing token gets a new right. The names of the rights are those of the dashbo
 10. **S9.3: no system logs for now.** The architecture names the logs of k3s and of the node. They
    are in journald, which needs a further directory of the node, and nothing has asked for them.
    The audit log covers who changed what.
-11. **S36.43: use the `standard` image of PostgreSQL in 905.** Only it has pgaudit, and without
-    pgaudit a role change is either not logged or logged with its password. It costs about 0.6 GB
+11. **S36.43: use the `standard` image of PostgreSQL.** Only it has pgaudit, and without
+    pgaudit a role change is either not logged or logged with its password. Today it is logged, and
+    [Databases](../../docs/databases.md#audit-log) forbids a password in a statement. It costs about 0.6 GB
     of disk on each node with a database.
 12. **S14.18: keep only the network of the source address.** The story asks for the address, and
     the rule for our logs is that none holds a full address of a visitor.
-13. **S9.3, S16.15: only the API gateway may push to the store**, with a network rule that is off
-    now. It can then read and write every line there, because the store has no login. By
-    writing a lot it can also push out the oldest day or overload the store. The other way
-    is a small proxy with a login in front of the store, one more program on a node. Recommended:
-    the rule alone, because the lines are kept for 2 to 3 days and the archive does not come from
-    the store. If S16.15 chooses an export from the store, decide this again.
+13. **S9.3, S16.15: how the API gateway uses the store. Decided on 2026-12-26:** it does not push. It writes to
+    its own output, and only `iam-control` reads: in test directly, with a network rule that is off now, in prod
+    only through a small proxy with a login, which does not exist yet.
     Every other program writes to its own output.
-14. **S16.15: the gateway shortens the address of the visitor before it sends a decision**, and does
-    so before the edge passes that address on.
+14. **S16.15: settled by proposal 13.** The collector shortens the address of the visitor in the
+    decisions of the gateway, so the gateway writes the full one, by the contract.
+15. **S36.8 against S37.15: the tests are limited like everybody.** S37.15 wants no rate limit for
+    requests with a QA token. A rate limit of the Free plan may look at the path only, so it cannot
+    see the token. Recommended: accept the limit for the tests, because 333 requests in
+    10 seconds from one address should be more than they need; it is an estimate, nobody has measured the load suite. The other way is to leave `rateLimit` off.

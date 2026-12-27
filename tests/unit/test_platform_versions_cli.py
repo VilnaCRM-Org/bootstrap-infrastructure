@@ -580,6 +580,23 @@ def test_u34_unpinned_or_unlisted_rendered_images_fail_pv020(
     assert "PV020" in err and image in err
 
 
+@pytest.mark.parametrize(
+    ("image", "code"), [(IMAGE_REF, 0), ("ghcr.io/x/postgresql:19.0", 1)]
+)
+def test_the_image_of_a_database_cluster_must_be_pinned(
+    tmp_path: Path, image: str, code: int
+) -> None:
+    root = make_repo(tmp_path)
+    runner = FakeRunner()
+    runner.helm_stdout = (
+        "apiVersion: postgresql.cnpg.io/v1\nkind: Cluster\n"
+        f"spec:\n  imageName: {image}\n"
+    )
+    argv = ["render", "--pins", fixture_pins(root), "--out", str(tmp_path / "o")]
+    argv += ["--repo-root", str(root)]
+    assert run_main(argv, runner=runner) == code
+
+
 def test_u34_pinned_image_in_a_list_kind_passes(tmp_path: Path) -> None:
     root = make_repo(tmp_path)
     runner = FakeRunner()
@@ -1225,6 +1242,25 @@ def test_install_only_a_subset_downloads_nothing_else(tmp_path: Path) -> None:
     assert _install_only(tmp_path, pins, opener, " kubectl , kubectl") == 0
     assert [call[0] for call in opener.calls] == [KUBECTL_URL]
     assert sorted(p.name for p in (tmp_path / "tools/bin").iterdir()) == ["kubectl"]
+
+
+@pytest.mark.parametrize(
+    ("arch", "machine"), [("linux-amd64", "x86_64"), ("linux-arm64", "arm64")]
+)
+def test_tilt_has_its_own_name_for_the_architecture(arch: str, machine: str) -> None:
+    assert pv.parse_only("tilt") == ("tilt",)
+    urls: list[str] = []
+
+    def opener(url: str, _timeout: int) -> bytes:
+        urls.append(url)
+        return b"tilt"
+
+    digest = hashlib.sha256(b"tilt").hexdigest()
+    deps = pv.Deps(lambda: TODAY, FakeRunner(), opener)
+    pin = {"version": "1.2.3", "sha256": {arch: digest}}
+    assert pv._download_verified("tilt", pin, arch, deps) == b"tilt"
+    release = "https://github.com/tilt-dev/tilt/releases/download/v1.2.3"
+    assert urls == [f"{release}/tilt.1.2.3.linux.{machine}.tar.gz"]
 
 
 def test_install_only_kubectl_uses_os_and_arch_path_segments_on_arm64(
@@ -2006,3 +2042,46 @@ def test_ci_reports_pv015_in_the_check_stage(tmp_path: Path) -> None:
     assert _ci(root, out, FakeRunner(), None) == 1
     findings = _report(out)["findings"]
     assert {item["rule"] for item in findings} == {"PV015"}
+
+
+@pytest.mark.parametrize(
+    ("machine", "arch", "bits"),
+    [("x86_64", "linux-amd64", "64bit"), ("aarch64", "linux-arm64", "ARM64")],
+)
+def test_install_tools_installs_trivy_only_when_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine: str, arch: str, bits: str
+) -> None:
+    monkeypatch.setattr(pv, "_machine", lambda: machine)
+    blob = make_tarball("trivy", b"scanner")
+    pins = tmp_path / "versions.yaml"
+    digest = hashlib.sha256(blob).hexdigest()
+    pins.write_text(
+        yaml.safe_dump(
+            {"tools": {"trivy": {"version": "1.2.3", "sha256": {arch: digest}}}}
+        )
+    )
+    monkeypatch.setattr(pv, "_tool_pins", lambda *_a: load_yaml(pins)["tools"])
+    url = (
+        "https://github.com/aquasecurity/trivy/releases/download/v1.2.3/"
+        f"trivy_1.2.3_Linux-{bits}.tar.gz"
+    )
+    deps = pv.Deps(lambda: TODAY, FakeRunner(), FakeOpener({url: blob}))
+    pv.install_tools(pins, tmp_path / "t", deps, pv.parse_only("trivy"))
+    assert (tmp_path / "t/bin/trivy").read_bytes() == b"scanner"
+    assert "trivy" not in pv.DEFAULT_INSTALL_TOOLS
+
+
+def load_yaml(path: Path) -> dict[str, dict[str, object]]:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def test_the_script_runs_isolated_like_the_publish_workflows() -> None:
+    """``python3 -I`` hides scripts/, so the script may import no module of it."""
+    script = ROOT / "scripts/platform_versions.py"
+    result = subprocess.run(
+        [sys.executable, "-I", str(script), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

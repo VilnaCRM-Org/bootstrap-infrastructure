@@ -1,0 +1,17 @@
+# What notification-service declares: it has no topic of its own and reads two others.
+vilna-service:
+  name: notification-service
+  image:
+    repository: ghcr.io/vilnacrm-org/notification-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  kafka:
+    enabled: true
+    users:
+      - {name: notification-service, producerByteRate: 1048576, consumerByteRate: 10485760}
+    acls:
+      - {user: notification-service, type: topic, name: notifications, pattern: literal, operations: [Read, Describe]}
+      - {user: notification-service, type: topic, name: iam.events.v1, pattern: literal, operations: [Read, Describe]}
+      - {user: notification-service, type: group, name: notification-history, pattern: literal, operations: [Read]}
+    sealedUsers:
+      platform: {notification-service: AgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA}
+      service: {}

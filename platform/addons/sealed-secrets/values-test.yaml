@@ -3,3 +3,12 @@ enabled: false
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
+# The base list and the backend services, which the tenancy creates. The gateway is missing
+# on purpose (docs/backend-launch.md, "Decision: secrets of the gateway").
+sealed-secrets:
+  additionalNamespaces:
+    - cert-manager
+    - observability
+    - core-service-test
+    - notification-service-test
+    - user-service-test

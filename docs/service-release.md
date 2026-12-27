@@ -87,8 +87,8 @@ A release is refused unless every commit of `main` up to it is one of these:
 | Commit | Accepted when |
 | --- | --- |
 | Merge of a pull request to `main` | A person whom `MERGERS` of `scripts/_release_origin.py` names for this service merged it, and not through auto-merge. An approval is not required |
-| Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the `version` line of `package.json`; every other byte stays the same |
-| Merge by `vilna-release` | It changes only `deploy/chart/release.yaml` |
+| Push by `vilnacrm-app` | The push has exactly this commit, and it changes only the text of `CHANGELOG.md` and the version; every other byte stays the same. The version is the `version` line of `package.json`, or for a Rust service the one of the workspace in `Cargo.toml` and of its own packages in `Cargo.lock` |
+| Merge by `vilna-release` | It changes only `deploy/chart/release.yaml`, or a flag file `deploy/flags/<env>.yaml` ([kill](experiments.md#kill-an-experiment)) |
 
 The check starts at the release that `deploy/prod` names, because that history was already checked and only
 `vilna-release` can write the branch. It does so only when GitHub reports the rules against creating, updating, deleting
@@ -140,9 +140,12 @@ The release passes when all of these are true:
 | Its commit is on `main`, and newer than everything that was ever on `deploy/prod`, also than what was rolled back | GitHub |
 | Test serves it now, and has for 2 hours without an unhealthy answer, another commit or a pause of more than 60 minutes. Any of these starts the time again. [The first promotion](#the-first-promotion) needs only 30 minutes | The observations |
 | Test served another commit before it. Argo Rollouts compares a canary with the stable version, and skips the analysis when there is none | The observations |
-| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible) and of at most 40 minutes, in test **and** in prod | The chart at the released commit in Git |
+| The chart pins `vilna-service` 0.6.0 or newer and has `analysis.enabled`, `canary.trafficRouting.enabled`, a positive `analysis.minRequestRate` and `canary.steps` with no weight above 80 (a paused canary must stay visible) and of at most 40 minutes (with a [shadow canary](shadow-canary.md) its time counts too), in test **and** in prod | The chart at the released commit in Git |
 | `main` names one artifact for the commit, not two | `release.yaml` history |
 | [Who may merge released code](#who-may-merge-released-code), and all signatures and attestations | GitHub, registry |
+
+The owner can add two gates that are off today, the suites against test and the cross-service suite: see
+[Test gates](test-gates.md).
 
 A release that fails a check of the last row stops the run with an error. The other gates only wait. When nothing but the
 soak is missing, the same run looks again every 15 minutes. It ends at once when time alone cannot help: a hold, a
@@ -331,6 +334,7 @@ that is not wanted. If a promotion writes at the same moment, one of the two fai
 | Does not touch `deploy/chart/release.yaml` | Passes |
 | Adds the file as the placeholder of a new service | Passes |
 | Opened by `vilna-release`: one commit, one changed file `release.yaml` with mode 100644, a newer release, and signed artifacts of exactly the commit that it names | Passes |
+| Opened by `vilna-release`: one commit to one existing file `deploy/flags/<env>.yaml`, and `main` requires `flags / Flags lint` | Passes. That check lets only the [kill of a flag](experiments.md#the-exception-for-a-kill) through. The flag file on `main` must still be the one that the commit started from, else an old kill could switch a flag on |
 | Anything else that touches the file, or from `vilna-release` anything else at all | Fails |
 
 Author, committer and the "verified" mark of a commit are not used: GitHub signs a squash merge with the name of the author
@@ -343,6 +347,7 @@ artifacts in every run before it opens or merges, and names the verified commit 
 
 The service calls it with this workflow. `pull_request_target` takes the workflow from `main`, so a pull request cannot
 change the check that judges it. The job checks out only `main` of bootstrap-infrastructure and has no secret.
+First [allow this event](crm-launch.md#allow-pull_request_target) in the service, or the check never starts.
 
 ```yaml
 name: service-ci
@@ -408,7 +413,8 @@ has no pull request, so nothing after it can be released until `BASELINES` is mo
 ## Manual run
 
 A maintainer can start the workflow with optional inputs. One run serves one service: `service` names it, and without a
-choice it is `website`. For the CRM choose `crm`. `source-sha`
+choice it is `website`. For the CRM choose `crm`. The backend services are in the list too, and are refused until their
+[baseline](backend-launch.md#order-in-test) is set. `source-sha`
 releases that published commit of `main` instead of the newest one; it must still be newer than the released commit.
 A third one, `allow-stale-predecessor`, is only for [an urgent fix](#an-image-keeps-the-files-of-the-last-release).
 There is no input for a digest.
@@ -438,7 +444,7 @@ note, "Before the key exists".
 | # | Who | Step |
 | --- | --- | --- |
 | 7 | Claude, owner approves | Edge, holding page and public hosts of the test cluster, in the order of [edge.md](edge.md#enable) |
-| 8 | Claude | Monitoring with `website` in its `services` (`docs/observability.md`, which comes with #848 and #859), and what the synthetic load needs ([vilna-service-chart.md](vilna-service-chart.md)). Without metrics and load every canary pauses |
+| 8 | Claude | Monitoring with `website` in its `services` ([observability.md](observability.md)), and what the synthetic load needs ([vilna-service-chart.md](vilna-service-chart.md)). Without metrics and load every canary pauses |
 | 9 | Claude, owner merges | `mode: Deny` and `images.mode: Deny` in `platform/addons/admission-policies/values-test.yaml` ([Changing an environment to Deny](admission-policies.md#changing-an-environment-to-deny)). The client address check of step 7 needs kube credentials, so it comes later. **Do it before step 11 or with it:** until the first service is deployed, a green e2e is proof enough. Later somebody has to look at the live pods, and nobody has credentials for that. CI refuses step 11 until both are `Deny` (TN016) |
 | 10 | Owner | **Release App.** (a) Register the organisation App `vilna-release`: no webhook, repository permissions **Contents write, Pull requests write and Issues write** (Metadata read is automatic), no organisation permission. Install it on `website` only. (b) Create the five rulesets of [Rulesets for the App](#rulesets-for-the-app), and the rulesets `main: checks`, with `release / Release shape` as a required check, and `main: history` ([Proposed rules](#proposed-rules-for-main)). Create `main: checks` only when the caller of `service-ci.yml` is on `main` of `website`, or no pull request there can be merged. (c) Only then create its private key, store it as the secret `RELEASE_APP_PRIVATE_KEY` of the environment `release` in bootstrap-infrastructure, and delete the downloaded file. Set the variable `RELEASE_APP_CLIENT_ID` there to its client ID |
 | 11 | Claude, owner merges | `deploy.test: true` for `website` in the tenant catalog, in one pull request with steps 9 and 13. It starts nothing: `release.yaml` of `website` has no digests before step 12 |

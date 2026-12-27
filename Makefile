@@ -104,10 +104,38 @@ test-policy: ## Test the Contabo pre-apply guard, which every apply must pass, a
 		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='$(POLICY_COVERAGE_INCLUDE)' --fail-under=100
 
 .PHONY: test-platform-versions
-test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform.
+test-platform-versions: ## Check platform pins, run pin-policy fixtures, render the fixture diff and run kubeconform; check the event envelope of contracts/ and that it changes only additively.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py ci \
 		--repo-root . --output-dir .artifacts/platform-versions \
 		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_event_envelope.py \
+		$(if $(strip $(PLATFORM_VERSIONS_BASE_ROOT)),--base-root "$(PLATFORM_VERSIONS_BASE_ROOT)")
+
+PLATFORM_REMOVAL_APPROVED ?= false
+
+.PHONY: test-platform-guardrails
+test-platform-guardrails: ## Check RBAC reasons, stateful objects and critical findings of the add-on renders (GR001-GR005); run make test-platform-versions first.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only trivy
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_guardrails.py check \
+		--approved "$(PLATFORM_REMOVAL_APPROVED)"
+
+.PHONY: test-platform-upkeep
+test-platform-upkeep: ## Check the age of Kubernetes (a warning until the owner has decided the upgrade) and compare the add-ons with the register of exemptions.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/k3s_upgrades.py check --warn
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/addon_exemptions.py \
+		--helm .artifacts/platform-versions/tools/bin/helm
+
+.PHONY: report-owners
+report-owners: ## Write the requests by owner and the cost ledger total to .artifacts/evidence/owners.
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
+		--pins platform/versions.yaml --dest .artifacts/platform-versions/tools --only helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py render \
+		--pins platform/versions.yaml --out .artifacts/evidence-render
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_evidence.py owners \
+		--render-dir .artifacts/evidence-render --out .artifacts/evidence/owners
 
 # The same image as VMALERT_TOOL_IMAGE of the observability rules (S9.2).
 ANALYSIS_VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
@@ -122,28 +150,34 @@ test-library-chart: ## Lint, render, schema-check and unit-test the vilna-servic
 	docker run --rm --network none -v "$(CURDIR)/.artifacts/platform-library-chart/queries:/rules:ro" \
 		$(ANALYSIS_VMALERT_TOOL_IMAGE) unittest --files=/rules/analysis_test.yaml
 
-PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py
+PLATFORM_TREE_TESTS ?= tests/unit/test_platform_tree.py tests/unit/test_platform_tree_cluster.py tests/unit/test_platform_tenancy.py tests/unit/test_platform_tenancy_e2e.py tests/unit/test_platform_services.py tests/unit/test_platform_digest_e2e.py tests/unit/test_platform_chart_smoke.py tests/unit/test_platform_rollouts_smoke.py tests/unit/test_platform_secrets_e2e.py tests/unit/test_platform_edge.py tests/unit/test_platform_edge_tls_client.py tests/unit/test_platform_canary_e2e.py tests/unit/test_platform_admission.py tests/unit/test_platform_observability.py tests/unit/test_platform_flags.py tests/unit/test_platform_budget.py tests/unit/test_platform_local.py tests/unit/test_platform_local_config.py tests/unit/test_platform_local_data.py tests/unit/test_platform_local_api.py tests/unit/test_platform_local_workflows.py tests/unit/test_platform_event_envelope.py tests/unit/test_platform_messaging.py tests/unit/test_platform_messaging_e2e.py tests/unit/test_platform_databases.py
 PLATFORM_TREE_COVERAGE_ENV = -e COVERAGE_FILE=/workspace/.coverage.platform-tree -e COVERAGE_RCFILE=/workspace/.coveragerc
 PLATFORM_TENANCY_TOOLS ?= .artifacts/platform-tenancy/tools
 OBSERVABILITY_RULES = .artifacts/observability
+OBSERVABILITY_TESTS = services_test.yaml alerts_test.yaml drop_test.yaml
+# Turns on what every environment has off, to test its rules (docs/alert-bridge.md).
+OBSERVABILITY_OPTIONS = tests/fixtures/platform/observability/options.yaml
+OBSERVABILITY_OPTIONS_TESTS = options_test.yaml capacity_test.yaml
 VMALERT_TOOL_IMAGE = docker.io/victoriametrics/vmalert-tool:v1.157.0@sha256:37b1f648479ce1e5cec1f808cd37e2e9f94db420adca4e55a31252e62d7d3a1b
 CLUSTER ?= k3d
 # proxyImage of platform/addons/uptime-page (issue 475); a unit test compares them.
 UPTIME_PROXY_IMAGE = docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6
 
-# The images of charts/platform-logs/values.yaml and of the observability rules.
+# The images of charts/platform-logs, of charts/flag-events and of the observability rules.
 VECTOR_IMAGE = ghcr.io/vectordotdev/vector:0.63.0-distroless-static@sha256:44d58adfe4f30fee3e4a565c6c196a5b51f8407790e7cd2980adc666bdd997c8
 PLATFORM_LOGS = charts/platform-logs
+FLAG_EVENTS = charts/flag-events
 
-.PHONY: test-platform-logs
+.PHONY: test-platform-logs test-flag-events
 .PHONY: test-platform-tree test-platform-tenancy test-platform-cluster
-test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017) and run its unit tests at 100% coverage.
+test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), size the database connections and run its unit tests at 100% coverage.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_databases.py size
 	rm -f .coverage.platform-tree .coverage.platform-tree.*
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) -e PYTEST_ADDOPTS="--cov=./scripts --cov-report=" \
 		$(COMPOSE_SERVICE) uv run pytest -q -rs $(PLATFORM_TREE_TESTS)
 	$(COMPOSE) run --rm $(PLATFORM_TREE_COVERAGE_ENV) \
-		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py' --fail-under=100
+		$(COMPOSE_SERVICE) uv run coverage report --show-missing --include='scripts/platform_tree.py,scripts/platform_tenancy.py,scripts/platform_services.py,scripts/platform_digest_e2e.py,scripts/platform_chart_smoke.py,scripts/platform_rollouts_smoke.py,scripts/platform_secrets_e2e.py,scripts/platform_edge.py,scripts/platform_canary_e2e.py,scripts/platform_admission.py,scripts/platform_observability.py,scripts/platform_local.py,scripts/platform_local_config.py,scripts/platform_local_data.py,scripts/platform_budget.py,scripts/platform_databases.py,scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py' --fail-under=100
 
 test-platform-logs: ## Run the pipeline and the alerts of the prepared log chart in Vector and vmalert-tool, without a network.
 	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
@@ -154,29 +188,74 @@ test-platform-logs: ## Run the pipeline and the alerts of the prepared log chart
 	docker run --rm --network none -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files='/logs/tests/alerts*.yaml'
 
-test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN016) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability rules with vmalert-tool; test the proxy of the uptime page in its image; check the enabled edge render (ED001-ED010).
+test-flag-events: ## Run the pipeline and the alerts of the prepared chart flag-events in Vector and vmalert-tool, without a network.
+	docker run --rm --network none \
+		-v "$(CURDIR)/$(FLAG_EVENTS):/chart:ro" -v "$(CURDIR)/$(FLAG_EVENTS)/tests/login:/etc/kafka-login:ro" \
+		$(VECTOR_IMAGE) test /chart/files/ship.yaml /chart/tests/vector.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(FLAG_EVENTS):/chart:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/chart/tests/alerts.yaml
+
+test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-TN017) with the pinned helm, on the repository and the fixture catalog, and the Argo CD render priority (PT013) and the Prometheus operator CRDs (PT016); unit-test every add-on chart that has a tests directory with helm-unittest, and the observability and flags rules with vmalert-tool; test the proxy of the uptime page in its image; check that every metric of the alerts and dashboards is collected and that the requests fit the memory budget; check the enabled edge render (ED001-ED011).
 	$(MAKE) test-platform-logs
+	$(MAKE) test-flag-events
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_versions.py install-tools \
 		--pins platform/versions.yaml --dest $(PLATFORM_TENANCY_TOOLS) --only helm,helm-unittest
 	$(COMPOSE) run --rm -e HELM_PLUGINS=/workspace/$(PLATFORM_TENANCY_TOOLS)/helm-plugins $(COMPOSE_SERVICE) \
-		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) $(PLATFORM_LOGS)
+		$(PLATFORM_TENANCY_TOOLS)/bin/helm unittest $(patsubst %/tests,%,$(wildcard platform/addons/*/tests)) $(PLATFORM_LOGS) $(FLAG_EVENTS) charts/restore-drill charts/backup-copy charts/alert-bridge
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/rules.yaml \
-		--tests tests/fixtures/platform/observability/services_test.yaml
+		--tests $(OBSERVABILITY_TESTS:%=tests/fixtures/platform/observability/%)
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES):/rules:ro" $(VMALERT_TOOL_IMAGE) \
-		unittest --files=/rules/services_test.yaml
+		unittest $(OBSERVABILITY_TESTS:%=--files=/rules/%)
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/local/rules.yaml \
 		--tests tests/fixtures/platform/observability/certificates_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env prod --values $(OBSERVABILITY_OPTIONS) \
+		--out $(OBSERVABILITY_RULES)/options/rules.yaml \
+		--tests $(OBSERVABILITY_OPTIONS_TESTS:%=tests/fixtures/platform/observability/%)
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/options:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest $(OBSERVABILITY_OPTIONS_TESTS:%=--files=/rules/%)
 	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/local:/rules:ro" $(VMALERT_TOOL_IMAGE) \
 		unittest --files=/rules/certificates_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --out $(OBSERVABILITY_RULES)/shadow/rules.yaml \
+		--values tests/fixtures/platform/observability/shadow-values.yaml \
+		--tests tests/fixtures/platform/observability/shadow_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/shadow:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/shadow_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/local/rules.yaml \
+		--tests tests/fixtures/platform/observability/databases_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/local:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/databases_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env prod --out $(OBSERVABILITY_RULES)/messaging/rules.yaml \
+		--values tests/fixtures/platform/observability/messaging-values.yaml \
+		--tests tests/fixtures/platform/observability/messaging_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/messaging:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/messaging_test.yaml
 	docker run --rm --network none -v "$(CURDIR)/platform/addons/uptime-page/files:/etc/uptime-page:ro" \
 		-v "$(CURDIR)/tests/fixtures/platform/uptime-page:/test:ro" --read-only --cap-drop ALL \
 		--user 65532:65532 --tmpfs /tmp:size=4m,mode=1777 --entrypoint sh $(UPTIME_PROXY_IMAGE) /test/proxy_test.sh
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py rules --addon flags \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --env local --out $(OBSERVABILITY_RULES)/flags/rules.yaml \
+		--tests tests/fixtures/platform/observability/flags_test.yaml
+	docker run --rm --network none -v "$(CURDIR)/$(OBSERVABILITY_RULES)/flags:/rules:ro" $(VMALERT_TOOL_IMAGE) \
+		unittest --files=/rules/flags_test.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values tests/fixtures/platform/observability/messaging-values.yaml
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_observability.py lint \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --values $(OBSERVABILITY_OPTIONS)
+	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_budget.py check \
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tenancy.py check \
-		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants
+		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm --catalog-extra tests/fixtures/platform/tenancy/tenants \
+		--catalog-extra tests/fixtures/platform/tenancy/shadow
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_tree.py check \
 		--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python ./scripts/platform_edge.py check \
@@ -184,6 +263,63 @@ test-platform-tenancy: ## Render and check the tenancy chart and catalog (TN001-
 
 test-platform-cluster: ## Run the disposable k3d or kind Argo CD e2e on the host (needs Docker); CLUSTER=k3d|kind, or canary for the measured canary on k3d (about an hour).
 	uv run python ./scripts/platform_tree.py e2e --cluster $(if $(filter canary,$(CLUSTER)),k3d --canary,$(CLUSTER))
+
+# Local development cluster (docs/local-cluster.md). No cloud account is needed.
+STACK_NAME    ?= vilna-local
+HTTP_PORT     ?=
+REGISTRY_PORT ?=
+TIMEOUT       ?=
+SERVICES      ?=
+SERVICE       ?= website
+WITH          ?=
+CHECKOUT      ?=
+STACK_ARGS = --name "$(STACK_NAME)" $(if $(HTTP_PORT),--http-port "$(HTTP_PORT)") $(if $(REGISTRY_PORT),--registry-port "$(REGISTRY_PORT)") $(if $(TIMEOUT),--timeout "$(TIMEOUT)") $(if $(WITH),--with "$(WITH)") $(foreach item,$(CHECKOUT),--checkout "$(item)")
+STACK_RUN  = @uv run python ./scripts/platform_local.py
+
+.PHONY: stack-up stack-test stack-logs stack-down stack-stop stack-tilt stack-password stack-check stack-install
+stack-up: ## Start the local k3d cluster with the services of local/services.yaml (needs Docker); SERVICES=website,crm WITH=databases,kafka,valkey,flags HTTP_PORT=8080.
+	$(STACK_RUN) up $(STACK_ARGS) --services "$(SERVICES)"
+
+stack-test: ## Check the running local cluster: hosts, seed data and the rule for Secrets.
+	$(STACK_RUN) test $(STACK_ARGS)
+
+stack-logs: ## Print the logs of one service of the local cluster; SERVICE=website, or api.
+	$(STACK_RUN) logs "$(SERVICE)" $(STACK_ARGS)
+
+stack-stop: ## Stop the local cluster and keep its images and data for the next stack-up.
+	$(STACK_RUN) stop $(STACK_ARGS)
+
+stack-down: ## Delete the local cluster, its registry and its data.
+	$(STACK_RUN) down $(STACK_ARGS)
+
+stack-tilt: ## Start the local cluster with Tilt, which rebuilds a service when its checkout changes; SERVICES=website,crm.
+	$(STACK_RUN) tilt $(STACK_ARGS) --services "$(SERVICES)"
+
+stack-password: ## Show the generated sign-in of the demo user of the local cluster.
+	$(STACK_RUN) password $(STACK_ARGS)
+
+stack-check: ## Check the files of the local cluster offline: pins, services, no AWS (S10.5).
+	$(STACK_RUN) check
+
+stack-install: ## Install CHECKOUT=<service>=<directory> as SERVICE into a throwaway cluster and delete it (S36.32).
+	$(STACK_RUN) install "$(SERVICE)" $(STACK_ARGS)
+
+# The Go and Rust programs under components/ run on the host: go.mod and
+# rust-toolchain.toml pin the compilers. They are not part of test, ci-pr or ci.
+.PHONY: test-github-verify test-ab-analysis
+test-github-verify: ## Check and test the metric plugin github-verify with the race detector (needs Go and a C compiler).
+	cd components/github-verify && test -z "$$(gofmt -l . | tee /dev/stderr)"
+	cd components/github-verify && go vet ./...
+	cd components/github-verify && CGO_ENABLED=1 go test -race ./...
+
+test-ab-analysis: ## Check and test the A/B analysis job (needs rustup).
+	cd components/ab-analysis && cargo fmt --check
+	cd components/ab-analysis && cargo clippy --locked --all-targets -- -D warnings
+	cd components/ab-analysis && cargo test --locked
+
+.PHONY: test-platform-messaging
+test-platform-messaging: ## Run the drills of Kafka and Valkey on a disposable k3d cluster with three nodes (needs Docker and about 6 GB of memory; see docs/kafka.md).
+	uv run python ./scripts/platform_messaging_e2e.py
 
 test-ruff: ## Run Ruff lint and format checks against Python sources.
 	$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run ruff check pulumi scripts tests
@@ -232,6 +368,25 @@ contabo-network-check: ## Probe the public node addresses from nodeCidrs with TC
 	for item in $$CHECK_ADDRESS; do set -- "$$@" --address "$$item"; done; \
 	if [ -n "$$CHECK_OUTPUT" ]; then set -- "$$@" --output "$$CHECK_OUTPUT"; fi; \
 	uv run python scripts/contabo_network_check.py "$$@"
+
+# The Rust programs under components/ run on the host: rust-toolchain.toml pins the
+# compiler. They are not part of test, ci-pr or ci.
+.PHONY: test-alert-bridge prove-alert-bridge simulate-canary
+test-alert-bridge: ## Check and test the alert bridge (needs rustup).
+	cd components/alert-bridge && cargo fmt --check
+	cd components/alert-bridge && cargo clippy --locked --all-targets -- -D warnings
+	cd components/alert-bridge && cargo test --locked
+
+prove-alert-bridge: ## Prove the way from a metric to an issue and a flag kill with real programs (needs Docker and helm).
+	docker build -t alert-bridge:e2e components/alert-bridge
+	uv run python tests/docker/alert-bridge/prove.py --image alert-bridge:e2e
+
+simulate-canary: ## Show how often the visitor latency rule stops a good canary with little traffic.
+	uv run python scripts/canary_simulation.py --runs 1000
+
+.PHONY: test-runbooks
+test-runbooks: ## Check the runbook inventory, owners, drill dates, links and named commands (S22.4); prints what was never tried live.
+	uv run python scripts/runbook_inventory.py
 
 comma := ,
 

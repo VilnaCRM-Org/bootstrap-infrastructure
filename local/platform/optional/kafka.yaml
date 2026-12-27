@@ -1,0 +1,4 @@
+# The namespace of the environment test, because the services run as `<service>-test`.
+enabled: true
+namespace: kafka-test
+clientEnv: test

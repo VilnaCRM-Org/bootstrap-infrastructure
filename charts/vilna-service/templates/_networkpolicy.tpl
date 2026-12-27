@@ -16,13 +16,21 @@ kafka:
   ports: [9093]
 valkey:
   namespace: valkey
-  ports: [6379]
+  ports: [6379, 26379]
 valkey-history:
   namespace: valkey
   ports: [6379, 16379]
 databases:
   namespace: databases
+  shared: true
   ports: [5432]
+mail:
+  namespace: mail
+  ports: [1025, 8025]
+logs:
+  namespace: logs
+  shared: true
+  ports: [9428]
 gateway-control:
   namespace: api-gateway
   ports: [8081]

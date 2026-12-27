@@ -9,13 +9,18 @@ policy, whoever sends it.
 | `vilna-tenancy-rbac` | A RoleBinding that names a ClusterRole other than `view`. A Role that uses `*` in `apiGroups` or `resources`. A Role that may change `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`. A RoleBinding with any subject other than a ServiceAccount of the same namespace: no group (such as `system:authenticated`), no user and no foreign ServiceAccount |
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
-| `vilna-route-secrets` | Every Secret in `holding-page`, `website`, `website-test`, `crm` and `crm-test` |
+| `vilna-route-secrets` | Every Secret in `holding-page` and in both namespaces of `website`, `crm` and `api-gateway` |
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
+| `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. One that chooses the address or the request of the scrape: `relabelings`, `params`, `proxyUrl`, another namespace, a path other than `/metrics` and `/metrics/app`, or an interval under 15 s. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
+| `vilna-tenancy-route-jobs`, only with an entry in `images.routes`; test and prod have none | A Job with the component label `route-register` that is not the [route registration](route-registration.md#what-the-policy-checks) of the library chart |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
 | `vilna-tenancy-secrets` | A Secret with data that the application controller of Argo CD writes into a service namespace |
+| `vilna-stateful-delete` | The deletion of a Namespace, a volume, a CRD, a StatefulSet or a database that Argo CD must keep, without an approval, see [Deleting what holds data](#deleting-what-holds-data) |
 | `vilna-platform-images` | Outside the service namespaces, `holding-page`, `kube-system` and the namespaces of `platformImages.systemNamespaces`: an image without a digest, with the tag `latest`, or from ECR |
-| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load) |
+| `vilna-tenancy-smoke-jobs` | Exists only while `images.smokeNamespaces` is not empty. A Job with the name of the smoke test that is not that test, see [The smoke Job](#the-smoke-job-of-the-shadow-canary) |
+| `vilna-tenancy-load-cronjobs` | Every CronJob, except the synthetic load all the time in a test namespace, see [The CronJob of the load](#the-cronjob-of-the-load), and [one of user-service](#the-cronjob-of-user-service) |
+| `vilna-kafka-tenant` | In `kafka` and `kafka-test`: every object of a service that is not its declaration, its sealed passwords or the Job of the library chart, see [kafka-provision](#kafka-provision) |
 
 A service project of Argo CD may write Roles and RoleBindings. Without the first policy, a
 service could give its own pods the right to open its network policy or raise its quota.
@@ -33,9 +38,13 @@ subject must all match, and the namespace too when the entry names some:
 
 | RoleBinding | Role | Only subject |
 | --- | --- | --- |
-| `edge-traefik` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
+| `edge-traefik`, only in the namespaces of `routeSecrets` | ClusterRole `edge-traefik-test` or `edge-traefik-prod` | `edge/traefik` |
 | `argo-rollouts-workloads`, only in `website` and `website-test` | Role of the same name | `argo-rollouts/argo-rollouts` |
 | `argo-rollouts-workloads`, only in `crm` and `crm-test` | Role of the same name | `argo-rollouts-crm/argo-rollouts-crm` |
+| `argo-rollouts-workloads`, only in the two namespaces of each backend service | Role of the same name | `argo-rollouts-<service>/argo-rollouts-<service>` |
+| `gateway-endpointslices`, only in the namespaces of the three services of the same environment | Role of the same name | `api-gateway/iam-gateway` or `api-gateway-test/iam-gateway` ([rights of the gateway](backend-launch.md#rights-at-the-kubernetes-api)) |
+| `sealed-secrets-unseal`, only for user-service, notification-service and core-service | Role of the same name | `sealed-secrets/sealed-secrets-controller` |
+| `observability-operator`, `observability-scrape`, for the same three and the gateway | Role of the same name | `observability/victoria-metrics-operator`, `observability/vmagent` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
@@ -67,7 +76,7 @@ catalog. The policy does not cover the namespace `edge` itself.
 
 | Namespace | Admitted images |
 | --- | --- |
-| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services` |
+| `website`, `website-test` and every other service namespace | `ghcr.io/vilnacrm-org/<service>@sha256:<digest>`, with any digest, and the lists `images.load` and `images.services`. In test that list has Schemathesis by digest, in prod nothing. `<service>` is the repository, so it is `api-gateway-service` in the namespace `api-gateway` |
 | `holding-page` | The list `images.holdingPage` |
 
 **The policy checks names and digests. It checks no signature.** It stops a pod with an image
@@ -113,7 +122,7 @@ What runs there, from the charts on 2026-12-22:
 Argo Rollouts may create and delete Jobs in the namespace of the website, for the
 [synthetic load](vilna-service-chart.md#synthetic-load-s99) of a canary. RBAC cannot look
 into a Job, so `vilna-tenancy-load-jobs` does. It judges every Job that the account
-`argo-rollouts/argo-rollouts`, or `argo-rollouts-crm/argo-rollouts-crm` of the CRM, creates in a
+`argo-rollouts/argo-rollouts`, or `argo-rollouts-<service>/argo-rollouts-<service>`, creates in a
 service namespace, and every Job of anybody whose
 pods have the label of the load. It admits the Job only when:
 
@@ -124,7 +133,7 @@ pods have the label of the load. It admits the Job only when:
 | Images | Listed in `images.load`. No init container |
 | `automountServiceAccountToken` | `false`, written out |
 | `serviceAccountName` | Empty or `default` |
-| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script. So no Secret, no projected token, no `hostPath` |
+| Volumes | `emptyDir`, or the ConfigMap `<service>-load` with the k6 script (for the gateway `iam-gateway-load`, the name of its Rollout, here and in the label below). So no Secret, no projected token, no `hostPath` |
 | `command`, `args` | No `command`, and exactly the arguments of the library chart. No hooks and no probes, because they could start another program |
 | Mount paths | `/load` and `/tmp`, so nothing replaces a file of the image |
 | Environment | Only the variables of the library chart, as plain values, with `K6_AUTO_EXTENSION_RESOLUTION: "false"`. So no other `K6_*`, no `valueFrom`, no `envFrom`. No pull Secret |
@@ -141,17 +150,38 @@ admits both forms while a service uses the older library. A service moves to the
 the library only after the new policy is synced on the cluster.
 A Job that is refused does not abort a canary: it stays without data and waits.
 
+### The smoke Job of the shadow canary
+
+The [shadow canary](shadow-canary.md) needs a second kind of Job. It is off while `images.smokeNamespaces` is empty, as
+it is in all environments, and then the add-on renders as without it. For a listed namespace, `vilna-tenancy-smoke-jobs`
+judges every Job whose pods have the name `<service>-smoke` and no label of the load, whoever creates it.
+`vilna-tenancy-load-jobs` leaves out exactly these Jobs, so one of the two judges every Job of Argo Rollouts.
+
+The rules are those of the table above, with these differences:
+
+| Field | Must be |
+| --- | --- |
+| Containers | Exactly one, with an image from `images.load` |
+| `activeDeadlineSeconds` | At most 300 |
+| ConfigMap and mount path | `<service>-smoke` at `/smoke` |
+| `args` | The same with `/smoke/smoke.js` |
+| Environment | Only `SMOKE_*` of the library chart and `K6_AUTO_EXTENSION_RESOLUTION: "false"` |
+| `SMOKE_TARGET` | Exactly once, a canary Service of its own namespace. The script comes from the service, so the real border is the NetworkPolicy |
+| Labels | `app.kubernetes.io/name` is `<service>-smoke`. No label `vilna.io/egress*` at all |
+
+`tests/k3d/shadow-canary/release.py` sends the Job of the chart and eleven altered ones to a real API server.
+
 ### The CronJob of the load
 
 In test a service may have the same load [all the
 time](vilna-service-chart.md#the-load-all-the-time-in-test). That is a CronJob, and it is the only
-one that a service namespace may have. `vilna-tenancy-load-cronjobs` judges every CronJob,
+one that a service namespace may have, apart from [one of user-service](#the-cronjob-of-user-service). `vilna-tenancy-load-cronjobs` judges every CronJob,
 whoever sends it. It comes from the same template as the policy above, so all checks of the
 pod in the table above hold for `spec.jobTemplate` too. It also asks for:
 
 | Field | Must be |
 | --- | --- |
-| Namespace | Ends in `-test`. So prod refuses every CronJob |
+| Namespace | Ends in `-test`. So prod refuses every CronJob of the load |
 | Name | `<service>-load`, so there is only one |
 | `schedule` | `0 * * * *` |
 | `activeDeadlineSeconds` of the Job | At most 3720: the 61 minutes of the library chart and one minute. So at most two load pods of the CronJob run at once |
@@ -166,6 +196,15 @@ admits its pod, because the Job controller creates it. The CronJob is the second
 one is the project of the service: it lists the kind only for test, and only when the tenant
 asks for it ([Platform tenancy](platform-tenancy.md#the-load-all-the-time)).
 
+### The CronJob of user-service
+
+user-service has the CronJob `user-service-reap`. `vilna-tenancy-load-cronjobs` does not judge it
+when all of this holds, and refuses it otherwise: the namespace is `user-service` or `user-service-test`, the name is exact,
+`schedule` is `*/5 * * * *`, and `concurrencyPolicy` is `Forbid`, so that at most one Job runs. The image policy judges its
+pods. The policy does not look into the pod, nor at `parallelism` and `activeDeadlineSeconds`: a Job that hangs holds back
+every later run. So a review of user-service must. The owner approved this one exception on
+2026-12-26; another CronJob needs a decision of its own.
+
 **The label of the load.** Pods with the label `vilna.io/egress-synthetic-load: "true"` reach
 the entry point of the load at Traefik (TCP 8001). `vilna-tenancy-images` lets only the images
 in `images.load` run in such a pod, and admits a new one only from the Job controller of
@@ -176,10 +215,37 @@ may get the right `pods/exec` there. Such requests count as synthetic and never 
 visitors, so they can make up the traffic that `minRequestRate` asks for, but cannot hide
 errors of visitors. Only Argo CD writes ConfigMaps there, from reviewed commits.
 
+### kafka-provision
+
+`vilna-kafka-tenant` protects the namespaces `kafka` and `kafka-test` (S5.3). The Job
+`provision-<service>` of a service chart holds the password of the
+[Kafka](kafka.md#kafka-provision) administrator, and the project of Argo CD limits only the
+kinds of its objects. So for every object that Argo CD writes there for another Application
+than `kafka`, the policy admits only:
+
+- the ConfigMap and the Job `provision-<service>` and the SealedSecret
+  `kafka-user-<service>`, where the Application is `<service>-kafka` or
+  `<service>-test-kafka`;
+- in that Job one container with an image from `images.kafka`, exactly the script of the
+  add-on, only the variable `SERVICE`, the ServiceAccount `kafka-provision` without a token,
+  and exactly the seven volumes of the library chart at their paths;
+- only `ca.crt` of the Secret `kafka-tls`, never the key of the brokers.
+
+One exception: the add-on observability may write the Role and the RoleBinding
+`kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. Objects
+without a namespace are outside the policy (`scope: Namespaced`).
+
+It **always denies**; `mode` does not change it, because TN001 depends on it.
+`kafkaTenant.enabled` is `true` in test and prod and must stay so. It is `false` by default,
+because a [client](client-install.md) may run its own Kafka in such a namespace. The namespaces
+do not exist while Kafka is off, so today it refuses nothing. When the Job in
+`charts/vilna-service/templates/_kafka.tpl` changes, change the policy with it. When the
+image of Kafka changes, put the new digest into `images.kafka` and keep the old one until
+every service has the new library.
+
 ### What the platform itself creates there
 
-Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant, also
-of the open pull requests #842, #843 and #848:
+Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and tenant:
 
 | Object | Verdict |
 | --- | --- |
@@ -188,7 +254,7 @@ of the open pull requests #842, #843 and #848:
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
 | Role and RoleBinding `status-page-reader` in `holding-page`, `website-test` and `crm-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
-| vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces |
+| vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces. In those of the backend services Sealed Secrets and the metrics store get reviewed bindings ([Backend launch](backend-launch.md)) |
 
 The e2e tries these bindings and near misses of each, and the Job of the load with near
 misses in the name of Argo Rollouts. It tries the CronJob of the load with the same near misses.
@@ -211,13 +277,14 @@ while a policy is missing, is not bound with `Deny` or does not fail closed.
 
 ## Warning mode
 
-Four policies only warn in test and prod, and refuse on the disposable clusters. They have
+Five policies only warn in test and prod, and refuse on the disposable clusters. They have
 switches of their own, and TN016 does not ask for them:
 
 | Switch | Policies | What it could stop in `Deny` |
 | --- | --- | --- |
 | `hygiene.mode` | `vilna-tenancy-pods`, `vilna-holding-page-pods`, `vilna-tenancy-secrets` | A new pod of the website, the CRM or the holding page, or a sync |
 | `platformImages.mode` | `vilna-platform-images` | A new pod of any add-on |
+| `statefulDelete.mode` | `vilna-stateful-delete` | A deletion by hand. No sync, because Argo CD does not delete these objects |
 
 - **Requests.** The LimitRange of a service namespace fills in missing requests before the
   policy looks. So there the rule fails only when the LimitRange is gone.
@@ -234,7 +301,28 @@ switches of their own, and TN016 does not ask for them:
 
 The step to `Deny` is a decision of the owner. The check below covers these policies too: it
 tries each live pod again with its own settings, and the images of every platform namespace.
-Change `hygiene.mode` or `platformImages.mode` in `values-<env>.yaml` the same way as `mode`.
+For `vilna-stateful-delete` there is nothing to
+check first: it judges no object that stays.
+Change `hygiene.mode`, `platformImages.mode` or `statefulDelete.mode` in `values-<env>.yaml` the same way as `mode`.
+
+## Deleting what holds data
+
+`vilna-stateful-delete` looks at every deletion of an object that carries both options `Prune=false` and
+`Delete=false` of Argo CD, in every namespace and by everybody. In a pull request GR002 and GR003
+([guardrails](platform-guardrails.md#stateful-objects)) protect the same kinds; this is the last
+step, in the cluster. Until the owner chooses `Deny`, it only prints a warning.
+
+To delete such an object on purpose, make a backup, prove that it restores, and approve it:
+
+```bash
+kubectl -n <namespace> annotate <kind> <name> vilna.io/delete-approved=true
+```
+
+A deleted Namespace takes everything in it with it, also a volume claim with both options: the policy lets
+the cleanup of Kubernetes itself through. It judges only the Namespace, and that only when it has both options.
+
+It cannot protect an object without the two options, and an administrator can approve their
+own deletion. It is a guard against an accident, not against a person with bad intentions.
 
 ## Changing an environment to Deny
 

@@ -10,8 +10,8 @@ and for the tools and images of the reusable image-publish workflow (`syft`,
 Every pin is exact, carries a content digest or checksum, and records when it
 was released and when it was adopted.
 
-The `Validate pins and render diff` job (`.github/workflows/pr-checks.yml`)
-validates the pin file on every pull request and on pushes to `main`, renders
+The `Validate platform pins` step of the `Platform checks` job
+(`.github/workflows/pr-checks.yml`) validates the pin file on every pull request that changes the platform, renders
 each add-on for `test` and `prod`, runs `kubeconform`, and posts the rendered
 difference against the base revision as one sticky pull request comment.
 
@@ -22,7 +22,8 @@ and helm-unittest 1.3.0 pins (adopted 2026-12-17) and the cluster tools kubectl
 1.34.13, k3d 5.9.0 with node image `rancher/k3s:v1.34.13-k3s1`, and kind 0.33.0
 with node image `kindest/node:v1.34.11` (adopted 2026-12-17). Checksums come
 from the official release files. The node images run Kubernetes 1.34, the
-minor of `tools.kubeconform.kubernetes_version`.
+minor of `tools.kubeconform.kubernetes_version`. `tilt` 0.38.0 (adopted 2026-12-23) is only
+for the [local cluster](local-cluster.md).
 
 The `addons` block holds `argocd`: the local umbrella chart
 `platform/addons/argocd` (upstream `argo-cd` 10.20.2, released 2026-11-30) with
@@ -179,14 +180,14 @@ Real add-ons never set `fixture: true`. The only fixture add-on lives in
 | PV001 | Schema: unknown key, wrong type, `schema_version` other than 1, or `chart.upstream` other than `false` or used with a source other than `local`. |
 | PV002 | Add-on key is not lowercase `[a-z0-9-]` of at most 63 characters. |
 | PV003 | Chart version is not an exact `x.y.z` (optional `v` prefix); ranges, `latest`, partials and pre-releases are refused. |
-| PV004 | Image tag is floating (`latest`, `v1`, `1.x`, `1.2`). |
+| PV004 | Image tag is floating (`latest`, `v1`, `1.x`, `1.2`). PostgreSQL has no third number, so its tag must name the build: `19.0-202612070809-minimal-trixie`. |
 | PV005 | Digest is not lowercase `sha256:` plus 64 hex characters, or is missing. |
 | PV006 | A date is not a real ISO date, `released` is after `adopted`, or `adopted` is in the future (UTC). |
 | PV007 | Adopted fewer than 14 days after release. |
 | PV008 | A local chart's tree digest does not match its pinned digest. |
 | PV009 | A version or tag changed against the base revision without a new digest or checksum, `released` and `adopted` (add-ons, every tool, `k3d` and `kind` node images, and `build_images`). |
 | PV010 | Fixture marker misuse, or a local path that escapes the repository or does not exist. |
-| PV011 | Duplicate add-on, image or YAML key. |
+| PV011 | Duplicate add-on, image or YAML key. PostgreSQL may have one pin per major version, for the time of an upgrade, each with its own digest. |
 | PV012 | Renovate cannot extract a pin that the file declares (missing or mismatched `# renovate:` annotation). |
 | PV013 | Renovate `packageRules` do not match the add-ons exactly (missing, duplicate or stray). |
 | PV014 | A pin copied into the top-level `env:` of `.github/workflows/service-publish.yml` (`SYFT_VERSION`, `SYFT_SHA256`, `BUILDX_VERSION`, `BUILDX_SHA256`, `COSIGN_VERSION`, `COSIGN_SHA256`, `HELM_VERSION`, `HELM_SHA256`, `BUILDKIT_IMAGE`, `SYFT_SCANNER_IMAGE`, `REGISTRY_IMAGE`) is missing or differs from `platform/versions.yaml`, or the workflow file or the pin is missing. Only the real `platform/versions.yaml` is checked, by `check` and `ci`. |
@@ -226,9 +227,9 @@ uv run python scripts/platform_versions.py install-tools --pins platform/version
 ```
 
 `install-tools` installs `helm,kubeconform` by default; `--only` takes a comma
-list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d`, `kind` and `cloudflared` (an unknown name
-exits 2). The `ci` subcommand and `make test-platform-versions` install only
-helm and kubeconform. helm and kubeconform are release archives; kubectl, k3d,
+list of `helm`, `kubeconform`, `helm-unittest`, `kubectl`, `k3d`, `kind`, `cloudflared` and
+`tilt` (an unknown name exits 2). The `ci` subcommand and `make test-platform-versions` install only
+helm and kubeconform. helm, kubeconform and tilt are release archives; kubectl, k3d,
 kind and cloudflared are plain binaries. Every download is verified against the pinned
 sha256 for the running architecture before it is written to `<dest>/bin` (or,
 for `helm-unittest`, `<dest>/helm-plugins/unittest/`).
@@ -319,7 +320,7 @@ Do this for each tool bump.
 
 `install-tools` installs the tools named by `--only` (default
 `helm,kubeconform`); add `helm-unittest` to get the plugin. The `ci` command
-installs only `helm` and `kubeconform`, so the `Validate pins and render diff` job (PR Checks) never
+installs only `helm` and `kubeconform`, so the `Platform checks` job (PR Checks) never
 downloads the plugin. `make test-library-chart` installs `helm`, `kubeconform`
 and `helm-unittest`.
 Every requested download is sha256-verified before anything is written, so a
@@ -370,9 +371,9 @@ mismatch exits 3 and installs nothing.
 
 ## Pull request behaviour
 
-- Triggers are `pull_request` and `push` to `main`; there is no
-  `pull_request_target` and no manual trigger.
-- The `validate` job has read-only contents access. It uploads `diff.md` and
+- The only trigger is `pull_request`; there is no `pull_request_target` and no manual
+  trigger.
+- The `platform` job has read-only contents access. It uploads `diff.md` and
   `report.json` as the `platform-versions-diff` artifact and writes the job
   summary, with findings HTML-escaped.
 - The `comment` job has only `pull-requests: write`, never checks out code, and

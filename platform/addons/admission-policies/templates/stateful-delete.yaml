@@ -1,0 +1,58 @@
+{{- if .Values.enabled }}
+# What Argo CD may neither prune nor delete, nobody deletes by accident either (S36.27,
+# FR-88): the object first needs the annotation of an approval. The kinds are those of
+# STATEFUL_KINDS in scripts/platform_guardrails.py, and StatefulSets.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-stateful-delete
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [namespaces, persistentvolumeclaims, persistentvolumes]
+      - apiGroups: [apps]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [statefulsets]
+      - apiGroups: [apiextensions.k8s.io]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [customresourcedefinitions]
+      - apiGroups: [operator.victoriametrics.com]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [vlclusters, vlsingles, vmclusters, vmsingles]
+      - apiGroups: [postgresql.cnpg.io]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [clusters, databases]
+  matchConditions:
+    - name: kept-by-argocd
+      expression: >-
+        oldObject != null && has(oldObject.metadata.annotations) &&
+        'argocd.argoproj.io/sync-options' in oldObject.metadata.annotations &&
+        ['Prune=false', 'Delete=false'].all(want,
+        oldObject.metadata.annotations['argocd.argoproj.io/sync-options'].split(',')
+        .exists(option, option.trim() == want))
+    # They clean up after the deletion of the namespace or the owner. That one is judged, if
+    # it carries the options too.
+    - name: not-the-cleanup-of-kubernetes
+      expression: >-
+        !(request.userInfo.username in
+        ['system:serviceaccount:kube-system:namespace-controller',
+        'system:serviceaccount:kube-system:generic-garbage-collector'])
+  validations:
+    - expression: >-
+        'vilna.io/delete-approved' in oldObject.metadata.annotations &&
+        oldObject.metadata.annotations['vilna.io/delete-approved'] == 'true'
+      message: >-
+        this object holds data; make a backup first, then approve its deletion with the
+        annotation vilna.io/delete-approved=true
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-stateful-delete" "mode" .Values.statefulDelete.mode) }}
+{{- end }}

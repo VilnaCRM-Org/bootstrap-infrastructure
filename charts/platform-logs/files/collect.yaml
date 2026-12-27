@@ -105,6 +105,31 @@ transforms:
         if is_ipv4(address) { record.source_net = ip_subnet!(address, "/16") + "/16" }
         if is_ipv6(address) { record.source_net = ip_subnet!(address, "/32") + "/32" }
         record.message = event
+      } else if path.namespace == "databases" && (entry.record != null || (entry == {} && !includes(["verdict", "copy", "check"], path.container))) {
+        # A line of PostgreSQL. Statements and the details of errors hold customer data and
+        # passwords (docs/databases.md, audit log), so only fields of a known form go on, and
+        # the message up to its first colon, without everything from the first quote to the
+        # last one, because PostgreSQL does not escape a quote inside a value. A line that is
+        # no JSON is a part of a longer one. Only the restore drill (`verdict`, `check`) and the
+        # backup copy (`copy`) write plain text; they print no row and stay readable.
+        found = object(entry.record) ?? {}
+        user = to_string(found.user_name) ?? ""
+        if match(user, r'^[a-z_][a-z0-9_-]{0,62}$') { record.user = user }
+        database = to_string(found.database_name) ?? ""
+        if match(database, r'^[a-z_][a-z0-9_-]{0,62}$') { record.database = database }
+        state = to_string(found.sql_state_code) ?? ""
+        if match(state, r'^[0-9A-Z]{5}$') { record.sql_state = state }
+        command = to_string(found.command_tag) ?? ""
+        if match(command, r'^[A-Z][A-Z ]{0,39}$') { record.command = command }
+        level = downcase(to_string(found.error_severity) ?? "")
+        if match(level, r'^[a-z]{1,16}$') { record.level = level }
+        text = to_string(found.message) ?? ""
+        took = parse_regex(text, r'^duration: (?P<ms>\d+(?:\.\d+)?) ms') ?? {}
+        record.duration_ms = to_float(took.ms) ?? null
+        text = replace(text, r'(?s)["\x27].*["\x27]', "[cut]")
+        text = replace(text, r'(?s)["\x27].*', "[cut]")
+        text = replace(text, r'(?s)[:\n].*', "")
+        record.message = "postgres " + truncate(text, 200, "...")
       } else {
         # Any other program: known forms of credentials and addresses are cut out. A
         # program must still not log a secret, because no pattern knows them all.

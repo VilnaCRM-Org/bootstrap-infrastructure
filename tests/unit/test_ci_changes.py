@@ -74,6 +74,8 @@ def test_run_all_paths_enable_every_group(path):
     expected = ci_changes.all_groups(True)
     # The cluster e2e has its own, narrower run-all list.
     expected["cluster"] = ci_changes._matches(path, ci_changes.CLUSTER_RUN_ALL_PATTERNS)
+    # The Go and Rust programs run for their own files only.
+    expected["components"] = False
     assert groups == expected
 
 
@@ -144,7 +146,19 @@ def test_cluster_group_skips_unrelated_paths(path):
     assert not groups["cluster"]
     # Run-all paths still enable every other group.
     if ci_changes._matches(path, ci_changes.RUN_ALL_PATTERNS):
-        assert all(value for name, value in groups.items() if name != "cluster")
+        narrow = ci_changes.NARROW_RUN_ALL
+        assert all(value for name, value in groups.items() if name not in narrow)
+
+
+def test_components_run_for_their_own_files_only():
+    assert _only(ci_changes.classify(["components/a/src/lib.rs"]), "components")
+    # A run-all path next to them does not switch them off.
+    assert ci_changes.classify(["Makefile", "components/a/go.mod"])["components"]
+    assert _only(
+        ci_changes.classify(["components/a/Dockerfile"]), "components", "docker"
+    )
+    # The cases that the status page and the alert bridge share.
+    assert ci_changes.classify(["tests/fixtures/redaction/cases.json"])["components"]
 
 
 def test_platform_change_also_runs_python_contract_tests():
@@ -175,7 +189,7 @@ def test_bats_docker_yaml_and_specs_groups():
     assert _only(ci_changes.classify([".hadolint.yaml"]), "docker", "yaml")
     assert _only(ci_changes.classify([".yamllint.yml"]), "yaml")
     assert _only(
-        ci_changes.classify(["specs/issue-17-well-architected-5-of-5/q.json"]),
+        ci_changes.classify(["specs/retired-aws-platform/q.json"]),
         "python",
     )
 
@@ -269,6 +283,7 @@ def test_main_writes_github_output_and_summary(tmp_path, capsys):
         "docker=false",
         "yaml=false",
         "service_publish=false",
+        "components=false",
     ]
     assert "ci-changes event=pull_request:" in capsys.readouterr().out
 
@@ -321,10 +336,12 @@ def test_changes_job_is_unprivileged_and_pinned_everywhere():
         assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
         assert detect["run"] == "python3 scripts/ci_changes.py", name
         assert set(detect["env"]) == {"BASE_SHA", "HEAD_SHA"}, name
-        # Only the heavy workflow gates a job on the cluster group.
+        # Each of these groups gates a job of one workflow only.
         expected = set(ci_changes.GROUPS)
         if name != "pr-heavy.yml":
             expected -= {"cluster"}
+        if name != "pr-checks.yml":
+            expected -= {"components"}
         assert set(job["outputs"]) == expected, name
 
 
@@ -353,11 +370,29 @@ def test_service_publish_fixture_group():
     )
 
 
+def test_component_steps_run_only_for_a_pull_request_that_changes_them():
+    steps = _workflow("pr-checks.yml")["jobs"]["lint-and-test"]["steps"]
+    gate = "needs.changes.result != 'success' || needs.changes.outputs.{} == 'true'"
+    gates = {step["run"]: step["if"] for step in steps if "run" in step}
+    platform = f"${{{{ ({gate.format('platform')}) }}}}"
+    components = f"${{{{ !cancelled() && ({gate.format('components')}) }}}}"
+    assert gates == {
+        "make start": platform,
+        "make test-library-chart": platform,
+        "make test-github-verify": components,
+        "make test-ab-analysis": components,
+        "make test-alert-bridge": components,
+    }
+
+
 def test_never_skipped_security_jobs_are_not_gated():
-    security = yaml.safe_load((WORKFLOWS[0].parent / "pr-checks.yml").read_text())
-    for key in ("secrets", "dependency_review"):
-        assert "needs.changes" not in str(security["jobs"][key].get("if", ""))
-        assert "changes" not in security["jobs"][key].get("needs", [])
+    checks = yaml.safe_load((WORKFLOWS[0].parent / "pr-checks.yml").read_text())
+    review = checks["jobs"]["dependency_review"]
+    assert "needs" not in review and "needs.changes" not in str(review["if"])
+    scans = checks["jobs"]["security"]
+    assert scans["if"] == "${{ !cancelled() }}"
+    gitleaks = next(s for s in scans["steps"] if s.get("run") == "make test-secrets")
+    assert "needs.changes" not in gitleaks["if"]
     codeql = yaml.safe_load((WORKFLOWS[0].parent / "codeql.yml").read_text())
     assert "changes" not in codeql["jobs"]
 
@@ -409,7 +444,7 @@ def test_informational_heavy_jobs_skip_on_drafts():
         assert DRAFT_GUARD in workflow["jobs"][key]["if"], name
     checks = _workflow(CHECKS)["jobs"]
     assert "if" not in checks["changes"]
-    assert DRAFT_GUARD not in checks["static"]["if"]
+    assert DRAFT_GUARD not in checks["platform"]["if"]
 
 
 def test_fast_checks_still_run_on_every_draft_push():
@@ -417,7 +452,7 @@ def test_fast_checks_still_run_on_every_draft_push():
     triggers = workflow.get("on", workflow.get(True))
     assert triggers["pull_request"] is None
     jobs = workflow["jobs"]
-    assert {"unit", "ruff", "actionlint", "static", "structural"} <= set(jobs)
+    assert {"python_tests", "python_static", "file_lint", "platform"} <= set(jobs)
     # Platform CI makes clusters, so it waits for ready_for_review like the heavy one.
     deferred = {HEAVY, "platform-ci.yml"}
     per_push = []
@@ -445,37 +480,6 @@ def test_mutation_edge_spike_and_canary_never_run_on_pull_requests():
         assert set(triggers) == {"schedule", "workflow_dispatch"}, name
 
 
-def test_coverage_combines_the_data_of_unit_and_policy():
-    checks = _workflow(CHECKS)["jobs"]
-    assert set(checks["coverage"]["needs"]) == {"changes", "unit", "policy"}
-    runs = [s.get("run", "") for s in checks["coverage"]["steps"]]
-    assert "make test-coverage" in runs
-    for forbidden in ("make test-unit", "make test-policy"):
-        assert not any(forbidden in run for run in runs)
-    for job, name in (
-        ("unit", "coverage-unit"),
-        ("policy", "coverage-policy"),
-    ):
-        uploads = [
-            s
-            for s in checks[job]["steps"]
-            if s.get("uses", "").startswith("actions/upload-artifact@")
-        ]
-        assert [u["with"]["name"] for u in uploads] == [name], job
-        assert uploads[0]["with"]["include-hidden-files"] is True
-        assert uploads[0]["with"]["if-no-files-found"] == "error"
-    download = next(
-        s
-        for s in checks["coverage"]["steps"]
-        if s.get("uses", "").startswith("actions/download-artifact@")
-    )
-    assert download["with"] == {
-        "pattern": "coverage-*",
-        "merge-multiple": True,
-        "path": ".",
-    }
-
-
 def test_local_battery_runs_only_what_no_other_job_runs():
     steps = _workflow(HEAVY)["jobs"]["local_battery"]["steps"]
     runs = "\n".join(s.get("run", "") for s in steps)
@@ -486,7 +490,7 @@ def test_local_battery_runs_only_what_no_other_job_runs():
     covered = " ".join(
         s.get("run", "") for job in checks.values() for s in job.get("steps", [])
     )
-    # Everything `make ci-pr` runs besides the guardrails has its own job.
+    # Everything `make ci-pr` runs besides the guardrails has its own step.
     for target in (
         "test-pulumi",
         "test-dispatch-guards",

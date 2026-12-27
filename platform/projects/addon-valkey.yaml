@@ -1,0 +1,37 @@
+# Project of the add-on Application `valkey` (issue 317, docs/valkey.md). The cluster of
+# test writes into `valkey-test`, the one of prod into `valkey`; PT015 refuses the other
+# namespace. It has no cluster-scoped kind, no Secret and no RBAC.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: addon-valkey
+  namespace: argocd
+spec:
+  description: Add-on valkey (platform/addons/valkey)
+  sourceRepos:
+    - https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: valkey
+    - server: https://kubernetes.default.svc
+      namespace: valkey-test
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: StatefulSet
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: policy
+      kind: PodDisruptionBudget
+  namespaceResourceBlacklist:
+    - group: argoproj.io
+      kind: AppProject
+    - group: argoproj.io
+      kind: Application
+    - group: argoproj.io
+      kind: ApplicationSet

@@ -496,3 +496,130 @@ tests:
             source: |-
               assert_eq!(.kind, "app")
               assert!(contains(string!(.message), "started"))
+  - name: "database: the detail of an error goes"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"error_severity": "ERROR", "sql_state_code": "23505", "user_name": "users", "database_name": "users", "message": "duplicate key value violates unique constraint \"users_phone\"", "detail": "Key (phone)=(MARKER1) already exists.", "query": "INSERT INTO users VALUES (''MARKER2'')", "context": "MARKER3", "internal_query": "MARKER4"}}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert_eq!(.message, "postgres duplicate key value violates unique constraint [cut]")
+              assert_eq!([.sql_state, .user, .database, .level], ["23505", "users", "users", "error"])
+  - name: "database: a slow statement keeps only its time"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"error_severity": "LOG", "sql_state_code": "00000", "command_tag": "INSERT", "message": "duration: 612.5 ms  statement: INSERT INTO users(name) VALUES (''MARKER1'')"}}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert_eq!([.message, .duration_ms, .command], ["postgres duration", 612.5, "INSERT"])
+  - name: "database: a role change keeps no password"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"command_tag": "ALTER ROLE", "message": "statement: ALTER ROLE users WITH PASSWORD /* x */ ''MARKER1''"}}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert_eq!([.message, .command], ["postgres statement", "ALTER ROLE"])
+  - name: "database: a value in quotes before any colon goes"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"level": "info", "logger": "postgres", "msg": "record", "record": {"message": "value \"MARKER1\" is out of range for type integer"}}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert_eq!(.message, "postgres value [cut] is out of range for type integer")
+  - name: "database: a part of a line that is too long goes"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"record":{"message":"statement: INSERT MARKER1'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert_eq!(.message, "postgres ")
+  - name: "database: a quote inside a value does not let it through"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"record":{"message":"invalid value \"a\"MARKER1: b\" for \"Month\""}}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert_eq!(.message, "postgres invalid value [cut]")
+  - name: "database: a quote without its end takes the rest"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"record":{"message":"unterminated string at ''x MARKER1\nMARKER2"}}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert_eq!(.message, "postgres unterminated string at [cut]")
+  - name: "database: the verdict of the restore drill stays readable"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_restore-drill-1_0a1b/verdict/0.log
+          message: '2026-12-26T10:00:00Z stdout F FAIL users: the copy has no table'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert!(contains(string!(.message), "the copy has no table"))
+  - name: "database: a line of the operator stays"
+    inputs:
+      - insert_at: container_lines
+        type: log
+        log_fields:
+          file: /var/log/pods/databases_pg-1_0a1b/postgres/0.log
+          message: '2026-12-26T10:00:00Z stdout F {"level":"info","msg":"Starting CloudNativePG Instance Manager"}'
+    outputs:
+      - extract_from: container_lines
+        conditions:
+          - type: vrl
+            source: |-
+              assert!(!contains(encode_json(.), "marker", case_sensitive: false), encode_json(.))
+              assert!(contains(string!(.message), "Instance Manager"))

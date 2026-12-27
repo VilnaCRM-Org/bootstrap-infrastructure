@@ -134,6 +134,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           STATE_RUN: ${{ steps.locate.outputs.run-id }}
+          # Services with these gates, separated by commas; empty means none (docs/test-gates.md).
+          DEPLOYED_VERIFY_REQUIRED: ${{ vars.DEPLOYED_VERIFY_REQUIRED }}
+          CROSS_SERVICE_E2E_REQUIRED: ${{ vars.CROSS_SERVICE_E2E_REQUIRED }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/after"

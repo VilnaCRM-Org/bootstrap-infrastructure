@@ -1,0 +1,23 @@
+{{- if .Values.enabled }}
+# Services ask http://flags.flags.svc.cluster.local:1031/ofrep/v1/evaluate/flags.
+apiVersion: v1
+kind: Service
+metadata:
+  name: flags
+  labels:
+    {{- include "flags.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "flags.selector" . | nindent 4 }}
+  ports:
+    - name: ofrep
+      port: 1031
+      targetPort: ofrep
+    - name: monitoring
+      port: 1032
+      targetPort: monitoring
+    - name: refresh
+      port: 9102
+      targetPort: refresh
+{{- end }}
