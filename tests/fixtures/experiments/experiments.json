@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T12:00:00Z",
+  "sources": {
+    "VilnaCRM-Org/crm": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "VilnaCRM-Org/website": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "experiments": [
+    {
+      "key": "website.hero",
+      "environment": "test",
+      "repository": "VilnaCRM-Org/website",
+      "owner": "@VilnaCRM-Org/web",
+      "state": "running",
+      "control": "control",
+      "variants": [
+        {
+          "name": "control",
+          "header": {
+            "name": "x-vilna-variant",
+            "value": "website.hero=control",
+            "tokenClass": "shadow"
+          },
+          "qaContext": {}
+        },
+        {
+          "name": "blue",
+          "header": {
+            "name": "x-vilna-variant",
+            "value": "website.hero=blue",
+            "tokenClass": "shadow"
+          },
+          "qaContext": {
+            "qa-agents": "website.hero=blue"
+          }
+        },
+        {
+          "name": "red",
+          "header": {
+            "name": "x-vilna-variant",
+            "value": "website.hero=red",
+            "tokenClass": "shadow"
+          },
+          "qaContext": {}
+        }
+      ],
+      "startDate": "2026-12-20",
+      "maximumDurationDays": 14,
+      "endDate": "2027-01-03",
+      "guardrails": [
+        {
+          "name": "errors",
+          "query": "sum(rate(errors[5m])) > 1"
+        }
+      ],
+      "minimumSampleSize": 1000
+    }
+  ]
+}

@@ -67,9 +67,15 @@ def test_failed_scheduled_edge_spike_runs_open_an_issue() -> None:
         "Edge Spike (k3d)",
         "Canary E2E (k3d)",
         "R2 Backup Inventory",
+        "Cloudflare Audit",
         "Platform Registers",
         "Release PR",
         "Promote",
+        "Cross-service E2E",
+        "Deploy Status",
+        "Runner Minutes",
+        "Experiments Registry",
+        "Shadow Token Rotation",
         "Nightly Clusters",
     ]
     assert alert["permissions"] == {}

@@ -1,0 +1,33 @@
+{{- if and .Values.enabled .Values.capacity.enabled }}
+{{- $memory := "node_memory_MemTotal_bytes{namespace=\"observability\"}" }}
+{{- $cpu := "count by (node) (node_cpu_seconds_total{namespace=\"observability\",mode=\"idle\"})" }}
+{{- $alive := "on (exported_namespace, exported_pod) (kube_pod_status_phase{namespace=\"observability\",phase=~\"Pending|Running\"} == 1)" }}
+# The grow rule (NFR-41, docs/runbooks/grow-rule.md). The largest node counts as lost; a
+# cluster of one node has nothing to lose. A pod that has ended requests nothing.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: capacity
+spec:
+  groups:
+    - name: capacity
+      rules:
+        {{- range $resource, $nodes := dict "memory" $memory "cpu" $cpu }}
+        - record: capacity:requests:share
+          expr: >-
+            sum(kube_pod_container_resource_requests{namespace="observability",resource="{{ $resource }}"} and {{ $alive }})
+            / (sum({{ $nodes }}) - max({{ $nodes }}) * (count({{ $nodes }}) > bool 1))
+          labels:
+            namespace: observability
+            resource: {{ $resource }}
+        {{- end }}
+        {{- range $resource, $limit := dict "memory" .Values.capacity.memoryShare "cpu" .Values.capacity.cpuShare }}
+        - alert: RequestsGrow
+          expr: capacity:requests:share{namespace="observability",resource="{{ $resource }}"} > {{ $limit }}
+          for: {{ int $.Values.capacity.forDays }}d
+          labels:
+            severity: warning
+          annotations:
+            summary: {{ printf "For %d days or more all pods together request {{ $value | humanizePercentage }} of the %s that is left when a server is lost. The limit is %v percent. Grow the cluster or lower the requests." (int $.Values.capacity.forDays) (ternary "memory" "CPU" (eq $resource "memory")) (mulf $limit 100) }}
+        {{- end }}
+{{- end }}

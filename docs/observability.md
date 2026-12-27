@@ -95,6 +95,10 @@ puts the name of the route into its labels, so the two are counted apart, and
 successes of the load test cannot hide errors of visitors. Only the entry point `load`
 counts as synthetic; the tunnel cannot reach it. The alerts look only at visitors.
 
+With `shadow: true` for a service there are two more sources: `shadow` for tests of a new version through the route
+`<name>-shadow`, and `qa-agent` for tests of the old one through `<name>-qa`. No alert and no canary analysis reads them,
+so a test can neither break a release nor hide errors of visitors.
+
 Without traffic the ratio and the latency have no value, and the number of requests and
 of errors is 0. That 0 exists only while every Traefik target is up. When one is down,
 or none is known, these series are absent, so an analysis can tell "no visitor saw an
@@ -178,6 +182,10 @@ from inside the cluster is silent when the cluster is dead. For the website, the
 | `NotificationsFail` | Alertmanager cannot send, or vmalert cannot reach it, for 10 minutes | critical |
 | `AlertsReachNobody` | No receiver is set | warning |
 
+`rules.shadowTokens` holds the date of each token of the [shadow canary](shadow-canary.md). While it is not empty there
+are two more alerts: `ShadowTokenAging` (older than 23 days, warning) and `ShadowTokenTooOld` (older than 30 days,
+critical).
+
 `local-path` does not enforce the size of a volume, and the alert about it only warns: it
 stops nothing, and [nobody receives it yet](#who-sees-an-alert). What limits the store
 is its retention and the number of its series. The kubelet of k3s evicts pods when less than
@@ -202,6 +210,43 @@ PrometheusRule, but it cannot produce that label.
 `make test-platform-tenancy` runs the rules with `vmalert-tool` on the fixtures in
 `tests/fixtures/platform/observability/`. The fixtures hold the label values as
 Traefik v3.8.3 builds them, so an upgrade of Traefik must compare them again.
+
+### Alerts that are built and off
+
+Each needs a switch in the values, and `make test-platform-tenancy` tests all of them with
+`tests/fixtures/platform/observability/options.yaml`.
+
+| Alert | Switch | Fires when |
+| --- | --- | --- |
+| `FlagGuardrailBroken` | `flagGuardrails` | The query of a guardrail returns something. It also [stops the flag](alert-bridge.md#a-broken-guardrail-stops-a-flag) |
+| `AlertBridgeDown`, `AlertBridgeFails`, `RestoreDrillFailed`, `RestoreDrillMissing` | `alertmanager.issues` | See [Alert bridge](alert-bridge.md) |
+| `ProbeFailing` | `probes.enabled` | A public address gives no good answer for 2 minutes. See [Probes](#probes) |
+| `RequestsGrow` | `capacity.enabled` | All pods together request more than 60 percent of the memory or 70 percent of the CPUs that are left when a node is lost, for 7 days. See [Capacity](#capacity) |
+
+### Probes
+
+`probes.enabled` starts the blackbox exporter (S9.8). It asks each address of `probes.targets` once a minute **from the cluster
+through the internet**: DNS, Cloudflare, the tunnel and the edge. A good answer has the status 200, a valid certificate and the text
+in `contains`, so an error page with status 200 fails.
+
+- The story asks for k6. The admission policies refuse a CronJob, and one small process that runs all the time needs 16 MiB, so
+  this is the blackbox exporter. k6 stays the tool for load.
+- **It cannot see that its own cluster is dead.** For this somebody outside must ask: `Contabo Site Probe` does every 30 minutes,
+  and the [uptime page](uptime-page.md) asks prod each minute, but from the test cluster at the same provider. A monitor at
+  another provider needs an account of the owner.
+- Its requests count as visitors, one a minute for each address. That is far below what the
+  [analysis of a canary](vilna-service-chart.md#visitors-are-judged-on-their-own) needs to judge visitors.
+
+### Capacity
+
+`capacity.enabled` puts the [grow rule](runbooks/grow-rule.md) on live numbers (S38.11): the dashboard `Capacity`, `RequestsGrow`,
+and how long each disk takes to flush. A flush that takes long is what makes etcd slow; the fsync times of etcd itself are only
+on the node, where nothing may read them.
+
+**It cannot be switched on today.** kube-state-metrics must list the pods of every namespace for it, which needs a ClusterRole,
+and the project `addon-observability` allows none on purpose. The specs of pods are not secret here, but the right goes further
+than any other of this add-on, so it is an owner decision. Until then `platform_budget.py check` holds the same limits on every
+pull request, for all that is in Git.
 
 ### A new metric
 
@@ -272,6 +317,24 @@ the namespace `cert-manager` (now only `local`). It needs no switch of its own.
 
 What to do: [A failed certificate](runbooks/failed-certificate.md).
 
+### Metrics of the pods
+
+kube-state-metrics gives the platform rules one metric, the restarts of containers. A backend
+service brings its own alerts, and they need more. Its namespace in `workloads` adds
+`kube_pod_owner`, `kube_pod_status_ready` and `kube_deployment_status_replicas_available`,
+and gives the four metrics the labels `namespace`, `pod` and `container` of the service
+instead of those of the exporter. The `exported_` labels stay.
+
+- `workloads` is empty in every environment ([Backend launch](backend-launch.md)).
+- The labels are changed in the VMAgent, not in the ServiceMonitor: the operator v0.76.0 drops
+  a rule there that writes the label of `enforcedNamespaceLabel`, without an error.
+- The rules match only series of the exporter in `observability`. A service cannot write such
+  a series, because the policy `vilna-tenancy-metrics`
+  ([Admission policies](admission-policies.md)) refuses `metricRelabelings`. Without the
+  policy an action such as `labelmap` could set the label `namespace`.
+- A namespace is in `services` or in `workloads`, never in both: the platform rules use the
+  labels as they were. The render fails otherwise.
+
 ## Who sees an alert
 
 **In test: the [status page](status-page.md).** It lists the pending and firing alerts of
@@ -291,8 +354,9 @@ release workflow sees a waiting canary from outside. Only nobody gets a message.
 
 ### Turn on a receiver
 
-The receiver is prepared and off. Two are possible, together or alone:
+The receiver is prepared and off. Three are possible, together or alone:
 
+- **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
 - **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
   each group of alerts, again after 12 hours, and one when it is resolved.
 - **Heartbeat** (`alertmanager.heartbeat.enabled: true`): the alert `Heartbeat` fires all the
@@ -349,7 +413,12 @@ it is off, a canary of a quiet site pauses.
   the operator reads Secrets only in `observability`. PT015 pins every rule in
   `platform/rbac/observability.yaml`, so a new entry in either list changes that file too.
 - **ServiceMonitors.** vmagent sets the `namespace` label to the namespace of the
-  ServiceMonitor, not of the target, so a service cannot report under another name.
+  ServiceMonitor, not of the target, so a service cannot report under another name. The policy `vilna-tenancy-metrics`
+  closes the one gap of this, a `metricRelabelings` with `labelmap`. vmagent reaches the store, which has no login,
+  so the policy also refuses `relabelings`, `params`, `proxyUrl`, a foreign `namespaceSelector`, an `interval` under 15 s
+  and every path but `/metrics` and `/metrics/app`. **One way stays open:** vmagent follows redirects, so a program that
+  was broken into can answer a scrape with the address of another endpoint, for example the snapshots of the store. The
+  answer does not reach that program. It must be closed [before the metrics of a service are on](backend-launch.md#switch-on-the-metrics).
   The one for Traefik is in `observability`, because PT015 allows an add-on only RBAC
   in another namespace. A `namespace` label of the target becomes
   `exported_namespace`.
@@ -395,6 +464,7 @@ allowed host, so a visitor could read every path of the store and also delete it
 | kube-state-metrics | 32 MiB | 96 MiB | 32 MiB | 96 MiB |
 | node-exporter, each node | 16 MiB | 64 MiB | 16 MiB | 64 MiB |
 | Perses | 96 MiB | 256 MiB | 96 MiB | 256 MiB |
+| blackbox exporter, off | (16 MiB) | (64 MiB) | (16 MiB) | (64 MiB) |
 | Total | 592 MiB | 1664 MiB | 688 MiB | 1920 MiB |
 
 `scripts/platform_budget.py check`, a part of `make test-platform-tenancy`, adds up what all
@@ -424,7 +494,8 @@ environment is enough:
 3. Add `{namespace: argo-rollouts, ports: [8090]}` to `targets`, and
    `{namespace: edge, ports: [9100]}`. An analysis needs the edge;
    `CanaryNeedsAttention` needs Argo Rollouts. The controller of the CRM is a target of its own,
-   `argo-rollouts-crm`, with its own alert. `{namespace: argocd, ports: [8082]}` and
+   `argo-rollouts-crm`, with its own alert, and so is the one
+   of each backend service. `{namespace: argocd, ports: [8082]}` and
    `{namespace: cloudflared, ports: [2000]}` bring the alerts of Argo CD and of the tunnel. Each
    also changes `platform/rbac/observability.yaml` when it is not in it for the environment; the
    Role for Argo CD is in the add-on `argocd` (`metricsReader`). Test and prod have

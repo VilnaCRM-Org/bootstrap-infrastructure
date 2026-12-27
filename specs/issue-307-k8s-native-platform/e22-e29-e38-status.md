@@ -1,7 +1,7 @@
 # Status of the epics E22, E29 and E38
 
-State of 2026-12-25, after the pull request that adds this file. The stories are in [epics.md](epics.md). Nothing is dropped
-here: each proposal is for the owner to decide ([list](#proposed-drops-and-changes)). Lab results are in the
+State of 2026-12-26, after the pull request that adds this file. The stories are in [epics.md](epics.md). The owner
+accepted the [drops and changes](#accepted-drops-and-changes) on 2026-12-26. Lab results are in the
 [drill record](../issue-332-k3s-operations/drill-record.md).
 
 - **Done**: the criteria that need no live system are met, and nothing else is open.
@@ -9,6 +9,8 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 - **Possible now**: can be written without a live cluster, and is not written.
 - **Needs live or owner**: only a live cluster or a person can go on.
 - **Waits**: for the pull request or story that is named.
+
+The later state of S29.1, S29.4, S38.4, S38.7, S38.10 and S38.12 is in [hosting-recovery-status.md](hosting-recovery-status.md).
 
 ## E22 Database operations (#325)
 
@@ -23,11 +25,11 @@ here: each proposal is for the owner to decide ([list](#proposed-drops-and-chang
 
 | Story | State | Reason or next step |
 | --- | --- | --- |
-| S29.1 (#638) etcd snapshots to R2 | Needs live or owner | Snapshots every 6 hours, 14 days, daily check with an alert at 13 hours; the scheduled check is green. Open: the alert was never seen for a token without write access. Proposed: accept the unit test and close |
+| S29.1 (#638) etcd snapshots to R2 | Done | Snapshots every 6 hours, 14 days, daily check with an alert at 13 hours; the scheduled check is green. The alert for a token without write access was never seen live; the owner accepted its unit test |
 | S29.2 (#639) etcd restore | Code done | [Runbook](../../docs/runbooks/etcd-restore-contabo.md) and `scripts/k3s_node_ops.py`. Restore into a scratch server, the previous snapshot after a corrupt one, new hardware: all tried. Open: one drill on `rehearsal-1` through the rescue system |
 | S29.3 (#640) Node loss | Code done | [Runbook](../../docs/runbooks/node-loss.md). The edge and the tunnel of prod leave a lost node after 30 s. Open: the live drill (S29.4). The anti-affinity of the data pods is in the add-ons of Kafka, Valkey and PostgreSQL. Possible now: a reviewed way to put a server with a **new** id in the place of a lost one, which the preview guard refuses today |
 | S29.4 (#641) Node-loss drill on prod | Needs live or owner | A person stops real servers. With the data services, PostgreSQL, Kafka and Valkey must be on |
-| S29.5 (#642) k3s upgrade | Code done | [Runbook](../../docs/runbooks/k3s-upgrade.md); upgrade and both ways back tried. Open: the first live upgrade of test. Possible now: a record of an upgrade, so that a server can join afterwards (RI016). Prod must wait for it. Proposed: no controller for four servers |
+| S29.5 (#642) k3s upgrade | Code done | [Runbook](../../docs/runbooks/k3s-upgrade.md); upgrade and both ways back tried. Open: the first live upgrade of test. Possible now: a record of an upgrade, so that a server can join afterwards (RI016). Prod must wait for it. No controller for four servers |
 | S29.6 (#643) Grow rule | Code done | [Runbook](../../docs/runbooks/grow-rule.md), a fourth server joined and left in containers, and CI refuses an autoscaler (PT018). The criterion names the test cluster, but a second server there would be bought |
 | S29.7 (#644) Kafka failure drill | Part | One and two lost brokers are tried [on k3d](../issue-330-kafka-valkey/story-record.md) (S27.5). An exporter and the alert `KafkaUnderReplicatedPartitions` are in the add-ons, tried with three real brokers in one container. Open: no drill on a live cluster, because Kafka is off |
 | S29.8 (#645) Site-loss runbook | Code done | [Runbook](../../docs/runbooks/site-loss.md) with the records and the order. Open: new servers with new ids (see S29.3), the move of the services to a restored database, and the time of the rebuild from S1.13 (#394), which was not measured |
@@ -43,16 +45,16 @@ S38.1 (#749), S38.3 (#751) and S38.5 (#753) are closed.
 | S38.4b (#803) PostgreSQL tokens and alerts | Needs live or owner | The names and the layout of the check change with Barman (step 3 of the [switch-on order](../../docs/databases.md#switch-on-order)); the owner makes the tokens |
 | S38.5b (#809) Argo CD priority | Possible now | A small change of the add-on `argocd` that restarts Argo CD. Not part of this task's list. The first condition (classes synced in test and prod) must be seen live |
 | S38.6 (#754) Failure tests of the data tier | Needs live or owner | The add-on `databases` is off; the loss of its only pod was [tried on k3d](../issue-328-databases-spike/drill-record.md). The failure tests of Kafka and Valkey pass [on k3d](../issue-330-kafka-valkey/story-record.md) |
-| S38.7 (#755) Test cluster first, prod two weeks later | Possible now, needs a decision | Both clusters follow `main` today, so a platform change reaches both at once. A gate would slow every platform change by two weeks. See the proposals |
-| S38.8 (#756) Weekly drill in test | Code done, off | The CronJob of S22.3. Open: the switch, a read-only token, and the decision whether test may restore the data of prod |
+| S38.7 (#755) Test cluster first, prod two weeks later | Partly done | Both clusters follow `main`. Only k3s and the data services wait two weeks in test; open: that order for the data services (#902, #905) |
+| S38.8 (#756) Weekly drill in test | Code done, off | The CronJob of S22.3. Open: the switch and a read-only token for the backups of test. Test does not restore the data of prod |
 | S38.9 (#757) Switch of the records, rehearsal | Code done | `standInFor` and `standInTunnel`, off, with the preview guard, and `scripts/site_loss_records.py`, which proves that no record is lost. Open: the live rehearsal with its times |
-| S38.10 (#758) Acceptance tests of the first week | Needs live or owner | `fio`, steal and load on the real servers, and the decision about the 12-month term |
-| S38.11 (#759) Capacity and grow alert | Mostly done | The alerts for steal, `NodeCpuSteal`, and for a disk above 70 percent, `NodeDiskGrow`, are here. The requests are checked on every pull request against the same 60 and 70 percent ([budget](../../docs/observability.md#memory)), which is stricter than each week. Proposed: accept that in place of the weekly issue. Open: the fsync latency of etcd, and requests against capacity on a dashboard. k3s serves the metrics of etcd only on the node itself, and kube-state-metrics may read only the pods of the services, so both need more rights. Nobody gets a message until a receiver is set |
+| S38.10 (#758) Acceptance tests of the first week | Needs live or owner | Steal and load on the real servers. `fio` is needed only before the 12-month term; the monthly term stays until then |
+| S38.11 (#759) Capacity and grow alert | Mostly done | The alerts for steal, `NodeCpuSteal`, and for a disk above 70 percent, `NodeDiskGrow`, are here. The requests are checked on every pull request against the same 60 and 70 percent ([budget](../../docs/observability.md#memory)), which is stricter than each week. Proposed: accept that in place of the weekly issue. The alert `RequestsGrow`, the dashboard `Capacity` and the flush time of each disk are built and [off](../../docs/observability.md#capacity): kube-state-metrics must list all pods, and the ClusterRole for it is an owner decision. Open: the fsync latency of etcd itself, which k3s serves only on the node. Nobody gets a message until a receiver is set |
 | S38.12 (#760) No AWS left, price scenarios | Mostly done | The ledger prints the three scenarios, all below 125 USD. `scripts/close_out.py references` names each file that still speaks of AWS, against `docs/aws-references.json`. Open: the lines in `AGENTS.md`, which only the owner changes. It is a check of each pull request and lets `AGENTS.md` keep its 14 lines, not more |
 
-## Proposed drops and changes
+## Accepted drops and changes
 
-Each needs a yes from the owner. Until then the stories stay as they are.
+The owner accepted them on 2026-12-26 ("use recommended options and best practice ways"). They replace the criteria in [epics.md](epics.md).
 
 1. **S29.5: drop the system-upgrade-controller** (S4.5, #423) and keep the script. Four servers, a few upgrades a year, and one
    privileged component less.

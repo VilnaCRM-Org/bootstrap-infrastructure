@@ -29,6 +29,28 @@ gateway:
   # Pod ports that Traefik may reach in those namespaces.
   backendPorts: [8080]
 
+# The guard of the shadow canary (S37.5, S37.7): it answers 200 for a known test token and
+# 403 for everything else. Off by default; docs/shadow-canary.md has the switch-on order.
+# It needs the values of tests/values/shadow.yaml as well; the render fails without them.
+shadow:
+  enabled: false
+  # Service namespaces whose routes use the guard: the tenants with `shadow` in
+  # platform/tenancy. Traefik reads Middlewares only there.
+  namespaces: []
+  replicas: 1
+  # Ciphertexts of kubeseal, one token per holder and class. `previous` is the old value
+  # during a rotation. A token without `current` is refused, so clearing both revokes it.
+  tokens:
+    verify-shadow: {current: "", previous: ""}
+    qa-agents-shadow: {current: "", previous: ""}
+    qa-agents-synthetic: {current: "", previous: ""}
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+
 apiServer:
   # WireGuard address of every k3s server, set per environment.
   cidrs: []

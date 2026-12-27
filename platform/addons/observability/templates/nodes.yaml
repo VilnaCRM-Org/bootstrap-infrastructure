@@ -62,6 +62,10 @@ spec:
             - --collector.meminfo
             - --collector.vmstat
             - --collector.vmstat.fields=^oom_kill$
+            {{- if .Values.capacity.enabled }}
+            - --collector.diskstats
+            - --collector.diskstats.device-include=^(sd|vd|xvd)[a-z]+$|^nvme[0-9]+n[0-9]+$
+            {{- end }}
           ports:
             - name: http
               containerPort: 9100
@@ -123,7 +127,7 @@ spec:
       metricRelabelings:
         - action: keep
           sourceLabels: [__name__]
-          regex: node_cpu_seconds_total|node_filesystem_(avail|size)_bytes|node_load5|node_memory_Mem(Available|Total)_bytes|node_vmstat_oom_kill
+          regex: node_cpu_seconds_total|{{ if .Values.capacity.enabled }}node_disk_flush_requests_(time_seconds_)?total|{{ end }}node_filesystem_(avail|size)_bytes|node_load5|node_memory_Mem(Available|Total)_bytes|node_vmstat_oom_kill
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule

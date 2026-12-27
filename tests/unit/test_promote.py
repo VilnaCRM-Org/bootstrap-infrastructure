@@ -19,6 +19,7 @@ import _release_origin as ro  # noqa: E402
 import _release_signatures as sig  # noqa: E402
 import _site_probe as probe  # noqa: E402
 import _soak as st  # noqa: E402
+import _verification as vf  # noqa: E402
 import promote as pm  # noqa: E402
 import release_record as rr  # noqa: E402
 from _release_http import HttpError, NotTextError  # noqa: E402
@@ -187,6 +188,7 @@ class World:
         self.now = NOW
         self.root = root
         self.token = "test"
+        self.gates: dict[str, str] = {}
         self.deploy("false")
         # What ``locate`` found; None follows from the file.
         self.state_run: str | None = None
@@ -233,7 +235,7 @@ class World:
                 before = "7" if Path(state).exists() else ""
             argv += ["--state-run", before, "--state-in", state, "--state-out", state]
             argv += ["--plan", str(self.root / "plan.json")]
-        env = {"GH_TOKEN": self.token}
+        env = {"GH_TOKEN": self.token, **self.gates}
         env |= {"GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "1"}
         world = pm.World(env, None, str, lambda: self.now + 0.5, self._sleep)  # type: ignore[arg-type]
         code = pm.main(argv, world)
@@ -1005,3 +1007,99 @@ def test_a_run_killed_during_a_store_leaves_the_state_before(
     with pytest.raises(KeyboardInterrupt):
         pm._store(state, "third")
     assert state.read_text(encoding="utf-8") == "second"
+
+
+# The suites on GitHub (S36.2, S36.3)
+
+VERIFY = {"DEPLOYED_VERIFY_REQUIRED": "website"}
+E2E = {"CROSS_SERVICE_E2E_REQUIRED": "crm,website"}
+
+
+@pytest.fixture
+def verdicts(world: World, monkeypatch: pytest.MonkeyPatch) -> dict[str, vf.Verdict]:
+    """Return the verdict of each suite, which a test may change."""
+    good = vf.Verdict("success", "passed")
+    found = {"verify": good, "e2e": good}
+
+    def deployed(_github: Any, repo: str, commit: str, now: int) -> vf.Verdict:
+        # The commit that names the release, not the released one.
+        head = world.github.commit("main", 0)
+        assert (repo, commit, now) == (REPO, head, world.now)
+        return found["verify"]
+
+    def cross_service(_github: Any, since: int, now: int) -> vf.Verdict:
+        assert (since, now) == (world.now - 8 * 900, world.now)
+        return found["e2e"]
+
+    monkeypatch.setattr(pm, "deployed", deployed)
+    monkeypatch.setattr(pm, "cross_service", cross_service)
+    return found
+
+
+def test_the_suites_are_not_asked_while_the_gates_are_off(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never(*_args: Any) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr(pm, "deployed", never)
+    monkeypatch.setattr(pm, "cross_service", never)
+    world.gates = {
+        "DEPLOYED_VERIFY_REQUIRED": "",
+        "CROSS_SERVICE_E2E_REQUIRED": "crm",
+    }
+    assert soaked(world) == C3
+
+
+@pytest.mark.parametrize("gates", [VERIFY, E2E, VERIFY | E2E])
+def test_green_suites_open_their_gate(
+    world: World, verdicts: dict[str, vf.Verdict], gates: dict[str, str]
+) -> None:
+    world.gates = gates
+    assert set(verdicts) == {"verify", "e2e"}
+    assert soaked(world) == C3
+
+
+@pytest.mark.parametrize(("name", "gates"), [("verify", VERIFY), ("e2e", E2E)])
+@pytest.mark.parametrize("state", ["failure", "pending"])
+def test_a_suite_that_is_not_green_stops_the_promotion(
+    world: World,
+    verdicts: dict[str, vf.Verdict],
+    name: str,
+    gates: dict[str, str],
+    state: str,
+) -> None:
+    verdicts[name] = vf.Verdict(state, "not green")
+    world.gates = gates
+    assert soaked(world) is None
+    assert "nothing to promote: not green" in world.text
+    # The other gate alone does not see it.
+    world.gates = E2E if name == "verify" else VERIFY
+    world.now -= 900
+    assert world.serve(C3) == C3
+
+
+def test_one_run_waits_for_a_suite_that_still_runs(
+    deployed_to_test: World, verdicts: dict[str, vf.Verdict]
+) -> None:
+    world = deployed_to_test
+    verdicts["verify"] = vf.Verdict("pending", "has not ended")
+    world.gates = VERIFY
+    world.serves = C2
+
+    def during(pause: int) -> None:
+        world.serves = C3
+        if pause == 11:
+            verdicts["verify"] = vf.Verdict("success", "")
+
+    world.during = during
+    assert world.run() == 0
+    assert world.chosen() == C3
+    assert world.pauses == 11
+    assert "not yet: has not ended" in world.text
+
+
+def test_a_mistyped_gate_stops_the_run(world: World) -> None:
+    world.gates = {"DEPLOYED_VERIFY_REQUIRED": "webiste"}
+    assert world.run() == 1
+    assert "names no known service: ['webiste']" in world.text

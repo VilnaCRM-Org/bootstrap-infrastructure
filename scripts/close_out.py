@@ -53,7 +53,10 @@ COMMAND = re.compile(
 REFERENCE = re.compile(
     r"(?<![a-z])aws|amazon|boto3|botocore|terraform|tfstate|codebuild|codepipeline"
     r"|cloudformation|cloudfront|cloudtrail|cloudwatch|route ?53|dynamodb|guardduty"
-    r"|secretsmanager|security ?hub|(?<![a-z])(?:ecr|eks|iam|kms|sqs)(?![a-z])"
+    r"|secretsmanager|security ?hub|(?<![a-z])(?:ecr|eks|kms|sqs)(?![a-z])"
+    # Not the names of our own identity service in the API gateway, like iam-control.
+    r"|(?<![a-z])iam(?![a-z]|-(?:bootstrap|control|database|gateway|jwt|migrate|relay|valkey)"
+    r"|-\*|_(?:owner|runtime)|\\?\.(?:events|policy|\*)|[-.]\])"
     r"|elastic ?ip|\b(?:acm|ebs|ec2|ses)\b",
     re.IGNORECASE,
 )

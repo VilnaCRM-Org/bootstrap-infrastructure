@@ -1,0 +1,118 @@
+{{- if .Values.enabled }}
+{{- include "flagEvents.validate" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flag-events
+data:
+  ship.yaml: |
+    {{- include "flagEvents.config" . | nindent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flag-events-kafka-ca
+data:
+  ca.crt: |
+    {{- .Values.kafka.authority | trim | nindent 4 }}
+---
+{{ include "flagEvents.sealed" (dict "name" "flags-shipper-kafka" "namespace" .Release.Namespace "data" (dict "password" .Values.shipper.encryptedPassword)) }}
+---
+# One pod per node, because the relay can run on every node. It reads the log files of the
+# node, which belong to root, so it runs as root, but without any capability, with a
+# read-only root and without a token for the Kubernetes API. The namespace needs the Pod
+# Security level privileged for the hostPath volumes.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: flag-events
+  labels:
+    {{- include "flagEvents.labels" "flag-events" | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "flagEvents.labels" "flag-events" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "flagEvents.labels" "flag-events" | nindent 8 }}
+        vilna.io/egress-kafka: "true"
+      annotations:
+        checksum/config: {{ printf "%s%s%s" (include "flagEvents.config" .) .Values.kafka.authority .Values.shipper.encryptedPassword | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsUser: 0
+        runAsGroup: 0
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vector
+          image: {{ include "flagEvents.image" .Values.shipper.image }}
+          args: [--config, /etc/vector/ship.yaml]
+          ports:
+            - name: metrics
+              containerPort: 9598
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+          resources:
+            {{- toYaml .Values.shipper.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/vector
+              readOnly: true
+            - name: authority
+              mountPath: /etc/kafka-ca
+              readOnly: true
+            - name: login
+              mountPath: /etc/kafka-login
+              readOnly: true
+            - name: pods
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: data
+              mountPath: /vector-data-dir
+      volumes:
+        - name: config
+          configMap:
+            name: flag-events
+        - name: authority
+          configMap:
+            name: flag-events-kafka-ca
+        - name: login
+          secret:
+            secretName: flags-shipper-kafka
+        - name: pods
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        # The read positions and the buffer outlive the pod.
+        - name: data
+          hostPath:
+            path: /var/lib/vector-flag-events
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: flag-events
+  labels:
+    {{- include "flagEvents.labels" "flag-events" | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "flagEvents.labels" "flag-events" | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9598
+      targetPort: metrics
+{{- end }}

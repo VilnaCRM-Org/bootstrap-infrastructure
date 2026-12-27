@@ -49,13 +49,13 @@ Collected from outside, by a computer that is not a WireGuard peer. Times are in
 | S38.3 | Access refuses a user without a policy: test of the owner, 2026-12-22 ([#751](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/751)) | Stop of one connector (16), VNC drill (15). The issue is closed already |
 | S39.2 | H1 to H8 are listed once. A missing input stops the run and names its step (test). `contabo-prod` and `contabo-test` have a required reviewer. No secret in the logs | Day of H4, date of H8, persons for H6 and H7 (1). The story names `infra-main` and `infra-rehearsal`; the environments have other names (10d) |
 | S39.3 | The gate stops a run for a zone that is not on Cloudflare | Day of the move and the DS record (1, 2). The gate does not print the two name servers, and the zones were made by hand (9e) |
-| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, no custodian key exists, and the monthly drill with a `pulumi preview` of the restored state was never done (14). Refused deletion (19). The alert has never fired (9d, 20) |
+| S39.6 | Daily export with a restore check. Runs of 21, 22 and 23 December are good | The copy goes to GitHub, not to R2, no custodian key exists, and the monthly drill with a `pulumi preview` of the restored state was never done (14). Refused deletion (19). The alert opened once, on 2026-12-25; that it closes again is open (9d, 20) |
 | S39.7 | An apply waits for the reviewer. The outputs hold the server addresses, the tunnel ids and the cluster endpoints (`pulumi/clusters/__main__.py`), and no secret. The preview after both applies of the launch was empty | A rejected approval (13). Repeat after a failed paid create, and the refusal of an orphan, exist only as tests (9c) |
 | S39.8 | No secret in the logs. The program writes no root credential (test). [#898](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/898) removed the old project in `pulumi/`. The old GitHub stacks are retired and not imported (10c, accepted) | **Ready** |
 | S39.12 | `app` served the holding page until 2026-12-25. The dates of the first serve are recorded | The website took the apex and `www` first (6). Pipeline time (S39.11) and planned dates (4) |
 | S0.2 | `vilna-release` has exactly contents, pull requests and issues write, and metadata read | It has no statuses write, and `vilnacrm-app` still has contents, checks and workflows write (10a). No refused push by the App is recorded (9g) |
-| S37.2 | The four environments exist: `shadow-token-rotation` here with a reviewer, `qa-agents` and `hook-relay` in `qa-hooks`, `deployed-verify` in `website`, the last three with a branch rule. The lint refuses a dispatch workflow without a guard | The App permissions, with environment-secrets write that no App has (10a). A refused dispatch (13). Rulesets against a push of the App (9g). Hook workflows and `flag-kill.yml` do not exist yet (10b) |
-| S0.7 | The gate record exists. The owner accepted the launch with open stories. The script that blocks a P1 story outside M-WEB is S0.8, which is not built and not part of M-WEB | Its input stories S0.2, S38.1, S38.2, S39.2 and S39.3. Size of E19 and the twelve P0 items (4) |
+| S37.2 | The four environments exist: `shadow-token-rotation` here with a reviewer, `qa-agents` and `hook-relay` in `qa-hooks`, `deployed-verify` in `website`, the last three with a branch rule. The lint refuses a dispatch workflow without a guard | The App permissions, with environment-secrets write that no App has (10a). A refused dispatch (13). Rulesets against a push of the App (9g). `flag-kill.yml` and the receiver `qa-finding.yml` exist and are off; the hook workflows of `qa-hooks` do not exist yet (10b) |
+| S0.7 | The gate record exists. The owner accepted the launch with open stories. The script that blocks a P1 story outside M-WEB is S0.8, which is not part of M-WEB; it is built since ([Phase gates](phase-gates.md)) | Its input stories S0.2, S38.1, S38.2, S39.2 and S39.3. Size of E19 and the twelve P0 items (4) |
 
 ## Owner steps
 
@@ -95,7 +95,7 @@ To differ, name the number and your answer. Claude then changes the text of the 
 | 9f | The refusal of a wrong sealing key at the first boot is shown by tests only (S1.9) | **Accept** | **PROOF GIVEN UP:** no server ever refused a key. A live test means a reinstall with a wrong key on purpose |
 | 9g | The rulesets are read, no App tries a push to `main` or, outside its allowed path, to `deploy/prod` (S0.2, S37.2) | **Accept** for `vilna-release`, after step 13 | **PROOF GIVEN UP:** no refused push is recorded. The key of `vilna-release` works only in a job on `main`, so an attempt needs a workflow made for it |
 | 10a | `vilna-release` and `vilnacrm-app` share the work of the App of S0.2, no App writes statuses, and no App gets environment-secrets write, because nothing uses it yet (S0.2, S37.2) | **Accept only with a date** for the [steps that move the key](github-actions-secrets.md#organisation-github-app-key-issue-370), and keep "narrow `vilnacrm-app`" as an open task of E37 | **LIMIT GIVEN UP** until then: `vilnacrm-app` can write contents, checks and workflows. A workflow on any branch of five repositories can read its key, and with it bring code to `main` of `website` without a review. Only the check of the history keeps such code out of a release ([the risk](service-release.md#the-risk-that-remains)) |
-| 10b | The hook workflows and `flag-kill.yml` move with their Apps to E37 (S37.2) | **Accept** | Nothing is given up, they do not exist yet |
+| 10b | The hook workflows and `flag-kill.yml` move with their Apps to E37 (S37.2) | **Accept** | Nothing is given up. `flag-kill.yml` exists since E37 and is off, the hook workflows and the Apps do not exist yet |
 | 10c | The GitHub stacks of the time with AWS are retired, not imported, and the old project (`pulumi/Pulumi.yaml`, its stack files and `pulumi/__main__.py`, not the folders `clusters` and `state-backend`) is removed in a pull request of its own (S39.8) | **Accept.** [Accepted by the owner](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738) with the text on the left. On 2026-12-23 the owner also decided that AWS is fully removed. [#898](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/898) removes the old project and, on top of that text, `pulumi/governance`, `pulumi/github-ci-bootstrap` and the Pulumi policy pack (`policy/`). The full list, with the other AWS folders of `pulumi/`, is at the top of that pull request | **PROOF GIVEN UP:** the empty preview after an import, together with the stacks |
 | 10d | `contabo-prod` and `contabo-test` take the place of `infra-main` and `infra-rehearsal` (S39.2) | **Accept** | Nothing is given up, only the names differ |
 
@@ -113,12 +113,12 @@ To differ, name the number and your answer. Claude then changes the text of the 
 14. Custody and restore:
     - Name two custodians, run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
       [Cluster secrets](cluster-secrets.md) (S1.9).
-    - Give Claude the two **public** keys. Make an R2 token with "Object Read & Write" for the bucket `pulumi-state-backup` only.
-      Claude then adds the copy to the daily job (S39.6).
-    - Then once a month: import the newest copy with a custodian key into an empty file backend, and run `pulumi preview` with
-      the Contabo credentials. It must show no difference (S39.6).
+    - Switch the copy for the custodians on: [Custody](custody.md#switch-it-on) (S39.6).
+    - Then once a month the drill [`state-restore`](runbooks/live-drills.md#state-restore) (S39.6).
 
 ### Drills
+
+[Live drills](runbooks/live-drills.md) has these and all others in one order, with the downtime, the way back and the stop conditions.
 
 Steps 16 to 18 need kube access, and nobody has it yet. Step 15 makes it for test:
 [Emergency access](kube-access.md#emergency-access). The prod parts of 16 and all of 17 need it for prod too: do
@@ -143,6 +143,8 @@ Steps 16 to 18 need kube access, and nobody has it yet. Step 15 makes it for tes
     same secret in another namespace must not. Use `cert-manager` and `observability` for the two, because the controller works
     only there (S1.9).
 19. Make an R2 token with "Object Read & Write" for the bucket `backups-copy-locked` only. Put an empty object there and delete it:
-    the lock must refuse. Revoke the token. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
+    the lock must refuse. Revoke the token. The drill [`backup-lock`](runbooks/live-drills.md#backup-lock) does it. Do not test in `key-escrow` ([R2 buckets](r2-buckets.md)), so this takes its place (S39.6).
 20. Start `contabo-state-backup.yml` by hand and cancel the run while the export works. The issue "Contabo state backup failed
-    or is stale" must open. Start it again: the issue must close. Record both runs (S39.6).
+    or is stale" must open. Start it again: the issue must close. Record both runs (S39.6). The first half was seen on 2026-12-25: run
+    [51759920593](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/actions/runs/51759920593) failed and opened
+    [#937](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/937).

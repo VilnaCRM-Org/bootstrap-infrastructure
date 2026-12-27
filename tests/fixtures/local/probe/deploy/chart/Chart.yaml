@@ -1,0 +1,9 @@
+apiVersion: v2
+name: probe-svc
+description: Test service of the local cluster with a hook Job.
+type: application
+version: 0.0.1
+dependencies:
+  - name: vilna-service
+    version: 0.8.0
+    repository: oci://ghcr.io/vilnacrm-org/charts

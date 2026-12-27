@@ -16,6 +16,59 @@
     "reason": "Pulumi reads the keys of Cloudflare R2 under the names of its S3 interface."
   },
   {
+    "kind": "guard",
+    "paths": [
+      "tests/unit/test_contabo_clusters_edge_switches_program.py"
+    ],
+    "lines": "\"cloudfront\"|no_cloudfront|no AWS resource|\"aws:cloudfront/distribution",
+    "reason": "Tests that the hosting program refuses the CDN of the old platform."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "docs/account-baseline.md",
+      "pulumi/clusters/account-baseline.json",
+      "tests/unit/test_account_baseline.py"
+    ],
+    "reason": "The list of accounts. It says that only the registration of two domains is still at AWS, and which old controls are exceptions."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "charts/platform-logs/files/archive.yaml",
+      "charts/platform-logs/templates/collector.yaml"
+    ],
+    "lines": "type: aws_s3$|name: AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY)$",
+    "reason": "Vector writes the archive of the logs to Cloudflare R2 through its S3 interface, and reads these names."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "scripts/_sigv4.py",
+      "scripts/r2_objects.py",
+      "tests/unit/r2_fakes.py",
+      "tests/unit/test_r2_objects.py"
+    ],
+    "lines": "(?i)aws4|AWS Signature Version 4|the_aws_example|s3\\.amazonaws\\.com",
+    "reason": "Signatures and answers of the S3 interface of R2, and the published example that tests them."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "components/*"
+    ],
+    "lines": "aws[-_]lc",
+    "reason": "AWS-LC is an open-source library for cryptography. It runs in the program and needs no account."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "tests/fixtures/cloudflare/audit.json"
+    ],
+    "lines": "\"product\": \"iam\"",
+    "reason": "Cloudflare names one of its own products so."
+  },
+  {
     "kind": "in use",
     "paths": [
       "scripts/contabo_reinstall.py",
@@ -44,9 +97,12 @@
       "platform/versions.yaml",
       "tests/unit/test_platform_tree_support.py",
       "docs/platform-versions.md",
-      "charts/vilna-platform/licences.yaml"
+      "charts/vilna-platform/licences.yaml",
+      "docs/platform-components.md",
+      "local/k3d/cluster.yaml",
+      "tests/unit/test_component_languages.py"
     ],
-    "lines": "ecr-public\\.aws\\.com",
+    "lines": "ecr-public\\.aws\\.com|# The public registry of AWS, where Argo CD gets Redis",
     "reason": "A public mirror of the Redis image of Argo CD. It needs no account."
   },
   {
@@ -121,6 +177,33 @@
   {
     "kind": "guard",
     "paths": [
+      "Makefile"
+    ],
+    "lines": "no AWS \\(S10\\.5\\)",
+    "reason": "The help text of the check of the local cluster."
+  },
+  {
+    "kind": "guard",
+    "paths": [
+      "docs/local-cluster.md",
+      "scripts/platform_local.py",
+      "scripts/platform_local_config.py",
+      "tests/unit/test_platform_local.py",
+      "tests/unit/test_platform_local_config.py"
+    ],
+    "reason": "Refuses AWS names in the local cluster, keeps AWS variables away from a child process, and tests that."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/guardrails/reasons.yaml"
+    ],
+    "lines": "reason: [&*]iam\\b",
+    "reason": "The name of a YAML anchor for the reasons of our own identity service."
+  },
+  {
+    "kind": "guard",
+    "paths": [
       "scripts/platform_bundle.py",
       "tests/unit/test_platform_bundle.py"
     ],
@@ -133,20 +216,6 @@
     ],
     "lines": "(?i)kms",
     "reason": "The definition of Sigstore, unchanged. It can name a key of a cloud provider; no policy here does."
-  },
-  {
-    "kind": "in use",
-    "paths": [
-      "docs/kafka.md",
-      "docs/valkey.md",
-      "platform/addons/kafka/files/grants.yaml",
-      "scripts/platform_messaging_e2e.py",
-      "tests/charts/vilna-service-consumer/*kafka*.yaml",
-      "tests/fixtures/platform/messaging/*.yaml",
-      "tests/unit/test_platform_messaging*.py"
-    ],
-    "lines": "(?i)^(?!.*(?:aws|amazon|boto|terraform|tfstate|codebuild|codepipeline|cloudformation|cloudfront|cloudtrail|cloudwatch|route ?53|dynamodb|guardduty|secretsmanager|security ?hub|elastic ?ip|(?<![a-z])(?:ecr|eks|kms|sqs)(?![a-z])|\\b(?:acm|ebs|ec2|ses)\\b|(?<![a-z])iam(?![a-z]|(?:-(?:control|gateway|relay)|\\\\?\\.(?:events|policy|\\*)|[-.]\\])))).*(?<![a-z])iam(?:-(?:control|gateway|relay)|\\\\?\\.(?:events|policy|\\*)|[-.]\\])",
-    "reason": "Users, topics and groups of the api-gateway-service in Kafka begin with iam. That is its own identity service."
   },
   {
     "kind": "in use",

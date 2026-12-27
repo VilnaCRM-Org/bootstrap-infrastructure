@@ -1,0 +1,22 @@
+# Off until the launch of the service (docs/backend-launch.md).
+enabled: false
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+serviceNamespace: api-gateway
+argo-rollouts:
+  # Two replicas (leader election) on different nodes.
+  controller:
+    extraArgs: [--namespaced, --namespace=api-gateway]
+    replicas: 2
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/name: argo-rollouts
+                app.kubernetes.io/component: rollouts-controller
+    pdb:
+      enabled: true
+      minAvailable: 1

@@ -1,0 +1,12 @@
+# A later release takes the old column away, which nothing needs any more (S7.5).
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  migration:
+    enabled: true
+    phase: contract
+    command: [bin/console, "doctrine:migrations:migrate", --no-interaction]
+    removes: [users.email]
+    codeNeeds: [users.email_new]

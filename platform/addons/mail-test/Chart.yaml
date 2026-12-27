@@ -1,0 +1,6 @@
+apiVersion: v2
+name: mail-test
+description: Mail catcher of the test cluster (Mailpit). It takes every mail over SMTP, keeps it in memory and sends none. Local chart without an upstream; disabled in every environment and refused in prod.
+type: application
+version: 0.1.0
+appVersion: 0.1.0

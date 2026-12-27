@@ -109,13 +109,15 @@ The accepted exceptions PM-197 and PM-215 (IAM Access Analyzer) are in the
 
 [`secret-rotation.json`](registers/secret-rotation.json) has a line for each secret that a
 workflow or `cluster-secrets.json` names. `clusterOnly` adds, by hand, what exists only in a
-cluster. A line has the class, the owner and two dates, never a value.
+cluster or in the repository `qa-hooks`. A line has the class, the owner and two dates, never a value.
 
 | Class | Days |
 | --- | --- |
+| `month-token` | 30, with a notice of 7 instead of 37 days |
 | `personal-token`, `provider-token` | 90 |
 | `app-key`, `cluster-key`, `signing-key` | 365 |
 | `identifier` | none: an id or a login name, it changes with its key |
+| `planned` | none: the secret does not exist, only a workflow that is off names it. Whoever makes it sets the real class and date in the same step |
 
 `lastRotated: null` means that nobody has recorded the date. Then `rotateBy` counts from
 the day on which the register started, so it is a deadline and not a proof of age. Many of
@@ -123,7 +125,8 @@ these secrets never expire at the provider: `rotateBy` is our own limit. If a pr
 an earlier end, write that date.
 
 After a rotation (how: [Cluster secrets](cluster-secrets.md)) set `lastRotated` and
-`rotateBy`. `Platform Registers` runs each Monday and fails 31 to 37 days before a date. Then
+`rotateBy`. `Platform Registers` runs each Monday and fails 31 to 37 days before a date, for a
+`month-token` 1 to 7 days. Then
 `Nightly Failure Alert` opens an issue.
 
 ## Owners

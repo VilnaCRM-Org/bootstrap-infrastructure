@@ -22,6 +22,7 @@
       "workflows": [
         "contabo-drift.yml",
         "contabo-state-backup.yml",
+        "backup-copy.yml",
         "r2-backup-inventory.yml",
         "canary-e2e.yml"
       ]
@@ -30,7 +31,8 @@
       "owner": "platform",
       "workflows": [
         "contabo-site-probe.yml",
-        "k8s-edge-spike.yml"
+        "k8s-edge-spike.yml",
+        "mail-relay-usage.yml"
       ]
     },
     "databases": {
@@ -46,8 +48,14 @@
   },
   "addons": {
     "admission-policies": "platform",
+    "api-gateway-access": "platform",
+    "api-gateway-secrets": "platform",
     "argo-rollouts": "platform",
+    "argo-rollouts-api-gateway": "platform",
+    "argo-rollouts-core-service": "platform",
     "argo-rollouts-crm": "platform",
+    "argo-rollouts-notification-service": "platform",
+    "argo-rollouts-user-service": "platform",
     "argocd": "platform",
     "cert-manager": "platform",
     "cloudflared": "platform",
@@ -57,6 +65,7 @@
     "flags": "platform",
     "holding-page": "platform",
     "kafka": "platform",
+    "mail-test": "platform",
     "monitoring-crds": "platform",
     "namespaces": "platform",
     "observability": "platform",

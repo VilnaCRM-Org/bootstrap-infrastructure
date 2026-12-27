@@ -288,34 +288,20 @@ def test_an_open_entry_and_an_unused_one_are_findings(tmp_path: Path) -> None:
     assert kinds == {"open": 1}
 
 
-@pytest.mark.parametrize(
-    ("more", "listed"),
-    [
-        ("", True),
-        ("and iam.events.v1", True),
-        *(
-            (f"and {word}", False)
-            for word in (
-                "AWS",
-                "boto3",
-                "dynamodb",
-                "SQS",
-                "EC2",
-                "an Elastic IP",
-                "Amazon",
-            )
-        ),
-        *(
-            (f"and {word}", False)
-            for word in ("cloudformation", "KMS", "ECR", "Terraform")
-        ),
-        ("with an IAM role", False),
-    ],
+OWN_IDENTITY = (
+    "iam-control and iam-gateway",
+    "read-iam-valkey, iam_runtime",
+    "iam.events.v1",
+    "the users iam-*",
 )
-def test_a_kafka_user_named_iam_hides_no_other_mention(more: str, listed: bool) -> None:
-    entries = close_out.read_list(ROOT / close_out.LIST)
-    entry = next(item for item in entries if item.pattern == "docs/kafka.md")
-    assert bool(entry.lines.search(f"the user iam-control {more}")) is listed
+
+
+@pytest.mark.parametrize("own", OWN_IDENTITY)
+def test_our_own_identity_service_is_no_mention_and_hides_none(own: str) -> None:
+    """The API gateway calls its parts iam-..., which has nothing to do with AWS."""
+    assert close_out.REFERENCE.search(own) is None
+    for more in ("an IAM role", "iam-role", "iam_role", "iam:PassRole", "KMS", "AWS"):
+        assert close_out.REFERENCE.search(f"{own} and {more}"), more
 
 
 @pytest.mark.parametrize(("limit", "code"), [(2, 0), (1, 1), (None, 1)])

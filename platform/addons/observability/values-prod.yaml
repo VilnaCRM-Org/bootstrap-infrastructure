@@ -45,3 +45,9 @@ tunnel:
   connectors: 2
 dashboards:
   enabled: true
+# Off (docs/observability.md, "Probes"). The texts are those of the uptime page.
+probes:
+  targets:
+    - {name: website, url: "https://vilnacrm.com/", contains: 'og:site_name" content="VilnaCRM"'}
+    - {name: website-www, url: "https://www.vilnacrm.com/", contains: 'og:site_name" content="VilnaCRM"'}
+    - {name: app, url: "https://app.vilnacrm.com/", contains: app-runtime-config}

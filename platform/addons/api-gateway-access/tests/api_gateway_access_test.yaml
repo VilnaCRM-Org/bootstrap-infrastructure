@@ -1,0 +1,47 @@
+suite: add-on api-gateway-access
+release: {namespace: api-gateway-access}
+templates: [templates/networkpolicy.yaml, templates/rbac.yaml]
+tests:
+  - it: renders nothing in any environment today
+    values: [../values.yaml, ../values-test.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: renders nothing in prod
+    values: [../values.yaml, ../values-prod.yaml]
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: opens the API server only to pods with the label, in the namespace of the gateway
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: api-gateway-test}
+      - equal:
+          path: spec.podSelector
+          value: {matchLabels: {vilna.io/egress-api-server: "true"}}
+      - equal: {path: spec.policyTypes, value: [Egress]}
+      - lengthEqual: {path: spec.egress, count: 2}
+      - equal: {path: 'spec.egress[1].to', value: [{ipBlock: {cidr: 10.89.1.1/32}}]}
+      - equal: {path: 'spec.egress[1].ports', value: [{protocol: TCP, port: 6443}]}
+  - it: gives the gateway the pods of its own environment only
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 12}
+      - equal: {path: metadata.namespace, value: api-gateway}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: user-service}
+        documentIndex: 6
+  - it: does not render without the namespaces of the services
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, upstreams: []}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorMessage: upstreams must list the namespaces of the services}
+  - it: does not render without the namespace of the gateway
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, gatewayNamespace: ""}
+    template: templates/rbac.yaml
+    asserts:
+      - failedTemplate: {errorPattern: gatewayNamespace is required}

@@ -117,6 +117,6 @@ exporters:
   # Not the exporters `kafka` or `webhook`: while their target is down the relay keeps
   # every event in memory until the kernel kills it (docs/feature-flags.md).
   - kind: log
-    logFormat: '{{ `{"event":"flag_evaluation","flag":{{ printf "%q" .Key }},"variation":{{ printf "%q" .Variation }},"userKey":{{ printf "%q" .UserKey }},"failed":{{ .Default }},"creationDate":{{ .CreationDate }}}` }}'
+    logFormat: '{{ `{"event":"flag_evaluation","flag":{{ printf "%q" .Key }},"variation":{{ printf "%q" .Variation }},"userKey":{{ printf "%q" .UserKey }},"failed":{{ .Default }},"creationDate":{{ .CreationDate }},"forced":{{ eq (printf "%v" (index .Metadata "forced")) "true" }}}` }}'
 {{- end }}
 {{- end -}}

@@ -1,0 +1,18 @@
+# On top of platform/addons/edge/values-local.yaml, in the snapshot of the local cluster
+# only. The script adds one listener per host of local/services.yaml (docs/local-cluster.md).
+enabled: true
+edge:
+  mode: serviceLB
+gateway:
+  listeners:
+    # null removes a listener of the end-to-end test.
+    apex: null
+    www: null
+    app: null
+  # The synthetic load needs the tunnel mode and the metrics store.
+  loadNamespaces: []
+traefik:
+  service:
+    spec:
+      type: LoadBalancer
+      externalTrafficPolicy: Local

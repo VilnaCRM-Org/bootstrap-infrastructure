@@ -1,0 +1,94 @@
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  labels:
+    {{- include "mail-test.labels" . | nindent 4 }}
+spec:
+  # The mails are in the memory of one pod, so there is never a second one.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "mail-test.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "mail-test.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mailpit
+          image: {{ include "mail-test.image" .Values.image | quote }}
+          env:
+            - name: MP_SMTP_BIND_ADDR
+              value: "0.0.0.0:1025"
+            - name: MP_UI_BIND_ADDR
+              value: "0.0.0.0:8025"
+            - name: MP_DATABASE
+              value: /data/mailpit.db
+            - name: MP_MAX_MESSAGES
+              value: {{ .Values.maxMessages | quote }}
+            - name: MP_MAX_AGE
+              value: {{ .Values.maxAge | quote }}
+            - name: MP_MAX_MESSAGE_SIZE
+              value: {{ .Values.maxMessageMegabytes | quote }}
+            # A service may use a login as it does in prod. No value is checked, and the
+            # connection has no TLS, so a real password must never be used here.
+            - name: MP_SMTP_AUTH_ACCEPT_ANY
+              value: "true"
+            - name: MP_SMTP_AUTH_ALLOW_INSECURE
+              value: "true"
+            # The pod reaches nothing, not even DNS.
+            - name: MP_SMTP_DISABLE_RDNS
+              value: "true"
+            - name: MP_DISABLE_VERSION_CHECK
+              value: "true"
+            - name: MP_BLOCK_REMOTE_CSS_AND_FONTS
+              value: "true"
+          ports:
+            - name: smtp
+              containerPort: 1025
+            - name: http
+              containerPort: 8025
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http
+            initialDelaySeconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            # SQLite and the upload of an attachment write here.
+            - name: data
+              mountPath: /tmp
+              subPath: tmp
+      volumes:
+        # In memory, so no mail reaches the disk of the node.
+        - name: data
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.storage }}
+{{- end }}

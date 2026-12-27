@@ -1,7 +1,8 @@
 # One Application <service>-<env> per tenant whose catalog entry has deploy.<env>
 # true and whose repository holds a release record (S8.1). The root overlay
 # (platform/root/<env>) replaces ENV: test follows main of the service repository,
-# prod follows deploy/prod. The chart is pulled by digest. A placeholder record has
+# prod follows deploy/prod. Only the repository of the gateway has another name than
+# its tenant, with -service at the end. The chart is pulled by digest. A placeholder record has
 # no chart digest and creates nothing. No credential: the repositories are public.
 # Generated from expected_appset() in scripts/platform_services.py (TN015).
 apiVersion: argoproj.io/v1alpha1
@@ -31,7 +32,7 @@ spec:
                   values:
                     - 'true'
           - git:
-              repoURL: https://github.com/VilnaCRM-Org/{{ .tenant.name }}.git
+              repoURL: https://github.com/VilnaCRM-Org/{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}.git
               revision: '{{ .values.revision }}'
               files:
                 - path: deploy/chart/release.yaml
@@ -60,7 +61,7 @@ spec:
     spec:
       project: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}'
       source:
-        repoURL: oci://ghcr.io/vilnacrm-org/charts/{{ .tenant.name }}
+        repoURL: oci://ghcr.io/vilnacrm-org/charts/{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}
         targetRevision: sha256:{{ .chart.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
         path: .
         helm:
@@ -70,7 +71,7 @@ spec:
             - values-{{ .values.env }}.yaml
           parameters:
             - name: vilna-service.image.repository
-              value: ghcr.io/vilnacrm-org/{{ .tenant.name }}
+              value: ghcr.io/vilnacrm-org/{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}
             - name: vilna-service.image.digest
               value: sha256:{{ .image.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
       destination:

@@ -407,7 +407,9 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
         "scripts/platform_edge.py,scripts/platform_canary_e2e.py,"
         "scripts/platform_admission.py,"
         "scripts/platform_observability.py,"
-        "scripts/platform_budget.py,scripts/platform_databases.py,"
+        "scripts/platform_local.py,scripts/platform_local_config.py,"
+        "scripts/platform_local_data.py,scripts/platform_budget.py,"
+        "scripts/platform_databases.py,"
         "scripts/platform_event_envelope.py,scripts/platform_messaging_e2e.py'"
     )
     assert f"{include} --fail-under=100" in block
@@ -430,11 +432,13 @@ def test_fr11_tree_target_checks_and_enforces_coverage_in_compose() -> None:
 
 def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> None:
     block = makefile_block("test-platform-tenancy")
-    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 13
-    assert block.count("docker run --rm --network none -v ") == 6
+    assert block.count("$(COMPOSE) run --rm $(COMPOSE_SERVICE) uv run python") == 16
+    assert block.count("docker run --rm --network none -v ") == 8
     assert "$(UPTIME_PROXY_IMAGE) /test/proxy_test.sh" in block
     assert "$(VMALERT_TOOL_IMAGE) \\\n\t\tunittest --files=" in block
     assert "unittest $(OBSERVABILITY_TESTS:%=--files=/rules/%)" in block
+    assert "unittest $(OBSERVABILITY_OPTIONS_TESTS:%=--files=/rules/%)" in block
+    assert "charts/alert-bridge" in block
     assert "platform_observability.py lint \\\n\t\t--helm" in block
     assert "platform_budget.py check \\\n\t\t--helm" in block
     assert "scripts/platform_versions.py install-tools" in block
@@ -449,6 +453,7 @@ def test_fr11_tenancy_target_installs_pinned_helm_and_checks_both_catalogs() -> 
     helm = "--helm $(PLATFORM_TENANCY_TOOLS)/bin/helm"
     assert all(helm in item for item in block.split("platform_tenancy.py check")[1:])
     assert block.count("--catalog-extra tests/fixtures/platform/tenancy/tenants") == 1
+    assert block.count("--catalog-extra tests/fixtures/platform/tenancy/shadow") == 1
     assert "http" not in block and "AWS" not in block
 
 
@@ -501,7 +506,8 @@ def test_library_chart_job_is_unprivileged_bounded_and_runs_the_make_target() ->
     assert job["needs"] == "changes"
     assert job["if"] == (
         "${{ !cancelled() && (needs.changes.result != 'success' "
-        "|| needs.changes.outputs.platform == 'true') }}"
+        "|| needs.changes.outputs.platform == 'true' "
+        "|| needs.changes.outputs.components == 'true') }}"
     )
     assert job["name"] == "Lint and test library chart"
     assert job["runs-on"] == "ubuntu-latest"

@@ -57,7 +57,9 @@ updates:
     cooldown:
       default-days: 14
   - package-ecosystem: "docker"
-    directory: "/"
+    directories:
+      - "/"
+      - "/components/*"
     schedule:
       interval: "weekly"
     commit-message:
@@ -68,5 +70,35 @@ updates:
       docker:
         patterns: ["*"]
     open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+  - package-ecosystem: "gomod"
+    directory: "/components/github-verify"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(components)"
+    labels:
+      - "dependencies"
+    groups:
+      gomod:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
+    cooldown:
+      default-days: 14
+  - package-ecosystem: "cargo"
+    directories:
+      - "/components/ab-analysis"
+      - "/components/alert-bridge"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(components)"
+    labels:
+      - "dependencies"
+    groups:
+      cargo:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
     cooldown:
       default-days: 14

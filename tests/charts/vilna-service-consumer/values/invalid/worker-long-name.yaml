@@ -1,0 +1,14 @@
+# expect-error: which is longer than 63 characters
+vilna-service:
+  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  workers:
+    - name: mailer
+      command: [bin/console, "messenger:consume", mail]
+      replicas: 2
+      egress: {classes: [kafka], external: true}
+      resources: &small
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 256Mi}

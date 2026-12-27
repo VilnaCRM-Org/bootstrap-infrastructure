@@ -1,0 +1,66 @@
+name: Flags Lint
+
+# S9.6, S37.10 (issues 473, 736). A required check of every pull request to `main` of a
+# service: deploy/flags/<env>.yaml keeps the rules of docs/experiments.md, and the release
+# App changes it only by the exact kill of one flag. The service calls it from
+# `pull_request_target` in a job `flags`, so a pull request cannot change the workflow that
+# judges it. Its code is fetched only to search it for removed flags; nothing is run.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  flags-lint:
+    name: Flags lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      UV_VERSION: 0.9.21
+      EVENT: ${{ github.event_name }}
+      REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.pull_request.number }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+    steps:
+      # The full name of the branch: a tag may be called `main` too.
+      - name: Check out main of bootstrap-infrastructure
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: VilnaCRM-Org/bootstrap-infrastructure
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Install pinned uv
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user "uv==${UV_VERSION}"
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+      - name: Sync locked Python dependencies
+        run: uv sync --frozen --no-dev
+      - name: Fetch the code of the pull request without checking it out
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != pull_request_target ]]; then
+            echo "::error::call this workflow from pull_request_target"
+            exit 1
+          fi
+          git init --quiet --bare "$RUNNER_TEMP/code.git"
+          git -C "$RUNNER_TEMP/code.git" fetch --quiet --depth 1 "https://github.com/$REPO" "$HEAD"
+      # No availability record exists yet (S36.44), so more than 5 percent fails.
+      - name: Check the flag files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/flags_lint.py pull --repo "$REPO" --number "$NUMBER" \
+            --head "$HEAD" --code "$RUNNER_TEMP/code.git" --code-revision "$HEAD"

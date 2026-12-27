@@ -20,6 +20,8 @@ MAX_WEIGHT = 80
 MAX_MINUTES = 40
 # One analysis step of the library chart (docs/vilna-service-chart.md).
 ANALYSIS_MINUTES = 10
+# The default of canary.shadow.verify.deadlineMinutes in the library chart.
+SHADOW_MINUTES = 20
 PAUSE_RE = re.compile(r"([1-9][0-9]{0,4})([smh])")
 UNITS = {"s": 1 / 60, "m": 1, "h": 60}
 # ``\d`` would also accept the digits of other scripts.
@@ -79,9 +81,35 @@ def _minutes(step: Any) -> float:
     return int(found[1]) * UNITS[found[2]] if found else float("inf")
 
 
-def _ends_in_time(steps: Any) -> bool:
-    """Return whether all steps together end long before the watch does."""
-    return isinstance(steps, list) and sum(map(_minutes, steps)) <= MAX_MINUTES
+def _shadow_minutes(canary: Any) -> float:
+    """Return how long the verification before the first step may take (S37.4)."""
+    if _at(canary, "shadow", "enabled") is not True:
+        return 0
+    minutes = _at(canary, "shadow", "verify", "deadlineMinutes")
+    if minutes is None:
+        return SHADOW_MINUTES
+    return minutes if type(minutes) is int else float("inf")
+
+
+def _ends_in_time(canary: Any) -> bool:
+    """Return whether the canary ends long before the watch does."""
+    steps = _at(canary, "steps")
+    if not isinstance(steps, list):
+        return False
+    return sum(map(_minutes, steps)) + _shadow_minutes(canary) <= MAX_MINUTES
+
+
+def _shadow_is_tested(documents: Mapping[str, Any], env: str) -> bool:
+    """Return whether test verifies the pod before visitors too, if ``env`` does."""
+    on = {
+        name: _at(
+            _merged(documents["values.yaml"], documents[f"values-{name}.yaml"]),
+            LIBRARY, "canary", "shadow", "enabled",
+        )
+        is True
+        for name in ("test", env)
+    }  # fmt: skip
+    return on["test"] or not on[env]
 
 
 def analysis_gap(files: Mapping[str, str], env: str) -> str:
@@ -113,7 +141,10 @@ def analysis_gap(files: Mapping[str, str], env: str) -> str:
             _at(service, "canary", "steps")
         ),
         f"canary.steps can take over {MAX_MINUTES} minutes in {env}": _ends_in_time(
-            _at(service, "canary", "steps")
+            _at(service, "canary")
+        ),
+        f"the shadow canary is on in {env} and not in test": _shadow_is_tested(
+            documents, env
         ),
     }
     return next((reason for reason, passed in gates.items() if not passed), "")

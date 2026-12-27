@@ -1,0 +1,4 @@
+# The flags come from values-local.yaml of the add-on, so no GitHub token is needed.
+enabled: true
+monitoring:
+  enabled: false
