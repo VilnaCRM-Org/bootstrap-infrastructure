@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:7dc972b5c299ff683a1b90234bb93b911404c04f4f3dcdb5f2e50b6c7761b1d3
+      digest: sha256:cbc315df0c0675b9a51da1226f6d3904132e3b7e450f900d3cf306a6f8d7402a
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:0b244b9eed6632317783f505b8a5b45454f4cd7766136b26112868ec4ddf23b8
+      digest: sha256:04d58cc7789bda58ccf9084c7b6eae989410c39004c384418963fa6fb144da91
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -694,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:debd23dbabd9ae2506c12153928fc4158e3ed9041e896ffae941bbe773f6ed28
+      digest: sha256:651e39ea148c234d3ebb29f20a55e569bcf566b5a0bf727c7b487d2ca04990b9
     released: 2026-12-09
     adopted: 2026-12-23
     images:
