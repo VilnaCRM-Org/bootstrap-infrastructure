@@ -209,6 +209,26 @@ def safe_cert_manager(root: Path) -> bool:
     return len(numbers) >= 5 and min(numbers) >= (1, 21, 4)
 
 
+def tenant_needs(root: Path, env: str, tenant: dict[str, Any]) -> dict[str, Any]:
+    """What a service that is on in ``env`` needs, and whether it is there."""
+    name = tenant["name"]
+    needs: dict[str, Any] = {}
+    if tenant["kafka"]:
+        needs["kafka"] = values_of(root, "kafka", env)["enabled"]
+    if "databases" in tenant["egress"]:
+        values = values_of(root, "databases", env)
+        on = values["enabled"] and values["cluster"].get("enabled", False)
+        needs["the cluster of databases"] = on
+    if "valkey" in tenant["egress"]:
+        needs["valkey"] = values_of(root, "valkey", env)["enabled"]
+    if {"databases", "valkey"} & set(tenant["egress"]):
+        needs["sealed-secrets"] = values_of(root, "sealed-secrets", env)["enabled"]
+    controller = f"argo-rollouts-{name}"
+    if (root / controller).is_dir():
+        needs[controller] = values_of(root, controller, env)["enabled"]
+    return {f"tenant {name} needs {what}": there for what, there in needs.items()}
+
+
 def order_problems(root: Path, env: str) -> list[str]:
     """What is on in ``env`` before the things that it needs."""
     entries = values_of(root, "namespaces", env)["namespaces"]
@@ -222,11 +242,10 @@ def order_problems(root: Path, env: str) -> list[str]:
     if values_of(root, "cert-manager", env)["enabled"]:
         needs["cert-manager needs its namespace"] = "cert-manager" in there
         needs["cert-manager before 1.21.4 has CVE-2026-97054"] = safe_cert_manager(root)
-    kafka = values_of(root, "kafka", env)["enabled"]
     for path in (root.parent / "tenancy/tenants").glob("*.yaml"):
         tenant = yaml.safe_load(path.read_text("utf-8"))["tenant"]
-        if tenant["kafka"] and tenant.get("deploy", {}).get(env):
-            needs[f"tenant {tenant['name']} needs kafka"] = kafka
+        if tenant.get("deploy", {}).get(env):
+            needs |= tenant_needs(root, env, tenant)
     return sorted(text for text, there in needs.items() if not there)
 
 
@@ -237,7 +256,7 @@ def test_nothing_is_on_before_what_it_needs(env: str) -> None:
 
 def test_the_order_is_checked(tmp_path: Path) -> None:
     tmp_path = tmp_path / "addons"
-    names = ("namespaces", "sealed-secrets", "cert-manager", *STORES)
+    names = ("namespaces", "sealed-secrets", "cert-manager", "databases", *STORES)
     for name in names:
         (tmp_path / name).mkdir(parents=True)
         for file in ("values.yaml", "values-test.yaml"):
@@ -288,8 +307,29 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     assert order_problems(tmp_path, "test") == []
     tenants = tmp_path.parent / "tenancy/tenants"
     tenants.mkdir(parents=True)
-    tenant = {"name": "x", "kafka": True, "deploy": {"test": True, "prod": False}}
+    tenant: dict[str, Any] = {"name": "x", "kafka": True, "egress": []}
+    tenant["deploy"] = {"test": True, "prod": False}
     (tenants / "x.yaml").write_text(yaml.safe_dump({"tenant": tenant}), "utf-8")
     assert order_problems(tmp_path, "test") == []
     edit("kafka", enabled=False)
     assert order_problems(tmp_path, "test") == ["tenant x needs kafka"]
+    tenant |= {"kafka": False, "egress": ["databases", "valkey"]}
+    (tenants / "x.yaml").write_text(yaml.safe_dump({"tenant": tenant}), "utf-8")
+    controller = tmp_path / "argo-rollouts-x"
+    controller.mkdir()
+    for file in ("values.yaml", "values-test.yaml"):
+        (controller / file).write_text("enabled: false\n", "utf-8")
+    edit("sealed-secrets", enabled=False)
+    edit("databases", enabled=True, cluster={"enabled": False})
+    assert order_problems(tmp_path, "test") == [
+        "tenant x needs argo-rollouts-x",
+        "tenant x needs sealed-secrets",
+        "tenant x needs the cluster of databases",
+        "tenant x needs valkey",
+    ]
+    edit("databases", cluster={"enabled": True})
+    edit("argo-rollouts-x", **on)
+    assert order_problems(tmp_path, "test") == [
+        "tenant x needs sealed-secrets",
+        "tenant x needs valkey",
+    ]

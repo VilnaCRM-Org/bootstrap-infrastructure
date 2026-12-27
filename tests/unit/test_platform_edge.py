@@ -1227,7 +1227,7 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
         for at in (4, 5)
     ]
     assert pe.REPORT in prepared[0] and "api-gateway-test" not in prepared[0]
-    assert "api-gateway-test" in prepared[1] and pe.REPORT not in prepared[1]
+    assert "api-gateway-test" in prepared[1] and pe.REPORT in prepared[1]
     https = cluster.switches[3]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True
