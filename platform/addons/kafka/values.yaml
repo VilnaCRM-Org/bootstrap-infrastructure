@@ -16,7 +16,8 @@ clientEnv: prod
 # for a write with acks=all; one broker keeps one copy.
 replicas: 1
 # Argo CD never prunes or deletes the StatefulSet of the brokers (docs/admission-policies.md,
-# "Deleting what holds data"). Turned off, it stays until a person deletes it.
+# "Deleting what holds data") and the sealed passwords. Turned off, they stay until a person
+# deletes them.
 annotations:
   argocd.argoproj.io/sync-options: Prune=false,Delete=false
 # 22 characters of base64url, from `kafka-storage.sh random-uuid`. It never changes after
@@ -39,7 +40,7 @@ secrets:
 # "Alerts"). The exporter logs in as the user kafka-exporter, which may only list topics and
 # groups. image repository, tag and digest equal the pin addons.kafka (PT009, PV020).
 exporter:
-  # Goes on together with `sealed.exporter`, best before the first start of the brokers.
+  # Goes on together with `sealed.exporter`. A CronJob creates the user; no broker restarts.
   enabled: false
   image:
     repository: docker.io/danielqsj/kafka-exporter
@@ -74,3 +75,6 @@ resources:
   exporter:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {memory: 64Mi}
+  exporterUser:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {memory: 512Mi}

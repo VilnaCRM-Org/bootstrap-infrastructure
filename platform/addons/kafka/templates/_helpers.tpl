@@ -47,11 +47,15 @@ app.kubernetes.io/name: kafka-exporter
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{- define "kafka.exporterUserSelector" -}}
+app.kubernetes.io/name: kafka-exporter-user
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
 {{/*
 The ownership file as lines that the provision script reads:
   topic-prefix|topic|user|group-prefix|transactional-prefix <service> <name>
   grant <consumer> <topic> <operations> <group>
-  exporter <user of the metrics>
 */}}
 {{- define "kafka.grants" -}}
 {{- $file := .Files.Get "files/grants.yaml" | fromYaml -}}
@@ -95,9 +99,6 @@ The ownership file as lines that the provision script reads:
 {{- end -}}
 {{- end }}
 grant {{ $grant.consumer }} {{ $grant.topic }} {{ join "," $grant.operations }} {{ $grant.group }}
-{{- end -}}
-{{- if .Values.exporter.enabled }}
-exporter kafka-exporter
 {{- end -}}
 {{- end -}}
 

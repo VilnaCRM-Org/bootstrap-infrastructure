@@ -49,9 +49,6 @@ def load(path: str) -> Any:
     return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
 
 
-EXPORTER_LINE = "exporter kafka-exporter"
-
-
 def grant_lines() -> list[str]:
     lines = [
         f"{KINDS[key]} {service} {name}"
@@ -193,32 +190,6 @@ def test_a_grant_never_lets_a_consumer_write(
     assert provision.run(service, user, f"{line} Read,Describe")[0] == 0
     code, output = provision.run(service, user, f"{line} Write")
     assert code == 1 and "only these operations are allowed" in output
-
-
-def test_every_run_gives_the_exporter_only_the_right_to_describe(
-    provision: Provision,
-) -> None:
-    grants = provision.root / "grants/grants"
-    lines = [*grant_lines(), EXPORTER_LINE]
-    grants.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    assert provision.run("user-service", *declaration("user-service"))[0] == 0
-    calls = [line for line in provision.calls() if "User:kafka-exporter" in line]
-    assert [line.partition("--add ")[2] for line in calls] == [
-        f"--allow-principal User:kafka-exporter --operation Describe --{kind} *"
-        for kind in ("topic", "group")
-    ]
-    # The format that Kafka 4.3.2 printed for these two; a second run adds nothing.
-    entry = "(principal=User:kafka-exporter, host=*, operation=DESCRIBE,"
-    entry += " permissionType=ALLOW)"
-    acls = []
-    for kind in ("TOPIC", "GROUP"):
-        resource = f"(resourceType={kind}, name=*, patternType=LITERAL)"
-        acls.append(f"Current ACLs for resource `ResourcePattern{resource}`: ")
-        acls.append(f"\t{entry}")
-    provision.answer("acls", *acls)
-    (provision.root / "bin/log").unlink()
-    assert provision.run("user-service", *declaration("user-service"))[0] == 0
-    assert "kafka-exporter" not in "\n".join(provision.calls())
 
 
 def test_an_unchanged_declaration_changes_nothing(provision: Provision) -> None:
@@ -487,8 +458,8 @@ def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
         for doc in yaml.safe_load_all(text)
         if doc and doc["kind"] == "ConfigMap"
     }
-    lines = [*grant_lines(), EXPORTER_LINE]
-    assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(lines)
+    lines = maps["kafka-grants"]["grants"].strip().split("\n")
+    assert sorted(lines) == sorted(grant_lines())
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
@@ -503,6 +474,128 @@ def test_no_service_owns_a_user_of_the_platform(tmp_path: Path, name: str) -> No
     argv += ["--values", str(chart / "values-prod.yaml")]
     result = subprocess.run(argv, capture_output=True, text=True, check=False)
     assert result.returncode and f"{name} belongs to the platform" in result.stderr
+
+
+# ------------------------------------------------------- user of the Kafka metrics
+
+DENIED = "org.apache.kafka.common.errors.SaslAuthenticationException: failed"
+
+
+class ExporterUser:
+    """The script exporter-user.sh with a stand-in for the tools of Kafka."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        for name in ("user", "admin", "tls", "bin", "tmp"):
+            (root / name).mkdir()
+        (root / "admin/password").write_text("a" * 32, encoding="utf-8")
+        (root / "user/password").write_text("b" * 32, encoding="utf-8")
+        tool = FAKE_TOOL.replace(
+            "case",
+            'if [[ -f "$FAKE/login" && "$*" == *-user/kafka-exporter* ]]; then\n'
+            '  cat "$FAKE/login" >&2; exit 1\nfi\ncase',
+            1,
+        )
+        for name in ("topics", "acls", "configs"):
+            path = root / "bin" / f"kafka-{name}.sh"
+            path.write_text(tool, encoding="utf-8")
+            path.chmod(0o755)
+
+    def run(self) -> tuple[int, str]:
+        env = {
+            "PATH": os.environ["PATH"],
+            "BOOTSTRAP": "kafka.kafka.svc:9093",
+            "EXPORTER_ROOT": str(self.root),
+            "KAFKA_BIN": str(self.root / "bin"),
+            "WORK_DIR": str(self.root / "tmp"),
+            "FAKE": str(self.root / "bin"),
+        }
+        result = subprocess.run(
+            ["bash", str(KAFKA / "files/exporter-user.sh")],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return result.returncode, result.stdout + result.stderr
+
+    def write(self, name: str, text: str) -> None:
+        (self.root / name).write_text(text, encoding="utf-8")
+
+    def calls(self) -> list[str]:
+        log = self.root / "bin/log"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return [re.sub(r"--bootstrap.*?exporter-user/", "", line) for line in lines]
+
+
+@pytest.fixture
+def exporter_user(tmp_path: Path) -> ExporterUser:
+    return ExporterUser(tmp_path)
+
+
+RIGHTS = [
+    "kafka-acls.sh admin --add --allow-principal User:kafka-exporter "
+    f"--operation Describe --{kind} *"
+    for kind in ("topic", "group")
+]
+
+
+def test_the_user_of_the_metrics_is_made_in_a_running_kafka(
+    exporter_user: ExporterUser,
+) -> None:
+    exporter_user.write("bin/login", DENIED)
+    code, output = exporter_user.run()
+    assert code == 0 and output.endswith("changes: 3\n")
+    alter, *rights = exporter_user.calls()
+    assert alter.startswith("kafka-configs.sh admin --alter --entity-type users")
+    assert "--entity-name kafka-exporter --add-config-file" in alter
+    assert rights == RIGHTS
+    assert "b" * 32 not in output + alter
+
+
+def test_the_user_of_the_metrics_is_left_alone_when_it_works(
+    exporter_user: ExporterUser,
+) -> None:
+    # The format that Kafka 4.3.2 prints.
+    entry = "(principal=User:kafka-exporter, host=*, operation=DESCRIBE,"
+    entry += " permissionType=ALLOW)"
+    exporter_user.write("bin/kafka-acls.sh.txt", f"\t{entry}\n")
+    assert exporter_user.run() == (0, "changes: 0\n")
+    assert exporter_user.calls() == []
+
+
+@pytest.mark.parametrize("password", ["", "short", "b" * 30 + '"; x', "b" * 129])
+def test_an_empty_or_bad_password_changes_no_user(
+    exporter_user: ExporterUser, password: str
+) -> None:
+    exporter_user.write("user/password", password)
+    exporter_user.write("bin/login", DENIED)
+    code, output = exporter_user.run()
+    assert code == 1 and "nothing was changed" in output
+    assert exporter_user.calls() == []
+
+
+def test_a_broken_connection_is_not_a_wrong_password(
+    exporter_user: ExporterUser,
+) -> None:
+    exporter_user.write("bin/login", "org.apache.kafka.TimeoutException: no node")
+    code, output = exporter_user.run()
+    assert code == 1 and "cannot check the login" in output
+    assert exporter_user.calls() == []
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_metrics_never_restart_a_broker(env: str) -> None:
+    def render(*more: str) -> str:
+        argv = ["helm", "template", "kafka", str(KAFKA), *more]
+        argv += ["--values", str(KAFKA / f"values-{env}.yaml")]
+        argv += ["--show-only", "templates/statefulset.yaml"]
+        return subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+
+    on = ("--set", "exporter.enabled=true", "--set", "sealed.exporter=AgBmaXh0dXJl")
+    assert render(*on) == render("--set", "exporter.enabled=false")
 
 
 # ------------------------------------------------------------- start of the cache

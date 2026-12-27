@@ -92,10 +92,7 @@ the add-on. The Job:
    `changes: 0`. A setting that is gone from the declaration goes back to that of the brokers;
 3. refuses to delete a topic or to reduce its partitions. A person does that by hand;
 4. sets the password and the quota of every user of the service;
-5. removes every ACL of the users of the service that is not in the declaration;
-6. gives `kafka-exporter` a right that it still misses, when the exporter is on. This comes
-   last: when only this step fails, the Job fails too, but everything of the service is done.
-   The `changed:` lines in its log show how far it came.
+5. removes every ACL of the users of the service that is not in the declaration.
 
 To take a grant away, remove it here **and** the ACL in the chart of the consumer. While the
 consumer still declares it, its Job fails and the old right stays.
@@ -127,7 +124,7 @@ letters and digits.
 | --- | --- | --- |
 | `kafka-admin` | `password` | 24 to 128 characters. For the user `admin`, which only the Jobs use. At the first start of a new cluster it is an argument of `kafka-storage.sh`, so root on the node could see it then |
 | `kafka-tls` | `tls.crt`, `tls.key`, `ca.crt` | Subject exactly `CN=kafka`; valid for server and client; the names below |
-| `kafka-exporter` | `password` | 24 to 128 characters. For the user `kafka-exporter`, which only reads names, offsets and replicas. At the first start it is an argument too, as for `admin`. The brokers also start without this Secret; then the user is missing |
+| `kafka-exporter` | `password` | 24 to 128 characters. For the user `kafka-exporter`, which only reads names, offsets and replicas. Only the exporter and the CronJob that [creates its user](#switch-the-metrics-on) read it, never a broker |
 | `kafka-user-<service>` | One key per user | The SealedSecret of the service chart, `kafka.sealedUsers.platform` |
 
 Names in the certificate, here for prod (test: `kafka-test`):
@@ -145,7 +142,8 @@ the egress class `kafka` then has the ConfigMap `kafka-ca` with the key `ca.crt`
 
 ### Renew them
 
-The brokers read `kafka-tls` and `kafka-admin` only when they start, and `kafka-exporter` only at their very first start.
+The brokers read `kafka-tls` and `kafka-admin` only when they start. Argo CD never deletes the SealedSecret of a
+password, also when its value is emptied by mistake.
 
 - **Certificate:** after every renewal, restart the brokers one at a time
   (`kubectl rollout restart -n kafka statefulset/kafka`, in test `-n kafka-test`). Without it they use the old
@@ -155,23 +153,8 @@ The brokers read `kafka-tls` and `kafka-admin` only when they start, and `kafka-
   password. A person first sets the new one with `kafka-configs.sh --alter --entity-type users
   --entity-name admin --add-config-file <file>`, as `provision.sh` does for a service, and
   then changes the Secret.
-- **Password of `kafka-exporter`:** first the Secret, then restart the brokers as above, because the command below reads the password
-  from the file in the pod. Then the command, then restart the Deployment. It also creates the user in a cluster that was
-  formatted without it, as in test and prod: there merge `sealed.exporter` and `exporter.enabled: true` together, which restarts the brokers,
-  and then run it. Until then the pod of the exporter keeps restarting and the add-on is not Healthy; nothing else depends on it. Must be
-  seen: `Completed updating config for user kafka-exporter.` Here for test, in prod with `-n kafka`:
-
-  ```bash
-  kubectl exec -n kafka-test kafka-0 -- bash -c 'KAFKA_HEAP_OPTS=-Xmx128m KAFKA_LOG4J_OPTS= /opt/kafka/bin/kafka-configs.sh --bootstrap-server "$POD_NAME.$HEADLESS_DOMAIN:9094" --command-config <(printf "%s\n" security.protocol=SSL ssl.truststore.type=PEM ssl.truststore.location=/run/kafka/truststore.pem ssl.keystore.type=PEM ssl.keystore.location=/run/kafka/keystore.pem) --alter --entity-type users --entity-name kafka-exporter --add-config-file <(printf "SCRAM-SHA-512=iterations=8192,password=%s\n" "$(< /etc/kafka/exporter/password)")'
-  ```
-
-  Tried on 2026-12-27 with one broker and the pinned images, without Kubernetes. The next run of any `kafka-provision` gives the user its rights.
-  Switching the exporter off removes neither. To take the access away, for example after a leak, first
-  set `exporter.enabled: false` and wait for the sync. Then wait until no `provision-<service>`
-  Job from before it still runs (`kubectl get jobs` in the namespace of Kafka): such a Job knows the old grant
-  and can add the rights again. Then delete the password with `--delete-config SCRAM-SHA-512`
-  and both rights with `kafka-acls.sh --remove`, as for a user of a service. List the ACLs
-  once more at the end (`kafka-acls.sh --list`).
+- **Password of `kafka-exporter`:** change `sealed.exporter`. The CronJob `kafka-exporter-user` sets it within 10 minutes.
+  Then restart the Deployment `kafka-exporter`, which reads it only at its start. An empty value changes nothing.
 - **Password of a service:** change both SealedSecrets in one release. The next sync sets it,
   and the pods of the service need a restart.
 
@@ -217,7 +200,7 @@ step 4. The alerts of step 6 are checked by hand. The databases go on
 | 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)). **Done in test and prod** | The Application is Healthy |
 | 3 | `platform/addons/cert-manager`: `enabled: true`. **Done in test and prod**. The pinned v1.21.4 has the fix of CVE-2026-97054. It requests 168 MB in test and 268 MB in prod; its share in `scripts/platform_budget.py` is 270 MB | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
 | 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test`, and the recorded renders of the tenants | The namespaces of the services have `kafka-ca` and `valkey-ca` |
-| 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true`. For the [metrics](#alerts) also `sealed.exporter` and `exporter.enabled: true`, in the same change: the first start creates the user by itself, later a person [creates it with one command](#renew-them) | `kafka-0` is ready, after 10 minutes at the latest |
+| 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true`. The [metrics](#switch-the-metrics-on) can come later | `kafka-0` is ready, after 10 minutes at the latest |
 | 6 | `messaging` of [observability](observability.md#kafka-and-valkey) with Kafka, and its rights in `platform/rbac/observability.yaml` | No alert fires |
 | 7 | The same as 5 and 6 for [Valkey](valkey.md#turn-it-on) | |
 | 8 | For each service: `kafka: true` in its tenant, then `uv run python scripts/platform_tenancy.py projects --write`, which writes its two projects and their kustomization. With `deploy.test: true` it gets the second Application | The Job `provision-<service>` ends with `changes:`. Then the target of the metrics in [observability](observability.md#kafka-and-valkey), when the exporter is on: before the first topic its alert would fire |
@@ -262,8 +245,6 @@ committed. Commands 2 to 4 show no password.
    (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace kafka-test --name kafka-admin --cert sealing-test.crt --from-file=/dev/stdin)
    ```
 
-   For `sealed.exporter` the same command once more with `--name kafka-exporter`.
-
 3. `sealed.acl.platform` of Valkey, in the same way:
 
    ```bash
@@ -305,17 +286,36 @@ The rules are in the add-on observability. Three use the state of the pods: `Mes
 
 `KafkaUnderReplicatedPartitions` fires when a partition has too few replicas in sync for 10
 minutes. A broker can be ready and still not follow, so the pods alone do not show it. The
-Deployment `kafka-exporter` asks the brokers every 30 seconds as a user of its own. Every run
-of `kafka-provision` gives that user `Describe` on all topics and groups and nothing else, so
-it sees every name but no message. `exporter.enabled` is off, also in test and prod, until
-`sealed.exporter` has its password: without it the pod of the exporter does not start and the add-on stays unhealthy.
-Kafka in test and prod was started without it, so a person [creates the user](#renew-them) after the switch-on.
-It must be on before the first real data in prod.
+Deployment `kafka-exporter` asks the brokers every 30 seconds as a user of its own. The CronJob
+`kafka-exporter-user` gives that user `Describe` on all topics and groups and nothing else, so
+it sees every name but no message.
 
 `/metrics` has no login; the NetworkPolicy admits only vmagent.
 
 **Not covered yet:** consumer lag, which is measured (`kafka_consumergroup_lag_sum`) but has no
 alert, because each group needs a limit of its own, and the free space of the volumes.
+
+### Switch the metrics on
+
+They are off in test and prod and must be on before the first real data in prod. **No broker restarts**, so this
+works while Kafka runs. Test first.
+
+1. The owner seals a new password, here for test. For prod: `kafka` instead of `kafka-test`, and `sealing-prod.crt`:
+
+   ```bash
+   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace kafka-test --name kafka-exporter --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+2. One pull request: the output as `sealed.exporter` and `exporter.enabled: true` in the values of the environment, and the target
+   of the metrics in [observability](observability.md#kafka-and-valkey) when the first topic exists.
+3. Every 10 minutes the CronJob `kafka-exporter-user` looks whether the user can log in and has its rights, and adds what is
+   missing. Its first log must end with `changes: 3`, the next one with `changes: 0`. Until then the exporter keeps restarting and
+   the add-on is not Healthy; nothing else depends on it.
+
+**To take the access away**, for example after a leak: set `exporter.enabled: false` and wait for the sync, which removes the
+CronJob. Check with `kubectl get jobs` that none of its Jobs still runs. Then delete the password with
+`kafka-configs.sh --alter --entity-type users --entity-name kafka-exporter --delete-config SCRAM-SHA-512` and both rights with
+`kafka-acls.sh --remove`, as for a user of a service. The SealedSecret and its Secret stay on purpose; a person deletes them.
 
 ## Memory
 

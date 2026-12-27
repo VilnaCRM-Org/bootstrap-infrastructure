@@ -41,6 +41,9 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "kafka.exporterSelector" . | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "kafka.exporterUserSelector" . | nindent 14 }}
         {{- end }}
       ports:
         - protocol: TCP

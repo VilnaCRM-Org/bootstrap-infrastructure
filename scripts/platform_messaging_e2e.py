@@ -50,6 +50,7 @@ BROKERS = "statefulset/kafka"
 KAFKA_TEST = "kafka-test"
 VALKEY = "valkey"
 EXPORTER = "kafka-exporter"
+EXPORTER_USER = "kafka-exporter-user"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
 VALKEY_LABELS = {
@@ -1224,6 +1225,9 @@ def metrics_drill(run: Run) -> None:
         size = f"--replicas={count}"
         run.kube.run("scale", "-n", KAFKA, BROKERS, size)
 
+    # The CronJob made the user in brokers that ran without it.
+    source = f"--from=cronjob/{EXPORTER_USER}"
+    run.kube.run("create", "job", "-n", KAFKA, EXPORTER_USER, source)
     # The exporter ends while no broker answers, and each restart waits longer.
     wait_for(run, "the metrics", lambda: under_replicated(run) == 0, 400)
     try:

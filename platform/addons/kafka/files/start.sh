@@ -29,24 +29,18 @@ cat "$tls/ca.crt" > "$run/truststore.pem"
   echo "advertised.listeners=CLIENT://$host:9093,REPLICATION://$host:9094"
 } > "$run/server.properties"
 
-# Only the first start of a volume formats it. The passwords of admin and of the exporter get
-# into the metadata only when the whole cluster is new; docs/kafka.md has the later change.
+# Only the first start of a volume formats it. The password of admin gets into the
+# metadata only when the whole cluster is new; docs/kafka.md has the later change.
 if [[ ! -f "$data/meta.properties" ]]; then
-  users=()
-  for name in admin kafka-exporter; do
-    file="/etc/kafka/${name#kafka-}/password"
-    # Without the exporter there is no Secret of it.
-    [[ "$name" == admin || -f "$file" ]] || continue
-    password="$(< "$file")"
-    if [[ ! "$password" =~ ^[A-Za-z0-9]{24,128}$ ]]; then
-      echo "the password of $name must be 24 to 128 letters and digits" >&2
-      exit 1
-    fi
-    users+=(--add-scram "SCRAM-SHA-512=[name=$name,password=$password]")
-  done
+  password="$(< /etc/kafka/admin/password)"
+  if [[ ! "$password" =~ ^[A-Za-z0-9]{24,128}$ ]]; then
+    echo "the password of admin must be 24 to 128 letters and digits" >&2
+    exit 1
+  fi
   /opt/kafka/bin/kafka-storage.sh format --cluster-id "$CLUSTER_ID" \
-    --config "$run/server.properties" "${users[@]}"
-  unset password users
+    --config "$run/server.properties" \
+    --add-scram "SCRAM-SHA-512=[name=admin,password=$password]"
+  unset password
 fi
 
 exec /opt/kafka/bin/kafka-run-class.sh kafka.Kafka "$run/server.properties"

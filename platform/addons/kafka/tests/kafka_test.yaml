@@ -158,7 +158,7 @@ tests:
     values: [../values-prod.yaml]
     set: {enabled: true, exporter.enabled: true}
     template: templates/exporter.yaml
-    documentSelector: {path: kind, value: NetworkPolicy}
+    documentIndex: 2
     asserts:
       - equal:
           path: spec.ingress
@@ -167,26 +167,24 @@ tests:
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
                   podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
               ports: [{protocol: TCP, port: 9308}]
-  - it: starts the brokers without the Secret of the exporter
+  - it: creates the user of the metrics from outside the brokers
     values: [../values-prod.yaml]
     set: {enabled: true, exporter.enabled: true}
-    template: templates/statefulset.yaml
+    template: templates/exporter.yaml
+    documentSelector: {path: kind, value: CronJob}
     asserts:
-      - contains:
-          path: spec.template.spec.volumes
-          content: {name: exporter, secret: {secretName: kafka-exporter, defaultMode: 0440, optional: true}}
-  - it: runs without the exporter and then asks for no Secret of it
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          value: [/bin/bash, /exporter-user/app/exporter-user.sh]
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes[3].secret
+          value: {secretName: kafka-tls, defaultMode: 0440, items: [{key: ca.crt, path: ca.crt}]}
+  - it: runs without the exporter
     set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ}
     asserts:
       - hasDocuments: {count: 0}
         template: templates/exporter.yaml
-      - notContains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content: {name: exporter, mountPath: /etc/kafka/exporter, readOnly: true}
-        template: templates/statefulset.yaml
-      - notMatchRegex: {path: data.grants, pattern: exporter}
-        template: templates/configmaps.yaml
-        documentSelector: {path: metadata.name, value: kafka-grants}
   - it: refuses an exporter without a digest
     set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, exporter.enabled: true, exporter.image.digest: ""}
     template: templates/exporter.yaml
