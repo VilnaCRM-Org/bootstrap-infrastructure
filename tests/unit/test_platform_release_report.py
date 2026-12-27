@@ -203,6 +203,20 @@ def test_an_unfinished_deployment_is_not_healthy(app: Any) -> None:
     assert found["digests"] == [NEW] and found["healthy"] is False
 
 
+@pytest.mark.parametrize("phase", ["Failed", "Error"])
+def test_a_failure_of_another_release_does_not_count(phase: str) -> None:
+    def after(result: Any) -> Any:
+        state = {"phase": phase, "syncResult": result}
+        app = change(["status", "operationState"], state)
+        return written(app, pod(f"{IMAGE}@{NEW}"))["healthy"]
+
+    # OLD failed before it applied anything, and the way back left nothing to sync.
+    assert after({"source": source(OLD)}) is True
+    assert after({"source": source(NEW)}) is False
+    assert after({}) is False
+    assert after(None) is False
+
+
 def test_two_wanted_digests_are_unclear() -> None:
     app = application()
     for item in (app["spec"]["source"], app["status"]["history"][-1]["source"]):

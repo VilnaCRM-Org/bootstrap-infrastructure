@@ -1352,7 +1352,7 @@ the same as with 0.12.0.
 ### Upgrade from 0.8.0 to 0.12.0
 
 Pin the new version and its digest. Everything new is off, and then the manifests are the
-same as with 0.8.0. 0.12.0 is published when it is on `main`.
+same as with 0.8.0.
 
 ### Upgrade from 0.7.0 to 0.8.0
 

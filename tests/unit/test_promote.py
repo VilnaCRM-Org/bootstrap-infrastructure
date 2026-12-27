@@ -463,7 +463,11 @@ def dark(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
             raise probe.StateError("no report")
         return set(world.serves.split())
 
+    def check_route(root: Path, env: str) -> None:
+        assert (root, env) == (world.root, "test")
+
     monkeypatch.setattr(pm, "running", running)
+    monkeypatch.setattr(pm, "check_route", check_route)
     monkeypatch.setattr(pm, "observe", None)
     return world
 

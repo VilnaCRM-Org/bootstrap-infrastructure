@@ -48,7 +48,11 @@ def table(values: dict[str, str]) -> str:
     return f"fromJSON('{json.dumps(values, separators=(',', ':'))}')"
 
 
-SWITCH = f"vars[{table(SWITCHES)}[{SERVICE_EXPR}]]"
+SWITCH = (
+    f"(vars[({SERVICE_EXPR}) == 'crm' && '{SWITCHES['crm']}' "
+    f"|| ({SERVICE_EXPR}) == 'user-service' && '{SWITCHES['user-service']}' "
+    f"|| '{SWITCHES['website']}'])"
+)
 SAME_ACTOR = (
     "(github.event_name != 'workflow_dispatch' "
     "|| github.triggering_actor == github.actor)"

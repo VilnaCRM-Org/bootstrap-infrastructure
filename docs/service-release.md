@@ -223,7 +223,7 @@ GitHub then accepts the commit only if it follows the current one.
 | Stop | Works |
 | --- | --- |
 | Open an issue with the label `hold-prod` in the service repository | **At once.** It is read again as the last step before the write |
-| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
+| Set `PROMOTION_AUTOMATION_ENABLED` (for the CRM `CRM_PROMOTION_AUTOMATION_ENABLED`, for user-service `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED`) to anything but `true` | For jobs that start later. A running job continues, and it is not checked whether a run that already waits sees the new value. The watch and its rollback go on; do not delete the variable, because only without any value they stop too |
 
 Use the issue in an emergency. Anybody who may label issues in the service can set it. **Only the owner (`@Kravalg`)
 lifts it,** by closing the issue or removing the label. When anybody else does that, the hold goes on. The workflow reads

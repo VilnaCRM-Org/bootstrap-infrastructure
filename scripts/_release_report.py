@@ -12,8 +12,10 @@ everything unclear is not healthy. Standard library only.
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 
 from _release_http import Opener
 from _site_probe import SITES, StateError, fetch
@@ -32,6 +34,35 @@ MAX_AGE = 180
 MAX_AHEAD = 60
 # Old and new version of a canary, and one more.
 MAX_DIGESTS = 10
+# The committed values that let the report answer, as patterns (docs/release-report.md).
+ROUTE: Mapping[str, tuple[str, ...]] = {
+    "release-report": (r"^enabled: true *$",),
+    "edge": (
+        r"^ {4}apex: \{.*namespaces: \[(?:[^]]* )?release-report[],]",
+        r"^ {4}kubernetesGateway:\n {6}namespaces: \[(?:[^]]* )?release-report[],]",
+    ),
+}
+
+
+def check_route(root: Path, env: str) -> None:
+    """Raise unless the reviewed values of ``env`` give the path to the report.
+
+    Without its route the website answers the same path, and may say anything.
+    """
+    for addon, patterns in ROUTE.items():
+        path = root / f"platform/addons/{addon}/values-{env}.yaml"
+        text = path.read_text(encoding="utf-8")
+        if not all(re.search(item, text, re.MULTILINE) for item in patterns):
+            raise StateError(
+                f"the release report is off in {env} ({path.name}, {addon})"
+            )
+
+
+def _are_digests(found: object) -> bool:
+    """Return whether ``found`` is a list of one or more image digests."""
+    if not isinstance(found, list) or not 0 < len(found) <= MAX_DIGESTS:
+        return False
+    return all(isinstance(item, str) and DIGEST_RE.fullmatch(item) for item in found)
 
 
 def _report(opener: Opener, service: str, env: str) -> tuple[list[str], bool, int]:
@@ -46,15 +77,10 @@ def _report(opener: Opener, service: str, env: str) -> tuple[list[str], bool, in
         )
     except (ValueError, KeyError, TypeError):
         raise StateError(f"{host}: the report is malformed") from None
-    if named != (SCHEMA, service, env):
+    if named != (SCHEMA, service, env) or type(found["schema"]) is not int:
         raise StateError(f"{host}: the report is about something else")
-    if (
-        type(healthy) is not bool
-        or type(written) is not int
-        or not isinstance(digests, list)
-        or not 0 < len(digests) <= MAX_DIGESTS
-        or not all(isinstance(d, str) and DIGEST_RE.fullmatch(d) for d in digests)
-    ):
+    # Not isinstance: a bool is an int too.
+    if (type(healthy), type(written)) != (bool, int) or not _are_digests(digests):
         raise StateError(f"{host}: the report is malformed")
     return digests, healthy, written
 
@@ -75,7 +101,11 @@ def running(
     digests, healthy, written = _report(opener, service, env)
     if not -MAX_AHEAD <= now() - written <= MAX_AGE:
         raise StateError(f"{service} in {env}: the report is out of date")
-    if len(set(digests)) == 1 and not healthy:
+    commits: dict[str, str] = {}
+    for item in records:
+        if commits.setdefault(item.image_digest, item.source_sha) != item.source_sha:
+            raise StateError(f"{service}: two commits are released with one image")
+    seen = {commits.get(digest, digest) for digest in digests}
+    if len(seen) == 1 and not healthy:
         raise StateError(f"{service} in {env}: the deployment has not ended well")
-    commits = {item.image_digest: item.source_sha for item in reversed(records)}
-    return {commits.get(digest, digest) for digest in digests}
+    return seen

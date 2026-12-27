@@ -76,6 +76,18 @@ def artifacts(source):
     return dig(source, "targetRevision"), images
 
 
+def operated(state, wanted):
+    """Return whether the last operation leaves the wanted release in order.
+
+    A release that failed before it applied anything stays the last operation after the
+    way back: Argo CD finds nothing to sync then, and starts no operation.
+    """
+    if dig(state, "phase") in ("Failed", "Error"):
+        source = dig(state, "syncResult", "source")
+        return bool(source) and artifacts(source) != wanted
+    return dig(state, "phase") == "Succeeded"
+
+
 def finished(app):
     """Return the image digest of the wanted release when its deployment ended well.
 
@@ -89,7 +101,7 @@ def finished(app):
     done = (
         dig(status, "sync", "status") == "Synced"
         and dig(status, "health", "status") == "Healthy"
-        and dig(status, "operationState", "phase") == "Succeeded"
+        and operated(status.get("operationState"), wanted)
         and artifacts(history[-1].get("source")) == wanted
     )
     return wanted[1][0] if done and len(wanted[1]) == 1 else None

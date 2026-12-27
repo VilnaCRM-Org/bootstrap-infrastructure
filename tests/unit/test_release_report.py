@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -64,19 +65,56 @@ def test_two_versions_are_a_canary_whatever_its_health() -> None:
         assert ask(site) == {NEW, OLD}
 
 
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_report_counts_only_while_its_route_is_on(tmp_path: Path, env: str) -> None:
+    def write(addon: str, text: str) -> None:
+        path = tmp_path / f"platform/addons/{addon}/values-{env}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    now = {
+        name: (ROOT / f"platform/addons/{name}/values-{env}.yaml").read_text()
+        for name in rt.ROUTE
+    }
+    on = re.sub(r"(?m)^enabled: .*$", "enabled: true", now["release-report"])
+    lists = r"(?m)(^ {4}apex: .*|^ {4}kubernetesGateway:\n.*)\bholding-page\b"
+    edge, count = re.subn(lists, r"\1holding-page, release-report", now["edge"])
+    assert count == 2
+    write("release-report", on)
+    write("edge", edge)
+    rt.check_route(tmp_path, env)
+    half = re.sub(lists, r"\1holding-page, release-report", now["edge"], count=1)
+    for addon, text in (
+        ("edge", half),
+        ("edge", now["edge"]),
+        ("release-report", on.replace("enabled: true", "enabled: false")),
+    ):
+        write("edge", edge)
+        write(addon, text)
+        with pytest.raises(probe.StateError, match=f"is off in {env}"):
+            rt.check_route(tmp_path, env)
+
+
 def test_a_digest_that_nobody_released_is_no_commit() -> None:
     assert ask(Site(answer(digests=[D_OTHER]))) == {D_OTHER}
 
 
-def test_an_image_released_twice_is_its_newest_commit() -> None:
-    # The records are the newest first.
-    assert ask(Site(answer()), [record(AGAIN, D_NEW), *RECORDS]) == {AGAIN}
+def test_an_image_of_two_commits_names_none() -> None:
+    assert ask(Site(answer()), [*RECORDS, *RECORDS]) == {NEW}
+    # Two images of one commit are one version, so its deployment must have ended.
+    two = [record(NEW, D_NEW), record(NEW, D_OLD)]
+    assert ask(Site(answer(digests=[D_NEW, D_OLD])), two) == {NEW}
+    with pytest.raises(probe.StateError, match="has not ended well"):
+        ask(Site(answer(digests=[D_NEW, D_OLD], healthy=False)), two)
+    with pytest.raises(probe.StateError, match="two commits"):
+        ask(Site(answer()), [record(AGAIN, D_NEW), *RECORDS])
 
 
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
         ({"schema": 2}, "about something else"),
+        ({"schema": True}, "about something else"),
         ({"service": "crm"}, "about something else"),
         ({"environment": "test"}, "about something else"),
         ({"healthy": 1}, "malformed"),

@@ -1322,3 +1322,10 @@ def test_check_maps_a_failed_render_to_exit_3(capsys: Any) -> None:
 def test_a_bad_timeout_is_a_usage_error(cluster: Cluster, capsys: Any) -> None:
     assert cluster.run("k3d", "--timeout", "0") == 2
     assert "--timeout must be positive" in capsys.readouterr().err
+
+
+def test_the_report_may_already_be_admitted(monkeypatch: Any) -> None:
+    before = pe._report_values(ROOT, "test")
+    merged = pt._merge(pe._addon_values(ROOT, pe.ADDON, "test"), before)
+    monkeypatch.setattr(pe, "_addon_values", lambda *_args: merged)
+    assert pe._report_values(ROOT, "test") == before

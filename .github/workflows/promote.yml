@@ -65,7 +65,7 @@ jobs:
   select:
     name: Check the release of main
     needs: dispatch-guard
-    if: vars[fromJSON('{"crm":"CRM_PROMOTION_AUTOMATION_ENABLED","user-service":"USER_SERVICE_PROMOTION_AUTOMATION_ENABLED","website":"PROMOTION_AUTOMATION_ENABLED"}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website']] == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     # While a release only has to soak, one run keeps looking (WAIT in scripts/promote.py):
     # GitHub starts most of the scheduled runs hours late or never.
@@ -171,7 +171,7 @@ jobs:
     needs:
       - dispatch-guard
       - select
-    if: vars[fromJSON('{"crm":"CRM_PROMOTION_AUTOMATION_ENABLED","user-service":"USER_SERVICE_PROMOTION_AUTOMATION_ENABLED","website":"PROMOTION_AUTOMATION_ENABLED"}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website']] == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) == 'true' && needs.select.outputs.promote == 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # Admits only main; holds the key of the release App.
@@ -221,7 +221,7 @@ jobs:
       - promote
     # Also when `promote` failed, was cancelled or did not run: the branch tells what is
     # deployed, not the jobs before. The switch stops promotions, never the watch.
-    if: always() && needs.dispatch-guard.result == 'success' && vars[fromJSON('{"crm":"CRM_PROMOTION_AUTOMATION_ENABLED","user-service":"USER_SERVICE_PROMOTION_AUTOMATION_ENABLED","website":"PROMOTION_AUTOMATION_ENABLED"}')[inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website']] != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
+    if: always() && needs.dispatch-guard.result == 'success' && (vars[(inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website') == 'crm' && 'CRM_PROMOTION_AUTOMATION_ENABLED' || (inputs.service || ((github.event.schedule == '10,25,40,55 * * * *' || github.event.workflow_run.display_title == 'Release PR crm') && 'crm') || (github.event.workflow_run.display_title == 'Release PR user-service' && 'user-service') || 'website') == 'user-service' && 'USER_SERVICE_PROMOTION_AUTOMATION_ENABLED' || 'PROMOTION_AUTOMATION_ENABLED']) != '' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || github.triggering_actor == github.actor)
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     # One watch at a time. A waiting one takes over when the first one ends.

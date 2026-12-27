@@ -18,7 +18,7 @@ service can say it. user-service is the first one. The owner decided this way fo
 | --- | --- |
 | `written` | Unix time of the report. It is written every 30 seconds, and a reader refuses one that is older than 3 minutes |
 | `digests` | Every image of the service in its pods, also in one that starts or stops. Two of them are a canary. Pods of a Job do not count, because they serve nobody |
-| `healthy` | `true` only when all of this is true: the Application is Synced and Healthy, its last operation succeeded, its last whole sync was of exactly this chart and image, and only this image runs |
+| `healthy` | `true` only when all of this is true: the Application is Synced and Healthy, its last operation succeeded or was about another release, its last whole sync was of exactly this chart and image, and only this image runs |
 
 **The smoke test is a part of `healthy`.** The chart runs it as a Job after the sync (`PostSync`), and Argo CD writes a sync
 into the history of the Application only when these Jobs succeeded too. Prod has no such Job; there the analysis of the
@@ -37,7 +37,15 @@ and no number of pods. It tells an attacker only when a release arrives, as `/ve
 | Container `reporter` | Has the token, and no port |
 | Container `server` | Serves the files, and has no token |
 | Network | In: only Traefik. Out: DNS and the API server |
-| Route | One exact path for each service on the host of the website. Everything else of the host stays with the website |
+| Route | One exact path for each service on the host of the website. Everything else of the host stays with the website. The policy `vilna-tenancy-routes` refuses a route of a service below `/platform/`, so none can claim the path |
+
+**While the route is off, the website answers this path,** and a broken website could forge a report. So the workflows
+trust a report only when the values on `main` switch on the add-on and its route in the edge (`check_route` in
+`scripts/_release_report.py`). One gap is left: the values are on, and the cluster does not have the route yet. So start no
+promotion before the check from outside in step 4.
+
+**A report that does not answer is no failed service.** For the website, five minutes without an answer end the watch of a
+new release as `failed`. Here the watch goes on, and only the end of the hour decides.
 
 **A list of pods shows their whole description.** Values of variables that a chart writes in plain text are in it, a
 reference to a Secret is not opened. So a service may not write a credential into its values.
@@ -45,7 +53,8 @@ reference to a Secret is not opened. So a service may not write a credential int
 ## Switch it on
 
 One environment at a time, test first. While the service does not run there, the address answers 404. Each step is one pull request with new digests in
-`platform/versions.yaml`, and the next one waits until every Application is Synced and Healthy.
+`platform/versions.yaml`, and the unit tests that say it is off. The next one waits until every Application is Synced and Healthy.
+One exception: after step 2 `release-report` itself is not Healthy until step 3.
 
 1. `release-report` with `enabled: true` in `platform/addons/namespaces/values-<env>.yaml`.
 2. `enabled: true` in `platform/addons/release-report/values-<env>.yaml`, and in
@@ -57,11 +66,12 @@ One environment at a time, test first. While the service does not run there, the
        applications: [user-service-test]
    ```
 
-   In prod the name is `user-service-prod`. The Application `release-report` is not Healthy yet, because the edge does not
-   admit its route.
+   In prod the name is `user-service-prod`. The edge does not admit the route yet.
 3. The edge, in `platform/addons/edge/values-<env>.yaml`: add `release-report` to `gateway.listeners.apex.namespaces` and to
-   `traefik.providers.kubernetesGateway.namespaces`. **This restarts Traefik once.** Not together with step 2: Traefik must
-   find its RoleBinding in the namespace. `platform_edge.py check` renders this state on every pull request.
+   `traefik.providers.kubernetesGateway.namespaces`. **This restarts Traefik once.** Merge it only when no canary of the website
+   or the CRM runs, and start none for 20 minutes after ([why](edge.md#restart-traefik)). Not together with step 2: Traefik must
+   find its RoleBinding in the namespace. For test also add `release-report` to the list in
+   `platform/addons/edge/tests/values/api-host.yaml`, because that list replaces the other one.
 4. Look from outside. The website must answer as before, and the report must be there:
 
    ```bash

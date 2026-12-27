@@ -714,14 +714,14 @@ def _report_values(root: Path, env: str) -> dict[str, Any]:
     """Return the values that let the release report answer on the apex."""
     values = _addon_values(root, ADDON, env)
     apex = values["gateway"]["listeners"]["apex"]
-    names = sorted([*apex["namespaces"], REPORT])
+    names = sorted({*apex["namespaces"], REPORT})
     provider = values[TRAEFIK]["providers"]["kubernetesGateway"]
     more = {
         "gateway": {"listeners": {"apex": {"namespaces": names}}},
         TRAEFIK: {
             "providers": {
                 "kubernetesGateway": {
-                    "namespaces": sorted([*provider["namespaces"], REPORT])
+                    "namespaces": sorted({*provider["namespaces"], REPORT})
                 }
             }
         },

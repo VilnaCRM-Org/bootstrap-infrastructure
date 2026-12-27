@@ -47,7 +47,7 @@ from _holds import HOLD_LABEL, active_holds
 from _release_change import ChangeError
 from _release_history import Releases
 from _release_http import GitHub, HttpError, NotTextError, Opener, default_opener
-from _release_report import REPORTED, SERVICES, running
+from _release_report import REPORTED, SERVICES, check_route, running
 from _release_signatures import SignatureError, Verifier
 from _release_signatures import run as run_command
 from _run_plan import PlanError, seal
@@ -359,11 +359,14 @@ def _stored(args: argparse.Namespace, now: int) -> tuple[list[Stretch], list[int
         ) from None
 
 
-def _observed(world: World, service: str, named: Sequence[ReleaseRecord]) -> str | None:
+def _observed(
+    world: World, root: Path, service: str, named: Sequence[ReleaseRecord]
+) -> str | None:
     """Return the released commit that test serves, or ``None``."""
     known = {item.source_sha for item in named}
     try:
         if service in REPORTED:
+            check_route(root, "test")
             commit = only(running(world.opener, service, "test", named, world.now))
         else:
             commit = observe(world.opener, SITES[service]["test"])
@@ -401,7 +404,7 @@ def _look(
     release = releases.record(main)
     named = [item for _commit, item in releases.history(main, strict=False)]
     commits = [item.source_sha for item in dict.fromkeys(named)]
-    commit = _observed(world, args.service, named)
+    commit = _observed(world, args.root, args.service, named)
     now = int(world.now())
     before, holds = known
     stretches = advance(before, commit, now)

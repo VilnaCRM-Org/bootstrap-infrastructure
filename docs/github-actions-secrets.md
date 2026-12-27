@@ -67,8 +67,8 @@ the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.
 `deploy-status.yml`, which are off today. The environment `cross-service-e2e` (`main` only) does not exist yet; it will hold
 `E2E_CLIENT_ID` and `E2E_CLIENT_SECRET` for the job `suite` of `cross-service-e2e.yml`. The
 variables of these gates are in [Test gates](test-gates.md#switches). The repository variables `RELEASE_APP_CLIENT_ID`,
-`RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE`, `PROMOTION_AUTOMATION_ENABLED` and
-`CRM_PROMOTION_AUTOMATION_ENABLED` are not secret. See
+`RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE`, `PROMOTION_AUTOMATION_ENABLED`,
+`CRM_PROMOTION_AUTOMATION_ENABLED` and `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` are not secret. See
 [service-release.md](service-release.md) and [automatic-releases.md](automatic-releases.md).
 
 `qa-finding.yml` (S37.19) reads `HOOK_RELAY_APP_PRIVATE_KEY`, the key of the App `vilna-hook-relay`, in its job `open`. The key belongs into the

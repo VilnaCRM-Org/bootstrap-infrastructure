@@ -350,6 +350,8 @@ def test_a_service_without_a_page_is_watched_by_its_report(
         return {NEW}
 
     monkeypatch.setattr(pw, "running", running)
+    routes: list[Any] = []
+    monkeypatch.setattr(pw, "check_route", lambda *args: routes.append(args))
     catalog = tmp_path / "platform/tenancy/tenants/user-service.yaml"
     catalog.parent.mkdir(parents=True)
     text = TENANT.format("true").replace("website", "user-service")
@@ -360,7 +362,30 @@ def test_a_service_without_a_page_is_watched_by_its_report(
     assert "verdict=healthy" in (tmp_path / OUTPUT).read_text()
     # The records of the branch name the commits, and the clock is the one of the wall.
     assert asked == [("user-service", "prod", [item], site.clock.wall)] * pw.WINDOW
+    assert routes == [(tmp_path, "prod")] * pw.WINDOW
     assert site.seen == 0
+
+
+def test_a_report_that_does_not_answer_is_no_failed_service() -> None:
+    def verdict(*looks: set[str] | None) -> str:
+        left = list(looks)
+
+        def ask() -> set[str]:
+            seen = left.pop(0) if len(left) > 1 else left[0]
+            if seen is None:
+                raise pw.StateError("no report")
+            return seen
+
+        now = [0.0]
+        clock = pw.Clock(
+            lambda: now[0], lambda s: now.__setitem__(0, now[0] + s), lambda: now[0]
+        )
+        return pw.watch(ask, NEW, clock, True).verdict
+
+    # A page that is down for five minutes after the new version came is a failure.
+    assert verdict({OLD}, {NEW}, *[None] * 30, {NEW}) == "healthy"
+    assert verdict({OLD}, {NEW}, {OLD}) == "failed"
+    assert verdict({OLD}, {NEW}, None) == "failed"
 
 
 def test_a_watch_that_never_ended_is_started_again(

@@ -1,0 +1,34 @@
+{{- if .Values.enabled }}
+# The host of the website also carries paths of the platform, such as the release report of
+# another service (docs/release-report.md), which the promotion to prod trusts. The most
+# exact route wins, so a service could take such a path with one more match. A regular
+# expression cannot be compared with a prefix.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: vilna-tenancy-routes
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        vilna.io/tier: service
+    resourceRules:
+      - apiGroups: [gateway.networking.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [httproutes]
+  validations:
+    - expression: >-
+        !has(object.spec.rules) || object.spec.rules.all(r,
+        !has(r.matches) || r.matches.all(m, !has(m.path) ||
+        ((!has(m.path.type) || m.path.type in ['Exact', 'PathPrefix']) &&
+        (!has(m.path.value) || (m.path.value != '/platform' &&
+        !m.path.value.startsWith('/platform/'))))))
+      message: >-
+        an HTTPRoute in this namespace may not match a path below /platform/ or a regular
+        expression
+      reason: Forbidden
+---
+{{ include "admission-policies.binding" (dict "name" "vilna-tenancy-routes" "mode" .Values.mode) }}
+{{- end }}
