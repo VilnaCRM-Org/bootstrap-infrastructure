@@ -244,7 +244,7 @@ Continuous integration runs automatically on every pull request. You can also va
   Feature Flag relay: flag files, rollouts, alerts, limits and the switch-on order. It
   is off.
 - [Release report](release-report.md) describes the small public file that names the image
-  of a service without a public page, for its promotion to prod. In prod its route is still missing.
+  of a service without a public page, for its promotion to prod. It is on in test.
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
   enable order. It is on in test, and prod refuses it.
