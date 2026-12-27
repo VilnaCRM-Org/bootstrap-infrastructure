@@ -9,14 +9,14 @@ It never changes the backups or a table of a service. About 20 minutes, 7 of the
 
 ## Before
 
-- The add-on `databases` is on in test ([switch-on order](../databases.md#switch-on-order), step 3).
+- The add-on `databases` is on in test since 2026-12-27 and its first base backup is completed ([switch-on order](../databases.md#switch-on-order), step 3).
 - The login for test exists: steps 1 to 8 of [Emergency access](../kube-access.md#emergency-access), about 30 minutes, once. They restart
-  the test server, so do them before the databases are on, or at least not during the drill. This first admin is `cluster-admin`, which is
+  the test server, and the databases run on it: so not during the drill, a release or a sync. This first admin is `cluster-admin`, which is
   enough for every step here. Without the login see [Without a login](#without-a-login).
 - `helm`, `kubeseal` and `openssl`, and `kubectl` 1.31 or newer, on Linux: the `awk` of macOS cannot do step 5.
 - An up-to-date checkout of `main` after the switch-on, with `sealing-test.crt` in it and `ESCROW_DIR` set, as in the
   [owner steps](../databases.md#owner-steps).
-- user-service does not write: it is not deployed in test yet. If it is, see [Again, with the service](#again-with-the-service).
+- user-service does not write. Since 2026-12-27 it is switched on in test, so first do [With the service](#with-the-service).
 
 The copy is made by hand and not through git, because it lives for a few minutes and is deleted at the end. Every other change
 still goes through git. Argo CD does not know the copy and leaves it alone.
@@ -169,10 +169,11 @@ Git and Argo CD alone can do a part of it, **but not the whole drill**:
 
 So it cannot fill `data_loss` with a proof. The owner can still sign on the design value, but then knows that it was not measured.
 
-## Again, with the service
+## With the service
 
-When user-service runs in test, its tables are compared too, and a row that it writes during the drill makes the comparison fail. Start no
+While user-service runs in test, its tables are compared too, and a row that it writes during the drill makes the comparison fail. Start no
 release and no suite meanwhile, and stop its clean-up job, which deletes rows every 5 minutes, before step 2; wait until a run that has started is over. Must be seen: `True` under `SUSPEND`.
+If there is no such job yet, the service has not started: then there is nothing to stop.
 
 ```bash
 kubectl -n user-service-test get cronjobs -o name | grep -- '-reap$' | xargs -I{} kubectl -n user-service-test patch {} -p '{"spec":{"suspend":true}}' && kubectl -n user-service-test get cronjobs
