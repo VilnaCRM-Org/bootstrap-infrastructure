@@ -1,0 +1,5 @@
+# The add-on alert-receiver may render no RBAC, in any environment (PT015). Its one
+# SealedSecret in the namespace `observability` is in ADDON_FOREIGN_OBJECTS.
+local: []
+test: []
+prod: []

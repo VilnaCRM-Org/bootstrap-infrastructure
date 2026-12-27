@@ -64,6 +64,7 @@ EXCLUDED = {
             "user-service",
         )
     },
+    "alert-receiver": "the sealed address of our own Slack channel",
     "api-gateway-access": "rights of our own API gateway",
     "api-gateway-secrets": "sealed values of our own API gateway",
     "argocd": "a client uses Helm or its own Argo CD, and its Redis has no OSI licence",
