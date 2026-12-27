@@ -28,7 +28,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Traefik | May read the two gateway namespaces, their Secrets included, as in every namespace with routes. None may be there |
 | Admission policies | Bindings of the new controllers and of the gateway, each only in its own namespaces; the binding of Traefik only in the namespaces with routes; no Secret in `api-gateway` and `api-gateway-test`; in test one more image for every service namespace, Schemathesis by digest; a new policy against [renamed metrics](observability.md#metrics-of-the-pods) |
 | Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects |
-| Sealed Secrets | The namespaces of three services are listed. The add-on is still off |
+| Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and off in prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed. 0.13.0 follows with the merge that adds it. No service uses either before its own pull request |
 | `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service has one. No new schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
@@ -181,7 +181,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
-| Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections, and leaves the way for its password open | open |
+| Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `gateway`, with 30 connections. Its password comes through [`api-gateway-secrets`](#decision-secrets-of-the-gateway) | open |
 | ConfigMap with the CA of the database. The gateway checks the server name (`verify-full`) | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) publishes no CA. Proposal: a third store `databases` in `authorities` of `platform/tenancy/values.yaml` and in `AUTHORITIES` of `scripts/platform_tenancy.py`. It gives the ConfigMap `databases-ca`, so the gateway must use this name instead of `iam-database-ca` | open |
 | Log store at `victoria-logs.logs.svc:9428` | The tenant may go there, class `logs`. [The rest](#the-log-store): the store of [Edge and logs](edge-and-logs.md) is switched on, then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
@@ -196,7 +196,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Sealed Secrets, AD005, metrics of its pods | Platform | ready |
 | Port 9090 for the monitoring, the classes `databases` and `valkey` | Platform | ready. `kafka` and 9464 follow with its worker |
 | Its security blockers: the issues 330, 332, 335, 343 and 344 of core-service | core-service | fixed on `main`; the owner closes the issues. **The gateway gets no route to it before** |
-| Database `core` with two logins: `core-db-migrate` owns the schema, `core-service` only reads and writes rows, only reads `doctrine_migration_versions` and has a `statement_timeout`, for example 5 s | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `core` | open |
+| Database `core` with two logins: `core-db-migrate` owns the schema, `core-service` only reads and writes rows, only reads `doctrine_migration_versions` and has a `statement_timeout`, for example 5 s | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) has one login, `core`, and a place for its sealed copy, the Secret `pg-role-core` | open |
 | Valkey user with the keys `cs:*` | [#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902) | ready, off. The password must be sealed |
 | Public key of user-service as a JSON Web Key Set in its values | user-service, then core-service | open |
 | `forwardCredentials: true` for it in the gateway, or every request gets 401 | api-gateway-service | open |
@@ -249,7 +249,7 @@ canary, the logs, the local cluster and the release stories, and its library cha
 Kafka with 0.9.0 ([#902](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/902)) and the namespace of the databases with 0.9.1 ([#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905)). **A published version never changes, and one that is lower misses what the
 higher one has.** So 0.12.0 holds both. Every merge needs new digests in `platform/versions.yaml`.
 Only step 4 needs this preparation: the namespace
-`user-service-test` must exist before the add-on `databases` gets the sealed copy of the password.
+of a service must exist before the add-on `databases` gets the sealed copy of its password.
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |

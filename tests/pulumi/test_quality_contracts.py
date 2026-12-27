@@ -95,6 +95,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "platform_chart_admission_cases",
         "platform_chart_smoke",
         "platform_databases",
+        "platform_databases_e2e",
         "platform_edge",
         "platform_evidence",
         "platform_guardrails",

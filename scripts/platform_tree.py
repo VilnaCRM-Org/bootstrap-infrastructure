@@ -177,7 +177,7 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # and so does `release-report`.
 # `api-gateway-access` writes the rights of the gateway in its own namespaces and in
 # those of the services behind it.
-# `databases` puts one sealed password into those of user-service
+# `databases` puts one sealed password into those of core-service and user-service
 # (ADDON_FOREIGN_OBJECTS).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
@@ -196,7 +196,12 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
             for suffix in ("", "-test")
         ),
     ),
-    "databases": ("user-service", "user-service-test"),
+    "databases": (
+        "core-service",
+        "core-service-test",
+        "user-service",
+        "user-service-test",
+    ),
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
@@ -251,6 +256,8 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
     ),
     "databases": frozenset(
         {
+            "SealedSecret/core-service/pg-role-core",
+            "SealedSecret/core-service-test/pg-role-core",
             "SealedSecret/user-service/pg-role-users",
             "SealedSecret/user-service-test/pg-role-users",
         }
@@ -259,6 +266,11 @@ ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
 # Add-ons that write into `<dir>-test` in test, because platform/tenancy sends the pods
 # of `<service>-test` there. In every other environment they write into `<dir>`.
 TEST_NAMESPACE_ADDONS = frozenset({"kafka", "valkey"})
+# PT019: the file that lists the namespaces with routes, and the only type that a
+# password has that an add-on seals for the namespace of a service.
+ROUTES_FILE = f"{ADDONS_DIR}/admission-policies/values.yaml"
+SEALED_COPY_TYPE = "kubernetes.io/basic-auth"
+SEALED_SCOPES = ("cluster-wide", "namespace-wide", "patch", "managed")
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
 RBAC_PINNED = (
@@ -3181,6 +3193,65 @@ def _pinned_problems(
     return problems
 
 
+def _route_findings(root: Path) -> list[Finding]:
+    """PT019: Traefik reads every Secret of a namespace with routes (ADR-52).
+
+    So no add-on may have a SealedSecret of ``ADDON_FOREIGN_OBJECTS`` in one, also
+    while it is off and renders nothing.
+    """
+    sealed = [
+        (name, item)
+        for name, items in sorted(ADDON_FOREIGN_OBJECTS.items())
+        for item in sorted(items)
+        if item.startswith("SealedSecret/") and (root / ADDONS_DIR / name).is_dir()
+    ]
+    if not sealed:
+        return []
+    routes = _dig(_load_yaml_file(root / ROUTES_FILE), "routeSecrets", "namespaces")
+    if not isinstance(routes, list) or not routes:
+        raise UsageError(f"{ROUTES_FILE} must list routeSecrets.namespaces")
+    return [
+        Finding(
+            "PT019",
+            f"{ADDONS_DIR}/{name}",
+            item,
+            "its namespace has routes, so Traefik could read the Secret",
+        )
+        for name, item in sealed
+        if item.split("/")[1] in routes
+    ]
+
+
+def _sealed_copy_problem(doc: Mapping[Any, Any], env: str) -> str | None:
+    """Why a password that is sealed for a service is wrong (PT019)."""
+    meta = doc["metadata"]
+    template = _dig(doc, "spec", "template") or {}
+    if env != "local" and str(meta["namespace"]).endswith("-test") != (env == "test"):
+        return f"belongs to the other environment, not to {env}"
+    if template.get("type") != SEALED_COPY_TYPE:
+        return f"must become a Secret of the type {SEALED_COPY_TYPE}"
+    notes = {**(meta.get("annotations") or {})}
+    notes.update(_dig(template, "metadata", "annotations") or {})
+    if any(f"sealedsecrets.bitnami.com/{scope}" in notes for scope in SEALED_SCOPES):
+        return "must keep the strict scope of its sealed value"
+    return None
+
+
+def _sealed_copy_findings(
+    docs: Iterable[Any], name: str, home: str, env: str
+) -> list[Finding]:
+    """PT019: check each SealedSecret that an add-on renders outside ``home``."""
+    findings = []
+    for doc in docs:
+        where = _dig(doc, "metadata", "namespace") or home
+        if doc.get("kind") != "SealedSecret" or where == home:
+            continue
+        if problem := _sealed_copy_problem(doc, env):
+            item = f"{env}: SealedSecret/{where}/{_dig(doc, 'metadata', 'name')}"
+            findings.append(Finding("PT019", f"{ADDONS_DIR}/{name}", item, problem))
+    return findings
+
+
 def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     """PT015: reviewed RBAC only, and nothing else outside the own namespace.
 
@@ -3188,9 +3259,10 @@ def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
     kinds of an AppProject apply in all its destinations, so the project alone would
     also let the add-on write, for example, a NetworkPolicy in a service namespace.
     Every environment is rendered with ``enabled=true``, so prod is checked while
-    the add-on is still off there.
+    the add-on is still off there. The same render shows the passwords that an add-on
+    seals for a service (PT019).
     """
-    findings = []
+    findings = _route_findings(root)
     names = sorted({*RBAC_PINNED, *ADDON_EXTRA_NAMESPACES})
     for name in (item for item in names if (root / ADDONS_DIR / item).is_dir()):
         rel = f"{RBAC_DIR}/{name}.yaml"
@@ -3201,6 +3273,7 @@ def _rbac_findings(root: Path, helm: str, runner: Runner) -> list[Finding]:
             home = f"{name}-test" if test else name
             for message in _pinned_problems(docs, reviewed.get(env), name, home):
                 findings.append(Finding("PT015", rel, env, message))
+            findings += _sealed_copy_findings(docs, name, home, env)
     return findings
 
 

@@ -51,7 +51,6 @@ tests:
       - equal: {path: 'spec.postgresql.parameters["pg_stat_statements.track_utility"]', value: "off"}
   - it: three instances in prod, one per node, and a commit waits for one standby
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
-    set: {cluster.allowFirstRelease: true}
     template: templates/cluster.yaml
     documentSelector: {path: kind, value: Cluster}
     asserts:
@@ -60,14 +59,15 @@ tests:
       - equal: {path: spec.postgresql.synchronous, value: {method: any, number: 1, dataDurability: required}}
       - equal: {path: spec.affinity.podAntiAffinityType, value: required}
       - equal: {path: 'metadata.annotations["argocd.argoproj.io/sync-options"]', value: "Prune=false,Delete=false"}
-  - it: prod refuses the first release of a major version
+  - it: the first release of a major version needs a decision, also in prod
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
+    set: {cluster.allowFirstRelease: false}
     template: templates/cluster.yaml
     asserts:
       - failedTemplate: {errorPattern: first release of a major version}
-  - it: prod takes the release after it
+  - it: prod takes the release after it without one
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
-    set: {cluster.image.tag: 19.1-202702150000-minimal-trixie}
+    set: {cluster.allowFirstRelease: false, cluster.image.tag: 19.1-202702150000-minimal-trixie}
     template: templates/cluster.yaml
     documentSelector: {path: kind, value: Cluster}
     asserts:
@@ -107,7 +107,7 @@ tests:
       - equal: {path: spec.enablePDB, value: true}
   - it: prod never puts two instances on one node
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
-    set: {cluster.allowFirstRelease: true, cluster.antiAffinity: preferred}
+    set: {cluster.antiAffinity: preferred}
     template: templates/cluster.yaml
     asserts:
       - failedTemplate: {errorPattern: antiAffinity must stay required}
@@ -115,7 +115,6 @@ tests:
   # Databases, logins and the Pooler
   - it: each service owns one database through one login with a limit
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
-    set: {cluster.allowFirstRelease: true}
     template: templates/cluster.yaml
     asserts:
       - equal: {path: spec.password, value: {mode: secret, secret: users-login}}
@@ -170,7 +169,7 @@ tests:
       - failedTemplate: {errorPattern: "sealed value sse-key of Secret backup-s3 is required"}
   - it: prod does not start without backups
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
-    set: {cluster.allowFirstRelease: true, backup.enabled: false}
+    set: {backup.enabled: false}
     template: templates/cluster.yaml
     asserts:
       - failedTemplate: {errorPattern: "backup.enabled must stay true"}
@@ -183,9 +182,18 @@ tests:
       - equal: {path: spec.template.metadata.namespace, value: user-service-test}
       - equal: {path: spec.template.data.username, value: users}
       - equal: {path: spec.encryptedData.password, value: AgUsersCopy=}
+  - it: core-service gets its password in its own namespace
+    values: [../values.yaml, ../values-test.yaml, on.yaml]
+    template: templates/secrets.yaml
+    documentSelector: {path: metadata.name, value: pg-role-core}
+    asserts:
+      - equal: {path: metadata.namespace, value: core-service-test}
+      - equal: {path: spec.template.metadata.namespace, value: core-service-test}
+      - equal: {path: spec.template.data.username, value: core}
+      - equal: {path: spec.encryptedData.password, value: AgCoreCopy=}
   - it: without a sealed value there is no copy
     values: [../values.yaml, ../values-test.yaml, on.yaml]
-    set: {databases.users.copy.encryptedPassword: ""}
+    set: {databases.core.copy.encryptedPassword: "", databases.users.copy.encryptedPassword: ""}
     template: templates/secrets.yaml
     asserts:
       - hasDocuments: {count: 6}
@@ -205,7 +213,6 @@ tests:
       - equal: {path: "spec.plugins[0].parameters", value: {barmanObjectName: pg, serverName: pg-18}}
   - it: the window is 14 days in prod
     values: [../values.yaml, ../values-prod.yaml, on.yaml]
-    set: {cluster.allowFirstRelease: true}
     template: templates/cluster.yaml
     asserts:
       - equal: {path: spec.retentionPolicy, value: 14d}
