@@ -57,7 +57,7 @@ starts elsewhere. That is one more reason not to wait for the 6 minutes.
 
 6. Check the site: `make edge-tls-probe HOST=vilnacrm.com WAF=1`.
 7. Server back, or lost for good? Continue below. Until then prod has no reserve: **do not restart, upgrade or drain
-   another server.** The one exception is in [Upgrade k3s](k3s-upgrade.md#a-server-is-lost-in-the-middle-of-the-upgrade).
+   another server.** What to do during an upgrade is in [Upgrade k3s](k3s-upgrade.md#a-server-is-lost-in-the-middle-of-the-upgrade).
 
 **The taint was set and the server still runs?** Remove it at once, and look for two running copies of a pod:
 
@@ -89,6 +89,8 @@ For a server whose disk or hardware is lost. It gets the same name and the same 
    too the role is `join`, because the cluster lives.
 3. Before you approve, read `joinServer` in the plan. It must be a server that lives. The plan takes the first server by name
    that has a verified report, and does not know which one is lost.
+   The plan also does not ask the servers for their version: `kubectl get nodes` must show the version of the pin for every other server.
+   The one exception is a server lost [during an upgrade](k3s-upgrade.md#a-server-is-lost-in-the-middle-of-the-upgrade).
 4. If RI016 refuses the join, the pin differs from the k3s version of another server. The cause and the remedy are in
    [Upgrade k3s](k3s-upgrade.md#known-limit-joins-after-an-upgrade).
 5. **A new server with another id cannot take the place today.** Ask Contabo to repair the server under the same id. A changed

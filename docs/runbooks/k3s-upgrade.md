@@ -113,20 +113,29 @@ day. Until it is merged, a lost server cannot join again.
 
 Prod has no reserve then: do not restart, upgrade or drain another server ([node loss](node-loss.md)). First bring the third server back.
 
-- **It starts again with its disk:** wait until all three are `Ready`, then go on with the upgrade, also of this server.
-- **It is lost for good:** delete its node (step 1 of [Replace the server](node-loss.md#replace-the-server)). How it joins again (the
-  steps after that) depends on what the two others run (`kubectl get nodes`):
+1. **Is another server drained or in its upgrade?** Let the upgrade that has started end, then let pods in again: steps 5 and 6 of section 2.
+2. **The lost server starts again with its disk:** wait until all three are `Ready`, then go on with the upgrade, also of this server. Stop here.
+3. **It is lost for good:** delete its node, step 1 of [Replace the server](node-loss.md#replace-the-server). How it joins again (the steps after
+   that) depends on what the two others run (`kubectl get nodes`):
 
 | The two others run | Do |
 | --- | --- |
-| Both the old version | Revert the pull request of the pin, join the server, then start again with section 1 |
+| Both the old version, or one the old and one the new | Revert the pull request of the pin and join the server with the old version. Then merge the pin again, with the record as it was, and upgrade every server that runs the old version |
 | Both the new version | Write `prod.done`, then join the server with the new version |
-| One the old, one the new | No version can join (RI016). See below |
 
-**One old and one new:** the only way to a third server is to upgrade the last old one, and that is the one exception from the rule above.
-The owner decides it, because etcd has no majority while k3s restarts there: the API is away for some minutes, and running pods go on. If
-that server does not come back, only the [way back of the whole cluster](#way-back) is left. First delete the lost node, so that it does not
-count. Do section 2 **without the drain** in step 2, then write `prod.done` and join the server. Nobody has drilled this case.
+An upgrade writes no boot report, so the plan (RI016) cannot see that one of the two is newer: with the old pin it allows the join, with the new pin it
+refuses. **Once every server that is left runs the new version, never join one with the old version.** A join into a cluster with both versions restarts
+nobody and keeps the majority of the two, but nobody has drilled it.
+
+**The old version does not join a cluster with both?** Then the last old server must be upgraded without a reserve. The owner decides it: etcd has no
+majority while k3s restarts there, so the API is away for some minutes, and running pods go on. Nobody has drilled this either. The lost node must be deleted.
+
+1. See in the bucket `backups-etcd` that a snapshot of today is there ([how](etcd-restore-contabo.md#choose-the-snapshot)).
+2. Merge the pin again, then do section 2 for that server **without the drain** in step 2. Step 5 shows the name of the newest snapshot.
+3. It is `Ready`: write `prod.done`, then join the lost server with the new version.
+4. It does not come back: [restore](etcd-restore-contabo.md#restore) the newest snapshot on the **other** server, which runs the new version, **without**
+   `--previous-binary`. That loses only minutes, or up to 6 hours if the snapshot of the upgrade did not reach R2. The [way back of the whole
+   cluster](#way-back) loses everything since the first upgrade, so take it only when this fails too.
 
 **Write `prod.done` without the lost server only when it cannot come back with its old disk:** its node is deleted, the Contabo panel shows it as
 stopped, and it comes back only by a reinstall. The plan takes the version in the record for every other server, so an old server that comes back
@@ -158,7 +167,8 @@ cluster after that snapshot is lost.** Argo CD brings back what is in git.
 upgraded, not reinstalled. After it, [replace](node-loss.md#replace-the-server) the reinstalled one once more in place of step 8, when the
 pull request below is merged: it gets the old version, and with it a boot report that is right again. **Were two or three servers
 reinstalled since the upgrade?** Then the plan refuses this join, because the report of the other one still names the new version (RI016), or no server has the
-old binary. [Rebuild from git](../k3s-node-bootstrap.md#rebuilding-the-main-cluster) instead.
+old binary. [Rebuild from git](../k3s-node-bootstrap.md#rebuilding-the-main-cluster) instead. **It wipes every server, also the data on their disks.** Databases come back only from
+their backups ([PostgreSQL](postgres-restore.md)), so check those first.
 
 Then revert the pull request of section 1, and take the whole `prod` of the new version out of the record **in the same pull request**.
 Otherwise the plan believes that the servers run the new version as soon as the pin is raised again.
