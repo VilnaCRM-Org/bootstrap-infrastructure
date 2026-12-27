@@ -8,6 +8,7 @@ targets:
   - {namespace: edge, ports: [9100]}
   - {namespace: argocd, ports: [8082]}
   - {namespace: cloudflared, ports: [2000]}
+  - {namespace: databases, ports: [9187]}
   - {namespace: argo-rollouts-user-service, ports: [8090]}
   - {namespace: user-service-test, ports: [9090, 9091]}
   - {namespace: argo-rollouts-core-service, ports: [8090]}
