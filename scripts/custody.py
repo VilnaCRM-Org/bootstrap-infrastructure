@@ -8,6 +8,9 @@ state-drill  Restore the newest copy with the key of one custodian into an empty
 escrow-put   Encrypt a sealing key to the custodians and store it in ``key-escrow``.
 escrow-open  Open that copy with the key of one custodian and write it as a new
              offline bundle, like the one of ``make cluster-secrets-generate``.
+escrow-export  In CI: encrypt the sealing key that GitHub holds to the committed
+             recovery key of the owner. For a lost passphrase of the offline bundle.
+escrow-import  Turn that file into a new offline bundle.
 
 The custodians are in ``pulumi/clusters/custodians.json``, with public age keys. A state
 copy holds the export, encrypted with the passphrase of CI, and that passphrase.
@@ -71,6 +74,7 @@ STATE_BUCKET = "pulumi-state-backup"
 ESCROW_BUCKET = "key-escrow"
 CONFIG_FILES = {"test": "Pulumi.rehearsal.yaml", "prod": "Pulumi.main.yaml"}
 CUSTODIANS = CLUSTERS_DIR / "custodians.json"
+RECOVERY = CLUSTERS_DIR / "recovery-recipient.txt"
 MAX_AGE_HOURS = 24
 STATE_NAME = re.compile(
     r"(?P<stack>[a-z]+)/(?P<time>[0-9]{8}T[0-9]{6}Z)\.[0-9a-f]{128}\.age"
@@ -356,7 +360,11 @@ def escrow_put(bucket: r2.Bucket, args: argparse.Namespace, prompt: Prompt) -> N
 
 def escrow_key(data: bytes, key: Any, wanted: str) -> tuple[Any, x509.Certificate]:
     """Return the sealing key of one object, when it is the committed one."""
-    copy = open_copy(data, key)
+    return checked_pair(open_copy(data, key), wanted)
+
+
+def checked_pair(copy: Mapping[str, str], wanted: str) -> tuple[Any, x509.Certificate]:
+    """Return key and certificate, when they are the committed pair."""
     private = serialization.load_pem_private_key(copy["key"].encode(), None)
     cert = x509.load_pem_x509_certificate(copy["certificate"].encode())
     if (
@@ -383,6 +391,44 @@ def escrow_open(
             print(f"skipped {item.key}: {type(error).__name__}", file=sys.stderr)
     else:
         raise CustodyError(f"no good copy of the sealing key of {environment}")
+    path = escrow_path(directory, environment, wanted)
+    write_escrow(path, environment, key, cert, read_passphrase(prompt, confirm=True))
+    print(f"fingerprint {wanted} matches sealingCertSha256; wrote {path}")
+
+
+def recovery_recipient(path: Path = RECOVERY) -> Any:
+    """Return the public key of the owner, the only one that may open an export."""
+    try:
+        return pyrage.x25519.Recipient.from_str(path.read_text("utf-8").strip())
+    except (OSError, UnicodeError, pyrage.RecipientError):
+        raise CustodyError(f"{path.name} does not hold one public key of age") from None
+
+
+def escrow_export(environment: str, output: Path) -> None:
+    """Encrypt the sealing key of the process environment to the owner."""
+    owner, wanted = recovery_recipient(), committed_fingerprint(environment)
+    private = os.environ.get("K3S_SEALING_KEY_PEM", "")
+    public = os.environ.get("K3S_SEALING_CERT_PEM", "")
+    try:
+        key, cert = checked_pair({"key": private, "certificate": public}, wanted)
+    except (ValueError, TypeError):
+        # The reason of a parser could quote its input.
+        raise CustodyError("the secrets do not hold a key and a certificate") from None
+    data = sealed({"key": key_pem(key), "certificate": cert_pem(cert)}, [owner])
+    with os.fdopen(os.open(output, NEW_FILE, 0o600), "wb") as handle:
+        handle.write(data)
+    print(f"the key of {wanted} is encrypted to {owner}")
+
+
+def escrow_import(
+    source: Path, environment: str, key_file: Path, folder: str, prompt: Prompt
+) -> None:
+    """Write an export as a new offline bundle; it must hold the committed key."""
+    directory, wanted = escrow_dir(folder), committed_fingerprint(environment)
+    try:
+        key, cert = escrow_key(source.read_bytes(), identity(key_file), wanted)
+    except (OSError, ValueError, TypeError, KeyError):
+        raise CustodyError(f"{source.name} does not open with this key") from None
     path = escrow_path(directory, environment, wanted)
     write_escrow(path, environment, key, cert, read_passphrase(prompt, confirm=True))
     print(f"fingerprint {wanted} matches sealingCertSha256; wrote {path}")
@@ -419,11 +465,16 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     put.add_argument("--bundle", type=Path, required=True)
     reopen = commands.add_parser("escrow-open")
     reopen.add_argument("--escrow-dir", required=True)
-    for command in (put, reopen):
+    export = commands.add_parser("escrow-export")
+    export.add_argument("--output", type=Path, required=True, help="a new file")
+    bring = commands.add_parser("escrow-import")
+    bring.add_argument("--file", type=Path, required=True)
+    bring.add_argument("--escrow-dir", required=True)
+    for command in (put, reopen, export, bring):
         command.add_argument(
             "--environment", choices=tuple(CONFIG_FILES), required=True
         )
-    for command in (drill, opened, reopen):
+    for command in (drill, opened, reopen, bring):
         command.add_argument("--identity", type=Path, required=True)
     return parser.parse_args(argv)
 
@@ -449,6 +500,14 @@ def run_state(args: argparse.Namespace) -> None:
 
 def run_escrow(args: argparse.Namespace, prompt: Prompt) -> None:
     """Run one of the escrow commands."""
+    if args.command == "escrow-export":
+        escrow_export(args.environment, args.output)
+        return
+    if args.command == "escrow-import":
+        escrow_import(
+            args.file, args.environment, args.identity, args.escrow_dir, prompt
+        )
+        return
     bucket = open_bucket(ESCROW_BUCKET)
     if args.command == "escrow-put":
         escrow_put(bucket, args, prompt)

@@ -76,6 +76,9 @@ environment `hook-relay` of the repository `qa-hooks`, which calls the workflow,
 `HOOK_RELAY_APP_CLIENT_ID` and `QA_FINDING_ENABLED` are set there too. The variable `RUNNER_MINUTES_ENABLED` of this repository switches
 `runner-minutes.yml` on. None of them exists yet. See [QA hooks](qa-hooks.md).
 
+`sealing-key-recovery.yml` reads `K3S_SEALING_CERT_PEM` and `K3S_SEALING_KEY_PEM` from the environments `contabo-test` and
+`contabo-prod`, once and only encrypted to the owner. See [The passphrase is lost](cluster-secrets.md#the-passphrase-is-lost).
+
 `shadow-token-rotation.yml` (S37.5) reads `TOKEN_ROTATION_APP_PRIVATE_KEY` from the environment `shadow-token-rotation`, and
 `flag-kill.yml` the optional repository secret `FLAG_KILL_SLACK_WEBHOOK_URL`. Neither exists. See
 [Shadow canary](shadow-canary.md#rotate-with-the-workflow) and [Experiments](experiments.md#switch-it-on).

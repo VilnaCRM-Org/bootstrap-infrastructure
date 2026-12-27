@@ -32,6 +32,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `qa-finding.yml` | `scripts/qa_finding.py` | Turns a finding of a QA run into one issue (see [QA hooks](qa-hooks.md)). Off by default |
 | `flag-kill.yml` | `scripts/flag_kill.py`, `scripts/flag_kill_pr.py` | Kills one experiment of a service with a pull request (see [Experiments](experiments.md#kill-an-experiment)). Off by default |
 | `shadow-token-rotation.yml` | `scripts/shadow_token_rotation.py` | Rotates one token of the [shadow canary](shadow-canary.md#rotate-with-the-workflow) after an approval, and fails daily when one is older than 30 days. Off by default |
+| `sealing-key-recovery.yml` | `scripts/custody.py` | Encrypts the sealing keys to the owner after a [lost passphrase](cluster-secrets.md#the-passphrase-is-lost). By hand, with an approval for each environment; removed after its one use |
 | `experiments-registry.yml` | `scripts/experiments_registry.py` | Publishes the [list of all experiments](experiments.md#the-registry) every 30 minutes and after a kill. Off by default |
 | `flags-lint.yml` | `scripts/flags_lint.py` | Reusable: a service calls it to check its [flag files](experiments.md#the-check-in-a-service) |
 | `deployed-verify.yml` | `scripts/deployed_verify.py` | Reusable: runs the suites of a service against its [deployed site](test-gates.md#suites-against-the-deployed-site-s373-s362-s365) |
