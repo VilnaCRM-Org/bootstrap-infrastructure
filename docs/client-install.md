@@ -84,7 +84,8 @@ refuses anything else. Install them in this order:
    **Traefik can read every Secret of a namespace with this RoleBinding.** Put no Secret into it. List
    the namespace in `admission-policies.routeSecrets.namespaces`: with the switch
    `admission-policies: Deny` a Secret is then refused there. A service that needs a Secret gets no
-   route yet:
+   route yet: take the RoleBinding out of its file, and its namespace out of the lists of the edge
+   ([Kafka](#kafka) shows how).
 
    ```bash
    kubectl apply -f service-namespace.yaml
@@ -209,8 +210,21 @@ The service also needs the certificate of your authority (`ca.crt` of `kafka-tls
 own copy of the password: the Secret `kafka-user-<service>` in its namespace. Sealed Secrets writes only into
 the namespaces of `sealed-secrets.sealed-secrets.additionalNamespaces`. So add the namespace of the service
 there and update the release `sealed-secrets` before you install the service. The namespace must exist, or the
-controller does not start. Such a service gets no route yet ([Install](#install), step 3): leave its namespace
-out of `admission-policies.routeSecrets.namespaces`, or the Secret is refused there.
+controller does not start.
+
+**Such a service gets no route yet, and the edge must lose its access before the password arrives.**
+Otherwise Traefik can read it. Do this before you add the namespace to `additionalNamespaces`:
+
+1. Take the namespace out of `edge.gateway.listeners` and of
+   `edge.traefik.providers.kubernetesGateway.namespaces`, and update the release `edge` if it is installed.
+   Do this first: without access to a namespace of its list, the edge serves nothing.
+2. Delete the RoleBinding that came with `service-namespace.yaml`, and take it out of your copy of the file:
+
+   ```bash
+   kubectl -n <service> delete rolebinding edge-traefik --ignore-not-found
+   ```
+
+3. Leave the namespace out of `admission-policies.routeSecrets.namespaces`, or the Secret is refused there.
 
 **Whoever may change anything in the namespace `kafka` is an administrator of Kafka.** That covers
 creating or changing a workload of any kind, changing a ConfigMap (they hold the scripts and the rights
