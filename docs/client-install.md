@@ -179,7 +179,10 @@ For three brokers set `kafka.replicas: 3` before the first start. You need three
 A service brings its own part: a Job `provision-<service>` creates its topics and its user in Kafka.
 It exists only in a second release of the service chart, `<service>-kafka` in the namespace `kafka` with the
 same values; the release in the namespace of the service does not contain it.
-It changes nothing in Kafka when nothing is new. Its password is the
+**It accepts only the services, users and topics that the bundle lists**: the ConfigMap `kafka-grants` shows
+them. For any other name the Job stops before it changes anything. No value adds one, and the next update
+overwrites a change of the ConfigMap. So ask us for a bundle with your service in it before you install it.
+The Job changes nothing in Kafka when nothing is new. Its password is the
 Secret `kafka-user-<service>` in the namespace `kafka`. Argo CD runs the Job before each release. **Helm
 runs it only once**, because the Job itself does not change when a topic does. So delete it before each
 `helm upgrade` of that second release:
@@ -206,7 +209,8 @@ The service also needs the certificate of your authority (`ca.crt` of `kafka-tls
 own copy of the password: the Secret `kafka-user-<service>` in its namespace. Sealed Secrets writes only into
 the namespaces of `sealed-secrets.sealed-secrets.additionalNamespaces`. So add the namespace of the service
 there and update the release `sealed-secrets` before you install the service. The namespace must exist, or the
-controller does not start. Such a service gets no route yet ([Install](#install), step 3).
+controller does not start. Such a service gets no route yet ([Install](#install), step 3): leave its namespace
+out of `admission-policies.routeSecrets.namespaces`, or the Secret is refused there.
 
 **Whoever may change anything in the namespace `kafka` is an administrator of Kafka.** That covers
 creating or changing a workload of any kind, changing a ConfigMap (they hold the scripts and the rights
@@ -246,7 +250,8 @@ kubectl -n <namespace> get secret <name> -o jsonpath='{.metadata.resourceVersion
   1. Put both authorities into `ca.crt`, the old and the new one after the other, and keep `tls.crt` and
      `tls.key`. Give the services the same `ca.crt` and restart their pods.
   2. Change `tls.crt` and `tls.key` to the new certificate. Check that the services still connect.
-  3. Take the old authority out of `ca.crt`, in Kafka and in the services.
+  3. Take the old authority out of `ca.crt`, in Kafka and in the services, and restart the pods of the services
+     too. Until then they still trust the old one.
 
   If a restart stops at a broker that does not become ready, apply the sealed `kafka-tls` of the step before,
   wait for the Secret and delete the pod of that broker. It then starts with the old files.
@@ -293,7 +298,10 @@ kubectl -n <namespace> get secret <name> -o jsonpath='{.metadata.resourceVersion
   3. Update the release of the service, wait for the Secret `kafka-user-<service>` in its namespace and
      restart its pods.
 
-  Between steps 2 and 3 the service cannot open a new connection. Do them right after each other.
+  Between steps 2 and 3 the service cannot open a new connection. Do them right after each other, and let only
+  one person at a time change this password. At the end check that the new pods connect to Kafka: their log
+  must not show `SaslAuthenticationException` or another refused login. If it does, the two copies differ.
+  Seal one new password for both and start again at step 1.
 
 ## Test that NetworkPolicy works
 
