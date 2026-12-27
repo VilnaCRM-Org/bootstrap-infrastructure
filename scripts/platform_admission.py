@@ -146,6 +146,11 @@ CONTROLLERS = (
                 "observability/victoria-metrics-operator",
             ),
             ("vmagent", "observability-scrape", "observability/vmagent"),
+            (
+                "the release report",
+                "release-report-reader",
+                "release-report/release-report",
+            ),
         )
     ),
     # The gateway reads the services of its own environment and no others.

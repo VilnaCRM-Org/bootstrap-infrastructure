@@ -1,6 +1,7 @@
 # Project of the add-on Application `valkey` (issue 317, docs/valkey.md). The cluster of
 # test writes into `valkey-test`, the one of prod into `valkey`; PT015 refuses the other
-# namespace. It has no cluster-scoped kind, no Secret and no RBAC.
+# namespace. It has no cluster-scoped kind and no Secret. The CronJob, the Role and the
+# RoleBinding are the copy of one certificate; PT015 pins its rights.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -24,10 +25,18 @@ spec:
       kind: ServiceAccount
     - group: apps
       kind: StatefulSet
+    - group: batch
+      kind: CronJob
+    - group: bitnami.com
+      kind: SealedSecret
     - group: networking.k8s.io
       kind: NetworkPolicy
     - group: policy
       kind: PodDisruptionBudget
+    - group: rbac.authorization.k8s.io
+      kind: Role
+    - group: rbac.authorization.k8s.io
+      kind: RoleBinding
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

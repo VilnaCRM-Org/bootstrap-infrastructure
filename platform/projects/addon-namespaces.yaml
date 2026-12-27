@@ -72,6 +72,9 @@ spec:
       name: policy-controller
     - group: ''
       kind: Namespace
+      name: release-report
+    - group: ''
+      kind: Namespace
       name: replicator
     - group: ''
       kind: Namespace

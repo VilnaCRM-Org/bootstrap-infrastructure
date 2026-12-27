@@ -1,0 +1,9 @@
+# Off until user-service runs in prod (docs/release-report.md, "Switch it on").
+enabled: false
+environment: prod
+host: vilnacrm.com
+edgeRole: edge-traefik-prod
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
+apiServer:
+  cidrs: [10.89.0.1/32, 10.89.0.2/32, 10.89.0.3/32]
+services: [user-service]

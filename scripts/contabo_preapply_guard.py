@@ -126,11 +126,13 @@ CACHE_ACTION_PARAMETERS = {
     "maxAge": {"operation": "remove"},
 }
 # Issues 689, 690 and 694: exact copies of the rules of ``_edge_guard.py`` and
-# ``_edge_cdn.py`` in pulumi/clusters, which no committed stack turns on yet.
+# ``_edge_cdn.py`` in pulumi/clusters. The committed stacks turn on only the
+# country block.
 CUSTOM_PHASE = "http_request_firewall_custom"
 RATE_PHASE = "http_ratelimit"
 CDN_PHASE = "http_request_cache_settings"
-PROTECTION_SWITCHES = ("countryBlock", "probeBlock", "rateLimit")
+PROTECTION_SWITCHES = ("countryBlock", "probeBlock")
+PROTECTION_OPTIONAL = "rateLimit"
 COUNTRY_EXPRESSION = '(ip.src.country in {"RU"})'
 PROBE_EXPRESSION = (
     '(starts_with(lower(http.request.uri.path), "/.env")'
@@ -1031,7 +1033,7 @@ class StackConfig:
     edge_cache_app: bool = False
     # Rule switches of ``edgeProtection`` in the order of PROTECTION_SWITCHES, and
     # the rule switch of ``edgeCdn`` in mode cloudflare; None declares nothing.
-    edge_protection: tuple[bool, bool, bool] | None = None
+    edge_protection: tuple[bool, bool, bool | None] | None = None
     edge_cdn: bool | None = None
     # ``apiAudit`` (issue 698): the audit log of the API server of a reinstalled node.
     api_audit: bool = False
@@ -1601,21 +1603,24 @@ def _edge_cache_app(config: Mapping[str, Any]) -> bool:
 
 def _edge_protection(
     config: Mapping[str, Any], label: str
-) -> tuple[bool, bool, bool] | None:
-    """Return the three rule switches; refuse any other shape, as the program does."""
+) -> tuple[bool, bool, bool | None] | None:
+    """Return the rule switches, the last one None when it is not set.
+
+    Any other shape is refused, as the program does.
+    """
     raw = config.get(EDGE_PROTECTION_KEY)
     if raw is None:
         return None
     if (
         not isinstance(raw, Mapping)
-        or set(raw) != set(PROTECTION_SWITCHES)
+        or set(raw) - {PROTECTION_OPTIONAL} != set(PROTECTION_SWITCHES)
         or not all(isinstance(value, bool) for value in raw.values())
     ):
         raise GuardInputError(
-            f"{label} edgeProtection must hold exactly the booleans "
-            f"{PROTECTION_SWITCHES}"
+            f"{label} edgeProtection must hold the booleans {PROTECTION_SWITCHES} "
+            f"and may hold {PROTECTION_OPTIONAL}, nothing else"
         )
-    return (raw["countryBlock"], raw["probeBlock"], raw["rateLimit"])
+    return (raw["countryBlock"], raw["probeBlock"], raw.get(PROTECTION_OPTIONAL))
 
 
 def _edge_cdn(config: Mapping[str, Any], label: str) -> bool | None:
@@ -2317,6 +2322,8 @@ def _exact_rules(phase: object, config: StackConfig) -> list[dict[str, Any]] | N
         return None
     country, probe, rate = config.edge_protection
     if phase == RATE_PHASE:
+        if rate is None:
+            return None
         return [_block_rule(RATE_EXPRESSION, rate, ratelimit=RATE_LIMIT)]
     return [
         _block_rule(COUNTRY_EXPRESSION, country),

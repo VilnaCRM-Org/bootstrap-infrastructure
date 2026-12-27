@@ -220,8 +220,8 @@ Continuous integration runs automatically on every pull request. You can also va
   `make test-platform-cluster CLUSTER=k3d|kind|canary` and the Argo CD bump steps.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
-- [Edge protection and logs](edge-and-logs.md) describes the prepared Cloudflare rules, access log,
-  log store, archive and API audit log, all off, with the order to turn them on.
+- [Edge protection and logs](edge-and-logs.md) describes the country block at Cloudflare and,
+  prepared and off, more Cloudflare rules, access log, log store, archive and API audit log.
 - [Phase gates](phase-gates.md) describes the state of each story, the gates of the phases and
   the lists of issues to close.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.
@@ -244,6 +244,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Feature flags](feature-flags.md) describes the `flags` add-on (issue 331), the GO
   Feature Flag relay: flag files, rollouts, alerts, limits and the switch-on order. It
   is off.
+- [Release report](release-report.md) describes the small public file that names the image
+  of a service without a public page, for its promotion to prod. It is off.
 - [Status page](status-page.md) describes the read-only text report about the test
   cluster behind Cloudflare Access: its rights, what it warns about and the
   enable order. It is on in test, and prod refuses it.

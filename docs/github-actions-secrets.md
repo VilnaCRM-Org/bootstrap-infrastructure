@@ -67,14 +67,17 @@ the job `open` of `release-pr.yml`, the jobs `promote` and `settle` of `promote.
 `deploy-status.yml`, which are off today. The environment `cross-service-e2e` (`main` only) does not exist yet; it will hold
 `E2E_CLIENT_ID` and `E2E_CLIENT_SECRET` for the job `suite` of `cross-service-e2e.yml`. The
 variables of these gates are in [Test gates](test-gates.md#switches). The repository variables `RELEASE_APP_CLIENT_ID`,
-`RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE`, `PROMOTION_AUTOMATION_ENABLED` and
-`CRM_PROMOTION_AUTOMATION_ENABLED` are not secret. See
+`RELEASE_AUTOMATION_ENABLED`, `RELEASE_AUTO_MERGE`, `PROMOTION_AUTOMATION_ENABLED`,
+`CRM_PROMOTION_AUTOMATION_ENABLED` and `USER_SERVICE_PROMOTION_AUTOMATION_ENABLED` are not secret. See
 [service-release.md](service-release.md) and [automatic-releases.md](automatic-releases.md).
 
 `qa-finding.yml` (S37.19) reads `HOOK_RELAY_APP_PRIVATE_KEY`, the key of the App `vilna-hook-relay`, in its job `open`. The key belongs into the
 environment `hook-relay` of the repository `qa-hooks`, which calls the workflow, not into this repository. The variables
 `HOOK_RELAY_APP_CLIENT_ID` and `QA_FINDING_ENABLED` are set there too. The variable `RUNNER_MINUTES_ENABLED` of this repository switches
 `runner-minutes.yml` on. None of them exists yet. See [QA hooks](qa-hooks.md).
+
+`sealing-key-recovery.yml` reads `K3S_SEALING_CERT_PEM` and `K3S_SEALING_KEY_PEM` from the environments `contabo-test` and
+`contabo-prod`, once and only encrypted to the owner. See [The passphrase is lost](cluster-secrets.md#the-passphrase-is-lost).
 
 `shadow-token-rotation.yml` (S37.5) reads `TOKEN_ROTATION_APP_PRIVATE_KEY` from the environment `shadow-token-rotation`, and
 `flag-kill.yml` the optional repository secret `FLAG_KILL_SLACK_WEBHOOK_URL`. Neither exists. See

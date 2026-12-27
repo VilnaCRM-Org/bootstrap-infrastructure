@@ -1,6 +1,6 @@
 # Edge and log stories: state and proposals
 
-State of 2026-12-26 for S9.3, S36.7, S36.8, S36.10, S36.12, S36.13, S36.15, S36.16 and S36.43.
+State of 2026-12-27 for S9.3, S36.7, S36.8, S36.10, S36.12, S36.13, S36.15, S36.16 and S36.43.
 The stories in `epics.md` and the ADRs in `architecture.md` are unchanged: a proposal below counts
 only after the owner has decided it. How to turn each part on is in `docs/edge-and-logs.md`.
 
@@ -16,11 +16,11 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 | S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |
 | | sign-up and sign-in not blocked | partly | a set of addresses of visitors, sign-in and sign-up passes the own rule in a unit test, and the rule never reads a body; the run of the e2e suite needs the backend | 0 |
 | | ADR says why the edge inspects all hosts, and that the gateway rules stay | partly | ADR-43 and ADR-27 say the first; no ADR says the second (proposal 1) | 0 |
-| | inside the memory budget | open | Coraza with the core rules: 77 MiB in a native program (M), more as a Traefik plugin (E); ADR-27 plans 0.35 GB in prod (E) | 77 MiB or more for each Traefik pod |
+| | inside the memory budget | waits | decided on 2026-12-27: no Coraza before the first backend is live. Coraza with the core rules: 77 MiB in a native program (M), more as a Traefik plugin (E); ADR-27 plans 0.35 GB in prod (E) | 77 MiB or more for each Traefik pod |
 | S36.8 limits | 429 above 10000 in 5 minutes | partly | prepared as 333 in 10 seconds, blocked for 10 seconds; the Free plan has no longer window | 0 |
 | | 9999 in 5 minutes not limited | partly | true when spread out (333.3 in 10 seconds just touches the limit); a burst above 333 in 10 seconds is limited | 0 |
 | | own limit per client address | prepared | Cloudflare counts the visitor's address, not the tunnel's | 0 |
-| | blocked country gets 403 and a line | partly | rule prepared; the line comes with S36.10 | 0 |
+| | blocked country gets 403 and a line | partly | Russia, on in both stack files, works after the apply (`docs/edge-and-logs.md`); until S36.10 the line is only in the dashboard | 0 |
 | | alert for an old country database | no longer sensible | Cloudflare keeps the database | 0 |
 | S36.10 edge logs | one line with host, status, trace id | prepared | access log with a fixed list of fields; the ray id is the trace id | 0 seen (M) |
 | | blocked request with rule and country | prepared | one pod reads the events from the free analytics API of Cloudflare; ran in a local k3s against a stand-in, and in a load run each of 7000 events came once, also after an outage. Needs a token right (below) | 56 to 64 MiB (M), one node only |
@@ -70,11 +70,13 @@ existing token gets a new right. The names of the rights are those of the dashbo
 
 ## Proposals for the owner
 
-1. **S36.7: no Coraza now.** Keep the free managed rules and add the own probe rule. Look at
-   Coraza again when the first backend that takes input is served, because then an exact rule
+1. **S36.7: no Coraza now. Decided by the owner on 2026-12-27: wait until the first backend is
+   live.** Still open: the own probe rule (`probeBlock`), recommended as the next step after the
+   country block. The free managed rules stay. Look at Coraza again when the first backend that takes input is served, because then an exact rule
    set and the sign-in test set mean something. This changes ADR-27, which should then also say
    that the rules of the gateway stay as a second layer.
-2. **S36.8: Cloudflare instead of a plugin and a country database.** 333 requests in 10 seconds
+2. **S36.8: Cloudflare instead of a plugin and a country database.** The country block is decided:
+   on 2026-12-27 the owner chose to block Russia at Cloudflare. The rate limit is still open, and not declared: prod already has a rate limiting rule that is not ours ("Leaked credential check"), and the Free plan has one. 333 requests in 10 seconds
    is the same rate as 10000 in 5 minutes. It is stricter for a burst and milder afterwards,
    because the block lasts 10 seconds. Cloudflare counts in each data centre on
    its own. It drops the DB-IP licence, the update job and its alert.
@@ -117,4 +119,4 @@ existing token gets a new right. The names of the rights are those of the dashbo
 15. **S36.8 against S37.15: the tests are limited like everybody.** S37.15 wants no rate limit for
     requests with a QA token. A rate limit of the Free plan may look at the path only, so it cannot
     see the token. Recommended: accept the limit for the tests, because 333 requests in
-    10 seconds from one address should be more than they need; it is an estimate, nobody has measured the load suite. The other way is to leave `rateLimit` off.
+    10 seconds from one address should be more than they need; it is an estimate, nobody has measured the load suite. The other way is to leave the key `rateLimit` out.

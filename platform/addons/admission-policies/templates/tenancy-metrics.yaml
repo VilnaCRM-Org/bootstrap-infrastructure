@@ -57,6 +57,14 @@ spec:
         object.spec.namespaceSelector.matchNames.all(n, n == request.namespace)))
       message: a ServiceMonitor in this namespace may select only this namespace
       reason: Forbidden
+    # vmagent follows a redirect by default, also one to the metrics store.
+    - expression: >-
+        request.kind.group != 'monitoring.coreos.com' ||
+        object.spec.endpoints.all(e,
+        has(e.followRedirects) && e.followRedirects == false)
+      message: >-
+        a ServiceMonitor in this namespace must set followRedirects: false in every endpoint
+      reason: Forbidden
     # It turns the ServiceMonitors and PrometheusRules into its own kinds.
     - expression: >-
         request.kind.group != 'operator.victoriametrics.com' ||

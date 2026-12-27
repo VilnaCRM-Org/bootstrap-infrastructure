@@ -32,6 +32,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `qa-finding.yml` | `scripts/qa_finding.py` | Turns a finding of a QA run into one issue (see [QA hooks](qa-hooks.md)). Off by default |
 | `flag-kill.yml` | `scripts/flag_kill.py`, `scripts/flag_kill_pr.py` | Kills one experiment of a service with a pull request (see [Experiments](experiments.md#kill-an-experiment)). Off by default |
 | `shadow-token-rotation.yml` | `scripts/shadow_token_rotation.py` | Rotates one token of the [shadow canary](shadow-canary.md#rotate-with-the-workflow) after an approval, and fails daily when one is older than 30 days. Off by default |
+| `sealing-key-recovery.yml` | `scripts/custody.py` | Encrypts the sealing keys to the owner after a [lost passphrase](cluster-secrets.md#the-passphrase-is-lost). By hand, with an approval for each environment; removed after its one use |
 | `experiments-registry.yml` | `scripts/experiments_registry.py` | Publishes the [list of all experiments](experiments.md#the-registry) every 30 minutes and after a kill. Off by default |
 | `flags-lint.yml` | `scripts/flags_lint.py` | Reusable: a service calls it to check its [flag files](experiments.md#the-check-in-a-service) |
 | `deployed-verify.yml` | `scripts/deployed_verify.py` | Reusable: runs the suites of a service against its [deployed site](test-gates.md#suites-against-the-deployed-site-s373-s362-s365) |
@@ -39,6 +40,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `cross-service-e2e.yml` | `scripts/cross_service_e2e.py` | The [suite across the services](test-gates.md#cross-service-suite-s363) in test. Off by default |
 | `arm64-images.yml` | `scripts/arm64_images.py` | Starts the base images on arm64, only when their fixtures change |
 | `messaging-e2e.yml` | `make test-platform-messaging` | Messaging drills (k3d), the drills of [Kafka](kafka.md#drills) and Valkey, about half an hour. Runs on pull requests that change the two add-ons and by `workflow_dispatch`. Not a required check |
+| `databases-e2e.yml` | `make test-platform-databases` | Database drills (k3d), the [drills](databases.md#drills) of the logins and the Pooler, a few minutes. Runs on pull requests that change the add-ons databases or sealed-secrets and by `workflow_dispatch`. Not a required check |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `service-publish.yml`, `service-ci.yml`, `service-rules.yml`, `release-pr.yml`, `promote.yml`, `service-rollback.yml` | the scripts that each names | The release of a service ([Service release](service-release.md), [Service publish](service-publish.md)) |
 | `dispatch-guard.yml` | reusable guard | Rejects `workflow_dispatch` from actors outside the allowlist (see `dispatch-guards.md`) |
