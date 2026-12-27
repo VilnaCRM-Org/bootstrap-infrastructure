@@ -182,6 +182,9 @@ every node.
 The offline bundle of a sealing key is useless without its passphrase, but GitHub still holds the key while the environments
 `contabo-test` and `contabo-prod` exist. Make new bundles from it. Neither the key nor a server changes.
 
+The workflow **Sealing Key Recovery** did this once, on 27 December 2026, and is removed again. Take it back from commit
+`51d0484c4` by pull request, together with a new public key.
+
 1. The owner makes a key of [age](https://github.com/FiloSottile/age) on an own computer, stores it, and commits only its public
    half as `pulumi/clusters/recovery-recipient.txt` by pull request. Before the merge the owner compares that line with the own
    key: **whoever holds the other half can read every sealed Secret.**

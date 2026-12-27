@@ -22,7 +22,6 @@
       "workflows": [
         "contabo-drift.yml",
         "contabo-state-backup.yml",
-        "sealing-key-recovery.yml",
         "backup-copy.yml",
         "r2-backup-inventory.yml",
         "canary-e2e.yml"
