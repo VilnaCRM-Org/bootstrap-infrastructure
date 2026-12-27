@@ -353,7 +353,7 @@ comes first:** a release goes to prod only after test has served it. **ready** =
 | 7 | Kafka on in prod with three brokers, then the topics and rights of user-service: `kafka: true` and the second Application for prod ([Kafka](kafka.md#turn-it-on)) | Platform, owner | open: a week in test, an exporter for its metrics, the second Application |
 | 8 | Valkey on in prod with Sentinels at `valkey-sentinel.valkey.svc:26379`, and the login of user-service ([Valkey](valkey.md#turn-it-on)) | Platform, owner | open: a week in test, an exporter for its metrics |
 | 9 | Flag relay on in prod ([Feature flags](feature-flags.md)). A dark service evaluates no flag, so this is needed for exposure only | Platform, owner | ready, off. The owner keeps it off until a second way to stop a flag exists |
-| 10 | `argo-rollouts-user-service` on in prod: the namespace first, then the add-on | Platform | ready, off |
+| 10 | `argo-rollouts-user-service` on in prod. Its namespace is there | Platform | ready, off |
 | 11 | Metrics and alerts of user-service in prod: the [steps for test](#switch-on-the-metrics) with the namespace `user-service`. Not during a canary of the website or the CRM. **Before the first deployment:** the canary analysis reads them, and without them each canary is aborted | Platform | the lines exist for test only |
 | 12 | [Release report](release-report.md#switch-it-on) on: in test directly after step 1, in prod before step 23. Each time Traefik restarts, so not during a canary of the website or the CRM | Platform | ready, off |
 | **C** | **The service** | | |
