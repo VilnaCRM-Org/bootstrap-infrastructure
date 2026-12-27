@@ -1,4 +1,29 @@
-# The add-on kafka renders no RBAC in any environment (PT015).
+# The exact RBAC that the add-on kafka may render, per environment (PT015). Only the Job that
+# copies the certificate in test has a right: it may write the one Secret `kafka-tls` and
+# read nothing. Its right to read the source is in platform/rbac/cert-manager.yaml.
 local: []
-test: []
+test:
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: tls-copy
+      namespace: kafka-test
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [kafka-tls]
+        verbs: [create, patch]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tls-copy
+      namespace: kafka-test
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: tls-copy
+    subjects:
+      - kind: ServiceAccount
+        name: tls-copy
+        namespace: kafka-test
 prod: []

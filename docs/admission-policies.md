@@ -231,11 +231,13 @@ than `kafka`, the policy admits only:
   and exactly the seven volumes of the library chart at their paths;
 - only `ca.crt` of the Secret `kafka-tls`, never the key of the brokers.
 
-One exception: the add-on observability may write the Role and the RoleBinding
-`kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. Objects
+Two exceptions. The add-on observability may write the Role and the RoleBinding
+`kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. And
+sealed-secrets may write the Role and the RoleBinding `sealed-secrets-unseal`, only in `kafka-test`,
+and the RoleBinding only from that Role to its own account. Objects
 without a namespace are outside the policy (`scope: Namespaced`).
 
-It **always denies**; `mode` does not change it, because TN001 depends on it.
+It **always denies**; `mode` does not change it, because TN016 depends on it.
 `kafkaTenant.enabled` is `true` in test and prod and must stay so. It is `false` by default,
 because a [client](client-install.md) may run its own Kafka in such a namespace. The namespaces
 do not exist while Kafka is off, so today it refuses nothing. When the Job in

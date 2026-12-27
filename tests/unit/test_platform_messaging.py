@@ -356,7 +356,9 @@ def test_the_add_ons_are_off_and_pinned(name: str) -> None:
     assert values["enabled"] is False
     image = values["image"]
     want = {"name": image["repository"], "tag": image["tag"], "digest": image["digest"]}
-    assert pin["images"] == [want]
+    copy = values["tlsCopy"]["image"]
+    also = {"name": copy["repository"], "tag": copy["tag"], "digest": copy["digest"]}
+    assert pin["images"] == [want, also]
     chart = load(f"platform/addons/{name}/Chart.yaml")
     assert image["tag"].split("-")[0] == chart["appVersion"]
     for env, home in (("local", name), ("test", f"{name}-test"), ("prod", name)):
@@ -381,12 +383,23 @@ def test_the_job_of_the_services_uses_the_image_of_the_brokers() -> None:
 
 
 @pytest.mark.parametrize("name", ["kafka", "valkey"])
-def test_the_project_has_no_secret_no_job_and_no_rights(name: str) -> None:
+def test_the_project_has_no_secret_and_only_the_rights_of_the_copy(name: str) -> None:
     spec = load(f"platform/projects/addon-{name}.yaml")["spec"]
     assert "clusterResourceWhitelist" not in spec
     kinds = {item["kind"] for item in spec["namespaceResourceWhitelist"]}
-    assert not kinds & {"Secret", "SealedSecret", "Job", "Role", "RoleBinding"}
-    assert load(f"platform/rbac/{name}.yaml") == {"local": [], "test": [], "prod": []}
+    assert not kinds & {"Secret", "Job"}
+    pins = load(f"platform/rbac/{name}.yaml")
+    assert pins["local"] == pins["prod"] == []
+    role, binding = pins["test"]
+    assert role["rules"] == [
+        {
+            "apiGroups": [""],
+            "resources": ["secrets"],
+            "resourceNames": [f"{name}-tls"],
+            "verbs": ["create", "patch"],
+        }
+    ]
+    assert binding["subjects"][0]["name"] == "tls-copy"
 
 
 def test_no_operator_of_kafka_and_no_way_in_from_outside() -> None:

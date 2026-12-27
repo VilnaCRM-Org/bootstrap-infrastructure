@@ -1,0 +1,11 @@
+# The name of an object of fixture-t24-test-kafka. As a hook it would make Argo CD delete
+# that object before it creates this one.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: provision-fixture-t24
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+data:
+  case: foreign

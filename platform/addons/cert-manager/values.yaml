@@ -39,6 +39,12 @@ originCertificate:
   issuer: ""
   dnsNames: []
 
+# Certificates of the private CA for stores in other namespaces. Each entry has the name of
+# the Certificate and its Secret, the subject, the names, and the namespace whose
+# ServiceAccount `tls-copy` may read that one Secret.
+# - {name: kafka-tls, commonName: kafka, namespace: kafka, dnsNames: [kafka.kafka.svc]}
+storeCertificates: []
+
 cert-manager:
   global:
     leaderElection:

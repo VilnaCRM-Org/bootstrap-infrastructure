@@ -340,8 +340,8 @@ def overlay_patch_cases() -> list[Any]:
 @pytest.mark.parametrize("patch", overlay_patch_cases())
 def test_pt006_overlay_patch(tree: Path, patch: Any) -> None:
     rel = "platform/root/local/kustomization.yaml"
-    services = load(tree, rel)["patches"][1]
-    edit(tree, rel, lambda data: data.update(patches=[patch, services]))
+    others = load(tree, rel)["patches"][1:]
+    edit(tree, rel, lambda data: data.update(patches=[patch, *others]))
     found = findings(tree, "PT006")
     assert len(found) == 1
     assert found[0].startswith(
@@ -349,24 +349,27 @@ def test_pt006_overlay_patch(tree: Path, patch: Any) -> None:
     )
 
 
-@pytest.mark.parametrize("patches", [None, [], ["one"], ["a", "b", "c"]])
-def test_pt006_overlay_needs_both_patches(tree: Path, patches: Any) -> None:
+@pytest.mark.parametrize("patches", [None, [], ["one"], ["a", "b", "c", "d"]])
+def test_pt006_overlay_needs_every_patch(tree: Path, patches: Any) -> None:
     rel = "platform/root/local/kustomization.yaml"
     edit(tree, rel, lambda data: data.update(patches=patches))
     assert findings(tree, "PT006") == [
-        f"PT006 {rel} patches: must patch exactly the ApplicationSets addons "
-        "and services"
+        f"PT006 {rel} patches: must patch exactly the ApplicationSets addons, "
+        "services and services-kafka"
     ]
 
 
+@pytest.mark.parametrize("index", [1, 2])
 @pytest.mark.parametrize("env", ["test", "prod"])
-def test_pt006_services_must_follow_their_own_environment(tree: Path, env: str) -> None:
+def test_pt006_services_must_follow_their_own_environment(
+    tree: Path, env: str, index: int
+) -> None:
     rel = f"platform/root/{env}/kustomization.yaml"
     other = "prod" if env == "test" else "test"
     swapped = yaml.safe_dump(pt.services_overlay_ops(other))
-    edit(tree, rel, lambda data: data["patches"][1].update(patch=swapped))
+    edit(tree, rel, lambda data: data["patches"][index].update(patch=swapped))
     found = findings(tree, "PT006")
-    assert len(found) == 1 and "patches[1]" in found[0]
+    assert len(found) == 1 and f"patches[{index}]" in found[0]
     revision = pt.services_overlay_ops(env)[1]["value"]["revision"]
     branch = {"test": "main", "prod": "deploy/prod"}[env]
     assert revision == f"refs/heads/{branch}"
@@ -791,7 +794,8 @@ def test_pt011_exactly_one_appset(tree: Path) -> None:
     write(tree, "platform/applicationsets/second.yaml", extra)
     assert findings(tree, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons, services, tenancy, got ['addons', 'second', 'services', 'tenancy']"
+        "addons, services, services-kafka, tenancy, "
+        "got ['addons', 'second', 'services', 'services-kafka', 'tenancy']"
     ]
     (tree / "platform/applicationsets/second.yaml").unlink()
     (tree / "platform/applicationsets/addons.yaml").unlink()
@@ -890,8 +894,8 @@ def test_pt012_stray_appproject_in_applicationsets(tree: Path) -> None:
         "PT012 platform/applicationsets/evil.yaml kind: every document must be "
         "a ApplicationSet",
         "PT012 platform/applicationsets/kustomization.yaml resources: must list "
-        "exactly the local files ['addons.yaml', 'evil.yaml', 'services.yaml', "
-        "'tenancy.yaml']",
+        "exactly the local files ['addons.yaml', 'evil.yaml', "
+        "'services-kafka.yaml', 'services.yaml', 'tenancy.yaml']",
     ]
 
 
@@ -1700,7 +1704,8 @@ def test_pt011_third_applicationset_and_missing_tenancy(tenancy: Path) -> None:
     )
     assert findings(tenancy, "PT011") == [
         "PT011 platform/applicationsets : expected exactly the ApplicationSets "
-        "addons, services, tenancy, got ['addons', 'services', 'tenancy', 'third']"
+        "addons, services, services-kafka, tenancy, "
+        "got ['addons', 'services', 'services-kafka', 'tenancy', 'third']"
     ]
     (tenancy / "platform/applicationsets/third.yaml").unlink()
     (tenancy / "platform/applicationsets/tenancy.yaml").unlink()

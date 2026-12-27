@@ -1,0 +1,258 @@
+"""How the certificates and passwords of Kafka and Valkey get into their namespaces."""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+ADDONS = ROOT / "platform/addons"
+SCRIPT = ADDONS / "kafka/files/tls-copy.py"
+STORES = ("kafka", "valkey")
+
+_spec = importlib.util.spec_from_file_location("tls_copy", SCRIPT)
+assert _spec and _spec.loader
+tls_copy: Any = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tls_copy)
+
+SOURCE = "/api/v1/namespaces/cert-manager/secrets/kafka-tls"
+TARGET = "/api/v1/namespaces/kafka-test/secrets/kafka-tls"
+DATA = {
+    key: base64.b64encode(key.encode()).decode() for key in ("ca.crt", *tls_copy.KEYS)
+}
+
+
+def load(path: str) -> Any:
+    return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
+
+
+class Answer:
+    def __init__(self, status: int, body: Any) -> None:
+        self.status, self.body = status, body
+
+    def read(self) -> bytes:
+        return json.dumps(self.body).encode()
+
+
+class Api:
+    """The API server: it keeps the requests and gives the prepared answers."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers = list(answers)
+        self.calls: list[tuple[str, str, Any, dict[str, str]]] = []
+        self.closed = 0
+
+    def __call__(self) -> Any:
+        return self
+
+    def request(self, method: str, path: str, body: Any, headers: Any) -> None:
+        self.calls.append((method, path, body and json.loads(body), headers))
+
+    def getresponse(self) -> Any:
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def close(self) -> None:
+        self.closed += 1
+
+
+@pytest.fixture
+def pod(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "token").write_text("pod-token\n", encoding="utf-8")
+    (tmp_path / "namespace").write_text("kafka-test", encoding="utf-8")
+    monkeypatch.setattr(tls_copy, "ACCOUNT", tmp_path)
+    monkeypatch.setenv("SOURCE_NAMESPACE", "cert-manager")
+    monkeypatch.setenv("SECRET_NAME", "kafka-tls")
+    return tmp_path
+
+
+def test_the_copy_takes_the_three_files_and_nothing_else(
+    pod: Path, capsys: Any
+) -> None:
+    source = {
+        "metadata": {"annotations": {"cert-manager.io/issuer-name": "private-ca"}},
+        "data": {**DATA, "more": "eA=="},
+    }
+    api = Api(Answer(200, source), Answer(201, {}))
+    assert tls_copy.main(api) == 0
+    read, write = api.calls
+    assert read[:3] == ("GET", SOURCE, None)
+    assert write[:2] == ("PATCH", f"{TARGET}?fieldManager=tls-copy&force=true")
+    assert write[3]["Content-Type"] == "application/apply-patch+yaml"
+    assert write[2] == {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "kubernetes.io/tls",
+        "metadata": {"name": "kafka-tls", "namespace": "kafka-test"},
+        "data": {key: DATA[key] for key in tls_copy.KEYS},
+    }
+    assert read[3]["Authorization"] == "Bearer pod-token" and api.closed == 2
+    out = capsys.readouterr()
+    assert "is the same in cert-manager and kafka-test" in out.out
+    assert not [value for value in DATA.values() if value in out.out + out.err]
+
+
+@pytest.mark.parametrize(
+    ("answers", "want"),
+    [
+        ([Answer(404, {})], f"GET {SOURCE}: status 404"),
+        ([ConnectionRefusedError()], f"GET {SOURCE}: ConnectionRefusedError"),
+        ([Answer(200, {})], "the certificate has no ca.crt, tls.crt, tls.key yet"),
+        (
+            [Answer(200, {"data": {**DATA, "tls.key": ""}})],
+            "the certificate has no tls.key yet",
+        ),
+        ([Answer(200, {"data": DATA}), Answer(403, {})], "status 403"),
+    ],
+)
+def test_a_failed_copy_says_why_and_shows_no_content(
+    pod: Path, capsys: Any, answers: list[Any], want: str
+) -> None:
+    assert tls_copy.main(Api(*answers)) == 1
+    err = capsys.readouterr().err
+    assert want in err and "pod-token" not in err
+    assert not [value for value in DATA.values() if value in err]
+
+
+def test_the_connection_trusts_only_the_authority_of_the_cluster(
+    pod: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = {}
+    context = object()
+
+    def trust(cafile: str) -> object:
+        seen["cafile"] = cafile
+        return context
+
+    def connect(host: str, port: int, **more: Any) -> str:
+        seen.update(host=host, port=port, **more)
+        return "connection"
+
+    monkeypatch.setattr(tls_copy.ssl, "create_default_context", trust)
+    monkeypatch.setattr(http.client, "HTTPSConnection", connect)
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
+    monkeypatch.setenv("KUBERNETES_SERVICE_PORT", "443")
+    assert tls_copy.connection() == "connection"
+    assert seen == {
+        "cafile": str(pod / "ca.crt"),
+        "host": "10.43.0.1",
+        "port": 443,
+        "timeout": tls_copy.TIMEOUT_SECONDS,
+        "context": context,
+    }
+
+
+@pytest.mark.parametrize("path", ["files/tls-copy.py", "templates/tls-copy.yaml"])
+def test_both_stores_have_the_same_copy(path: str) -> None:
+    kafka, valkey = ((ADDONS / name / path).read_text("utf-8") for name in STORES)
+    assert kafka == valkey
+
+
+def test_cert_manager_and_the_stores_agree_on_the_names() -> None:
+    entries = load("platform/addons/cert-manager/values-test.yaml")["storeCertificates"]
+    assert [item["commonName"] for item in entries] == list(STORES)
+    for item in entries:
+        name = item["commonName"]
+        store = load(f"platform/addons/{name}/values.yaml")
+        test = load(f"platform/addons/{name}/values-test.yaml")
+        assert item["name"] == store["secrets"]["tls"]
+        assert item["namespace"] == test["namespace"]
+        assert test["tlsCopy"] == {"enabled": True}
+        assert store["tlsCopy"]["enabled"] is False
+        assert all(f".{test['namespace']}.svc" in host for host in item["dnsNames"])
+
+
+# The order of docs/kafka.md, "Turn it on". Each step alone breaks something, so a pull
+# request that takes it too early fails here.
+
+
+def order_problems(root: Path, env: str) -> list[str]:
+    """What is on in ``env`` before the things that it needs."""
+
+    def values(name: str) -> dict[str, Any]:
+        base = yaml.safe_load((root / name / "values.yaml").read_text("utf-8"))
+        own = yaml.safe_load((root / name / f"values-{env}.yaml").read_text("utf-8"))
+        return {**base, **own}
+
+    base = yaml.safe_load((root / "namespaces/values.yaml").read_text("utf-8"))
+    known = base["namespaces"]
+    there = {
+        name
+        for name, entry in values("namespaces")["namespaces"].items()
+        if entry["enabled"]
+    }
+    problems = []
+
+    def need(ok: Any, message: str) -> None:
+        if not ok:
+            problems.append(message)
+
+    sealed = values("sealed-secrets")
+    if sealed["enabled"]:
+        for name in sealed["sealed-secrets"]["additionalNamespaces"]:
+            need(name in there or name not in known, f"sealed-secrets needs {name}")
+    for name, gap in (("kafka", "admin"), ("valkey", "acl")):
+        store = values(name)
+        if not store["enabled"]:
+            continue
+        need(store["namespace"] in there, f"{name} needs its namespace")
+        need(store["sealed"][gap], f"{name} needs sealed.{gap}")
+        need(sealed["enabled"], f"{name} needs sealed-secrets")
+        need(values("cert-manager")["enabled"], f"{name} needs cert-manager")
+        need(store["tlsCopy"]["enabled"], f"{name} needs its certificate")
+    for path in sorted((root.parent / "tenancy/tenants").glob("*.yaml")):
+        tenant = yaml.safe_load(path.read_text("utf-8"))["tenant"]
+        if tenant["kafka"] and tenant.get("deploy", {}).get(env):
+            need(values("kafka")["enabled"], f"tenant {tenant['name']} needs kafka")
+    return problems
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_nothing_is_on_before_what_it_needs(env: str) -> None:
+    assert order_problems(ADDONS, env) == []
+
+
+def test_the_order_is_checked(tmp_path: Path) -> None:
+    tmp_path = tmp_path / "addons"
+    names = ("namespaces", "sealed-secrets", "cert-manager", *STORES)
+    for name in names:
+        (tmp_path / name).mkdir(parents=True)
+        for file in ("values.yaml", "values-test.yaml"):
+            text = (ADDONS / name / file).read_text("utf-8")
+            (tmp_path / name / file).write_text(text, "utf-8")
+
+    def edit(name: str, **changes: Any) -> None:
+        path = tmp_path / name / "values-test.yaml"
+        path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **changes}))
+
+    edit("kafka", enabled=True)
+    assert order_problems(tmp_path, "test") == [
+        "kafka needs its namespace",
+        "kafka needs sealed.admin",
+        "kafka needs sealed-secrets",
+        "kafka needs cert-manager",
+    ]
+    edit("sealed-secrets", enabled=True)
+    assert "sealed-secrets needs valkey-test" in order_problems(tmp_path, "test")
+    on = {"enabled": True}
+    spaces = ("cert-manager", "observability", "kafka-test", "valkey-test")
+    edit("namespaces", namespaces=dict.fromkeys(spaces, on))
+    edit("cert-manager", enabled=True)
+    edit("kafka", sealed={"admin": "AgBmaXh0dXJl"})
+    assert order_problems(tmp_path, "test") == []
+    tenants = tmp_path.parent / "tenancy/tenants"
+    tenants.mkdir(parents=True)
+    tenant = {"name": "x", "kafka": True, "deploy": {"test": True, "prod": False}}
+    (tenants / "x.yaml").write_text(yaml.safe_dump({"tenant": tenant}), "utf-8")
+    assert order_problems(tmp_path, "test") == []
+    edit("kafka", enabled=False)
+    assert order_problems(tmp_path, "test") == ["tenant x needs kafka"]

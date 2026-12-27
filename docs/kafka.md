@@ -116,8 +116,9 @@ of a service.
 
 ## Secrets
 
-The chart creates no Secret. These must exist before the add-on goes on. Every password has
-only letters and digits.
+The pods wait for these. `kafka-admin` comes as a SealedSecret from `sealed.admin`, and
+`kafka-tls` from [cert-manager](#how-the-certificate-gets-there). Every password has only
+letters and digits.
 
 | Secret | Keys | Notes |
 | --- | --- | --- |
@@ -143,7 +144,7 @@ the egress class `kafka` then has the ConfigMap `kafka-ca` with the key `ca.crt`
 The brokers read both Secrets only when they start.
 
 - **Certificate:** after every renewal, restart the brokers one at a time
-  (`kubectl rollout restart -n kafka statefulset/kafka`). Without it they use the old
+  (`kubectl rollout restart -n kafka statefulset/kafka`, in test `-n kafka-test`). Without it they use the old
   certificate until it expires, and an alert that watches cert-manager stays silent. Automate
   this before the first renewal.
 - **Password of `admin`:** a new Secret alone locks out every Job, because Kafka keeps the old
@@ -153,33 +154,103 @@ The brokers read both Secrets only when they start.
 - **Password of a service:** change both SealedSecrets in one release. The next sync sets it,
   and the pods of the service need a restart.
 
+## How the certificate gets there
+
+cert-manager writes only into its own namespace. In test it runs a private CA and issues
+`kafka-tls` and `valkey-tls` (`storeCertificates` of that add-on). A small Job of the stores,
+`tls-copy`, fetches the certificate every 10 minutes:
+
+| The account `tls-copy` of `kafka-test` may | It may not |
+| --- | --- |
+| read the one Secret `kafka-tls` in `cert-manager` | read the key of the CA, the certificate of Valkey or any other Secret there |
+| create and change the one Secret `kafka-tls` in `kafka-test` | read a Secret in `kafka-test`, or write another one |
+
+The write is a server-side apply, and for that the API server also checks the name when it
+creates. The account of `valkey-test` has the same rights on `valkey-tls`. The owner decided this
+on 2026-12-27, instead of the replicator, which would have to read every Secret of the cluster,
+the sealing key included. The replicator stays off.
+
+Whoever can read `private-ca` in `cert-manager` can sign a certificate for `CN=kafka`, which is a
+super user on the ports of the brokers. Only cert-manager can, and nobody but the brokers
+reaches those ports.
+
+A certificate lives a year and is renewed 30 days before its end. The Job copies the new one at once, but the
+pods read it only when they start ([Renew them](#renew-them)). So somebody has 30 days for a
+restart, and **nothing reminds them yet**.
+
 ## Turn it on
 
-Nothing here is decided by this repository yet; each line is a reviewed change or a decision
-of the owner. The order matters.
+This is prepared for test and off. Each row is a pull request of its own, one after the other.
+`tests/unit/test_messaging_certificates.py` refuses a pull request that turns something on before
+what it needs.
 
-1. **Decide where the certificates come from.** Proposal: a private CA of cert-manager in
-   the cluster, with the certificates in `cert-manager` and the replicator that copies them.
-   cert-manager, the replicator and sealed-secrets are still off
-   ([Platform tree](platform-tree.md)).
-2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Today its `additionalNamespaces`
-   lists neither. Add them in `values-test.yaml` and `values-prod.yaml` and keep the entries that
-   are there. Before that the policy `vilna-kafka-tenant` must admit the Role and RoleBinding
-   `sealed-secrets-unseal` of that add-on: today it refuses them, so the sync would fail.
-3. Create the secrets above. A person does this; no key passes through this repository.
-4. Leave `clusterId` in `values-test.yaml` and `values-prod.yaml` as it is. It is not secret,
-   and it must never change after the first start.
-5. Enable the namespace `kafka-test` in `platform/addons/namespaces/values-test.yaml`, in a
-   change of its own, then `enabled: true` in `platform/addons/kafka/values-test.yaml`.
-6. Add the workload to `messaging` in the values of
-   [observability](observability.md#kafka-and-valkey), so that the alerts cover it.
-7. Generate the second Application, `<service>-test-kafka` in test and `<service>-kafka` in
-   prod, and lift TN001 for `kafka: true`
-   ([Platform tenancy](platform-tenancy.md)). Until then no service can provision anything.
-   The Application needs the sync option `FailOnSharedResource=true`. Without it a hook with
-   the name of a foreign object could make Argo CD delete that object, because the policy
-   sees no deletions. Test this case with a real Argo CD first.
-8. Run the drills again, watch test for a week, and repeat the steps for prod.
+| # | Change, in the files of test | Before the next step |
+| --- | --- | --- |
+| 1 | `platform/addons/namespaces`: `sealed-secrets`, `cert-manager`, `kafka-test` and `valkey-test` with `enabled: true` | The four namespaces exist. Sealed Secrets does not start while one of its namespaces is missing |
+| 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)) | The Application is Healthy |
+| 3 | cert-manager with a version that has the fix of CVE-2026-97054 (v1.21.4, not before 2026-12-31), then `enabled: true` | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
+| 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test` | The namespaces of the services have `kafka-ca` and `valkey-ca` |
+| 5 | `platform/addons/kafka`: `sealed.admin` (command 2) and `enabled: true` | `kafka-0` is ready, after 10 minutes at the latest |
+| 6 | `messaging` of [observability](observability.md#kafka-and-valkey) with Kafka, and its rights in `platform/rbac/observability.yaml` | No alert fires |
+| 7 | The same as 5 and 6 for [Valkey](valkey.md#turn-it-on) | |
+| 8 | For each service: `kafka: true` in its tenant. That creates its projects, and with `deploy.test: true` the second Application | The Job `provision-<service>` ends with `changes:` |
+
+Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/secret-rotation.json`.
+`clusterId` stays as it is. It is not secret, and it must never change after the first start.
+Watch test for a week, then prepare prod. Prod has none of this yet: no private CA, no copy and
+no namespace for Sealed Secrets.
+
+The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
+name of its repository counts: `api-gateway-service-test-kafka`. It comes from the ApplicationSet
+`services-kafka` and has the option `FailOnSharedResource=true`. Without it a hook with the name of a
+foreign object makes Argo CD delete that object, and no admission policy sees a deletion.
+Tested with Argo CD v3.6.3 on 2026-12-27: without the option the foreign ConfigMap was gone
+after one sync; with it the sync failed five times and the object stayed the same, also when it was
+a hook itself. Case T34 of the tenancy e2e repeats this.
+
+### Owner steps
+
+No pull request and no agent does these. Take `sealing-test.crt` out of the escrow file first
+([Platform tree](platform-tree.md#switch-on-order), owner step 3). What `kubeseal` prints may be
+committed. Commands 2 to 4 show no password.
+
+1. After step 3, the public certificate of the CA. It is no secret:
+
+   ```bash
+   kubectl -n cert-manager get secret private-ca -o jsonpath='{.data.tls\.crt}' | base64 -d
+   ```
+
+2. `sealed.admin` of Kafka. The password is made here and nobody needs to know it:
+
+   ```bash
+   printf %s "$(openssl rand -hex 24)" | kubeseal --raw --scope strict --namespace kafka-test --name kafka-admin --cert sealing-test.crt --from-file=/dev/stdin
+   ```
+
+3. `sealed.acl.platform` of Valkey, in the same way:
+
+   ```bash
+   printf %s "$(openssl rand -hex 24)" | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin
+   ```
+
+4. `sealed.acl.<user>` of Valkey: once for each of `user-service`, `core-service`,
+   `api-gateway-service` and `notification-service`, each with its own long random password. It asks for the
+   password and seals its hash. The service needs the same password in its own sealed value:
+
+   ```bash
+   (read -rsp 'Password: ' p; echo >&2; printf %s "$p" | sha256sum | cut -c1-64 | tr -d '\n' | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+5. For step 8, the password of a Kafka user, here `user-service`. The first line is
+   `kafka.sealedUsers.platform`, the second `kafka.sealedUsers.service` of the chart of the service:
+
+   ```bash
+   (p=$(openssl rand -hex 24); for n in kafka-test user-service-test; do printf %s "$p" | kubeseal --raw --scope strict --namespace "$n" --name kafka-user-user-service --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
+   ```
+
+   The gateway has no Sealed Secrets in its namespace, so it needs its
+   [own way](backend-launch.md#option-1-in-detail) for the second line.
+
+### Turn it off
 
 **To turn it off again**, set `enabled: false`. The pull request takes stateful objects away, so its
 `Platform checks` need the label `approved-config-change` of a maintainer
@@ -253,11 +324,15 @@ one each from two other drills. That is not a guarantee, see [Events](#events).
 user-service (pull request 627) sets `acks=all` and idempotence, and its outbox sends an event
 again when a write fails. Its delivery timeout is 5 s, so a crash can still fail a write there.
 
-What the drills do not prove: the values of test (one broker, single Valkey pods without
-Sentinel), which have only render tests and were never started; behaviour on the real disks and
-network, the certificates of step 1, a node that is lost with its disk, and Argo CD running the
-hook. They set the tracking annotation by hand and create the passwords as plain Secrets, not
-through sealed-secrets.
+The values of test (one broker, single Valkey pods without Sentinel) were started once by hand,
+on 2026-12-27 in a local k3d cluster with Kubernetes 1.34.13: cert-manager issued both
+certificates, `tls-copy` copied them, and `kafka-0`, `valkey-0` and `valkey-history-0` became ready.
+Argo CD synced Sealed Secrets with its real project under the admission policies, and a sealed
+`kafka-admin` opened in `kafka-test`. No drill repeats this.
+
+What the drills do not prove: behaviour on the real disks and network, a node that is lost with
+its disk, and Argo CD running the hook of a service. They set the tracking annotation by hand and
+create the passwords as plain Secrets.
 
 ### Recovery
 

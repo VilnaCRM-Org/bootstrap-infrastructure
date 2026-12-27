@@ -21,7 +21,7 @@ tenant:
     ports: [8080]       # 1-4 TCP ports; 8081 is reserved for the gateway control port
   scrapePorts: []       # 0-4 TCP ports that observability may scrape; 8081 only with gateway: true
   egress: []            # subset of: observability, flags, kafka, valkey, valkey-history, databases, mail, logs, gateway-control, external
-  kafka: false          # true adds the Kafka provisioning projects (blocked in the real catalog, see below)
+  kafka: false          # true adds the projects and the second Application for Kafka, see below
   gateway: false        # true only for api-gateway (ingress.from must be edge)
   size: small           # a key of sizes in platform/tenancy/values.yaml
   deploy:               # optional; without it the service is deployed nowhere
@@ -45,10 +45,9 @@ namespaces `default`, `kube-public`, `kube-node-lease` and `local-path-storage`
 regular top-level `*.yaml` file: a subdirectory, a `.yml` file, a symlink or any
 other file fails TN001.
 
-`kafka: true` is rejected in the real catalog (TN001) until the Kafka admission
-controls exist (S5.3 and S6.5). The fixture catalog
-(`--catalog-extra tests/fixtures/platform/tenancy/tenants`) and the e2e stage
-copies of the fixture tenants keep `kafka: true` allowed.
+`kafka: true` gives the service its projects and its second Application in the namespace of
+Kafka ([Service discovery](#service-discovery)). A unit test refuses it for a deployed service in
+an environment where the add-on `kafka` is off ([Kafka](kafka.md#turn-it-on)).
 
 ## What each namespace gets
 
@@ -354,8 +353,10 @@ shows both with real Helm.
 environment renders the policies `vilna-tenancy-rbac`, `vilna-tenancy-externalips`,
 `vilna-tenancy-metrics` and `vilna-route-secrets` of S6.5 and `vilna-tenancy-images`, `vilna-tenancy-load-jobs` and
 `vilna-tenancy-load-cronjobs` of S6.4, failing closed and bound with `Deny`. `deploy.prod` also needs `deploy.test`,
-and a tenant with `kafka: true` cannot be deployed until its second Application exists
-(S5.3).
+and a tenant with `kafka: true` also needs `vilna-kafka-tenant`.
+
+For such a tenant the ApplicationSet `services-kafka` makes the second Application from the same
+release: `<service>-test-kafka` in `kafka-test`, `<service>-kafka` in `kafka` (S5.3).
 
 ### How fast a release arrives
 
