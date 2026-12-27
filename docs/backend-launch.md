@@ -116,7 +116,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Chart in `deploy/chart`, signed image and chart | The service | api-gateway-service and core-service have a complete chart. So has user-service in its open pull request. **Templates named `.yaml.txt` do render:** Helm renders every file in `templates/` except `NOTES.txt` and those that begin with `_` (tried with the pinned v3.22.1 and with v4.3.2). So the name keeps nothing off; only a value does. No chart of the four is public in the registry on 2026-12-27 |
 | Publishing switched on: `USER_SERVICE_PUBLISH_ENABLED`, `NOTIFICATION_SERVICE_PUBLISH_ENABLED`, `CORE_SERVICE_PUBLISH_ENABLED`, `API_GATEWAY_PUBLISH_ENABLED`, the environment `publish` with its signing key | Owner | open |
 | Values sealed for the cluster, with `kubeseal`. The checks of user-service and core-service stop the publishing while a placeholder is left | Owner, after Sealed Secrets runs | open |
-| `kafka: true` in the tenant | Platform. The admission control is there. Three things are left. The policy `vilna-kafka-tenant` must admit the Role and RoleBinding `sealed-secrets-unseal` of Sealed Secrets, or no Kafka password opens in `kafka-test`. TN001 must be lifted. And each service needs a second Application `<service>-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7). **That of the gateway must be named `api-gateway-service-test-kafka`**, not after its tenant: the grants and the policy know it by the name of its chart. Its project keeps the name of the tenant | open |
+| `kafka: true` in the tenant | Platform. The admission control, the rights of Sealed Secrets in `kafka-test` and the second Application are there. What is left is the [switch-on of Kafka](kafka.md#turn-it-on), then one line per tenant. The Application of the gateway is `api-gateway-service-test-kafka`, not named after its tenant: the grants and the policy know it by the name of its chart. Its project keeps the name of the tenant | open |
 | Topics, users, ACLs and sealed Kafka passwords, declared under `kafka` of the library chart | The service, with library chart 0.9.0 or higher | user-service: declared, off, with 0.9.1. The others: open, their charts use 0.8.0. core-service needs none yet; its planned topics `customer.*` do not have the prefix `core.` that the grants give it |
 | ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | Platform: the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed for them | ready, `authorities` is empty. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
@@ -231,7 +231,7 @@ and 905. Prod is judged with one node down. The limits of the plan are 60 percen
 - user-service fits `small`: at its peak 300m, 352 MiB, limits of 960 MiB in test, and 525m, 768 MiB, 1,920 MiB in prod. In
   test only 64 MiB of limits are left.
 - The plan counts all test apps together with 1.95 GB. The quotas allow 6 GiB of limits for the six services in test.
-- cert-manager and the replicator are not in the sum, about 0.15 GB. #902 needs both.
+- cert-manager is not in the sum, about 0.17 GB. Kafka and Valkey need it.
 
 ## Order in test
 
@@ -257,7 +257,7 @@ Only step 4 needs this preparation: the namespace
 | 2 | Claude, owner merges | Sealed Secrets on in test ([order](platform-tree.md#switch-on-order)). All namespaces of `additionalNamespaces` must exist, or the controller does not start | The Application is Healthy | `createController: false`, never `enabled: false` |
 | 3 | Claude, owner merges | `argo-rollouts-user-service` and `mail-test` are on in test since the merge that adds this line. Their namespaces came one merge earlier. The first sync of `observability` may fail, when it is faster than its project; then the next commit on `main` starts it again | Both and `observability` are Synced and Healthy | `enabled: false` in the add-ons |
 | 4 | Owner, Claude | Data, each with its own runbook: [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) with the sealed copy of the password for `user-service-test`; [Kafka](kafka.md#turn-it-on) and [Valkey](valkey.md#turn-it-on), and with them `kafka-ca` and `valkey-ca` through `authorities`; flags of [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) | `pg-role-users` and `kafka-ca` are in `user-service-test` | The runbook of each |
-| 5 | Claude, owner merges | `kafka: true` possible: let the policy `vilna-kafka-tenant` admit the rights of Sealed Secrets, then Sealed Secrets on in `kafka-test`; lift TN001 and create the second Application `user-service-test-kafka` ([Kafka](kafka.md#turn-it-on), step 7) | The checks accept `kafka: true` | Revert |
+| 5 | Nobody | Nothing to do: step 9 creates the second Application `user-service-test-kafka` with `kafka: true` | | |
 | 6 | Maintainer of the service, owner | In the service: library chart 0.12.0 or newer, `followRedirects: false` in its ServiceMonitors, topics, users and ACLs under `kafka`, the R2 bucket and its token, all values sealed, the CA of Valkey, the name of the flag relay, publishing switched on. Then the rulesets and the App, as steps 2 to 4 of the [CRM launch](crm-launch.md#part-1-before-the-first-release) | `platform-readiness.py --env test` of user-service passes, and image and chart are published and signed | Nothing runs yet |
 | 7 | Owner | Baseline: the reviewed commit of `main` of the service and the mergers, in `scripts/_release_origin.py` | A manual run of `Release PR` for the service does not say `has no reviewed first commit` | Revert |
 | 8 | Claude, owner merges | [Metrics and alerts](#switch-on-the-metrics) (for notification-service also `scrapePorts: [8080]`), after step 3: the metrics store needs the namespace of the controller. For user-service they are on in test since the same merge. The [status page](status-page.md) must list the namespace of the service, or nobody sees the result of step 9. `user-service-test` is there already | `up` is 1 for the controller, and the page lists the namespace | Revert |
@@ -266,8 +266,7 @@ Only step 4 needs this preparation: the namespace
 
 Unit tests and chart tests state that these parts are off. Each of these pull requests changes them, and the digest in
 `platform/versions.yaml`. A change of a tenant also changes its recorded render in
-`tests/fixtures/platform/tenancy/render/pass/<tenant>.yaml`, and for the gateway the tests that say where 8081 is open. `deploy.test: true` of the
-gateway also stops the tests that use its tenant with `kafka: true` until step 5 has lifted TN001.
+`tests/fixtures/platform/tenancy/render/pass/<tenant>.yaml`, and for the gateway the tests that say where 8081 is open.
 
 ### The gateway in test
 

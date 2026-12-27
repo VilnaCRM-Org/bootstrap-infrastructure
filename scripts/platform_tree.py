@@ -223,7 +223,9 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "kube-system",
         "cert-manager",
         "databases",
+        "kafka-test",
         "observability",
+        "valkey-test",
         *(
             f"{service}{suffix}"
             for service in SEALED_SERVICES
@@ -336,6 +338,7 @@ FORBIDDEN_PROJECT_KINDS = frozenset({("", "Namespace")})
 APPSET_NAME = "addons"
 TENANCY_APPSET_NAME = "tenancy"
 SERVICES_APPSET_NAME = "services"
+SERVICES_KAFKA_APPSET_NAME = "services-kafka"
 APPSET_NAMESPACE = "{{ .path.basename }}"
 APPSET_SOURCE_PATH = "{{ .path.path }}"
 APPSET_PROJECT = f"{ADDON_PROJECT_PREFIX}{{{{ .path.basename }}}}"
@@ -935,7 +938,7 @@ def _check_root_application(ck: Checker, env: str) -> None:
 
 
 def services_overlay_ops(env: str) -> list[dict[str, Any]]:
-    """Return the JSON patch that points ApplicationSet ``services`` at ``env``.
+    """Return the patch that points ``services`` and ``services-kafka`` at ``env``.
 
     The local cluster follows ``main`` like test does; the catalog has no switch
     ``deploy.local``, so it never deploys a service.
@@ -974,7 +977,11 @@ def _expected_patches(env: str) -> list[tuple[str, list[dict[str, Any]]]]:
         "value": f"values-{env}.yaml",
     }
     services = services_overlay_ops(env)
-    return [(APPSET_NAME, [addons]), (SERVICES_APPSET_NAME, services)]
+    return [
+        (APPSET_NAME, [addons]),
+        (SERVICES_APPSET_NAME, services),
+        (SERVICES_KAFKA_APPSET_NAME, services),
+    ]
 
 
 def _overlay_patch(patch: Any, name: str) -> Any:
@@ -1007,7 +1014,9 @@ def _check_overlay(ck: Checker, env: str) -> None:
     patches = overlay.get("patches")
     expected = _expected_patches(env)
     if not (isinstance(patches, list) and len(patches) == len(expected)):
-        message = "must patch exactly the ApplicationSets addons and services"
+        message = (
+            "must patch exactly the ApplicationSets addons, services and services-kafka"
+        )
         ck.add("PT006", rel, "patches", message)
         return
     for index, (name, ops) in enumerate(expected):
@@ -1076,11 +1085,12 @@ def _source_entries(
     """Yield the entries of one manifest that PT007 checks.
 
     The ``sourceRepos`` of a tenant project are left out: they are the OCI chart
-    repository, which TN011 checks exactly. ApplicationSet ``services`` reads the
-    service repositories; TN015 pins the whole object.
+    repository, which TN011 checks exactly. The ApplicationSets ``services`` and
+    ``services-kafka`` read the service repositories; TN015 pins both objects.
     """
     kind, name = doc.get("kind"), str(_dig(doc, "metadata", "name"))
-    if kind == "ApplicationSet" and name == SERVICES_APPSET_NAME:
+    pinned = (SERVICES_APPSET_NAME, SERVICES_KAFKA_APPSET_NAME)
+    if kind == "ApplicationSet" and name in pinned:
         return
     exempt = kind == "AppProject" and _tenant_project(name, tenants)
     for path, key, value in _walk(doc):
@@ -1343,13 +1353,18 @@ def _applicationsets(ck: Checker) -> list[tuple[str, dict[Any, Any]]]:
 
 
 def _check_applicationsets(ck: Checker) -> None:
-    """PT011: exactly ``addons`` (fixed shape), ``services`` and ``tenancy``.
+    """PT011: exactly ``addons`` (fixed shape), the two of the services and ``tenancy``.
 
     TN013 and TN015 (``platform_tenancy.py check``) own the shapes of the others.
     """
     found = _applicationsets(ck)
     names = sorted(str(_dig(doc, "metadata", "name")) for _rel, doc in found)
-    wanted = [APPSET_NAME, SERVICES_APPSET_NAME, TENANCY_APPSET_NAME]
+    wanted = [
+        APPSET_NAME,
+        SERVICES_APPSET_NAME,
+        SERVICES_KAFKA_APPSET_NAME,
+        TENANCY_APPSET_NAME,
+    ]
     if names != wanted:
         message = (
             f"expected exactly the ApplicationSets {', '.join(wanted)}, got {names}"

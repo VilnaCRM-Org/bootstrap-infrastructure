@@ -2,3 +2,12 @@
 enabled: false
 namespace: valkey-test
 clientEnv: test
+# The certificate comes from the private CA of the cluster (docs/kafka.md).
+tlsCopy:
+  enabled: true
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]
+# Named gap: the owner seals it (docs/kafka.md, "Owner steps").
+sealed:
+  acl: {}

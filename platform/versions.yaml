@@ -1,21 +1,43 @@
 # Platform pin file; see docs/platform-versions.md. helm and kubeconform pins verified against upstream checksums on 2026-12-17; kubectl, k3d, kind, node images and the argocd add-on verified on 2026-12-17 UTC; syft, buildx and build images verified on 2026-12-17; cosign verified against the release checksums on 2026-12-20; cloudflared verified against the release notes checksums and the cloudflared add-on image digest against the registry on 2026-12-21.
 schema_version: 1
-# One-time exception to the 14-day age rule PV007; docs/platform-versions.md, "Age
-# waiver". It fits exactly this release. A new version needs no waiver after 14 days.
-age_waiver:
-  addon: edge
-  chart:
-    version: 43.3.1
-    archive_sha256: dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142
-  image:
-    name: docker.io/traefik
-    tag: v3.8.3
-    digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
-  released: 2026-12-17
-  approved_by: Kravalg
-  approved: 2026-12-22
-  reason: Latest version with security fixes (three advisories); it already passed the k3d edge harness.
-  expires: 2026-12-31
+# One-time exceptions to the 14-day age rule PV007; docs/platform-versions.md, "Age
+# waivers". Each fits exactly one release. A new version needs none after 14 days.
+age_waivers:
+  - addon: edge
+    chart:
+      version: 43.3.1
+      archive_sha256: dab046af32b64911ab9be7f5406aefef7547f6a47b226362967c56577a9d4142
+    images:
+      - name: docker.io/traefik
+        tag: v3.8.3
+        digest: sha256:06107e29a84b949f5c194b49407c5d09370ebc7e43d4fb1ae2b4652231cf7fb7
+    released: 2026-12-17
+    approved_by: Kravalg
+    approved: 2026-12-22
+    reason: Latest version with security fixes (three advisories); it already passed the k3d edge harness.
+    expires: 2026-12-31
+  - addon: cert-manager
+    chart:
+      version: v1.21.4
+      archive_sha256: 5c5c7bc9ef81192ea5b4e3f32cf5d1524557d39c26b86ef4f3ebd96429750ae2
+    images:
+      - name: quay.io/jetstack/cert-manager-controller
+        tag: v1.21.4
+        digest: sha256:797e6681925f16de9db1661c1aa59404ee47588e0a0a2ab2223a5747bc81a287
+      - name: quay.io/jetstack/cert-manager-webhook
+        tag: v1.21.4
+        digest: sha256:28d1af89de94754473c10924624a9089cf6eaaf5881e119ec2ea89a53ce71924
+      - name: quay.io/jetstack/cert-manager-cainjector
+        tag: v1.21.4
+        digest: sha256:453ca3e493397081a3331ae22109eda02c37cda0f6798d6117c2645f3127f520
+      - name: quay.io/jetstack/cert-manager-acmesolver
+        tag: v1.21.4
+        digest: sha256:f057492e8473fdb09018bd534fa293dfe554356a90a0e753b3bdd3b680a7c3fa
+    released: 2026-12-17
+    approved_by: Kravalg
+    approved: 2026-12-27
+    reason: First version with the fix of CVE-2026-97054; Kafka and Valkey in test wait for it.
+    expires: 2026-12-31
 tools:
   helm:
     version: 3.22.1
@@ -183,7 +205,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:8cec07c89c525f4b0eb2e12f87bfda462e46070388d6f075c2e40647f1335ecc
+      digest: sha256:daf6c58ae9f16b559767158f65bcdfacf46219e03dcbc5f1febbc637f7a47646
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -212,27 +234,27 @@ addons:
       source: local
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
-      version: v1.21.3
-      digest: sha256:33cc8e17b9e9a87aaaa38a3559dfc7ad9c263a48c904113f039fbe5282ea8384
-    released: 2026-10-23
-    adopted: 2026-12-23
+      version: v1.21.4
+      digest: sha256:3662e8f2d9ee2c55f96c6ddb1de91301dd52871c620957a2015e644f94b7599e
+    released: 2026-12-17
+    adopted: 2026-12-27
     images:
       - name: quay.io/jetstack/cert-manager-controller
         # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-controller addon=cert-manager
-        tag: v1.21.3
-        digest: sha256:9f4f96a33c7774cef24466fcd85031997531a03a8d117f151126baa8d1290dcc
+        tag: v1.21.4
+        digest: sha256:797e6681925f16de9db1661c1aa59404ee47588e0a0a2ab2223a5747bc81a287
       - name: quay.io/jetstack/cert-manager-webhook
         # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-webhook addon=cert-manager
-        tag: v1.21.3
-        digest: sha256:055ac8e9de6a0ba6763794838fe38944acc650f68ebe1b01dd8be079e580f458
+        tag: v1.21.4
+        digest: sha256:28d1af89de94754473c10924624a9089cf6eaaf5881e119ec2ea89a53ce71924
       - name: quay.io/jetstack/cert-manager-cainjector
         # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-cainjector addon=cert-manager
-        tag: v1.21.3
-        digest: sha256:083d0e906f8eb44e255fe4ff817ae54e49f9ed82e22f1011bb4e9e4f4b8a641f
+        tag: v1.21.4
+        digest: sha256:453ca3e493397081a3331ae22109eda02c37cda0f6798d6117c2645f3127f520
       - name: quay.io/jetstack/cert-manager-acmesolver
         # renovate: datasource=docker depName=quay.io/jetstack/cert-manager-acmesolver addon=cert-manager
-        tag: v1.21.3
-        digest: sha256:c8c1225bb2fe8ab37a330b77f0d8c2ee6a41210fcb54fc07ca606ab9a022b8b7
+        tag: v1.21.4
+        digest: sha256:f057492e8473fdb09018bd534fa293dfe554356a90a0e753b3bdd3b680a7c3fa
   sealed-secrets:
     chart:
       name: sealed-secrets
@@ -240,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:ae81c029e385db9224912c7b38e9b95cf02e234080b7660e1451a9356def8002
+      digest: sha256:d90517d70870be30e3e0165aca9700e4c9197487c3e2ae9c608ac172d08a16f0
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -653,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:5230793449819596f9f1e1670536eeb7df9f3f507c143599bbd6806720f23c23
+      digest: sha256:3e3d5191d9cb5f8700993b5b83ed4405a951a88a948d65a8d2d05ba93bb3f2e8
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -661,6 +683,10 @@ addons:
         # renovate: datasource=docker depName=docker.io/apache/kafka addon=kafka
         tag: 4.3.2
         digest: sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=kafka
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
   valkey:
     chart:
       name: valkey
@@ -668,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:6acb25a97150bc6d5910019e61c3be32d93d42dd8b348e7c2a6cbeb4fffd9a70
+      digest: sha256:7e4ea7ba0ae79138152744ca87d25476bc222c4200ebd2603da83c8d3d6719fa
     released: 2026-12-09
     adopted: 2026-12-23
     images:
@@ -676,6 +702,10 @@ addons:
         # renovate: datasource=docker depName=docker.io/valkey/valkey addon=valkey
         tag: 9.2.2-alpine3.25
         digest: sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=valkey
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
   uptime-page:
     chart:
       name: uptime-page

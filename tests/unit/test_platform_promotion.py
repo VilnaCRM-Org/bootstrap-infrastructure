@@ -184,6 +184,7 @@ def test_the_proposal_moves_every_revision_of_prod_and_nothing_else() -> None:
     patches = proposal["platform/root/prod/kustomization.yaml"]
     assert [item["target"]["name"] for item in patches] == [
         "addons",
+        "services-kafka",
         "services",
         "tenancy",
     ]

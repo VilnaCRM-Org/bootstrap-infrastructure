@@ -45,7 +45,7 @@ SHARES = {
     "argo-rollouts": 270,
     "argo-rollouts-crm": 270,
     "argo-rollouts-user-service": 270,
-    "cert-manager": 120,
+    "cert-manager": 270,
     "cloudflared": 135,
     "databases": 2790,
     "edge": 210,
@@ -153,6 +153,15 @@ def _containers(pod: Any) -> list[Any]:
     return running
 
 
+def _cronjob(spec: Mapping[str, Any]) -> tuple[int, list[Any]]:
+    """Count the pods of one run: they do not run all the time, but they need room."""
+    job = pt._dig(spec, "jobTemplate", "spec")
+    pod = pt._dig(job, "template", "spec")
+    if not pt._dig(pod, "containers"):
+        raise pt.UsageError("cannot count the pods of the kind CronJob")
+    return int(pt._dig(job, "parallelism") or 1), _containers(pod)
+
+
 def _workload(
     doc: Mapping[Any, Any], nodes: int, backup: Sequence[Any] = ()
 ) -> tuple[int, list[Any]] | None:
@@ -161,13 +170,12 @@ def _workload(
     ``backup`` has those of the sidecar in each instance of a PostgreSQL Cluster.
     """
     kind, spec = doc.get("kind"), doc.get("spec") or {}
-    if kind in ("Deployment", "StatefulSet", "DaemonSet"):
-        containers = _containers(pt._dig(spec, "template", "spec"))
-        pods = nodes if kind == "DaemonSet" else int(spec.get("replicas", 1))
-        return pods, containers
-    if kind == "Pooler":
-        containers = _containers(pt._dig(spec, "template", "spec"))
-        return int(spec.get("instances", 1)), containers
+    if kind == "CronJob":
+        return _cronjob(spec)
+    if kind in ("Deployment", "StatefulSet", "DaemonSet", "Pooler"):
+        count = spec.get("instances" if kind == "Pooler" else "replicas", 1)
+        pods = nodes if kind == "DaemonSet" else int(count)
+        return pods, _containers(pt._dig(spec, "template", "spec"))
     if kind == "Cluster":
         return int(spec.get("instances", 1)), [spec.get("resources"), *backup]
     if kind in OPERATOR_KINDS:
