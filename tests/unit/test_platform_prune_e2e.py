@@ -74,7 +74,7 @@ class World:
                 self.uids += 1
                 self.objects[name] = {**wanted[name], "uid": f"u{self.uids}"}
         for name in self.objects.keys() - wanted.keys():
-            if self.broken == "prunes" or not self._kept(name):
+            if self.broken == "prunes" or not self._holds(name, "Prune=false"):
                 del self.objects[name]
         message = "one object is refused"
         state = {"phase": "Succeeded", "message": message}
@@ -83,15 +83,19 @@ class World:
         state["syncResult"] = {"revision": f"{self.commits:040d}"}
         self.app = {"status": {"operationState": state}}
 
-    def _kept(self, name: tuple[str, str, str]) -> bool:
+    def _holds(self, name: tuple[str, str, str], option: str) -> bool:
+        if self.broken == "drops" and name == pe.UNPRUNED:
+            return False
         notes = self.objects[name]["metadata"].get("annotations", {})
-        return notes.get(pe.pg.SYNC_OPTIONS) == KEEP
+        return option in notes.get(pe.pg.SYNC_OPTIONS, "")
 
     def delete(self) -> None:
         for name in list(self.objects):
             if self.broken == "leaves":
                 continue
-            if self.broken == "takes" or not self._kept(name):
+            if self.broken == "forgets" and name not in map(pe.key, self.git):
+                continue
+            if self.broken == "takes" or not self._holds(name, "Delete=false"):
                 del self.objects[name]
 
     def run(self, *args: str, input_text: str | None = None) -> str:
@@ -181,7 +185,7 @@ def test_what_holds_data_stays(setup: Any, capsys: pytest.CaptureFixture[str]) -
     done = setup(world)
     assert (done.code, done.calls) == (0, ["create", "daemon", "teardown"])
     out = capsys.readouterr().out
-    assert "4 kept objects and 2 controls are live" in out
+    assert "4 kept objects and 3 controls are live" in out
     assert "prune: kept StatefulSet kafka/kafka" in out
     assert "prune: kept Namespace topics" in out
     assert {name for _kind, _space, name in world.objects} == {
@@ -203,7 +207,9 @@ def test_what_holds_data_stays(setup: Any, capsys: pytest.CaptureFixture[str]) -
         ("failed", "sync of"),
         ("prunes", "Argo CD pruned Cluster/databases/pg"),
         ("takes", "the deleted Application took Cluster/databases/pg"),
-        ("leaves", "left its ordinary object"),
+        ("drops", "pruned an object with Prune=false"),
+        ("leaves", "left an object without Delete=false"),
+        ("forgets", "left an object without Delete=false"),
     ],
 )
 def test_a_wrong_argo_cd_fails_the_drill(
@@ -260,9 +266,15 @@ def test_only_kept_objects_that_hold_data_are_taken() -> None:
 
 def test_the_controls_have_no_options() -> None:
     items = list(pe.controls())
-    assert [pe.key(doc) for doc in items] == [*pe.CONTROLS, pe.MARKER]
+    assert [pe.key(doc) for doc in items] == [*pe.CONTROLS, pe.UNPRUNED, pe.MARKER]
     assert pe.pg.is_stateful(items[0])
-    assert not any("annotations" in doc["metadata"] for doc in items)
+    assert not any(pe.pg.is_kept(doc) for doc in items)
+    assert [
+        name
+        for doc in items
+        if "annotations" in doc["metadata"]
+        for name in [doc["metadata"]["name"]]
+    ] == ["unpruned"]
 
 
 def test_the_database_cluster_is_rendered_too(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1268,6 +1268,7 @@ As a platform maintainer, I want the chosen edge behind the cloudflared tunnel (
 - **Given** the cluster, **When** the edge is synced, **Then** each public hostname reaches a test backend through Cloudflare and the tunnel, and a direct request to a node address on 80 or 443 gets no answer
 - **Given** the edge pod without a PodDisruptionBudget or two prod replicas on different nodes, **When** CI renders, **Then** it fails
 - **Given** the edge install, **When** platform values are rendered, **Then** cloudflared runs in its own `cloudflared` namespace (not in `edge`), NetworkPolicies admit ingress to the edge only from that namespace, and the edge always overwrites the client-address header from `CF-Connecting-IP`; no pod CIDR is published (k3s with flannel has one cluster pod CIDR and unstable pod IPs)
+- Amended (#375), 2026-12-23: the edge overwrites no client-address header, because Traefik cannot. The owner accepted that a backend reads `CF-Connecting-IP` itself, with the four conditions of `docs/edge.md`, "Client address" (ADR-52, open point 1)
 
 **Verification:** kind and k3d conformance suite; external probe
 
@@ -3950,6 +3951,7 @@ As a service developer, I want the edge to always overwrite the client-address h
 - **Given** a request through the tunnel with `CF-Connecting-IP`, **When** it arrives, **Then** the logged client address is the header's (and with the PROXY v2 switch on, the PROXY header's)
 - **Given** a connection from outside the cluster pod CIDR, **When** it carries a forwarded-address header, **Then** the header is ignored and the connection address is logged
 - **Given** a request to the edge, **When** it carries a forged client-address header, **Then** the edge overwrites it from `CF-Connecting-IP` (or strips it when that is absent) before the gateway sees it
+- Amended (#375), 2026-12-23: the edge does not overwrite the header. The gateway reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`, and trusts it only with the four conditions of `docs/edge.md`, "Client address". This replaces the overwriting in the story and in the criterion above (ADR-52, open point 1)
 - **Given** a pod outside the `edge` namespace, **When** it connects to the gateway, **Then** the NetworkPolicy drops the connection
 - **Given** a header or PROXY v2 header from an address outside `GATEWAY_PROXY_TRUSTED_CIDRS`, **When** it arrives, **Then** the header is not trusted and the client address is not spoofed
 

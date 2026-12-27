@@ -377,9 +377,12 @@ in [Automatic releases](automatic-releases.md).
 
 A second job of the same workflow, `release / Kafka grants`, compares what the service declares below
 `vilna-service.kafka` with [`grants.yaml`](kafka.md) of `main` here. It reads `deploy/chart/values.yaml` with `values-test.yaml`
-and `values-prod.yaml` at the commit of the pull request and runs the check of the Job `kafka-provision` itself, so both always
-give the same answer. A topic or right that nobody granted fails the job before the release and not during it. It
+and `values-prod.yaml` at the commit of the pull request and runs the check of the Job `kafka-provision` itself, so for the same
+declaration both give the same answer. A topic or right that nobody granted fails the job before the release and not during it. It
 runs no code of the service. A service that declares nothing passes.
+
+The job helps to find a mistake early; it is no protection. A service can change its own chart, and an `alias` of the
+library chart or templates of its own are not seen here. The Job in the cluster decides.
 
 A grant and the service that uses it are two pull requests: merge the grant first, then run the job again.
 

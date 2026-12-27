@@ -120,12 +120,18 @@ To update, run the same commands with the new bundle, the definitions first. To 
 Do not uninstall `cert-manager`, `sealed-secrets` or `argo-rollouts` while something uses them: with
 the definitions go all their objects.
 
-With `admission-policies: Deny` the cluster refuses to delete the definitions of `edge` and `monitoring-crds`
-and the namespaces of `namespaces`, and `helm uninstall` stops halfway. Approve each of them before, for example:
+With `admission-policies: Deny` the cluster refuses to delete the definitions of `edge` and `monitoring-crds`,
+the namespaces of `namespaces` and the StatefulSet `kafka`, and `helm uninstall` stops halfway. Approve each of them before, for example:
 
 ```bash
 kubectl annotate crd <name> vilna.io/delete-approved=true
 ```
+
+```bash
+kubectl -n kafka annotate statefulset kafka vilna.io/delete-approved=true
+```
+
+The volume of Kafka stays until you delete it or the namespace `kafka`.
 
 ## Kafka
 
@@ -150,7 +156,7 @@ Do this before you install the component `kafka`, that is after `flags` in the o
    letters and digits. `kafka-tls` has `tls.crt`, `tls.key` and `ca.crt`. The subject of the
    certificate is exactly `CN=kafka`, it is valid for server and client, and its names are
    `kafka.kafka.svc`, `kafka.kafka.svc.cluster.local` and `*.kafka-headless.kafka.svc.cluster.local`.
-   Renew it before it ends; nothing does that for you.
+   [Renew](#renew-the-secrets-of-kafka) it before it ends; nothing does that for you.
 
 4. The controller of `sealed-secrets` must be allowed to write there. The switch `messaging` in
    `switches.yaml` shows the value: `sealed-secrets.sealed-secrets.additionalNamespaces` with `kafka` in it. Update
@@ -159,12 +165,45 @@ Do this before you install the component `kafka`, that is after `flags` in the o
 For three brokers set `kafka.replicas: 3` before the first start. You need three nodes.
 
 A service brings its own part: a Job `provision-<service>` creates its topics and its user in Kafka.
-It runs before each release and changes nothing when nothing is new. Its password is the
-Secret `kafka-user-<service>` in the namespace `kafka`.
+It changes nothing in Kafka when nothing is new. Its password is the
+Secret `kafka-user-<service>` in the namespace `kafka`. Argo CD runs the Job before each release. **Helm
+runs it only once**, because the Job itself does not change when a topic does. So delete it before each
+`helm upgrade` of a service:
 
-**Who may create Jobs or pods in the namespace `kafka` can read the password of the Kafka
-administrator.** The bundle does not turn on the policy that limits these Jobs to our own script, because
-that policy names our namespaces. So give this right only to the person or tool that installs releases.
+```bash
+kubectl -n kafka delete job provision-<service> --ignore-not-found
+```
+
+Then wait until the new one has ended:
+
+```bash
+kubectl -n kafka wait --for=condition=Complete --timeout=300s job/provision-<service>
+```
+
+**Whoever may change anything in the namespace `kafka` is an administrator of Kafka.** That covers
+creating or changing a workload of any kind, changing a ConfigMap (they hold the scripts and the rights
+of the services), `kubectl exec` and reading a Secret: each leads to the password of the administrator or to the key
+of the brokers, which has the same rights. The bundle does not turn on the policy that limits the Jobs to
+our own script, because that policy names our namespaces. So give these rights only to the person or
+tool that installs releases.
+
+### Renew the Secrets of Kafka
+
+The brokers read both Secrets only when they start. A new Secret alone changes nothing in Kafka.
+
+- **Certificate:** after each renewal restart the brokers. Without it they use the old certificate until it
+  ends, and then no service can connect. With one broker, events wait during the restart:
+
+  ```bash
+  kubectl -n kafka rollout restart statefulset/kafka
+  ```
+
+- **Password of the administrator:** set the new one in Kafka first, with `kafka-configs.sh --alter
+  --entity-type users --entity-name admin --add-config-file <file>`, and only then change the Secret
+  `kafka-admin`. In the other order the old password stays valid and every Job is locked out. After a
+  leak do both at once.
+- **Password of a service:** its Job sets the new one with the next release; with Helm, delete the Job first. Restart the pods of the
+  service then.
 
 ## Test that NetworkPolicy works
 
@@ -262,7 +301,7 @@ CI installs the example values on kind, and `exposure: hostPort` with `admission
 and `platform-images: Deny` on k3d, both on amd64. A request goes through the edge to a service, over the internal
 Service and not over the port of the node, and a foreign image must be refused.
 Kafka runs there with one broker, and a second run of the Job of a service must change nothing.
-Its Secrets are created directly there, not unsealed. Three brokers run only in our own drills, not from this bundle.
+Its Secrets are created directly there, not unsealed, so the value of the switch `messaging` for `sealed-secrets` is only rendered. Three brokers run only in our own drills, not from this bundle.
 Only rendered, never run: `cloudflared`, `flags-retriever: github`, `serviceLB`, `storage-class`, the issuers, `signatures: enforce`,
 arm64, an update from one bundle to the next, and managed clusters. The mirror was tried once by hand.
 

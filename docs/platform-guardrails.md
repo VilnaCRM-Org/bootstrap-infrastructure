@@ -153,12 +153,13 @@ own line. `internetEgress` is the net price of outgoing traffic in euros per mon
 `Prune=false,Delete=false` is only a request to Argo CD, so `scripts/platform_prune_e2e.py`
 tests it with our own Argo CD on a disposable k3d cluster:
 
-1. Argo CD creates from git every object that carries both options in the prod rendering of all
+1. Argo CD creates from git every stateful object that carries both options in the prod rendering of all
    add-ons, among them the StatefulSets of Kafka and Valkey, the database cluster,
-   namespaces and definitions. Two controls have no options.
-2. All of them disappear from git. Argo CD must prune the controls and keep every other object
+   namespaces and definitions. Two controls have no options, and one has only `Prune=false`.
+2. All of them disappear from git. Argo CD must prune the two controls and keep every other object
    with the same uid.
-3. The Application is deleted with all its resources. The kept objects must stay again.
+3. The Application is deleted with all its resources. The control with only `Prune=false` must go,
+   and the kept objects must stay again.
 
 ```bash
 uv run python scripts/platform_prune_e2e.py

@@ -41,6 +41,8 @@ class Api:
 
     def __init__(self, repo: str, **files: Any) -> None:
         self.prefix = f"https://api.github.com/repos/{repo}/contents/deploy/chart/"
+        self.commit = f"https://api.github.com/repos/{repo}/git/commits/{HEAD}"
+        self.lost = False
         self.files = {
             f"{name.replace('_', '-')}.yaml": (
                 text if isinstance(text, str) else yaml.safe_dump(text)
@@ -50,6 +52,10 @@ class Api:
 
     def __call__(self, message: Any, timeout: float) -> io.BytesIO:
         assert message.get_method() == "GET" and timeout > 0
+        if message.full_url == self.commit:
+            if self.lost:
+                raise urllib.error.HTTPError("u", 404, "x", Message(), None)
+            return io.BytesIO(b"{}")
         assert message.full_url.startswith(self.prefix)
         name, _, commit = message.full_url.removeprefix(self.prefix).partition("?ref=")
         assert commit == HEAD
@@ -93,6 +99,14 @@ def test_the_lines_are_those_of_the_job(service: str) -> None:
 def test_a_service_without_kafka_passes(files: Any, capsys: Any) -> None:
     code, text = run("website", capsys, **files)
     assert (code, text) == (0, "nothing is declared for Kafka\n")
+
+
+def test_a_missing_commit_is_not_a_service_without_kafka(capsys: Any) -> None:
+    api = Api("VilnaCRM-Org/website")
+    api.lost = True
+    argv = ["--repo", "VilnaCRM-Org/website", "--head", HEAD]
+    assert sk.main(argv, {"GH_TOKEN": "test"}, api) == 1
+    assert "nothing is declared" not in capsys.readouterr().out
 
 
 def acl(**more: Any) -> dict[str, Any]:

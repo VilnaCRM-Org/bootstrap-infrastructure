@@ -41,7 +41,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | S5.1 | Every consumer survives an outage of Valkey in test | **Not proven.** Needs the services on the cluster. user-service answers 503 at sign-in on purpose |
 | S5.2 | A valid envelope passes, a breaking change fails in CI | Proven (unit, `make test-platform-versions`) |
 | S5.2 | Failed events go to PostgreSQL | **Contradicts user-service**, see above |
-| S5.3 | No Strimzi CRD, no external listener; a foreign topic fails the render | Proven (unit, helm unittest). `service-ci.yml` does not check it, see above |
+| S5.3 | No Strimzi CRD, no external listener; a foreign topic fails the render | Proven (unit, helm unittest). `service-ci.yml` checks it since 2026-12-27, see above |
 | S5.3 | Policy `vilna-kafka-tenant` in `Deny` | Proven (drill), with the deviation above. `kafka: true` stays refused (TN001) |
 | S5.4 | Topics and ACLs return after the loss of the cluster | Proven on k3d (drill), with a file that stands in for the outbox. **Not done** on the live test cluster, and the state of the gateway was not part of it |
 | S5.4 | Loss window of a topic without an outbox | No such topic exists today. Kafka has no snapshot, so such a topic would lose everything |

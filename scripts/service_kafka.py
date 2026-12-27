@@ -227,6 +227,8 @@ def check(github: GitHub, root: Path, repo: str, head: str, runner: Runner) -> s
         found = github.file(repo, path, head)
         return _library(found[0], path) if found else {}
 
+    # Below, 404 means that a file is absent, so the commit itself must be there.
+    github.call("GET", f"repos/{repo}/git/commits/{head}")
     base = read("values.yaml")
     checked, problems = [], []
     for env in ENVIRONMENTS:

@@ -2,13 +2,13 @@
 """Prove that Argo CD never deletes what holds data (S36.27, issue 709).
 
 A disposable k3d cluster gets our Argo CD and one Application. Its git repository holds
-the real stateful objects of every add-on that carry ``Prune=false,Delete=false``, and
-two controls without the options. Then
+the real stateful objects of every add-on that carry ``Prune=false,Delete=false``, two
+controls without the options and one with only ``Prune=false``. Then
 
 1. all of them disappear from git. Argo CD prunes both controls and keeps the rest: the
    objects have the same uid and are not being deleted;
-2. the Application itself is deleted with all its resources. What is still in git goes,
-   and the kept objects stay.
+2. the Application itself is deleted with all its resources. The control with only
+   ``Prune=false`` goes, although it is not in git either, and the kept objects stay.
 
 The control ``StatefulSet`` differs from the kept ones only in the options, so without
 them the test could not pass. No operator runs here: a custom resource is only stored.
@@ -43,6 +43,7 @@ FINALIZER = "resources-finalizer.argocd.argoproj.io"
 REFRESH = "argocd.argoproj.io/refresh=normal"
 CONTROLS = (("StatefulSet", APP, "control"), ("ConfigMap", APP, "control"))
 STATUS = json.dumps({"status": {"phase": "No operator runs here"}})
+UNPRUNED = ("ConfigMap", APP, "unpruned")
 MARKER = ("ConfigMap", APP, "marker")
 
 # Kind, namespace (empty for a cluster-wide object) and name.
@@ -113,7 +114,7 @@ def kept_objects(
 
 
 def controls() -> Iterator[dict[str, Any]]:
-    """Yield two objects without the options, and one that stays in git."""
+    """Yield the controls, and one object that stays in git."""
     labels = {"app": "control"}
     claim = {
         "metadata": {"name": "data"},
@@ -132,12 +133,15 @@ def controls() -> Iterator[dict[str, Any]]:
         },
         "volumeClaimTemplates": [claim],
     }
-    for kind, namespace, name in (*CONTROLS, MARKER):
+    for kind, namespace, name in (*CONTROLS, UNPRUNED, MARKER):
+        meta: dict[str, Any] = {"name": name, "namespace": namespace}
         item: dict[str, Any] = {
             "apiVersion": "apps/v1" if kind == "StatefulSet" else "v1",
             "kind": kind,
-            "metadata": {"name": name, "namespace": namespace},
+            "metadata": meta,
         }
+        if name == UNPRUNED[2]:
+            meta["annotations"] = {pg.SYNC_OPTIONS: "Prune=false"}
         yield {**item, "spec": spec} if kind == "StatefulSet" else item
 
 
@@ -254,10 +258,10 @@ def created(drill: Drill, kept: Sequence[dict[str, Any]]) -> dict[Key, str]:
     pretend(drill, kept)
     _settle(drill, sha)
     before = {key(item): live(drill, key(item)) for item in kept}
-    others = {item: live(drill, item) for item in (*CONTROLS, MARKER)}
+    others = {item: live(drill, item) for item in (*CONTROLS, UNPRUNED, MARKER)}
     if absent := [item for item, uid in {**before, **others}.items() if not uid]:
         raise pt.E2EError(f"Argo CD did not create {absent}")
-    print(f"prune: {len(kept)} kept objects and 2 controls are live", flush=True)
+    print(f"prune: {len(kept)} kept objects and 3 controls are live", flush=True)
     return before
 
 
@@ -276,13 +280,15 @@ def prove(drill: Drill, kept: Sequence[dict[str, Any]]) -> None:
         lambda: not any(live(drill, item) for item in CONTROLS),
     )
     _same(drill, before, "Argo CD pruned")
+    if not live(drill, UNPRUNED):
+        raise pt.E2EError("Argo CD pruned an object with Prune=false")
     print("prune: gone from git, both controls are pruned, the others stay", flush=True)
 
     space = ("--namespace", pt.ARGOCD_NAMESPACE)
     app = f"application.{pt.ARGOPROJ}/{APP}"
     drill.kube.run(*space, "delete", app, f"--timeout={drill.cfg.timeout}s")
-    if live(drill, MARKER):
-        raise pt.E2EError("the deleted Application left its ordinary object")
+    if live(drill, MARKER) or live(drill, UNPRUNED):
+        raise pt.E2EError("the deleted Application left an object without Delete=false")
     _same(drill, before, "the deleted Application took")
     print("prune: the Application is deleted, the others stay", flush=True)
     for kind, namespace, name in sorted(before):

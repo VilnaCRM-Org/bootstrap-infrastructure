@@ -312,7 +312,7 @@ flowchart LR
 
 | Host                                   | Path                                                           | TLS                                                                                   | Notes                                                                                                                                                                                                             |
 | -------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api.<domain>`                         | Cloudflare, tunnel, edge `HTTPRoute` to the gateway ClusterIP  | Ends at Cloudflare; the tunnel to the origin is encrypted                             | The edge always overwrites the client-address header from `CF-Connecting-IP`; the gateway trusts it because only the edge can reach it (NetworkPolicy, ADR-43); TLS passthrough and PROXY v2 stay client switches |
+| `api.<domain>`                         | Cloudflare, tunnel, edge `HTTPRoute` to the gateway ClusterIP  | Ends at Cloudflare; the tunnel to the origin is encrypted                             | The gateway reads the client address only from `CF-Connecting-IP`, with the conditions of ADR-52, open point 1 (amended 2026-12-23; the edge overwrites nothing); TLS passthrough and PROXY v2 stay client switches |
 | `app.<domain>`, `<domain>`, `www`      | `HTTPRoute` to static-web-server                               | Ends at Cloudflare                                                                    | Cache rules replace CloudFront (`edge.cdn=cloudflare`); there is no parallel host and no cutover (superseded, greenfield: records point at the tunnel from the first serve, a holding page first)                 |
 | `flags.<domain>`                       | `HTTPRoute` to the relay, only `POST /ofrep/v1/evaluate/*`     | Ends at Cloudflare                                                                    | Local rate limit; CORS for app and site origins                                                                                                                                                                   |
 | Proxied tunnel shadow and QA hostnames | Proxied records that bypass the cache, tunnel to the same edge | Cloudflare, plus a cert-manager DNS-01 certificate where an origin hostname needs one | The shadow token guard of ADR-38 applies unchanged; responses are `no-store`                                                                                                                                      |
@@ -324,7 +324,7 @@ DNS and failure behaviour: Cloudflare DNS answers with its proxy addresses, so a
 
 Edge protection (ADR-27, amended): every HTTP host passes the Coraza WAF with the OWASP Core Rule Set in blocking mode, a per-IP rate limit at least as strict as 10000 requests per 5 minutes keyed on `CF-Connecting-IP`, and a GeoIP country block list that keeps the RU block; Cloudflare Free managed and custom rules are an additional layer. Port 80 is not exposed. TLS to users is 1.2 or higher. WAF and block logs go to the log store and the archive (ADR-29). Because Cloudflare terminates TLS for the `api` host too, the edge can now inspect it, so the earlier known limit (no WAF on a passthrough host) is closed. Spike E26 checks that the chosen edge can load Coraza; if it cannot, a Coraza proxy in front of the static hosts is the fallback.
 
-Hot path: Cloudflare is a proxy in front of every host, so the gateway ADR 0028 invariant "no proxy on the hot path" is amended (E16): the edge always overwrites the client-address header from `CF-Connecting-IP`, the gateway trusts it because only the edge can reach it (NetworkPolicy), and the gateway sends SSE heartbeats shorter than 100 seconds.
+Hot path: Cloudflare is a proxy in front of every host, so the gateway ADR 0028 invariant "no proxy on the hot path" is amended (E16): the gateway reads the client address only from `CF-Connecting-IP`, with the conditions of ADR-52, open point 1 (amended 2026-12-23; the edge overwrites nothing), and the gateway sends SSE heartbeats shorter than 100 seconds.
 
 ## Secrets (E4, E1)
 
@@ -913,7 +913,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 
 ### ADR-43 Cloudflare Free in front, Tunnel as the only ingress, Cloudflare caching
 
-- Status: Accepted (2026-12-12, decision of the product owner; Cloudflare Access for admin access was decided on 2026-12-12 with the recommended option). Supersedes ADR-19; amends ADR-5, ADR-15, ADR-27, ADR-33 and ADR-38.
+- Status: Accepted (2026-12-12, decision of the product owner; Cloudflare Access for admin access was decided on 2026-12-12 with the recommended option). Supersedes ADR-19; amends ADR-5, ADR-15, ADR-27, ADR-33 and ADR-38. Amended on 2026-12-23 by ADR-52, open point 1: the edge overwrites no client-address header; the gateway reads `CF-Connecting-IP`.
 - Context: no inbound public port may serve an application; CloudFront, Route53, ACM, Elastic IPs and AWS WAF are gone.
 - Decision: DNS moves to Cloudflare; cloudflared (Go, Apache-2.0) runs with 2 replicas and connects outbound; TLS to users ends at Cloudflare; Cloudflare cache rules replace CloudFront through the values switch `edge.cdn` (`cloudfront.enabled` is retired); Coraza and the edge stay in the cluster; cert-manager uses DNS-01 with the Cloudflare solver for origin hostnames; NetworkPolicies admit the edge only from the `cloudflared` namespace and the gateway only from the `edge` namespace, the edge always overwrites the client-address header from `CF-Connecting-IP`, and the gateway trusts it because only the edge can reach it.
 - Consequences: Cloudflare is a proxy on the hot path, so the gateway ADR 0028 invariant "no proxy on the hot path" and TLS passthrough with PROXY v2 are replaced (they stay client switches); SSE heartbeats stay under the 100-second read timeout; one vendor holds DNS, CDN and the tunnel (R62); the shadow hostname `shadow-api.<domain>` is a proxied tunnel hostname that bypasses the cache and keeps the shadow token guard. Client addresses: NetworkPolicies admit ingress to the edge only from the `cloudflared` namespace and to the gateway only from the `edge` namespace (k3s with flannel has one cluster pod CIDR and unstable pod IPs, so no per-pod CIDR is used); the edge always overwrites the client-address header from `CF-Connecting-IP`; and the gateway trusts that header because only the edge can reach it. Every proxied public host is a first-level subdomain of the zone, because Universal SSL on the Free plan covers only those (a deeper host needs Advanced Certificate Manager, about $10 a month, so such hosts are renamed to first-level hosts).
@@ -1025,8 +1025,8 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
 - Status: Accepted (2026-12-22, decision of the product owner, S26.5), knowing the
   failed runs below. Condition: the errors just after a start or a weight change
   (open point 4) are measured in test before prod. Replaces the candidate order of
-  ADR-5. The client address (open point 1) is not decided; it must be decided
-  before S3.1 closes, and until then ADR-43 stays as it is.
+  ADR-5. The client address (open point 1) was decided on 2026-12-23: backends
+  read `CF-Connecting-IP`, with the conditions named there.
 - Context: the website (ADR-51) is the first user of the edge, so an edge is
   needed before the comparison spikes S26.2 to S26.4 run. On 2026-12-17 the
   product owner chose Traefik for S26.5 (decision record OQ-EDGE in
@@ -1089,7 +1089,7 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
      cloudflared pod. Options: (a) backends read `CF-Connecting-IP` and never
      `X-Real-IP` or `X-Forwarded-For`; (b) a Traefik plugin that copies the
      header, which is third-party code on the hot path; (c) agentgateway, which
-     can copy the header. Accepted by the owner on 2026-12-23: (a). It also means amending the text of S3.1,
+     can copy the header. Accepted by the owner on 2026-12-23: (a). This amends S3.1,
      S16.5, ADR-43 and two places of this document: the `api.<domain>` row of the
      host table and the "Hot path" paragraph. The static website does not use the
      client address, so this does not block its release. Until all conditions of
