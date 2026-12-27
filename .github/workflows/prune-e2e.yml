@@ -64,3 +64,8 @@ jobs:
 
       - name: Run the drill
         run: uv run python ./scripts/platform_prune_e2e.py
+
+      # The cluster is gone after the drill, so say here why it failed.
+      - name: Show the pods and events after a failure
+        if: failure()
+        run: tail --verbose --lines=80 .artifacts/platform-tree/prune-*/{pods,events}.txt

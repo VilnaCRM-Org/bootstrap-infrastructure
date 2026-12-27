@@ -318,6 +318,10 @@ def test_the_workflow_runs_for_its_paths_without_credentials() -> None:
     other = yaml.safe_load(file.with_name("messaging-e2e.yml").read_text())
     same = other["jobs"]["messaging_e2e"]["steps"][:2]
     assert job["steps"][:2] == same, "both check out and install uv in the same way"
-    assert job["steps"][-1]["run"].endswith("scripts/platform_prune_e2e.py")
+    drill, show = job["steps"][2:]
+    assert drill["run"].endswith("scripts/platform_prune_e2e.py")
+    assert show["if"] == "failure()"
+    assert f"{pt.ARTIFACT_DIR}/prune-*/{{pods,events}}.txt" in show["run"]
+    assert {"pods.txt", "events.txt"} <= {name for name, _ in pt.DIAGNOSTICS}
     for word in ("secrets.", "vars.", "AWS_", "id-token", "github.token"):
         assert word not in text, word
