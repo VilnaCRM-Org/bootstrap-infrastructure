@@ -1,5 +1,9 @@
 # Turns on every part of the add-on observability that all environments have off, so that
 # `make test-platform-tenancy` tests the rules of these parts too. Nothing deploys it.
+services:
+  # `shadow` brings the row for the requests of tests, so that the lint reads it.
+  - {name: website, namespace: website, shadow: true}
+  - {name: crm, namespace: crm}
 targets:
   - {namespace: alert-bridge, ports: [8081]}
   - {namespace: argocd, ports: [8082]}

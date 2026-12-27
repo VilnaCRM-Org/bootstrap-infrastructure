@@ -69,7 +69,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.36 (#718) Rotation and expiry | Done, dates open | This pull request: a register of names and dates, and a weekly check that fails 30 days or more before a date. Owner: the real dates. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
 | S36.37 (#719) Evidence collector | Done | This pull request: one file for each layer every month. Its AWS part is a proposed drop |
 | S36.38 (#720) Argo CD alerts | Done | This pull request |
-| S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. The owner label is on the workloads of the add-ons, never on their pods, and GR006 checks it. Open: cert-manager and the CloudNativePG operator, whose charts cannot label the workload alone. The cost-center label is a proposed drop |
+| S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. The owner label is on the workloads of the add-ons, never on their pods, and GR006 checks it. Open: cert-manager and the CloudNativePG operator, whose charts cannot label the workload alone, and what the operators make (`VMSingle`, `VMAgent`, `VMAlert`, `VMAlertmanager`, `Cluster`). The cost-center label is a proposed drop |
 | S36.40 (#722) Cost delta | Done | This pull request: the monthly difference on pull requests that change `pulumi/clusters`, with the cap enforced. Owner: confirm that Contabo charges no egress |
 | S36.41 (#723) Reviewer for prod | Waits | `user-service` and the gateway |
 | S36.42 (#724) Valkey TLS and AUTH | Code done, off | [Valkey](../../docs/valkey.md) requires TLS and a password for each user. Open: the owner turns it on |
