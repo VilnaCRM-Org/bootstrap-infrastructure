@@ -146,6 +146,8 @@ images:
 # always refuses, so it is on only where they belong to our add-on kafka: in test and prod.
 kafkaTenant:
   enabled: false
+  # The one namespace of this cluster in which Sealed Secrets gets its rights.
+  unsealNamespace: ""
 # How pods run, and Secrets with data that Argo CD applies (S6.5). Own switch: the same
 # meaning as `mode` above.
 hygiene:
