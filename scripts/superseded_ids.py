@@ -53,12 +53,12 @@ Texts = dict[str, list[tuple[str, bool]]]
 def read_ids(text: str, traced: bool = False) -> Texts:
     """Return each id of a document with its texts and whether each is superseded.
 
-    ``traced`` leaves out the second table of the PRD.
+    ``traced`` leaves out the second table of the PRD: a row there defines nothing.
     """
     found: Texts = defaultdict(list)
     for line in text.split("\n"):
         row = ROW.match(line)
-        if row and traced and TRACE.match(row[2]) and row[1] in found:
+        if row and traced and TRACE.match(row[2]):
             continue
         if row:
             found[row[1]].append((row[2], bool(ROW_MARK.match(row[2]))))

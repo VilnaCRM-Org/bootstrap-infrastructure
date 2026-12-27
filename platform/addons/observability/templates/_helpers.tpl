@@ -23,6 +23,9 @@ the NetworkPolicies of this chart cover, or when the store address would change.
 {{- if or (ne (toJson $names) (toJson ($names | uniq))) (ne (toJson $scraped) (toJson ($scraped | uniq))) -}}
 {{- fail "watch and targets must name each namespace once, and not the namespace of this add-on" -}}
 {{- end -}}
+{{- if and (has "kafka" $scraped) (has "kafka-test" $scraped) -}}
+{{- fail "targets must name one Kafka: a cluster runs kafka or kafka-test" -}}
+{{- end -}}
 {{- if ne (toJson $names) (toJson $operator.watchNamespaces) -}}
 {{- fail (printf "victoria-metrics-operator.watchNamespaces must be exactly %s" (toJson $names)) -}}
 {{- end -}}

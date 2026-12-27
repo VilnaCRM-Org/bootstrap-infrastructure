@@ -323,6 +323,9 @@ def test_metrics_that_hide_a_lost_broker_fail(cluster: Cluster, run: Any) -> Non
     cluster.add(r"exec -n kafka deployment/kafka-exporter", healthy)
     with pytest.raises(pt.E2EError, match="missing replicas"):
         me.metrics_drill(run)
+    # The drills after it get their third broker back.
+    scaled = [call for call in cluster.calls if "statefulset/kafka --replicas" in call]
+    assert scaled[-1].endswith("--replicas=3")
 
 
 def test_keep_leaves_the_cluster(cluster: Cluster, deps: Any, repo: Path) -> None:

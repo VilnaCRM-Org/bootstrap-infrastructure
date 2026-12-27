@@ -150,6 +150,13 @@ def test_an_old_id_has_no_second_living_text(tmp_path: Path) -> None:
     ]
 
 
+def test_a_row_of_the_second_table_defines_nothing(tmp_path: Path) -> None:
+    prd = PRD.replace("| FR-1 | A page is served |\n", "")
+    assert findings(plan(tmp_path, prd=prd + "| FR-1 | Pages | E2 | web |\n")) == [
+        "FR-1 is in no document; an id is never deleted"
+    ]
+
+
 def test_an_entry_never_leaves_the_register(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

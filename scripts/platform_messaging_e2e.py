@@ -1132,9 +1132,12 @@ def metrics_drill(run: Run) -> None:
 
     # The exporter ends while no broker answers, and each restart waits longer.
     wait_for(run, "the metrics", lambda: under_replicated(run) == 0, 400)
-    scale(2)
-    seen = wait_for(run, "missing replicas", lambda: under_replicated(run) > 0, 200)
-    scale(3)
+    try:
+        scale(2)
+        seen = wait_for(run, "missing replicas", lambda: under_replicated(run) > 0, 200)
+    finally:
+        # The next drills need all three brokers, also after a failure here.
+        scale(3)
     back = wait_for(run, "no missing one", lambda: under_replicated(run) == 0, 300)
     run.record("metrics of the replicas", seen_seconds=seen, cleared_seconds=back)
 
