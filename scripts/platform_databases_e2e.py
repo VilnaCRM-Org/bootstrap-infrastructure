@@ -494,6 +494,7 @@ def pooler_drill(run: Run, values: Mapping[str, Any], _overlay: dict[str, Any]) 
     """S25.3: the version, the settings and more clients than server connections."""
     selector = f"cnpg.io/poolerName={POOLER}"
     pods = run.kube.json("get", "pods", "-n", SPACE, "-l", selector)["items"]
+    expect(bool(pods), "the Pooler has no pod")
     wanted = values["pooler"]["parameters"]
     for pod in (item["metadata"]["name"] for item in pods):
         text = run.kube.run("exec", "-n", SPACE, pod, "--", "pgbouncer", "--version")

@@ -65,16 +65,18 @@ _REFERENCE = re.compile(
 # The places that hold nothing but an image. If one names PostgreSQL in any form that is
 # not understood, the check fails instead of passing it by.
 _PLACE = re.compile(
-    r"^[ \t-]*(?:image(?:Name)?:|uses:[ \t]*[\"']?docker:|FROM[ \t])(?P<image>.*)", re.I
+    r"^[ \t-]*(?:image(?:Name)?:|container:|uses:[ \t]*[\"']?docker:|FROM[ \t])"
+    r"(?P<image>.*)",
+    re.I,
 )
-_STAGE = re.compile(r"[ \t](?:AS[ \t].*|#.*)$", re.I)
+_STAGE = re.compile(r"[ \t]AS[ \t].*$", re.I)
 _MENTION = re.compile(rf"(?<![\w.-]){_NAME}(?![\w/-])|(?<=:-){_NAME}(?![\w/-])")
 # The name and the tag as two values, as in the values of a chart.
 _PART = re.compile(
     r"^[ \t]*(?:-[ \t]+)?(?P<key>repository|name|tag):[ \t]*"
     r"[\"']?(?P<value>[^\"'#\s]*)"
 )
-_COMMENT = re.compile(r"^[ \t]*#.*$", re.M)
+_COMMENT = re.compile(r"(?:^|(?<=[ \t]))#.*$", re.M)
 _MAJOR = re.compile(r"([0-9]+)(?![0-9])")
 _DEFAULT = re.compile(r"\$\{\w+:?-([^}]*)\}")
 _UNITS = {

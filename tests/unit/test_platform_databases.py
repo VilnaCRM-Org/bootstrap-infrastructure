@@ -174,6 +174,8 @@ def test_the_alerts_read_the_job_and_port_of_the_metrics_service() -> None:
         ("image: postgres:${{ matrix.pg || '16' }}-alpine", None),
         ("image: ${{ env.HOST }}/postgres:16", 16),
         ("image: &pg postgres", None),
+        ("image: postgres:latest # Was postgres:19.", None),
+        ("container: postgres:${{ matrix.postgres }}", None),
         ("imageName: x.io/postgresql", None),
         ("image: postgres: 16", None),
         ("image: ${REGISTRY:-docker.io}/library/postgres:16-alpine", 16),

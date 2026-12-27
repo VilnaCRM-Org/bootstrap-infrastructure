@@ -249,9 +249,11 @@ older than 19 or does not name its major version. In this repository it also fai
 older than 1.31. A unit test runs it here on every pull request. Only `values-prod.yaml` and the
 pins in `platform/versions.yaml` may name 18, for the fallback below. It does not read `.env`
 files, shell scripts, `node_modules`, `vendor`, `target` and the folders of tools such as `.venv`.
-A version that comes from a variable or a matrix counts as unknown, so such a workflow has to name
-`postgres:19`. The check does not understand `{repository: postgres, tag: 16}` on one line, `newTag`
-of Kustomize, `container: postgres` without a tag, or an image under another name.
+A version that comes from a variable or a matrix counts as unknown, so a workflow has to name
+`postgres:19`. This holds for `image:`, `container:`, `uses: docker://` and `FROM`. In other places,
+such as `docker run` or `{image: …}` on one line, the check sees only a version that is written out.
+It does not see `{repository: postgres, tag: 16}` on one line, `newTag` of Kustomize, or an image
+under another name.
 The services do not run it yet: on 2026-12-24 api-gateway still had 16.
 
 If prod data must move before 19.1, add 18.7 to the `images` of the add-on in

@@ -368,6 +368,7 @@ def test_the_session_must_be_real_only_on_the_direct_address(
     [
         ("pgbouncer --version", "PgBouncer 1.20.1", "PgBouncer is too old"),
         ("pgbouncer --version", "no version", "PgBouncer is too old"),
+        ("get pods -n databases -l", '{"items": []}', "the Pooler has no pod"),
         ("SHOW CONFIG", config_rows(pool_mode="session"), "is in session mode"),
         ("SHOW CONFIG", "NOTICE", "is in None mode"),
         ("SHOW CONFIG", config_rows(max_prepared_statements="0"), "no prepared"),
