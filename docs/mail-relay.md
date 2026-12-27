@@ -4,12 +4,13 @@ Issues [#765](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/76
 [#774](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/774) (S39.14). `user-service` sends its mails
 (confirmation, password reset) through an SMTP relay on a free plan (ADR-50).
 
-**State on 2026-12-25: nothing is live.** There is no relay account, no DNS record and no key, and no port was checked
-from a server. The code is in the repository and off.
+**State on 2026-12-28:** the owner has a Brevo account with the domain `vilnacrm.com`. The DNS records of prod are switched
+on in `Pulumi.main.yaml` and wait for their apply. The SMTP key is sealed, but `user-service` does not use it yet. Test
+sends no real mail: its mails end in the mail catcher.
 
 | Part | Where |
 | --- | --- |
-| DNS records (SPF, domain code, two DKIM, DMARC) | `contabo-clusters:mail` in `pulumi/clusters/Pulumi.*.yaml`, `enabled: false` |
+| DNS records (SPF, domain code, two DKIM, DMARC) | `contabo-clusters:mail` in `pulumi/clusters/Pulumi.*.yaml`; on for prod, off for test |
 | Checks of the ports, of a received mail and of the daily use | `scripts/mail_relay.py` |
 | Alert at 80 % of the daily limit | `.github/workflows/mail-relay-usage.yml`, off without a repository variable |
 
@@ -81,8 +82,8 @@ This is the network of the server, not of a pod. If 587 fails and 2525 or 465 is
 2. Look in Cloudflare for an SPF record (`v=spf1`) on the domain and a record `_dmarc`. A domain may have only **one** of
    each. If there is one, stop: merge the values first, the program would add a second one.
 3. Put the public values of the Brevo page into `contabo-clusters:mail`: the `brevo-code:…` text, the targets of
-   `brevo1._domainkey` and `brevo2._domainkey`, and `enabled: true`. Keep `dmarc: none` at first. Take that stack out of the
-   unit test `test_mail_is_off_in_both_committed_stacks` in the same pull request.
+   `brevo1._domainkey` and `brevo2._domainkey`, and `enabled: true`. Keep `dmarc: none` at first. Change the
+   unit test `test_mail_is_on_in_the_committed_stack_of_prod_only` in the same pull request.
 4. Compare the SPF text of the program with the Brevo page. `v=spf1 include:spf.brevo.com ~all` follows an
    [example of Brevo](https://help.brevo.com/hc/en-us/articles/4414335084434-Merge-multiple-SPF-records). Brevo says that
    mails from its shared addresses need no SPF record of the domain, because its own return path passes SPF.
@@ -143,6 +144,7 @@ alert, delete the repository variable.
 
 | Check | Date | Result | Link |
 | --- | --- | --- | --- |
+| Port 587 with a login, from the computer of the owner, not from a server | 2026-12-28 | good | |
 | Ports from a test server | open | | |
 | Ports from a prod server | open | | |
 | Plan figures at sign-up | open | | |
