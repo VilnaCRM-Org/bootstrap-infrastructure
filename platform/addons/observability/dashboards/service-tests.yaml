@@ -1,5 +1,6 @@
 # More rows of the dashboard of a service with `shadow: true` (S37.16): the requests of the
 # tests, in series of their own. No alert reads these two sources.
+rows:
   - title: Requests of tests (qa-agent reached the stable version, shadow the canary)
     panels:
       - title: Requests of tests per second

@@ -20,7 +20,9 @@
 {{- range $service := .Values.services }}
 {{- $text := $.Files.Get "dashboards/service.yaml" }}
 {{- if $service.shadow }}
-{{- $text = printf "%s%s" $text ($.Files.Get "dashboards/service-tests.yaml") }}
+{{- $board := fromYaml $text }}
+{{- $tests := fromYaml ($.Files.Get "dashboards/service-tests.yaml") }}
+{{- $text = toYaml (set $board "rows" (concat $board.rows $tests.rows)) }}
 {{- end }}
 {{- $text = $text | replace "SERVICE" $service.name | replace "NAMESPACE" $service.namespace }}
 {{- $_ := set $documents (printf "service-%s" $service.name) $text }}

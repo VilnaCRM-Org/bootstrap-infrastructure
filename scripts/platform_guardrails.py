@@ -371,16 +371,21 @@ def _owner_faults(doc: Object, want: str | None) -> Iterator[tuple[str, str]]:
         yield "spec.template", f"{OWNER_LABEL} on the pods restarts them"
 
 
+def _all_owner_faults(
+    renders: Renders, addons: Mapping[str, str]
+) -> Iterator[tuple[str, str, str, str]]:
+    """Yield ``(add-on, object, path, message)`` for the workloads of every render."""
+    for (name, _env), docs in renders.items():
+        for doc in docs:
+            if doc.get("kind") in WORKLOADS:
+                for path, message in _owner_faults(doc, addons.get(name)):
+                    yield name, object_id(doc, name), path, message
+
+
 def owner_findings(renders: Renders, owners: Mapping[str, Any]) -> Iterator[pt.Finding]:
     """GR006. ``unlabelled`` of the register maps ``add-on: Kind/name`` to a reason."""
     excused = owners.get(UNLABELLED, {})
-    faults = {
-        (name, object_id(doc, name), path, message)
-        for (name, _env), docs in renders.items()
-        for doc in docs
-        if doc.get("kind") in WORKLOADS
-        for path, message in _owner_faults(doc, owners.get("addons", {}).get(name))
-    }
+    faults = set(_all_owner_faults(renders, owners.get("addons", {})))
     # An exception covers a label that is missing, never a wrong one.
     missing = {
         f"{name}: {what}" for name, what, path, _ in faults if path == UNLABELLED
