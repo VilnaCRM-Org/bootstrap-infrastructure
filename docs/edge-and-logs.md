@@ -45,7 +45,10 @@ Run no `up` of another pull request in between: its code does not know the rules
    custom rule and no rate limiting rule made by hand, else the create fails. It can also fail on an
    empty ruleset that an old, deleted rule left behind. Then stop and ask; do not work around it.
 2. `/pulumi test preview` shows exactly two creates, `edge-protection-custom` and
-   `edge-protection-rate`, and nothing else. In both only the rule "Blocked countries" is enabled.
+   `edge-protection-rate`, and nothing else. The first has the rule "Blocked countries", enabled, and
+   "Scanners and probes", disabled. The second has only "Requests per client address", disabled.
+   The comment names only the two creates. Its line `edge-tls: ok` says that the rules and their states
+   are exactly these.
 3. `/pulumi test up`; the owner approves it in `contabo-test`. Then the checks below.
 4. `/pulumi prod preview` shows the same two creates. `/pulumi prod up`; the owner approves it in
    `contabo-prod`. Then the checks below.
@@ -56,8 +59,11 @@ Checks, for each zone:
 - The website and the CRM open in a browser, and the cluster view and `kubectl` work through
   Cloudflare Access.
 - `Contabo Site Probe` is as good as before.
-- **Security > Events** shows only blocked requests with the country Russia for this rule. We have no
-  address there, so the first such line is the proof that the rule works.
+- **Security > Events** shows no blocked request from another country for this rule. No line at all is
+  fine too: do not wait for one before prod or the merge.
+
+After the merge, look at **Security > Events** again in the next days. We have no address in Russia, so
+the first blocked request from there is the proof that the rule works. Until then it is not proven.
 
 The way back is `countryBlock: false` with a preview and an apply, in the same order.
 
