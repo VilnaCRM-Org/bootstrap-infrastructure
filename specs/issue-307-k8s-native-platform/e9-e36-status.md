@@ -63,7 +63,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.30 (#712) Scorecard and manifest scan | Mostly done | The nightly Scorecard runs. This pull request: GR004, Trivy on the rendered manifests. Open: record the first score |
 | S36.31 (#713) Pins of workflows | Done | This pull request: one rule for workflows, reusable workflows and local actions, and the weekly updates of Dependabot |
 | S36.32 (#714) k3d on service pull requests | Waits | Service pull requests |
-| S36.33 (#715) Runner image on GHCR | Proposed drop | |
+| S36.33 (#715) Runner image on GHCR | Dropped by the owner on 2026-12-27 | |
 | S36.34 (#716) Runbooks | Partly done | Release, rollback, stuck canary, node rebuild and drills exist, and with this pull request the steps for the Argo CD alerts, node loss, the restore of etcd and PostgreSQL, site loss, k3s upgrade, the grow rule and the [inventory](../../docs/runbooks/README.md) with its check. [A failed certificate](../../docs/runbooks/failed-certificate.md) too. [Promote, hold and roll back](../../docs/runbooks/release.md) and [a stuck application](../../docs/runbooks/stuck-application.md) as well, and the check demands them. Open: three live drills |
 | S36.35 (#717) Security baseline document | Done | This pull request: [the document](../../docs/platform-security-baseline.md), a checklist and a register of the controls with evidence |
 | S36.36 (#718) Rotation and expiry | Done, dates open | This pull request: a register of names and dates, and a weekly check that fails 30 days or more before a date. Owner: the real dates. The alerts on certificates exist and are active only in `local`, until cert-manager is on |
@@ -71,7 +71,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.38 (#720) Argo CD alerts | Done | This pull request |
 | S36.39 (#721) Cost labels | Partly done | This pull request: a register of owners and a monthly report. Open: an owner label on the workloads of the add-ons. In most upstream charts it can only be set together with the label of the pods, so it would restart pods of prod: for a pull request of its own. The cost-center label is a proposed drop |
 | S36.40 (#722) Cost delta | Done | This pull request: the monthly difference on pull requests that change `pulumi/clusters`, with the cap enforced. Owner: confirm that Contabo charges no egress |
-| S36.41 (#723) Reviewer for prod | Waits | `user-service` and the gateway |
+| S36.41 (#723) Reviewer for prod | Dropped by the owner on 2026-12-27 | |
 | S36.42 (#724) Valkey TLS and AUTH | Code done, off | [Valkey](../../docs/valkey.md) requires TLS and a password for each user. Open: the owner turns it on |
 | S36.43 (#725) PostgreSQL audit log | Waits | The session on databases, and S9.3 |
 | S36.44 (#726) Availability record | Waits | The databases and the signature of the owner |

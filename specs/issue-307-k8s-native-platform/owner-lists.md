@@ -10,7 +10,7 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | Epic | Stories | Done | Merged, with a rest | In an open pull request | Not started | Dropped | Done | At least partly on main |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | E0 | 12 | 1 | 10 | 0 | 1 | 1 | 8 % | 91 % |
-| E1 | 14 | 4 | 10 | 0 | 0 | 0 | 28 % | 100 % |
+| E1 | 14 | 5 | 9 | 0 | 0 | 0 | 35 % | 100 % |
 | E2 | 11 | 0 | 8 | 0 | 3 | 0 | 0 % | 72 % |
 | E3 | 4 | 0 | 4 | 0 | 0 | 8 | 0 % | 100 % |
 | E4 | 11 | 4 | 5 | 1 | 1 | 0 | 36 % | 81 % |
@@ -45,14 +45,14 @@ A share counts stories, not days of work. Dropped stories are left out of it.
 | E33 | 11 | 6 | 4 | 0 | 1 | 1 | 54 % | 90 % |
 | E34 | 4 | 2 | 2 | 0 | 0 | 0 | 50 % | 100 % |
 | E35 | 4 | 0 | 0 | 0 | 4 | 0 | 0 % | 0 % |
-| E36 | 44 | 4 | 25 | 11 | 4 | 0 | 9 % | 65 % |
+| E36 | 42 | 4 | 25 | 11 | 2 | 2 | 9 % | 69 % |
 | E37 | 22 | 0 | 1 | 18 | 3 | 0 | 0 % | 4 % |
 | E38 | 12 | 1 | 9 | 1 | 1 | 0 | 8 % | 83 % |
 | E39 | 14 | 2 | 8 | 2 | 2 | 0 | 14 % | 71 % |
-| M-WEB | 61 | 31 | 30 | 0 | 0 | 0 | 50 % | 100 % |
-| All | 385 | 69 | 210 | 52 | 54 | 23 | 17 % | 72 % |
+| M-WEB | 61 | 32 | 29 | 0 | 0 | 0 | 52 % | 100 % |
+| All | 383 | 70 | 209 | 52 | 52 | 25 | 18 % | 72 % |
 
-## Issues that can be closed (59)
+## Issues that can be closed (61)
 
 Every criterion is met on `main`, or a recorded decision moved or changed it.
 `uv run python scripts/story_register.py close` prints the commands and
@@ -116,8 +116,10 @@ closes them.
 | S34.1 | [#675](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/675) | Shard-ready rules | core-service#436 added docs/shard-ready-rules.md and make shard-rules, a CI check for tenant_id in keys and for joins across tenants. |
 | S34.3 | [#677](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/677) | Citus CI guard | The workflow citus-guard.yml distributes the migrated tables on Citus with PostgreSQL 18 and proves that broken tables fail. |
 | S36.29 | [#711](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/711) | RBAC least-privilege gate | PT015 pins the rights of the pinned add-ons, and GR001 asks for a recorded reason for wildcards, cluster-wide rights and secret reads (#924). |
+| S36.33 | [#715](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/715) | Pulumi runner image moves to GHCR | The owner accepted on 2026-12-27 to drop it: there is no runner image any more (release-charts-status.md#decisions-of-the-owner). |
 | S36.35 | [#717](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/717) | Platform security baseline document and checklist | docs/platform-security-baseline.md, the checklist in the pull request template and the check for a removed control are on main (#924). |
 | S36.38 | [#720](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/720) | Argo CD health, sync and drift alerts | The Argo CD alerts and their unit tests are on main and on in test and prod (#924). |
+| S36.41 | [#723](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/723) | Reviewer gate on prod promotion | The owner accepted on 2026-12-27 to drop it: promotion to prod stays automatic (release-charts-status.md#decisions-of-the-owner). |
 | S39.8 | [#768](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/768) | GitHub secrets and variables as code | pulumi/state-backend writes secrets and variables; bootstrap-infrastructure#898 removed the old projects; the owner accepted no import (decision 10c). |
 | S39.10 | [#770](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/770) | Idempotence gate and nightly drift check | bootstrap-infrastructure#805, #827 and #830: preview again after each apply, nightly drift check with issues, and a gap issue for a missed run; tests use real previews. |
 
@@ -127,7 +129,7 @@ Nothing is dropped until the owner says so. After a yes, write the
 decision and its date into `evidence`, empty `missing` and `proposeDrop`, and
 write the pages again. `close` then lists the issue.
 
-### The whole story (10)
+### The whole story (8)
 
 Set the state to `dropped` and link the decision in `dropRecords` of
 `phase-gates.json`. A row of the parity matrix that then rests on a dropped
@@ -141,8 +143,6 @@ story needs the same link in `parityExceptions`.
 | S32.5 | [#661](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/661) | Export, import and dual-read tooling | No live data exists and every database starts empty (owner decision 2026-12-12, ADR-47). docs/security-blockers.md recommends to close it after the seed-data criterion is dropped. The third criterion, a run on seed data, needs an explicit yes of the owner. |
 | S33.11 | [#673](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/673) | Export tool and dual-read verifier | No live data exists (owner decision 2026-12-12, ADR-47), and user-service is in Rust with sqlx since user-service#622, so there is no old store to read. The third criterion, a run on seed data, needs an explicit yes of the owner. |
 | S36.20 | [#702](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/702) | Frontend pull-request previews in test | #926 proposes it: previews need unsigned images, a wildcard host and looser tree checks on one small test server. Reviewers lose the preview link; #926 names a static export on its own host as a cheaper way, which has no story yet. Matrix rows PM-158 and PM-159 then need an exception. |
-| S36.33 | [#715](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/715) | Pulumi runner image moves to GHCR | It exists only to remove ECR. The AWS accounts are gone and no workflow uses a private image from ECR. Its check that refuses a reference to ECR goes too; Redis of Argo CD still comes from ecr-public.aws.com. Matrix row PM-204 then needs an exception. |
-| S36.41 | [#723](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/723) | Reviewer gate on prod promotion | It wants a reviewer for each prod release of user-service and api-gateway-service. The owner chose the automatic promotion of website and CRM, and nothing here brings a gate back. |
 | S37.9 | [#735](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/735) | Optional GET-only mirroring for static frontends (capability check) | The Gateway API plugin ignores `setMirrorRoute`, so a chart that uses it looks right and does nothing. The smoke test and deployed-verify.yml ask the canary before the first visitor. |
 | S37.14 | [#740](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/740) | Version-level A/B for the frontends (cookie-keyed canary route) | #927 proposes it: experiments with flags cover the need of the frontends. The flag relay is still in an open pull request, so decide after its merge. Matrix row PM-269 then needs an exception. |
 
@@ -159,12 +159,11 @@ The main part is merged. Set the state to `done`.
 | S33.1 | [#663](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/663) | Behaviour-pinning tests before the move | Void as written: user-service is in Rust with sqlx since user-service#622, so there is no Doctrine code to move. The kept feature files protect the behaviour. |
 | S33.5 | [#667](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/667) | League OAuth persistence adapters ported | Void as written: user-service is in Rust with sqlx since user-service#622, so there is no Doctrine code to move. The two behaviours of the criteria are tested in Rust. |
 
-## Closed on GitHub, but not finished (3)
+## Closed on GitHub, but not finished (2)
 
 Open these issues again, or decide about the rest.
 
 | Story | Issue | Title | Missing |
 | --- | --- | --- | --- |
-| S1.8 | [#389](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/389) | Pinned k3s through cloud-init and the idempotent first-boot script | Upgrades only through the upgrade controller: main has none, and #924 proposes to do without it. Amend this story together with S4.5. |
 | S38.3 | [#751](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/751) | Cloudflare Tunnel, Access and the host-level admin tunnel | Stop of one connector (owner step 16) and the VNC break-glass drill (step 15); issue 751 is closed already. |
 | S38.5 | [#753](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/753) | Shared-cluster isolation: quotas, priority and NetworkPolicy | No test shows that test pods go first when memory runs out, and docs/platform-tenancy.md names a case where they do not. An owner line or a test settles it. |

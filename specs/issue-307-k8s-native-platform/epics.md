@@ -1573,6 +1573,8 @@ As an SRE, I want system-upgrade-controller Plans (rehearsal cluster first, main
 - **Given** a Plan merged for the rehearsal cluster, **When** the main cluster is queued, **Then** the main-cluster Plan waits two weeks and records the snapshot id
 - **Given** the pinned minor older than 90 days, **When** CI runs, **Then** it fails
 
+- Amended, 2026-12-27 (S4.5, #423): no upgrade controller. The runbook and the record of `scripts/k3s_upgrades.py` keep the order, the two weeks and the snapshot.
+
 **Verification:** Plan render tests; age check unit tests
 
 **Depends on:** S4.2
@@ -1589,6 +1591,8 @@ As a release manager, I want the root Applications of test to track `main` and o
 
 - **Given** a merged bump, **When** test syncs, **Then** the revision appears in test and prod stays on `deploy/prod`
 - **Given** a bump without a soak record, **When** the prod ref move is requested, **Then** the template check fails
+
+- Amended, 2026-12-27 (S4.6, #424): prod stays on `main` for now. The owner looks again before the first service with data runs in prod.
 
 **Verification:** Root Application render test; template lint
 
@@ -2287,6 +2291,7 @@ As a security reviewer, I want a required workflow that checks the author is the
 - **Given** a service chart that renders 2 or more replicas without a PodDisruptionBudget, **When** `service-ci.yml` renders it, **Then** the render-time PDB check fails (FR-37)
 
 - Amended, 2026-12-22 (S8.3, #459): for M-WEB `service-ci.yml` holds only the release-PR shape check. The App is `vilna-release`, not the org App. The kill shape comes with the flags (S19), and the PodDisruptionBudget check with the first service that needs it: the library chart renders the budget itself. The placeholder of a new service may be added by a person. The rulesets are proposed in `docs/service-release.md` and set by the owner.
+- Amended, 2026-12-27 (S8.3, #459): the check of a kill judges its content, not who made the commits, because it can only switch flags off.
 
 **Verification:** Workflow tests on fixture PRs (including a kill PR of the allowed shape that passes, and kill PRs that enable a flag, set another variant or touch another file that fail, and a fixture with a human commit pushed onto an App PR branch that fails); ruleset export
 
