@@ -44,3 +44,8 @@ probes:
     - {name: website, url: "https://vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
     - {name: website-www, url: "https://www.vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
     - {name: app, url: "https://app.vilnacrmtest.com/", contains: app-runtime-config}
+# The stores that must run (docs/observability.md, "Kafka and Valkey").
+messaging:
+  - {namespace: kafka-test, name: kafka, replicas: 1, minReady: 1}
+  - {namespace: valkey-test, name: valkey, replicas: 1, minReady: 1}
+  - {namespace: valkey-test, name: valkey-history, replicas: 1, minReady: 1}
