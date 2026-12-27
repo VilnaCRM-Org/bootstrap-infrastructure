@@ -208,7 +208,8 @@ First in test, then in prod. Each step is a pull request of its own, after the r
 
 1. **Owner decides** that the names and values of all flags may be public, and that visitors choose their own user key. A
    visitor can ask again with another key and so shift the numbers of an experiment. Experiments that must be exact
-   need the server of the page to ask.
+   need the server of the page to ask. A key that is no hash also reaches the log of the relay, and with the
+   [flag events](flag-events.md) on, anybody can so keep the alert `FlagEventsUnreadable` firing.
 2. Set `namespaces.flags-public.enabled: true` in `platform/addons/namespaces/values-<env>.yaml`.
 3. Add `flags-public` to the list `routes` in `platform/addons/admission-policies/values.yaml`. The cluster then
    refuses every Secret in this namespace, which Traefik can read. `test_platform_admission.py` and the tests of that chart
