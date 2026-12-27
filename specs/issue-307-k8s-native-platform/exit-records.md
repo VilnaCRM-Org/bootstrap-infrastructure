@@ -155,7 +155,7 @@ after the stories of the last column:
 | Row | Capability | Verdict | Still open |
 | --- | --- | --- | --- |
 | PM-63 | Cutover and fallback: CloudFront stack stays as rollback for 14 days then destroyed [CRM-P-57] | accepted exception (S0.13) | S18.6, S19.6 |
-| PM-73 | Human approval gate before production change [US-P-36] | weaker, fixed by S36.41 |  |
+| PM-73 | Human approval gate before production change [US-P-36] | accepted exception: S36.41 dropped by the owner on 2026-12-27 |  |
 | PM-77 | Replica count, spread and autoscaling [GW-P-35] | weaker, fixed by S16.16, S16.17; residual accepted exception (P-D7, owner budget decision, verified by S36.44 and signed in S0.13) | S16.16, S16.17 |
 | PM-114 | DNS failover and health [WEB-P-46] | weaker, fixed by S36.12; residual accepted exception (P-D7, owner budget decision, verified by S36.44 and signed in S0.13) | S36.12 |
 | PM-116 | Public entry, health-based failover and drain [GW-P-26] | weaker; drain is delivered by S16.9 and S7.12, routing to a healthy tunnel connector by S3.7 and S1.11; health-based failover between sites is not delivered and is an accepted exception (P-D7, verified by S36.44 and signed in S0.13) | S16.9, S7.12, S3.7, S1.11 |

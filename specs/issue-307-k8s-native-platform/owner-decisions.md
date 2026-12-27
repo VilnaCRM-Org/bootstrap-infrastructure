@@ -7,12 +7,15 @@ They replace what older pages of this folder say. The earlier decisions are in t
 
 **The owner alone keeps the recovery keys.** The plan asked for two persons (FR-38, NFR-12, H7).
 
-- **Accepted risk:** when the owner is not available, or has lost the key and its passphrases, **nobody can restore**: not the Pulumi
+- **Accepted risk:** when the owner is not available, or has lost the key and its passphrases, **nobody can restore** (R65): not the Pulumi
   state from R2, not the sealing keys, and so no sealed secret on a new cluster.
-- **Recommended against it:** two offline copies of each key file and each bundle, on two media in two different places, and the
+- **To make this less likely:** two offline copies of each key file and each bundle, on two media in two different places, and the
   passphrases on paper, apart from both. This helps against a fire or a broken disk, not against the absence of the owner.
 - **Way back:** a second person can be added at any time with a pull request ([Custody](../../docs/custody.md#a-second-custodian)). Only
   copies written after it open for that person.
+
+**Not decided:** FR-72 and the risks R14 and R66 also ask that two people hold the recovery codes of the accounts (Contabo, Cloudflare,
+GitHub, Pulumi) and the root tokens. The answer of the owner was about the recovery keys, so these texts stay until the owner says otherwise.
 
 ## Dropped stories
 
@@ -33,7 +36,8 @@ this migration.
 
 ## Backups of the databases
 
-Only open-source and efficient tools. **Barman stays**, as the plugin of CloudNativePG ([Databases](../../docs/databases.md)).
+Only open-source and efficient tools. **Barman stays**, as the plugin of CloudNativePG ([Databases](../../docs/databases.md)); pgBackRest is
+not used. This closes S31.5 and OQ-PLUGIN. Barman is written in Python, so it is a recorded exception from the language policy, as ADR-3 asks.
 
 ## Drills on test: proposed, not confirmed
 

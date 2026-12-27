@@ -65,8 +65,10 @@ A custodian can read every secret of the clusters. To add a person who may, writ
 
 - **The sealing key is lost:** `escrow-open` writes a new offline bundle. Then
   [store it again](cluster-secrets.md#owner-commands) for the reinstall. The new cluster opens the old sealed secrets.
-- **A custodian changes, or a key is lost or seen by others:** a new pull request with the new key. The old copies still open with the old key, so rotate the passphrase and the
-  sealing keys ([rotation](cluster-secrets.md#rotation)).
+- **The key of the custodian is lost,** both copies: nobody can open the copies in R2 any more. At once, while GitHub and the offline bundles
+  still exist: a new key by pull request, a new run of the backup, and `escrow-put --again` for each sealing key.
+- **A key was seen by others, or a custodian changes:** a new pull request with the new key. The old copies still open with the old key, so rotate
+  the passphrase and the sealing keys ([rotation](cluster-secrets.md#rotation)).
 
 ## What is proven
 

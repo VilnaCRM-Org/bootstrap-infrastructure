@@ -22,8 +22,7 @@ a date for it. The label is `enhancement`. Write the number into the table.
 | 7   | `core-service`          | not opened                                                            |
 | 8   | `notification-service`  | not opened. Only its owning session writes it, after S17.1 (#558)     |
 
-**Gate (T37.22.4) waits.** The gate script of S0.8 (#376) does not exist, so nothing lists a missing bundle yet. When it is built, the P2 gate reads the
-table above and names each repository without a recorded adoption.
+**Gate (T37.22.4).** `scripts/phase_gate.py phase P2` names each repository without a recorded adoption. The links stand in `phase-gates.json`.
 
 ## Comment for the tracker (#312)
 

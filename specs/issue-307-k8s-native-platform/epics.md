@@ -119,6 +119,8 @@ Planning assumptions:
 | E38  | Hosting on Contabo: provider guards, Cloudflare path, R2 backups, rehearsal node and acceptance tests | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E0, E1, E2, E3, E4, E5, E22, E27, E29, E30                                                     | FR-104 to FR-112, NFR-39 to NFR-42                                                                                      | `not yet opened - a maintainer opens it`          | 12      |
 | E39  | Greenfield build: one pipeline from empty Contabo and Cloudflare accounts to a serving cluster        | `bootstrap-infrastructure` | P1 (stories in P0, P1, P2, P3) | E1, E3, E14, E22, E30, E36, E38 (interleaved with E1 and E3; see PA2)                          | FR-113 to FR-124, NFR-43 to NFR-46 (and FR-6, FR-23, NFR-10, NFR-16 through the amended stories)                        | `not yet opened - a maintainer opens it`          | 14      |
 
+The owner dropped S36.33, S36.41, S37.14 and E35 on 2026-12-27 ([decisions](owner-decisions.md)); the totals here are those of the plan before that.
+
 Totals: 40 epics, 408 stories of which 22 are superseded (greenfield, ADR-47) and carry no work, 386 active stories, 952 planned engineer-days (the greenfield round adds E39 with 14 stories and 33 engineer-days and supersedes 22 stories of 53 engineer-days; the hosting round added E38 with 12 stories and 30 engineer-days).
 
 Milestone M-WEB (PA9): 60 stories and 124 engineer-days, 12 of them human-only
@@ -921,6 +923,7 @@ As an SRE, I want cloud-init user data that installs the pinned k3s (secrets enc
 - **Given** the user data, **When** it is scanned, **Then** it holds no plaintext secret, only a presigned R2 URL that expires within 1 hour and points to a per-node bootstrap object that the first-boot script deletes
 - **Given** the first server reinstalled, **When** cloud-init runs, **Then** it joins the existing cluster with `--server` and the current cluster version, and never runs `--cluster-init`
 - **Given** a change of the user data or the image id in code, **When** the preview runs, **Then** no server is replaced (`ignoreChanges` on `userData` and `imageId`) and upgrades go only through the system-upgrade-controller
+- Amended on 2026-12-26 by the owner: upgrades go by the runbook and its record, without the system-upgrade-controller
 - **Given** a reinstall after the first boot, **When** the reinstall script runs, **Then** it mints a new URL and bootstrap object and the node joins with the current version
 - **Given** the rehearsal node reinstalled, **When** the reinstall script runs, **Then** it starts a new one-node cluster and does not try to join
 - **Given** the main nodes built for M-WEB before the rehearsal server exists

@@ -153,8 +153,7 @@ python3 -I scripts/platform_tree.py bootstrap \
   It installs the pinned helm and kubectl, runs `bootstrap`, then waits for
   `root` and `argocd` as described above. Runbook:
   [k3s node bootstrap](k3s-node-bootstrap.md).
-- Upgrade seam: `pulumi/clusters/k3s-pin.json` is the only k3s version source. A
-  later system-upgrade-controller Plan reads it. The reinstall plan
+- Upgrade seam: `pulumi/clusters/k3s-pin.json` is the only k3s version source. The reinstall plan
   (RI016) refuses a join when the pin differs from the version of a peer: that of its
   newest verified done report, or a newer one that is done in
   [`platform/k3s-upgrades.yaml`](k3s-upgrades.md).

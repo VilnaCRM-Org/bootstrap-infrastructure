@@ -4,7 +4,7 @@ Issue [#642](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/642
 weeks of waiting, then prod, one server at a time. One step is at most one minor version.
 
 The system-upgrade-controller of [#423](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/423) is not in the
-platform yet. Until then `scripts/k3s_node_ops.py upgrade` does the work of its Plan on one server: it checks the
+platform, and the owner accepted that on 2026-12-26. `scripts/k3s_node_ops.py upgrade` does the work on one server: it checks the
 checksum of the download, takes a snapshot, keeps the old binary, replaces k3s, restarts it and waits until the node is
 `Ready` with the new version. Running pods keep running during the restart of k3s.
 
@@ -129,8 +129,8 @@ you had not upgraded keeps its binary; one whose kept binary has another version
 `pre-upgrade-<old version>-<node>-<unix time>` of the first server that you upgraded. **Everything that changed in the
 cluster after that snapshot is lost.** Argo CD brings back what is in git.
 
-Then revert the pull request of section 1, and take `prod.done` of the new version out of the record if it is there. Otherwise the
-plan believes that the servers still run the new version.
+Then revert the pull request of section 1, and take the whole `prod` of the new version out of the record **in the same pull request**.
+Otherwise the plan believes that the servers run the new version as soon as the pin is raised again.
 
 ## Known limit: joins after an upgrade
 

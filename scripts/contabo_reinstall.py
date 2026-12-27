@@ -1040,7 +1040,7 @@ def _rebuild_init_findings(
 def _running_version(inputs: PlanInputs, peer: str) -> str:
     """Return the k3s version of a verified peer: its done report or a later upgrade."""
     reported = str(inputs.done_reports[peer]["k3sVersion"])
-    return k3s_upgrades.running(inputs.root, reported)
+    return k3s_upgrades.running(inputs.root, reported, _utc_now().date())
 
 
 def _k3s_version(root: Path) -> str | None:

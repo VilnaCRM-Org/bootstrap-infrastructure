@@ -189,7 +189,11 @@ def _prod_step(before: Upgrade, item: Upgrade, day: date) -> str:
     if before.prod and day < before.prod:
         return f"prod would get it before {before.text}"
     step = _step_problem(before, item)
-    return f"prod {step}" if step else ""
+    if step:
+        return f"prod {step}"
+    if before.prod and (before.done is None or day < before.done):
+        return f"prod must first be done with {before.text}"
+    return ""
 
 
 def _own_problems(item: Upgrade, today: date) -> list[str]:
@@ -243,12 +247,14 @@ def may_start(root: Path, version: str, today: date) -> str:
         if item.version == wanted:
             broken = order_problems(state, today)
             step = _prod_step(on_prod, item, today)
+            if item.done:
+                return "the record says that prod is done with it: take prod.done out"
             return broken[0] if broken else step or _prod_gap(item, today)
         on_prod = item if item.prod else on_prod
     return f"{RECORD} has no entry for {version}"
 
 
-def running(root: Path, reported: str) -> str:
+def running(root: Path, reported: str, today: date) -> str:
     """Return the version of a prod server whose last boot report says ``reported``.
 
     An upgrade writes no boot report. So a newer version counts when the record says
@@ -259,7 +265,7 @@ def running(root: Path, reported: str) -> str:
         newest, text = parse_version(reported), reported
     except RecordError:
         return reported
-    if order_problems(state, date.max):
+    if order_problems(state, today):
         return reported
     for item in state.upgrades:
         if item.done and item.version > newest:

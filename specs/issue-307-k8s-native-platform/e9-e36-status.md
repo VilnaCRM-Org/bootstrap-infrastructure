@@ -7,7 +7,8 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 
 - **Done**: the code is in this repository. "Not live" says what a person still has to do.
 - **Needed now**: protects the live website and is not finished.
-- **Waits**: for the service, story or person named in the last column.
+- **Waits**: for the service, story or person named in the last column. For S9.3, S36.1 to S36.3, S36.5, S36.8, S36.15, S36.16, S36.32 and
+  S36.44 the code came later, off, with #948: see [owner lists](owner-lists.md), the [edge and logs](edge-logs-status.md) and the [test gates](e36-test-gates-status.md).
 - **Later**: nothing blocks it, and it protects no visitor today.
 
 ## E9 Observability

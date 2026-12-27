@@ -10,7 +10,7 @@ Everything that would change a running cluster is off or is only a file. The own
 
 | Story | State | Evidence and what is open |
 | --- | --- | --- |
-| S4.5 (#423) k3s upgrades | Part | `scripts/k3s_upgrades.py` and `platform/k3s-upgrades.yaml`: two weeks between test and prod, the snapshot, one minor at a time, and the age of 90 days, checked when one of its files changes ([guide](../../docs/k3s-upgrades.md)). Open: the age only warns in CI, because the rule is broken today; and there are no Plans, see decision 2 |
+| S4.5 (#423) k3s upgrades | Part | `scripts/k3s_upgrades.py` and `platform/k3s-upgrades.yaml`: two weeks between test and prod, the snapshot, one minor at a time, and the age of 90 days, checked when one of its files changes ([guide](../../docs/k3s-upgrades.md)). Open: the age only warns in CI, because the rule is broken today; and there are no Plans, by decision 2 |
 | S4.6 (#424) `main` and `deploy/prod` | Part, off | `platform_promotion.py check-record` refuses a bump without a soak record, and `render` prints what prod would change ([guide](../../docs/platform-promotion.md)). Both clusters stay on `main`, see decision 3 |
 | S4.7 (#425) Licences and languages | Done | Languages in `charts/vilna-platform/licences.yaml`; PB006 refuses a language without a reason, PB010 an old [page](../../docs/platform-components.md) |
 | S4.8 (#426) Exemption register | Done | `platform/addon-exemptions.yaml` and `scripts/addon_exemptions.py`. The policy fixtures of `platform_admission.py` admit an add-on pod that breaks each rule that the register may name, and refuse the same in a service namespace; the three new ones were tried on k3s 1.34. Every rendered add-on runs as non-root with a read-only root; only Argo CD has no CPU and memory requests. An image by tag was refused before (`platform_versions.py`). Not seen: pods that an operator creates |
@@ -34,7 +34,7 @@ Everything that would change a running cluster is off or is only a file. The own
 1. **Kubernetes 1.34 has no support since 2026-10-27.** Recommended: upgrade test to 1.35 now, and prod
    14 days later, then 1.36 and 1.37 the same way. After that the age check can fail in CI.
 2. **No upgrade controller (S4.5).** Recommended: change the story to the runbook and the record. The
-   controller needs a privileged pod with the root of each host, for four servers.
+   controller needs a privileged pod with the root of each host, for four servers. **Accepted on 2026-12-26.**
 3. **Prod on `deploy/prod` or on `main` (S4.6, S8.10).** Recommended: stay on `main`, and look again
    before the first service with data runs in prod.
 4. **CPU and memory requests for Argo CD (S4.8).** Recommended: yes, in a pull request of its own,

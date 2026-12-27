@@ -118,7 +118,7 @@ twelve issues are open on 2026-12-23.
 | S26.4 | #626 | Envoy Gateway matrix | to be recorded by the owner | to be recorded by the owner |
 | S28.5 | #637 | E28 spike record | to be recorded by the owner | to be recorded by the owner |
 | S30.5 | #650 | Platform memory measurement | to be recorded by the owner | to be recorded by the owner |
-| S31.5 | #656 | E31 decision record | to be recorded by the owner | to be recorded by the owner |
+| S31.5 | #656 | E31 decision record | Barman ([decision](../specs/issue-307-k8s-native-platform/owner-decisions.md#backups-of-the-databases)) | Kravalg, 2026-12-27 |
 | S39.1 | #761 | Register of old ids and AWS sweep | to be recorded by the owner | to be recorded by the owner |
 | S39.5 | #765 | Mail relay and outbound port check, with the commands in [Mail relay](mail-relay.md#record) | to be recorded by the owner | to be recorded by the owner |
 

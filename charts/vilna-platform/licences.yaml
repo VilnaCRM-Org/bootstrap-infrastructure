@@ -56,6 +56,7 @@ charts:
 # docs/platform-components.md is written from this file by `platform_bundle.py table`.
 languages:
   Go:
+    - docker.io/danielqsj/kafka-exporter
     - quay.io/argoproj/argocd
     - quay.io/argoproj/argo-rollouts
     - quay.io/jetstack/cert-manager-controller

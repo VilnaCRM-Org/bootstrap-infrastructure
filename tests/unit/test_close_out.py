@@ -291,7 +291,7 @@ def test_an_open_entry_and_an_unused_one_are_findings(tmp_path: Path) -> None:
 OWN_IDENTITY = (
     "iam-control and iam-gateway",
     "read-iam-valkey, iam_runtime",
-    "iam.events.v1",
+    "iam.events.v1, iam.policy.state.v1 and iam-database-ca",
     "the users iam-*",
 )
 
@@ -302,6 +302,13 @@ def test_our_own_identity_service_is_no_mention_and_hides_none(own: str) -> None
     assert close_out.REFERENCE.search(own) is None
     for more in ("an IAM role", "iam-role", "iam_role", "iam:PassRole", "KMS", "AWS"):
         assert close_out.REFERENCE.search(f"{own} and {more}"), more
+
+
+@pytest.mark.parametrize(
+    "text", ["--enable-iam-database-authentication", "iam.PolicyDocument()"]
+)
+def test_a_name_of_aws_iam_is_a_mention(text: str) -> None:
+    assert close_out.REFERENCE.search(text)
 
 
 @pytest.mark.parametrize(("limit", "code"), [(2, 0), (1, 1), (None, 1)])
