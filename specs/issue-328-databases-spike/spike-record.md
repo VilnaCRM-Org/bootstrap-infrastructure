@@ -10,8 +10,8 @@
 ## Result
 
 1. **CloudNativePG 1.31 with PostgreSQL 19.0 passes every case of E25 that this repository
-   decides.** The services are not all on PostgreSQL 19 yet (S25.5). Prod still waits for
-   19.1 by the rule of the plan.
+   decides.** The services are not all on PostgreSQL 19 yet (S25.5). Prod no longer waits
+   for 19.1: the owner decided on 2026-12-27 that it starts on 19.0.
 2. **The pgBackRest plugin fails on PostgreSQL 19.** Both published sidecar images refuse the
    server version. It works on PostgreSQL 18.
 3. **The Barman Cloud plugin passes on PostgreSQL 19**, including a restore to a timestamp.
@@ -197,7 +197,7 @@ minute when the store is unreachable. The alert fires after 5 to 6 minutes.
 | Decision | Recommendation |
 | --- | --- |
 | Backup plugin (S31.5) | Barman Cloud. It adds a Python program (barman-cloud) to the sidecar, so the language policy (NFR-32) needs an exception, as S31.4 foresees. pgBackRest leaves the component table. On 2026-12-27 the owner asked for open source only. Barman is: GPL-3.0-only, and the plugin around it Apache-2.0. So Barman stays |
-| PostgreSQL in prod (S2.9) | 19.1 when it is out, else 18.7. 19.0 does not render in prod |
+| PostgreSQL in prod (S2.9) | **Decided by the owner on 2026-12-27:** the newest release of 19, from the start. That is 19.0 now, and 19.1 when it is out. Before, the recommendation was to wait for 19.1 or to start on 18.7. What the owner accepts: [PostgreSQL 19 in prod](../../docs/databases.md#postgresql-19-in-prod) |
 | Kubernetes version | CloudNativePG 1.31 supports 1.35 to 1.37 and lists 1.34 as tested only. Nothing failed on 1.34; plan the k3s update before prod data moves |
 
 ## What the plan says and what is true now

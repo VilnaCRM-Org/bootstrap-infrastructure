@@ -38,11 +38,7 @@ ACTIVE_QUERIES = 16
 # The oldest PostgreSQL and operator that a service or a cluster may use (S25.5).
 MIN_MAJOR = 19
 MIN_OPERATOR = (1, 31)
-# Prod may start on 18 while 19 has no second release (docs/databases.md). Then its
-# values name 18, and the pin of it stays for a restore.
-FALLBACK_MAJOR = 18
-FALLBACK_FILES = frozenset({ADDON / "values-prod.yaml", Path("platform/versions.yaml")})
-# Render tests of the fallback; nothing in them runs.
+# Render tests of an upgrade from 18; nothing in them runs.
 RENDER_TESTS = ADDON / "tests"
 # Tools and dependencies.
 SKIPPED_FOLDERS = frozenset(
@@ -266,13 +262,12 @@ def version_problems(root: Path) -> tuple[int, list[str]]:
     """The number of images of PostgreSQL in a checkout, and what is too old."""
     count, found = 0, []
     for file in image_files(root):
-        allowed = {FALLBACK_MAJOR} if file in FALLBACK_FILES else set()
         for line, image, version in images((root / file).read_text(encoding="utf-8")):
             count += 1
             where = f"{file}:{line}: {image}"
             if version is None:
                 found.append(f"{where} does not say its major version of PostgreSQL")
-            elif version < MIN_MAJOR and version not in allowed:
+            elif version < MIN_MAJOR:
                 found.append(f"{where} is older than PostgreSQL {MIN_MAJOR}")
     return count, found
 

@@ -276,19 +276,16 @@ def test_an_old_or_unknown_version_of_a_service_fails(
     ]
 
 
-def test_only_prod_may_fall_back_and_only_to_18(tmp_path: Path) -> None:
-    image = "repository: x.io/postgresql\ntag: {}.7-1\n"
-    allowed = checkout(tmp_path / "a", {str(f): "" for f in pd.FALLBACK_FILES})
-    for file in pd.FALLBACK_FILES:
-        (allowed / file).write_text(image.format(18), encoding="utf-8")
-    assert pd.version_problems(allowed) == (2, [])
-    for file in pd.FALLBACK_FILES:
-        (allowed / file).write_text(image.format(17), encoding="utf-8")
-    assert len(pd.version_problems(allowed)[1]) == 2
-    files = {f"{pd.ADDON}/values-test.yaml": image.format(18)}
-    files[f"{pd.RENDER_TESTS}/databases_test.yaml"] = image.format(18)
-    count, problems = pd.version_problems(checkout(tmp_path / "b", files))
-    assert (count, len(problems)) == (1, 1)
+def test_nothing_of_this_repository_may_name_18_but_the_render_tests(
+    tmp_path: Path,
+) -> None:
+    image = "repository: x.io/postgresql\ntag: 18.7-1\n"
+    names = [f"{pd.ADDON}/values-{env}.yaml" for env in ("test", "prod")]
+    names += ["platform/versions.yaml", f"{pd.RENDER_TESTS}/databases_test.yaml"]
+    count, problems = pd.version_problems(
+        checkout(tmp_path, dict.fromkeys(names, image))
+    )
+    assert (count, len(problems)) == (3, 3)
 
 
 @pytest.mark.parametrize("tag", ["1.30.4@sha256:aa", "main"])

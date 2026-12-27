@@ -237,10 +237,44 @@ condition `ContinuousArchiving` stays `True`, so neither can carry the alert.
 
 ## PostgreSQL 19 in prod
 
-The plan lets prod start on PostgreSQL 19 only when 19.1 is out and CloudNativePG 1.31 is
-stable. On 2026-12-24 the second is true and the first is not: 19.0 is the only release. The
-chart enforces it: a tag `X.0-...` renders only with `cluster.allowFirstRelease: true`, which
-test and local have and prod does not.
+**Test and prod start on the newest release of PostgreSQL 19.** The owner decided this on
+2026-12-27: "Let's use the latest PostgreSQL as we can but starting from PostgreSQL 19". Today that
+is 19.0. It replaces the rule of the plan that prod waits for 19.1. PostgreSQL 18 is no longer a
+way to start.
+
+**What the owner accepts with a first release:**
+
+- 19.0 has run in few places. Errors that others find in the first months are repaired in 19.1 and
+  later, not before. Such an error can cost data or give a wrong answer without any message.
+- There is no way back to 18: no server of 18 reads the data of 19. The only way back is a restore
+  into another 19.
+- The drills cover our own use, not every feature: TLS, roles, the Pooler, a restore, a failover.
+
+**What lowers the risk:**
+
+- The [restore drill](runbooks/postgres-restore.md) passes in test before the first prod data.
+- Prod has backups from the first day: without them the cluster does not render. The first base
+  backup is completed before a service writes.
+- Checksums find damaged pages, and a commit waits for a second server.
+- Update to 19.1 soon after its release.
+
+**The update to 19.1** changes files of the server only. It needs no `pg_upgrade`, and the
+archive stays `pg-19`:
+
+1. Read the release notes of 19.1. Some minor releases ask for a step after the update, such as
+   `REINDEX`.
+2. One pull request with the new tag and digest in `values.yaml` and in `platform/versions.yaml`.
+   Set `cluster.allowFirstRelease` back to `false` in every environment in the same change. The
+   [drills](#drills) run with the new image there.
+3. Both clusters update with this one merge, because `platform/versions.yaml` allows one pin per
+   major version. So before it a restore drill must pass with the new image on a throwaway cluster;
+   the drills of the pull request do not cover backups.
+4. The operator updates the standbys first and then the primary. The pod of the primary starts
+   again without a switchover, so every environment is without a primary until then. Plan some
+   minutes: a server that does not have the image yet must first load it.
+
+The switch does not know which major version it was meant for. While it is `true`, 20.0 would render
+too, so step 2 must not be forgotten. After it a tag `X.0-...` is refused again.
 
 A second check covers the other files that name an image, in this repository or in the checkout
 of a service (S25.5):
@@ -251,8 +285,7 @@ uv run python ./scripts/platform_databases.py versions --root .
 
 It reads the YAML files, Dockerfiles and Tiltfiles and fails on an image of PostgreSQL that is
 older than 19 or does not name its major version. In this repository it also fails on an operator
-older than 1.31. A unit test runs it here on every pull request. Only `values-prod.yaml` and the
-pins in `platform/versions.yaml` may name 18, for the fallback below. It does not read `.env`
+older than 1.31. A unit test runs it here on every pull request. It does not read `.env`
 files, shell scripts, `node_modules`, `vendor`, `target` and the folders of tools such as `.venv`.
 A version that comes from a variable or a matrix counts as unknown, so a workflow has to name
 `postgres:19`. This holds for `image:`, `container:`, `uses: docker://` and `FROM`. In other places,
@@ -261,33 +294,9 @@ It does not see `{repository: postgres, tag: 16}` on one line, `newTag` of Kusto
 under another name.
 The services do not run it yet: on 2026-12-24 api-gateway still had 16.
 
-If prod data must move before 19.1, add 18.7 to the `images` of the add-on in
-`platform/versions.yaml`, next to 19 (one pin per major version is allowed), and set in
-`values-prod.yaml`:
-
-```yaml
-cluster:
-  image:
-    tag: 18.7-202612070809-minimal-trixie
-    digest: sha256:549fb90bb0f5ec531b2e26fb3181f94f616e57d3e9661437522f0532860672c9
-```
-
-A later change of the tag to 19 makes the operator run `pg_upgrade` in place; the services are
-down meanwhile ([Upgrade PostgreSQL](runbooks/postgres-upgrade.md)). The chart then writes to a new archive, `pg-19`, and `pg-18` stays as it is:
-
-1. The services stop writing two minutes before the merge
-   ([step 6](runbooks/postgres-upgrade.md#before)), because `pg-18` misses the last seconds.
-2. In the same pull request set `backup.schedule` to about an hour after the merge. Until that
-   base backup is completed, version 19 has nothing to restore from.
-3. A point in time before the upgrade needs the image of 18, whose pin therefore stays in
-   `platform/versions.yaml` as long as `pg-18`. No restore crosses the upgrade.
-4. Nothing expires `pg-18` any more. Delete it by hand after the retention time.
-5. `kubectl get backup` no longer lists the backups of 18. The plugin deletes the `Backup` objects
-   that are not in the new archive. The files in `pg-18` stay, and a restore reads them.
-
-The [drill](../specs/issue-328-databases-spike/drill-record.md) did this with one instance.
-The upgrade lost no row, and both archives could be restored. The newest state of `pg-18` missed
-the one row of the last seconds before the upgrade.
+A later major version is another matter: the operator then runs `pg_upgrade` in place, the services
+are down meanwhile, and the chart writes to a new archive. How that goes, and what the drill from 18
+to 19 showed: [Upgrade PostgreSQL](runbooks/postgres-upgrade.md).
 
 ## Scale-out path
 
@@ -379,8 +388,7 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
 5. When the add-on `api-gateway-secrets` is switched on, make and seal
    `databases.gateway.encryptedPassword` again, together with the copy for that namespace: nobody
    can read the first one.
-6. Accept or reject the backup plugin and the decision rule for PostgreSQL 19 in the spike
-   record.
+6. Accept or reject the backup plugin in the spike record.
 
 ## Switch-on order
 
@@ -396,7 +404,7 @@ Refresh the digests in
 | 0. Sealed Secrets | It is on in test and off in prod. Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
 | 1. Namespace | Done in test. `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with its two pins in `platform/rbac/sealed-secrets.yaml`. The list in the values file of the environment replaces the default, so add to it and take nothing out | Both Applications are Healthy |
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
-| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, an image that is not `19.0`, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
+| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
 | 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
 | 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster (its step 2, `restore.encryptedSseKey`) | The rows of the chosen time |
 | 6. Services | For core-service and user-service, whose namespaces are there, must have no routes (ADR-52), and are open to Sealed Secrets already: rule PT019 refuses a copy for a namespace with routes, for the other environment, or with another type or scope. The `copy` of core-service, after the decision about its second login, together with a new `core.encryptedPassword` ([step 4](#owner-steps)); then the connection of each service in its own chart | Its readiness probe |
@@ -420,7 +428,7 @@ State of 2026-12-27. Nothing here is switched on. Test runs first, through step 
 | 8 | In test: a [restore drill](runbooks/postgres-restore.md) with the key from the escrow, and [`locked-restore`](runbooks/live-drills.md#locked-restore) | Owner | Open. Needs the databases on in test |
 | 9 | The alerts: `{namespace: databases, ports: [9187]}` in `targets` of `observability` in prod, with its pins, together with the cluster. Before that a test alert arrives in Slack | Claude, owner | Open |
 | 10 | The owner accepts the [open risk](#open-risk) and the backup plugin | Owner | Open |
-| 11 | The version of PostgreSQL | Owner | [PostgreSQL 19 in prod](#postgresql-19-in-prod) |
+| 11 | The version of PostgreSQL | Owner | Decided on 2026-12-27: 19.0 now, 19.1 when it is out ([PostgreSQL 19 in prod](#postgresql-19-in-prod)) |
 
 ## Open risk
 
