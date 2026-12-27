@@ -11,16 +11,30 @@ targets:
     ports: [8090]
   - namespace: argo-rollouts-crm
     ports: [8090]
+  - namespace: argo-rollouts-user-service
+    ports: [8090]
   - namespace: cloudflared
     ports: [2000]
+  - namespace: databases
+    ports: [9187]
   - namespace: edge
     ports: [9100]
+  - namespace: user-service-test
+    ports: [9090, 9091]
+# The backend services (docs/backend-launch.md, "Switch on the metrics").
+watch: [user-service-test]
+victoria-metrics-operator:
+  watchNamespaces: [observability, user-service-test]
+workloads: [user-service-test]
 metrics:
   clients:
     - namespace: argo-rollouts
       podLabels:
         app.kubernetes.io/name: argo-rollouts
     - namespace: argo-rollouts-crm
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
+    - namespace: argo-rollouts-user-service
       podLabels:
         app.kubernetes.io/name: argo-rollouts
   retention: 3d
@@ -44,3 +58,8 @@ probes:
     - {name: website, url: "https://vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
     - {name: website-www, url: "https://www.vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
     - {name: app, url: "https://app.vilnacrmtest.com/", contains: app-runtime-config}
+# The stores that must run (docs/observability.md, "Kafka and Valkey").
+messaging:
+  - {namespace: kafka-test, name: kafka, replicas: 1, minReady: 1}
+  - {namespace: valkey-test, name: valkey, replicas: 1, minReady: 1}
+  - {namespace: valkey-test, name: valkey-history, replicas: 1, minReady: 1}

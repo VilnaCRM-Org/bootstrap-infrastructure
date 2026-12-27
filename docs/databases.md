@@ -1,7 +1,7 @@
 # In-cluster databases
 
 One CloudNativePG cluster `pg` per environment holds the databases of all services
-(epic E2). The add-on is `platform/addons/databases`. It is **off in every environment**;
+(epic E2). The add-on is `platform/addons/databases`. It is **on in test and off in prod**;
 the [owner steps](#owner-steps) and the [switch-on order](#switch-on-order) turn it on. The
 measurements behind the settings are in the
 [spike record](../specs/issue-328-databases-spike/spike-record.md).
@@ -185,7 +185,10 @@ gets nothing ([R2 buckets](r2-buckets.md), R2). It does not protect against Clou
 **Without the key no backup can be restored**, so it is in the escrow (owner step 2). Never
 change it in place: old objects would become unreadable. A new key needs a new
 `destinationPath`, and the old key stays in the escrow until the old archive has expired. To
-restore from that archive, make a second ObjectStore with the old key and path.
+restore from that archive, make a second ObjectStore with the old key and path. The chart cannot
+do that yet: its path is fixed. **In test**, where the backups may be lost, a wrong key is
+replaced like this: empty the bucket, merge the new sealed `sse-key`, and take a new base backup.
+Nothing reports a key that differs from the escrow file. Only the restore drill shows it.
 
 The database can delete its own backups, because its token may write to the bucket and the
 bucket has no lock. Before prod data moves, the [locked copy](backup-copy.md) must work, and one
@@ -373,7 +376,8 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    (set -o pipefail; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$ESCROW_DIR/backup-sse-key-test.enc" | kubeseal --raw --scope strict --namespace databases --name backup-s3 --cert sealing-test.crt --from-file=/dev/stdin)
    ```
 
-   Keep two offline copies of the file in two places. Use an own key for prod (`-prod`).
+   Keep two offline copies of the file in two places, for prod before any data moves there. For test
+   one copy is enough to start. Use an own key for prod (`-prod`).
 3. Make the two certificate pairs by which the operator and the plugin know each other. They
    are valid for 10 years and protect nothing outside the namespace:
 
@@ -405,33 +409,48 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
 
 Test completely before prod. **Steps 2 to 4 go together in one pull request**: the order of the
 sync puts the operator before the cluster, and the alerts watch from the first minute. In test
-its open values are marked `OPEN` in `platform/addons/databases/values-test.yaml`. They may be
-committed before, while the add-on is off, but a certificate only together with its key. The other steps are pull requests of their own.
+they are done. The daily check of the buckets does not see these backups yet (step 3, for test
+too). Values may be committed before, while the add-on is off, but a certificate only
+together with its key. The other steps are pull requests of their own.
 Refresh the digests in
 `platform/versions.yaml` each time.
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 0. Sealed Secrets | It is on in test and off in prod. Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
+| 0. Sealed Secrets | It is on in test and prod. Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
 | 1. Namespace | Done in test. `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with its two pins in `platform/rbac/sealed-secrets.yaml`. The list in the values file of the environment replaces the default, so add to it and take nothing out | Both Applications are Healthy |
-| 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
-| 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
-| 4. Alerts | `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with the Role that `local` has in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
+| 2. Operator | Done in test. `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
+| 3. Cluster | Done in test. `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
+| 4. Alerts | Done in test. `{namespace: databases, ports: [9187]}` in `targets` of `observability`, with its two pins in `platform/rbac/observability.yaml` | No alert `MetricsSourceMissing`. Before prod data moves, a test alert must arrive in Slack (step 2 in [Platform tree](platform-tree.md#switch-on-order)) |
 | 5. Restore drill | [Restore PostgreSQL](runbooks/postgres-restore.md) (S2.8, S22.1), with the key from the escrow file, not from the cluster (its step 2, `restore.encryptedSseKey`) | The rows of the chosen time |
 | 6. Services | For core-service and user-service, whose namespaces are there, must have no routes (ADR-52), and are open to Sealed Secrets already: rule PT019 refuses a copy for a namespace with routes, for the other environment, or with another type or scope. The `copy` of core-service, after the decision about its second login, together with a new `core.encryptedPassword` ([step 4](#owner-steps)); then the connection of each service in its own chart | Its readiness probe |
+
+**If the first sync does not end**, look at the SealedSecrets first, then at the pod of the plugin.
+A sync that is running does not take a newer commit. A certificate pair that opens but does not
+fit, for example client and server swapped, lets it run for ever. After the correction is merged,
+end it as in [It never ends](runbooks/stuck-application.md#it-never-ends). A wrong R2 token shows
+only in the alerts of the backups: seal it again, and the archive catches up.
+
+**A new cluster needs an empty path in the bucket.** The plugin refuses to archive into `pg-19/` when files
+of an earlier cluster are there. No backup is made then, and the WAL fills the disk. So after the loss of
+the whole cluster in test, first empty `backups-pg-rehearsal`. In prod never empty the bucket: restore from it
+([Restore PostgreSQL](runbooks/postgres-restore.md)).
+
+**A Healthy Application does not prove a backup.** A quarter of an hour after the switch-on, look into the bucket
+in Cloudflare: `pg-19/wals` and, after the first base backup, `pg-19/base` hold objects.
 
 In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
 tries again every 30 seconds; the message goes away when the login is there.
 
 ## What prod still needs
 
-State of 2026-12-27. Nothing here is switched on. Test runs first, through step 5.
+State of 2026-12-27. The databases of prod are off. Test runs first, through step 5.
 
 | # | What | Who | State |
 | --- | --- | --- | --- |
 | 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
-| 2 | Sealed Secrets on in prod, after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Open |
-| 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Open. As in test |
+| 2 | Sealed Secrets on in prod, only after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Switched on. The check and the record are open until the owner has done them |
+| 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Done |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |
 | 5 | A second CoreDNS pod. Without it the loss of one server can stop the failover ([Failure behaviour](#failure-behaviour)) | Claude, owner merges | Open. k3s brings CoreDNS itself, so this is a change of the cluster, not of an add-on |
 | 6 | The locked copy of the databases: an own locked bucket, a rule that deletes old copies, and `charts/backup-copy` in this add-on. All steps of [Backup copy](backup-copy.md#switch-it-on), from the drill `backup-lock` to the variable `BACKUP_COPY_DATABASES` | Claude, owner | Open. The script and the chart exist |

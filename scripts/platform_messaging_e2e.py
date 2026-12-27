@@ -496,7 +496,8 @@ def policy_drill(run: Run, chart: Path) -> None:
 
     def tracked(item: dict[str, Any]) -> None:
         notes = item["metadata"]["annotations"]
-        notes[TRACKING] = notes[TRACKING].replace("observability", "user-service-kafka")
+        _, _, rest = notes[TRACKING].partition(":")
+        notes[TRACKING] = f"user-service-kafka:{rest}"
 
     edits: dict[str, tuple[dict[str, Any], Callable[[dict[str, Any]], Any]]] = {
         "the grants": (config, lambda item: named(item, "kafka-grants")),
@@ -534,9 +535,18 @@ def policy_drill(run: Run, chart: Path) -> None:
             lambda item: item["roleRef"].update(name="admin"),
         ),
         "unsealing under another name": (unseal[0], lambda item: named(item, "x")),
-        "unsealing in prod": (
+        "unsealing by a service": (unseal[0], tracked),
+        "unsealing in the namespace of test": (
             unseal[0],
-            lambda item: item["metadata"].update(namespace=KAFKA),
+            lambda item: item["metadata"].update(namespace=KAFKA_TEST),
+        ),
+        "unsealing with every right": (
+            unseal[0],
+            lambda item: item["rules"][0].update(verbs=["*"]),
+        ),
+        "unsealing of more kinds": (
+            unseal[0],
+            lambda item: item["rules"][0].update(resources=["secrets", "pods"]),
         ),
     }
     argv = ("apply", "--dry-run=server", "-f", "-")
@@ -585,19 +595,29 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
 
 
 def unseal_objects() -> tuple[dict[str, Any], dict[str, Any]]:
-    """Return the Role and the RoleBinding of Sealed Secrets in ``kafka-test``."""
+    """Return the Role and the RoleBinding of Sealed Secrets in ``kafka``."""
     group = "rbac.authorization.k8s.io"
     name = "sealed-secrets-unseal"
+    rules = [
+        {"apiGroups": [api], "resources": [resource], "verbs": verbs}
+        for api, resource, verbs in (
+            ("", "secrets", ["create", "get", "update"]),
+            ("bitnami.com", "sealedsecrets", ["get", "list", "watch"]),
+            ("bitnami.com", "sealedsecrets/status", ["update"]),
+            ("", "events", ["create", "patch"]),
+            ("", "namespaces", ["get"]),
+        )
+    ]
     account = {"name": "sealed-secrets-controller", "namespace": "sealed-secrets"}
 
     def item(kind: str, **more: Any) -> dict[str, Any]:
-        tracking = f"sealed-secrets:{group}/{kind}:{KAFKA_TEST}/{name}"
-        meta: dict[str, Any] = {"name": name, "namespace": KAFKA_TEST}
+        tracking = f"sealed-secrets:{group}/{kind}:{KAFKA}/{name}"
+        meta: dict[str, Any] = {"name": name, "namespace": KAFKA}
         meta["annotations"] = {TRACKING: tracking}
         return {"apiVersion": f"{group}/v1", "kind": kind, "metadata": meta, **more}
 
     return (
-        item("Role", rules=[]),
+        item("Role", rules=rules),
         item(
             "RoleBinding",
             roleRef={"apiGroup": group, "kind": "Role", "name": name},

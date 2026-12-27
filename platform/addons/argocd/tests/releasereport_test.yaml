@@ -2,10 +2,11 @@ suite: Role of the release report in argocd
 templates:
   - charts/argo-cd/templates/extra-manifests.yaml
 tests:
-  - it: gives the report no right with the values of test
+  - it: gives the report only user-service with the values of test
     values: [../values.yaml, ../values-test.yaml]
+    documentSelector: {path: "$[?(@.kind == 'Role')].metadata.name", value: release-report-reader}
     asserts:
-      - notEqual: {path: metadata.name, value: release-report-reader}
+      - equal: {path: "rules[0].resourceNames", value: [user-service-test]}
   - it: gives the report no right with the values of prod
     values: [../values.yaml, ../values-prod.yaml]
     asserts:

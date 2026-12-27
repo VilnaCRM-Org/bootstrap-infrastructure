@@ -102,10 +102,13 @@ def test_the_report_lists_requests_by_owner_and_the_ledger(tmp_path: Path) -> No
     assert pe.main(argv) == 0
     text = (tmp_path / "out/owners.md").read_text()
     count = len(addons)
-    assert f"| test | platform | {count * 2 * 1024**2 / 1e6:.0f} | {count / 2:.2f}" in (
-        text
-    )
-    assert f"| prod | platform | {count * 3 * 1024**2 / 1e6:.0f} |" in text
+    # The quota of the deployed services of the team counts too, here user-service.
+    quota, cpu = pe._tenant_requests(ROOT, "test")["platform"]
+    memory = (count * 2 * 1024**2 + quota) / 1e6
+    assert f"| test | platform | {memory:.0f} | {count / 2 + cpu:.2f}" in text
+    quota, _cpu = pe._tenant_requests(ROOT, "prod").get("platform", (0.0, 0.0))
+    memory = (count * 3 * 1024**2 + quota) / 1e6
+    assert f"| prod | platform | {memory:.0f} |" in text
     assert "| prod | web |" in text and "USD of 125 USD" in text
     (renders / "edge/prod.yaml").unlink()
     assert pe.main(argv) == 2

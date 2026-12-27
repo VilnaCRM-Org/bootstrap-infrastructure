@@ -4,7 +4,7 @@
 service can say it. user-service is the first one. The owner decided this way for a service behind the gateway
 ([Backend launch](backend-launch.md#owner-decisions)): by the digest of its image and a smoke test.
 
-**It is off in test and in prod.** Until it is on, `promote.yml` finds no report and promotes nothing.
+**It is on in test and off in prod.** Without the report of test, `promote.yml` promotes nothing.
 
 ## What it says
 

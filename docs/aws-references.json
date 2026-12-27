@@ -250,6 +250,18 @@
     "reason": "The texts of the risks and decisions about the old platform."
   },
   {
+    "kind": "guard",
+    "paths": ["scripts/_analysis_cases.py"],
+    "lines": "a login of AWS",
+    "reason": "A case for the admission policy that refuses an analysis with a login."
+  },
+  {
+    "kind": "in use",
+    "paths": ["platform/addons/*/values-*.yaml"],
+    "lines": ": \"?Ag[A-Za-z0-9+/=]{300,}\"?( *#.*)?$",
+    "reason": "Sealed values are random text, so three letters can appear in them by chance."
+  },
+  {
     "kind": "history",
     "paths": [
       "docs/ci-guardrails.md",

@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import _analysis_cases as analyses
 import _route_job_cases as routes
 import platform_services as ps
 import platform_tenancy as tpt
@@ -874,6 +875,14 @@ def _route_cases() -> Iterator[Case]:
     yield Case("Pod with the client of the gateway alone", IMAGE_POLICY, other)
 
 
+def _analysis_cases() -> Iterator[Case]:
+    """Argo Rollouts reaches the metrics store, so an analysis may only read there."""
+    for what, item in analyses.admitted():
+        yield Case(f"Analysis with {what}", "", item)
+    for what, item in analyses.refused():
+        yield Case(f"Analysis with {what}", analyses.ANALYSIS_POLICY, item)
+
+
 def _job_of_cron() -> dict[str, Any]:
     """Return a Job as the CronJob controller of Kubernetes creates it."""
     job = hourly_job()
@@ -948,6 +957,7 @@ def cases() -> list[Case]:
         _platform_image_cases,
         _job_cases,
         _route_cases,
+        _analysis_cases,
         _cron_cases,
         _reaper_cases,
     )

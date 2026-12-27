@@ -29,7 +29,11 @@ from release_record import RELEASE_PATH, SHA_RE, parse
 # Who may merge code that is released: account id and login. The id decides, because a
 # login can be given up and registered again by somebody else.
 OWNER, OWNER_LOGIN = 9444106, "Kravalg"
-MERGERS = {"website": {OWNER: OWNER_LOGIN}, "crm": {OWNER: OWNER_LOGIN}}
+MERGERS = {
+    "website": {OWNER: OWNER_LOGIN},
+    "crm": {OWNER: OWNER_LOGIN},
+    "user-service": {OWNER: OWNER_LOGIN},
+}
 VERSION_BOT = "vilnacrm-app[bot]"
 RELEASE_BOT = "vilna-release[bot]"
 CHANGELOG = "CHANGELOG.md"
@@ -49,6 +53,7 @@ CONTROL_RE = re.compile(r"[^\t\n\r\x20-\x7e\xa0-\U0010ffff]")
 BASELINES = {
     "website": "80f7d411dbc76690fb3a7e662a682472a8a968ba",
     "crm": "056315097e94b937d872b5c6609c5d8c60159d19",
+    "user-service": "510746938ad5f31f37137b97ec45debfa1d990c6",
 }
 VERSION_FILES = frozenset({CHANGELOG, VERSION_FILE, CARGO_FILE, CARGO_LOCK})
 PROD_BRANCH = "deploy/prod"

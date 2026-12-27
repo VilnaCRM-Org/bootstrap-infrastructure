@@ -12,7 +12,7 @@ tests:
       - notEqual: {path: metadata.name, value: status-page-reader}
   - it: grants exactly the reviewed read-only rights to the page alone
     values: [../values.yaml, ../values-test.yaml]
-    set: {argo-cd.metricsReader.enabled: false}
+    set: {argo-cd.metricsReader.enabled: false, argo-cd.releaseReport.applications: []}
     asserts:
       - hasDocuments: {count: 2}
       - documentIndex: 0

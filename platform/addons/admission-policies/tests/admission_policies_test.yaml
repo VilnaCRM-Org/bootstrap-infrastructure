@@ -6,6 +6,7 @@ templates:
   - templates/images.yaml
   - templates/load-jobs.yaml
   - templates/tenancy-metrics.yaml
+  - templates/tenancy-analysis.yaml
   - templates/tenancy-routes.yaml
   - templates/smoke-jobs.yaml
   - templates/route-jobs.yaml
@@ -175,6 +176,38 @@ tests:
       - matchRegex:
           path: spec.validations[5].expression
           pattern: "system:serviceaccount:observability:victoria-metrics-operator'$"
+  - it: lets an analysis only read the metrics store
+    values: [../values-prod.yaml]
+    template: templates/tenancy-analysis.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: spec.failurePolicy, value: Fail}
+      - equal:
+          path: spec.matchConstraints.namespaceSelector
+          value: {matchLabels: {vilna.io/tier: service}}
+      - equal:
+          path: "spec.matchConstraints.resourceRules[0].resources"
+          value: [analysistemplates, analysisruns]
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE]}
+      - lengthEqual: {path: spec.validations, count: 4}
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "k in \\['job', 'plugin', 'prometheus'\\]\\)\\)$"
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "address == 'http://vmsingle-metrics\\.observability\\.svc:8428' &&"
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "k in \\['address', 'authentication', 'insecure', 'query', 'rangeQuery', 'timeout'\\]\\) &&"
+      - matchRegex:
+          path: spec.validations[1].expression
+          pattern: "k in \\['oauth2', 'sigv4'\\] && dyn\\(m\\.provider\\.prometheus\\.authentication\\)\\[k\\]\\.size\\(\\) == 0\\)\\)\\)\\)$"
+      - matchRegex: {path: "spec.validations[2].expression", pattern: "k == 'vilnacrm/github-verify'\\)\\)$"}
+      - equal:
+          path: spec.validations[3].expression
+          value: >-
+            !has(object.spec.args) || object.spec.args.all(a,
+            a.name.matches('^[A-Za-z0-9_.-]+$'))
   - it: refuses a service that takes a path of the platform
     values: [../values-test.yaml]
     template: templates/tenancy-routes.yaml

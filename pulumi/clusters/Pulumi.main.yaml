@@ -80,13 +80,13 @@ config:
   # main-2 and main-3 join it, one reviewed PR each. Keep the key until all
   # three nodes are verified; the ledger keeps the rebuild in force after.
   contabo-clusters:clusterRebuild: 1
-  # Public DNS records of the mail relay (issue 774), off. The two DKIM targets and
-  # the code come from the relay account; steps in docs/mail-relay.md. No key here.
+  # Public DNS records of the mail relay (issue 774). The two DKIM targets and the
+  # code come from the relay account; steps in docs/mail-relay.md. No key here.
   contabo-clusters:mail:
-    enabled: false
+    enabled: true
     relay: brevo
-    verification: REPLACE_WITH_BREVO_CODE
-    dkim: [REPLACE_WITH_DKIM_1_TARGET, REPLACE_WITH_DKIM_2_TARGET]
+    verification: brevo-code:96b83d4afcba6ab04fb834abc24c4c77
+    dkim: [b1.vilnacrm-com.dkim.brevo.com, b2.vilnacrm-com.dkim.brevo.com]
     dmarc: none
   contabo-clusters:nodes:
     - name: main-1

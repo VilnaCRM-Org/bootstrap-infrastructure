@@ -2569,6 +2569,26 @@ def test_pt012_a_job_policy_may_name_only_the_label_of_a_run(
     assert pt012(tree) == [f"PT012 {path} : {ARGO_MSG}"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apiVersion: argoproj.io/v1alpha1\n",
+        "      - apiGroups: [argoproj.io]\n",
+        "      - apiGroups: [argoproj.io]\n        resources: [applications]\n",
+        "expression: object.apiVersion == 'argoproj.io/v1alpha1'\n",
+        "kind: Application\n",
+    ],
+)
+def test_pt012_the_analysis_policy_may_name_the_group_only_in_its_rule(
+    tree: Path, text: str
+) -> None:
+    policy = (ROOT / pt.ANALYSIS_FILE).read_text(encoding="utf-8")
+    write(tree, pt.ANALYSIS_FILE, policy)
+    assert pt012(tree) == []
+    write(tree, pt.ANALYSIS_FILE, policy + text)
+    assert pt012(tree) == [f"PT012 {pt.ANALYSIS_FILE} : {ARGO_MSG}"]
+
+
 def test_pt012_the_delete_policy_may_name_only_the_sync_options(tree: Path) -> None:
     write(tree, pt.STATEFUL_FILE, "'argocd.argoproj.io/sync-options' in annotations\n")
     assert pt012(tree) == []
@@ -2621,8 +2641,14 @@ def test_the_controller_of_a_service_is_a_copy_of_the_first(
         want = renamed(load(ROOT, f"{ROLLOUTS}/values-{env}.yaml"), service)
         got = load(ROOT, f"{copy}/values-{env}.yaml")
         # The CRM is on in both live environments (docs/crm-launch.md, steps 6 and 10),
-        # a backend service is off until its launch (docs/backend-launch.md).
-        on = service == "crm" and env != "local"
+        # user-service too. Another backend service is off until its launch
+        # (docs/backend-launch.md).
+        on = (service, env) in {
+            ("crm", "test"),
+            ("crm", "prod"),
+            ("user-service", "test"),
+            ("user-service", "prod"),
+        }
         assert got == {**want, "enabled": on}, env
         spaces = load(ROOT, f"platform/addons/namespaces/values-{env}.yaml")
         # The namespace may come first, never the add-on.
