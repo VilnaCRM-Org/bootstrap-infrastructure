@@ -29,13 +29,18 @@ spec:
         an analysis in this namespace may measure only with the providers prometheus, job
         and plugin
       reason: Forbidden
+    # The controller writes `authentication: {oauth2: {}, sigv4: {}}` into every
+    # AnalysisRun it creates. Empty blocks are no login.
     - expression: >-
         !has(object.spec.metrics) || object.spec.metrics.all(m,
         !has(m.provider.prometheus) ||
         (has(m.provider.prometheus.address) &&
         m.provider.prometheus.address == 'http://vmsingle-metrics.observability.svc:8428' &&
         dyn(m.provider.prometheus).all(k,
-        k in ['address', 'insecure', 'query', 'rangeQuery', 'timeout'])))
+        k in ['address', 'authentication', 'insecure', 'query', 'rangeQuery', 'timeout']) &&
+        (!has(m.provider.prometheus.authentication) ||
+        dyn(m.provider.prometheus.authentication).all(k, k in ['oauth2', 'sigv4'] &&
+        dyn(m.provider.prometheus.authentication)[k].size() == 0))))
       message: >-
         an analysis in this namespace may only query
         http://vmsingle-metrics.observability.svc:8428, without headers and authentication
