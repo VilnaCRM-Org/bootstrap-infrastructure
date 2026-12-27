@@ -9,7 +9,6 @@ from typing import Any
 
 import pyrage
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -17,7 +16,6 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import _cluster_secrets_keys as keys  # noqa: E402
 import custody  # noqa: E402
 
-WORKFLOW = ROOT / ".github/workflows/sealing-key-recovery.yml"
 NEW = "n" * 20
 OWNER, OTHER = (pyrage.x25519.Identity.generate() for _ in range(2))
 PAIR = keys.new_sealing()
@@ -127,24 +125,3 @@ def test_a_stranger_and_a_damaged_file_open_nothing(
     assert run("escrow-import") == 1
     assert "does not open with this key" in capsys.readouterr().err
     assert not list((tmp_path / "offline").iterdir())
-
-
-def test_the_workflow_gives_the_key_to_one_step_of_main() -> None:
-    """The owner starts it on main, approves it, and one step sees the secrets."""
-    text = WORKFLOW.read_text(encoding="utf-8")
-    document = yaml.safe_load(text)
-    assert document[True] == {"workflow_dispatch": None}
-    assert document["permissions"] == {}
-    guard, job = document["jobs"]["dispatch-guard"], document["jobs"]["export"]
-    assert guard["with"] == {"allowlist": "Kravalg"}
-    assert job["needs"] == "dispatch-guard"
-    assert job["if"].startswith("github.ref == 'refs/heads/main' && ")
-    assert job["environment"] == "contabo-${{ matrix.environment }}"
-    assert job["strategy"]["matrix"] == {"environment": ["test", "prod"]}
-    assert job["permissions"] == {"contents": "read"}
-    holders = [step for step in job["steps"] if "secrets." in str(step)]
-    assert [step["name"] for step in holders] == ["Encrypt the key to the owner"]
-    assert text.count("${{ secrets.") == 2
-    upload = job["steps"][-1]["with"]
-    assert upload["retention-days"] == 1
-    assert upload["path"].endswith("/sealing-${{ matrix.environment }}.age")

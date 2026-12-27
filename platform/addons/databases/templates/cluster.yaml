@@ -143,6 +143,14 @@ spec:
           image: {{ include "databases.image" .Values.pooler.image }}
           resources:
             {{- toYaml .Values.pooler.resources | nindent 12 }}
+          # The operator always sets the same. Here the check of the add-ons can see it.
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop: [ALL]
 ---
 # The metrics of every instance, for vmagent of the add-on observability.
 apiVersion: v1

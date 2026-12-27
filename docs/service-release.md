@@ -436,7 +436,7 @@ has no pull request, so nothing after it can be released until `BASELINES` is mo
 ## Manual run
 
 A maintainer can start the workflow with optional inputs. One run serves one service: `service` names it, and without a
-choice it is `website`. For the CRM choose `crm`. The backend services are in the list too, and are refused until their
+choice it is `website`. For the CRM choose `crm`, and `user-service` for that service. The other backend services are in the list too, and are refused until their
 [baseline](backend-launch.md#order-in-test) is set. `source-sha`
 releases that published commit of `main` instead of the newest one; it must still be newer than the released commit.
 A third one, `allow-stale-predecessor`, is only for [an urgent fix](#an-image-keeps-the-files-of-the-last-release).

@@ -12,6 +12,7 @@ policy, whoever sends it.
 | `vilna-route-secrets` | Every Secret in `holding-page`, `release-report` and in both namespaces of `website`, `crm` and `api-gateway` |
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
 | `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. One that chooses the address or the request of the scrape: `relabelings`, `params`, `proxyUrl`, another namespace, a path other than `/metrics` and `/metrics/app`, or an interval under 15 s. One without `followRedirects: false` in each endpoint. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
+| `vilna-tenancy-analysis` | An AnalysisTemplate or AnalysisRun that could write into the metrics store or reach another address. The canary analysis may only query `http://vmsingle-metrics.observability.svc:8428`, without `headers` and `authentication`, run a Job, or use the plugin `vilnacrm/github-verify`. The name of an argument may have only letters, digits, dots, dashes and underscores, because the controller puts arguments into the JSON of the measurement. So `analysis.prometheusAddress` of the library chart must stay at its default |
 | `vilna-tenancy-routes` | An HTTPRoute that matches a path below `/platform/`, where the platform answers on the host of the website ([release report](release-report.md)), or a regular expression |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 | `vilna-tenancy-route-jobs`, only with an entry in `images.routes`; test and prod have none | A Job with the component label `route-register` that is not the [route registration](route-registration.md#what-the-policy-checks) of the library chart |
@@ -65,7 +66,7 @@ the website and the holding page hold none. Nothing creates Secrets there by its
 | Argo Rollouts, Traefik | They write none, and their roles do not allow it |
 | Image pulls | The packages are public, so no pull Secret is needed |
 
-Three add-ons could, of which only Sealed Secrets is on, and only in test: Sealed Secrets
+Three add-ons could, of which Sealed Secrets and cert-manager are on: Sealed Secrets
 unpacks into the namespace of a SealedSecret, cert-manager writes a certificate next to its
 Certificate, and the replicator copies. For these namespaces they would need a reviewed entry in
 `routeSecrets.exemptions`. It names the namespace, the Secret and the one ServiceAccount that
@@ -235,14 +236,14 @@ than `kafka`, the policy admits only:
 
 Two exceptions. The add-on observability may write the Role and the RoleBinding
 `kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. And
-sealed-secrets may write the Role and the RoleBinding `sealed-secrets-unseal`, only in `kafka-test`,
-and the RoleBinding only from that Role to its own account. PT015 pins the rules of both Roles. Objects
+sealed-secrets may write the Role and the RoleBinding `sealed-secrets-unseal`, in prod
+only in `kafka` and in test only in `kafka-test` (`kafkaTenant.unsealNamespace`), the Role with at most
+the rights of its chart, the RoleBinding only from that Role to its own account. PT015 pins the rules of both Roles. Objects
 without a namespace are outside the policy (`scope: Namespaced`).
 
 It **always denies**; `mode` does not change it, because TN016 depends on it.
 `kafkaTenant.enabled` is `true` in test and prod and must stay so. It is `false` by default,
-because a [client](client-install.md) may run its own Kafka in such a namespace. While
-Kafka is off, `kafka-test` is empty and `kafka` does not exist, so today it refuses nothing. When the Job in
+because a [client](client-install.md) may run its own Kafka in such a namespace. When the Job in
 `charts/vilna-service/templates/_kafka.tpl` changes, change the policy with it. When the
 image of Kafka changes, put the new digest into `images.kafka` and keep the old one until
 every service has the new library.

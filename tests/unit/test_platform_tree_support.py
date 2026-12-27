@@ -331,7 +331,7 @@ def add_tenancy(root: Path, *extra: str) -> Path:
         fixture = FIXTURES / f"tenants/{name}.yaml"
         source = fixture if fixture.is_file() else ROOT / TENANTS / f"{name}.yaml"
         tenant = yaml.safe_load(source.read_text(encoding="utf-8"))
-        # No real tenant has Kafka yet; the synthetic tree shows how it looks.
+        # The synthetic tree shows how Kafka looks, whatever the real tenant has.
         tenant["tenant"]["kafka"] = True
         write(root, f"{TENANTS}/{name}.yaml", tenant)
     code = tpt.main(["projects", "--write", "--root", str(root)])

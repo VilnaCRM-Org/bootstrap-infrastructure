@@ -164,13 +164,14 @@ def _tenants(root: Path) -> Iterator[Mapping[str, Any]]:
 
 
 def undrawn(root: Path, renders: Mapping[str, str]) -> list[str]:
-    """Return the deployed services without a dashboard; `services` makes them."""
+    """Return the deployed services without a dashboard."""
     boards = {
         env: {pt._dig(board, "metadata", "name") for board in _boards(objects(text))}
         for env, text in renders.items()
     }
     return [
-        f"{env}: the service {tenant['name']} has no dashboard: add it to `services`"
+        f"{env}: the service {tenant['name']} has no dashboard: "
+        "add it to `services`, or its namespace to `workloads`"
         for tenant in _tenants(root)
         for env, on in (tenant.get("deploy") or {}).items()
         if on and f"service-{tenant['name']}" not in boards[env]
