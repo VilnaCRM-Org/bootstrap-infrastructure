@@ -161,7 +161,7 @@ def test_it_is_off_everywhere() -> None:
 
 
 def looks_sealed(value: str) -> bool:
-    """Base64 with room for the RSA part, 512 bytes, that every sealed value starts with."""
+    """Base64 with room for the RSA part of 512 bytes that starts a sealed value."""
     return re.fullmatch(r"[A-Za-z0-9+/]{684,}=*", value) is not None
 
 
