@@ -3,7 +3,8 @@
 
 * ``tenant`` is the refusal test of S37.17 (docs/qa-hooks.md, "The refusal test"). It
   sends one delete of an id that does not exist to a tenant that is not synthetic, with
-  the synthetic token. Only 403 passes. A broken guard cannot change data that way.
+  the synthetic token. Only 403 passes, and only after the same delete without the
+  token and a read with it got 404. A broken guard cannot change data that way.
 * ``shadow`` checks the hosts ``api`` and ``shadow-api`` (S37.8, docs/shadow-canary.md).
 
 A token comes from a file and goes only to these hosts, over HTTPS, and no redirect is
@@ -93,6 +94,11 @@ def tenant(gateway: Gateway, path: str, bearer: str, qa_token: str) -> list[str]
         text = f"the same delete without the token got {plain}, not 404. Stopped"
         raise ConformanceError(text)
     sent = {**account, SYNTHETIC: qa_token}
+    # A token that is not valid gets 403 for everything, a valid one may read.
+    read = gateway.ask("api", target, sent).status
+    if read != 404:
+        text = f"a read with the token got {read}, not 404: is it valid? Stopped"
+        raise ConformanceError(text)
     status = gateway.ask("api", target, sent, "DELETE").status
     if status == 403:
         return []

@@ -74,19 +74,24 @@ def test_the_refusal_passes_and_sends_only_a_delete_of_a_new_id(
     assert tenant(files, stub) == 0
     assert tenant(files, stub) == 0
     assert "the contract tenant holds in prod" in capsys.readouterr().out
-    assert [call[0] for call in stub.calls] == ["GET", "DELETE", "DELETE"] * 2
+    assert [call[0] for call in stub.calls] == ["GET", "DELETE"] * 4
     urls = [call[1] for call in stub.calls]
-    assert urls[0] == urls[1] == urls[2] != urls[3]
+    assert len(set(urls[:4])) == len(set(urls[4:])) == 1 and urls[0] != urls[4]
     assert all(url.startswith("https://api.vilnacrm.com/api/users/") for url in urls)
     assert not any(gc.SYNTHETIC in call[2] for call in stub.calls[:2])
-    assert stub.calls[2][2][gc.SYNTHETIC] == TOKEN
+    assert all(call[2][gc.SYNTHETIC] == TOKEN for call in stub.calls[2:4])
 
 
 @pytest.mark.parametrize("status", [204, 404, 401, 500])
 def test_every_other_answer_to_the_write_fails(
     status: int, files: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    stub = Stub(lambda _m, _u, sent: (status if gc.SYNTHETIC in sent else 404, {}))
+
+    def answer(method: str, _url: str, sent: dict[str, str]) -> tuple[int, dict]:
+        write = method == "DELETE" and gc.SYNTHETIC in sent
+        return (status if write else 404), {}
+
+    stub = Stub(answer)
     assert tenant(files, stub) == 1
     error = capsys.readouterr().err
     assert f"got {status}, not 403" in error
@@ -101,6 +106,16 @@ def test_a_delete_that_is_refused_anyway_proves_nothing(
     assert tenant(files, stub) == 1
     assert f"without the token got {status}, not 404" in capsys.readouterr().err
     assert len(stub.calls) == 2
+
+
+def test_a_token_that_is_not_valid_proves_nothing(
+    files: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The gateway answers it with 403 too, also when nothing guards the tenant."""
+    stub = Stub(lambda _m, _u, sent: (403 if gc.SYNTHETIC in sent else 404, {}))
+    assert tenant(files, stub) == 1
+    assert "a read with the token got 403, not 404" in capsys.readouterr().err
+    assert len(stub.calls) == 3
 
 
 def test_an_id_that_exists_stops_the_test(files: list[str]) -> None:

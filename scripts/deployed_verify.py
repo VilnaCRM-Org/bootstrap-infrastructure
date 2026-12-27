@@ -116,7 +116,7 @@ def untested(service: str, profile: str, api: Sequence[str]) -> str:
     if not api:
         # A backend that names none would pass without one test of its interface.
         return "" if service in WITHOUT_TENANTS else "it names no suite in api-suites"
-    if "prod" in SYNTHETIC_TENANTS.get(service, {}):
+    if SYNTHETIC_TENANTS.get(service, {}).get("prod"):
         return ""
     return f"it has no synthetic tenant in prod, so these did not run: {list(api)}"
 
