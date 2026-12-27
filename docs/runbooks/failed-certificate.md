@@ -6,7 +6,7 @@ certificates, and each fails in its own way. First find out which one it is.
 | You see | Certificate | Go to |
 | --- | --- | --- |
 | A browser warns about `vilnacrm.com` or a host below it | The public one. Cloudflare makes and renews it | [Public](#public-certificate) |
-| `CertificateNotReady` or `CertificateExpiresSoon` | One of cert-manager. It is off in test and prod today | [cert-manager](#cert-manager) |
+| `CertificateNotReady` or `CertificateExpiresSoon` | One of cert-manager | [cert-manager](#cert-manager) |
 | A Warning event `CertificateExpirationWarning`, or `x509: certificate has expired` between servers | Those of k3s itself, one year each | [k3s](#k3s) |
 | Only your own `kubectl` says `Unauthorized` or that the certificate has expired | Your personal one, 30 days | [Personal kube credentials](../kube-access.md) |
 

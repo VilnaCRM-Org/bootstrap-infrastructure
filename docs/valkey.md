@@ -1,7 +1,7 @@
 # Valkey
 
 `platform/addons/valkey` holds two stores of the services (issue 317), both Valkey 9.2.2. It
-is **off in test and prod**. A reviewed change switches it on, see [Turn it on](#turn-it-on).
+is on in test and prod; [Turn it on](#turn-it-on) has the order.
 
 | | Cache | History |
 | --- | --- | --- |
