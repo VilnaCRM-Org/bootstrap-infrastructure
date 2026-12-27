@@ -17,13 +17,13 @@ tests:
     template: templates/statefulsets.yaml
     documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 3}
+      - hasDocuments: {count: 3, filterAware: true}
   - it: is on in test
     values: [../values-test.yaml]
     template: templates/statefulsets.yaml
     documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 2}
+      - hasDocuments: {count: 2, filterAware: true}
   - it: has a replica of each store and three Sentinels in prod
     values: [../values-prod.yaml]
     set: {enabled: true}
