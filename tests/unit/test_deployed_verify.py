@@ -55,7 +55,7 @@ def test_anything_else_is_refused(text: str) -> None:
 
 
 def test_nobody_has_a_synthetic_tenant_yet() -> None:
-    """docs/qa-hooks.md, "Synthetic tenants": an entry needs the tenant and the policy."""
+    """An entry needs the tenant and the policy first (docs/qa-hooks.md)."""
     assert dv.SYNTHETIC_TENANTS == {}
     assert dv.WITHOUT_TENANTS <= set(SITES)
 

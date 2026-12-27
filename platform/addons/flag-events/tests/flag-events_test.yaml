@@ -20,9 +20,31 @@ tests:
     set: {environment: dev}
     asserts:
       - failedTemplate: {errorPattern: environment must be test or prod}
-  - it: Kafka needs the certificate of its authority
+  - it: without the certificate of Kafka the pod waits for the key of the ConfigMap
     template: templates/shipper.yaml
     set: {kafka.authority: ""}
+    asserts:
+      - notExists: {path: data}
+        documentSelector: {path: metadata.name, value: flag-events-kafka-ca}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: authority
+            configMap: {name: flag-events-kafka-ca, items: [{key: ca.crt, path: ca.crt}]}
+        documentSelector: {path: kind, value: DaemonSet}
+  - it: without the password there is no Secret, and the pod waits for it
+    template: templates/shipper.yaml
+    set: {shipper.encryptedPassword: ""}
+    asserts:
+      - containsDocument: {kind: SealedSecret, apiVersion: bitnami.com/v1alpha1, any: true}
+        not: true
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: login, secret: {secretName: flags-shipper-kafka}}
+        documentSelector: {path: kind, value: DaemonSet}
+  - it: another text as the authority fails the render
+    template: templates/shipper.yaml
+    set: {kafka.authority: made up}
     asserts:
       - failedTemplate: {errorPattern: must be the certificate of the authority}
   - it: a private key as the authority fails the render
@@ -30,11 +52,6 @@ tests:
     set: {kafka.authority: "-----BEGIN CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----"}
     asserts:
       - failedTemplate: {errorPattern: must not hold a private key}
-  - it: a login that is not sealed fails the render
-    template: templates/shipper.yaml
-    set: {shipper.encryptedPassword: ""}
-    asserts:
-      - failedTemplate: {errorPattern: the Secret flags-shipper-kafka needs password}
   - it: the pipeline has the values of the environment
     template: templates/shipper.yaml
     documentIndex: 0

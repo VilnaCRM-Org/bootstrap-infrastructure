@@ -50,10 +50,10 @@ SHADOW_SUFFIX = "-shadow"
 TOKEN_RE = re.compile(r"[0-9a-f]{64}")
 # Services that keep no data of a tenant, so nothing of them waits for one.
 WITHOUT_TENANTS = frozenset({"crm", "website"})
-# The services with a synthetic tenant (docs/qa-hooks.md, "Synthetic tenants"), none so far:
-# service, environment, and a path of the gateway that ends with /{id} and belongs to a
-# tenant that is not synthetic. The refusal test sends its delete there. The entry stands
-# here and not in the caller, so that no service can say it of itself.
+# The services with a synthetic tenant (docs/qa-hooks.md, "Synthetic tenants"), none so
+# far: service, environment, and a path of the gateway that ends with /{id} and belongs
+# to a tenant that is not synthetic. The refusal test sends its delete there. The entry
+# stands here and not in the caller, so that no service can say it of itself.
 SYNTHETIC_TENANTS: Mapping[str, Mapping[str, str]] = {}
 PAUSE = 60
 # The relay of the flags is an own host of the same environment (epic E37).
@@ -205,7 +205,8 @@ def _plan(args: argparse.Namespace, github: GitHub, site: Opener, shadow: bool) 
     _output(args.github_output, dict(zip(OUTPUTS, found, strict=True)))
 
 
-# What the jobs of the workflow get. `untested` is true or empty, `refusal` a path or empty.
+# What the jobs of the workflow get: `untested` is true or empty, `refusal` a path or
+# empty.
 OUTPUTS = ("suites", "commit", "url", "untested", "refusal")
 
 

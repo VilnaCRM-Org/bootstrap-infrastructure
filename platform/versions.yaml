@@ -538,7 +538,7 @@ addons:
       path: platform/addons/flag-events
       upstream: false
       version: 0.1.0
-      digest: sha256:176fa36a3f37bee5bb60ff9c449c3f8f5238184680c935e9d60d8ce417448c6c
+      digest: sha256:bb95da99799907bb164ad106112e9512521999c2d8543f6074b0438138d918b2
     # Date of Vector.
     released: 2026-11-30
     adopted: 2026-12-27

@@ -12,11 +12,15 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: flag-events-kafka-ca
+{{- with .Values.kafka.authority }}
 data:
   ca.crt: |
-    {{- .Values.kafka.authority | trim | nindent 4 }}
+    {{- . | trim | nindent 4 }}
+{{- end }}
+{{- if .Values.shipper.encryptedPassword }}
 ---
 {{ include "flagEvents.sealed" (dict "name" "flags-shipper-kafka" "namespace" .Release.Namespace "data" (dict "password" .Values.shipper.encryptedPassword)) }}
+{{- end }}
 ---
 # One pod per node, because the relay can run on every node. It reads the log files of the
 # node, which belong to root, so it runs as root, but without any capability, with a
@@ -88,6 +92,8 @@ spec:
         - name: authority
           configMap:
             name: flag-events-kafka-ca
+            # Without the certificate the pod does not start, and its event says why.
+            items: [{key: ca.crt, path: ca.crt}]
         - name: login
           secret:
             secretName: flags-shipper-kafka

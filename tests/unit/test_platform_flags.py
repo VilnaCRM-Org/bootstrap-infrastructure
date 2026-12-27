@@ -164,7 +164,7 @@ def test_it_is_off_everywhere() -> None:
 
 
 def test_the_public_host_stays_closed() -> None:
-    """The relay has no route and no right to write one, and no cluster has the proxy."""
+    """The relay has no route and may write none, and no cluster has the proxy."""
     for template in (ADDON / "templates").iterdir():
         assert "HTTPRoute" not in template.read_text(encoding="utf-8"), template.name
     project = load("platform/projects/addon-flags.yaml")["spec"]

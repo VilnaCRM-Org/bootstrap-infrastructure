@@ -14,12 +14,13 @@ kafka:
   # kafka in prod and local, kafka-test in test, like the add-on kafka.
   namespace: kafka
   topic: flags.evaluations.v1
-  # The public certificate of the authority of Kafka, as in the ConfigMap kafka-ca.
+  # The public certificate of the authority of Kafka, as in the ConfigMap kafka-ca. The pod starts only with it.
   authority: ""
 
 shipper:
   user: flags-shipper
-  # What kubeseal prints for the Secret flags-shipper-kafka, key password.
+  # What kubeseal prints for the Secret flags-shipper-kafka, key password. The pod
+  # starts only with it.
   encryptedPassword: ""
   resources:
     requests:

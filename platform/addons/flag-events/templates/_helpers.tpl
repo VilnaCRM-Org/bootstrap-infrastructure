@@ -8,7 +8,7 @@
 {{- if not (has .Values.kafka.namespace (list "kafka" "kafka-test")) -}}
 {{- fail "kafka.namespace must be kafka or kafka-test" -}}
 {{- end -}}
-{{- if not (contains "BEGIN CERTIFICATE" .Values.kafka.authority) -}}
+{{- if and .Values.kafka.authority (not (contains "BEGIN CERTIFICATE" .Values.kafka.authority)) -}}
 {{- fail "kafka.authority must be the certificate of the authority of Kafka" -}}
 {{- end -}}
 {{- if contains "PRIVATE KEY" .Values.kafka.authority -}}
