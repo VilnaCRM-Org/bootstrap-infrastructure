@@ -112,10 +112,42 @@ def test_a_login_without_a_known_team_is_a_problem() -> None:
 
 def test_public_hosts_count_only_while_they_are_served() -> None:
     on = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
-    public = [t.host for t in _targets(_config("main", on), "main") if not t.login]
-    assert public == ["app.vilnacrm.com", "vilnacrm.com", "www.vilnacrm.com"]
+    public = [t for t in _targets(_config("main", on), "main") if not t.login]
+    assert public == [
+        probe.Target("api.vilnacrm.com", False, gateway=True),
+        probe.Target("app.vilnacrm.com", False),
+        probe.Target("vilnacrm.com", False),
+        probe.Target("www.vilnacrm.com", False),
+    ]
     off = on | {"serve": False}
     assert all(t.login for t in _targets(_config("main", off), "main"))
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_the_gateway_of_test_must_ask_for_the_login(
+    monkeypatch: pytest.MonkeyPatch, declared: bool
+) -> None:
+    """Also when nobody declared the login: an open gateway is then no good answer."""
+    on = {"enabled": True, "serve": True, "hosts": ["apex", "api"]}
+    config = probe.guard.parse_stack_config(_config("rehearsal", on), "rehearsal")
+    host = "api.vilnacrmtest.com"
+    if declared:
+        login = types.SimpleNamespace(inputs={"domain": host})
+        expected = probe.guard.zero_trust_expected(config)
+        expected[(probe.guard.ZT_ACCESS_APPLICATION_TYPE, "zt-app-api")] = login
+        monkeypatch.setattr(probe.guard, "zero_trust_expected", lambda _: expected)
+    teams = probe.access_teams([config])
+    (found,) = [t for t in probe.targets(config, teams) if t.host == host]
+    assert (found.login, found.gateway) == (True, False)
+    assert probe.problem(_opener(200), found) is not None
+    login_page = f"https://{found.team}.cloudflareaccess.com/x"
+    assert probe.problem(_opener(302, login_page), found) is None
+
+
+def test_the_gateway_has_its_own_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probe.gateway, "problem", lambda _, host: f"asked {host}")
+    target = probe.Target("api.a.test", False, gateway=True)
+    assert probe.problem(_opener(200), target) == "asked api.a.test"
 
 
 @pytest.mark.parametrize("enabled", [True, False])

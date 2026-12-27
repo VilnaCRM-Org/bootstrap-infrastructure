@@ -6,6 +6,8 @@ pre-apply guard, so a new host is probed without a change here:
 * a served public host with a page (apex, www, app) must answer 200;
 * the uptime page, which runs in test under a host of the prod zone, must answer 200 as
   long as the test stack has its route;
+* the host ``api`` must answer like the API gateway (``_gateway_probe.py``), once a
+  stack file lists it. In test it must ask a visitor for the login instead;
 * a host behind Cloudflare Access must redirect a visitor without a login to the
   login page of our own Access team, so a lost or foreign login is found as well;
 * the host with a login for agents (managed OAuth) may also refuse with 401, because
@@ -33,6 +35,7 @@ from dataclasses import dataclass
 from http.client import HTTPException
 from pathlib import Path
 
+import _gateway_probe as gateway
 import contabo_preapply_guard as guard
 from _release_http import Opener, default_opener
 
@@ -40,9 +43,10 @@ LOGIN_DOMAIN = ".cloudflareaccess.com"
 TIMEOUT = 15
 ATTEMPTS = 3
 PAUSE = 20
-# The other public hosts (api, shadow-api, flags) have no page to ask for.
+# The other public hosts (shadow-api, flags) have no page to ask for.
 PAGE_KEYS = frozenset({"apex", "www", "app"})
-
+GATEWAY_KEY = "api"
+TEST_STACK = "rehearsal"
 
 # Radar serves its read-only tools for agents here (docs/kube-access.md).
 AGENT_PATH = "/mcp-readonly"
@@ -57,6 +61,7 @@ class Target:
     team: str | None = None
     agents: bool = False
     path: str = "/"
+    gateway: bool = False
 
 
 def access_teams(configs: Sequence[guard.StackConfig]) -> dict[str, str]:
@@ -76,9 +81,20 @@ def _uptime_targets(rules: Sequence[Mapping[str, object]]) -> list[Target]:
     return [Target(host, False)] if host in hosts else []
 
 
+def _public_targets(key: str, host: str, team: str | None, test: bool) -> list[Target]:
+    """Return the checks of one public host; some have nothing to ask for.
+
+    The gateway of test is only for people with a login. So it is good only while it
+    asks for that, whatever the stack file declares.
+    """
+    if key == GATEWAY_KEY:
+        return [Target(host, True, team) if test else Target(host, False, gateway=True)]
+    return [Target(host, False)] if key in PAGE_KEYS else []
+
+
 def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]:
     """Return the hosts that this stack publishes."""
-    found = []
+    found: list[Target] = []
     for (type_token, name), item in guard.zero_trust_expected(config).items():
         if type_token == guard.ZT_ACCESS_APPLICATION_TYPE:
             team = teams.get(str(config.account_id))
@@ -88,9 +104,11 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
         elif type_token == guard.ZT_TUNNEL_CONFIG_TYPE:
             found.extend(_uptime_targets(item.inputs["config"]["ingresses"]))
         elif name.startswith("zt-dns-public-") and config.public_serve:
-            if name.removeprefix("zt-dns-public-") in PAGE_KEYS:
-                found.append(Target(item.inputs["name"], False))
-    return sorted(found, key=lambda target: (target.host, target.path))
+            key = name.removeprefix("zt-dns-public-")
+            host, team = item.inputs["name"], teams.get(str(config.account_id))
+            test = config.stack == TEST_STACK
+            found.extend(_public_targets(key, host, team, test))
+    return sorted(set(found), key=lambda target: (target.host, target.path))
 
 
 def _answer(opener: Opener, address: str) -> tuple[int, str, str]:
@@ -122,6 +140,8 @@ def _agent_login(status: int, challenge: str, host: str) -> bool:
 
 def problem(opener: Opener, target: Target) -> str | None:
     """Return what is wrong with one host, or None."""
+    if target.gateway:
+        return gateway.problem(opener, target.host)
     try:
         status, location, challenge = _answer(opener, target.host + target.path)
     except (OSError, HTTPException, ValueError) as error:

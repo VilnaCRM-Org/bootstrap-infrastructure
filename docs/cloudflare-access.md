@@ -578,8 +578,9 @@ What a host answers after the apply, while it has no backend:
 | `flags`, an OFREP evaluation path | The same 404 from Traefik |
 | `flags`, any other path | 404 without a text, from the connector |
 
-The site probe (`contabo-site-probe.yml`) asks only the uptime page and the hosts with a page (apex, `www`, `app`), so
-the story that opens another host also adds its check.
+The site probe (`contabo-site-probe.yml`) asks the uptime page, the hosts with a page (apex, `www`, `app`) and `api`, which must
+answer like the [API gateway](#api-gateway). So list `api` only when the gateway answers. The story that opens another
+host also adds its check.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched.
@@ -756,6 +757,48 @@ state backup was good in the last 30 hours. If somebody disables this workflow i
 nothing reports it.
 
 By hand: `uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.*.yaml`.
+
+### API gateway
+
+These checks start by themselves with the first stack file that has `api` in `publicHosts.hosts`; no file has it today. They only
+read, and send no password. Every answer must have the header `X-IAM-Policy-Version`, which the gateway adds, and must
+come through Cloudflare and not from a cache.
+
+| Request | Good answer |
+| --- | --- |
+| A path that does not exist | 404 of the gateway |
+| `GET /api/health`, a route of user-service without a login | 204 |
+| `GET /api/users` without a login | 401 |
+| The same with a forged `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP` and `Forwarded` | 401 |
+| The same with a forged `CF-Connecting-IP` | 401, or 403 of Cloudflare itself |
+
+**The last two do not prove that a forged address is ignored.** They show that it opens nothing and breaks nothing. No answer
+says which address the gateway believes; its access log does. So before the public name in prod, a person with access to the
+log store runs `scripts/verify/client-address.sh` of api-gateway-service once, as its `docs/operations.md` ("The address of the
+client") says. A failure there blocks the public name.
+
+Both paths must be in the routes that the gateway has for user-service: `/api/health` as anonymous, `/api/users` with a login.
+
+Prod by hand:
+
+```bash
+uv run python scripts/gateway_smoke.py prod
+```
+
+In test `api` must be behind the Access login, which has to be declared before the host is listed. The scheduled probe
+counts it as good only when it asks for the login of our team; a gateway open to everyone is a problem. A person who may log in
+runs all checks. Log in first:
+
+```bash
+cloudflared access login --quiet https://api.vilnacrmtest.com
+```
+
+```bash
+CF_ACCESS_TOKEN="$(cloudflared access token -app=https://api.vilnacrmtest.com)" uv run python scripts/gateway_smoke.py test
+```
+
+The token is your own login. `--quiet` keeps the first command from printing it, and the script sends it only to this host and
+never prints it.
 
 ## Follow-ups
 
