@@ -1,5 +1,26 @@
-# Off until an origin certificate is needed (docs/platform-tree.md, "Switch-on order").
-enabled: false
+# Do not turn it back off: a sync with prune would delete the CRDs and every Certificate
+# (docs/platform-tree.md, "cert-manager").
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
+# The private CA of the cluster signs the certificates of the stores (docs/kafka.md).
+issuers:
+  privateCa:
+    enabled: true
+    commonName: vilnacrm-test-ca
+storeCertificates:
+  # The brokers accept exactly the subject CN=kafka as a super user.
+  - name: kafka-tls
+    commonName: kafka
+    namespace: kafka-test
+    dnsNames:
+      - kafka.kafka-test.svc
+      - kafka.kafka-test.svc.cluster.local
+      - "*.kafka-headless.kafka-test.svc.cluster.local"
+  - name: valkey-tls
+    commonName: valkey
+    namespace: valkey-test
+    dnsNames:
+      - "*.valkey-test.svc"
+      - "*.valkey-test.svc.cluster.local"

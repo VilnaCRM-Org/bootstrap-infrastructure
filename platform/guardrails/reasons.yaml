@@ -131,6 +131,14 @@ rbac:
     object: Role/cert-manager-webhook
     allow: [named-secret-read]
     reason: Reads and renews the authority of its own webhook, by name.
+  - addon: cert-manager
+    object: Role/kafka-tls-read
+    allow: [named-secret-read]
+    reason: &copy The Job that copies the certificate of the store reads this one Secret, by name.
+  - addon: cert-manager
+    object: Role/valkey-tls-read
+    allow: [named-secret-read]
+    reason: *copy
   - addon: cluster-view
     object: ClusterRole/cluster-view
     allow: [cluster-wide]
@@ -249,6 +257,14 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/user-service-test/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/kafka-test/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
+    object: Role/valkey-test/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal
 

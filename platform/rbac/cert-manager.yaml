@@ -1,8 +1,9 @@
 # The exact RBAC that the add-on cert-manager may render, per environment (PT015).
 # Labels and annotations are not compared. Every right on a Secret is in the namespace
 # cert-manager; a ClusterRole with one would be the upstream default again.
-test: &all
-  - apiVersion: rbac.authorization.k8s.io/v1
+local: &all
+  - &base1
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:
       name: cert-manager-cainjector
@@ -14,7 +15,8 @@ test: &all
         resources: [mutatingwebhookconfigurations, validatingwebhookconfigurations]
         resourceNames: [cert-manager-webhook]
         verbs: [patch, update]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base2
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:
       name: cert-manager-approve
@@ -23,7 +25,8 @@ test: &all
         resources: [signers]
         resourceNames: [issuers.cert-manager.io/*]
         verbs: [approve]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base3
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRole
     metadata:
       name: cert-manager-webhook
@@ -31,7 +34,8 @@ test: &all
       - apiGroups: [authorization.k8s.io]
         resources: [subjectaccessreviews]
         verbs: [create]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base4
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
     metadata:
       name: cert-manager-cainjector
@@ -43,7 +47,8 @@ test: &all
       - kind: ServiceAccount
         name: cert-manager-cainjector
         namespace: cert-manager
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base5
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
     metadata:
       name: cert-manager-approve
@@ -55,7 +60,8 @@ test: &all
       - kind: ServiceAccount
         name: cert-manager
         namespace: cert-manager
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base6
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: ClusterRoleBinding
     metadata:
       name: cert-manager-webhook
@@ -67,7 +73,8 @@ test: &all
       - kind: ServiceAccount
         name: cert-manager-webhook
         namespace: cert-manager
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base7
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
       name: cert-manager
@@ -113,7 +120,8 @@ test: &all
       - apiGroups: [networking.k8s.io]
         resources: [ingresses]
         verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base8
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
       name: cert-manager-webhook
@@ -126,7 +134,8 @@ test: &all
       - apiGroups: ['']
         resources: [secrets]
         verbs: [create]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base9
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata:
       name: cert-manager-cainjector
@@ -145,7 +154,8 @@ test: &all
       - apiGroups: ['']
         resources: [events]
         verbs: [create, patch]
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base10
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
       name: cert-manager
@@ -158,7 +168,8 @@ test: &all
       - kind: ServiceAccount
         name: cert-manager
         namespace: cert-manager
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base11
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
       name: cert-manager-webhook
@@ -171,7 +182,8 @@ test: &all
       - kind: ServiceAccount
         name: cert-manager-webhook
         namespace: cert-manager
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &base12
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata:
       name: cert-manager-cainjector
@@ -184,5 +196,64 @@ test: &all
       - kind: ServiceAccount
         name: cert-manager-cainjector
         namespace: cert-manager
-local: *all
 prod: *all
+# In test also one reader for each certificate of a store, by its name (docs/kafka.md).
+test:
+  - *base1
+  - *base2
+  - *base3
+  - *base4
+  - *base5
+  - *base6
+  - *base7
+  - *base8
+  - *base9
+  - *base10
+  - *base11
+  - *base12
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: kafka-tls-read
+      namespace: cert-manager
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [kafka-tls]
+        verbs: [get]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: kafka-tls-read
+      namespace: cert-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: kafka-tls-read
+    subjects:
+      - kind: ServiceAccount
+        name: tls-copy
+        namespace: kafka-test
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: valkey-tls-read
+      namespace: cert-manager
+    rules:
+      - apiGroups: ['']
+        resources: [secrets]
+        resourceNames: [valkey-tls]
+        verbs: [get]
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: valkey-tls-read
+      namespace: cert-manager
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: valkey-tls-read
+    subjects:
+      - kind: ServiceAccount
+        name: tls-copy
+        namespace: valkey-test

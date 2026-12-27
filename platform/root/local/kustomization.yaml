@@ -25,3 +25,16 @@ patches:
         value:
           env: local
           revision: refs/heads/main
+  - target:
+      group: argoproj.io
+      kind: ApplicationSet
+      name: services-kafka
+    patch: |-
+      - op: replace
+        path: /spec/generators/0/matrix/generators/0/selector/matchExpressions/0/key
+        value: tenant.deploy.local
+      - op: replace
+        path: /spec/generators/0/matrix/generators/0/git/values
+        value:
+          env: local
+          revision: refs/heads/main

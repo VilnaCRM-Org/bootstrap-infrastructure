@@ -382,15 +382,20 @@ commit. Take `sealing-test.crt` or `sealing-prod.crt` out of the escrow file as 
    ```
 
 4. Make and seal the passwords. Nothing prints a password itself, and nobody can read it
-   later, so every sealed form of one password comes from the same run:
+   later, so every sealed form of one password comes from the same run. The two values of
+   `users` come from user-service, because its own connection string holds the same password:
+   its `scripts/service/seal-values.py --env test --cert sealing-test.crt`
+   ([user-service#641](https://github.com/VilnaCRM-Org/user-service/pull/641)) prints them as
+   `databases.users.encryptedPassword` and `databases.users.copy.encryptedPassword`. Run it
+   once for each environment and use all of its lines together. This makes the other two:
 
    ```bash
-   (set -eo pipefail; seal() { kubeseal --raw --scope strict --namespace "$1" --name "$2" --cert sealing-test.crt --from-file=/dev/stdin; echo; }; for name in core gateway users; do p=$(openssl rand -hex 24); echo "databases.$name.encryptedPassword:"; printf %s "$p" | seal databases "$name-login"; case $name in core) service=core-service-test;; users) service=user-service-test;; *) continue;; esac; echo "databases.$name.copy.encryptedPassword:"; printf %s "$p" | seal "$service" "pg-role-$name"; [ "$name" = users ] || continue; echo "user-service, sealedSecrets.secret.encryptedData.DATABASE_URL:"; printf 'postgres://users:%s@pg-pooler.databases.svc:5432/users?sslmode=require' "$p" | seal user-service-test user-service; done)
+   (set -eo pipefail; for name in core gateway; do echo "databases.$name.encryptedPassword:"; openssl rand -hex 24 | tr -d '\n' | kubeseal --raw --scope strict --namespace databases --name "$name-login" --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
    ```
 
-   For prod take `sealing-prod.crt` and the namespaces `core-service` and `user-service`.
-   The copy of core-service waits for the decision about its second login. Nobody can read the
-   first password later, so **make both values of `core` again in one run** when the copy comes.
+   For prod take `sealing-prod.crt` and `--env prod`. The copy of core-service waits for the
+   decision about its second login. Nobody can read the first password later, so **make both
+   values of `core` again in one run** when the copy comes.
 5. When the add-on `api-gateway-secrets` is switched on, make and seal
    `databases.gateway.encryptedPassword` again, together with the copy for that namespace: nobody
    can read the first one.
@@ -424,7 +429,7 @@ State of 2026-12-27. Nothing here is switched on. Test runs first, through step 
 
 | # | What | Who | State |
 | --- | --- | --- | --- |
-| 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Open. The tenancy has already made those of the services |
+| 1 | The namespaces `sealed-secrets`, `cert-manager` and `databases` in `platform/addons/namespaces/values-prod.yaml` | Claude, owner merges | Done. The tenancy has already made those of the services |
 | 2 | Sealed Secrets on in prod, after `make cluster-secrets-verify-escrow ENV=prod` and the prod row of the [custody record](cluster-secrets.md#custody-record) | Owner, Claude | Open |
 | 3 | `databases` in `additionalNamespaces` of prod, with its pins | Claude, owner merges | Open. As in test |
 | 4 | Own values for prod: [owner steps](#owner-steps) 1 to 4 with `sealing-prod.crt`, the bucket `backups-pg`, an own `sse-key` and the namespaces without `-test` | Owner | Open |

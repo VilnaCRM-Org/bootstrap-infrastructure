@@ -6,8 +6,7 @@ tenant:
     ports: [8080]
   scrapePorts: []
   egress: [kafka, valkey-history]
-  # True as soon as the admission controls for Kafka are there (S5.3, S6.5);
-  # TN001 refuses it until then.
+  # True only when Kafka runs: docs/kafka.md, "Turn it on".
   kafka: false
   gateway: false
   size: small
