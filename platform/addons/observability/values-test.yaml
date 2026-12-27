@@ -11,16 +11,28 @@ targets:
     ports: [8090]
   - namespace: argo-rollouts-crm
     ports: [8090]
+  - namespace: argo-rollouts-user-service
+    ports: [8090]
   - namespace: cloudflared
     ports: [2000]
   - namespace: edge
     ports: [9100]
+  - namespace: user-service-test
+    ports: [9090, 9091]
+# The backend services (docs/backend-launch.md, "Switch on the metrics").
+watch: [user-service-test]
+victoria-metrics-operator:
+  watchNamespaces: [observability, user-service-test]
+workloads: [user-service-test]
 metrics:
   clients:
     - namespace: argo-rollouts
       podLabels:
         app.kubernetes.io/name: argo-rollouts
     - namespace: argo-rollouts-crm
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
+    - namespace: argo-rollouts-user-service
       podLabels:
         app.kubernetes.io/name: argo-rollouts
   retention: 3d

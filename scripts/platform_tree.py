@@ -205,6 +205,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
     "observability": (
         "argo-rollouts",
         "argo-rollouts-crm",
+        "argo-rollouts-user-service",
         "cert-manager",
         "cloudflared",
         "crm",
@@ -213,6 +214,8 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         "edge",
         "kafka",
         "kafka-test",
+        "user-service",
+        "user-service-test",
         "valkey",
         "valkey-test",
         "website",

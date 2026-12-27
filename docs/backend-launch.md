@@ -2,7 +2,7 @@
 
 What the platform has ready for `user-service`, `notification-service`, `api-gateway` and `core-service`, what each of
 them still needs and from whom, and the order in which they are switched on in the test cluster. Everything here is
-**switched off**, except the entry of user-service on the status page and two empty namespaces, all in test. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
+**switched off**, except for user-service in test: its controller of Argo Rollouts, its metrics, its entry on the status page and the mail catcher. For user-service it also lists [what prod needs](#user-service-to-prod); for the other three prod comes later.
 
 - **Owner** is `@Kravalg`. **Claude** prepares pull requests and checks from outside; the owner merges.
 - The needs were read on 2026-12-25 from `main` of user-service (`5c71305`, `docs/platform.md`), api-gateway-service
@@ -112,7 +112,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Need | Who delivers it | State |
 | --- | --- | --- |
 | Tenant, namespaces, quota, network policies | Platform | ready |
-| Own Argo Rollouts controller | Platform | ready, `argo-rollouts-<service>` |
+| Own Argo Rollouts controller | Platform | user-service: on in test. The others: ready, `argo-rollouts-<service>` |
 | Chart in `deploy/chart`, signed image and chart | The service | api-gateway-service and core-service have a complete chart. So has user-service in its open pull request. **Templates named `.yaml.txt` do render:** Helm renders every file in `templates/` except `NOTES.txt` and those that begin with `_` (tried with the pinned v3.22.1 and with v4.3.2). So the name keeps nothing off; only a value does. No chart of the four is public in the registry on 2026-12-27 |
 | Publishing switched on: `USER_SERVICE_PUBLISH_ENABLED`, `NOTIFICATION_SERVICE_PUBLISH_ENABLED`, `CORE_SERVICE_PUBLISH_ENABLED`, `API_GATEWAY_PUBLISH_ENABLED`, the environment `publish` with its signing key | Owner | open |
 | Values sealed for the cluster, with `kubeseal`. The checks of user-service and core-service stop the publishing while a placeholder is left | Owner, after Sealed Secrets runs | open |
@@ -136,7 +136,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Sealed Secrets may work in its namespaces | Platform | ready |
 | `SealedSecret` in the offline chart checker (AD005) | Platform | ready |
 | Schemathesis image admitted | Platform | ready, only in test |
-| Mail catcher `mailpit.mail-test.svc`, 1025 and 8025, class `mail` | Platform | ready, `mail-test` |
+| Mail catcher `mailpit.mail-test.svc`, 1025 and 8025, class `mail` | Platform | on in test, `mail-test` |
 | `kube_pod_owner`, `kube_pod_status_ready`, `kube_deployment_status_replicas_available` and the restarts, with plain `namespace` and `pod` | Platform | ready, [`workloads`](observability.md#metrics-of-the-pods) |
 | Its ServiceMonitors and alerts are read, 9090 and 9091 scraped | Platform, at the switch-on | [step 8](#order-in-test) |
 | PostgreSQL 19, database and login `users`: `pg-pooler.databases.svc:5432` for the service, `pg-rw.databases.svc:5432` for the migration, Secret `pg-role-users` in its namespace | [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) (databases) | ready, off. The class `databases` is one namespace `databases` on each cluster, as user-service expects |
@@ -255,12 +255,12 @@ of a service must exist before the add-on `databases` gets the sealed copy of it
 | --- | --- | --- | --- | --- |
 | 1 | Owner | Merge the platform preparation | `tenancy-user-service` and every other Application are Synced and Healthy. **The namespaces exist now**, which steps 2 and 4 need | Revert. The empty namespaces stay |
 | 2 | Claude, owner merges | Sealed Secrets on in test ([order](platform-tree.md#switch-on-order)). All namespaces of `additionalNamespaces` must exist, or the controller does not start | The Application is Healthy | `createController: false`, never `enabled: false` |
-| 3 | Claude, owner merges | The namespaces `argo-rollouts-user-service` and `mail-test` are on with the merge that adds the promotion of user-service. Then one pull request with `enabled: true` in `values-test.yaml` of both add-ons, when `namespaces` is Synced: before that both have no place to run | Both are Healthy | `enabled: false` in the add-ons |
+| 3 | Claude, owner merges | `argo-rollouts-user-service` and `mail-test` are on in test since the merge that adds this line. Their namespaces came one merge earlier. The first sync of `observability` may fail, when it is faster than its project; then the next commit on `main` starts it again | Both and `observability` are Synced and Healthy | `enabled: false` in the add-ons |
 | 4 | Owner, Claude | Data, each with its own runbook: [#905](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/905) with the sealed copy of the password for `user-service-test`; [Kafka](kafka.md#turn-it-on) and [Valkey](valkey.md#turn-it-on), and with them `kafka-ca` and `valkey-ca` through `authorities`; flags of [#904](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/pull/904) | `pg-role-users` and `kafka-ca` are in `user-service-test` | The runbook of each |
 | 5 | Nobody | Nothing to do: step 9 creates the second Application `user-service-test-kafka` with `kafka: true` | | |
 | 6 | Maintainer of the service, owner | In the service: library chart 0.12.0 or newer, `followRedirects: false` in its ServiceMonitors, topics, users and ACLs under `kafka`, the R2 bucket and its token, all values sealed, the CA of Valkey, the name of the flag relay, publishing switched on. Then the rulesets and the App, as steps 2 to 4 of the [CRM launch](crm-launch.md#part-1-before-the-first-release) | `platform-readiness.py --env test` of user-service passes, and image and chart are published and signed | Nothing runs yet |
 | 7 | Owner | Baseline: the reviewed commit of `main` of the service and the mergers, in `scripts/_release_origin.py` | A manual run of `Release PR` for the service does not say `has no reviewed first commit` | Revert |
-| 8 | Claude, owner merges | [Metrics and alerts](#switch-on-the-metrics) (for notification-service also `scrapePorts: [8080]`), after step 3: the metrics store needs the namespace of the controller. The [status page](status-page.md) must list the namespace of the service, or nobody sees the result of step 9. `user-service-test` is there already | `up` is 1 for the controller, and the page lists the namespace | Revert |
+| 8 | Claude, owner merges | [Metrics and alerts](#switch-on-the-metrics) (for notification-service also `scrapePorts: [8080]`), after step 3: the metrics store needs the namespace of the controller. For user-service they are on in test since the same merge. The [status page](status-page.md) must list the namespace of the service, or nobody sees the result of step 9. `user-service-test` is there already | `up` is 1 for the controller, and the page lists the namespace | Revert |
 | 9 | Claude, then owner | `deploy.test: true` and `kafka: true` in the tenant. After that merge the first release: `gh workflow run release-pr.yml -R VilnaCRM-Org/bootstrap-infrastructure -f service=user-service` | The pods are ready, and the Job `smoke` reads its mails from the catcher. **The Job `k6-smoke` fails this once**, because its OAuth client cannot exist before the tables do | `deploy.test: false` stops updates and keeps what runs; revert `release.yaml` in the service |
 | 10 | Owner | Add the OAuth client of the smoke test in the database (`docs/platform.md` of user-service), then sync again | `k6-smoke` passes | Delete the client |
 
@@ -327,7 +327,7 @@ no canary runs in that cluster, and start none for 20 minutes after the new pods
 2. Add both namespaces of the service and its controller to `ADDON_EXTRA_NAMESPACES["observability"]` in
    `scripts/platform_tree.py`, to `platform/projects/addon-observability.yaml` and to `platform/rbac/observability.yaml`.
    The admission policy already admits these bindings.
-3. With the first entry of `workloads` the Role of kube-state-metrics in `website-test` and `crm-test` gets `deployments`
+3. Done with user-service in test: with the first entry of `workloads` the Role of kube-state-metrics in `website-test` and `crm-test` gets `deployments`
    too, and with `messaging` also that in `kafka-test` and `valkey-test`, so its pins change as well.
 4. For notification-service set `scrapePorts: [8080]`, for the gateway `scrapePorts: [9092, 8081]` in the tenant.
 5. Only the gateway has a route of the edge, so only it is in `services` and not in `workloads`. The entry is

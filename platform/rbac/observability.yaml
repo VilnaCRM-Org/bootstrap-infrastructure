@@ -97,7 +97,7 @@ test: &test
     apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: observability-operator, namespace: observability}
-    rules:
+    rules: &operator-rules
       - apiGroups: ['']
         resources: [persistentvolumeclaims, pods, serviceaccounts, services]
         verbs: [get, list, watch]
@@ -153,7 +153,7 @@ test: &test
     apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: observability-operator, namespace: observability}
-    roleRef:
+    roleRef: &operator-ref
       apiGroup: rbac.authorization.k8s.io
       kind: Role
       name: observability-operator
@@ -175,13 +175,16 @@ test: &test
       kind: Role
       name: observability-scrape
     subjects: *vmagent
-  - &kube-state-metrics-role
-    apiVersion: rbac.authorization.k8s.io/v1
+  - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: kube-state-metrics, namespace: website-test}
-    rules: &pods
+    # The Deployments since the first entry of `workloads` (user-service).
+    rules: &workloads
       - apiGroups: ['']
         resources: [pods]
+        verbs: [list, watch]
+      - apiGroups: [apps]
+        resources: [deployments]
         verbs: [list, watch]
   - &kube-state-metrics-binding
     apiVersion: rbac.authorization.k8s.io/v1
@@ -226,7 +229,7 @@ test: &test
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: kube-state-metrics, namespace: crm-test}
-    rules: *pods
+    rules: *workloads
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: kube-state-metrics, namespace: crm-test}
@@ -257,6 +260,42 @@ test: &test
     metadata: {name: observability-scrape, namespace: cloudflared}
     roleRef: *targets-ref
     subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: argo-rollouts-user-service}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: argo-rollouts-user-service}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-operator, namespace: user-service-test}
+    rules: *operator-rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-operator, namespace: user-service-test}
+    roleRef: *operator-ref
+    subjects: *operator
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: user-service-test}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: user-service-test}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: user-service-test}
+    rules: *workloads
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: user-service-test}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics
 # As in test, without the targets edge and cloudflared and without the crm.
 local:
   - *victoria-metrics-operator-role
@@ -269,7 +308,13 @@ local:
   - *observability-operator-binding
   - *observability-scrape-role
   - *observability-scrape-binding
-  - *kube-state-metrics-role
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: website-test}
+    rules: &pods
+      - apiGroups: ['']
+        resources: [pods]
+        verbs: [list, watch]
   - *kube-state-metrics-binding
   - *scrape-argo-rollouts-role
   - *scrape-argo-rollouts-binding
