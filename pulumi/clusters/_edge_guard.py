@@ -1,6 +1,6 @@
 """Cloudflare rate limit, country block and probe block (issues 689 and 690).
 
-Two zone rulesets, on the rules that the Free plan already includes:
+Up to two zone rulesets, on the rules that the Free plan already includes:
 
 * phase ``http_request_firewall_custom``: rule 1 blocks the countries of
   ``BLOCKED_COUNTRIES``, rule 2 blocks scanner paths and plain injection probes in

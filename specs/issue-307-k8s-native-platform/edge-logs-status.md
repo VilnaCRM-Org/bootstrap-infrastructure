@@ -119,4 +119,4 @@ existing token gets a new right. The names of the rights are those of the dashbo
 15. **S36.8 against S37.15: the tests are limited like everybody.** S37.15 wants no rate limit for
     requests with a QA token. A rate limit of the Free plan may look at the path only, so it cannot
     see the token. Recommended: accept the limit for the tests, because 333 requests in
-    10 seconds from one address should be more than they need; it is an estimate, nobody has measured the load suite. The other way is to leave `rateLimit` off.
+    10 seconds from one address should be more than they need; it is an estimate, nobody has measured the load suite. The other way is to leave the key `rateLimit` out.

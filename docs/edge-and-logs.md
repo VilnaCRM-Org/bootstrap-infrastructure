@@ -8,7 +8,7 @@ chart, and no values file of the edge turns on an access log. The state of each 
 
 | Part | Switch | Runs at | Way back |
 | --- | --- | --- | --- |
-| Country block, probe block, rate limit | `contabo-clusters:edgeProtection` | Cloudflare | the same key with `false` |
+| Country block, probe block, rate limit | `contabo-clusters:edgeProtection` | Cloudflare | the same key with `false`; leave `rateLimit` [out until it is wanted](#turn-on-the-cloudflare-rules) |
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
@@ -74,8 +74,8 @@ If it stops halfway:
 - Test is good, but prod cannot go on: merge on the same day anyway. `main` then knows the rule of test,
   so the drift check of test can be clean. Prod is `pending` until its apply, and that refuses no apply.
   The next `/pulumi prod up` of any pull request then also turns on the block in prod.
-- The block does harm: `countryBlock: false` in both stack files of the same pull request, apply it
-  where the rule is, and merge. Do not delete the rule.
+- The block does harm: `countryBlock: false` in both stack files of the same pull request (after the
+  merge: of a new one), apply it where the rule is, and merge. Do not delete the rule.
 
 ## Bot Fight Mode of prod
 
