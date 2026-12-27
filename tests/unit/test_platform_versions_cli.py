@@ -361,6 +361,7 @@ def test_u40_render_argv_env_and_outputs(tmp_path: Path) -> None:
             "template",
             "fixture-echo",
             str(chart),
+            "--include-crds",
             "--namespace",
             "fixture-echo",
             "-f",

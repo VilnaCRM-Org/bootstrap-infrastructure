@@ -294,8 +294,9 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     assert "sealed-secrets needs valkey-test" in found
     assert "cert-manager needs its namespace" in found
     on = {"enabled": True}
-    spaces = ("cert-manager", "observability", "databases", "kafka-test")
-    edit("namespaces", namespaces=dict.fromkeys((*spaces, "valkey-test"), on))
+    stores = (f"{name}-test" for name in STORES)
+    spaces = ("cert-manager", "databases", "observability", *stores)
+    edit("namespaces", namespaces=dict.fromkeys(spaces, on))
     edit("kafka", sealed={"admin": "AgBmaXh0dXJl"})
     want = ["cert-manager before 1.21.4 has CVE-2026-97054"]
     assert order_problems(tmp_path, "test") == want
