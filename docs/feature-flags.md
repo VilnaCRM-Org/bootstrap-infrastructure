@@ -154,6 +154,10 @@ is small against the free memory of both clusters. During a rollout there are tw
 
 ## Switch on
 
+**Not yet.** First there must be a second way to kill a flag, which also works while GitHub is
+down or a flag file is broken. The owner accepted the gap only while the relay is off
+([record](../specs/issue-331-feature-flags/P0-flag-relay.md#risks)).
+
 Test first, then prod. Each step is a reviewed pull request that is merged before the
 next one. Nobody needs `kubectl` to switch it on; to turn it off, somebody does.
 
