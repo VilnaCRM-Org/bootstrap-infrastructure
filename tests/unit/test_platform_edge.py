@@ -443,6 +443,9 @@ def test_the_crm_may_use_the_load_only_after_the_handover(env: str) -> None:
     assert {"ED004", "ED008"} <= rules_of(docs, env, load=True)
 
 
+LOAD_ALIASES = pe.DROP_ALIASES.replace(".web.", ".load.")
+
+
 def address_documents(env: str = "prod") -> list[dict[str, Any]]:
     """The render with the load and the host of the gateway."""
     docs = load_documents(env)
@@ -462,6 +465,7 @@ def address_documents(env: str = "prod") -> list[dict[str, Any]]:
     pod(docs)["containers"][0]["args"] += [
         "--entryPoints.load.http.middlewares=x@file,drop-client-address@file",
         "--entryPoints.web.http.middlewares=x@file",
+        LOAD_ALIASES,
     ]
     drop_it = {"headers": {"customRequestHeaders": {"CF-Connecting-IP": ""}}}
     content = {"http": {"middlewares": {"drop-client-address": drop_it}}}
@@ -495,6 +499,7 @@ ADDRESS_DEFECTS: dict[str, Callable[[Any], None]] = {
         "--entryPoints.web.http.middlewares=x@file",
         "--entryPoints.web.http.middlewares=drop-client-address@file",
     ),
+    "the load keeps aliases": swap_argument(LOAD_ALIASES, "--x"),
     "no middleware": lambda docs: docs.pop(),
     "another header": lambda docs: docs[-1].update(
         data={

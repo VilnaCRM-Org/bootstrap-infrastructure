@@ -34,13 +34,14 @@ About 77 MiB of memory for each edge pod is an earlier estimate and was not meas
 
 ## Conditions of the proposal
 
-All must be seen before the public name:
+The first three must be seen before the public name, the last one directly after:
 
 1. `edge-waf-managed` is active on the zone of prod: `make edge-tls-probe HOST=vilnacrm.com WAF=1` passes.
 2. The gateway refuses a path outside its reviewed list, and an injection probe against a real path in test does not reach
    user-service or is refused by it. Package 1 names the test.
-3. The client address is proven right after the name is on ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)), and one address reaches its limit.
-4. The way back was tried in test: the route of the gateway is reverted and the host answers 404.
+3. In test, a member saw the own address in the log of the gateway, one address reached its limit, and the way back was tried:
+   the route of the gateway is taken away and the host answers 404.
+4. In prod, the client address is proven from outside at once ([steps](../../docs/edge.md#prove-the-client-address-of-the-gateway)). If the proof fails, the route is taken away.
 
 Then S36.7 starts with the way of loading Coraza in k3d, runs in detection mode in test for 7 days, and blocks after that. Until it blocks,
 ADR-27 is not met for any host. That is a deviation that only the owner can accept.

@@ -18,6 +18,7 @@ import api_address_probe as probe  # noqa: E402
 
 HOST = "api.vilnacrm.com"
 OWN = "203.0.113.7"
+FIELD = "client_ip"
 FRESH = {"Cache-Control": "private, no-store", "CF-Cache-Status": "DYNAMIC"}
 
 
@@ -75,8 +76,9 @@ def _log(record: dict[str, Any], address: str = "203.0.x.x") -> str:
     lines = [{"_msg": "other", "list": [1, {"a": probe.FORGED}]}]
     for item in record["requests"]:
         if item["reached"]:
-            text = f"trace {item['ray']} from {address}"
-            lines.append({"_msg": text, "fields": [{"status": 200}]})
+            raw = json.dumps({"ray": item["ray"], "client_ip": address})
+            more = {"tags": [{"status": 200}], "note": "{no json"}
+            lines.append({"_msg": raw, "http.client_ip": address, "more": more})
     return "\n\n".join(json.dumps(line) for line in lines)
 
 
@@ -154,33 +156,37 @@ def test_a_failed_trace_and_a_network_error_are_problems() -> None:
 )
 def test_every_form_of_the_collector_is_a_proof(own: str, logged: str) -> None:
     record = probe.ask(Site(trace=f"ip={own}".encode()), HOST)
-    assert probe.problems(record, _log(record, logged)) == []
+    assert probe.problems(record, _log(record, logged), FIELD) == []
 
 
 def test_each_defect_of_the_log_is_reported() -> None:
     record = probe.ask(Site(refused={"Forwarded"}), HOST)
     log = _log(record)
-    assert probe.problems(record, log) == []
+    assert probe.problems(record, log, FIELD) == []
     plain = record["requests"][0]["ray"]
-    assert probe.problems(record, log.replace(plain, "gone")) == [
+    assert probe.problems(record, log.replace(plain, "gone"), FIELD) == [
         f"none: no line of the gateway with ray id {plain}"
     ]
-    forged = probe.problems(record, _log(record, "198.51.x.x"))
+    forged = probe.problems(record, _log(record, "198.51.x.x"), FIELD)
     assert "none: the line has the forged address" in forged
-    assert "none: the line lacks the real address" in forged
-    both = probe.problems(record, _log(record, f"203.0.x.x, {probe.FORGED}"))
-    assert set(both) == {
-        f"{item['header']}: the line has the forged address"
-        for item in record["requests"]
-        if item["reached"]
-    }
+    wrong = f"none: the field {FIELD} is not the real address"
+    assert wrong in forged
+    # A longer address, another field, and no such field.
+    for address in ("203.0.113.70", f"203.0.x.x, {probe.FORGED}", "10.42.0.9"):
+        assert wrong in probe.problems(record, _log(record, address), FIELD)
+    assert "none: the field peer is not the real address" in probe.problems(
+        record, log, "peer"
+    )
     ray = record["requests"][-1]["ray"]
     line = json.dumps({"_msg": f"trace {ray} from 203.0.x.x"})
-    assert probe.problems(record, f"{log}\n{line}") == [
+    assert probe.problems(record, f"{log}\n{line}", FIELD) == [
         "Forwarded: refused outside, but the gateway has a line"
     ]
     with pytest.raises(probe.ProbeError, match="not one JSON object"):
-        probe.problems(record, "plain text")
+        probe.problems(record, "plain text", FIELD)
+    record["requests"] = []
+    with pytest.raises(probe.ProbeError, match="not complete"):
+        probe.problems(record, log, FIELD)
 
 
 def test_main_runs_both_steps_and_never_prints_an_address(
@@ -191,6 +197,8 @@ def test_main_runs_both_steps_and_never_prints_an_address(
     assert probe.main(asking, Site(refused={"Forwarded"})) == 0
     log.write_text(_log(json.loads(record.read_text("utf-8"))), encoding="utf-8")
     checking = ["check", "--record", str(record), "--log", str(log)]
+    checking += ["--field", FIELD]
+    assert record.stat().st_mode & 0o777 == 0o600
     assert probe.main(checking) == 0
     good = capsys.readouterr().out
     assert "The client address is not proven yet" in good
@@ -200,7 +208,11 @@ def test_main_runs_both_steps_and_never_prints_an_address(
     assert probe.main(checking) == 1
     log.write_text("{", encoding="utf-8")
     assert probe.main(checking) == 1
+    assert probe.main(asking, Site()) == 1
+    assert "exists: delete it" in capsys.readouterr().out
+    record.unlink()
     assert probe.main(asking, Site(status=502)) == 1
+    assert not record.exists()
     assert OWN not in good + capsys.readouterr().out
 
 

@@ -1303,6 +1303,7 @@ ALLOWED_BINDINGS = sorted(
         ("_tunnel", "tunnel", "Assign", "cloudflare.ZeroTrustTunnelCloudflared"),
         ("_access_app", "policy", "arg", ""),
         ("_view_app", "policy", "arg", ""),
+        ("_api_app", "policy", "arg", ""),
         ("_access_record", "tunnel", "arg", ""),
         ("_access_record", "app", "arg", ""),
         ("_status_rule", "app", "arg", ""),
@@ -1330,13 +1331,7 @@ ALLOWED_BINDINGS = sorted(
             "if status else None",
         ),
         ("declare", "view_app", "Assign", "_view_app"),
-        (
-            "declare",
-            "api_app",
-            "Assign",
-            "_access_app(API_KEY, policy, account_id, settings, provider) "
-            "if _api_login(public, settings) else None",
-        ),
+        ("declare", "api_app", "Assign", "_api_app"),
         ("declare", "node_app", "Assign", "_access_app"),
         ("declare", "tunnel", "For", "hosts.items()"),
     ]
@@ -1457,7 +1452,9 @@ EXPECTED_RETURNS = {
     "_ingress_rules": 1,
     "_check_stand_in": 0,
     "_check_api_login": 1,
+    "_check_test_hosts": 0,
     "_api_login": 1,
+    "_api_app": 2,
     "_stand_in_rules": 2,
     "_public_records": 4,
     "_stand_in_record": 0,
@@ -2362,6 +2359,13 @@ def test_the_stand_in_never_opens_the_api_of_test(
             "rehearsal",
             {"apiLogin": {"enabled": True, "teamDomain": "login.example.com"}},
             "must be <team>",
+        ),
+        ("test", "rehearsal", {"hosts": ["api", "shadow-api"]}, "not name shadow-api"),
+        (
+            "test",
+            "rehearsal",
+            {"hosts": ["shadow-api"], "apiLogin": None, "serve": False},
+            "not name shadow-api",
         ),
         ("prod", "main", {}, "only for the test cluster"),
         # The shape counts while everything is off as well.

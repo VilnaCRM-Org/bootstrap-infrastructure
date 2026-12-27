@@ -462,6 +462,33 @@ def _api_login(public: dict[str, Any] | None, settings: dict[str, Any]) -> bool:
     return login.get("enabled") is True and _access_ready(settings)
 
 
+def _api_app(
+    public: dict[str, Any] | None,
+    settings: dict[str, Any],
+    policy: Any,
+    account_id: str,
+    provider: Any,
+) -> Any:
+    """Declare the Access application of the host ``api``, or return None."""
+    if not _api_login(public, settings):
+        return None
+    return _access_app(API_KEY, policy, account_id, settings, provider)
+
+
+def _check_test_hosts(keys: list[str], login: bool) -> None:
+    """Refuse a way to the gateway of the test cluster that asks for no login."""
+    if API_KEY in keys and not login:
+        raise ValueError(
+            "zeroTrust.publicHosts.hosts may name api in the test cluster only with "
+            "apiLogin.enabled and a complete Access configuration"
+        )
+    if "shadow-api" in keys:
+        raise ValueError(
+            "zeroTrust.publicHosts.hosts must not name shadow-api in the test cluster: "
+            "it leads to the gateway and has no login"
+        )
+
+
 def _public_settings(settings: dict[str, Any], stack: str) -> dict[str, Any] | None:
     """Return the validated ``publicHosts`` object, or None when it is off."""
     raw = _public_object(settings) or {}
@@ -472,15 +499,8 @@ def _public_settings(settings: dict[str, Any], stack: str) -> dict[str, Any] | N
         raise ValueError("zeroTrust.publicHosts.serve requires enabled: true")
     if not enabled:
         return None
-    if (
-        API_KEY in _public_keys(raw)
-        and stack != API_LOGIN_REFUSED_STACK
-        and not _api_login(raw, settings)
-    ):
-        raise ValueError(
-            "zeroTrust.publicHosts.hosts may name api in the test cluster only with "
-            "apiLogin.enabled and a complete Access configuration"
-        )
+    if stack != API_LOGIN_REFUSED_STACK:
+        _check_test_hosts(_public_keys(raw), _api_login(raw, settings))
     if raw.get("serve") is True and raw.get("edgeService") not in EDGE_SERVICES:
         raise ValueError(
             f"zeroTrust.publicHosts.edgeService must be one of {sorted(EDGE_SERVICES)}"
@@ -725,11 +745,7 @@ def declare(
         else None
     )
     view_app = _view_app(settings, policy, account_id, provider)
-    api_app = (
-        _access_app(API_KEY, policy, account_id, settings, provider)
-        if _api_login(public, settings)
-        else None
-    )
+    api_app = _api_app(public, settings, policy, account_id, provider)
     ingress = _tunnel(
         f"{stack}-ingress",
         f"{stack}-ingress",

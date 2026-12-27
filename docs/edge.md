@@ -393,19 +393,19 @@ S16.11. `scripts/api_address_probe.py` only reads. It sends one plain request an
 headers to `/version.json` of the host `api`, and then compares the log of the gateway with the real address.
 
 ```bash
-uv run python scripts/api_address_probe.py ask --host api.vilnacrm.com --record /tmp/api-address.json
+uv run python scripts/api_address_probe.py ask --host api.vilnacrm.com --record api-address.json
 ```
 
-It prints a ray id for each request. Get the lines of the gateway with these ray ids from the log store, one JSON object
-per line, into a file. Then:
+It prints a ray id for each request. Run it in a private folder outside the repository: only you can read the record. Get the lines of the gateway with these ray ids from the log store, one JSON object
+per line, into a file. `<name>` is the field in which the gateway writes the client address that its limits use. Then:
 
 ```bash
-uv run python scripts/api_address_probe.py check --record /tmp/api-address.json --log /tmp/gateway-lines.json
+uv run python scripts/api_address_probe.py check --record api-address.json --log gateway-lines.json --field <name>
 ```
 
 - **Only the second command is a proof.** It passes when each request that reached the gateway has a line with the real
-  address, in full or in the short form of the collector, and none has the forged one. Cloudflare may refuse a forged
-  request with 403; that is good too.
+  address in that field, in full or in the short form of the collector, and no line has the forged one. Cloudflare may refuse a forged
+  request with 403; that is good too. If the gateway itself answered 403, its log has the ray id, and the check fails.
 - The gateway must write the ray id (`CF-Ray`) and the client address of a request into one line, and answer
   `/version.json` without a login, with `no-store`.
 - The record holds your own public address. Do not commit it, and delete both files after the check.

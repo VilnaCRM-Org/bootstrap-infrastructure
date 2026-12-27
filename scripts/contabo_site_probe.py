@@ -82,10 +82,15 @@ def _uptime_targets(rules: Sequence[Mapping[str, object]]) -> list[Target]:
     return [Target(host, False)] if host in hosts else []
 
 
+def _open_pages(config: guard.StackConfig) -> set[str]:
+    """Return the public hosts that answer without a login."""
+    keys = set(PAGE_PATHS) if config.public_serve else set()
+    return keys - ({API_KEY} if config.api_access_team else set())
+
+
 def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]:
     """Return the hosts that this stack publishes."""
     found = []
-    login_first = config.api_access_team is not None
     for (type_token, name), item in guard.zero_trust_expected(config).items():
         key = name.removeprefix(PUBLIC_RECORD)
         if name == API_APPLICATION and API_KEY not in config.public_hosts:
@@ -98,10 +103,8 @@ def targets(config: guard.StackConfig, teams: Mapping[str, str]) -> list[Target]
                 found.append(Target(item.inputs["domain"], True, team, agents, path))
         elif type_token == guard.ZT_TUNNEL_CONFIG_TYPE:
             found.extend(_uptime_targets(item.inputs["config"]["ingresses"]))
-        elif key != name and key in PAGE_PATHS and config.public_serve:
-            if not (key == API_KEY and login_first):
-                host = item.inputs["name"]
-                found.append(Target(host, False, path=PAGE_PATHS[key]))
+        elif key != name and key in _open_pages(config):
+            found.append(Target(item.inputs["name"], False, path=PAGE_PATHS[key]))
     return sorted(found, key=lambda target: (target.host, target.path))
 
 

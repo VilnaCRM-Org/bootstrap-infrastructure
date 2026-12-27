@@ -9,7 +9,7 @@ Two steps, both read-only and without a credential:
   (``/cdn-cgi/trace``).
 * ``check`` reads that record and the lines of the gateway for those ray ids, as the
   log store returns them. Every request that reached the gateway must have its line,
-  with the real address and without the forged one.
+  with the real address in the field that ``--field`` names, and nowhere the forged one.
 
 Only the second step proves the client address: the answer of a gateway does not show
 it. The record holds the public address of the computer that asked, so it stays local,
@@ -21,11 +21,12 @@ from __future__ import annotations
 import argparse
 import ipaddress
 import json
+import os
 import secrets
 import sys
 import urllib.error
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from http.client import HTTPException
 from pathlib import Path
 from typing import Any
@@ -124,6 +125,29 @@ def spellings(address: str) -> tuple[str, ...]:
     return (address, f"{first}.x.x", f"{first}.0.0/16")
 
 
+def _objects(node: Any) -> Iterator[Mapping[str, Any]]:
+    """Yield every object of a log line, also one that a value holds as JSON text."""
+    if isinstance(node, str) and node.startswith("{"):
+        try:
+            node = json.loads(node)
+        except ValueError:
+            return
+    if isinstance(node, Mapping):
+        yield node
+        for item in node.values():
+            yield from _objects(item)
+
+
+def _values(line: Any, field: str) -> set[str]:
+    """Return the values of a field; the store may flatten it to ``a.b.field``."""
+    return {
+        str(value)
+        for node in _objects(line)
+        for key, value in node.items()
+        if key == field or key.endswith(f".{field}")
+    }
+
+
 def _texts(node: Any) -> list[str]:
     """Return every value of a log line as text, the nested ones as well."""
     if isinstance(node, Mapping):
@@ -133,38 +157,62 @@ def _texts(node: Any) -> list[str]:
     return [str(node)]
 
 
-def _lines(text: str) -> list[list[str]]:
-    """Return the values of every JSON line; the store adds the raw line as a text."""
+def _lines(text: str) -> list[Any]:
+    """Return every JSON line."""
     try:
-        return [_texts(json.loads(line)) for line in text.splitlines() if line.strip()]
+        return [json.loads(line) for line in text.splitlines() if line.strip()]
     except ValueError:
         raise ProbeError("the log is not one JSON object per line") from None
 
 
-def problems(record: Mapping[str, Any], log: str) -> list[str]:
+def _holds(line: Any, parts: Sequence[str]) -> bool:
+    """Return whether one of the values holds one of these parts."""
+    return any(part in text for text in _texts(line) for part in parts)
+
+
+def _address_problems(lines: list[Any], real: Sequence[str], field: str) -> list[str]:
+    """Return what is wrong with the addresses in the lines of one request."""
+    found = []
+    if any(_holds(line, spellings(FORGED)) for line in lines):
+        found.append("the line has the forged address")
+    values = [_values(line, field) for line in lines]
+    if not all(value and value <= set(real) for value in values):
+        found.append(f"the field {field} is not the real address")
+    return found
+
+
+def _request_problems(
+    item: Mapping[str, Any], own: list[Any], real: Sequence[str], field: str
+) -> list[str]:
+    """Return what the lines of one request do not prove."""
+    if not item["reached"]:
+        return ["refused outside, but the gateway has a line"] if own else []
+    if not own:
+        return [f"no line of the gateway with ray id {item['ray']}"]
+    return _address_problems(own, real, field)
+
+
+def problems(record: Mapping[str, Any], log: str, field: str) -> list[str]:
     """Return what the lines of the gateway do not prove, empty when all is proven."""
     lines, found = _lines(log), []
-    real, forged = spellings(record["address"]), spellings(FORGED)
+    if [item["header"] for item in record["requests"]] != [PLAIN, *HEADERS]:
+        raise ProbeError("the record is not complete: run `ask` again")
+    real = spellings(record["address"])
     for item in record["requests"]:
-        header, ray = item["header"], item["ray"]
-        own = [line for line in lines if any(ray in text for text in line)]
-        if not item["reached"]:
-            if own:
-                found.append(f"{header}: refused outside, but the gateway has a line")
-            continue
-        if not own:
-            found.append(f"{header}: no line of the gateway with ray id {ray}")
-        for line in own:
-            if any(part in text for text in line for part in forged):
-                found.append(f"{header}: the line has the forged address")
-            if not any(part in text for text in line for part in real):
-                found.append(f"{header}: the line lacks the real address")
+        own = [line for line in lines if _holds(line, (item["ray"],))]
+        wrong = _request_problems(item, own, real, field)
+        found.extend(f"{item['header']}: {text}" for text in wrong)
     return found
 
 
 def _cmd_ask(args: argparse.Namespace, opener: Opener) -> int:
+    if args.record.exists():
+        raise ProbeError(f"{args.record} exists: delete it or name another file")
     record = ask(opener, args.host)
-    args.record.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    # Only this user may read the address, and an old record is never mixed up.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    with open(os.open(args.record, flags, 0o600), "w", encoding="utf-8") as target:
+        target.write(json.dumps(record, indent=2) + "\n")
     for item in record["requests"]:
         state = "answered by the gateway" if item["reached"] else "refused outside"
         print(f"- {item['header']}: {state}, ray id {item['ray']}")
@@ -174,7 +222,7 @@ def _cmd_ask(args: argparse.Namespace, opener: Opener) -> int:
 
 def _cmd_check(args: argparse.Namespace, _opener: Opener) -> int:
     record = json.loads(args.record.read_text(encoding="utf-8"))
-    found = problems(record, args.log.read_text(encoding="utf-8"))
+    found = problems(record, args.log.read_text(encoding="utf-8"), args.field)
     for line in found:
         print(f"- {line}")
     if not found:
@@ -192,6 +240,9 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
     asking.set_defaults(run=_cmd_ask)
     checking = steps.add_parser("check", help="compare the record with the log")
     checking.add_argument("--log", required=True, type=Path)
+    checking.add_argument(
+        "--field", required=True, help="the field of the client address in the log"
+    )
     checking.set_defaults(run=_cmd_check)
     for step in (asking, checking):
         step.add_argument("--record", required=True, type=Path)

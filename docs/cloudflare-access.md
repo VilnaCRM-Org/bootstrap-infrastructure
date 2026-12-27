@@ -561,7 +561,8 @@ them, so they have no record and do not resolve. A unit test refuses them in a s
 the pull request that opens one changes that test too. Open a host only when:
 
 - **`api`:** the gateway runs behind a route of the edge, and the steps of [The host api](#the-host-api) are done.
-- **`shadow-api`:** as `api`, and the gateway checks the shadow token, answers with
+- **`shadow-api`:** only in prod. In test the program and the guard refuse it, because it leads to the gateway without a login.
+  As `api`, and the gateway checks the shadow token, answers with
   `Cache-Control: no-store`, and Cloudflare bypasses the cache for the host (S37.8).
 - **`flags`:** the flag relay runs behind a route of the edge (S9.6).
 
@@ -655,8 +656,8 @@ first. Then add `api` to `hosts`. The preview shows the same two steps for `main
 [prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, take the host back**,
 because every limit per address could then be passed by.
 
-Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. Revert the listener or the
-route, and the host answers 404 without touching the other hosts. To remove the name, use the steps for a record above.
+Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **Take away the route of the gateway first:** the
+host answers 404, and no other host is touched. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
 Keep `apiLogin.enabled: true` in test as long as the record exists.
 
 While test [stands in for a lost prod site](runbooks/site-loss.md), `api.vilnacrm.com` is not served: the API of test has other data

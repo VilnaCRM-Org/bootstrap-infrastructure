@@ -260,6 +260,14 @@ def _load_problems(docs: Docs, load: bool) -> Iterator[str]:
         yield f"the selector of Service {LOAD_SERVICE} does not match the Traefik pods"
 
 
+def _drops_address(docs: Docs, name: str) -> bool:
+    """Whether every request of this entry point loses the client address."""
+    option = f"--entryPoints.{name}.http.middlewares="
+    used = [item for item in _arguments(docs) if item.startswith(option)]
+    chains = [item.removeprefix(option).split(",") for item in used]
+    return [f"{DROP_ADDRESS}@file" in chain for chain in chains] == [True]
+
+
 def _address_problems(docs: Docs) -> Iterator[str]:
     """ED012: with the host of the gateway, only the tunnel may name the client.
 
@@ -274,15 +282,14 @@ def _address_problems(docs: Docs) -> Iterator[str]:
     drops = [_dig(yaml.safe_load(text), *path) for text in files]
     if drops != [{"headers": {"customRequestHeaders": {ADDRESS_HEADER: ""}}}]:
         yield f"the middleware {DROP_ADDRESS} must drop exactly {ADDRESS_HEADER}"
-    for port, name in _entry_points(docs):
-        if name not in ("web", "websecure", LOAD):
-            continue
-        option = f"--entryPoints.{name}.http.middlewares="
-        used = [item for item in _arguments(docs) if item.startswith(option)]
-        dropped = [f"{DROP_ADDRESS}@file" in item for item in used] == [True]
-        if dropped is not (name == LOAD):
+    names = {name for _port, name in _entry_points(docs)}
+    for name in sorted(names & {"web", "websecure", LOAD}):
+        if _drops_address(docs, name) is not (name == LOAD):
             word = "drop" if name == LOAD else "keep"
-            yield f"the entry point {name} on {port} must {word} {ADDRESS_HEADER}"
+            yield f"the entry point {name} must {word} {ADDRESS_HEADER}"
+        alias = DROP_ALIASES.replace(".web.", f".{name}.")
+        if alias not in _arguments(docs):
+            yield f"the entry point {name} must drop header aliases with {alias}"
 
 
 def _budget_ok(budget: Any, replicas: int) -> bool:

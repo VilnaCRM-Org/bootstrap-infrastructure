@@ -1439,6 +1439,26 @@ def _parse_api_login(raw: Mapping[str, Any], stack: str, label: str) -> str | No
     return str(domain).partition(".")[0] if login["enabled"] is True else None
 
 
+def _check_test_hosts(
+    config: Mapping[str, Any], keys: Sequence[str], team: str | None, label: str
+) -> None:
+    """Refuse a way to the gateway of the test cluster that asks for no login."""
+    if "shadow-api" in keys:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.hosts must not name shadow-api in the test "
+            "cluster: it leads to the gateway and has no login"
+        )
+    login = team is not None and all(
+        _is_committed(_zone_value(config, name))
+        for name in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
+    )
+    if ZT_API_KEY in keys and not login:
+        raise GuardInputError(
+            f"{label} zeroTrust.publicHosts.hosts may name api in the test cluster "
+            "only with apiLogin.enabled and a complete Access configuration"
+        )
+
+
 def _parse_public_hosts(
     config: Mapping[str, Any], stack: str, label: str
 ) -> dict[str, Any]:
@@ -1462,15 +1482,8 @@ def _parse_public_hosts(
             )
         return {}
     keys = _public_host_keys(raw.get("hosts"), label)
-    ready = api_team is not None and all(
-        _is_committed(_zone_value(config, name))
-        for name in ("zoneId", "accessIdentityProviderId", "accessGithubTeam")
-    )
-    if ZT_API_KEY in keys and stack != ZT_API_LOGIN_REFUSED_STACK and not ready:
-        raise GuardInputError(
-            f"{label} zeroTrust.publicHosts.hosts may name api in the test cluster "
-            "only with apiLogin.enabled and a complete Access configuration"
-        )
+    if stack != ZT_API_LOGIN_REFUSED_STACK:
+        _check_test_hosts(config, keys, api_team, label)
     serve = raw.get("serve") is True
     edge = raw.get("edgeService")
     if serve and edge not in EDGE_SERVICES:
