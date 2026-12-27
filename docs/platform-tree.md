@@ -654,10 +654,10 @@ Features that need wider rights, each in its own review:
 
 | Feature | Would need |
 | --- | --- |
-| A second service | v1.10.2 watches one namespace or all of them. The CRM and each backend service have their own controller, an add-on `argo-rollouts-<service>`: the same chart and Roles in other namespaces, without the CRDs, on for the CRM, and for user-service in test, and off for the others until the [backend launch](backend-launch.md). Bump all together; a unit test compares them |
+| A second service | v1.10.2 watches one namespace or all of them. The CRM and each backend service have their own controller, an add-on `argo-rollouts-<service>`: the same chart and Roles in other namespaces, without the CRDs, on for the CRM and user-service, for the gateway in test, and off for the others until the [backend launch](backend-launch.md). Bump all together; a unit test compares them |
 | Experiments | `create`, `patch`, `delete` on Experiments; `create`, `delete` on Services |
 | Analysis arguments from a Secret, or a metrics provider with a token | `get` on that one Secret |
-| `spec.restartAt` | `create` on `pods/eviction` |
+| `spec.restartAt` | `create` on `pods/eviction`. Only the controller of the gateway has it ([why](backend-launch.md#api-gateway)) |
 | `canaryMetadata` or `stableMetadata` | `get`, `update` on Pods |
 | `workloadRef` | `get`, `list`, `watch`, `update` on Deployments |
 | ClusterAnalysisTemplates | a cluster-wide controller |

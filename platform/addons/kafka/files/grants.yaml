@@ -14,7 +14,8 @@ owners:
     groupPrefixes: [core-service]
   api-gateway-service:
     topicPrefixes: [iam.]
-    users: [iam-control, iam-gateway, iam-gateway-bootstrap, iam-control-probe]
+    # The last one is for the state drill of test. Prod declares no such user.
+    users: [iam-control, iam-gateway, iam-gateway-bootstrap, iam-control-probe, iam-state-drill]
     groupPrefixes: [iam-]
     transactionalPrefixes: [iam-]
   notification-service:

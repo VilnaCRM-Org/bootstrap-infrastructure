@@ -42,6 +42,10 @@ test: &test
       - apiGroups: [argoproj.io]
         resources: [experiments]
         verbs: [list, watch]
+      # For a restart (`spec.restartAt`), which only the gateway needs.
+      - apiGroups: ['']
+        resources: [pods/eviction]
+        verbs: [create]
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: argo-rollouts-workloads, namespace: api-gateway-test}

@@ -27,7 +27,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Projects | Eight new Argo CD projects for the services and seven for the add-ons |
 | Traefik | May read the two gateway namespaces, their Secrets included, as in every namespace with routes. None may be there |
 | Admission policies | Bindings of the new controllers and of the gateway, each only in its own namespaces; the binding of Traefik only in the namespaces with routes; no Secret in `api-gateway` and `api-gateway-test`; in test one more image for every service namespace, Schemathesis by digest; a new policy against [renamed metrics](observability.md#metrics-of-the-pods) |
-| Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects |
+| Seven add-ons: `argo-rollouts-<service>`, `mail-test`, `api-gateway-access` and `api-gateway-secrets` | Applications without objects. Those of the gateway are on in test since [its first step](#the-gateway-in-test) |
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed. 0.13.0 follows with the merge that adds it. No service uses either before its own pull request |
@@ -74,11 +74,13 @@ ConfigMap with the public keys must be hooks of an earlier wave, or the Jobs bec
 Switch it on in this order:
 
 1. One pull request makes the namespace: `api-gateway-secrets` with `enabled: true` in
-   `platform/addons/namespaces/values-test.yaml`.
-2. One pull request lets Sealed Secrets work there: `api-gateway-secrets` in `additionalNamespaces` of
+   `platform/addons/namespaces/values-test.yaml`, and the Roles: `enabled: true` in
+   `platform/addons/api-gateway-secrets/values-test.yaml`. Done in test.
+2. One pull request, **after the namespace exists**, lets Sealed Secrets work there: `api-gateway-secrets` in `additionalNamespaces` of
    `platform/addons/sealed-secrets/values-test.yaml`, in `ADDON_EXTRA_NAMESPACES["sealed-secrets"]` of
    `scripts/platform_tree.py`, in the destinations of `platform/projects/addon-sealed-secrets.yaml` and in
-   `platform/rbac/sealed-secrets.yaml`. The namespace must exist before, or the controller does not start.
+   `platform/rbac/sealed-secrets.yaml`. Without the namespace the controller does not
+   start. A value that was sealed before is opened as soon as the controller has the rights.
 3. The owner seals each value and puts it into `secrets.<name>.encrypted` of
    `platform/addons/api-gateway-secrets/values-test.yaml`. `sealing-test.crt` is the public certificate of the controller
    ([how to get it](platform-tree.md#switch-on-order)). The command reads the value from the standard input. End with Ctrl-D
@@ -88,7 +90,7 @@ Switch it on in this order:
    kubeseal --raw --scope strict --cert sealing-test.crt --namespace api-gateway-secrets --name iam-valkey --from-file=/dev/stdin
    ```
 
-4. The same pull request sets `enabled: true` there.
+4. In prod the same steps follow with `values-prod.yaml` and the certificate of prod.
 
 ## Rights at the Kubernetes API
 
@@ -178,6 +180,8 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Plain HTTP on 8080 between edge and gateway | Both | ready. The [owner](#owner-decisions) accepts its ADR 0040 |
 | Header with the address of the client. Until then all clients share the limits of one edge pod, so the host must not be published | Platform, as [decided](#owner-decisions), with open point 1 of ADR-52 | open |
 | Its project may write Job, ServiceMonitor and PrometheusRule, still no Secret, Role or RoleBinding | Platform | ready. Then the chart sets `platformGrants.monitoring`, `migrate.enabled` and `bootstrap.enabled` |
+| A restart without a release (`spec.restartAt`), because the gateway reads its passwords once at its start | Platform | ready. The controller of the gateway, and no other, may `create` on `pods/eviction` in the namespace of the gateway. An eviction respects its PodDisruptionBudget |
+| Its Jobs `iam-migrate` and `iam-bootstrap` are admitted | Platform | ready, nothing to change: they run the image of the gateway, and the policy of the load judges only Jobs of Argo Rollouts or with the label of the load. Tried on a k3d cluster with the policies of test, as Jobs and as pods |
 | Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready for 9092. 8081 is also the control API, so the monitoring gets it only with the [metrics](#switch-on-the-metrics) |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
@@ -186,7 +190,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Log store at `victoria-logs.logs.svc:9428` | The tenant may go there, class `logs`. [The rest](#the-log-store): the store of [Edge and logs](edge-and-logs.md) is switched on, then api-gateway-service | open, before the gateway. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
 | A weekly CronJob for the drill of its state, and container CPU and memory for a part of the alert `IamGatewaySaturation` | Platform. The policy for CronJobs refuses it, and nothing scrapes these metrics | not needed for the first deploy |
-| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them | open, in api-gateway-service |
+| Kafka users `iam-*` and the topics `iam.policy.state.v1`, `iam.events.v1`. Its chart has four Secrets and a declaration of its own; the platform expects one Secret `kafka-user-api-gateway-service` and `vilna-service.kafka` | api-gateway-service declares them, the [grants](kafka.md#names) permit them, and in test also `iam-state-drill`, which only reads for the drill of the state | open, in api-gateway-service |
 | Size | Platform | ready, [`small` holds it](#does-it-fit). Provisional: S16.10 measures it |
 
 ### core-service
@@ -272,12 +276,17 @@ Unit tests and chart tests state that these parts are off. Each of these pull re
 
 After the open rows of its table, and when the three services run:
 
-1. Steps 3, 5, 6 and 7 with `argo-rollouts-api-gateway`, [option 1](#option-1-in-detail) and the [log store](#the-log-store).
-2. `enabled: true` in `platform/addons/api-gateway-access/values-test.yaml`. It writes nothing in a namespace of its own, so
-   it needs none.
-3. The [host](#the-host-api) on the edge without the public name. The canary analysis needs it, because the load enters there.
-4. The [metrics](#switch-on-the-metrics), with `scrapePorts: [9092, 8081]` in its tenant.
-5. `syntheticLoad: {test: true, prod: false}` and `deploy.test: true` in its tenant, then the first release.
+1. Done with the merge that adds this line: the namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway`, the
+   controller, the [rights](#rights-at-the-kubernetes-api) and the Roles of [option 1](#option-1-in-detail). An Application may
+   be faster than its namespace. Argo CD tries again for about three minutes; after that the next commit on `main` or a
+   [manual sync](platform-tree.md#if-the-first-sync-fails) starts it.
+2. The [log store](#the-log-store), the database with two logins, and the [host](#the-host-api) on the edge without the public
+   name. The canary analysis needs the host, because the load enters there.
+3. The sealed values, by [option 1](#option-1-in-detail).
+4. When all Applications are Healthy: Sealed Secrets for `api-gateway-secrets`, the [metrics](#switch-on-the-metrics) with
+   `scrapePorts: [9092, 8081]`, `syntheticLoad: {test: true, prod: false}`, `kafka: true` and `deploy.test: true` in its
+   tenant. This merge restarts the monitoring.
+5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
 

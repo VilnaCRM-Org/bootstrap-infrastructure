@@ -1,5 +1,9 @@
 namespaces:
+  api-gateway-secrets:
+    enabled: true
   argo-rollouts:
+    enabled: true
+  argo-rollouts-api-gateway:
     enabled: true
   argo-rollouts-crm:
     enabled: true
