@@ -369,9 +369,10 @@ def test_the_add_ons_are_off_and_pinned(name: str) -> None:
     spaces = load("platform/addons/namespaces/values.yaml")["namespaces"]
     for home in (name, f"{name}-test"):
         assert spaces[home] == {"enabled": False}
-    for env in ("test", "prod"):
+    # Only test has the empty namespace (docs/platform-tree.md, "Switch-on order").
+    for env, wanted in (("test", {f"{name}-test"}), ("prod", set())):
         live = load(f"platform/addons/namespaces/values-{env}.yaml")["namespaces"]
-        assert not {name, f"{name}-test"} & set(live), env
+        assert {name, f"{name}-test"} & set(live) == wanted, env
 
 
 def test_the_job_of_the_services_uses_the_image_of_the_brokers() -> None:
