@@ -63,11 +63,11 @@ the website and the holding page hold none. Nothing creates Secrets there by its
 | Argo Rollouts, Traefik | They write none, and their roles do not allow it |
 | Image pulls | The packages are public, so no pull Secret is needed |
 
-Three add-ons that are off could: Sealed Secrets unpacks into the namespace of a SealedSecret,
-cert-manager writes a certificate next to its Certificate, and the replicator copies. For
-these namespaces they would need a reviewed entry in `routeSecrets.exemptions`. It names the
-namespace, the Secret and the one ServiceAccount that may write it, so a service cannot use
-it. Running `helm install` by hand there is refused too.
+Three add-ons could, of which only Sealed Secrets is on, and only in test: Sealed Secrets
+unpacks into the namespace of a SealedSecret, cert-manager writes a certificate next to its
+Certificate, and the replicator copies. For these namespaces they would need a reviewed entry in
+`routeSecrets.exemptions`. It names the namespace, the Secret and the one ServiceAccount that
+may write it, so a service cannot use it. Running `helm install` by hand there is refused too.
 
 A tenant with `ingress.from: edge` must be in the list; a unit test compares it with the
 catalog. The policy does not cover the namespace `edge` itself.

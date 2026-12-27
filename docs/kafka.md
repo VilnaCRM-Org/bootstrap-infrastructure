@@ -160,7 +160,7 @@ of the owner. The order matters.
 
 1. **Decide where the certificates come from.** Proposal: a private CA of cert-manager in
    the cluster, with the certificates in `cert-manager` and the replicator that copies them.
-   cert-manager, the replicator and sealed-secrets are still off
+   cert-manager and the replicator are still off, sealed-secrets in prod only
    ([Platform tree](platform-tree.md)).
 2. **Let sealed-secrets work in `kafka` and `kafka-test`.** Today its `additionalNamespaces`
    lists neither. Add them in `values-test.yaml` and `values-prod.yaml` and keep the entries that
