@@ -12,10 +12,12 @@ tests:
   - it: is off with the base values
     asserts:
       - hasDocuments: {count: 0}
-  - it: is off in prod
+  - it: is on in prod
     values: [../values-prod.yaml]
+    template: templates/statefulsets.yaml
+    documentSelector: {path: kind, value: StatefulSet, matchMany: true}
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 3}
   - it: is on in test
     values: [../values-test.yaml]
     template: templates/statefulsets.yaml

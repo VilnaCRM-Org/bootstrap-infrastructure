@@ -1,5 +1,4 @@
-# Off until the steps of docs/kafka.md, "Turn it on", are done.
-enabled: false
+enabled: true
 replicas: 3
 clusterId: DHyRIkc6RLKytLhW1gko7g
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.main.yaml).
