@@ -70,12 +70,18 @@ The way back is `countryBlock: false` with a preview and an apply, in the same o
 If it stops halfway:
 
 - An apply fails: look at the rules of the zone, fix the cause, and start again with a new preview. If
-  the preview shows no create, the rule is already there and in the state.
+  the preview shows no create, the rule is already there and in the state. If the rule is in the zone but
+  the preview still shows the create, Pulumi does not know it: stop and ask, do not apply again. If it
+  does harm meanwhile, the owner turns it off in the dashboard.
 - Test is good, but prod cannot go on: merge on the same day anyway. `main` then knows the rule of test,
   so the drift check of test can be clean. Prod is `pending` until its apply, and that refuses no apply.
-  The next `/pulumi prod up` of any pull request then also turns on the block in prod.
+  To turn on the block in prod later, use a pull request that has this `main` in it. Its
+  `Pulumi.main.yaml` has `countryBlock: true`, and its preview shows the create of
+  `edge-protection-custom`. An older pull request does not turn it on.
 - The block does harm: `countryBlock: false` in both stack files of the same pull request (after the
   merge: of a new one), apply it where the rule is, and merge. Do not delete the rule.
+  Then every open pull request needs the new `main` before its own apply: an older one still has `true`
+  and would turn the block on again.
 
 ## Bot Fight Mode of prod
 
