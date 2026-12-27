@@ -2,9 +2,9 @@
 """Asks a running gateway whether it keeps two contracts. No gateway has them yet.
 
 * ``tenant`` is the refusal test of S37.17 (docs/qa-hooks.md, "The refusal test"). It
-  sends one delete of an id that does not exist to a tenant that is not synthetic, with
-  the synthetic token. Only 403 passes, and only after the same delete without the
-  token and a read with it got 404. A broken guard cannot change data that way.
+  deletes an id that does not exist in a tenant that is not synthetic, first without and
+  then with the synthetic token. Only 403 for the second one passes, and only when reads
+  with the token get 404 before and after it. A broken guard cannot change data that way.
 * ``shadow`` checks the hosts ``api`` and ``shadow-api`` (S37.8, docs/shadow-canary.md).
 
 A token comes from a file and goes only to these hosts, over HTTPS, and no redirect is
