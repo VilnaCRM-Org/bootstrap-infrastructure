@@ -210,8 +210,9 @@ First in test, then in prod. Each step is a pull request of its own, after the r
    visitor can ask again with another key and so shift the numbers of an experiment. Experiments that must be exact
    need the server of the page to ask.
 2. Set `namespaces.flags-public.enabled: true` in `platform/addons/namespaces/values-<env>.yaml`.
-3. Add `flags-public` to the list `routes` in `platform/addons/admission-policies/values.yaml`. It admits the
-   RoleBinding of Traefik there and refuses every Secret.
+3. Add `flags-public` to the list `routes` in `platform/addons/admission-policies/values.yaml`. The cluster then
+   refuses every Secret in this namespace, which Traefik can read. `test_platform_admission.py` and the tests of that chart
+   hold the list, so they change too.
 4. Set `enabled: true` in `platform/addons/flags-public/values-<env>.yaml`, and `publicProxy.enabled: true` in
    `platform/addons/flags/values-<env>.yaml`. In the same pull request add its share of the memory plan to `SHARES` of
    `scripts/platform_budget.py`; the budget check asks for it.

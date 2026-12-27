@@ -68,16 +68,19 @@ For the owner. First in test, one step at a time.
 2. An Application brings the declaration to Kafka, with a sealed password for each of the two users.
 3. The namespace `flag-events` exists. It needs the Pod Security level `privileged`, because the shipper reads files of the node.
    PT014 refuses this level in our own values, so it needs a reviewed exception for `flag-events` first, as for the
-   [log store](edge-and-logs.md#turn-on-the-log-store). The [admission policies](admission-policies.md) need an exception for the
-   two `hostPath` volumes, and `platform/addon-exemptions.yaml` one for `vector`, which runs as root.
+   [log store](edge-and-logs.md#turn-on-the-log-store).
 4. Let the add-on `sealed-secrets` reach the namespace: `additionalNamespaces`, its project, `ADDON_EXTRA_NAMESPACES` and
    `platform/rbac/sealed-secrets.yaml`. The namespace must exist first, or the controller does not start.
 5. Seal the password of `flags-shipper` ([Cluster secrets](cluster-secrets.md)) for the Secret `flags-shipper-kafka` in
    `flag-events`, key `password`, **without a line break at the end**: Vector would take it as a part of the password. Put the
    result into `shipper.encryptedPassword`.
 6. Set `platformClients: [flag-events]` in the add-on `kafka`. Put the public certificate of the authority of Kafka into
-   `kafka.authority`, and set `enabled: true`.
-7. Add `flag-events` to `watch` and `targets` of the add-on `observability`, and to its clients of the metrics store.
+   `kafka.authority`, and set `enabled: true`. The same pull request needs an entry for `vector`, which runs as root, in
+   `platform/addon-exemptions.yaml`, and a share of the memory plan in `SHARES` of `scripts/platform_budget.py`. The checks
+   refuse the add-on without them, and refuse the entry for `vector` before the add-on is on.
+7. Let the add-on `observability` read the metrics: `watch` and `targets`, and everything else that
+   [Feature flags](feature-flags.md#switch-on), step 5, names for the namespace `flags`. The shipper does not ask the metrics store, so
+   do not make it a client.
 8. Check: ask the relay once, and read the topic. The record has the form of
    [the example](../components/ab-analysis/schema/examples/valid/evaluation.json).
 
@@ -89,7 +92,8 @@ because an add-on needs a pinned image, and none is published.
    ([QA hooks](qa-hooks.md#create-the-apps)).
 2. Publish the image of `components/ab-analysis` with a signature. No workflow does this yet.
 3. Move the chart to `platform/addons/ab-analysis`, and give it a pin, a project and a namespace like any other
-   [add-on](platform-tree.md). Do steps 4, 6 and 7 above for this namespace too.
+   [add-on](platform-tree.md). Do steps 4, 6 and 7 above for this namespace too. The analysis does
+   ask the metrics store, so it also needs an entry in `clients` of `observability`.
 4. Seal the password of `flags-analysis` and the three keys of the App, as `values.yaml` names them.
 5. Set `enabled: true`, the tag and the digest of the image. The cluster needs a storage class.
 6. Check the log of the first Job. Without an experiment it ends green, and `ab_analysis_errors` is 0.
