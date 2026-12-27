@@ -97,7 +97,7 @@ def test_the_copy_takes_the_three_files_and_nothing_else(
     }
     assert read[3]["Authorization"] == "Bearer pod-token" and api.closed == 2
     out = capsys.readouterr()
-    assert "is the same in cert-manager and kafka-test" in out.out
+    assert "the certificate in kafka-test is up to date" in out.out
     assert not [value for value in DATA.values() if value in out.out + out.err]
 
 

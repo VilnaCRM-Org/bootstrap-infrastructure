@@ -168,13 +168,10 @@ def _workload(
     kind, spec = doc.get("kind"), doc.get("spec") or {}
     if kind == "CronJob":
         return _cronjob(spec)
-    if kind in ("Deployment", "StatefulSet", "DaemonSet"):
-        containers = _containers(pt._dig(spec, "template", "spec"))
-        pods = nodes if kind == "DaemonSet" else int(spec.get("replicas", 1))
-        return pods, containers
-    if kind == "Pooler":
-        containers = _containers(pt._dig(spec, "template", "spec"))
-        return int(spec.get("instances", 1)), containers
+    if kind in ("Deployment", "StatefulSet", "DaemonSet", "Pooler"):
+        count = spec.get("instances" if kind == "Pooler" else "replicas", 1)
+        pods = nodes if kind == "DaemonSet" else int(count)
+        return pods, _containers(pt._dig(spec, "template", "spec"))
     if kind == "Cluster":
         return int(spec.get("instances", 1)), [spec.get("resources"), *backup]
     if kind in OPERATOR_KINDS:

@@ -94,7 +94,7 @@ def main(connect: Connect = connection) -> int:
     except CopyError as exc:
         print(f"tls-copy: {exc}", file=sys.stderr)
         return 1
-    print(f"tls-copy: {name} is the same in {source} and {target}")
+    print(f"tls-copy: the certificate in {target} is up to date")
     return 0
 
 
