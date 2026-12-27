@@ -1,4 +1,4 @@
-# Alerts of the shipper and of the analysis; tests/alerts.yaml runs them.
+# Alerts of the shipper; tests/alerts.yaml runs them.
 groups:
   - name: flag-events
     rules:

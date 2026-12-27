@@ -213,9 +213,10 @@ First in test, then in prod. Each step is a pull request of its own, after the r
 3. Add `flags-public` to the list `routes` in `platform/addons/admission-policies/values.yaml`. It admits the
    RoleBinding of Traefik there and refuses every Secret.
 4. Set `enabled: true` in `platform/addons/flags-public/values-<env>.yaml`, and `publicProxy.enabled: true` in
-   `platform/addons/flags/values-<env>.yaml`.
+   `platform/addons/flags/values-<env>.yaml`. In the same pull request add its share of the memory plan to `SHARES` of
+   `scripts/platform_budget.py`; the budget check asks for it.
 5. Copy the lines of `platform/addons/edge/tests/values/flags-host.yaml` to `platform/addons/edge/values-test.yaml` and
-   keep the file: the check reads it. For prod write the names of prod. This restarts Traefik once. Do it after step 4: Traefik loads no
+   keep the file: the check reads it. Also add `flags-public` to the list in `api-host.yaml` beside it: that list replaces the one of the cluster in the check. For prod write the names of prod. This restarts Traefik once. Do it after step 4: Traefik loads no
    route at all while it may not read one of its namespaces.
 6. **Owner** approves the apply that adds `flags` to `publicHosts.hosts` of the stack
    ([Hosts without a backend](cloudflare-access.md#hosts-without-a-backend-api-shadow-api-and-flags-s37)).
