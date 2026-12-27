@@ -203,9 +203,8 @@ Continuous integration runs automatically on every pull request. You can also va
   namespace chart, egress classes and labels, the tenant AppProjects and
   `make test-platform-tenancy`.
 - [Kafka](kafka.md) describes the event bus, who owns which topic, the event
-  envelope and the drills. It is off in test and prod.
-- [Valkey](valkey.md) describes the cache and the notification history. It is
-  off in test and prod.
+  envelope and the drills.
+- [Valkey](valkey.md) describes the cache and the notification history.
 - [Observability](observability.md) describes the metrics store, where request
   metrics come from, every alert, the dashboards, the memory budget and how to enable it.
 - [Alert bridge](alert-bridge.md) turns alerts and restore drills into GitHub issues and a broken

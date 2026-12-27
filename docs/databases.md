@@ -412,7 +412,7 @@ Refresh the digests in
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 0. Sealed Secrets | It is on in test and off in prod. Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
+| 0. Sealed Secrets | Without it nothing below unseals. Step 1 of the switch-on order in [Platform tree](platform-tree.md#switch-on-order), with its custody step. Its namespaces, `cert-manager` too, must exist first | The controller is Healthy in this environment |
 | 1. Namespace | Done in test. `databases: {enabled: true}` in `namespaces`; `databases` in `additionalNamespaces` of `sealed-secrets`, with its two pins in `platform/rbac/sealed-secrets.yaml`. The list in the values file of the environment replaces the default, so add to it and take nothing out | Both Applications are Healthy |
 | 2. Operator | `enabled: true` and `plugin.encryptedTls` in `databases` | Healthy; no cluster yet |
 | 3. Cluster | `cluster.enabled: true`, `backup.endpoint` (`https://<account>.r2.cloudflarestorage.com`), the other sealed values, and the `copy` of user-service. In prod first a second CoreDNS pod, the copy to `backups-copy-locked`, and `scripts/r2_backup_inventory.py` and `scripts/r2_backup_rules.py` for the layout of Barman, or the daily check does not see these backups | The Cluster is Ready and the first base backup is completed |
