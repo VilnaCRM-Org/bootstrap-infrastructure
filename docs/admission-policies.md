@@ -237,8 +237,8 @@ without a namespace are outside the policy (`scope: Namespaced`).
 
 It **always denies**; `mode` does not change it, because TN001 depends on it.
 `kafkaTenant.enabled` is `true` in test and prod and must stay so. It is `false` by default,
-because a [client](client-install.md) may run its own Kafka in such a namespace. The namespaces
-do not exist while Kafka is off, so today it refuses nothing. When the Job in
+because a [client](client-install.md) may run its own Kafka in such a namespace. While
+Kafka is off, `kafka-test` is empty and `kafka` does not exist, so today it refuses nothing. When the Job in
 `charts/vilna-service/templates/_kafka.tpl` changes, change the policy with it. When the
 image of Kafka changes, put the new digest into `images.kafka` and keep the old one until
 every service has the new library.

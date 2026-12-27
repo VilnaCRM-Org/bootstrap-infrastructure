@@ -173,8 +173,8 @@ of the owner. The order matters.
 3. Create the secrets above. A person does this; no key passes through this repository.
 4. Leave `clusterId` in `values-test.yaml` and `values-prod.yaml` as it is. It is not secret,
    and it must never change after the first start.
-5. Enable the namespace `kafka-test` in `platform/addons/namespaces/values-test.yaml`, in a
-   change of its own, then `enabled: true` in `platform/addons/kafka/values-test.yaml`.
+5. The namespace `kafka-test` is already on in `platform/addons/namespaces/values-test.yaml`.
+   Set `enabled: true` in `platform/addons/kafka/values-test.yaml`.
 6. Add the workload to `messaging` in the values of
    [observability](observability.md#kafka-and-valkey), so that the alerts cover it.
 7. Generate the second Application, `<service>-test-kafka` in test and `<service>-kafka` in
