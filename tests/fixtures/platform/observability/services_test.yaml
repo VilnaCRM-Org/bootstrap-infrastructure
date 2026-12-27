@@ -190,6 +190,11 @@ tests:
               job: argo-rollouts-crm-metrics
             exp_annotations:
               summary: No metrics from argo-rollouts-crm-metrics; nobody is told about a canary that waits.
+          - exp_labels:
+              severity: warning
+              job: argo-rollouts-user-service-metrics
+            exp_annotations:
+              summary: No metrics from argo-rollouts-user-service-metrics; nobody is told about a canary that waits.
 
   - name: a canary without a ready pod has no data, and the site shows the errors
     interval: 1m

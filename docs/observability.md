@@ -316,7 +316,7 @@ service brings its own alerts, and they need more. Its namespace in `workloads` 
 and gives the four metrics the labels `namespace`, `pod` and `container` of the service
 instead of those of the exporter. The `exported_` labels stay.
 
-- `workloads` is empty in every environment ([Backend launch](backend-launch.md)).
+- `workloads` has only `user-service-test`, in test ([Backend launch](backend-launch.md)).
 - The labels are changed in the VMAgent, not in the ServiceMonitor: the operator v0.76.0 drops
   a rule there that writes the label of `enforcedNamespaceLabel`, without an error.
 - The rules match only series of the exporter in `observability`. A service cannot write such
