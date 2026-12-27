@@ -45,10 +45,10 @@ Run no `up` of another pull request in between: its code does not know the rules
    custom rule and no rate limiting rule made by hand, else the create fails. It can also fail on an
    empty ruleset that an old, deleted rule left behind. Then stop and ask; do not work around it.
 2. `/pulumi test preview` shows exactly two creates, `edge-protection-custom` and
-   `edge-protection-rate`, and nothing else. The first has the rule "Blocked countries", enabled, and
+   `edge-protection-rate`. The many other lines are unchanged resources and must all say `same`. The first has the rule "Blocked countries", enabled, and
    "Scanners and probes", disabled. The second has only "Requests per client address", disabled.
-   The comment names only the two creates. Its line `edge-tls: ok` says that the rules and their states
-   are exactly these.
+   The comment does not show the states. With the two creates, its line `edge-tls: ok` says that they are
+   exactly these.
 3. `/pulumi test up`; the owner approves it in `contabo-test`. Then the checks below.
 4. `/pulumi prod preview` shows the same two creates. `/pulumi prod up`; the owner approves it in
    `contabo-prod`. Then the checks below.
