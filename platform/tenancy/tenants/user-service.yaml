@@ -10,7 +10,6 @@ tenant:
   kafka: true
   gateway: false
   size: small
-  # Prod stays off until the launch there (docs/backend-launch.md, "user-service to prod").
   deploy:
     test: true
-    prod: false
+    prod: true
