@@ -43,7 +43,7 @@ SHARES = {
     "argocd": 450,
     "argo-rollouts": 270,
     "argo-rollouts-crm": 270,
-    "cert-manager": 120,
+    "cert-manager": 170,
     "cloudflared": 135,
     "databases": 2790,
     "edge": 210,
