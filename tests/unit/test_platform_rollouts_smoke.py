@@ -107,6 +107,17 @@ def test_manifests_fit_the_restricted_test_namespace() -> None:
     assert services == {canary["stableService"], canary["canaryService"]}
 
 
+def test_the_analysis_fails_with_an_address_that_the_policy_allows() -> None:
+    items = {item["kind"]: item for item in rs.manifests("image")}
+    (metric,) = items["AnalysisTemplate"]["spec"]["metrics"]
+    query = metric["provider"]["prometheus"]
+    policy = "platform/addons/admission-policies/templates/tenancy-analysis.yaml"
+    allowed = f"m.provider.prometheus.address == '{query['address']}'"
+    assert allowed in (ROOT / policy).read_text(encoding="utf-8")
+    assert query["query"].count("(") != query["query"].count(")")
+    assert metric["consecutiveErrorLimit"] == 0
+
+
 def test_smoke_uses_the_namespace_of_the_local_controller() -> None:
     values = load(ROOT, "platform/addons/argo-rollouts/values-local.yaml")
     assert values["enabled"] is True
