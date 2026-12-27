@@ -5,8 +5,9 @@
 must fail after a policy denies it. ``install`` follows docs/client-install.md with the
 packaged chart and the example values, one component after the other, and waits until
 each one runs. Then a request must reach a service through the edge, a pod of a service
-must get the value of a flag from the relay, and with the switch
-``admission-policies=Deny`` a foreign image must be refused.
+must get the value of a flag from the relay, a second run of ``kafka-provision`` must
+change nothing, and with the switch ``admission-policies=Deny`` a foreign image must be
+refused.
 
 The kubeconfig must be named: the commands create and delete objects, so there is no
 default that could point at a real cluster.
@@ -16,6 +17,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
+import secrets
+import shutil
 import subprocess  # nosec B404
 import sys
 import tempfile
@@ -43,6 +47,7 @@ ORDER = (
     "observability",
     "argo-rollouts",
     "flags",
+    "kafka",
     "admission-policies",
     "policy-controller",
 )
@@ -63,6 +68,14 @@ SERVER = "exec nc -lk -p 8080 -e echo reached"
 FLAG = "website.example"
 ASKER = "flag-probe"
 FLAG_BODY = '{"context":{"targetingKey":"probe"}}'
+BROKER = "kafka"
+# What a service declares, and the chart that turns it into the Job `kafka-provision`.
+PRODUCER = "user-service"
+DECLARATION = f"tests/fixtures/platform/messaging/{PRODUCER}.yaml"
+CONSUMER = "tests/charts/vilna-service-consumer"
+LIBRARY = "charts/vilna-service"
+PRIORITIES = "priority-classes.yaml"
+CHANGES = re.compile(r"^changes: (\d+)$", re.MULTILINE)
 ATTEMPTS = 15
 TIMEOUT = 420
 
@@ -214,23 +227,51 @@ def denial(cluster: Cluster, image: str) -> None:
     print("ok: a denied connection fails and an allowed one works")
 
 
-def sealing_key(cluster: Cluster, work: Path) -> None:
-    """Make a throwaway sealing key and bring it in as the runbook says."""
-    key, cert = str(work / "sealing.key"), str(work / "sealing.crt")
+def _self_signed(cluster: Cluster, name: str, *flags: str) -> None:
+    """Make a throwaway key with its own certificate."""
     done = cluster.runner(
         ["openssl", "req", "-x509", "-newkey", "rsa:4096", "-nodes", "-days", "1"]
-        + ["-subj", "/CN=sealed-secret", "-keyout", key, "-out", cert],
+        + ["-subj", f"/CN={name}", *flags],
         capture_output=True,
         text=True,
         check=False,
         timeout=TIMEOUT,
     )
     if done.returncode != 0:
-        raise PortabilityError("openssl could not make the sealing key")
+        raise PortabilityError(f"openssl could not make the key of {name}")
+
+
+def sealing_key(cluster: Cluster, work: Path) -> None:
+    """Make a throwaway sealing key and bring it in as the runbook says."""
+    key, cert = str(work / "sealing.key"), str(work / "sealing.crt")
+    _self_signed(cluster, "sealed-secret", "-keyout", key, "-out", cert)
     system = (cluster.kubectl, "-n", "kube-system")
     files = (f"--cert={cert}", f"--key={key}")
     cluster.must(*system, "create", "secret", "tls", KEY_NAME, *files)
     cluster.must(*system, "label", "secret", KEY_NAME, KEY_LABEL)
+
+
+def kafka_secrets(cluster: Cluster, chart: Path, work: Path) -> None:
+    """Bring in what Kafka needs before its first start, as the guide says."""
+    cluster.must(cluster.kubectl, "apply", "-f", str(chart.parent / PRIORITIES))
+    key, cert = work / "tls.key", work / "tls.crt"
+    names = f"{BROKER}.{BROKER}.svc,DNS:{BROKER}.{BROKER}.svc.cluster.local"
+    names += f",DNS:*.{BROKER}-headless.{BROKER}.svc.cluster.local"
+    extra = ("-addext", f"subjectAltName=DNS:{names}")
+    _self_signed(cluster, BROKER, *extra, "-keyout", str(key), "-out", str(cert))
+    pair = {"tls.key": key, "tls.crt": cert, "ca.crt": cert}
+    users = {PRODUCER: secrets.token_hex(20)}
+    cluster.apply(
+        _secret("kafka-tls", {name: file.read_text() for name, file in pair.items()}),
+        _secret("kafka-admin", {"password": secrets.token_hex(20)}),
+        # In a real cluster the SealedSecret of the service becomes this one.
+        _secret(f"kafka-user-{PRODUCER}", users),
+    )
+
+
+def _secret(name: str, data: Mapping[str, str]) -> dict[str, Any]:
+    meta = {"name": name, "namespace": BROKER}
+    return {"apiVersion": "v1", "kind": "Secret", "metadata": meta, "stringData": data}
 
 
 def _define(cluster: Cluster, file: Path) -> None:
@@ -351,6 +392,46 @@ def evaluates(cluster: Cluster, image: str) -> None:
     print("ok: a pod of a service gets the value of a flag from the relay")
 
 
+def _provision_objects(cluster: Cluster, root: Path) -> list[dict[str, Any]]:
+    """Render what a service brings to Kafka, without its sealed passwords."""
+    with tempfile.TemporaryDirectory() as work:
+        chart = Path(work) / "consumer"
+        shutil.copytree(root / CONSUMER, chart)
+        library = chart / "charts/vilna-service"
+        shutil.copytree(root / LIBRARY, library, dirs_exist_ok=True)
+        text = cluster.must(
+            *(cluster.helm, "template", PRODUCER, str(chart), "-n", BROKER),
+            *("-f", str(root / DECLARATION)),
+        )
+    docs = [doc for doc in yaml.safe_load_all(text) if doc]
+    return [doc for doc in docs if doc["kind"] != "SealedSecret"]
+
+
+def provisions(cluster: Cluster, root: Path) -> None:
+    """Raise unless ``kafka-provision`` works and its second run changes nothing."""
+    objects = _provision_objects(cluster, root)
+    job = f"job/provision-{PRODUCER}"
+    space = (cluster.kubectl, "-n", BROKER)
+    counts = []
+    for _ in range(2):
+        cluster.must(*space, "delete", job, "--ignore-not-found", "--wait=true")
+        cluster.apply(*objects)
+        done = cluster.call(
+            *(*space, "wait", "--for=condition=Complete", "--timeout=300s", job)
+        )
+        log = cluster.must(*space, "logs", job, "--tail=50")
+        found = CHANGES.search(log)
+        if done.returncode != 0 or found is None:
+            raise PortabilityError(f"kafka-provision failed: {log.strip()[-600:]}")
+        counts.append(int(found[1]))
+    if counts[0] == 0 or counts[1] != 0:
+        raise PortabilityError(
+            f"kafka-provision made {counts[0]} changes and then {counts[1]}; the "
+            "first run must change something and the second nothing"
+        )
+    print(f"ok: kafka-provision made {counts[0]} changes, its second run none")
+
+
 def refuses_foreign(cluster: Cluster, image: str) -> None:
     """Raise unless only the own image may run beside a service.
 
@@ -410,6 +491,9 @@ def install(
         if name == "sealed-secrets":
             with tempfile.TemporaryDirectory() as work:
                 sealing_key(cluster, Path(work))
+        if name == BROKER:
+            with tempfile.TemporaryDirectory() as work:
+                kafka_secrets(cluster, chart, Path(work))
         _install(cluster, chart, name, flags)
         check(name)
 
@@ -461,6 +545,8 @@ def _setup(cluster: Cluster, args: argparse.Namespace) -> None:
             route(cluster, image)
         if name == "flags":
             evaluates(cluster, image)
+        if name == BROKER:
+            provisions(cluster, args.root)
         if name == "admission-policies" and f"{name}=Deny" in args.switch:
             refuses_foreign(cluster, image)
 

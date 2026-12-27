@@ -29,7 +29,8 @@ every topic needs a `retention.ms` or `retention.bytes` that fits.
 
 `platform/addons/kafka/files/grants.yaml` says who owns which names. It is the only place
 that opens a topic to another service. The `kafka-provision` Job refuses everything that is
-not in it, before it changes anything.
+not in it, before it changes anything. A pull request of a service learns it earlier, from the job
+[`Kafka grants`](service-release.md#kafka-grants).
 
 | Name | Rule | Example |
 | --- | --- | --- |

@@ -385,7 +385,8 @@ def test_the_workflow_runs_only_code_of_our_main() -> None:
     document: dict[Any, Any] = yaml.safe_load(text)
     assert document[True] == {"workflow_call": None}
     assert document["permissions"] == {}
-    assert list(document["jobs"]) == ["release-shape"]
+    # The other job has its own tests in test_service_kafka.py.
+    assert list(document["jobs"]) == ["release-shape", "kafka-grants"]
     job = document["jobs"]["release-shape"]
     assert job["name"] == "Release shape"
     assert "if" not in job

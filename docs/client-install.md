@@ -3,8 +3,8 @@
 For a client who runs VilnaCRM without us (S7.9, S7.10, S23.4; issues 452, 453 and 609). It uses
 only Helm and `kubectl`. Nothing of our hosting (Contabo, Cloudflare, Pulumi) is needed.
 
-**State:** the bundle has the shared components of the platform. Databases, Kafka and Valkey
-are not in it yet; the switch table marks what is missing.
+**State:** the bundle has the shared components of the platform, Kafka included. PostgreSQL
+and Valkey are not in it yet; the switch table marks what is missing.
 
 ## Checklist
 
@@ -33,6 +33,7 @@ are not in it yet; the switch table marks what is missing.
 | `vilna-platform-<version>.tgz` | The Helm chart with all components |
 | `definitions/` | Definitions of the custom resources, to apply before a component |
 | `example-values.yaml` | Start of your own values file |
+| `priority-classes.yaml` | The priorities of the pods, to apply before `kafka` |
 | `service-namespace.yaml` | The namespace of a service, with the label that turns on the checks |
 | `switches.yaml` | The values of each switch below |
 | `mirror-values.yaml`, `images.txt` | Your own registry |
@@ -56,6 +57,7 @@ refuses anything else. Install them in this order:
 | `observability` | VictoriaMetrics, Alertmanager and node metrics. `observability.nodes.count` is the number of your nodes. The dashboards are off by default (`observability.dashboards.enabled`) | recommended |
 | `argo-rollouts` | Canary releases | only if a service uses them |
 | `flags` | GO Feature Flag relay: answers which features are on. Only pods with the label `vilna.io/egress-flags: "true"` in a namespace with `vilna.io/tier: service` and `vilna.io/env` equal to `flags.environment` reach it | only if a service uses flags. Without it, also remove `flags` from the lists of `observability` in the values |
+| `kafka` | Event bus of the services: Apache Kafka, one broker by default. See [Kafka](#kafka) | only if a service uses events. Without it, leave out `kafka` below `namespaces` and the whole block `kafka` |
 | `admission-policies` | Refuses pods that break the rules of the platform | recommended |
 | `policy-controller` | Checks the signature of the images of the services | optional |
 
@@ -125,6 +127,45 @@ and the namespaces of `namespaces`, and `helm uninstall` stops halfway. Approve 
 kubectl annotate crd <name> vilna.io/delete-approved=true
 ```
 
+## Kafka
+
+Do this before you install the component `kafka`, that is after `flags` in the order above.
+
+1. Make your own cluster ID and put it into `kafka.clusterId`. It can never change after the first
+   start. The ID of `example-values.yaml` is only an example:
+
+   ```bash
+   openssl rand -base64 16 | tr '+/' '-_' | tr -d '='
+   ```
+
+   If the ID begins with `-`, make another one.
+
+2. Create the priorities of the pods:
+
+   ```bash
+   kubectl apply -f priority-classes.yaml
+   ```
+
+3. Seal two Secrets for the namespace `kafka`. `kafka-admin` has the key `password`: 24 to 128
+   letters and digits. `kafka-tls` has `tls.crt`, `tls.key` and `ca.crt`. The subject of the
+   certificate is exactly `CN=kafka`, it is valid for server and client, and its names are
+   `kafka.kafka.svc`, `kafka.kafka.svc.cluster.local` and `*.kafka-headless.kafka.svc.cluster.local`.
+   Renew it before it ends; nothing does that for you.
+
+4. The controller of `sealed-secrets` must be allowed to write there. The switch `messaging` in
+   `switches.yaml` shows the value: `sealed-secrets.sealed-secrets.additionalNamespaces` with `kafka` in it. Update
+   the release `sealed-secrets` with it.
+
+For three brokers set `kafka.replicas: 3` before the first start. You need three nodes.
+
+A service brings its own part: a Job `provision-<service>` creates its topics and its user in Kafka.
+It runs before each release and changes nothing when nothing is new. Its password is the
+Secret `kafka-user-<service>` in the namespace `kafka`.
+
+**Who may create Jobs or pods in the namespace `kafka` can read the password of the Kafka
+administrator.** The bundle does not turn on the policy that limits these Jobs to our own script, because
+that policy names our namespaces. So give this right only to the person or tool that installs releases.
+
 ## Test that NetworkPolicy works
 
 ```bash
@@ -187,8 +228,8 @@ The values go below the name of the component, for example `edge.edge.mode`. Eve
 | `network-policy` | Always on | Your network plugin must enforce it |
 | `cloud-credentials` | None | No component needs an identity of a cloud |
 | `autoscaler` | None | Install your own if you need it |
-| `backup-s3` | None | Not yet there. It will take any S3 store; SeaweedFS (Apache-2.0) is the one we recommend to run yourself |
-| `messaging` | None | Not yet there: Kafka is not in the bundle |
+| `backup-s3` | None | Not yet there, because the databases are not in the bundle. It will take any S3 store; SeaweedFS (Apache-2.0) is the one we recommend to run yourself. The backup needs a program under the GPL, and the operator of the databases needs rights in the whole cluster: whether the bundle may have both is not decided |
+| `messaging` | Off | `kafka`: install `kafka`, first with its Secrets as in [Kafka](#kafka), and add `kafka` to `sealed-secrets.sealed-secrets.additionalNamespaces` |
 | `flags-retriever` | `configmap`: the flag files are in `flags.retriever.definitions` | `github`: `flags.retriever.kind: github` with `sources`, `definitions: null` and `tokenSecret`, a Secret in the namespace `flags` whose key `token` holds a GitHub token that may only read these files |
 
 ## Your own registry
@@ -220,6 +261,8 @@ only that place.
 CI installs the example values on kind, and `exposure: hostPort` with `admission-policies: Deny`
 and `platform-images: Deny` on k3d, both on amd64. A request goes through the edge to a service, over the internal
 Service and not over the port of the node, and a foreign image must be refused.
+Kafka runs there with one broker, and a second run of the Job of a service must change nothing.
+Its Secrets are created directly there, not unsealed. Three brokers run only in our own drills, not from this bundle.
 Only rendered, never run: `cloudflared`, `flags-retriever: github`, `serviceLB`, `storage-class`, the issuers, `signatures: enforce`,
 arm64, an update from one bundle to the next, and managed clusters. The mirror was tried once by hand.
 

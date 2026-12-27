@@ -373,6 +373,19 @@ passed and the rules let the App skip the approvals. So the same run tries every
 fails; the pull request stays open. Without the variable a person merges. The settings, their way back and their price are
 in [Automatic releases](automatic-releases.md).
 
+### Kafka grants
+
+A second job of the same workflow, `release / Kafka grants`, compares what the service declares below
+`vilna-service.kafka` with [`grants.yaml`](kafka.md) of `main` here. It reads `deploy/chart/values.yaml` with `values-test.yaml`
+and `values-prod.yaml` at the commit of the pull request and runs the check of the Job `kafka-provision` itself, so both always
+give the same answer. A topic or right that nobody granted fails the job before the release and not during it. It
+runs no code of the service. A service that declares nothing passes.
+
+A grant and the service that uses it are two pull requests: merge the grant first, then run the job again.
+
+The service gets the job when it raises the commit SHA of `service-ci.yml`. It is not a required check: the owner adds
+`release / Kafka grants` to the ruleset once every service has it.
+
 ### Proposed rules for `main`
 
 The same for `website` and `crm`. Since 2026-12-24 both have the first two. A bypass covers all rules of a

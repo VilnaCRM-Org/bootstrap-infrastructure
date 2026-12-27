@@ -20,7 +20,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | Tenancy opens 6379 for the class `valkey` | Sentinel needs 26379 too; added |
 | S5.2: an event that fails goes to PostgreSQL, not to a dead-letter topic | user-service writes to `user.events.v1.dlq`. The naming rule allows `.retry` and `.dlq`. **The owner decides** whether the plan or the service changes |
 | S5.3: the policy forbids the Job to name the Secret `kafka-admin` | The Job needs the password of the administrator. The policy fixes the Job completely instead: image, command, script, volumes and environment |
-| S7.6: `service-ci.yml` checks the grants | `service-ci.yml` renders no service chart, so this is not wired. The Job is the check that counts; `kafka.grants` lets a service check it by hand |
+| S7.6: `service-ci.yml` checks the grants | Done in a job of its own, `Kafka grants`, which reads the values of the service and renders nothing ([how](../../docs/service-release.md#kafka-grants)). It is no required check yet. The Job is still the check that counts |
 | A provision tool in Rust or Go | Bash with the tools in the Kafka image, so no second image needs a build and a signature |
 
 ## Acceptance criteria
@@ -48,7 +48,7 @@ what is proven. The guides are `docs/kafka.md` and `docs/valkey.md`.
 | S5.4 | One broker with `acks=all` | Proven (drill) |
 | S5.5 | The history comes back from Kafka; read marks reset | Proven with a stand-in for the consumer (drill). It does not happen by itself: a person must reset the offsets of the group first (`docs/valkey.md`). The real service repeats it later |
 | S5.6 | A new service entry reaches nothing of others; a wildcard fails | Proven: topics, every entry of the grants against every other (unit) and three services on a real cluster (drill); keys, every user against every other (drill) |
-| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was not tested. `service-ci.yml` does not check the declaration, see the deviation above |
+| S7.6 | Render rules, grants, hook, quota, both SealedSecrets | Proven (helm unittest, unit, drill). Unsealing was not tested. `service-ci.yml` compares the declaration with the grants, see the deviation above |
 
 ## Drill results
 

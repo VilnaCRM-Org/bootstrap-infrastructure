@@ -21,6 +21,18 @@ def result(code: int = 0, out: str = "", err: str = "") -> SimpleNamespace:
     return SimpleNamespace(returncode=code, stdout=out, stderr=err)
 
 
+JOB = """
+apiVersion: batch/v1
+kind: Job
+metadata: {name: provision-user-service, namespace: kafka}
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata: {name: kafka-user-user-service, namespace: kafka}
+---
+"""
+
+
 class World:
     """A cluster whose pods reach each other as `network` says."""
 
@@ -33,6 +45,9 @@ class World:
         self.route = True
         self.flag = '{"key":"website.example","value":false,"reason":"STATIC"}'
         self.refuse_all = False
+        # What each run of kafka-provision says.
+        self.provision = ["changes: 7\n", "changes: 0\n"]
+        self.secrets: dict[str, dict[str, str]] = {}
         self.refusal = "ValidatingAdmissionPolicy 'vilna-tenancy-images' denied request"
 
     def __call__(self, argv: list[str], **options: Any) -> SimpleNamespace:
@@ -43,13 +58,8 @@ class World:
         if options.get("input"):
             sent = json.loads(options["input"])
             if sent["kind"] == "Pod":
-                image = sent["spec"]["containers"][0]["image"]
-                own = image.startswith("ghcr.io/vilnacrm-org/website@")
-                refused = self.refusal and (self.refuse_all or not own)
-                return result(1, err=self.refusal) if refused else result()
-            for item in sent["items"]:
-                if item["kind"] == "NetworkPolicy":
-                    self.policy = item["spec"]["ingress"]
+                return self._admit(sent)
+            self._store(sent["items"])
         if " exec " in line:
             return self._answer(line)
         if "--dry-run=server" in argv:
@@ -57,6 +67,29 @@ class World:
         if "upgrade" in argv and argv[argv.index("--install") + 1] == pp.TWICE[0]:
             self.policy_controller += 1
             return result(int(self.policy_controller == 1), err="no endpoints")
+        return self._kafka(argv)
+
+    def _admit(self, pod: dict[str, Any]) -> SimpleNamespace:
+        image = pod["spec"]["containers"][0]["image"]
+        own = image.startswith("ghcr.io/vilnacrm-org/website@")
+        refused = self.refusal and (self.refuse_all or not own)
+        return result(1, err=self.refusal) if refused else result()
+
+    def _store(self, items: list[dict[str, Any]]) -> None:
+        for item in items:
+            if item["kind"] == "Secret":
+                self.secrets[item["metadata"]["name"]] = item["stringData"]
+            if item["kind"] == "NetworkPolicy":
+                self.policy = item["spec"]["ingress"]
+
+    def _kafka(self, argv: list[str]) -> SimpleNamespace:
+        if "template" in argv:
+            return result(out=JOB)
+        if "logs" in argv:
+            return result(out=self.provision.pop(0))
+        if "-x509" in argv:
+            for flag in ("-keyout", "-out"):
+                Path(argv[argv.index(flag) + 1]).write_text(flag)
         return result(out="10.0.0.1")
 
     def _answer(self, line: str) -> SimpleNamespace:
@@ -139,6 +172,60 @@ def test_install_follows_the_order_of_the_guide(tmp_path: Path) -> None:
     key = next(i for i, line in enumerate(lines) if "create secret tls" in line)
     sealed = next(i for i, line in enumerate(lines) if "sealed-secrets.enabled" in line)
     assert key < sealed
+    before = next(i for i, line in enumerate(lines) if pp.PRIORITIES in line)
+    kafka = next(i for i, line in enumerate(lines) if "kafka.enabled=true --w" in line)
+    assert before < kafka
+
+
+def test_kafka_gets_its_secrets_before_the_first_start(tmp_path: Path) -> None:
+    world = World()
+    pp.kafka_secrets(cluster(world), tmp_path / "c.tgz", tmp_path)
+    assert set(world.secrets) == {
+        "kafka-tls",
+        "kafka-admin",
+        "kafka-user-user-service",
+    }
+    assert set(world.secrets["kafka-tls"]) == {"tls.key", "tls.crt", "ca.crt"}
+    passwords = [world.secrets["kafka-admin"]["password"]]
+    passwords += world.secrets["kafka-user-user-service"].values()
+    assert len(set(passwords)) == 2
+    lines = " ".join(" ".join(call) for call in world.calls)
+    assert "DNS:kafka.kafka.svc," in lines
+    assert not any(password in lines for password in passwords)
+
+
+def test_a_second_provision_changes_nothing(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    world = World()
+    pp.provisions(cluster(world), ROOT)
+    assert "made 7 changes, its second run none" in capsys.readouterr().out
+    assert len([call for call in world.calls if "delete" in call]) == 2
+
+
+@pytest.mark.parametrize(
+    ("logs", "words"),
+    [
+        (["changes: 7\n", "changes: 1\n"], "made 7 changes and then 1"),
+        (["changes: 0\n", "changes: 0\n"], "made 0 changes and then 0"),
+        (["denied: topic\n"], "kafka-provision failed: denied"),
+    ],
+)
+def test_a_wrong_provision_is_an_error(logs: list[str], words: str) -> None:
+    world = World()
+    world.provision = logs
+    with pytest.raises(pp.PortabilityError, match=words):
+        pp.provisions(cluster(world), ROOT)
+
+
+def test_a_provision_that_does_not_end_is_an_error() -> None:
+    with pytest.raises(pp.PortabilityError, match="kafka-provision failed"):
+        pp.provisions(cluster(World(fail="condition=Complete")), ROOT)
+
+
+def test_a_service_brings_no_sealed_password_to_the_test() -> None:
+    objects = pp._provision_objects(cluster(World()), ROOT)
+    assert [item["kind"] for item in objects] == ["Job"]
 
 
 def test_install_skips_what_is_not_asked_for(

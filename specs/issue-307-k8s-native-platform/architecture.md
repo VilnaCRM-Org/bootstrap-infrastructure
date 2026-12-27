@@ -1089,12 +1089,12 @@ Each record has status Accepted (decided by the product owner on 2026-12-05, app
      cloudflared pod. Options: (a) backends read `CF-Connecting-IP` and never
      `X-Real-IP` or `X-Forwarded-For`; (b) a Traefik plugin that copies the
      header, which is third-party code on the hot path; (c) agentgateway, which
-     can copy the header. Proposed, not decided: (a). It also means amending the text of S3.1,
+     can copy the header. Accepted by the owner on 2026-12-23: (a). It also means amending the text of S3.1,
      S16.5, ADR-43 and two places of this document: the `api.<domain>` row of the
      host table and the "Hot path" paragraph. The static website does not use the
-     client address, so this does not block its release. S3.1 stays open until the
-     owner decides. Until then no backend behind Traefik may trust a
-     client-address header, `CF-Connecting-IP` included. Option (a) would need all
+     client address, so this does not block its release. Until all conditions of
+     (a) hold, no backend behind Traefik may trust a
+     client-address header, `CF-Connecting-IP` included. Option (a) needs all
      of this: only `CF-Connecting-IP`, only in tunnel mode with the connector-only
      NetworkPolicy, a NetworkPolicy of the backend that admits only the Traefik
      pods, and a passed header check in its environment.

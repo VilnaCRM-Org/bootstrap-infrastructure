@@ -1058,7 +1058,8 @@ The rules VS36 to VS42 find a mistake early. They are no protection, because a s
 change its own chart: the Job compares every line with
 `platform/addons/kafka/files/grants.yaml`, and the admission policy `vilna-kafka-tenant`
 admits no other Job. To see before a release whether a foreign topic is granted, pass the key
-`grants` of that file as `kafka.grants`.
+`grants` of that file as `kafka.grants`. The job [`Kafka grants`](service-release.md#kafka-grants)
+of `service-ci.yml` compares them on each pull request of a service.
 
 The real catalog refuses `kafka: true` (TN001) until Kafka is switched on, so no service can
 use this in test or prod yet.

@@ -148,6 +148,27 @@ in a pull request of its own. The check knows only what the ledger lists: the un
 the number of servers with the stack files, and a new resource with another price needs its
 own line. `internetEgress` is the net price of outgoing traffic in euros per month.
 
+## Prune drill
+
+`Prune=false,Delete=false` is only a request to Argo CD, so `scripts/platform_prune_e2e.py`
+tests it with our own Argo CD on a disposable k3d cluster:
+
+1. Argo CD creates from git every object that carries both options in the prod rendering of all
+   add-ons, among them the StatefulSets of Kafka and Valkey, the database cluster,
+   namespaces and definitions. Two controls have no options.
+2. All of them disappear from git. Argo CD must prune the controls and keep every other object
+   with the same uid.
+3. The Application is deleted with all its resources. The kept objects must stay again.
+
+```bash
+uv run python scripts/platform_prune_e2e.py
+```
+
+It needs Docker, takes a few minutes and deletes the cluster at the end. The workflow
+`prune-e2e.yml` runs it when an add-on or the script changes. It is not a required check. No
+operator and no database runs there, so the drill proves what Argo CD does and not what an operator
+does with a volume. An object without the options is not covered: GR002 finds those.
+
 ## Open and proposed
 
 A maintainer decides the proposals.
@@ -155,7 +176,7 @@ A maintainer decides the proposals.
 | Story | State |
 | --- | --- |
 | S36.26 | Proposed drop: the tag rule and a new policy pack for Pulumi |
-| S36.27 | Open: an admission policy that denies the delete in the cluster, the options on the objects with an "Open" reason, and a prune test on k3d. All change add-ons |
+| S36.27 | The [prune drill](#prune-drill) proves the options on k3d. Open: `Deny` for `vilna-stateful-delete`, which only warns now and which the owner decides, and the options on the objects with an "Open" reason |
 | S36.28 | Open: each service must call `service-diff.yml` |
 | S36.30 | Open: record the first Scorecard score as the baseline |
 | S36.36 | PM-186 promises 90 days. Proposed: 365 days for keys whose change needs a reinstall or a new signature |

@@ -2159,6 +2159,7 @@ As a platform maintainer, I want switches for storage class, exposure mode, DNS,
 - **Given** a switch that enables cloud credentials in a default install, **When** rendered, **Then** the fixture fails
 - Amended (#453), 2026-12-23: `charts/vilna-platform/switches.yaml` has every switch, and CI renders each choice and installs three of them. The HTTP-01 issuer and TLS at the edge need more rights than the pinned RBAC gives and are not offered yet. Backup S3 (S2.5), messaging (S7.6) and the flags retriever (S9.6) have no component yet and are marked `pending`; this story is finished when they have one
 - Amended (#453), 2026-12-25: the flags retriever came with S9.6 and has its choices. Backup S3, messaging, HTTP-01 and TLS at the edge are open
+- Amended (#453), 2026-12-27: `messaging` offers `kafka`. Backup S3 waits for the databases, and HTTP-01 and TLS at the edge for more rights in the cluster; the owner decides on all three
 
 **Verification:** Matrix test in CI
 
@@ -5325,6 +5326,7 @@ As a platform maintainer, I want tests in the same workflow that a denied connec
 - **Given** the provision Job changing state on the second run, **When** the test runs, **Then** it fails
 - Amended (#607), 2026-12-23: only the denial test is there. `kafka-provision` and the flag relay wait for S27.4 and S9.6, so this story stays open
 - Amended (#607), 2026-12-25: the flag relay came with S9.6, and `platform-ci.yml` now asks it for a flag. Only `kafka-provision` is open
+- Amended (#607), 2026-12-27: `platform-ci.yml` installs Kafka with the example values, runs `kafka-provision` twice and fails when the second run changes something. All three tests are there
 
 **Verification:** CI
 
@@ -5361,6 +5363,7 @@ As a tech writer, I want a values guide with the on-prem checklist, SeaweedFS as
 - **Given** a clean cluster, **When** the guide is followed, **Then** the platform installs
 - **Given** a switch missing from the guide, **When** the doc check runs, **Then** it fails
 - Amended (#609), 2026-12-23: `docs/client-install.md`. CI installs with the example values of the guide. SeaweedFS is named as the default backup store; its values come with S2.5
+- Amended (#609), 2026-12-27: the guide covers Kafka. Values for a backup store are still open, because the bundle has no databases
 
 **Verification:** Doc lint; guided install on k3d
 
