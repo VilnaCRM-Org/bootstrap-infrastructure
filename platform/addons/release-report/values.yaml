@@ -1,0 +1,41 @@
+# Release report (docs/release-report.md): the image digests that a service without a
+# public page runs, as one small public file on the host of the website. promote.yml and its
+# watch read it. Off: nothing renders.
+enabled: false
+# test or prod: a part of the report and of the names of the Applications.
+environment: ""
+# Services to report on, each with its own Role in its namespace. Each one must also be in
+# ADDON_EXTRA_NAMESPACES, the project, platform/rbac/release-report.yaml and
+# argo-cd.releaseReport.applications of the add-on argocd.
+services: []
+# The public host that carries the reports, and the listener of the Gateway `edge` for it.
+host: ""
+gateway:
+  name: edge
+  namespace: edge
+  sectionName: apex
+# ClusterRole that the edge add-on creates for its environment.
+edgeRole: ""
+# The container that serves the files, and the one that reads the cluster. Repository, tag
+# and digest of both equal the pins addons.release-report (PT009 and a unit test).
+image:
+  repository: ghcr.io/static-web-server/static-web-server
+  tag: 2.44.3
+  digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+reporterImage:
+  repository: docker.io/library/python
+  tag: 3.14.10-alpine3.24
+  digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+# API server endpoints that the NetworkPolicy allows; set per environment, the
+# render fails when it is empty.
+apiServer:
+  cidrs: []
+# Seconds between two reports. A reader refuses one that is older than 180 seconds.
+intervalSeconds: 30
+resources:
+  reporter:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+  server:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}

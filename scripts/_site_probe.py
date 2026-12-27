@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import secrets
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from http.client import HTTPException
 
 from _release_http import Opener
@@ -43,9 +43,9 @@ class StateError(Exception):
     """The site gave no clear answer; the message says what was wrong."""
 
 
-def _sample(opener: Opener, host: str) -> str:
-    """Return the commit that one fresh answer of ``host`` names."""
-    url = f"https://{host}{VERSION_PATH}?probe={secrets.token_hex(8)}"
+def fetch(opener: Opener, host: str, path: str) -> bytes:
+    """Return one fresh answer of ``host`` that surely comes from the origin."""
+    url = f"https://{host}{path}?probe={secrets.token_hex(8)}"
     headers = {"Cache-Control": "no-cache", "User-Agent": "release-automation"}
     call = urllib.request.Request(url, headers=headers)
     try:
@@ -61,7 +61,12 @@ def _sample(opener: Opener, host: str) -> str:
         raise StateError(f"{host}: the answer lacks Cache-Control: no-store")
     if answer.get("CF-Cache-Status") not in UNCACHED or answer.get("Age"):
         raise StateError(f"{host}: the answer may come from a cache")
-    return _commit(host, body)
+    return body
+
+
+def _sample(opener: Opener, host: str) -> str:
+    """Return the commit that one fresh answer of ``host`` names."""
+    return _commit(host, fetch(opener, host, VERSION_PATH))
 
 
 def _commit(host: str, body: bytes) -> str:
@@ -81,7 +86,11 @@ def answers(opener: Opener, hosts: Sequence[str]) -> set[str]:
 
 def observe(opener: Opener, hosts: Sequence[str]) -> str:
     """Return the commit that every host serves; raise when there is not exactly one."""
-    seen = answers(opener, hosts)
+    return only(answers(opener, hosts))
+
+
+def only(seen: Collection[str]) -> str:
+    """Return the one commit of an observation; several are a canary."""
     if len(seen) != 1:
         raise StateError(f"several commits answer: {sorted(seen)}")
-    return seen.pop()
+    return next(iter(seen))

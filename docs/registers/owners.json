@@ -70,6 +70,7 @@
     "namespaces": "platform",
     "observability": "platform",
     "policy-controller": "platform",
+    "release-report": "platform",
     "replicator": "platform",
     "sealed-secrets": "platform",
     "status-page": "platform",

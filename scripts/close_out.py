@@ -40,7 +40,11 @@ CONTEXT = re.compile(
     r"(?<![\w.-])(?:secrets|vars)\s*(?:\.\s*([\w*-]+)|\[([^\]]*))", re.IGNORECASE
 )
 GROUP = re.compile(r"\([^()]*\)")
-LITERALS = re.compile(r"\s*'([\w-]+)'\s*|[^&|]*&&\s*'([\w-]+)'\s*\|\|\s*'([\w-]+)'\s*")
+# Only literals can come out: `'A'`, or `x && 'A' || y && 'B' || 'C'` of any length.
+LITERALS = re.compile(r"\s*(?:[^&|]*&&\s*'[\w-]+'\s*\|\|)*\s*'[\w-]+'\s*")
+# A second index, or a round bracket in a string, hides what the name depends on.
+STRING = re.compile(r"'[^']*'")
+LITERAL = re.compile(r"(?:&&|\|\||^)\s*'([\w-]+)'\s*(?=\|\||$)")
 # All secrets at once: a called workflow that inherits them, or the whole object.
 EVERY_NAME = re.compile(
     r"\bsecrets['\"]?\s*:(?:\s|#.*\n)*['\"]?inherit\b|\(\s*(?:secrets|vars)\s*[,)]",
@@ -123,10 +127,13 @@ def names_read(text: str) -> Iterator[tuple[int, tuple[str, ...]]]:
         if index is None:
             yield found.start(), () if "*" in name else (name,)
             continue
+        if "[" in index or re.search(r"[()]", "".join(STRING.findall(index))):
+            yield found.start(), ()
+            continue
         while GROUP.search(index):
             index = GROUP.sub("", index)
         known = LITERALS.fullmatch(index)
-        yield found.start(), tuple(filter(None, known.groups())) if known else ()
+        yield found.start(), tuple(LITERAL.findall(index)) if known else ()
 
 
 def name_problems(root: Path, names: Sequence[str]) -> Iterator[str]:

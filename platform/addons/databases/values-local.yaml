@@ -1,4 +1,4 @@
-# No e2e turns this on yet: it needs sealed keys and an object store.
+# scripts/platform_databases_e2e.py turns this on with throwaway passwords and no backups.
 enabled: false
 # The k3d and kind servers get an address from a Docker network.
 apiServer:

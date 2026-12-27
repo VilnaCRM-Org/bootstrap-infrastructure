@@ -1,5 +1,6 @@
 # Project of the add-on Application `databases` (issue 314). It works in its own namespace;
-# in those of user-service it may write only the SealedSecret `pg-role-users` (PT015). Its ClusterRole reads nodes and the two webhook configurations of the operator;
+# in those of core-service and user-service it may write only the SealedSecrets `pg-role-core`
+# and `pg-role-users` (PT015). Its ClusterRole reads nodes and the two webhook configurations of the operator;
 # platform/rbac/databases.yaml pins it (PT015). It may not write a Secret itself: only the
 # operator, the plugin and the controller of Sealed Secrets do.
 apiVersion: argoproj.io/v1alpha1
@@ -14,6 +15,10 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: databases
+    - server: https://kubernetes.default.svc
+      namespace: core-service
+    - server: https://kubernetes.default.svc
+      namespace: core-service-test
     - server: https://kubernetes.default.svc
       namespace: user-service
     - server: https://kubernetes.default.svc

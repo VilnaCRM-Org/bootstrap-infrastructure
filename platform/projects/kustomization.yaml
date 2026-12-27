@@ -19,6 +19,7 @@ resources:
   - addon-sealed-secrets.yaml
   - addon-cert-manager.yaml
   - addon-policy-controller.yaml
+  - addon-release-report.yaml
   - addon-replicator.yaml
   - addon-databases.yaml
   - addon-holding-page.yaml

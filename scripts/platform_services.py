@@ -1,10 +1,12 @@
-"""Service discovery: the ApplicationSet ``services`` and its rules (S8.1).
+"""Service discovery: the ApplicationSets of the services and their rules (S8.1).
 
 One Application ``<service>-<env>`` per tenant of the catalog whose ``deploy.<env>``
 is true and whose repository holds a release record. The catalog is the allow-list;
-the service repository decides nothing but the released version. ``platform_tenancy.py
-check`` runs TN015 (the ApplicationSet) and TN016 (the deploy switch); its e2e runs
-``discovery_case`` on a disposable cluster.
+the service repository decides nothing but the released version. A tenant with
+``kafka: true`` gets a second one, ``<service>-kafka`` or ``<service>-test-kafka``, from
+the set ``services-kafka``: the same chart in the namespace of Kafka (S5.3).
+``platform_tenancy.py check`` runs TN015 (the ApplicationSets) and TN016 (the deploy
+switch); its e2e runs ``discovery_case`` on a disposable cluster.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from typing import Any, Protocol
 
 import platform_tree as pt
 
+APPSETS = (pt.SERVICES_APPSET_NAME, pt.SERVICES_KAFKA_APPSET_NAME)
 APPSET_FILE = f"{pt.APPSETS_DIR}/{pt.SERVICES_APPSET_NAME}.yaml"
 # A service, its namespace and its repository have one name. Only the gateway differs:
 # the plan, vilna-service and the network rules call its namespace `api-gateway`.
@@ -91,6 +94,17 @@ SERVICE_SELECTOR = {
     "jqPathExpressions": ['.spec.selector["rollouts-pod-template-hash"]'],
 }
 SYNC_OPTIONS = ("ServerSideApply=true", "ApplyOutOfSyncOnly=true")
+TEST_SUFFIX = '{{ if ne .values.env "prod" }}-test{{ end }}'
+# The policy vilna-kafka-tenant reads the service from this name, and the library chart
+# names its objects after the repository.
+KAFKA_APPLICATION = f"{REPOSITORY}{TEST_SUFFIX}-kafka"
+KAFKA_NAMESPACE = f"kafka{TEST_SUFFIX}"
+# FailOnSharedResource: a hook with the name of a foreign object would make Argo CD
+# delete that object before it creates the hook. No admission policy sees a deletion.
+KAFKA_SYNC_OPTIONS = ("ServerSideApply=true", "FailOnSharedResource=true")
+# Needed as well before a service with `kafka: true` is deployed.
+KAFKA_POLICY = "vilna-kafka-tenant"
+KNOWN_POLICIES = (*REQUIRED_POLICIES, KAFKA_POLICY)
 
 Add = Callable[[str, str, str, str], None]
 Render = Callable[[str, Path, Path], str]
@@ -182,19 +196,49 @@ def expected_appset() -> dict[str, Any]:
 # ---------------------------------------------------------------------- rules
 
 
+def expected_kafka_appset() -> dict[str, Any]:
+    """Return ``services-kafka``: the same releases in the namespace of Kafka."""
+    doc = expected_appset()
+    doc["metadata"]["name"] = pt.SERVICES_KAFKA_APPSET_NAME
+    catalog = doc["spec"]["generators"][0]["matrix"]["generators"][0]
+    catalog["selector"]["matchExpressions"].append(
+        {"key": "tenant.kafka", "operator": "In", "values": ["true"]}
+    )
+    template = doc["spec"]["template"]
+    template["metadata"]["name"] = KAFKA_APPLICATION
+    spec = template["spec"]
+    spec["project"] = f"{NAMESPACE}-kafka"
+    spec["destination"]["namespace"] = KAFKA_NAMESPACE
+    # Nothing of a canary is rendered there.
+    del spec["ignoreDifferences"]
+    spec["syncPolicy"]["syncOptions"] = list(KAFKA_SYNC_OPTIONS)
+    return doc
+
+
 def check_appset(documents: Sequence[tuple[str, Mapping[str, Any]]], add: Add) -> None:
-    """TN015: the ApplicationSet ``services`` equals ``expected_appset``."""
+    """TN015: both ApplicationSets of the services equal the expected ones."""
+    _check_one(documents, add, pt.SERVICES_APPSET_NAME, expected_appset())
+    _check_one(documents, add, pt.SERVICES_KAFKA_APPSET_NAME, expected_kafka_appset())
+
+
+def _check_one(
+    documents: Sequence[tuple[str, Mapping[str, Any]]],
+    add: Add,
+    name: str,
+    expected: Mapping[str, Any],
+) -> None:
+    wanted = f"{pt.APPSETS_DIR}/{name}.yaml"
     found = [
         (file, doc)
         for file, doc in documents
-        if pt._dig(doc, "metadata", "name") == pt.SERVICES_APPSET_NAME
+        if pt._dig(doc, "metadata", "name") == name
     ]
-    if [file for file, _doc in found] != [APPSET_FILE]:
-        message = f"ApplicationSet services must exist once, in {APPSET_FILE}"
-        add("TN015", pt.APPSETS_DIR, pt.SERVICES_APPSET_NAME, message)
-    elif found[0][1] != expected_appset():
-        message = "differs from expected_appset() in scripts/platform_services.py"
-        add("TN015", APPSET_FILE, "", message)
+    if [file for file, _doc in found] != [wanted]:
+        message = f"ApplicationSet {name} must exist once, in {wanted}"
+        add("TN015", pt.APPSETS_DIR, name, message)
+    elif found[0][1] != expected:
+        message = "differs from the one that scripts/platform_services.py expects"
+        add("TN015", wanted, "", message)
 
 
 def deploy_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -210,9 +254,6 @@ def deploy_problems(tenant: Mapping[str, Any]) -> list[tuple[str, str]]:
         return [("tenant.deploy", "must have exactly the booleans test and prod")]
     if deploy["prod"] and not deploy["test"]:
         return [("tenant.deploy.prod", "needs deploy.test: prod gets what test ran")]
-    if deploy["test"] and tenant.get("kafka") is True:
-        message = "a tenant with kafka: true needs its second Application first (S5.3)"
-        return [("tenant.deploy", message)]
     return []
 
 
@@ -247,12 +288,12 @@ def _policy_addons(root: Path) -> Iterator[Path]:
 
 
 def enforced_policies(root: Path, env: str, render: Render) -> set[str]:
-    """Return the required policies that the add-ons enforce in ``env``."""
+    """Return the known policies that the add-ons enforce in ``env``."""
     found: set[str] = set()
     for chart in _policy_addons(root):
         text = render(chart.name, chart, chart / f"values-{env}.yaml")
         found |= _enforced(list(pt._yaml().safe_load_all(text)))
-    return found & set(REQUIRED_POLICIES)
+    return found & set(KNOWN_POLICIES)
 
 
 def check_deploy(
@@ -263,11 +304,17 @@ def check_deploy(
 ) -> None:
     """TN016: a service may be deployed only where its policies are enforced."""
     for env in DEPLOY_ENVS:
-        users = [file for file, data in tenants if pt._dig(data, "deploy", env) is True]
-        if not users:
-            continue
-        missing = sorted(set(REQUIRED_POLICIES) - enforced_policies(root, env, render))
-        for file in users if missing else []:
+        users = [
+            (file, data)
+            for file, data in tenants
+            if pt._dig(data, "deploy", env) is True
+        ]
+        enforced = enforced_policies(root, env, render) if users else set()
+        for file, data in users:
+            needed = KNOWN_POLICIES if data.get("kafka") else REQUIRED_POLICIES
+            missing = sorted(set(needed) - enforced)
+            if not missing:
+                continue
             message = (
                 f"needs the admission policies {missing} with Deny in {env}"
                 " (docs/admission-policies.md)"

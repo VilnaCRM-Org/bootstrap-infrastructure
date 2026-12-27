@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import importlib
+import itertools
 import json
 import re
 import shutil
@@ -272,7 +273,8 @@ def test_kubeconform_uses_pinned_strict_arguments(
     assert argv[0] == str(out.resolve() / "tools/bin/kubeconform")
     assert "-strict" in argv and "-summary" in argv
     assert argv[argv.index("-kubernetes-version") + 1] == pins["kubernetes_version"]
-    assert argv[argv.index("-schema-location") + 1] == pins["schema_location"]
+    locations = [b for a, b in itertools.pairwise(argv) if a == "-schema-location"]
+    assert locations[1] == pins["schema_location"]
     assert sorted(Path(item).name for item in argv[-len(VALID) :]) == VALID
     assert set(kwargs["env"]) - set(pv._PASSTHROUGH_ENV) == {"PATH", "HOME"}
     assert kwargs["check"] is False and kwargs["capture_output"] is True
@@ -619,6 +621,19 @@ def test_lc007_kubeconform_failure_lists_invalid_resources(
     assert finding["rule"] == "LC007"
     assert finding["file"] == str(out.resolve() / "render")
     assert finding["message"] == "kubeconform failed: ServiceAccount/x: bad"
+
+
+def test_lc007_a_download_that_keeps_failing_is_a_finding_after_four_attempts(
+    repo: Path, installs: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pv.time, "sleep", lambda _seconds: None)
+    message = "failed downloading schema at https://x/namespace-v1.json"
+    item = {"kind": "K", "name": "n", "status": "statusError", "msg": message}
+    runner = FakeRunner()
+    runner.when(kubeconform, result(1, stdout=json.dumps({"resources": [item]})))
+    code, out = run(repo, runner)
+    assert code == 1 and message in report_of(out)["findings"][0]["message"]
+    assert len([call for call in runner.calls if kubeconform(call[0])]) == 4
 
 
 def test_lc007_names_the_single_failing_render_file(
@@ -1275,7 +1290,7 @@ def test_t20_a_stale_schema_file_is_removed(
     assert (out / "crd-schemas/example.com/widget_v1.json").is_file()
 
 
-def test_t21_kubeconform_argv_adds_only_the_local_crd_schema_location(
+def test_t21_kubeconform_argv_asks_only_the_local_crd_schemas_first(
     repo: Path, installs: list[tuple[Any, ...]]
 ) -> None:
     runner = FakeRunner()
@@ -1294,8 +1309,9 @@ def test_t21_kubeconform_argv_adds_only_the_local_crd_schema_location(
     assert plc.CRD_SCHEMA_TEMPLATE == (
         "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
     )
-    assert argv[: len(base)] == base
-    assert argv[len(base) : len(base) + 2] == ["-schema-location", location]
+    first = base.index("-schema-location")
+    assert argv[first : first + 2] == ["-schema-location", location]
+    assert argv[:first] + argv[first + 2 : len(base) + 2] == base
     renders = argv[len(base) + 2 :]
     assert sorted(Path(item).name for item in renders) == VALID
     assert all(Path(item).parent == out.resolve() / "render" for item in renders)
@@ -1567,7 +1583,7 @@ def test_library_version_matches_every_consumer_dependency() -> None:
     version = yaml.safe_load((LIBRARY / "Chart.yaml").read_text(encoding="utf-8"))[
         "version"
     ]
-    assert version == "0.12.0"
+    assert version == "0.13.0"
     for name in ("vilna-service-consumer", "vilna-service-aliased-consumer"):
         chart = yaml.safe_load(
             (ROOT / "tests/charts" / name / "Chart.yaml").read_text(encoding="utf-8")

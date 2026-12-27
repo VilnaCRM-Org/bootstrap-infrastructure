@@ -155,7 +155,7 @@ tests:
           value:
             selector:
               matchLabels: {app.kubernetes.io/name: website, app.kubernetes.io/instance: RELEASE-NAME}
-            endpoints: [{port: metrics, path: /metrics}]
+            endpoints: [{port: metrics, path: /metrics, followRedirects: false}]
   - it: a PrometheusRule carries the alerts of the service
     values:
       - ../values/valid/monitoring.yaml

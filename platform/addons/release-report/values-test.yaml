@@ -1,0 +1,9 @@
+# Off until user-service runs in test (docs/release-report.md, "Switch it on").
+enabled: false
+environment: test
+host: vilnacrmtest.com
+edgeRole: edge-traefik-test
+# WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
+apiServer:
+  cidrs: [10.89.1.1/32]
+services: [user-service]

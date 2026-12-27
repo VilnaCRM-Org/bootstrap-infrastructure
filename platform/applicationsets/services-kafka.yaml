@@ -1,0 +1,90 @@
+# The second Application of a service with `kafka: true` in the catalog (S5.3): the same
+# release, installed in `kafka-test` or `kafka`. There the chart renders only the topics,
+# users and rights of the service and the Job that applies them (docs/kafka.md). The name
+# <service>-test-kafka or <service>-kafka is what the policy vilna-kafka-tenant reads.
+# FailOnSharedResource: without it a hook with the name of a foreign object would make
+# Argo CD delete that object, and no admission policy sees a deletion.
+# Generated from expected_kafka_appset() in scripts/platform_services.py (TN015).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services-kafka
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions:
+    - missingkey=error
+  generators:
+    - matrix:
+        generators:
+          - git:
+              repoURL: https://github.com/VilnaCRM-Org/bootstrap-infrastructure.git
+              revision: refs/heads/main
+              files:
+                - path: platform/tenancy/tenants/*.yaml
+              values:
+                env: ENV
+                revision: ENV
+            selector:
+              matchExpressions:
+                - key: tenant.deploy.ENV
+                  operator: In
+                  values:
+                    - 'true'
+                - key: tenant.kafka
+                  operator: In
+                  values:
+                    - 'true'
+          - git:
+              repoURL: https://github.com/VilnaCRM-Org/{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}.git
+              revision: '{{ .values.revision }}'
+              files:
+                - path: deploy/chart/release.yaml
+              requeueAfterSeconds: 60
+            selector:
+              matchExpressions:
+                - key: source-sha
+                  operator: Exists
+                - key: image.digest
+                  operator: Exists
+                - key: chart.digest
+                  operator: Exists
+                - key: chart.version
+                  operator: Exists
+  syncPolicy:
+    applicationsSync: create-update
+    preserveResourcesOnDeletion: true
+  template:
+    metadata:
+      name: '{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}{{ if ne .values.env "prod" }}-test{{ end }}-kafka'
+      namespace: argocd
+      annotations:
+        vilna.io/source-sha: '{{ index . "source-sha" | toString | regexFind "^[0-9a-f]{40}$" }}'
+        vilna.io/artifact-digest: sha256:{{ .image.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
+        vilna.io/chart-version: '{{ .chart.version | toString | regexFind "^[0-9A-Za-z.-]{1,80}$" }}'
+    spec:
+      project: '{{ .tenant.name }}{{ if ne .values.env "prod" }}-test{{ end }}-kafka'
+      source:
+        repoURL: oci://ghcr.io/vilnacrm-org/charts/{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}
+        targetRevision: sha256:{{ .chart.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
+        path: .
+        helm:
+          releaseName: '{{ .tenant.name }}'
+          valueFiles:
+            - values.yaml
+            - values-{{ .values.env }}.yaml
+          parameters:
+            - name: vilna-service.image.repository
+              value: ghcr.io/vilnacrm-org/{{ .tenant.name }}{{ if eq (toString .tenant.gateway) "true" }}-service{{ end }}
+            - name: vilna-service.image.digest
+              value: sha256:{{ .image.digest | toString | trimPrefix "sha256:" | regexFind "^[0-9a-f]{64}$" }}
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: kafka{{ if ne .values.env "prod" }}-test{{ end }}
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true
+          - FailOnSharedResource=true
