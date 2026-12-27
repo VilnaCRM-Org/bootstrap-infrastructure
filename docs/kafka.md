@@ -234,29 +234,29 @@ committed. Commands 2 to 4 show no password.
 2. `sealed.admin` of Kafka. The password is made here and nobody needs to know it:
 
    ```bash
-   printf %s "$(openssl rand -hex 24)" | kubeseal --raw --scope strict --namespace kafka-test --name kafka-admin --cert sealing-test.crt --from-file=/dev/stdin
+   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace kafka-test --name kafka-admin --cert sealing-test.crt --from-file=/dev/stdin)
    ```
 
 3. `sealed.acl.platform` of Valkey, in the same way:
 
    ```bash
-   printf %s "$(openssl rand -hex 24)" | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin
+   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin)
    ```
 
 4. `sealed.acl.<user>` of Valkey, here `user-service`: once for each of `user-service`,
    `core-service`, `api-gateway-service` and `notification-service`. The first line is the sealed hash
    for `sealed.acl`, the second the sealed password for the chart of the service. Put the name of the Secret
-   that this chart uses in place of `SECRET`:
+   that this chart uses in place of `SECRET`, and its namespace in place of `user-service-test`:
 
    ```bash
-   (p=$(openssl rand -hex 24); printf %s "$p" | sha256sum | cut -c1-64 | tr -d '\n' | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin; echo; printf %s "$p" | kubeseal --raw --scope strict --namespace user-service-test --name SECRET --cert sealing-test.crt --from-file=/dev/stdin; echo)
+   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | sha256sum | cut -c1-64 | tr -d '\n' | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin; echo; printf %s "$p" | kubeseal --raw --scope strict --namespace user-service-test --name SECRET --cert sealing-test.crt --from-file=/dev/stdin; echo)
    ```
 
-5. For step 8, the password of a Kafka user, here `user-service`. The first line is
+5. For step 8, the password of a Kafka user, here `user-service` (put the names of the service into the command). The first line is
    `kafka.sealedUsers.platform`, the second `kafka.sealedUsers.service` of the chart of the service:
 
    ```bash
-   (p=$(openssl rand -hex 24); for n in kafka-test user-service-test; do printf %s "$p" | kubeseal --raw --scope strict --namespace "$n" --name kafka-user-user-service --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
+   (p=$(openssl rand -hex 24) || exit 1; for n in kafka-test user-service-test; do printf %s "$p" | kubeseal --raw --scope strict --namespace "$n" --name kafka-user-user-service --cert sealing-test.crt --from-file=/dev/stdin; echo; done)
    ```
 
    The gateway has no Sealed Secrets in its namespace, so it needs its

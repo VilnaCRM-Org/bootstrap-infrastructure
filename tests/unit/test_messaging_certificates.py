@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import re
 import types
 from pathlib import Path
 from typing import Any
@@ -198,6 +199,16 @@ def store_needs(root: Path, env: str, there: set[str]) -> dict[str, Any]:
     return needs
 
 
+def safe_cert_manager(root: Path) -> bool:
+    """Whether the chart and every image have the fix, not only the umbrella."""
+    chart = yaml.safe_load((root / "cert-manager/Chart.yaml").read_text("utf-8"))
+    values = (root / "cert-manager/values.yaml").read_text("utf-8")
+    versions = [chart["dependencies"][0]["version"]]
+    versions += re.findall(r"^ +tag: (v[0-9.]+)", values, re.MULTILINE)
+    numbers = [tuple(map(int, item[1:].split("."))) for item in versions]
+    return len(numbers) >= 5 and min(numbers) >= (1, 21, 4)
+
+
 def order_problems(root: Path, env: str) -> list[str]:
     """What is on in ``env`` before the things that it needs."""
     entries = values_of(root, "namespaces", env)["namespaces"]
@@ -209,9 +220,8 @@ def order_problems(root: Path, env: str) -> list[str]:
         for name in sealed["sealed-secrets"]["additionalNamespaces"]:
             needs[f"sealed-secrets needs {name}"] = name in there or name not in known
     if values_of(root, "cert-manager", env)["enabled"]:
-        chart = yaml.safe_load((root / "cert-manager/Chart.yaml").read_text("utf-8"))
         needs["cert-manager needs its namespace"] = "cert-manager" in there
-        needs["cert-manager 1.21.3 has CVE-2026-97054"] = chart["version"] != "1.21.3"
+        needs["cert-manager 1.21.3 has CVE-2026-97054"] = safe_cert_manager(root)
     kafka = values_of(root, "kafka", env)["enabled"]
     for path in (root.parent / "tenancy/tenants").glob("*.yaml"):
         tenant = yaml.safe_load(path.read_text("utf-8"))["tenant"]
@@ -245,7 +255,8 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
         edit(name, **off)
     edit("kafka", sealed={"admin": ""})
     chart = tmp_path / "cert-manager/Chart.yaml"
-    chart.write_text("version: 1.21.3\n", "utf-8")
+    old = "version: 1.21.4\ndependencies: [{version: v1.21.3}]\n"
+    chart.write_text(old, "utf-8")
     edit("kafka", enabled=True)
     assert order_problems(tmp_path, "test") == [
         "kafka needs cert-manager",
@@ -264,7 +275,12 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     edit("kafka", sealed={"admin": "AgBmaXh0dXJl"})
     want = ["cert-manager 1.21.3 has CVE-2026-97054"]
     assert order_problems(tmp_path, "test") == want
-    chart.write_text("version: 1.21.4\n", "utf-8")
+    chart.write_text(old.replace("v1.21.3", "v1.21.4"), "utf-8")
+    assert order_problems(tmp_path, "test") == want
+    images = "enabled: true\n" + "".join(
+        f"image{number}:\n  tag: v1.21.4\n" for number in range(4)
+    )
+    (tmp_path / "cert-manager/values.yaml").write_text(images, "utf-8")
     assert order_problems(tmp_path, "test") == []
     tenants = tmp_path.parent / "tenancy/tenants"
     tenants.mkdir(parents=True)
