@@ -3,6 +3,7 @@ templates:
   - templates/alerting.yaml
   - templates/certificates.yaml
   - templates/kube-state-metrics.yaml
+  - templates/kafka.yaml
   - templates/messaging.yaml
   - templates/metrics.yaml
   - templates/networkpolicy.yaml
@@ -378,6 +379,22 @@ tests:
         documentSelector: {path: kind, value: Deployment}
       - lengthEqual: {path: 'spec.groups[0].rules', count: 6}
         template: templates/messaging.yaml
+  - it: the target kafka brings the metrics of its topics, their alerts and a Role there
+    values: [../values.yaml, ../values-prod.yaml, ../../../../tests/fixtures/platform/observability/messaging-values.yaml]
+    asserts:
+      - equal: {path: 'spec.namespaceSelector.matchNames', value: [kafka]}
+        template: templates/kafka.yaml
+        documentSelector: {path: kind, value: ServiceMonitor}
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 2}
+        template: templates/kafka.yaml
+        documentSelector: {path: kind, value: PrometheusRule}
+      - containsDocument: {apiVersion: rbac.authorization.k8s.io/v1, kind: Role, name: observability-scrape, namespace: kafka, any: true}
+        template: templates/rbac.yaml
+  - it: without the target kafka nothing reads its topics
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/kafka.yaml
+    asserts:
+      - hasDocuments: {count: 0}
   - it: messaging refuses an impossible number of ready pods
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/metrics.yaml

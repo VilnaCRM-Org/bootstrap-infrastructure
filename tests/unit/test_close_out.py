@@ -288,6 +288,18 @@ def test_an_open_entry_and_an_unused_one_are_findings(tmp_path: Path) -> None:
     assert kinds == {"open": 1}
 
 
+@pytest.mark.parametrize(("limit", "code"), [(2, 0), (1, 1), (None, 1)])
+def test_a_pull_request_may_not_add_to_an_open_file(
+    tmp_path: Path, limit: int | None, code: int
+) -> None:
+    entry = _entry(kind="open", **({} if limit is None else {"limit": limit}))
+    root = _repository(tmp_path, {"a/x.md": "AWS\nKMS\n"}, [entry, OWN])
+    argv = ["references", "--root", str(root)]
+    assert close_out.main([*argv, "--limits"]) == code
+    # The exit check of the epic accepts no open file at all.
+    assert close_out.main(argv) == 1
+
+
 def test_a_repository_without_a_list_shows_everything(tmp_path: Path) -> None:
     findings, _ = close_out.reference_problems(_repository(tmp_path, {"x": "IAM\n"}))
     assert findings == ["x:1: not on the list"]

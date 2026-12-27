@@ -89,6 +89,7 @@ class Cluster:
             (r"get pod -n .*-o json", self.pod),
             (r"get pods -n kafka -o json", self.pods("kafka-0", "kafka-client")),
             (r"get pods -n valkey -o json", self.pods("valkey-0", "valkey-sentinel-0")),
+            (r"exec -n kafka deployment/kafka-exporter", self.exporter),
             (r"memory.current", str(300 * 1024**2)),
             (r"no-label .*nc -z|9095", 1),
             (r"counts", "counts 6000 0 1 0"),
@@ -167,6 +168,13 @@ class Cluster:
     def pods(self, *names: str) -> str:
         """Return a list of pods."""
         return json.dumps({"items": [{"metadata": {"name": name}} for name in names]})
+
+    def exporter(self, _command: str) -> str:
+        """Report a missing replica while the last command left two brokers."""
+        scales = [call for call in self.calls if "scale" in call]
+        missing = int(bool(scales) and scales[-1].endswith("=2"))
+        name = "kafka_topic_partition_under_replicated_partition"
+        return f'# TYPE {name} gauge\n{name}{{partition="0",topic="a.b"}} {missing}\n'
 
     def primary(self, _command: str) -> str:
         """Name the primary; after a kill it is the other pod."""
@@ -301,6 +309,20 @@ def test_without_the_topics_the_drills_stop(
     assert me.main(["--root", str(repo)], deps) == 1
     assert "provision: " in capsys.readouterr().err
     assert [item["drill"] for item in evidence(repo)["results"]] == ["start"]
+
+
+@pytest.mark.parametrize("answer", ["kafka_brokers 3\n", 1])
+def test_metrics_without_a_topic_fail(cluster: Cluster, run: Any, answer: Any) -> None:
+    cluster.add(r"exec -n kafka deployment/kafka-exporter", answer)
+    with pytest.raises(pt.E2EError, match="the metrics"):
+        me.metrics_drill(run)
+
+
+def test_metrics_that_hide_a_lost_broker_fail(cluster: Cluster, run: Any) -> None:
+    healthy = cluster.exporter("")
+    cluster.add(r"exec -n kafka deployment/kafka-exporter", healthy)
+    with pytest.raises(pt.E2EError, match="missing replicas"):
+        me.metrics_drill(run)
 
 
 def test_keep_leaves_the_cluster(cluster: Cluster, deps: Any, repo: Path) -> None:

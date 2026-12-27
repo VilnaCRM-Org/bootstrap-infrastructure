@@ -49,6 +49,9 @@ def load(path: str) -> Any:
     return yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))
 
 
+EXPORTER_LINE = "exporter kafka-exporter"
+
+
 def grant_lines() -> list[str]:
     lines = [
         f"{KINDS[key]} {service} {name}"
@@ -190,6 +193,32 @@ def test_a_grant_never_lets_a_consumer_write(
     assert provision.run(service, user, f"{line} Read,Describe")[0] == 0
     code, output = provision.run(service, user, f"{line} Write")
     assert code == 1 and "only these operations are allowed" in output
+
+
+def test_every_run_gives_the_exporter_only_the_right_to_describe(
+    provision: Provision,
+) -> None:
+    grants = provision.root / "grants/grants"
+    lines = [*grant_lines(), EXPORTER_LINE]
+    grants.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert provision.run("user-service", *declaration("user-service"))[0] == 0
+    calls = [line for line in provision.calls() if "User:kafka-exporter" in line]
+    assert [line.partition("--add ")[2] for line in calls] == [
+        f"--allow-principal User:kafka-exporter --operation Describe --{kind} *"
+        for kind in ("topic", "group")
+    ]
+    # The format that Kafka 4.3.2 printed for these two; a second run adds nothing.
+    entry = "(principal=User:kafka-exporter, host=*, operation=DESCRIBE,"
+    entry += " permissionType=ALLOW)"
+    acls = []
+    for kind in ("TOPIC", "GROUP"):
+        resource = f"(resourceType={kind}, name=*, patternType=LITERAL)"
+        acls.append(f"Current ACLs for resource `ResourcePattern{resource}`: ")
+        acls.append(f"\t{entry}")
+    provision.answer("acls", *acls)
+    (provision.root / "bin/log").unlink()
+    assert provision.run("user-service", *declaration("user-service"))[0] == 0
+    assert "kafka-exporter" not in "\n".join(provision.calls())
 
 
 def test_an_unchanged_declaration_changes_nothing(provision: Provision) -> None:
@@ -355,8 +384,9 @@ def test_the_add_ons_are_off_and_pinned(name: str) -> None:
     values = load(f"platform/addons/{name}/values.yaml")
     assert values["enabled"] is False
     image = values["image"]
-    want = {"name": image["repository"], "tag": image["tag"], "digest": image["digest"]}
-    assert pin["images"] == [want]
+    images = [image] + ([values["exporter"]["image"]] if name == "kafka" else [])
+    keys = {"name": "repository", "tag": "tag", "digest": "digest"}
+    assert pin["images"] == [{k: i[v] for k, v in keys.items()} for i in images]
     chart = load(f"platform/addons/{name}/Chart.yaml")
     assert image["tag"].split("-")[0] == chart["appVersion"]
     for env, home in (("local", name), ("test", f"{name}-test"), ("prod", name)):
@@ -440,9 +470,22 @@ def test_the_chart_renders_the_grants_that_the_tests_use() -> None:
         for doc in yaml.safe_load_all(text)
         if doc and doc["kind"] == "ConfigMap"
     }
-    assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(
-        grant_lines()
-    )
+    lines = [*grant_lines(), EXPORTER_LINE]
+    assert sorted(maps["kafka-grants"]["grants"].strip().split("\n")) == sorted(lines)
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("name", ["admin", "kafka-exporter"])
+def test_no_service_owns_a_user_of_the_platform(tmp_path: Path, name: str) -> None:
+    chart = tmp_path / "kafka"
+    shutil.copytree(KAFKA, chart)
+    grants = yaml.safe_load((KAFKA / "files/grants.yaml").read_text(encoding="utf-8"))
+    grants["owners"]["user-service"]["users"].append(name)
+    (chart / "files/grants.yaml").write_text(yaml.safe_dump(grants), encoding="utf-8")
+    argv = ["helm", "template", "kafka", str(chart), "--set", "enabled=true"]
+    argv += ["--values", str(chart / "values-prod.yaml")]
+    result = subprocess.run(argv, capture_output=True, text=True, check=False)
+    assert result.returncode and f"{name} belongs to the platform" in result.stderr
 
 
 # ------------------------------------------------------------- start of the cache

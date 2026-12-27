@@ -62,7 +62,7 @@ spec:
         (variables.application == 'observability' &&
         variables.kind in ['rbac.authorization.k8s.io/roles',
         'rbac.authorization.k8s.io/rolebindings'] &&
-        object.metadata.name == 'kube-state-metrics') ||
+        object.metadata.name in ['kube-state-metrics', 'observability-scrape']) ||
         variables.service != '' && (
         (variables.kind in ['/configmaps', 'batch/jobs'] &&
         object.metadata.name == variables.provision) ||

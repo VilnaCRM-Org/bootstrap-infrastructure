@@ -1,6 +1,7 @@
 suite: kafka
 templates:
   - templates/configmaps.yaml
+  - templates/exporter.yaml
   - templates/networkpolicy.yaml
   - templates/pdb.yaml
   - templates/serviceaccounts.yaml
@@ -131,3 +132,51 @@ tests:
     template: templates/configmaps.yaml
     asserts:
       - failedTemplate: {errorPattern: no image with an S3 connector is reviewed}
+  - it: reads the metrics with a user of its own that never sees a private key
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/exporter.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --kafka.server=kafka-2.kafka-headless.kafka.svc.cluster.local:9093
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --sasl.username=kafka-exporter}
+      - contains: {path: 'spec.template.spec.containers[0].args', content: --tls.enabled}
+      - notContains: {path: 'spec.template.spec.containers[0].args', content: --tls.insecure-skip-tls-verify}
+      - equal: {path: 'spec.template.spec.containers[0].env[0].valueFrom.secretKeyRef.name', value: kafka-exporter}
+      - equal: {path: 'spec.template.spec.volumes[0].secret.items', value: [{key: ca.crt, path: ca.crt}]}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: ^docker\.io/danielqsj/kafka-exporter:v1\.12\.0@sha256:[0-9a-f]{64}$
+  - it: shows the metrics only to vmagent
+    values: [../values-prod.yaml]
+    set: {enabled: true}
+    template: templates/exporter.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: observability}}
+                  podSelector: {matchLabels: {app.kubernetes.io/name: vmagent}}
+              ports: [{protocol: TCP, port: 9308}]
+  - it: runs without the exporter and then asks for no Secret of it
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/exporter.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: exporter, mountPath: /etc/kafka/exporter, readOnly: true}
+        template: templates/statefulset.yaml
+      - notMatchRegex: {path: data.grants, pattern: exporter}
+        template: templates/configmaps.yaml
+        documentSelector: {path: metadata.name, value: kafka-grants}
+  - it: refuses an exporter without a digest
+    set: {enabled: true, clusterId: bG9jYWwta2Fma2EtdmlsbQ, exporter.enabled: true, exporter.image.digest: ""}
+    template: templates/exporter.yaml
+    asserts:
+      - failedTemplate: {errorPattern: image.digest must match}

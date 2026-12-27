@@ -115,6 +115,11 @@ spec:
             - name: admin
               mountPath: /etc/kafka/admin
               readOnly: true
+            {{- if .Values.exporter.enabled }}
+            - name: exporter
+              mountPath: /etc/kafka/exporter
+              readOnly: true
+            {{- end }}
             - name: run
               mountPath: /run/kafka
             - name: tmp
@@ -131,6 +136,12 @@ spec:
           secret:
             secretName: {{ .Values.secrets.admin }}
             defaultMode: 0440
+        {{- if .Values.exporter.enabled }}
+        - name: exporter
+          secret:
+            secretName: {{ .Values.secrets.exporter }}
+            defaultMode: 0440
+        {{- end }}
         # The private key in the form that Kafka reads; never on the disk of the node.
         - name: run
           emptyDir:

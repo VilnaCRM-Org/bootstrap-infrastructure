@@ -4,6 +4,7 @@
     "paths": [
       "AGENTS.md"
     ],
+    "limit": 14,
     "reason": "The owner replaces the AWS parts. The text is in the pull request of issue 493."
   },
   {
@@ -132,6 +133,43 @@
     ],
     "lines": "(?i)kms",
     "reason": "The definition of Sigstore, unchanged. It can name a key of a cloud provider; no policy here does."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "docs/kafka.md",
+      "docs/valkey.md",
+      "platform/addons/kafka/files/grants.yaml",
+      "scripts/platform_messaging_e2e.py",
+      "tests/charts/vilna-service-consumer/*kafka*.yaml",
+      "tests/fixtures/platform/messaging/*.yaml",
+      "tests/unit/test_platform_messaging*.py"
+    ],
+    "lines": "(?i)^(?!.*(aws|amazon|terraform|kms)).*(?<![a-z])iam(-(control|gateway|relay)|\\\\?\\.(events|policy|\\*)|[-.]\\])",
+    "reason": "Users, topics and groups of the api-gateway-service in Kafka begin with iam. That is its own identity service."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/databases/files/objectstores-crd.yaml"
+    ],
+    "lines": "aws:kms|\\(boto3 decides, same as unset\\)",
+    "reason": "The definition of the backup plugin, unchanged. No object store here sets one of these values."
+  },
+  {
+    "kind": "in use",
+    "paths": [
+      "platform/addons/databases/templates/_helpers.tpl"
+    ],
+    "lines": "AWS_(DEFAULT_REGION|REQUEST_CHECKSUM_CALCULATION|RESPONSE_CHECKSUM_VALIDATION)$|stores other than AWS S3\\.$",
+    "reason": "The backups go to Cloudflare R2 through its S3 interface, and the plugin reads these names."
+  },
+  {
+    "kind": "history",
+    "paths": [
+      "docs/registers/superseded-ids.json"
+    ],
+    "reason": "The texts of the risks and decisions about the old platform."
   },
   {
     "kind": "history",

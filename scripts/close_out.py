@@ -67,6 +67,7 @@ class Entry:
     pattern: str
     kind: str
     lines: re.Pattern[str]
+    limit: int
 
 
 def field(body: str, name: str) -> str:
@@ -155,7 +156,8 @@ def read_list(path: Path) -> list[Entry]:
         if item["kind"] not in KINDS or not item["reason"]:
             raise ValueError(f"{path}: wrong kind or no reason for {item['paths']}")
         lines = re.compile(item.get("lines", ""))
-        entries += [Entry(pattern, item["kind"], lines) for pattern in item["paths"]]
+        limit = item.get("limit", 0)
+        entries += [Entry(path, item["kind"], lines, limit) for path in item["paths"]]
     return entries
 
 
@@ -173,16 +175,23 @@ def mentions(root: Path) -> Iterator[tuple[str, dict[int, str]]]:
             yield name, found
 
 
-def entry_problems(name: str, found: dict[int, str], entry: Entry) -> Iterator[str]:
-    """Yield what the list does not settle in one file that it names."""
-    if entry.kind == "open":
+def entry_problems(
+    name: str, found: dict[int, str], entry: Entry, limits: bool = False
+) -> Iterator[str]:
+    """Yield what the list does not settle in one file that it names.
+
+    With ``limits`` an open file passes while it has no more lines than its ``limit``.
+    """
+    if entry.kind == "open" and not (limits and len(found) <= entry.limit):
         yield f"{name}: {len(found)} lines, open"
     for number, line in found.items():
         if not entry.lines.search(line):
             yield f"{name}:{number}: not what the list describes"
 
 
-def reference_problems(root: Path) -> tuple[list[str], Counter[str]]:
+def reference_problems(
+    root: Path, limits: bool = False
+) -> tuple[list[str], Counter[str]]:
     """Return the findings, and the number of files of each kind."""
     listed = read_list(root / LIST)
     findings, kinds, used = [], Counter[str](), set[Entry]()
@@ -194,7 +203,7 @@ def reference_problems(root: Path) -> tuple[list[str], Counter[str]]:
             continue
         used.add(entry)
         kinds[entry.kind] += 1
-        findings += entry_problems(name, found, entry)
+        findings += entry_problems(name, found, entry, limits)
     findings += [
         f"{LIST}: {e.pattern} matches nothing" for e in listed if e not in used
     ]
@@ -216,6 +225,11 @@ def parse(argv: Sequence[str] | None) -> argparse.Namespace:
     names.add_argument("name", nargs="+")
     references = commands.add_parser("references", help="look for AWS and Terraform")
     references.add_argument("--root", type=Path, default=Path())
+    references.add_argument(
+        "--limits",
+        action="store_true",
+        help="accept an open file up to its limit, for the check of a pull request",
+    )
     return parser.parse_args(argv)
 
 
@@ -230,7 +244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             line for root in args.root for line in name_problems(root, args.name)
         ]
     else:
-        findings, kinds = reference_problems(args.root)
+        findings, kinds = reference_problems(args.root, args.limits)
         for kind, count in sorted(kinds.items()):
             print(f"{count} files: {kind}")
     for finding in findings:

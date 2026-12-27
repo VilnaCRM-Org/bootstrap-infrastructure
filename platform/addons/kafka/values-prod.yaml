@@ -2,3 +2,5 @@
 enabled: false
 replicas: 3
 clusterId: DHyRIkc6RLKytLhW1gko7g
+exporter:
+  enabled: true

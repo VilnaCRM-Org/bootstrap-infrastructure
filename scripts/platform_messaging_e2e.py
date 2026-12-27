@@ -46,6 +46,7 @@ KAFKA_USERS = {
 VALKEY_USERS = (*SERVICES, "core-service")
 KAFKA = "kafka"
 VALKEY = "valkey"
+EXPORTER = "kafka-exporter"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
 VALKEY_LABELS = {
@@ -254,7 +255,7 @@ def pinned_image(repo: Path, addon: str) -> str:
 def install_secrets(run: Run) -> None:
     """Create the namespaces, the throwaway Secrets and the client pods."""
     names = {name for users in KAFKA_USERS.values() for name in users}
-    for name in ("admin", "platform", *sorted(names), *VALKEY_USERS):
+    for name in ("admin", EXPORTER, "platform", *sorted(names), *VALKEY_USERS):
         run.tokens.setdefault(name, secrets.token_hex(20))
     tls = make_certificates(run)
     run.apply(namespace(KAFKA, {}), namespace(VALKEY, {}))
@@ -265,6 +266,7 @@ def install_secrets(run: Run) -> None:
     run.apply(
         secret(KAFKA, "kafka-tls", tls[KAFKA]),
         secret(KAFKA, "kafka-admin", {"password": run.tokens["admin"]}),
+        secret(KAFKA, EXPORTER, {"password": run.tokens[EXPORTER]}),
         secret(VALKEY, "valkey-tls", tls[VALKEY]),
         secret(VALKEY, "valkey-acl", {**acl, "platform": run.tokens["platform"]}),
     )
@@ -530,7 +532,7 @@ def policy_drill(run: Run, chart: Path) -> None:
 def platform_objects() -> tuple[dict[str, Any], ...]:
     """Return what Argo CD writes for other add-ons and what the policy must let pass.
 
-    The Role and its binding are those of the metrics of Kafka. The others have no
+    The Roles and their bindings are those of the metrics of Kafka. The others have no
     namespace: a rule for all resources would refuse them for the whole cluster.
     """
     group = "rbac.authorization.k8s.io"
@@ -540,17 +542,18 @@ def platform_objects() -> tuple[dict[str, Any], ...]:
         meta = {"name": name, "annotations": {TRACKING: tracking}}
         return {"apiVersion": api, "kind": kind, "metadata": meta, **more}
 
-    metrics = "kube-state-metrics"
-    reference = {"apiGroup": group, "kind": "Role", "name": metrics}
-    role = item("observability", "Role", f"{group}/v1", metrics, rules=[])
-    binding = item(
-        "observability", "RoleBinding", f"{group}/v1", metrics, roleRef=reference
-    )
-    for entry in (role, binding):
-        entry["metadata"]["namespace"] = KAFKA
+    def reader(name: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        reference = {"apiGroup": group, "kind": "Role", "name": name}
+        api = f"{group}/v1"
+        role = item("observability", "Role", api, name, rules=[])
+        binding = item("observability", "RoleBinding", api, name, roleRef=reference)
+        for entry in (role, binding):
+            entry["metadata"]["namespace"] = KAFKA
+        return role, binding
+
     return (
-        role,
-        binding,
+        *reader("kube-state-metrics"),
+        *reader("observability-scrape"),
         item("argocd", "ClusterRole", f"{group}/v1", "drill", rules=[]),
         item("argocd", "PriorityClass", "scheduling.k8s.io/v1", "drill", value=1),
         item("namespaces", "Namespace", "v1", "kafka-test"),
@@ -1110,6 +1113,32 @@ def promotion_drill(run: Run) -> None:
 # ------------------------------------------------------------------------- memory
 
 
+def under_replicated(run: Run) -> int:
+    """Return how many partitions the exporter reports, or -1 when it names no topic."""
+    script = "wget -qO- http://127.0.0.1:9308/metrics"
+    argv = ("exec", "-n", KAFKA, f"deployment/{EXPORTER}", "--", "sh", "-c", script)
+    done, text = run.attempt(*argv)
+    metric = r"^kafka_topic_partition_under_replicated_partition\{.*\} (\d+)$"
+    values = re.findall(metric, text, re.MULTILINE)
+    return sum(map(int, values)) if done and values else -1
+
+
+def metrics_drill(run: Run) -> None:
+    """S29.7: the exporter shows a missing replica, and that it is back."""
+
+    def scale(count: int) -> None:
+        size = f"--replicas={count}"
+        run.kube.run("scale", "-n", KAFKA, "statefulset/kafka", size)
+
+    # The exporter ends while no broker answers, and each restart waits longer.
+    wait_for(run, "the metrics", lambda: under_replicated(run) == 0, 400)
+    scale(2)
+    seen = wait_for(run, "missing replicas", lambda: under_replicated(run) > 0, 200)
+    scale(3)
+    back = wait_for(run, "no missing one", lambda: under_replicated(run) == 0, 300)
+    run.record("metrics of the replicas", seen_seconds=seen, cleared_seconds=back)
+
+
 def memory(run: Run) -> None:
     """Record the working set of every pod, for the memory budget."""
     found = {}
@@ -1131,6 +1160,7 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("broker", lambda run, _chart: broker_drill(run)),
     ("quorum", lambda run, _chart: quorum_drill(run)),
     ("volume", lambda run, _chart: volume_drill(run)),
+    ("metrics", lambda run, _chart: metrics_drill(run)),
     ("failover", lambda run, _chart: failover_drill(run)),
     ("history", lambda run, _chart: history_drill(run)),
     ("promotion", lambda run, _chart: promotion_drill(run)),
@@ -1180,7 +1210,7 @@ def diagnose(run: Run) -> None:
     """Print the state of the pods after a failure."""
     for space in (KAFKA, VALKEY):
         print(run.attempt("get", "pods", "-n", space, "-o", "wide")[1])
-    for space, name in workloads():
+    for space, name in (*workloads(), (KAFKA, EXPORTER)):
         argv = ("logs", "-n", space, "--tail=25", "--prefix", "-l")
         print(run.attempt(*argv, f"app.kubernetes.io/name={name}")[1])
 

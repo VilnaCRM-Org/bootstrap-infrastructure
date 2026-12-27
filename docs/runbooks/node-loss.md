@@ -15,12 +15,13 @@ that lives, for example `kube-main-2.vilnacrm.com`.
 | --- | --- |
 | 0 s | The Cloudflare tunnels and the Services still try the pods of the lost server for some seconds |
 | about 50 s | The node is `NotReady`, and Services stop sending requests to its pods |
-| about 6 min | The pods of Deployments start on another server, also those of the edge and of the tunnel. They tolerate a lost node for 300 s |
+| about 1.5 min | The edge and the tunnel start their second pod on the third server. They tolerate a lost node for 30 s |
+| about 6 min | The pods of all other Deployments start on another server. They tolerate a lost node for 300 s |
 | never | Pods with a volume or of a StatefulSet. Kubernetes cannot know if the server still writes, so a human must say it |
 
-The edge and the tunnel have two pods on two servers, so the site stays up. For these minutes it has only one of each. A
-tolerance of 30 seconds makes that shorter, but restarts both once, so it comes with a pull request of its own
-([status](../../specs/issue-307-k8s-native-platform/e22-e29-e38-status.md), S29.3).
+The edge and the tunnel have two pods on two servers, so the site stays up. Until
+then it has only one of each. The times are computed from the settings; the drill S29.3 measures them. The one server of test
+keeps the 300 s, because a pod has no other place there.
 
 Known gap: k3s runs **one** CoreDNS pod. If it was on the lost server, no pod of the cluster resolves names until it
 starts elsewhere. That is one more reason not to wait for the 6 minutes.

@@ -1,0 +1,68 @@
+{
+  "architecture.md": {
+    "ADR-1": "k3s on plain EC2 in both environments, no EKS",
+    "ADR-16": "Single-AZ, non-HA prod and its recorded trade-offs",
+    "ADR-19": "Static Route53 records, HTTP-01 and ServiceLB",
+    "R1": "A1 is wrong",
+    "R2": "the Route53 zone copy",
+    "R14": "human console access lost with the Terraform IAM",
+    "R16": "single k3s server",
+    "R17": "unclean node loss, RTO 5 to 15 minutes",
+    "R19": "single AZ and non-HA prod",
+    "R22": "one Kafka broker, RF 1",
+    "R29": "frozen Terraform rollback serves a stale build",
+    "R30": "the S3 deploy feed",
+    "R31": "A1-false dump problems",
+    "R36": "data migration correctness",
+    "R43": "legacy rollback through a CloudFront alias",
+    "OQ-D1": "AWS service allow-list: decided as (a) on 2026-12-07 (ADR-36)"
+  },
+  "epics.md": {
+    "S0.4": "Backups taken and verified restorable",
+    "S3.3": "Route53 zone export and the Cloudflare record file",
+    "S3.4": "Test zone copy, comparison and name-server move",
+    "S3.5": "Freeze only the Terraspace infra pipeline before the first zone import",
+    "S3.6": "Prod zone copy, comparison, name-server move and zone-block removal",
+    "S3.8": "IAM access inventory and principal disposition",
+    "S3.9": "Rebuild the kept IAM principals in bootstrap",
+    "S3.11": "Record switch tooling and rollback rehearsal on a test-zone record",
+    "S3.12": "SES identity and DKIM ownership",
+    "S9.5": "Interim AWS alert path",
+    "S11.3": "Destroy the frozen crm and website stacks at day 14",
+    "S11.5": "A1-false store teardown",
+    "S11.6": "Legacy leftovers: ECR, SQS queue, governance stacks, sample bucket",
+    "S11.7": "Delete old state backends",
+    "S14.11": "A1-false dump, import and switch rehearsal",
+    "S15.7": "Live store import (if found)",
+    "S16.12": "RDS dump and restore branch (A1-false)",
+    "S18.5": "Parallel host and asset check",
+    "S30.1": "Read-only inventory tooling and run",
+    "S30.2": "Legacy data-store and zone inventory",
+    "S32.6": "Data-migration rehearsal sign-off",
+    "S33.12": "Data-migration rehearsal in test"
+  },
+  "migration-strategy.md": {
+    "R1": "assumption A1 is wrong.",
+    "R2": "the DNS move from Route53 loses a record.",
+    "R14": "human console access is deleted with the Terraform IAM stacks.",
+    "R16": "a single k3s server.",
+    "R17": "unclean node loss with RTO 5 to 15 minutes.",
+    "R19": "single AZ and a non-HA prod.",
+    "R20": "DNS failover delay.",
+    "R29": "the frozen Terraform rollback serves a stale build.",
+    "R30": "the S3 deploy feed breaks during the Terraform freeze.",
+    "R31": "A1-false dump problems.",
+    "R36": "data migration correctness.",
+    "R37": "single PostgreSQL instance outage."
+  },
+  "prd.md": {
+    "FR-69": "The inventory of a live estate no longer applies: the AWS accounts are empty since",
+    "FR-70": "No resource is imported and no state is removed, because nothing exists",
+    "FR-71": "No Terraspace pipeline or app deploy pipeline needs freezing: no S3 feed exists and the",
+    "FR-72": "No IAM principal exists",
+    "FR-73": "No dump and restore, no write freeze, no dual-read and no copy of a legacy secret: no"
+  },
+  "product-brief.md": {
+    "A1": "no live backend and no data exist"
+  }
+}

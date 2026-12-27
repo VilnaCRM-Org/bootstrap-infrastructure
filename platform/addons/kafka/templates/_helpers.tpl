@@ -1,13 +1,18 @@
 {{/* Pinned image reference; fails unless the digest is a lowercase sha256. */}}
-{{- define "kafka.image" -}}
-{{- $image := .Values.image -}}
-{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" ($image.digest | default "")) -}}
+{{- define "kafka.pinned" -}}
+{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" (.digest | default "")) -}}
 {{- fail "image.digest must match ^sha256:[0-9a-f]{64}$" -}}
 {{- end -}}
+{{- printf "%s:%s@%s" .repository .tag .digest -}}
+{{- end -}}
+
+{{/* The image of the brokers. */}}
+{{- define "kafka.image" -}}
+{{- $image := .Values.image -}}
 {{- if contains "kafka-native" $image.repository -}}
 {{- fail "image.repository: apache/kafka-native is for local experiments only; use apache/kafka" -}}
 {{- end -}}
-{{- printf "%s:%s@%s" $image.repository $image.tag $image.digest -}}
+{{- include "kafka.pinned" $image -}}
 {{- end -}}
 
 {{/* The rules between the values. Every template calls it first. */}}
@@ -37,10 +42,16 @@ app.kubernetes.io/name: kafka
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
+{{- define "kafka.exporterSelector" -}}
+app.kubernetes.io/name: kafka-exporter
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
 {{/*
 The ownership file as lines that the provision script reads:
   topic-prefix|topic|user|group-prefix|transactional-prefix <service> <name>
   grant <consumer> <topic> <operations> <group>
+  exporter <user of the metrics>
 */}}
 {{- define "kafka.grants" -}}
 {{- $file := .Files.Get "files/grants.yaml" | fromYaml -}}
@@ -56,6 +67,9 @@ The ownership file as lines that the provision script reads:
 {{- range $name := $names -}}
 {{- if not (regexMatch "^[a-z][a-z0-9.-]{2,99}$" $name) -}}
 {{- fail (printf "grants.yaml: owners.%s.%s: bad name %q" $service $key $name) -}}
+{{- end -}}
+{{- if and (eq $key "users") (has $name (list "admin" "kafka-exporter")) -}}
+{{- fail (printf "grants.yaml: owners.%s.users: %s belongs to the platform" $service $name) -}}
 {{- end -}}
 {{- range $id, $other := $seen -}}
 {{- if and (eq $other.scope $scope) (ne $other.service $service) -}}
@@ -81,6 +95,9 @@ The ownership file as lines that the provision script reads:
 {{- end -}}
 {{- end }}
 grant {{ $grant.consumer }} {{ $grant.topic }} {{ join "," $grant.operations }} {{ $grant.group }}
+{{- end -}}
+{{- if .Values.exporter.enabled }}
+exporter kafka-exporter
 {{- end -}}
 {{- end -}}
 

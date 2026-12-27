@@ -3,7 +3,8 @@
 # "kafka-provision"). It reads the cluster first and changes only what differs, so a second
 # run changes nothing. It removes only rights that a user of the service has without a line,
 # never data: no topic and no partition. It refuses the whole declaration before its first
-# change when one line breaks a rule.
+# change when one line breaks a rule. Every run also gives the user of the metrics the right
+# to list topics and groups, because no service declares that user.
 set -euo pipefail
 umask 077
 
@@ -26,6 +27,7 @@ declare -A owned_topic=() owned_user=() granted=() granted_group=()
 declare -a topic_prefixes=() group_prefixes=() transactional_prefixes=()
 declare -A topics=() users=() acls=() passwords=()
 declare -a problems=()
+exporter=""
 changes=0
 
 problem() { problems+=("$1"); }
@@ -67,6 +69,10 @@ read_grants() {
   while read -r kind owner name operations group; do
     if [[ "$kind" == grant ]]; then
       consumers+=("$owner $name $operations $group")
+      continue
+    fi
+    if [[ "$kind" == exporter ]]; then
+      exporter="$owner"
       continue
     fi
     [[ "$owner" == "$service" ]] || continue
@@ -428,6 +434,18 @@ apply_acls() {
   done
 }
 
+# Describe shows names, offsets and replicas, never a message.
+apply_exporter() {
+  local type
+  [[ -n "$exporter" ]] || return 0
+  for type in topic group; do
+    [[ -z "${live_acls["$exporter $type literal * describe"]:-}" ]] || continue
+    tool kafka-acls.sh --add --allow-principal "User:$exporter" --operation Describe \
+      "--$type" '*' > /dev/null
+    changed "ACL of $exporter on every $type"
+  done
+}
+
 rm -rf "$work"
 mkdir -p "$work"
 read_grants
@@ -440,4 +458,5 @@ stop_on_problems
 apply_topics
 apply_users
 apply_acls
+apply_exporter
 echo "changes: $changes"

@@ -123,6 +123,7 @@ only letters and digits.
 | --- | --- | --- |
 | `kafka-admin` | `password` | 24 to 128 characters. For the user `admin`, which only the Jobs use. At the first start of a new cluster it is an argument of `kafka-storage.sh`, so root on the node could see it then |
 | `kafka-tls` | `tls.crt`, `tls.key`, `ca.crt` | Subject exactly `CN=kafka`; valid for server and client; the names below |
+| `kafka-exporter` | `password` | 24 to 128 characters. For the user `kafka-exporter`, which only reads names, offsets and replicas |
 | `kafka-user-<service>` | One key per user | The SealedSecret of the service chart, `kafka.sealedUsers.platform` |
 
 Names in the certificate, here for prod (test: `kafka-test`):
@@ -150,6 +151,9 @@ The brokers read both Secrets only when they start.
   password. A person first sets the new one with `kafka-configs.sh --alter --entity-type users
   --entity-name admin --add-config-file <file>`, as `provision.sh` does for a service, and
   then changes the Secret.
+- **Password of `kafka-exporter`:** the same command with `--entity-name kafka-exporter`, then
+  the Secret, then restart the Deployment. The same command also creates the user in a cluster
+  that was formatted without it. The next run of any `kafka-provision` gives it its rights.
 - **Password of a service:** change both SealedSecrets in one release. The next sync sets it,
   and the pods of the service need a restart.
 
@@ -170,7 +174,8 @@ of the owner. The order matters.
 5. Enable the namespace `kafka-test` in `platform/addons/namespaces/values-test.yaml`, in a
    change of its own, then `enabled: true` in `platform/addons/kafka/values-test.yaml`.
 6. Add the workload to `messaging` in the values of
-   [observability](observability.md#kafka-and-valkey), so that the alerts cover it.
+   [observability](observability.md#kafka-and-valkey), so that the alerts cover it. After step 7
+   add the namespace to `targets` too. Before the first topic its alert would fire.
 7. Generate the second Application, `<service>-test-kafka` in test and `<service>-kafka` in
    prod, and lift TN001 for `kafka: true`
    ([Platform tenancy](platform-tenancy.md)). Until then no service can provision anything.
@@ -185,20 +190,27 @@ of the owner. The order matters.
 
 ## Alerts
 
-The rules are in the add-on observability and need no exporter: they use the state of the
-pods. `MessagingUnavailable` fires when fewer pods are ready than a write needs,
+The rules are in the add-on observability. Three use the state of the pods: `MessagingUnavailable` fires when fewer pods are ready than a write needs,
 `MessagingPodNotReady` when one is missing for longer than a restart takes, and
 `MessagingPodRestarts` when one keeps restarting.
 
-**Not covered yet:** under-replicated partitions, consumer lag and the free space of the
-volumes. Kafka shows the first two only through JMX. Add an exporter before prod.
+`KafkaUnderReplicatedPartitions` fires when a partition has too few replicas in sync for 10
+minutes. A broker can be ready and still not follow, so the pods alone do not show it. The
+Deployment `kafka-exporter` asks the brokers every 30 seconds as a user of its own. Every run
+of `kafka-provision` gives that user `Describe` on all topics and groups and nothing else, so
+it sees every name but no message. `exporter.enabled` is off by default and on in test and prod.
+
+`/metrics` has no login; the NetworkPolicy admits only vmagent.
+
+**Not covered yet:** consumer lag, which is measured (`kafka_consumergroup_lag_sum`) but has no
+alert, because each group needs a limit of its own, and the free space of the volumes.
 
 ## Memory
 
 | | Requests | Limits |
 | --- | --- | --- |
-| Kafka and Valkey in prod, 3 nodes | 3.55 GiB | 4.94 GiB |
-| Kafka and Valkey in test, 1 node | 1.25 GiB | 1.75 GiB |
+| Kafka and Valkey in prod, 3 nodes | 3.58 GiB | 5.00 GiB |
+| Kafka and Valkey in test, 1 node | 1.28 GiB | 1.81 GiB |
 
 It fits. The plan for test and prod together is 21.4 GB in steady use: the 17.5 GB of the
 architecture, with 7.0 GB instead of 3.1 GB for the nodes themselves. Only those 7.0 GB were
