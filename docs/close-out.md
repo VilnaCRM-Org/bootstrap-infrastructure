@@ -348,9 +348,11 @@ The exact list is [`aws-references.json`](aws-references.json).
 | In use | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the Contabo workflows, scripts and their tests | Names of the S3 interface of Cloudflare R2. The values are R2 keys |
 | In use | `terraform-provider` | The Contabo provider reaches Pulumi through the Terraform bridge. There is no Terraform state |
 | In use | Names of the backup plugin of PostgreSQL | It reaches R2 through its S3 interface and names its settings after AWS |
-| In use | Users, topics and groups that begin with `iam` | The identity service of api-gateway-service in Kafka. It has nothing to do with AWS |
+| In use | The archive of the logs and the signatures of `scripts/_sigv4.py` | They use the S3 interface of R2 |
+| In use | `aws-lc` in the lock files of the Rust programs | A library for cryptography that runs in the program |
+| In use | The [account baseline](account-baseline.md) | Two domains are still registered at AWS |
 | In use | `ecr-public.aws.com/docker/library/redis` | A public mirror of the Redis image of Argo CD, without an account |
-| Guard | Chart schema, pre-apply guard, edge spike and their tests | They refuse AWS resources and role annotations, or keep AWS variables away |
+| Guard | Chart schema, pre-apply guard, edge spike, local cluster and their tests | They refuse AWS resources and role annotations, or keep AWS variables away |
 | History | [ADRs](../specs/issue-307-k8s-native-platform/architecture.md), planning and evidence in `specs/`, closing records in `docs/` | Decision records. The removed AWS specs are listed in [Retired AWS platform](../specs/retired-aws-platform/README.md) |
 | History | Five exceptions in `.gitleaks.toml` with paths of deleted files | The secret scan also reads the history, where these files still are. This text has no AWS word, so the list does not show it |
 | Open | `AGENTS.md` | The owner replaces the text |

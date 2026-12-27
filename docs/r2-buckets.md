@@ -19,7 +19,7 @@ rule that aborts incomplete multipart uploads after 7 days.
 | main (prod) | `log-archive` | Age, 400 days | log archive |
 | main (prod) | `backups-copy-locked` | Age, 30 days | second copy of the backups |
 | main (prod) | `pulumi-state-backup` | none | encrypted Pulumi state exports |
-| main (prod) | `key-escrow` | Indefinite | keys encrypted to the custodians |
+| main (prod) | `key-escrow` | Indefinite | keys encrypted to the custodian |
 | rehearsal (test) | `backups-etcd-rehearsal` | none | rehearsal etcd snapshots |
 | rehearsal (test) | `backups-pg-rehearsal` | none | rehearsal pgBackRest repository |
 

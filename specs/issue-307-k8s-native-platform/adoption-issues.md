@@ -66,7 +66,6 @@ Title: `Adopt the owner principles: verification on GitHub, shadow canary, exper
 > - [ ] Under the cookie `vilna_synthetic=qa-agent`: no analytics request, and Sentry events tagged `synthetic: qa-agent`. Contract and check:
 >   "The cookie for pages" in `docs/qa-hooks.md`
 > - [ ] The bucketing cookie `vilna_ab_bucket`
-> - [ ] Only if the owner keeps S37.14: A/B of whole versions, keyed on that cookie
 >
 > Speed, the expectation for every frontend:
 >
@@ -83,7 +82,6 @@ Title: `Adopt the owner principles: verification on GitHub, shadow canary, exper
 > Every point of the issue of `website`, which is copied here, and:
 >
 > - [ ] The visual suite is part of the declared suites
-> - [ ] Only if the owner keeps S37.14: A/B of whole versions, keyed on `vilna_ab_bucket`
 > - [ ] A/B by flag inside the app, through OpenFeature
 
 Copy the list of `website` into the issue, so that it can be ticked there.

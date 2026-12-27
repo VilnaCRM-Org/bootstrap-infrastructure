@@ -1,32 +1,34 @@
-# Custody: copies for two custodians
+# Custody: copies for the custodian
 
 Issues [#766](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/766) (S39.6),
 [#769](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/769) (S39.9) and
 [#395](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/395) (S1.14). If GitHub, or the owner's password store, is gone, two
-things must survive: the Pulumi state and the sealing keys. Both get a copy in R2 that opens only with the private key of one of two
-custodians. **Off until the owner names them.**
+things must survive: the Pulumi state and the sealing keys. Both get a copy in R2 that opens only with the private key of a
+custodian. **Off until the owner writes the public key into `custodians.json`.**
 
 | Copy | Bucket | Written |
 | --- | --- | --- |
 | State of `test` and `prod`, with the passphrase that opens it | `pulumi-state-backup` | Every night, by [Contabo State Backup](../.github/workflows/contabo-state-backup.yml) |
 | Sealing key of each cluster | `key-escrow`, which never deletes | Once for each key, by the owner |
 
-**A custodian can read every secret of the clusters.** Choose two persons who may.
+**The owner is the only custodian** ([decision of 2026-12-27](../specs/issue-307-k8s-native-platform/owner-decisions.md#one-custodian)).
+The accepted risk: when the owner is not available, or has lost the key, **nobody can open these copies**. So keep two copies of the
+key file offline, on two media in two different places, and look once a year if both can still be read.
 
 ## Switch it on
 
-1. Each custodian makes a key on an own computer with [age](https://github.com/FiloSottile/age), and keeps the file offline. Only the line
+1. The custodian makes a key on an own computer with [age](https://github.com/FiloSottile/age), and keeps the file offline, twice. Only the line
    `public key: age1...` leaves the computer:
 
    ```bash
    age-keygen -o custodian.txt
    ```
 
-2. Pull request: both names and public keys in `pulumi/clusters/custodians.json`. Compare each key with its owner by voice before the merge,
-   because a swapped key gives a stranger all secrets.
+2. Pull request: name and public key in `pulumi/clusters/custodians.json`. Compare the key with the one on your own computer before the
+   merge, because a swapped key gives a stranger all secrets.
 
    ```json
-   {"custodians": [{"name": "<name>", "recipient": "age1..."}, {"name": "<name>", "recipient": "age1..."}], "stateKey": null}
+   {"custodians": [{"name": "<name>", "recipient": "age1..."}], "stateKey": null}
    ```
 
 3. Tokens: step 2 of [Backup copy](backup-copy.md#switch-it-on). It is the same switch.
@@ -45,6 +47,12 @@ Way back: set the variable to anything else. An object in `key-escrow` can never
 The drill [`state-restore`](runbooks/live-drills.md#state-restore). It fails when the newest copy is older than 24 hours, damaged or
 not signed by CI. The nightly job makes the same two checks and opens the issue "Contabo state backup failed or is stale".
 
+## A second custodian
+
+A custodian can read every secret of the clusters. To add a person who may, write a second entry with an own name and key into
+`custodians.json`, and compare the key by voice. From then on every new copy opens with either key. Store the sealing keys once more with
+`escrow-put --again`, because the old objects do not open for the new person.
+
 ## In an emergency
 
 - **The state is lost:** `state-drill` with `--any-age` proves that the copy is good. Then write the export and its passphrase into a new
@@ -57,7 +65,7 @@ not signed by CI. The nightly job makes the same two checks and opens the issue 
 
 - **The sealing key is lost:** `escrow-open` writes a new offline bundle. Then
   [store it again](cluster-secrets.md#owner-commands) for the reinstall. The new cluster opens the old sealed secrets.
-- **A custodian leaves:** a new pull request with the new key. The old copies still open with the old key, so rotate the passphrase and the
+- **A custodian changes, or a key is lost or seen by others:** a new pull request with the new key. The old copies still open with the old key, so rotate the passphrase and the
   sealing keys ([rotation](cluster-secrets.md#rotation)).
 
 ## What is proven

@@ -65,7 +65,7 @@ Claude writes the results into this page and the [M-WEB record](m-web-record.md)
 ### Dates and names, one message
 
 1. The day the name servers moved, for each zone (S39.3, S39.2). The day of the consent for the GitHub App (H8). A person
-   for the mail relay (H6) and for the two keys (H7).
+   for the mail relay (H6). The keys (H7) are with the owner.
 2. From Route53 Domains or the mails of the registrar: did a DS record exist before the move, when was it removed, and when
    was the new one added (S39.3)?
 3. From the Contabo order pages: order date and term of each of the four servers (S1.7, S38.2).
@@ -111,9 +111,9 @@ To differ, name the number and your answer. Claude then changes the text of the 
     - Export the rulesets and the classic protection of `main` and `deploy/prod` of `website`: `vilna-release` must not be exempt
       from the pull request on `main`, and nobody may delete or rewrite `deploy/prod` (S0.2, S37.2). Do not test with a push: `vilnacrm-app` is exempt, and its push would succeed.
 14. Custody and restore:
-    - Name two custodians, run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
+    - The owner is the only custodian. Run `make cluster-secrets-verify-escrow ENV=test ESCROW_DIR=<folder>` and the same with `ENV=prod`, and fill the table of
       [Cluster secrets](cluster-secrets.md) (S1.9).
-    - Switch the copy for the custodians on: [Custody](custody.md#switch-it-on) (S39.6).
+    - Switch the copy for the custodian on: [Custody](custody.md#switch-it-on) (S39.6).
     - Then once a month the drill [`state-restore`](runbooks/live-drills.md#state-restore) (S39.6).
 
 ### Drills

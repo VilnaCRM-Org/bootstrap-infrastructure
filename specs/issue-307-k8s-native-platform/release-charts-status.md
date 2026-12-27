@@ -1,8 +1,8 @@
 # Status of the release and chart stories
 
 State of 2026-12-26, after the branch that adds this file. The stories are in [epics.md](epics.md).
-Everything that would change a running cluster is off or is only a file. Nothing is dropped here:
-the [proposals](#decisions-for-the-owner) are for the owner.
+Everything that would change a running cluster is off or is only a file. The owner accepted the proposals 6 and 7 of
+[the list](#decisions-for-the-owner) on 2026-12-27; the others are open here.
 
 - **Done**: every criterion is met without a live system.
 - **Part**: the rest is named, and it cannot be done in this repository today.
@@ -26,8 +26,8 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 | S24.1 (#612) arm64 of base images | Part | `arm64_images.py` names an image without arm64; `arm64-images.yml` builds and starts FrankenPHP with rdkafka, Node, Rust and static-web-server on an arm64 runner. All four started on amd64, once by hand. Open: the first run on arm64 comes with the pull request |
 | S24.2 (#613) Smoke test per platform | Part | Input `smoke-target` of `service-publish.yml`, off by default. A self-test job fails on arm64 only and proves that nothing is pushed. Open: the first run of that job comes with the pull request |
 | S24.5 (#616) Local k3d on both hosts | Part | The local cluster is there ([guide](../../docs/local-cluster.md)). Open: the same job on `ubuntu-24.04-arm` |
-| S36.33 (#715) Runner image to GHCR | Proposed to drop | There is no controller and no runner image any more. The last AWS material is gone since #924. No CI check refuses a reference to ECR in general |
-| S36.41 (#723) Reviewer on prod | Proposed to drop | Against the decision of the owner, see decision 6 |
+| S36.33 (#715) Runner image to GHCR | Dropped by the [owner](owner-decisions.md#dropped-stories) | There is no controller and no runner image any more. The last AWS material is gone since #924. No CI check refuses a reference to ECR in general |
+| S36.41 (#723) Reviewer on prod | Dropped by the [owner](owner-decisions.md#dropped-stories) | Against the automatic promotion, see decision 6 |
 
 ## Decisions for the owner
 
@@ -44,8 +44,8 @@ the [proposals](#decisions-for-the-owner) are for the owner.
 6. **S36.41 against automatic promotion.** The story wants a reviewer for user-service and
    api-gateway-service. The owner chose automatic promotion of website and CRM, and nothing here brings a gate back.
    Recommended: drop the story. If the owner wants a person for sign-in releases, limit it to these two
-   services when they exist.
-7. **Drop S36.33.** Recommended: yes.
+   services when they exist. **Dropped on 2026-12-27.**
+7. **Drop S36.33.** Recommended: yes. **Dropped on 2026-12-27.**
 8. **Route registration (S7.7).** One small pull request lets exactly this Job run: the image and command
    of the client in `values-test.yaml` of the admission policies, the chart digest and the tests that expect an empty list. Recommended: yes, for test, when `api-gateway-service` has published the client; prod after
    it has worked in test.

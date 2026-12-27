@@ -1,11 +1,11 @@
-"""Copies that only the two custodians can open (S1.14, S39.6, S39.9).
+"""Copies that only a custodian can open (S1.14, S39.6, S39.9).
 
-state-put    Encrypt the daily state exports to the custodians, store them in R2.
+state-put    Encrypt the daily state exports to every custodian, store them in R2.
 state-check  Fail when the newest copy of a stack is older than 24 hours or damaged.
 state-open   Write the newest copy of a stack into a new folder, for an emergency.
 state-drill  Restore the newest copy with the key of one custodian into an empty
              backend on this computer, and require a preview without a difference.
-escrow-put   Encrypt a sealing key to the custodians and store it in ``key-escrow``.
+escrow-put   Encrypt a sealing key to every custodian and store it in ``key-escrow``.
 escrow-open  Open that copy with the key of one custodian and write it as a new
              offline bundle, like the one of ``make cluster-secrets-generate``.
 
@@ -87,12 +87,16 @@ class CustodyError(Exception):
 
 
 def custodians(path: Path = CUSTODIANS) -> list[Any]:
-    """Return the public keys; two different persons are required."""
+    """Return the public keys of the custodians, at least one.
+
+    The owner decided for one custodian on 2026-12-27 and knows the risk.
+    """
     entries = json.loads(path.read_text(encoding="utf-8"))["custodians"]
-    if len({item["recipient"] for item in entries}) < 2 or len(
-        {item["name"] for item in entries}
-    ) < len(entries):
-        raise CustodyError(f"{path.name} needs two custodians, each with an own key")
+    if not entries:
+        raise CustodyError(f"{path.name} names no custodian")
+    for field in ("name", "recipient"):
+        if len({item[field] for item in entries}) < len(entries):
+            raise CustodyError(f"{path.name} has the same {field} twice")
     try:
         return [pyrage.x25519.Recipient.from_str(item["recipient"]) for item in entries]
     except pyrage.RecipientError as error:

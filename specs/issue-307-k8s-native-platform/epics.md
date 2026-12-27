@@ -937,9 +937,9 @@ As an SRE, I want cloud-init user data that installs the pinned k3s (secrets enc
 
 ### S1.9 Sealing key generation and custody
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (key creation and custody by two custodians; agents never see plaintext)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** yes (key creation and custody by the owner as the only custodian, decided 2026-12-27; agents never see plaintext)
 
-As a product owner, I want one bring-your-own sealing key per cluster generated once, held offline by two custodians and stored as an encrypted Pulumi secret, with strict scope (decided 2026-12-12), so that a rebuilt cluster unseals existing SealedSecrets and the main and rehearsal keys differ until a restore.
+As a product owner, I want one bring-your-own sealing key per cluster generated once, held offline by the custodian and stored as an encrypted Pulumi secret, with strict scope (decided 2026-12-12), so that a rebuilt cluster unseals existing SealedSecrets and the main and rehearsal keys differ until a restore.
 
 **Acceptance criteria:**
 
@@ -6716,6 +6716,8 @@ As a tech writer, I want the documented scale-out path with measured thresholds 
 
 ## Epic E35: core-service roadmap: nested and dynamic per-tenant fields
 
+**Not part of this migration** since 2026-12-27 ([decision](owner-decisions.md#custom-fields-leave-this-migration)). It goes on in `VilnaCRM-Org/core-service#400`.
+
 **Goal:** Product feature outside phases P0 to P5: JSONB attributes, field definitions, sort keys, indexes and the attribute filters.
 
 - **Owning repository:** `core-service`
@@ -6810,7 +6812,7 @@ As an SRE, I want load tests and a Citus run for the new tables, so that the fea
 - **Decision:** P-D2 (decided 2026-12-07): D3 becomes (b): frontend pull-request previews in the test cluster, at most 3 at once, 72 hour TTL (ADR-28).
 - **Decision:** P-D3 to P-D6, P-D8 to P-D10 (decided 2026-12-07): log archive, Slack, Perses, three CD test-gate layers, immutable backup copy, stateful prune safety and the account baseline (ADR-29 to ADR-36).
 - **Open item:** P-D7 is settled in favour of HA (ADR-45); the single EU site and the shared cluster stay with the owner. S36.44 records RTO and RPO per service and the owner signs before any flag goes above 5 percent.
-- **Open item:** S36.41 (a reviewer on prod promotion) conflicts with automatic promotion; the default is user-service and api-gateway-service only and the owner decides the final set.
+- **Closed on 2026-12-27, S36.41 is dropped:** S36.41 (a reviewer on prod promotion) conflicts with automatic promotion; the default is user-service and api-gateway-service only and the owner decides the final set.
 
 ### S36.1 Publish precondition: the declared quality target on the exact commit
 
@@ -7605,6 +7607,8 @@ As a service developer, I want the chart, hook Jobs and policies installed in an
 
 ### S36.33 Pulumi runner image moves to GHCR
 
+**Dropped by the owner on 2026-12-27** ([decision](owner-decisions.md#dropped-stories)).
+
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
 As a platform maintainer, I want the controller runner image built and pulled from GHCR, so that ECR can be removed.
@@ -7787,6 +7791,8 @@ As a product owner, I want a monthly cost delta on every Pulumi pull request and
 **Traces:** FR-89
 
 ### S36.41 Reviewer gate on prod promotion
+
+**Dropped by the owner on 2026-12-27** ([decision](owner-decisions.md#dropped-stories)).
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P2 · **Size:** 1 day · **Human-only:** no
 
@@ -8307,6 +8313,8 @@ As an SRE, I want a workflow `flag-kill.yml` (`workflow_dispatch` with the exper
 **Traces:** FR-98, NFR-36, FR-45, FR-53
 
 ### S37.14 Version-level A/B for the frontends (cookie-keyed canary route)
+
+**Dropped by the owner on 2026-12-27** ([decision](owner-decisions.md#dropped-stories)).
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P4 · **Size:** 2 days · **Human-only:** no
 
@@ -8938,7 +8946,7 @@ As a platform maintainer, I want the choice of the free-tier SMTP relay of ADR-5
 
 **Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Milestone:** M-WEB · **Size:** 2 days · **Human-only:** no · **Lane:** Pulumi single writer
 
-As an SRE, I want the pipeline to log in to the state home as its first stage, a scheduled export of every stack (`pulumi stack export --show-secrets`, encrypted with age to the two custodian keys of H7) to the R2 bucket `pulumi-state-backup` at least daily, and the locked `key-escrow` bucket, so that the state is recoverable if the owner's account or token is lost.
+As an SRE, I want the pipeline to log in to the state home as its first stage, a scheduled export of every stack (`pulumi stack export --show-secrets`, encrypted with age to the custodian key of H7) to the R2 bucket `pulumi-state-backup` at least daily, and the locked `key-escrow` bucket, so that the state is recoverable if the owner's account or token is lost.
 
 **Acceptance criteria:**
 
@@ -9010,13 +9018,13 @@ As a platform maintainer, I want the repository and environment secrets and vari
 
 ### S39.9 Sealing-key escrow
 
-**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (two custodians generate keys and commit the public halves)
+**Repository:** `bootstrap-infrastructure` · **Phase:** P1 · **Size:** 2 days · **Human-only:** yes (the custodian generates a key and commits the public half)
 
-As a product owner, I want the sealing key of each cluster backed up as an age-encrypted object in the locked `key-escrow` bucket for two custodians, in addition to the offline copy and the stack secret of S1.9, so that a rebuilt cluster opens existing SealedSecrets even if the state home is lost.
+As a product owner, I want the sealing key of each cluster backed up as an age-encrypted object in the locked `key-escrow` bucket for the custodian, in addition to the offline copy and the stack secret of S1.9, so that a rebuilt cluster opens existing SealedSecrets even if the state home is lost.
 
 **Acceptance criteria:**
 
-- **Given** the sealing key, **When** the escrow stage runs, **Then** the object in R2 decrypts only with the custodians' private keys and its fingerprint equals the offline copy
+- **Given** the sealing key, **When** the escrow stage runs, **Then** the object in R2 decrypts only with the custodian's private key and its fingerprint equals the offline copy
 - **Given** a rebuilt cluster and the escrow copy, **When** an existing SealedSecret is applied, **Then** it unseals
 - **Given** a key with the wrong fingerprint, **When** the escrow stage runs, **Then** it fails and writes nothing
 
