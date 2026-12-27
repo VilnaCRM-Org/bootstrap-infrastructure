@@ -75,5 +75,11 @@
     "status-page": "platform",
     "uptime-page": "platform",
     "valkey": "platform"
+  },
+  "unlabelled": {
+    "cert-manager: Deployment/cert-manager": "The chart sets this label only together with the label of the pods",
+    "cert-manager: Deployment/cert-manager-cainjector": "The chart sets this label only together with the label of the pods",
+    "cert-manager: Deployment/cert-manager-webhook": "The chart sets this label only together with the label of the pods",
+    "databases: Deployment/cnpg-controller-manager": "The chart has no value for labels of the workload"
   }
 }

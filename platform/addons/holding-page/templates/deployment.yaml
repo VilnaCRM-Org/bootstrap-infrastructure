@@ -5,6 +5,7 @@ metadata:
   name: holding-page
   labels:
     {{- include "holding-page.labels" . | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   replicas: {{ .Values.replicas }}
   selector:

@@ -2,7 +2,7 @@
 
 The guardrails of epic E36 that need only the CI of this repository. Only the pin rule runs
 in a check that the ruleset of `main` already requires (`Python static checks`). A maintainer decides
-whether the others become required. GR001 to GR005 look at the add-ons, not at
+whether the others become required. GR001 to GR006 look at the add-ons, not at
 `platform/tenancy`, which has its own checks.
 
 | Rule | Fails on | Where it runs |
@@ -12,6 +12,7 @@ whether the others become required. GR001 to GR005 look at the add-ons, not at
 | GR003 | A stateful object that the pull request no longer renders, without the label `approved-config-change` | the same job |
 | GR004 | A CRITICAL finding of Trivy in the rendered manifests without a reason | the same job |
 | GR005 | A reason that is malformed, that nothing needs, or that allows too much | the same job |
+| GR006 | A workload of an add-on without the label of its [owner](#owners), or with that label on its pods | the same job |
 | Pin rule | A `uses:` that is not a full commit SHA | `Python static checks` |
 | Registers | A layer, add-on or team without an owner, a secret without a date, a control without evidence, a deleted control | `Cost delta and controls` |
 | Cost | A monthly total over the cap, or a price scenario that is gone | `Cost delta and controls` |
@@ -133,7 +134,23 @@ After a rotation (how: [Cluster secrets](cluster-secrets.md)) set `lastRotated` 
 
 [`owners.json`](registers/owners.json) names who answers for each layer, add-on and tenant
 team. The team of a tenant is in `platform/tenancy/tenants` and becomes the label
-`vilna.io/team` of its namespaces. 
+`vilna.io/team` of its namespaces.
+
+Each Deployment, StatefulSet, DaemonSet and CronJob of an add-on has the label `vilna.io/owner`
+with the owner from this file, and GR006 compares them. GR006 refuses the label on a pod
+template: a new pod label restarts the pods. `unlabelled` in the same
+file lists the workloads whose chart cannot do that, each with the reason. GR006 does not see:
+
+- Jobs, because they end;
+- what an operator makes from `VMSingle`, `VMAgent`, `VMAlert`, `VMAlertmanager` or `Cluster`: a
+  label there may reach the pods, so try it on test first;
+- parts that are off in test and prod.
+
+To find who answers for a workload:
+
+```bash
+kubectl get deployments,statefulsets,daemonsets,cronjobs -A -L vilna.io/owner
+```
 
 On the first day of a month `Platform Registers` publishes the artifact
 `platform-evidence`, kept for 90 days:
@@ -162,4 +179,4 @@ A maintainer decides the proposals.
 | S36.28 | Open: each service must call `service-diff.yml` |
 | S36.30 | Open: record the first Scorecard score as the baseline |
 | S36.36 | PM-186 promises 90 days. Proposed: 365 days for keys whose change needs a reinstall or a new signature |
-| S36.39 | Proposed drop: a cost-center label. Open: an owner label on the workloads of the add-ons |
+| S36.39 | Proposed drop: a cost-center label. Open: the owner label on cert-manager and the CloudNativePG operator (`unlabelled` in [`owners.json`](registers/owners.json)) and on what the operators make |

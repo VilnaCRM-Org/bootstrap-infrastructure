@@ -21,6 +21,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if and .Values.flagKill.enabled (eq .Values.flagKill.credentialsSecret .Values.credentialsSecret) -}}
 {{- fail "flagKill needs a Secret of its own, so that the key for issues cannot start workflows" -}}
 {{- end -}}
+{{- if and .Values.flagKill.enabled (ne .Values.environment "test") -}}
+{{- fail "flagKill is for test only: in prod a person stops a flag" -}}
+{{- end -}}
 {{- if and .Values.logs.lines (not .Values.logs.enabled) -}}
 {{- fail "logs.lines needs logs.enabled" -}}
 {{- end -}}

@@ -8,11 +8,14 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import contabo_cost_ledger as cost  # noqa: E402
+
+ORDERED = "monthly term, as ordered"
 
 
 @pytest.fixture
@@ -130,3 +133,19 @@ def test_a_dropped_price_scenario_fails(
     (directory / cost.LEDGER).write_text(json.dumps(head), "utf-8")
     code, text = _compare(tmp_path, directory, _ledger(), capsys)
     assert code == 1 and "these prices are gone: 12-month term, monthly term" in text
+
+
+def test_the_cost_dashboard_uses_the_server_prices_of_the_ledger() -> None:
+    ledger = json.loads((cost.CLUSTERS / "cost-ledger.json").read_text("utf-8"))
+    ordered = ledger["scenarios"][ORDERED]
+    addon = ROOT / "platform/addons/observability"
+    price = {
+        name: yaml.safe_load((addon / name).read_text("utf-8"))["capacity"]
+        for name in ("values.yaml", "values-test.yaml")
+    }
+    # The region fee is once in the ledger: only the server of test is in the UK.
+    server, fee = ordered["serverEur"], ordered["regionFeeEur"]
+    assert price["values.yaml"]["serverEurPerMonth"] == pytest.approx(server)
+    assert price["values-test.yaml"]["serverEurPerMonth"] == pytest.approx(server + fee)
+    prod = yaml.safe_load((addon / "values-prod.yaml").read_text("utf-8"))
+    assert "serverEurPerMonth" not in prod.get("capacity", {})

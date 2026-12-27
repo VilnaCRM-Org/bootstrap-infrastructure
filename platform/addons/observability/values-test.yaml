@@ -44,3 +44,6 @@ probes:
     - {name: website, url: "https://vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
     - {name: website-www, url: "https://www.vilnacrmtest.com/", contains: 'og:site_name" content="VilnaCRM"'}
     - {name: app, url: "https://app.vilnacrmtest.com/", contains: app-runtime-config}
+# Off. The server of test is in the UK, so it costs the region fee of the ledger more.
+capacity:
+  serverEurPerMonth: 20.25

@@ -82,6 +82,7 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- toYaml $labels | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   replicas: {{ int .Values.shadow.replicas }}
   revisionHistoryLimit: 3

@@ -40,6 +40,8 @@ apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: inconclusive-reaper
+  labels:
+    vilna.io/owner: platform
 spec:
   schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid

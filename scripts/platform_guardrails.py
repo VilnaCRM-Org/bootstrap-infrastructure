@@ -1,4 +1,4 @@
-"""Gates on the rendered platform manifests (epic E36, S36.27, S36.29, S36.30).
+"""Gates on the rendered platform manifests (epic E36, S36.27, S36.29, S36.30, S36.39).
 
 ``check`` renders every add-on for test and prod with ``enabled=true`` and fails on:
 
@@ -8,7 +8,9 @@
 - GR003 a stateful object of the base revision that the pull request no longer renders,
   unless the pull request is approved;
 - GR004 a CRITICAL finding of Trivy without a reason;
-- GR005 a recorded reason that is malformed or that nothing needs any more.
+- GR005 a recorded reason that is malformed or that nothing needs any more;
+- GR006 a workload without the label of its owner (``docs/registers/owners.json``), with
+  that label on its pods, or an exception of that register that nothing needs any more.
 
 The reasons are in ``platform/guardrails/reasons.yaml`` (docs/platform-guardrails.md).
 """
@@ -29,6 +31,10 @@ import platform_tree as pt
 import yaml
 
 REASONS_FILE = "platform/guardrails/reasons.yaml"
+OWNERS_FILE = "docs/registers/owners.json"
+OWNER_LABEL = "vilna.io/owner"
+UNLABELLED = "unlabelled"
+WORKLOADS = frozenset({"Deployment", "StatefulSet", "DaemonSet", "CronJob"})
 ENVIRONMENTS = ("test", "prod")
 SECTIONS = ("rbac", "stateful", "scan")
 MIN_REASON = 20
@@ -344,6 +350,55 @@ def reason_findings(
     return [*found, *reasons.findings, *reasons.stale()]
 
 
+# ----------------------------------------------------------------- GR006 owners
+
+
+def _labels_pods(doc: Object) -> bool:
+    """Tell whether the pod template carries the owner, which would restart the pods."""
+    job = pt._dig(doc, "spec", "jobTemplate") or doc
+    labels = pt._dig(job, "spec", "template", "metadata", "labels")
+    return pt._dig(labels, OWNER_LABEL) is not None
+
+
+def _owner_faults(doc: Object, want: str | None) -> Iterator[tuple[str, str]]:
+    """Yield ``(path, message)`` for each fault of one workload."""
+    have = pt._dig(doc, "metadata", "labels", OWNER_LABEL)
+    if have is None:
+        yield UNLABELLED, f"{OWNER_LABEL} is missing"
+    elif have != want:
+        yield "metadata.labels", f"{OWNER_LABEL} is {have}, not {want}"
+    if _labels_pods(doc):
+        yield "spec.template", f"{OWNER_LABEL} on the pods restarts them"
+
+
+def _all_owner_faults(
+    renders: Renders, addons: Mapping[str, str]
+) -> Iterator[tuple[str, str, str, str]]:
+    """Yield ``(add-on, object, path, message)`` for the workloads of every render."""
+    for (name, _env), docs in renders.items():
+        for doc in docs:
+            if doc.get("kind") in WORKLOADS:
+                for path, message in _owner_faults(doc, addons.get(name)):
+                    yield name, object_id(doc, name), path, message
+
+
+def owner_findings(renders: Renders, owners: Mapping[str, Any]) -> Iterator[pt.Finding]:
+    """GR006. ``unlabelled`` of the register maps ``add-on: Kind/name`` to a reason."""
+    excused = owners.get(UNLABELLED, {})
+    faults = set(_all_owner_faults(renders, owners.get("addons", {})))
+    # An exception covers a label that is missing, never a wrong one.
+    missing = {
+        f"{name}: {what}" for name, what, path, _ in faults if path == UNLABELLED
+    }
+    for name, what, path, message in sorted(faults):
+        reason = str(excused.get(f"{name}: {what}", ""))
+        if path != UNLABELLED or len(reason) < MIN_REASON:
+            yield _finding("GR006", name, path, f"{what}: {message}")
+    for key in sorted(set(excused) - missing):
+        message = f"{key}: nothing needs this exception"
+        yield pt.Finding("GR006", OWNERS_FILE, UNLABELLED, message)
+
+
 # -------------------------------------------------------------------------- CLI
 
 
@@ -370,7 +425,9 @@ def check(args: argparse.Namespace, runner: pt.Runner) -> list[pt.Finding]:
     write_scan_input(renders, scan_dir)
     scanned = scan(str(tools / "trivy"), scan_dir, runner)
     data = yaml.safe_load((root / REASONS_FILE).read_text(encoding="utf-8"))
+    owners = json.loads((root / OWNERS_FILE).read_text(encoding="utf-8"))
     found = reason_findings(renders, scanned, Reasons(data))
+    found += owner_findings(renders, owners)
     return found + removed_findings(Path(args.render_dir), args.approved == "true")
 
 

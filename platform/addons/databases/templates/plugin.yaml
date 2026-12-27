@@ -33,6 +33,7 @@ metadata:
   name: barman-cloud
   labels:
     {{- include "databases.pluginLabels" . | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   replicas: {{ .Values.plugin.instances }}
   # Every pod answers; only the leader reconciles.

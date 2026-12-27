@@ -137,7 +137,15 @@ def repo(tmp_path: Path) -> Path:
         (tmp_path / "bin" / name).touch()
     (tmp_path / "render/head").mkdir(parents=True)
     reasons(tmp_path)
+    owners(tmp_path)
     return tmp_path
+
+
+def owners(repo: Path, **unlabelled: str) -> None:
+    path = repo / gr.OWNERS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = {"addons": {"demo": "ops"}, "unlabelled": unlabelled}
+    path.write_text(json.dumps(data))
 
 
 def reasons(repo: Path, **sections: Any) -> None:
@@ -326,3 +334,57 @@ def test_the_committed_reasons_are_well_formed() -> None:
         for name in (gr._list(entry["addon"]) or [entry["addon"]])
     ]
     assert named and set(named) <= addons
+
+
+def workload(kind: str = "Deployment", owner: str | None = None) -> dict[str, Any]:
+    labels = {} if owner is None else {gr.OWNER_LABEL: owner}
+    return obj("apps/v1", kind, metadata={"name": "web", "labels": labels})
+
+
+@pytest.mark.parametrize(
+    ("doc", "code"),
+    [
+        (workload(owner="ops"), 0),
+        (workload("CronJob", "ops"), 0),
+        (workload("Job"), 0),
+        (workload(), 1),
+        (workload("StatefulSet", "someone-else"), 1),
+    ],
+)
+def test_a_workload_carries_the_label_of_its_owner(
+    repo: Path, capsys: Capture, doc: dict[str, Any], code: int
+) -> None:
+    assert run(repo, Runner([doc])) == code
+    assert ("GR006 platform/addons/demo" in capsys.readouterr().err) is bool(code)
+
+
+@pytest.mark.parametrize("kind", ["Deployment", "CronJob"])
+def test_the_label_on_the_pods_fails(repo: Path, capsys: Capture, kind: str) -> None:
+    doc = workload(kind, owner="ops")
+    spec = {"template": {"metadata": {"labels": {gr.OWNER_LABEL: "ops"}}}}
+    doc["spec"] = {"jobTemplate": {"spec": spec}} if kind == "CronJob" else spec
+    assert run(repo, Runner([doc])) == 1
+    assert "on the pods restarts them" in capsys.readouterr().err
+
+
+def test_an_unlabelled_workload_needs_a_reason_that_is_still_true(
+    repo: Path, capsys: Capture
+) -> None:
+    key, reason = "demo: Deployment/web", "the chart has no value for this label"
+    owners(repo, **{key: "short"})
+    assert run(repo, Runner([workload()])) == 1
+    owners(repo, **{key: reason})
+    assert run(repo, Runner([workload()])) == 0
+    capsys.readouterr()
+    assert run(repo, Runner([workload(owner="ops")])) == 1
+    assert "nothing needs this exception" in capsys.readouterr().err
+
+
+def test_an_exception_never_covers_a_wrong_label(repo: Path) -> None:
+    owners(repo, **{"demo: Deployment/web": "the chart has no value for this label"})
+    assert run(repo, Runner([workload(owner="someone-else")])) == 1
+
+
+def test_an_add_on_without_an_owner_fails(repo: Path) -> None:
+    (repo / gr.OWNERS_FILE).write_text('{"addons": {}}')
+    assert run(repo, Runner([workload()])) == 1

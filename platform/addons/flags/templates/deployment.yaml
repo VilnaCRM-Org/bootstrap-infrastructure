@@ -6,6 +6,7 @@ metadata:
   name: flags
   labels:
     {{- include "flags.labels" . | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   replicas: 1
   revisionHistoryLimit: 3

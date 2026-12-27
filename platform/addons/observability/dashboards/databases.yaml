@@ -1,0 +1,65 @@
+# PostgreSQL and its backups (S36.18). Rendered only where `databases` is in `targets`.
+title: Databases
+rows:
+  - title: Instances
+    panels:
+      - title: Instances that report
+        unit: decimal
+        queries:
+          - {expr: 'cnpg_collector_up{namespace="observability",job="pg-metrics"}', legend: '{{pod}}'}
+      - title: Synchronous standbys, wanted and present
+        unit: decimal
+        queries:
+          - {expr: 'max by (value) (cnpg_collector_sync_replicas{namespace="observability",job="pg-metrics",value=~"expected|observed"})', legend: '{{value}}'}
+      - title: Standby behind the primary
+        unit: seconds
+        queries:
+          - {expr: 'max by (pod) (cnpg_pg_replication_lag{namespace="observability",job="pg-metrics"})', legend: '{{pod}}'}
+      - title: Size by database
+        unit: bytes
+        queries:
+          - {expr: 'max by (datname) (cnpg_pg_database_size_bytes{namespace="observability",job="pg-metrics"})', legend: '{{datname}}'}
+  - title: Load
+    panels:
+      - title: Connections
+        unit: decimal
+        queries:
+          - {expr: 'sum by (pod) (cnpg_backends_total{namespace="observability",job="pg-metrics"})', legend: '{{pod}}'}
+      - title: Connections that wait for a lock
+        unit: decimal
+        queries:
+          - {expr: 'sum by (pod) (cnpg_backends_waiting_total{namespace="observability",job="pg-metrics"})', legend: '{{pod}}'}
+      - title: Longest open transaction
+        unit: seconds
+        queries:
+          - {expr: 'max by (pod) (cnpg_backends_max_tx_duration_seconds{namespace="observability",job="pg-metrics"})', legend: '{{pod}}'}
+      - title: Transactions per second
+        unit: decimal
+        queries:
+          - {expr: 'sum(rate(cnpg_pg_stat_database_xact_commit{namespace="observability",job="pg-metrics"}[5m]))', legend: 'commit'}
+          - {expr: 'sum(rate(cnpg_pg_stat_database_xact_rollback{namespace="observability",job="pg-metrics"}[5m]))', legend: 'rollback'}
+  - title: Archive and backups
+    panels:
+      - title: WAL segments that wait for the archive
+        unit: decimal
+        queries:
+          - {expr: 'max by (pod) (cnpg_collector_pg_wal_archive_status{namespace="observability",job="pg-metrics",value="ready"})', legend: '{{pod}}'}
+      # An idle server archives nothing, so a high age alone is no fault. -1 means that no
+      # segment ever left. The axis begins at 0, so that state has a panel of its own.
+      - title: Since the last archived segment
+        unit: seconds
+        queries:
+          - {expr: 'max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics"} >= 0)', legend: '{{pod}}'}
+      - title: 1 if no segment was ever archived (a fault on the primary only)
+        unit: decimal
+        queries:
+          - {expr: 'max by (pod) (cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="observability",job="pg-metrics"} == bool -1)', legend: '{{pod}}'}
+      # 0 means that there is no backup; without the filter it would show as 50 years.
+      - title: Age of the newest base backup (an alert above 26 hours)
+        unit: seconds
+        queries:
+          - {expr: 'time() - max(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="observability",job="pg-metrics"} > 0)', legend: 'age'}
+      - title: Deadlocks in 1 hour
+        unit: decimal
+        queries:
+          - {expr: 'sum(increase(cnpg_pg_stat_database_deadlocks{namespace="observability",job="pg-metrics"}[1h]))', legend: 'deadlocks'}

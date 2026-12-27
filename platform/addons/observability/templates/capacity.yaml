@@ -1,9 +1,10 @@
 {{- if and .Values.enabled .Values.capacity.enabled }}
 {{- $memory := "node_memory_MemTotal_bytes{namespace=\"observability\"}" }}
 {{- $cpu := "count by (node) (node_cpu_seconds_total{namespace=\"observability\",mode=\"idle\"})" }}
-{{- $alive := "on (exported_namespace, exported_pod) (kube_pod_status_phase{namespace=\"observability\",phase=~\"Pending|Running\"} == 1)" }}
+{{- $alive := "on (exported_namespace, exported_pod) (kube_pod_status_phase{job=\"kube-state-metrics\",phase=~\"Pending|Running\"} == 1)" }}
 # The grow rule (NFR-41, docs/runbooks/grow-rule.md). The largest node counts as lost; a
 # cluster of one node has nothing to lose. A pod that has ended requests nothing.
+# By `job`, because vmagent gives the pods of `workloads` another `namespace`.
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
 metadata:
@@ -15,7 +16,7 @@ spec:
         {{- range $resource, $nodes := dict "memory" $memory "cpu" $cpu }}
         - record: capacity:requests:share
           expr: >-
-            sum(kube_pod_container_resource_requests{namespace="observability",resource="{{ $resource }}"} and {{ $alive }})
+            sum(kube_pod_container_resource_requests{job="kube-state-metrics",resource="{{ $resource }}"} and {{ $alive }})
             / (sum({{ $nodes }}) - max({{ $nodes }}) * (count({{ $nodes }}) > bool 1))
           labels:
             namespace: observability

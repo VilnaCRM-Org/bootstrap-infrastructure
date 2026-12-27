@@ -248,6 +248,10 @@ and the project `addon-observability` allows none on purpose. The specs of pods 
 than any other of this add-on, so it is an owner decision. Until then `platform_budget.py check` holds the same limits on every
 pull request, for all that is in Git.
 
+Before both `capacity.enabled` and `watch` are used: these queries find kube-state-metrics by `job`, which is the name of the
+Service. A service in `watch` with a Service of that name could add false numbers to `Cost` and `Capacity`, and hide
+`RequestsGrow`. Let an admission policy refuse that name first. Nothing else reads these numbers.
+
 ### A new metric
 
 vmagent keeps only the series that the keep list of a ServiceMonitor names, so an alert on any
@@ -348,7 +352,7 @@ release workflow sees a waiting canary from outside. Only nobody gets a message.
 The receiver is prepared and off. Three are possible, together or alone:
 
 - **GitHub issues** (`alertmanager.issues.enabled: true`): see [Alert bridge](alert-bridge.md).
-- **Slack** (`alertmanager.receiver: slack` and `alertmanager.slack.channel`): one message for
+- **Slack** (`alertmanager.receiver: slack`, to `alertmanager.slack.channel`): one message for
   each group of alerts, again after 12 hours, and one when it is resolved.
 - **Heartbeat** (`alertmanager.heartbeat.enabled: true`): the alert `Heartbeat` fires all the
   time and goes to a monitor outside the cluster about every 2 minutes. That monitor raises the
@@ -358,7 +362,8 @@ Each needs an address, which is a secret. Alertmanager reads it from the key `ur
 `alertmanager-slack` or `alertmanager-heartbeat` in `observability`. Never put an address in a
 values file or into `configRawYaml`: Git is public.
 
-1. **Owner:** decide the Slack channel (ADR-30) and create an incoming webhook, or create a
+1. **Owner:** create the Slack channel `#platform-events` (already set as `alertmanager.slack.channel`)
+   and an incoming webhook for it, or create a
    heartbeat at the monitor. Let the monitor wait 10 minutes.
 2. Turn on Sealed Secrets ([Switch-on order](platform-tree.md#switch-on-order), step 1).
 3. **Owner:** seal the address for the namespace `observability` under the name of the Secret,
@@ -428,10 +433,26 @@ it is off, a canary of a quiet site pauses.
 
 ## Dashboards
 
-Perses shows three kinds of dashboards from `platform/addons/observability/dashboards`: the
-platform, the edge, and one for each entry of `services`. They are on in test and in
-prod. Git is the only place to change one: Perses refuses every write, and its data is an empty
-volume. There is no dashboard for databases, Kafka or cost yet, because nothing reports those.
+Perses shows dashboards from `platform/addons/observability/dashboards`:
+
+| Dashboard | Appears with | In test and prod |
+| --- | --- | --- |
+| Platform, Edge | always | yes |
+| One per service | its entry in `services`; with `shadow: true` it gets a row for the requests of tests | yes, without that row |
+| Databases | `databases` in `targets` | no |
+| One per Kafka or Valkey | its entry in `messaging` | no |
+| Capacity, Cost | `capacity.enabled`, which [cannot be switched on today](#capacity) | no |
+
+A dashboard of a part that is off is not rendered, and no dashboard has an alert. Git is the only place to change one: Perses refuses every write, and its data is an empty
+volume. Adding or changing one restarts the Perses pod, and nothing else.
+
+The messaging dashboards show pods and restarts only. Consumer lag, partitions that are not in
+sync and memory use need an exporter, which does not exist yet.
+
+`Cost` splits the net price of the servers by requested memory, the resource that runs out
+first. `capacity.serverEurPerMonth` holds the price of one server, and a unit test compares
+it with `pulumi/clusters/cost-ledger.json`. The split is an estimate and shows no VAT and no storage. `make
+report-owners` has the total of the ledger.
 
 No address leads to Perses, and its NetworkPolicy admits nobody. With kube credentials:
 

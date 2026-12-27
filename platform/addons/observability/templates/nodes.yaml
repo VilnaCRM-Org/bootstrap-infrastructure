@@ -28,6 +28,7 @@ metadata:
   name: node-exporter
   labels:
     app.kubernetes.io/name: node-exporter
+    vilna.io/owner: platform
 spec:
   selector:
     matchLabels:

@@ -30,6 +30,9 @@ argo-rollouts:
   # No RBAC from the chart: templates/rbac.yaml has the reviewed Roles.
   createClusterAggregateRoles: false
   controller:
+    # On the workload, never on its pods: a new pod label restarts them (S36.39).
+    deploymentLabels:
+      vilna.io/owner: platform
     createClusterRole: false
     replicas: 1
     # The state of every Rollout, for the alert on a canary that waits for a person.

@@ -5,6 +5,7 @@ metadata:
   name: cloudflared
   labels:
     {{- include "cloudflared.labels" . | nindent 4 }}
+    vilna.io/owner: platform
 spec:
   replicas: {{ .Values.replicas }}
   selector:
