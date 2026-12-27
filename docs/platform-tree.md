@@ -468,7 +468,7 @@ and prod**, and the website needs none of them. The local e2e runs all four.
   the upstream rights it would make a key that nobody has a copy of. Its rights include the
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
-  `observability`, in test and prod also those of `user-service`, `notification-service` and
+  `observability`, in test also `kafka-test` and `valkey-test`, in test and prod also those of `user-service`, `notification-service` and
   `core-service`, in `local` also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
   in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
   must exist: without one of them the controller does not start, and nothing unseals.
@@ -521,9 +521,9 @@ those of the environment, for example `values-test.yaml`.
 
 | Step | Change | Check |
 | --- | --- | --- |
-| 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager` and, if it is off, `observability` with `enabled: true`. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
+| 1. Sealed Secrets | `namespaces`: `sealed-secrets`, `cert-manager`, in test also `kafka-test` and `valkey-test`, and, if it is off, `observability` with `enabled: true`. In a second pull request `enabled: true` in `sealed-secrets` | The Application is Healthy. If the pod restarts, the key is missing ([Cluster secrets](cluster-secrets.md)) |
 | 2. Slack webhook | [Observability](observability.md#who-sees-an-alert). It needs step 1 and the reviewed change of the checks that is named there | A test alert arrives |
-| 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, still without an issuer | Healthy |
+| 3. cert-manager | The bump above. Then `enabled: true` in `cert-manager`, in prod still without an issuer. In test its private CA starts with it ([Kafka](kafka.md#how-the-certificate-gets-there)) | Healthy |
 | 4. Staging certificate | `issuers.cloudflareDns01` with `enabled: true`, `zones` and `tokenSecret.encryptedValue`; `originCertificate` with `issuer: letsencrypt-staging` and the three hosts as `dnsNames` | The Certificate `origin-tls` is Ready. This is the first proof of DNS-01 |
 | 5. Expiry alert | `observability`: `targets` gets `{namespace: cert-manager, ports: [9402]}`; `platform/rbac/observability.yaml` gets the Role and RoleBinding that `local` has. Then `issuer: letsencrypt-prod` | No alert `CertificateNotReady` or `MetricsSourceMissing` |
 | 6. Replicator | `namespaces`: `replicator`. Then `enabled: true` in `replicator`, and under `kubernetes-replicator.replicationEnabled` both `secrets: true` and `configMaps: false`, with a block of its own for this environment in `platform/rbac/replicator.yaml` that has `secrets` in place of `configmaps`. The blocks of the other environments stay as they are. **This one needs an explicit decision of the owner** | The Secret `origin-tls` exists in `edge` |

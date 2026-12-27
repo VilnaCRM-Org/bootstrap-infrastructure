@@ -8,6 +8,7 @@
 # Argo CD writes without one counts as foreign. This policy always refuses: it has no
 # Audit mode, because `kafka: true` in the catalog depends on it (TN016). A client gets it
 # switched off: it would refuse a Kafka of the client in a namespace with this name.
+# The rules of the Role sealed-secrets-unseal are not checked here: PT015 pins them.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

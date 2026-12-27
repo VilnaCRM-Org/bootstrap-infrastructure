@@ -174,45 +174,50 @@ def test_cert_manager_and_the_stores_agree_on_the_names() -> None:
 # request that takes it too early fails here.
 
 
+def values_of(root: Path, name: str, env: str) -> dict[str, Any]:
+    """The values of one add-on in ``env``, the first level merged."""
+    base = yaml.safe_load((root / name / "values.yaml").read_text("utf-8"))
+    own = yaml.safe_load((root / name / f"values-{env}.yaml").read_text("utf-8"))
+    return {**base, **own}
+
+
+def store_needs(root: Path, env: str, there: set[str]) -> dict[str, Any]:
+    """What Kafka and Valkey need when they are on, and whether it is there."""
+    needs: dict[str, Any] = {}
+    for name, gap in (("kafka", "admin"), ("valkey", "acl")):
+        store = values_of(root, name, env)
+        if store["enabled"]:
+            needs |= {
+                f"{name} needs its namespace": store["namespace"] in there,
+                f"{name} needs sealed.{gap}": store["sealed"][gap],
+                f"{name} needs its certificate": store["tlsCopy"]["enabled"],
+            }
+            for other in ("sealed-secrets", "cert-manager"):
+                on = values_of(root, other, env)["enabled"]
+                needs[f"{name} needs {other}"] = on
+    return needs
+
+
 def order_problems(root: Path, env: str) -> list[str]:
     """What is on in ``env`` before the things that it needs."""
-
-    def values(name: str) -> dict[str, Any]:
-        base = yaml.safe_load((root / name / "values.yaml").read_text("utf-8"))
-        own = yaml.safe_load((root / name / f"values-{env}.yaml").read_text("utf-8"))
-        return {**base, **own}
-
-    base = yaml.safe_load((root / "namespaces/values.yaml").read_text("utf-8"))
-    known = base["namespaces"]
-    there = {
-        name
-        for name, entry in values("namespaces")["namespaces"].items()
-        if entry["enabled"]
-    }
-    problems = []
-
-    def need(ok: Any, message: str) -> None:
-        if not ok:
-            problems.append(message)
-
-    sealed = values("sealed-secrets")
+    entries = values_of(root, "namespaces", env)["namespaces"]
+    there = {name for name, entry in entries.items() if entry["enabled"]}
+    known = load("platform/addons/namespaces/values.yaml")["namespaces"]
+    needs = store_needs(root, env, there)
+    sealed = values_of(root, "sealed-secrets", env)
     if sealed["enabled"]:
         for name in sealed["sealed-secrets"]["additionalNamespaces"]:
-            need(name in there or name not in known, f"sealed-secrets needs {name}")
-    for name, gap in (("kafka", "admin"), ("valkey", "acl")):
-        store = values(name)
-        if not store["enabled"]:
-            continue
-        need(store["namespace"] in there, f"{name} needs its namespace")
-        need(store["sealed"][gap], f"{name} needs sealed.{gap}")
-        need(sealed["enabled"], f"{name} needs sealed-secrets")
-        need(values("cert-manager")["enabled"], f"{name} needs cert-manager")
-        need(store["tlsCopy"]["enabled"], f"{name} needs its certificate")
-    for path in sorted((root.parent / "tenancy/tenants").glob("*.yaml")):
+            needs[f"sealed-secrets needs {name}"] = name in there or name not in known
+    if values_of(root, "cert-manager", env)["enabled"]:
+        chart = yaml.safe_load((root / "cert-manager/Chart.yaml").read_text("utf-8"))
+        needs["cert-manager needs its namespace"] = "cert-manager" in there
+        needs["cert-manager 1.21.3 has CVE-2026-97054"] = chart["version"] != "1.21.3"
+    kafka = values_of(root, "kafka", env)["enabled"]
+    for path in (root.parent / "tenancy/tenants").glob("*.yaml"):
         tenant = yaml.safe_load(path.read_text("utf-8"))["tenant"]
         if tenant["kafka"] and tenant.get("deploy", {}).get(env):
-            need(values("kafka")["enabled"], f"tenant {tenant['name']} needs kafka")
-    return problems
+            needs[f"tenant {tenant['name']} needs kafka"] = kafka
+    return sorted(text for text, there in needs.items() if not there)
 
 
 @pytest.mark.parametrize("env", ["test", "prod"])
@@ -233,20 +238,27 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
         path = tmp_path / name / "values-test.yaml"
         path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), **changes}))
 
+    chart = tmp_path / "cert-manager/Chart.yaml"
+    chart.write_text("version: 1.21.3\n", "utf-8")
     edit("kafka", enabled=True)
     assert order_problems(tmp_path, "test") == [
-        "kafka needs its namespace",
-        "kafka needs sealed.admin",
-        "kafka needs sealed-secrets",
         "kafka needs cert-manager",
+        "kafka needs its namespace",
+        "kafka needs sealed-secrets",
+        "kafka needs sealed.admin",
     ]
     edit("sealed-secrets", enabled=True)
-    assert "sealed-secrets needs valkey-test" in order_problems(tmp_path, "test")
+    edit("cert-manager", enabled=True)
+    found = order_problems(tmp_path, "test")
+    assert "sealed-secrets needs valkey-test" in found
+    assert "cert-manager needs its namespace" in found
     on = {"enabled": True}
     spaces = ("cert-manager", "observability", "kafka-test", "valkey-test")
     edit("namespaces", namespaces=dict.fromkeys(spaces, on))
-    edit("cert-manager", enabled=True)
     edit("kafka", sealed={"admin": "AgBmaXh0dXJl"})
+    want = ["cert-manager 1.21.3 has CVE-2026-97054"]
+    assert order_problems(tmp_path, "test") == want
+    chart.write_text("version: 1.21.4\n", "utf-8")
     assert order_problems(tmp_path, "test") == []
     tenants = tmp_path.parent / "tenancy/tenants"
     tenants.mkdir(parents=True)

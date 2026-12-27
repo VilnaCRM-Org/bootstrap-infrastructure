@@ -234,7 +234,7 @@ than `kafka`, the policy admits only:
 Two exceptions. The add-on observability may write the Role and the RoleBinding
 `kube-state-metrics`, which its [alerts](observability.md#kafka-and-valkey) need. And
 sealed-secrets may write the Role and the RoleBinding `sealed-secrets-unseal`, only in `kafka-test`,
-and the RoleBinding only from that Role to its own account. Objects
+and the RoleBinding only from that Role to its own account. PT015 pins the rules of both Roles. Objects
 without a namespace are outside the policy (`scope: Namespaced`).
 
 It **always denies**; `mode` does not change it, because TN016 depends on it.

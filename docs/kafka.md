@@ -163,12 +163,16 @@ cert-manager writes only into its own namespace. In test it runs a private CA an
 | The account `tls-copy` of `kafka-test` may | It may not |
 | --- | --- |
 | read the one Secret `kafka-tls` in `cert-manager` | read the key of the CA, the certificate of Valkey or any other Secret there |
-| create and change the one Secret `kafka-tls` in `kafka-test` | read a Secret in `kafka-test`, or write another one |
+| create and change the one Secret `kafka-tls` in `kafka-test` | read or write another Secret in `kafka-test` |
 
 The write is a server-side apply, and for that the API server also checks the name when it
 creates. The account of `valkey-test` has the same rights on `valkey-tls`. The owner decided this
 on 2026-12-27, instead of the replicator, which would have to read every Secret of the cluster,
 the sealing key included. The replicator stays off.
+
+The answer to a write shows the Secret, and while `kafka-tls` does not exist the account could
+create it with another type, for example a token of an account of `kafka-test`. No other account
+there has rights in the API. **Before one gets rights, check this again.**
 
 Whoever can read `private-ca` in `cert-manager` can sign a certificate for `CN=kafka`, which is a
 super user on the ports of the brokers. Only cert-manager can, and nobody but the brokers
@@ -181,12 +185,14 @@ restart, and **nothing reminds them yet**.
 ## Turn it on
 
 This is prepared for test and off. Each row is a pull request of its own, one after the other.
-`tests/unit/test_messaging_certificates.py` refuses a pull request that turns something on before
-what it needs.
+`tests/unit/test_messaging_certificates.py` refuses an add-on that goes on before its namespaces,
+its sealed values, Sealed Secrets or a safe cert-manager, and a service before Kafka. The CA of
+step 4 and the alerts of step 6 are checked by hand. The databases go on
+[before all this](backend-launch.md#order-in-test).
 
 | # | Change, in the files of test | Before the next step |
 | --- | --- | --- |
-| 1 | `platform/addons/namespaces`: `sealed-secrets`, `cert-manager`, `kafka-test` and `valkey-test` with `enabled: true` | The four namespaces exist. Sealed Secrets does not start while one of its namespaces is missing |
+| 1 | `platform/addons/namespaces`: `sealed-secrets`, `cert-manager`, `kafka-test` and `valkey-test` with `enabled: true` | The four namespaces exist. Sealed Secrets does not start while one of its namespaces is missing. **If it is on already, this step comes before the change that adds the two stores to its list** |
 | 2 | `platform/addons/sealed-secrets`: `enabled: true` ([Platform tree](platform-tree.md#switch-on-order)) | The Application is Healthy |
 | 3 | cert-manager with a version that has the fix of CVE-2026-97054 (v1.21.4, not before 2026-12-31), then `enabled: true` | The Certificates `private-ca`, `kafka-tls` and `valkey-tls` are Ready |
 | 4 | `platform/tenancy/values.yaml`: the certificate of the CA (command 1) as `authorities.kafka.test` and `authorities.valkey.test` | The namespaces of the services have `kafka-ca` and `valkey-ca` |
@@ -197,7 +203,7 @@ what it needs.
 
 Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/secret-rotation.json`.
 `clusterId` stays as it is. It is not secret, and it must never change after the first start.
-Watch test for a week, then prepare prod. Prod has none of this yet: no private CA, no copy and
+Then run the drills again (`make test-platform-messaging`), watch test for a week, and prepare prod. Prod has none of this yet: no private CA, no copy and
 no namespace for Sealed Secrets.
 
 The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
@@ -206,7 +212,8 @@ name of its repository counts: `api-gateway-service-test-kafka`. It comes from t
 foreign object makes Argo CD delete that object, and no admission policy sees a deletion.
 Tested with Argo CD v3.6.3 on 2026-12-27: without the option the foreign ConfigMap was gone
 after one sync; with it the sync failed five times and the object stayed the same, also when it was
-a hook itself. Case T34 of the tenancy e2e repeats this.
+a hook itself. Case T34 of the tenancy e2e repeats the second case with a normal object, and
+its fixture was refused in the same cluster.
 
 ### Owner steps
 
@@ -232,12 +239,13 @@ committed. Commands 2 to 4 show no password.
    printf %s "$(openssl rand -hex 24)" | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin
    ```
 
-4. `sealed.acl.<user>` of Valkey: once for each of `user-service`, `core-service`,
-   `api-gateway-service` and `notification-service`, each with its own long random password. It asks for the
-   password and seals its hash. The service needs the same password in its own sealed value:
+4. `sealed.acl.<user>` of Valkey, here `user-service`: once for each of `user-service`,
+   `core-service`, `api-gateway-service` and `notification-service`. The first line is the sealed hash
+   for `sealed.acl`, the second the sealed password for the chart of the service. Put the name of the Secret
+   that this chart uses in place of `SECRET`:
 
    ```bash
-   (read -rsp 'Password: ' p; echo >&2; printf %s "$p" | sha256sum | cut -c1-64 | tr -d '\n' | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin)
+   (p=$(openssl rand -hex 24); printf %s "$p" | sha256sum | cut -c1-64 | tr -d '\n' | kubeseal --raw --scope strict --namespace valkey-test --name valkey-acl --cert sealing-test.crt --from-file=/dev/stdin; echo; printf %s "$p" | kubeseal --raw --scope strict --namespace user-service-test --name SECRET --cert sealing-test.crt --from-file=/dev/stdin; echo)
    ```
 
 5. For step 8, the password of a Kafka user, here `user-service`. The first line is
@@ -248,7 +256,7 @@ committed. Commands 2 to 4 show no password.
    ```
 
    The gateway has no Sealed Secrets in its namespace, so it needs its
-   [own way](backend-launch.md#option-1-in-detail) for the second line.
+   [own way](backend-launch.md#option-1-in-detail) for the second line, here and in command 4.
 
 ### Turn it off
 
