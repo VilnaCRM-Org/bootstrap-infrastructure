@@ -2569,6 +2569,26 @@ def test_pt012_a_job_policy_may_name_only_the_label_of_a_run(
     assert pt012(tree) == [f"PT012 {path} : {ARGO_MSG}"]
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apiVersion: argoproj.io/v1alpha1\n",
+        "      - apiGroups: [argoproj.io]\n",
+        "      - apiGroups: [argoproj.io]\n        resources: [applications]\n",
+        "expression: object.apiVersion == 'argoproj.io/v1alpha1'\n",
+        "kind: Application\n",
+    ],
+)
+def test_pt012_the_analysis_policy_may_name_the_group_only_in_its_rule(
+    tree: Path, text: str
+) -> None:
+    policy = (ROOT / pt.ANALYSIS_FILE).read_text(encoding="utf-8")
+    write(tree, pt.ANALYSIS_FILE, policy)
+    assert pt012(tree) == []
+    write(tree, pt.ANALYSIS_FILE, policy + text)
+    assert pt012(tree) == [f"PT012 {pt.ANALYSIS_FILE} : {ARGO_MSG}"]
+
+
 def test_pt012_the_delete_policy_may_name_only_the_sync_options(tree: Path) -> None:
     write(tree, pt.STATEFUL_FILE, "'argocd.argoproj.io/sync-options' in annotations\n")
     assert pt012(tree) == []

@@ -516,16 +516,27 @@ _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 # resources and verbs of these rules. The three Job policies may name the label that
 # Argo Rollouts sets on the pods of an analysis Job, the policy of the
 # data the annotation with the sync options, and the policy of Kafka the annotation by
-# which it tells who writes into its namespaces.
+# which it tells who writes into its namespaces. The policy on the analyses of the
+# services judges objects of that group, so it may have its one resource rule.
 STATUS_RBAC_FILE = f"{ADDONS_DIR}/status-page/templates/rbac.yaml"
 VIEW_RBAC_FILE = f"{ADDONS_DIR}/cluster-view/templates/rbac.yaml"
 LOAD_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/load-jobs.yaml"
 SMOKE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/smoke-jobs.yaml"
 ROUTE_JOBS_FILE = f"{ADDONS_DIR}/admission-policies/templates/route-jobs.yaml"
+ANALYSIS_FILE = f"{ADDONS_DIR}/admission-policies/templates/tenancy-analysis.yaml"
 _ARGO_RUN_LABEL = re.compile(r"'analysisrun\.argoproj\.io/uid'")
 STATEFUL_FILE = f"{ADDONS_DIR}/admission-policies/templates/stateful-delete.yaml"
 KAFKA_TENANT_FILE = f"{ADDONS_DIR}/admission-policies/templates/kafka-tenant.yaml"
 _ARGO_RBAC_GROUP = re.compile(r"^ *- apiGroups: \[argoproj\.io\]$", re.MULTILINE)
+# The whole resource rule, so a Role with that group does not pass there: PT015 pins no
+# RBAC of this add-on.
+_ANALYSIS_RULE = re.compile(
+    r"^ {6}- apiGroups: \[argoproj\.io\]\n"
+    r' {8}apiVersions: \["\*"\]\n'
+    r" {8}operations: \[CREATE, UPDATE\]\n"
+    r" {8}resources: \[analysistemplates, analysisruns\]$",
+    re.MULTILINE,
+)
 _ARGO_EXEMPT = {
     **{
         f"{ADDONS_DIR}/{addon}/templates/rbac.yaml": _ARGO_RBAC_GROUP
@@ -533,6 +544,7 @@ _ARGO_EXEMPT = {
     },
     STATUS_RBAC_FILE: _ARGO_RBAC_GROUP,
     VIEW_RBAC_FILE: _ARGO_RBAC_GROUP,
+    ANALYSIS_FILE: _ANALYSIS_RULE,
     LOAD_JOBS_FILE: _ARGO_RUN_LABEL,
     SMOKE_JOBS_FILE: _ARGO_RUN_LABEL,
     ROUTE_JOBS_FILE: _ARGO_RUN_LABEL,
