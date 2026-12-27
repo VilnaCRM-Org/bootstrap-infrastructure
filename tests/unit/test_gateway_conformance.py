@@ -74,12 +74,18 @@ def test_the_refusal_passes_and_sends_only_a_delete_of_a_new_id(
     assert tenant(files, stub) == 0
     assert tenant(files, stub) == 0
     assert "the contract tenant holds in prod" in capsys.readouterr().out
-    assert [call[0] for call in stub.calls] == ["GET", "DELETE"] * 4
+    assert [call[0] for call in stub.calls] == [
+        "GET",
+        "DELETE",
+        "GET",
+        "DELETE",
+        "GET",
+    ] * 2
     urls = [call[1] for call in stub.calls]
-    assert len(set(urls[:4])) == len(set(urls[4:])) == 1 and urls[0] != urls[4]
+    assert len(set(urls[:4])) == len(set(urls[5:9])) == 1 and len(set(urls)) == 4
     assert all(url.startswith("https://api.vilnacrm.com/api/users/") for url in urls)
     assert not any(gc.SYNTHETIC in call[2] for call in stub.calls[:2])
-    assert all(call[2][gc.SYNTHETIC] == TOKEN for call in stub.calls[2:4])
+    assert all(call[2][gc.SYNTHETIC] == TOKEN for call in stub.calls[2:5])
 
 
 @pytest.mark.parametrize("status", [204, 404, 401, 500])
@@ -116,6 +122,14 @@ def test_a_token_that_is_not_valid_proves_nothing(
     assert tenant(files, stub) == 1
     assert "a read with the token got 403, not 404" in capsys.readouterr().err
     assert len(stub.calls) == 3
+
+
+def test_a_token_that_ends_before_the_delete_proves_nothing(
+    files: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    stub = Stub(lambda *_: (404 if len(stub.calls) <= 3 else 403, {}))
+    assert tenant(files, stub) == 1
+    assert "a last read with the token got 403" in capsys.readouterr().err
 
 
 def test_an_id_that_exists_stops_the_test(files: list[str]) -> None:

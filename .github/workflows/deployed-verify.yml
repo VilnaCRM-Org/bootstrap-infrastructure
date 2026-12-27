@@ -73,7 +73,7 @@ on:
         required: false
     outputs:
       conclusion:
-        description: success, failure, untested when prod has no synthetic tenant for the service or the service names no api-suites, or none when the environment has no release yet. A run that is untested is red.
+        description: success, failure, untested when prod has no synthetic tenant for the service, or the service names no api-suites or has no site in our list, or none when the environment has no release yet. A run that is untested is red.
         value: ${{ jobs.result.outputs.conclusion }}
       run-url:
         description: Address of the run, which also lists the reports.

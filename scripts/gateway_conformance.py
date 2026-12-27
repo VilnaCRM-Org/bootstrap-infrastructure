@@ -100,9 +100,14 @@ def tenant(gateway: Gateway, path: str, bearer: str, qa_token: str) -> list[str]
         text = f"a read with the token got {read}, not 404: is it valid? Stopped"
         raise ConformanceError(text)
     status = gateway.ask("api", target, sent, "DELETE").status
-    if status == 403:
-        return []
-    return [f"the write came through to the service: got {status}, not 403"]
+    if status != 403:
+        return [f"the write came through to the service: got {status}, not 403"]
+    # Once more with a new id, which no cache knows: the token must still be valid.
+    fresh = path.replace("{id}", str(uuid.uuid4()))
+    read = gateway.ask("api", fresh, sent).status
+    if read != 404:
+        raise ConformanceError(f"a last read with the token got {read}, not 404")
+    return []
 
 
 def shadow(gateway: Gateway, path: str, shadow_token: str) -> list[str]:

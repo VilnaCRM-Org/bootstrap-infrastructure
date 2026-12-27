@@ -189,7 +189,8 @@ request: **delete an id that does not exist, in a tenant that is not synthetic.*
 1. Make a new random id for each run. Read it first with a normal account: the answer must be 404. Otherwise stop.
 2. Send the delete without the QA token: 404 again. Another answer means that something else refuses it, and the test
    would prove nothing. Then read the id with the QA token: 404 again, because a token that is not valid gets 403 for
-   everything. Only then send the delete with the QA token.
+   everything. Only then send the delete with the QA token, and
+   afterwards one more read with it, of another new id: 404.
 3. **403 passes. Everything else fails**, also 404: it means that the request came through the gateway to the service.
 4. Look for the log line of the refusal in the gateway.
 

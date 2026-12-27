@@ -398,7 +398,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Checks around the deployed suites.")
     commands = parser.add_subparsers(dest="command", required=True)
     plan, check, look = (commands.add_parser(n) for n in ("plan", "check", "scan"))
-    # Prod lists a service without a site as untested, so the plan takes other names too.
+    # Prod lists a service without a site as untested, so the plan takes more names.
     plan.add_argument("--service", type=_service, required=True)
     for command in (check, look):
         command.add_argument("--service", choices=sorted(SITES), required=True)
