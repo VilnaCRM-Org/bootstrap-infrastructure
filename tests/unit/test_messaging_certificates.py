@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import base64
 import http.client
-import importlib.util
 import json
+import types
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +17,9 @@ ADDONS = ROOT / "platform/addons"
 SCRIPT = ADDONS / "kafka/files/tls-copy.py"
 STORES = ("kafka", "valkey")
 
-_spec = importlib.util.spec_from_file_location("tls_copy", SCRIPT)
-assert _spec and _spec.loader
-tls_copy: Any = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(tls_copy)
+# Not an import: that would leave a __pycache__ in a chart whose content is pinned.
+tls_copy: Any = types.ModuleType("tls_copy")
+exec(compile(SCRIPT.read_text("utf-8"), str(SCRIPT), "exec"), tls_copy.__dict__)  # noqa: S102  # nosec B102
 
 SOURCE = "/api/v1/namespaces/cert-manager/secrets/kafka-tls"
 TARGET = "/api/v1/namespaces/kafka-test/secrets/kafka-tls"

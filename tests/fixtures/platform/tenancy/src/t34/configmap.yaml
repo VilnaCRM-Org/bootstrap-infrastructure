@@ -9,3 +9,11 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
 data:
   case: foreign
+---
+# Argo CD skips the automatic sync of an Application that has only hooks.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: provision-fixture-t34
+data:
+  case: fixture

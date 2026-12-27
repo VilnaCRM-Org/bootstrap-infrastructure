@@ -183,7 +183,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:811ca0472975d637ebcef31fee473eb8ab5e5fff9409755930c9fb33904ff027
+      digest: sha256:26ceb52c09ea12a5b741cdd52c9468cce493d96b4326651185528fdb41698649
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -213,7 +213,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.3
-      digest: sha256:b6b1c579bb65a9d0ebee0607b5df4372c9979209a73da3795b756b604cdb8f17
+      digest: sha256:3e248ccca7ccec97ccf00bab437e7b9bd40fadf9bcd08bbc7d0a82eb676da13c
     released: 2026-10-23
     adopted: 2026-12-23
     images:
@@ -240,7 +240,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:474d40da46e8d3017209b7ff19df822b862c0c3321f9493c354edcbbb816836f
+      digest: sha256:d90517d70870be30e3e0165aca9700e4c9197487c3e2ae9c608ac172d08a16f0
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -634,7 +634,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:4bb2b481edb1564dd796312964bfeb33fa13984a47dfbff248220690572463b6
+      digest: sha256:a23c6386faa06fd01d5607e956dc35c84236b93add0b3f1c32f14e0cf9da8531
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -653,7 +653,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:662643b09f6702033faac6ff6c4b225f5b6a3148f5aa466db85bbf07028f56e0
+      digest: sha256:800de4f33a8c9b8e65c581e2fd4e38c215a75e9d9b378393c6c4f13bdbebdfbb
     released: 2026-12-09
     adopted: 2026-12-23
     images:
