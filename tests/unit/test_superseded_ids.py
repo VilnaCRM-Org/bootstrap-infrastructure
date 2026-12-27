@@ -85,7 +85,7 @@ def test_a_part_of_a_story_is_still_alive() -> None:
             "",
             [
                 "prd.md: FR-2 is gone; an id stays, marked as superseded",
-                "FR-2 is in no document; an id is never deleted",
+                "FR-2 is defined in no document; an id is never deleted",
             ],
         ),
         (
@@ -129,7 +129,9 @@ def test_an_id_that_leaves_with_its_entry_leaves_a_gap(
     (root / ids.REGISTER).write_text(json.dumps(kept), encoding="utf-8")
     assert ids.main(["check", "--root", str(root)]) == 1
     output = capsys.readouterr()
-    assert output.err == "error: FR-2 is in no document; an id is never deleted\n"
+    assert (
+        output.err == "error: FR-2 is defined in no document; an id is never deleted\n"
+    )
     assert output.out == "5 ids kept, 1 findings\n"
 
 
@@ -152,8 +154,10 @@ def test_an_old_id_has_no_second_living_text(tmp_path: Path) -> None:
 
 def test_a_row_of_the_second_table_defines_nothing(tmp_path: Path) -> None:
     prd = PRD.replace("| FR-1 | A page is served |\n", "")
-    assert findings(plan(tmp_path, prd=prd + "| FR-1 | Pages | E2 | web |\n")) == [
-        "FR-1 is in no document; an id is never deleted"
+    prd += "| FR-1 | Pages | E2 | web |\n"
+    epics = EPICS + "| FR-1 | Pages | E2 | S1.1 |\n"
+    assert findings(plan(tmp_path, prd=prd, epics=epics)) == [
+        "FR-1 is defined in no document; an id is never deleted"
     ]
 
 

@@ -90,7 +90,7 @@ def gap_problems(names: Sequence[str]) -> Iterator[str]:
             rows[match[1]].add(int(match[2]))
     for prefix, numbers in sorted(rows.items()):
         for number in sorted(set(range(1, max(numbers))) - numbers):
-            yield f"{prefix}{number} is in no document; an id is never deleted"
+            yield f"{prefix}{number} is defined in no document; an id is never deleted"
 
 
 def problems(root: Path, register: Mapping[str, Mapping[str, str]]) -> Iterator[str]:
@@ -102,7 +102,9 @@ def problems(root: Path, register: Mapping[str, Mapping[str, str]]) -> Iterator[
         text = (root / SPECS / document).read_text(encoding="utf-8")
         found = read_ids(text, traced=document == "prd.md")
         kept = register.get(document, {})
-        names += found
+        # The epics repeat every requirement in a table; only the PRD defines one.
+        repeated = () if document == "prd.md" else ("FR-", "NFR-")
+        names += [name for name in found if not name.startswith(repeated)]
         for problem in kept_problems(kept, found):
             yield f"{document}: {problem}"
         for name, texts in found.items():
