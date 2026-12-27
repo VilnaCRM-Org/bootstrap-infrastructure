@@ -197,11 +197,11 @@ tests:
     values: [../values.yaml, ../values-test.yaml]
     asserts:
       - hasDocuments: {count: 4}
-  - it: is off in prod until the launch of the service
+  - it: is on in prod
     template: templates/rbac.yaml
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 4}
   - it: binds only its own account in the namespace of the service
     values: [../values.yaml, ../values-prod.yaml]
     set: {enabled: true}

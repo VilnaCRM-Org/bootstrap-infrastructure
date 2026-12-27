@@ -260,11 +260,13 @@ test: &test
     metadata: {name: observability-scrape, namespace: cloudflared}
     roleRef: *targets-ref
     subjects: *vmagent
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &scrape-argo-rollouts-user-service-role
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: observability-scrape, namespace: argo-rollouts-user-service}
     rules: *targets
-  - apiVersion: rbac.authorization.k8s.io/v1
+  - &scrape-argo-rollouts-user-service-binding
+    apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: observability-scrape, namespace: argo-rollouts-user-service}
     roleRef: *targets-ref
@@ -362,7 +364,7 @@ prod:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: kube-state-metrics, namespace: website}
-    rules: *pods
+    rules: *workloads
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: kube-state-metrics, namespace: website}
@@ -375,7 +377,7 @@ prod:
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: Role
     metadata: {name: kube-state-metrics, namespace: crm}
-    rules: *pods
+    rules: *workloads
   - apiVersion: rbac.authorization.k8s.io/v1
     kind: RoleBinding
     metadata: {name: kube-state-metrics, namespace: crm}
@@ -385,3 +387,32 @@ prod:
   - *scrape-argo-rollouts-crm-binding
   - *scrape-cloudflared-role
   - *scrape-cloudflared-binding
+  - *scrape-argo-rollouts-user-service-role
+  - *scrape-argo-rollouts-user-service-binding
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-operator, namespace: user-service}
+    rules: *operator-rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-operator, namespace: user-service}
+    roleRef: *operator-ref
+    subjects: *operator
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: user-service}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: user-service}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: user-service}
+    rules: *workloads
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: user-service}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics

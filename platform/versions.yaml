@@ -416,7 +416,7 @@ addons:
       path: platform/addons/argo-rollouts-user-service
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-user-service
       version: 2.43.12
-      digest: sha256:b97a73571e3688db0aa867d11de6f4e68a1d7164390bd7f71efe92db9d5e2092
+      digest: sha256:8995ac9f7a72a39faf3e73d9889b07bd942717f84458139036d0780c824cc037
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -447,7 +447,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:5ce7ffa5011b72f84707d8d8a24d4b9d4d7b542ba509052f92dac5b6ba572202
+      digest: sha256:3eaea72118a9bc16db46da528def1111a0c4856db15175df36dcfc6fe6bd97fd
     released: 2026-11-27
     adopted: 2026-12-22
     images:
