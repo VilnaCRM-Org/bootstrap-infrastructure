@@ -361,7 +361,7 @@ noted.
    creates no stand-in classes). Probe pods and Jobs in `*-test` tenant namespaces name `vilna-test`.
 5. On kind it prints `e2e: netpol probes skipped on kind (enforcement proof runs
    on k3d with kube-router)`. On k3d it runs the NetworkPolicy matrix (T2-T11):
-   - Stand-in namespaces (`tenancy-open`, `edge`, `observability`, `flags-test`,
+   - Stand-in namespaces (`tenancy-open`, `edge`, `observability`, `flags`,
      `kafka-test`, `kafka`, `valkey-test`, `databases`) are created when
      absent, each with a listener pod from the pinned probe image
      (`build_images.netpol-probe`, UID 65534, PSA `restricted`).
@@ -806,7 +806,7 @@ outside its own namespace; see [release report](release-report.md).
 
 `platform/addons/flags` is the fourth (issue 331): the relay for feature flags, off
 everywhere. Its project `addon-flags` allows ConfigMap, Service, Deployment,
-NetworkPolicy, ServiceMonitor and PrometheusRule in the `flags` namespace, and no route
+NetworkPolicy, ServiceMonitor, PrometheusRule and SealedSecret in the `flags` namespace, and no route
 or RBAC; see [feature flags](feature-flags.md).
 
 `platform/addons/uptime-page` is the fifth (issue 475): the public uptime page, on only in

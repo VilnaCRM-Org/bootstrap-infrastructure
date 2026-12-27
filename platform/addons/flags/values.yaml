@@ -23,6 +23,9 @@ retriever:
   # Secret in this namespace with the key `token`: a GitHub token that may only read
   # the repositories below. A SealedSecret makes it (docs/feature-flags.md, "Switch on").
   tokenSecret: ""
+  # The token, sealed for the namespace `flags` and the name of `tokenSecret`. Empty: somebody
+  # else makes that Secret. Test and prod must have it (tests/unit/test_platform_flags.py).
+  encryptedToken: ""
   # One flag file per service: {repository: VilnaCRM-Org/website, branch: main,
   # path: deploy/flags/test.yaml}. One file that cannot be read or parsed stops the
   # updates of all of them (docs/feature-flags.md, "When something breaks").

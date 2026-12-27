@@ -5,6 +5,7 @@ templates:
   - templates/service.yaml
   - templates/networkpolicy.yaml
   - templates/monitoring.yaml
+  - templates/sealedsecret.yaml
 tests:
   - it: renders nothing in test
     values: [../values.yaml, ../values-test.yaml]
@@ -24,6 +25,7 @@ tests:
     set: &on
       enabled: true
       retriever.tokenSecret: flags-github
+      retriever.encryptedToken: c2VhbGVk
       retriever.sources:
         - {repository: VilnaCRM-Org/website, branch: main, path: deploy/flags/prod.yaml}
         - {repository: VilnaCRM-Org/crm, branch: main, path: deploy/flags/prod.yaml}
@@ -63,12 +65,38 @@ tests:
                 branch: "main"
                 path: "deploy/flags/prod.yaml"
                 timeout: 10000
-  - it: the committed values of test need only the switch
+  - it: the committed values of test need only the switch and the sealed token
     values: [../values.yaml, ../values-test.yaml]
-    set: {enabled: true}
+    set: {enabled: true, retriever.encryptedToken: c2VhbGVk}
     template: templates/configmap.yaml
     asserts:
-      - matchRegex: {path: 'data["goff-proxy.yaml"]', pattern: 'path: "deploy/flags/test.yaml"'}
+      - matchRegex: {path: 'data["goff-proxy.yaml"]', pattern: 'repositorySlug: "VilnaCRM-Org/user-service"\n    branch: "main"\n    path: "deploy/flags/test.yaml"'}
+  - it: a token that nobody sealed is refused, without its value in the message
+    values: [../values.yaml, ../values-test.yaml]
+    set: {enabled: true, retriever.encryptedToken: github_pat_example}
+    template: templates/configmap.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "retriever.encryptedToken is not a sealed value. If it is the token itself, delete the token at GitHub now"}
+  - it: a client can bring the Secret of the token
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {<<: *on, retriever.encryptedToken: ""}
+    asserts:
+      - template: templates/sealedsecret.yaml
+        hasDocuments: {count: 0}
+      - template: templates/deployment.yaml
+        hasDocuments: {count: 1}
+  - it: the sealed token opens only as the Secret that the pod reads
+    values: [../values.yaml, ../values-test.yaml]
+    release: {namespace: flags}
+    set: {enabled: true, retriever.encryptedToken: c2VhbGVk}
+    template: templates/sealedsecret.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal: {path: metadata.name, value: flags-github}
+      - notExists: {path: metadata.annotations}
+      - equal:
+          path: spec
+          value: {encryptedData: {token: c2VhbGVk}, template: {metadata: {name: flags-github, namespace: flags}}}
   - it: gives the token to every retriever from the Secret
     values: [../values.yaml, ../values-prod.yaml]
     set: *on
@@ -166,6 +194,8 @@ tests:
       - template: templates/networkpolicy.yaml
         documentIndex: 1
         notExists: {path: spec.egress}
+      - template: templates/sealedsecret.yaml
+        hasDocuments: {count: 0}
 
   - it: writes one JSON line per evaluation when asked
     values: [../values.yaml, ../values-local.yaml]
@@ -257,7 +287,7 @@ tests:
     set: {enabled: true, retriever.tokenSecret: flags-github}
     template: templates/configmap.yaml
     asserts:
-      - failedTemplate: {errorMessage: "retriever: the kind configmap needs definitions, and no sources or tokenSecret"}
+      - failedTemplate: {errorMessage: "retriever: the kind configmap needs definitions, and no sources, tokenSecret or encryptedToken"}
   - it: refuses an unknown kind
     values: [../values.yaml, ../values-prod.yaml]
     set: {<<: *on, retriever.kind: s3}

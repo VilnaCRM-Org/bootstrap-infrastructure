@@ -403,7 +403,7 @@ objects:
         - to:
             - namespaceSelector:
                 matchLabels:
-                  kubernetes.io/metadata.name: flags-test
+                  kubernetes.io/metadata.name: flags
           ports:
             - protocol: TCP
               port: 1031

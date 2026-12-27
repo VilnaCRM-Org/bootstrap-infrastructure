@@ -28,6 +28,8 @@ spec:
       kind: ServiceMonitor
     - group: monitoring.coreos.com
       kind: PrometheusRule
+    - group: bitnami.com
+      kind: SealedSecret
   namespaceResourceBlacklist:
     - group: argoproj.io
       kind: AppProject

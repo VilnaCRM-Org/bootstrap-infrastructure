@@ -1626,6 +1626,8 @@ def _helm_argv(helm: Path, key: str, chart_dir: Path, env_name: str) -> list[str
         "template",
         key,
         str(chart_dir),
+        # As Argo CD does, and so that a custom resource finds its schema.
+        "--include-crds",
         "--namespace",
         key,
         "-f",

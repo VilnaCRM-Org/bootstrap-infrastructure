@@ -6,7 +6,7 @@ Services ask it over HTTP with OFREP, the open protocol of OpenFeature. The flag
 files in git; there is no database and no user interface.
 
 **The add-on is off in test, prod and the local clusters.** Turning it on is a reviewed
-change ("Switch on" below). The choice of the relay and of the providers is in the
+change ([Switch on](#switch-on)); in test everything before it is prepared. The choice of the relay and of the providers is in the
 [spike record](../specs/issue-331-feature-flags/P0-flag-relay.md).
 
 ## How it works
@@ -203,55 +203,74 @@ is small against the free memory of both clusters. During a rollout there are tw
 
 ## Switch on
 
-**Not yet.** First there must be a second way to kill a flag, which also works while GitHub is
-down or a flag file is broken. The owner accepted the gap only while the relay is off
-([record](../specs/issue-331-feature-flags/P0-flag-relay.md#risks)).
+**Three things are open. The first two are for the owner:**
 
-Test first, then prod. Each step is a reviewed pull request that is merged before the
-next one. Nobody needs `kubectl` to switch it on; to turn it off, somebody does.
+- **The second way to kill a flag.** It must also work while GitHub is down or a flag file is
+  broken. The owner accepted the gap only while the relay is off, in test and in prod
+  ([record](../specs/issue-331-feature-flags/P0-flag-relay.md#risks)). Either it is built first,
+  or the owner accepts the gap for test and the record says so.
+- **The token**, see [Owner steps](#owner-steps).
+- **Sealed Secrets** in test. It is off, and its [own switch-on](platform-tree.md#switch-on-order) comes first.
 
-1. **Test only: let test services reach the relay.** A service in `<name>-test` may only
-   reach the namespace `flags-test`, but the add-on runs in `flags`. Each cluster has its
-   own relay, so test and prod stay apart without the suffix. As for `observability`:
-   - `shared: true` in the class `flags` in `platform/tenancy/values.yaml` and in
-     `charts/vilna-service/templates/_networkpolicy.tpl`, with a release of that chart;
-   - `CLASSES` and `SHARED_NAMESPACES` in `scripts/platform_tenancy.py`, its tests, and the
-     tables in [platform tenancy](platform-tenancy.md).
-2. **Flag files**, in the service repositories. Every file in `retriever.sources` must be
-   on its branch. The committed values name `deploy/flags/<env>.yaml` of the website, which
-   does not exist yet. Add the linter for these files first (S9.6), because one broken file
-   stops all updates. It must also refuse a flag name without the prefix of its own
-   repository. Until every repository in `sources` has it, keep one source.
-3. **Namespace.** `namespaces.flags.enabled: true` in
-   `platform/addons/namespaces/values-<env>.yaml`.
-4. **Token.** The add-on `sealed-secrets` must be on.
-   - Add `flags` to its `additionalNamespaces`, only when the namespace exists: without it
-     the controller does not start. This writes a Role into `flags`, so
-     `ADDON_EXTRA_NAMESPACES` in `scripts/platform_tree.py`,
-     `platform/rbac/sealed-secrets.yaml` and `platform/projects/addon-sealed-secrets.yaml`
-     change as well.
-   - Owner: create a fine-grained GitHub token with only `Contents: read` on the
-     repositories in `sources`. Seal it like the
-     [token of the zone](platform-tree.md#switch-on-order), with `--namespace flags` and
-     `--name flags-github`. End the input with Ctrl-D twice, without Enter: a newline
-     would become part of the token. The terminal shows what is pasted, so clear it.
-   - Add the SealedSecret `flags-github` with the key `token` to this chart, and its kind to
-     `platform/projects/addon-flags.yaml`.
+Test first, then prod. A service has nothing to change: it uses `http://flags.flags.svc:1031` in
+both environments, because each cluster has one relay in one namespace `flags`.
 
-   The token expires after at most a year. An expired token shows as `FlagsStale`.
-5. **Alerts.** In the add-on `observability` add `flags` to `watch` and to
-   `victoria-metrics-operator.watchNamespaces`, and `{namespace: flags, ports: [1032,
-   9102]}` to `targets`. This writes Roles into `flags`, so `ADDON_EXTRA_NAMESPACES`,
-   `platform/rbac/observability.yaml` and the project of `observability` change as well.
-6. **Switch.** `enabled: true` in `platform/addons/flags/values-<env>.yaml`, and a share of the
-   memory plan for `flags` in `SHARES` of `scripts/platform_budget.py` (it requests 93 MB). Without
-   it the budget check fails.
+| Step | Test | Prod |
+| --- | --- | --- |
+| 1. The class `flags` has `shared: true` in the tenancy and in the library chart 0.14.0 | done | not needed |
+| 2. The flag file is on `main` of its repository and in `retriever.sources` | done, `deploy/flags/test.yaml` of user-service | open, the values still name the website |
+| 3. `namespaces.flags.enabled: true` in `platform/addons/namespaces/values-<env>.yaml` | done | open |
+| 4. Sealed Secrets is on, and its Application is healthy | open | open |
+| 5. The switch: one pull request with the parts below | open | open |
+
+**Merge step 5 only after steps 3 and 4 are live**, never together with them. It gives rights in the namespace
+`flags` and writes a SealedSecret. Argo CD [retries a failed sync](platform-tree.md#if-the-first-sync-fails) five times
+within 155 seconds and then waits for a new commit. Without its namespace the controller of Sealed Secrets does not start either.
+
+The pull request of step 5 has all of these; a unit test names most of the parts that are missing:
+
+- **Token.** The sealed value in `retriever.encryptedToken`. A unit test refuses a value that is not sealed.
+- **Right to unseal.** `flags` in the `additionalNamespaces` of `sealed-secrets`, in
+  `ADDON_EXTRA_NAMESPACES` of `scripts/platform_tree.py`, in `platform/rbac/sealed-secrets.yaml`, in
+  `platform/projects/addon-sealed-secrets.yaml` and, for the right to write the Secrets there, in
+  `platform/guardrails/reasons.yaml`.
+- **Alerts.** In `observability`: `flags` in `watch` and in
+  `victoria-metrics-operator.watchNamespaces`, and `{namespace: flags, ports: [1032, 9102]}` in
+  `targets`; the same in `ADDON_EXTRA_NAMESPACES`, `platform/rbac/observability.yaml` and
+  `platform/projects/addon-observability.yaml`. The lists in
+  `platform/addons/observability/tests/values/backend.yaml` get the same entries. The metrics operator restarts, so merge it while no canary runs.
+- **Switch.** `enabled: true` in `platform/addons/flags/values-<env>.yaml`, the new digests in
+  `platform/versions.yaml`, and the tests that say that the relay is off.
+
+One broken flag file stops the updates of all. user-service checks its file with its own
+`make flags-lint`. Add a second source only when the check [`flags / Flags lint`](experiments.md) runs in
+every repository of the list; it also refuses a flag name with the prefix of another service. The file of
+user-service does not pass it yet: `codeDefault` is missing. The relay ignores that field.
 
 Check it: in test, the [status page](status-page.md) must show the Application `flags` as
 healthy, which it is only after the relay has read every flag file. The page shows no pods or
 events of `flags`, because this namespace is not in its list. In prod the first
 proof is a service that gets a flag, until somebody has kube credentials
 ([edge](edge.md), "Without kubectl").
+
+### Owner steps
+
+No pull request and no agent does these.
+
+1. Create a fine-grained GitHub token with only `Contents: read` on the repositories in
+   `retriever.sources`, for test only `user-service`. Take `sealing-test.crt` out of the escrow file as in
+   [Platform tree](platform-tree.md#switch-on-order). Then seal it, also if your shell is not bash. The input stays invisible,
+   an empty one is refused, and the output is safe to commit:
+
+   ```bash
+   bash -c 'read -rsp "Token, then Enter: " v && echo >&2 && [ -n "$v" ] && printf %s "$v" | kubeseal --raw --scope strict --namespace flags --name flags-github --cert sealing-test.crt --from-file=/dev/stdin'
+   ```
+
+   Put it into `retriever.encryptedToken` at the mark `OPEN`. For prod take `sealing-prod.crt`.
+2. Write the date of its end down. An expired token shows as `FlagsStale`, and no kill works until
+   a new one is sealed. A token lives at most a year. In the pull request of
+   step 5 give `flags/flags-github` in the [register](registers/secret-rotation.json) the class
+   `personal-token` and its dates: a new one every 90 days.
 
 ## Turn off
 

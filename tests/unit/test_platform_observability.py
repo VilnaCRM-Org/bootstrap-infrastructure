@@ -167,7 +167,8 @@ def test_the_prepared_backend_values_keep_what_runs_and_match_the_tenants() -> N
     assert all(item in clients for item in now["metrics"]["clients"])
     assert later[OPERATOR]["watchNamespaces"] == ["observability", *later["watch"]]
     ports = {item["namespace"]: set(item["ports"]) for item in later["targets"]}
-    for namespace in later["watch"]:
+    # An add-on, like `flags`, is no tenant.
+    for namespace in (item for item in later["watch"] if item.endswith("-test")):
         service = namespace.removesuffix("-test")
         file = ROOT / f"platform/tenancy/tenants/{service}.yaml"
         opened = set(load(file)["tenant"]["scrapePorts"])

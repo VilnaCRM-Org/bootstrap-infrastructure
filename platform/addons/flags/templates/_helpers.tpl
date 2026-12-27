@@ -61,14 +61,18 @@ seccompProfile:
 {{- if not $r.tokenSecret -}}
 {{- fail "retriever.tokenSecret is required: without a token GitHub allows only 60 requests per hour" -}}
 {{- end -}}
+{{- /* A GitHub token has an underscore, base64 has none. The message never shows the value. */ -}}
+{{- if and $r.encryptedToken (not (regexMatch "^[A-Za-z0-9+/]+=*$" $r.encryptedToken)) -}}
+{{- fail "retriever.encryptedToken is not a sealed value. If it is the token itself, delete the token at GitHub now" -}}
+{{- end -}}
 {{- /* 5000 per hour for all tokens of one GitHub user: half for each cluster. */ -}}
 {{- $needed := div (mul 3600 (len $r.sources)) (int $r.pollingSeconds) -}}
 {{- if gt (int $needed) 2400 -}}
 {{- fail (printf "retriever: %d requests per hour are more than the 2400 of one cluster" (int $needed)) -}}
 {{- end -}}
 {{- else if eq $r.kind "configmap" -}}
-{{- if or (not $r.definitions) $r.sources $r.tokenSecret -}}
-{{- fail "retriever: the kind configmap needs definitions, and no sources or tokenSecret" -}}
+{{- if or (not $r.definitions) $r.sources $r.tokenSecret $r.encryptedToken -}}
+{{- fail "retriever: the kind configmap needs definitions, and no sources, tokenSecret or encryptedToken" -}}
 {{- end -}}
 {{- else -}}
 {{- fail "retriever.kind must be github or configmap" -}}

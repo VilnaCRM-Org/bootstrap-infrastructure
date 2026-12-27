@@ -1,8 +1,9 @@
-# Off. Before `enabled: true` the flag files and the Secret below must exist
-# (docs/feature-flags.md, "Switch on"); without them the pod never becomes ready.
+# Off until the owner has decided about the second way to kill a flag, Sealed Secrets is on
+# and the value marked OPEN is here (docs/feature-flags.md, "Switch on").
 enabled: false
 environment: test
 retriever:
   tokenSecret: flags-github
+  encryptedToken: ""  # OPEN, owner step 1
   sources:
-    - {repository: VilnaCRM-Org/website, branch: main, path: deploy/flags/test.yaml}
+    - {repository: VilnaCRM-Org/user-service, branch: main, path: deploy/flags/test.yaml}
