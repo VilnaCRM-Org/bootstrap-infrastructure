@@ -454,6 +454,38 @@ def test_a_restore_that_is_not_complete_fails(
         me.restore_drill(run, me.stage_consumer(run))
 
 
+def test_no_sealed_secret_of_prod_reaches_the_cluster(
+    cluster: Cluster, run: Any
+) -> None:
+    """Prod has real sealed values, and the cluster of the drills cannot open them."""
+    applied: list[str] = []
+
+    def store(command: str) -> str:
+        name = re.findall(r"template (\S+)", command)[0]
+        sealed = {"encryptedData": {"password": "AgB" + "x" * 700}}
+        items = [
+            {"kind": "SealedSecret", "metadata": {"name": name}, "spec": sealed},
+            {"kind": "StatefulSet", "metadata": {"name": name}},
+        ]
+        return "\n---\n".join(json.dumps({"apiVersion": "v1", **i}) for i in items)
+
+    def keep(command: str) -> str:
+        applied.append(command)
+        return ""
+
+    cluster.add(r"helm template (kafka|valkey) ", store)
+    cluster.add(r"^kubectl apply -f -$", keep)
+    me.install_addons(run)
+    me.restore_drill(run, me.stage_consumer(run))
+    sent = [text for text in applied if '"StatefulSet"' in text]
+    assert [re.findall(r'"name": "(\w+)"', text) for text in sent] == [
+        ["kafka"],
+        ["valkey"],
+        ["kafka"],
+    ]
+    assert not any("SealedSecret" in text or "AgBx" in text for text in applied)
+
+
 def test_a_pod_that_is_gone_or_ends_is_not_ready(cluster: Cluster, run: Any) -> None:
     assert me.pod_ready(run, "kafka", "kafka-1")
     ending = json.dumps({"metadata": {"deletionTimestamp": "now"}})
