@@ -71,6 +71,7 @@ EXCLUDED = {
     "holding-page": "only for our own domains",
     "mail-test": "a mail catcher only for our own test cluster",
     "kafka": "the event bus of our own backend services",
+    "release-report": "shows our own release automation what runs",
     "status-page": "only for our own test cluster",
     "valkey": "the cache of our own backend services",
 }

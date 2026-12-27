@@ -70,9 +70,13 @@ CRD_KIND = "CustomResourceDefinition"
 READ_VERBS = {"list", "watch"}
 API_PORT = 6443
 HOLDING = "holding-page"
+# May answer one exact path on the apex (docs/release-report.md); off until a service
+# without a public page goes to prod.
+REPORT = "release-report"
 GATEWAYS = {"test": "api-gateway-test", "prod": "api-gateway"}
 ROUTE_NAMESPACES = {
     HOLDING,
+    REPORT,
     "crm",
     "crm-test",
     "website",
@@ -526,8 +530,9 @@ def _want_listeners(
 ) -> dict[str, tuple[str, int, str | None, list[str]]]:
     """Protocol, port, host and owners of every listener that may exist."""
     zone, website = ZONES[env], WEBSITES[env]
+    report = {REPORT} & set(_admitted(_listeners(docs).get("edge/apex", {})))
     hosts: dict[str, tuple[str, list[str]]] = {
-        "edge/apex": (zone, ["holding-page", website]),
+        "edge/apex": (zone, ["holding-page", *report, website]),
         "edge/app": (f"app.{zone}", _with_crm(docs, env, HOLDING)),
         "edge/www": (f"www.{zone}", ["holding-page", website]),
     }
@@ -705,6 +710,25 @@ def _shadow_values(root: Path, env: str) -> dict[str, Any]:
     return pt._merge(_plain_values(False), values)
 
 
+def _report_values(root: Path, env: str) -> dict[str, Any]:
+    """Return the values that let the release report answer on the apex."""
+    values = _addon_values(root, ADDON, env)
+    apex = values["gateway"]["listeners"]["apex"]
+    names = sorted([*apex["namespaces"], REPORT])
+    provider = values[TRAEFIK]["providers"]["kubernetesGateway"]
+    more = {
+        "gateway": {"listeners": {"apex": {"namespaces": names}}},
+        TRAEFIK: {
+            "providers": {
+                "kubernetesGateway": {
+                    "namespaces": sorted([*provider["namespaces"], REPORT])
+                }
+            }
+        },
+    }
+    return pt._merge(_plain_values(True), more)
+
+
 def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
     """Render test and prod with ``enabled: true`` and check the result."""
     pin = _dig(pt._load_yaml_file(root / pt.PINS_PATH), "addons", ADDON)
@@ -720,15 +744,18 @@ def run_check(root: Path, helm: str, runner: pt.Runner) -> list[pt.Finding]:
         found += findings(env, docs, pin, project)
         docs = render(helm, root, env, ADDON, runner, _tls_values(root))
         found += findings(env, docs, pin, project, tls=True)
+        docs = render(helm, root, env, ADDON, runner, _report_values(root, env))
+        found += findings(env, docs, pin, project, load=True)
         if env == "test":
             api = pt._merge(_plain_values(True), pt._load_yaml_file(root / API_VALUES))
             docs = render(helm, root, env, ADDON, runner, api)
             found += findings(env, docs, pin, project, load=True)
-        page = render(helm, root, env, HOLDING, runner)
-        found += [
-            pt.Finding("ED009", HOLDING, f"render[{env}]", f"{kind} is not allowed")
-            for _group, kind in sorted({_group_kind(doc) for doc in page} & SECRETS)
-        ]
+        for addon in (HOLDING, REPORT):
+            page = render(helm, root, env, addon, runner)
+            found += [
+                pt.Finding("ED009", addon, f"render[{env}]", f"{kind} is not allowed")
+                for _group, kind in sorted({_group_kind(doc) for doc in page} & SECRETS)
+            ]
     found += [*_guard_project(guarded, project)]
     found += [*_token_dates(root), *_unsealed(root)]
     return found + secret_findings(root)

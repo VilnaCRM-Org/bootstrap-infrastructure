@@ -1,0 +1,6 @@
+apiVersion: v2
+name: release-report
+description: Says which image digest a service without a public page runs, so that its releases can go to prod (S14.13). Local chart without an upstream; disabled until a service needs it.
+type: application
+version: 0.1.0
+appVersion: 2.44.3

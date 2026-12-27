@@ -377,6 +377,21 @@ def with_crm(docs: Any, env: str) -> Any:
 
 
 @pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_release_report_may_answer_on_the_apex_only(env: str) -> None:
+    def problems(name: str, *owners: str) -> str:
+        docs = documents(env)
+        admit(docs, name, *owners)
+        return "".join(pe._owner_problems(docs, env, False, False))
+
+    website = pe.WEBSITES[env]
+    # Off, as today, or on; never in place of the website and on no other host.
+    assert problems("apex", pe.HOLDING, website) == ""
+    assert problems("apex", pe.HOLDING, pe.REPORT, website) == ""
+    assert "edge/apex must admit only" in problems("apex", pe.HOLDING, pe.REPORT)
+    assert "edge/www must admit only" in problems("www", pe.REPORT, website)
+
+
+@pytest.mark.parametrize("env", ["test", "prod"])
 def test_only_the_gateway_may_own_the_host_of_the_api(env: str) -> None:
     host, owner = f"api.{pe.ZONES[env]}", pe.GATEWAYS[env]
     # Without the listener the host has no rule, as today.
@@ -1186,10 +1201,12 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     assert pe.main(argv, pe.Deps(cluster)) == 0
     files = [(c[2], Path(c[-3]).name) for c in cluster.calls]
     assert files == [
-        *[("edge", "values-test.yaml")] * 5,
+        *[("edge", "values-test.yaml")] * 6,
         ("holding-page", "values-test.yaml"),
-        *[("edge", "values-prod.yaml")] * 4,
+        ("release-report", "values-test.yaml"),
+        *[("edge", "values-prod.yaml")] * 5,
         ("holding-page", "values-prod.yaml"),
+        ("release-report", "values-prod.yaml"),
     ]
     switches = [{"load": {"enabled": on}} for on in (False, True)]
     values = [
@@ -1205,8 +1222,12 @@ def test_check_renders_both_environments_enabled(cluster: Cluster) -> None:
     guard = cluster.switches[2]["providers"]["kubernetesCRD"]
     assert guard["namespaces"] == [pe.WEBSITES["test"]]
     # Test once more with the prepared host of the gateway, and prod without it.
-    prepared = cluster.switches[4]["providers"]["kubernetesGateway"]["namespaces"]
-    assert "api-gateway-test" in prepared
+    prepared = [
+        cluster.switches[at]["providers"]["kubernetesGateway"]["namespaces"]
+        for at in (4, 5)
+    ]
+    assert pe.REPORT in prepared[0] and "api-gateway-test" not in prepared[0]
+    assert "api-gateway-test" in prepared[1] and pe.REPORT not in prepared[1]
     https = cluster.switches[3]
     assert https["ports"]["load"] == {"enabled": False}
     assert https["ports"]["websecure"]["enabled"] is True

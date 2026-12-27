@@ -166,8 +166,13 @@ tests:
             ((!has(object.spec.namespaceSelector.any) || !object.spec.namespaceSelector.any) &&
             (!has(object.spec.namespaceSelector.matchNames) ||
             object.spec.namespaceSelector.matchNames.all(n, n == request.namespace)))
-      - matchRegex:
+      - equal:
           path: spec.validations[4].expression
+          value: >-
+            request.kind.group != 'monitoring.coreos.com' || object.spec.endpoints.all(e,
+            has(e.followRedirects) && e.followRedirects == false)
+      - matchRegex:
+          path: spec.validations[5].expression
           pattern: "system:serviceaccount:observability:victoria-metrics-operator'$"
   - it: admits the binding of Traefik only where no Secret may be
     values: [../values-test.yaml]
@@ -187,7 +192,7 @@ tests:
           value:
             - key: kubernetes.io/metadata.name
               operator: In
-              values: [api-gateway, api-gateway-test, crm, crm-test, holding-page, website, website-test]
+              values: [api-gateway, api-gateway-test, crm, crm-test, holding-page, release-report, website, website-test]
       - equal: {path: 'spec.validations[0].expression', value: 'false'}
   - it: ties an exemption to one Secret and one account
     values: [../values-local.yaml]

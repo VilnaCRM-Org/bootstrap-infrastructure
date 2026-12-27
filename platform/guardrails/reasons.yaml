@@ -177,6 +177,14 @@ rbac:
       - binds:ClusterRole/edge-traefik-test:ServiceAccount/edge/traefik
       - binds:ClusterRole/edge-traefik-prod:ServiceAccount/edge/traefik
     reason: Lets Traefik route to the page. The add-on edge defines the role.
+  - addon: release-report
+    object: RoleBinding/edge-traefik
+    allow:
+      - foreign-role:edge-traefik-test
+      - foreign-role:edge-traefik-prod
+      - binds:ClusterRole/edge-traefik-test:ServiceAccount/edge/traefik
+      - binds:ClusterRole/edge-traefik-prod:ServiceAccount/edge/traefik
+    reason: Lets Traefik route to the report. The add-on edge defines the role.
   - addon: observability
     object: Role/victoria-metrics-operator
     allow: [secret-read]

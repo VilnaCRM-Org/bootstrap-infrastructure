@@ -9,9 +9,9 @@ policy, whoever sends it.
 | `vilna-tenancy-rbac` | A RoleBinding that names a ClusterRole other than `view`. A Role that uses `*` in `apiGroups` or `resources`. A Role that may change `networkpolicies`, `resourcequotas`, `limitranges`, `roles` or `rolebindings`. A RoleBinding with any subject other than a ServiceAccount of the same namespace: no group (such as `system:authenticated`), no user and no foreign ServiceAccount |
 | `vilna-tenancy-externalips` | A Service with `spec.externalIPs` (CVE-2020-8554) |
 | `vilna-holding-page-rbac`, `vilna-holding-page-externalips` | The same as the two above, in the namespace `holding-page` |
-| `vilna-route-secrets` | Every Secret in `holding-page` and in both namespaces of `website`, `crm` and `api-gateway` |
+| `vilna-route-secrets` | Every Secret in `holding-page`, `release-report` and in both namespaces of `website`, `crm` and `api-gateway` |
 | `vilna-tenancy-images`, `vilna-holding-page-images` | A pod with an image that is not on the list, see [Images](#images). In a service namespace also a pod with the label of the synthetic load that has another image than that of the load or a debug container, or that no Job created |
-| `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. One that chooses the address or the request of the scrape: `relabelings`, `params`, `proxyUrl`, another namespace, a path other than `/metrics` and `/metrics/app`, or an interval under 15 s. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
+| `vilna-tenancy-metrics` | A ServiceMonitor with `metricRelabelings`: a service could rename its metrics into those of the platform or of another service. One that chooses the address or the request of the scrape: `relabelings`, `params`, `proxyUrl`, another namespace, a path other than `/metrics` and `/metrics/app`, or an interval under 15 s. One without `followRedirects: false` in each endpoint. Every object of `operator.victoriametrics.com` that the metrics operator did not write |
 | `vilna-tenancy-load-jobs` | A Job of Argo Rollouts, or with the label of the synthetic load, that is not the synthetic load, see [Jobs of Argo Rollouts](#jobs-of-argo-rollouts) |
 | `vilna-tenancy-route-jobs`, only with an entry in `images.routes`; test and prod have none | A Job with the component label `route-register` that is not the [route registration](route-registration.md#what-the-policy-checks) of the library chart |
 | `vilna-tenancy-pods`, `vilna-holding-page-pods` | A new pod with a container that has no CPU or memory request, may run as root or has a writable root filesystem, see [Warning mode](#warning-mode) |
@@ -46,6 +46,7 @@ subject must all match, and the namespace too when the entry names some:
 | `sealed-secrets-unseal`, only for user-service, notification-service and core-service | Role of the same name | `sealed-secrets/sealed-secrets-controller` |
 | `observability-operator`, `observability-scrape`, for the same three and the gateway | Role of the same name | `observability/victoria-metrics-operator`, `observability/vmagent` |
 | `kube-state-metrics` | Role of the same name | `observability/kube-state-metrics` |
+| `release-report-reader`, only in the two namespaces of user-service | Role of the same name | `release-report/release-report` ([release report](release-report.md)) |
 | `status-page-reader`, only in test | Role of the same name | `status-page/status-page` |
 
 A service that copies one of them gives rights to that controller only, and nothing to
@@ -252,7 +253,7 @@ Checked on 2026-12-22 in the renders of every add-on (with `enabled=true`) and t
 | RoleBinding `edge-traefik` of the tenancy chart and of the holding page (#842) | Admitted by `platformBindings` |
 | Role and RoleBinding `argo-rollouts-workloads` | Admitted by `platformBindings`; the Role writes no protected kind |
 | Role and RoleBinding `kube-state-metrics` (#859) | Admitted by `platformBindings`; the Role only reads pods |
-| Role and RoleBinding `status-page-reader` in `holding-page`, `website-test` and `crm-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
+| Role and RoleBinding `status-page-reader` in `holding-page`, `website-test`, `crm-test` and `user-service-test` (#384) | Admitted by `environmentBindings` in test, refused elsewhere; the Role only lists |
 | Service `holding-page` | Admitted: no `externalIPs` |
 | vmagent, cert-manager, Sealed Secrets, the replicator | In none of these namespaces. In those of the backend services Sealed Secrets and the metrics store get reviewed bindings ([Backend launch](backend-launch.md)) |
 

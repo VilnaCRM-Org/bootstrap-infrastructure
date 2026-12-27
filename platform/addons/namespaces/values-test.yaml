@@ -3,11 +3,15 @@ namespaces:
     enabled: true
   argo-rollouts-crm:
     enabled: true
+  argo-rollouts-user-service:
+    enabled: true
   cluster-view:
     enabled: true
   edge:
     enabled: true
   holding-page:
+    enabled: true
+  mail-test:
     enabled: true
   observability:
     enabled: true

@@ -151,7 +151,7 @@ addons:
       path: platform/addons/argocd
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-cd addon=argocd
       version: 10.20.2
-      digest: sha256:82a5a058266f6ac18ca27b7b66522cf3b5aff3990f563d70083a9c3476ea2f1b
+      digest: sha256:45ec5653605f6692147e95426e255d99741e7dfab6b8e669ef86587d1c849d7c
     released: 2026-11-30
     adopted: 2026-12-17
     images:
@@ -170,7 +170,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:5c56e16f2a6150fb622208bbb16ef1f8ce9badc27fe61089168a1df48d723b79
+      digest: sha256:cf3f23d15c86be6f27750afc072325927302b1bc09d72a2a1591ccb47ca27baf
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -183,7 +183,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:2885ba42dca63dcc0c03f261c99855b21ae42faec9d40e9f109c3bd978d0818d
+      digest: sha256:c527f3c0870816365141f8ca3ea244679852b8cae265dbd925a5fa334f04d725
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -573,7 +573,7 @@ addons:
       path: platform/addons/status-page
       upstream: false
       version: 0.1.0
-      digest: sha256:d07646a20accbdbec074491805ef19ed4124b57bed67039edcf68a7de0d6e782
+      digest: sha256:c8824e4b85eefa0590ba40274660f4fc7b7918b75f763f2569e8198e06e52e1c
     released: 2026-11-15
     adopted: 2026-12-22
     images:
@@ -583,6 +583,25 @@ addons:
         digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
       - name: ghcr.io/static-web-server/static-web-server
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=status-page
+        tag: 2.44.3
+        digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  release-report:
+    chart:
+      name: release-report
+      source: local
+      path: platform/addons/release-report
+      upstream: false
+      version: 0.1.0
+      digest: sha256:edeae97c23a59287b5d03047a16150e0b9df6308e22b529a68d6b866aff97627
+    released: 2026-11-15
+    adopted: 2026-12-27
+    images:
+      - name: docker.io/library/python
+        # renovate: datasource=docker depName=docker.io/library/python addon=release-report
+        tag: 3.14.10-alpine3.24
+        digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+      - name: ghcr.io/static-web-server/static-web-server
+        # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=release-report
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
   api-gateway-access:
