@@ -38,7 +38,7 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # status-page, uptime-page, cluster-view, mail-test and the controllers
 # argo-rollouts-crm and argo-rollouts-user-service, which get what the first one has.
 # Kafka and Valkey are still off: three brokers request 3221 (plan 2400), the pods of
-# Valkey 587 (600). The databases are off too: 2181 in prod with the backup sidecars,
+# Valkey 587 (600). The databases are on in test only: 2181 in prod with the sidecars,
 # and 604 more for the copy of a restore. The release report is off as well.
 SHARES = {
     "argocd": 450,

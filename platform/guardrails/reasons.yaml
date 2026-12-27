@@ -280,7 +280,8 @@ stateful:
     reason: >-
       The upstream chart has no value for the options. Its `helm.sh/resource-policy: keep` counts
       as `Delete=false` only, so docs/databases.md forbids turning the add-on off with data.
-      Open: add `Prune=false` before a cluster holds data.
+      Argo CD also refuses a sync that would remove everything. Open: add `Prune=false` before
+      prod holds data; test may be lost.
   - addon: edge
     object: CustomResourceDefinition/*
     reason: The Traefik custom resources hold no data and no route uses them.

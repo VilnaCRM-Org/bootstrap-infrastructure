@@ -296,6 +296,17 @@ test: &test
     metadata: {name: kube-state-metrics, namespace: user-service-test}
     roleRef: *pods-ref
     subjects: *kube-state-metrics
+  - &scrape-databases-role
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: databases}
+    rules: *targets
+  - &scrape-databases-binding
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: databases}
+    roleRef: *targets-ref
+    subjects: *vmagent
 # As in test, without the targets edge and cloudflared and without the crm.
 local:
   - *victoria-metrics-operator-role
@@ -333,21 +344,8 @@ local:
       kind: Role
       name: observability-scrape
     subjects: *vmagent
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: Role
-    metadata: {name: observability-scrape, namespace: databases}
-    rules:
-      - apiGroups: ['']
-        resources: [endpoints, pods, services]
-        verbs: [get, list, watch]
-  - apiVersion: rbac.authorization.k8s.io/v1
-    kind: RoleBinding
-    metadata: {name: observability-scrape, namespace: databases}
-    roleRef:
-      apiGroup: rbac.authorization.k8s.io
-      kind: Role
-      name: observability-scrape
-    subjects: *vmagent
+  - *scrape-databases-role
+  - *scrape-databases-binding
 prod:
   - *victoria-metrics-operator-role
   - *victoria-metrics-operator-binding

@@ -1,38 +1,38 @@
-# Off until every value marked OPEN is here (docs/databases.md, "Owner steps"). Then both
-# switches go on in one change, together with the target in `observability`.
-enabled: false
+# On, operator and cluster together. Never turn a switch back off: Argo CD would delete the
+# cluster and its data (docs/databases.md).
+enabled: true
 # WireGuard address of each k3s server (advertise-address, pulumi/clusters/Pulumi.rehearsal.yaml).
 apiServer:
   cidrs: [10.89.1.1/32]
 cluster:
-  enabled: false
+  enabled: true
   allowFirstRelease: true
 databases:
   core:
     namespace: core-service-test
-    encryptedPassword: ""  # OPEN, owner step 4
+    encryptedPassword: ""  # owner step 4
     # The copy waits for the decision about a second login. Then replace the value above
     # too: both must come from one run, because nobody can read the first password.
   gateway:
     namespace: api-gateway-test
-    encryptedPassword: ""  # OPEN, owner step 4
+    encryptedPassword: ""  # owner step 4
   users:
     namespace: user-service-test
-    encryptedPassword: ""  # OPEN, owner step 4
+    encryptedPassword: ""  # owner step 4
     copy:
-      encryptedPassword: ""  # OPEN, owner step 4
+      encryptedPassword: ""  # owner step 4
 backup:
   bucket: backups-pg-rehearsal
-  endpoint: ""  # OPEN, https://<account>.r2.cloudflarestorage.com
+  endpoint: ""  # https://<account>.r2.cloudflarestorage.com
   encryptedCredentials:
-    id: ""  # OPEN, owner step 1
-    secret: ""  # OPEN, owner step 1
-    sse-key: ""  # OPEN, owner step 2
+    id: ""  # owner step 1
+    secret: ""  # owner step 1
+    sse-key: ""  # owner step 2
 plugin:
   encryptedTls:
     server:
-      crt: ""  # OPEN, owner step 3
-      key: ""  # OPEN, owner step 3
+      crt: ""  # owner step 3
+      key: ""  # owner step 3
     client:
-      crt: ""  # OPEN, owner step 3
-      key: ""  # OPEN, owner step 3
+      crt: ""  # owner step 3
+      key: ""  # owner step 3
