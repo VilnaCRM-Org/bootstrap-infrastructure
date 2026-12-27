@@ -240,7 +240,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:2522f2e20ca56ed02f4e53d27faaf8d555983c60aea1845ed4fa8c31fef7b731
+      digest: sha256:7098cbc8b2d04699c48cac42cb3d63b39b02a71d146a5c56d3a91ca973ffb56e
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -285,7 +285,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:86764f876136e25da19e8934e05c47cddd7ed2daf40e9607167b1968b6fd9971
+      digest: sha256:6bfb848ab7d7ea079ee139ca05feef83f70b9cb46d286e2da48039bac54b8390
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
