@@ -126,7 +126,8 @@ Prod has no reserve then: do not restart, upgrade or drain another server ([node
 
 **One old and one new: do not try a join.** With the old pin the plan allows it, because an upgrade writes no boot report and so RI016 does not see the new
 version. But the first boot asks the cluster, and stops k3s on the new server with
-[exit 5](../k3s-node-bootstrap.md) when the servers have different versions. Was it tried? Delete that node again first.
+[exit 5](../k3s-node-bootstrap.md) when the servers have different versions. Was it tried? First delete that node again and merge the pin again,
+else section 2 only restarts k3s with the old version.
 
 **So the last old server must be upgraded without a reserve.** The owner decides it: etcd has no majority while k3s restarts there, so the API is away for
 some minutes, and running pods go on. Nobody has drilled this. The lost node must be deleted.
@@ -137,7 +138,8 @@ some minutes, and running pods go on. Nobody has drilled this. The lost node mus
 4. It does not come back: [restore](etcd-restore-contabo.md#restore) the newest snapshot on the **other** server, which runs the new version, **without**
    `--previous-binary`. The API is away then, so take the full name of the snapshot from the bucket. That loses only minutes, or up to 6 hours if the
    snapshot of the upgrade did not reach R2. The [way back of the whole cluster](#way-back) loses everything since the first upgrade, so take it only
-   when this fails too.
+   when this fails too. The restored cluster still lists the last server with the old version, and that stops every join. So first bring that server
+   back (step 8 of the restore, without `--previous-binary`) or delete its node. Then write `prod.done` and join the lost server.
 
 **Write `prod.done` without the lost server only when it cannot come back with its old disk:** its node is deleted, the Contabo panel shows it as
 stopped, and it comes back only by a reinstall. The plan takes the version in the record for every other server, so an old server that comes back
