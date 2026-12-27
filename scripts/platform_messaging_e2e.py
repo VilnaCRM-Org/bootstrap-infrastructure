@@ -1228,6 +1228,7 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("restore", restore_drill),
 )
 
+NO_JOBS = "!batch.kubernetes.io/job-name"
 WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
 
 
@@ -1237,7 +1238,9 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     install_addons(run)
     chart = stage_consumer(run)
     for service in (KAFKA, *VALKEY_USERS):
-        pods = ("pod", "--all", "-n", service, "--for=condition=Ready")
+        # Without the pods of Jobs: tls-copy runs every ten minutes, and a pod that has
+        # ended is never Ready again.
+        pods = ("pod", "-l", NO_JOBS, "-n", service, "--for=condition=Ready")
         run.kube.run("wait", *pods, f"--timeout={run.kube.timeout}s")
     chosen = set(only)
     if chosen - WITHOUT_TOPICS:
