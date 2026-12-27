@@ -431,6 +431,14 @@ fit, for example client and server swapped, lets it run for ever. After the corr
 end it as in [It never ends](runbooks/stuck-application.md#it-never-ends). A wrong R2 token shows
 only in the alerts of the backups: seal it again, and the archive catches up.
 
+**A new cluster needs an empty path in the bucket.** The plugin refuses to archive into `pg-19/` when files
+of an earlier cluster are there. No backup is made then, and the WAL fills the disk. So after the loss of
+the whole cluster in test, first empty `backups-pg-rehearsal`. In prod never empty the bucket: restore from it
+([Restore PostgreSQL](runbooks/postgres-restore.md)).
+
+**A Healthy Application does not prove a backup.** A quarter of an hour after the switch-on, look into the bucket
+in Cloudflare: `pg-19/wals` and, after the first base backup, `pg-19/base` hold objects.
+
 In the first minutes of step 3 a database may report `role "..." does not exist`. The operator
 tries again every 30 seconds; the message goes away when the login is there.
 
