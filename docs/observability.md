@@ -275,7 +275,7 @@ Look at the Rollout and its newest AnalysisRun:
 
 `messaging` in the values lists the StatefulSets of [Kafka](kafka.md) and
 [Valkey](valkey.md) that must run: `namespace`, `name`, `replicas` and `minReady`, the number
-that a write needs. It is empty everywhere, because both add-ons are off. An entry adds three
+that a write needs. It names both in test and is empty in prod, where they are off. An entry adds three
 alerts:
 
 | Alert | Fires when | Severity |
