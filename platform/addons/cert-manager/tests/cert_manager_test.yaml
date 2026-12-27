@@ -19,11 +19,11 @@ tests:
     template: templates/networkpolicies.yaml
     asserts:
       - hasDocuments: {count: 3}
-  - it: is off in prod (the dependency condition drops the subchart)
+  - it: is on in prod
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/networkpolicies.yaml
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 3}
   - it: every pod reaches only DNS and the test API server
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}
