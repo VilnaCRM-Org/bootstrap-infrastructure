@@ -67,11 +67,15 @@ kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExec
 
 ## The server comes back
 
-Start it in the panel, wait until `kubectl get nodes` shows it `Ready`, then remove the taint with the command above. It
-stays on the node otherwise, and no pod starts there. etcd catches up by itself.
+**Look before you start it:**
 
-**Its node was deleted, or `prod.done` was written while it was away?** Do not start it. It may have an old k3s:
-[replace it](#replace-the-server).
+- Its node was deleted? Do not start it, [replace it](#replace-the-server).
+- `prod.done` was written in [the record](../k3s-upgrades.md) while it was away, and `kubectl get nodes` shows an older version for it than for the
+  others? Do not start it, [replace it](#replace-the-server).
+- etcd was restored while it was away? Do not just start it: do step 8 of [Restore etcd](etcd-restore-contabo.md#restore).
+
+None of these: start it in the panel, wait until `kubectl get nodes` shows it `Ready`, then remove the taint with the command above. It
+stays on the node otherwise, and no pod starts there. etcd catches up by itself.
 
 ## Replace the server
 

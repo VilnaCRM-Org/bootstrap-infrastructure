@@ -210,5 +210,5 @@ Epic numbers are those of §9.3.
 4. The S3-feed decision for website-infrastructure pull request 126.
 5. The stale "PostgreSQL 18" cells in strategy §3.2 (this bundle follows PostgreSQL 19).
 6. Licence of alert-bridge and of the Dalibo plugin.
-7. The owner signs the availability and recovery record (the single EU site and the shared cluster for test and prod stay the owner's budget decision) before any flag goes above 5 percent, and confirms the services that need a reviewer on prod promotion.
+7. The owner signs the availability and recovery record (the single EU site and the shared cluster for test and prod stay the owner's budget decision) before any flag goes above 5 percent. No service has a reviewer on prod promotion (decided on 2026-12-27).
 8. The owner answers OQ-RUNNER (runner-minute cap), OQ-SHADOWAPI, OQ-ABSTATS and OQ-VARIANT; each has a recommended default that applies until then.

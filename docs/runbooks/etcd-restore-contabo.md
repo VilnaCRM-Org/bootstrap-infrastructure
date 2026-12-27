@@ -105,8 +105,14 @@ next to the restored one is a second cluster with the same name.
    deleted. One server at a time: the next one starts when the last one is `Ready`. **Without this step an old server does
    not start:** k3s stops with a cluster ID mismatch.
 9. A server that is lost for good: [replace it](node-loss.md#replace-the-server), the lowest name first. **Only main-3 is
-   left, and main-1 and main-2 are both lost?** Then no order works, because the plan sends each of the two to the other one. Rebuild
-   from git instead, or repair one of the two first.
+   left, and main-1 and main-2 are both lost?** The plan sends each of the two to the other one, so the first join fails. Repair one of
+   the two if you can. Else there is a way that follows from the code of the plan, and that nobody has drilled:
+   1. Reinstall main-1. It cannot join, because main-2 is dead. But the plan does not count main-1 as a member any more.
+   2. Reinstall main-2. Go on only if `joinServer` in the plan is main-3.
+   3. When main-2 is verified: `kubectl delete node main-1` if it is listed, then reinstall main-1 with the next generation. It joins main-2.
+
+   The last way is to rebuild from git. **That wipes every server, also main-3, the last one that lives,** so take a snapshot and
+   check the backups of the databases first.
 
 ## A corrupt snapshot
 

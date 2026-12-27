@@ -375,7 +375,7 @@ rule (no new error).
 ## Still open (recorded, not answered)
 
 None of the nine items previously listed here; they are decided (D-2 to D-10). The product-owner items of the readiness report (IR-14 to IR-17, IR-24, IR-25; A1 is void and H5 is now the approval of the first apply since the greenfield round of 2026-12-12) and the open items in the epic headers stay open. D1 and D3 are decided (2026-12-07). New open items:
-IR-29 (schedule), IR-32 (reviewer gate), the P-D7 signature (S36.44) and the parity sign-off (S0.13).
+IR-29 (schedule), IR-32 (reviewer gate, closed on 2026-12-27: none), the P-D7 signature (S36.44) and the parity sign-off (S0.13).
 
 ## Decision round (2026-12-06)
 
