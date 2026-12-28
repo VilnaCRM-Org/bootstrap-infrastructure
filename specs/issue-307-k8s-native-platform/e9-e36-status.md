@@ -46,7 +46,7 @@ is a proposal, and the owner decides ([list](#proposed-drops)).
 | S36.12 (#694) Cloudflare cache | Partly done | The rule for static 404s is merged. The rest is a change of `pulumi/clusters` of its own, which needs a gated run on the live zone |
 | S36.13 (#695) Locked R2 buckets | Mostly done | Two locked buckets are in code: 400 days for all logs, 30 days for the backup copy. Open: tokens that can only write, a plan that shows their scope, and a recorded attempt to delete. See the proposed drops |
 | S36.14 (#696) Second copy of the backups | Waits | The databases. The etcd copy is checked by `R2 Backup Inventory` |
-| S36.15 (#697) Log archive | Built, off | Waits for S9.3 in prod and for a token right ([Edge and logs](edge-logs-status.md)) |
+| S36.15 (#697) Log archive | Built, off | Waits for a look at the healthy store of prod, and for a token right ([Edge and logs](edge-logs-status.md)) |
 | S36.16 (#698) API server audit log | Waits | S9.3. It needs new node configuration, so a reinstall |
 | S36.17 (#699) Slack messages | Prepared, not live | This pull request: receiver without an address. Owner: channel, webhook, Sealed Secrets. Then a reviewed change of the checks lets the sealed address in ([steps](../../docs/observability.md#turn-on-a-receiver)). Deploy messages follow later |
 | S36.18 (#700) Platform dashboards | Done for what exists | This pull request: platform and edge, on in test and prod. Databases, Kafka and cost follow with their exporters |
