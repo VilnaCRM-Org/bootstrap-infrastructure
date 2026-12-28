@@ -35,7 +35,7 @@ tests:
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
       - equal: {path: spec.replicas, value: 3}
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
-  - it: asks for one pod on each node and gives each two CPUs in prod
+  - it: asks for one pod on each node and limits the CPU of each in prod
     values: [../values-prod.yaml]
     set: {enabled: true}
     template: templates/statefulsets.yaml
@@ -50,7 +50,7 @@ tests:
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-history}
       - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
-      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: "2"}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: 2300m}
         documentSelector: {path: '$[?(@.kind == "StatefulSet")].metadata.name', value: valkey-sentinel}
   - it: keeps the name lookups of Sentinel short
     values: [../values-prod.yaml]

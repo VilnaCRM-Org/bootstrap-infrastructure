@@ -4,9 +4,10 @@
 It creates a cluster with three nodes, makes throwaway keys, installs both charts with
 the values of prod, applies the declarations of three services through the real
 kafka-provision Jobs and the real admission policy, and then breaks things: it stops
-brokers, deletes volumes and kills the primary of the cache. Every drill measures what a
-client sees. The results go to ``.artifacts/platform-messaging/evidence.json`` and,
-after a review, into docs/kafka.md and docs/valkey.md.
+brokers, deletes volumes, kills the primary of the cache and rolls new limits out. Every
+drill measures what a client sees. The results go to
+``.artifacts/platform-messaging/evidence.json`` and, after a review, into docs/kafka.md
+and docs/valkey.md.
 
 It needs Docker and about 6 GB of memory. The cluster is always deleted, except with
 ``--keep``. No key or password is printed, and none outlives the work directory.
@@ -361,15 +362,27 @@ def render_addon(run: Run, name: str, env: str) -> str:
     return pt.render_enabled_addon(repo, name, env, run.helm, runner, extra)
 
 
-def apply_store(run: Run, name: str) -> None:
+def apply_store(run: Run, name: str, unlimited: bool = False) -> None:
     """Apply Kafka or Valkey as in prod, without its SealedSecrets.
 
     This cluster has neither their controller nor its key. ``install_secrets`` made
-    throwaway Secrets with the same names.
+    throwaway Secrets with the same names. ``unlimited`` takes the limit of the CPU and
+    the spread away, as the stores ran before those came.
     """
-    items = pt._objects(pt._yaml().safe_load_all(render_addon(run, name, "prod")))
+    text = render_addon(run, name, "prod")
+    items = list(pt._objects(pt._yaml().safe_load_all(text)))
+    for item in items if unlimited else ():
+        if item["kind"] == "StatefulSet":
+            take_limits(item["spec"]["template"]["spec"])
     kept = [json.dumps(item) for item in items if item["kind"] != "SealedSecret"]
     run.kube.run("apply", "-f", "-", input_text="\n---\n".join(kept))
+
+
+def take_limits(pod: dict[str, Any]) -> None:
+    """Take the limit of the CPU and the spread out of a pod template."""
+    del pod["topologySpreadConstraints"]
+    for container in pod["containers"]:
+        del container["resources"]["limits"]["cpu"]
 
 
 def workloads() -> tuple[tuple[str, str], ...]:
@@ -785,19 +798,49 @@ def admin(tool: str, arguments: str) -> str:
     )
 
 
-def start_producer(run: Run, name: str) -> None:
-    """Write numbered messages in the background and keep what was acknowledged."""
+# Finds the longest time between two lines that begin with a time, in their order.
+PAUSE = (
+    "awk 'NR > 1 && $1 - p > g { g = $1 - p } { p = $1 }"
+    ' END { print "lines", NR, "pause", g + 0 }\''
+)
+
+
+def start_producer(run: Run, name: str, count: int = MESSAGES) -> None:
+    """Write numbered messages in the background and keep what was acknowledged.
+
+    With a ``count`` of -1 it writes until ``stop_producer``.
+    """
     script = (
         f"cp /client/user-service.properties /tmp/{name}.properties;"
         f" printf 'delivery.timeout.ms=180000\\n' >> /tmp/{name}.properties;"
         f" (nohup {BIN}/kafka-verifiable-producer.sh --bootstrap-server {KAFKA_ADDRESS}"
-        f" --topic {STREAM} --max-messages {MESSAGES} --throughput {RATE} --acks -1"
+        f" --topic {STREAM} --max-messages {count} --throughput {RATE} --acks -1"
         f" --value-prefix {value_prefix(name)}"
-        f" --command-config /tmp/{name}.properties > /tmp/{name}.log 2>&1;"
-        f" touch /tmp/{name}.done) > /dev/null 2>&1 &"
+        f" --command-config /tmp/{name}.properties > /tmp/{name}.log 2>&1 &"
+        f" echo $! > /tmp/{name}.pid; wait; touch /tmp/{name}.done) > /dev/null 2>&1 &"
     )
     done, text = run.shell("user-service", KAFKA_CLIENT, script)
     expect(done, f"the producer did not start: {text}")
+
+
+def stop_producer(run: Run, name: str) -> None:
+    """Let a producer end; it still waits for the answers to what it has sent."""
+    script = f"test ! -e /tmp/{name}.done && kill $(cat /tmp/{name}.pid)"
+    done, text = run.shell("user-service", KAFKA_CLIENT, script)
+    expect(done, f"the producer ended too early: {text}")
+
+
+def longest_pause(run: Run, name: str) -> float:
+    """Return the longest time in seconds between two acknowledged messages."""
+    script = (
+        f"grep producer_send_success /tmp/{name}.log"
+        " | sed 's/.*\"timestamp\":\\([0-9]*\\).*/\\1/' | sort -n"
+        f" | {PAUSE}"
+    )
+    text = run.shell("user-service", KAFKA_CLIENT, script)[1]
+    found = re.search(r"pause (\d+)", text)
+    expect(found is not None, f"no pause: {text[-1500:]}")
+    return int(found.group(1)) / 1000 if found else 0.0
 
 
 def value_prefix(name: str) -> int:
@@ -873,6 +916,31 @@ def broker_drill(run: Run) -> None:
         ready_seconds=ready,
         in_sync_after_ready_seconds=synced,
     )
+
+
+def roll(run: Run, name: str, unlimited: bool = False) -> float:
+    """Apply a store, wait until all its pods are new and return the seconds."""
+    start = run.now()
+    apply_store(run, name, unlimited)
+    for space, workload in workloads():
+        if space == name:
+            wait_rollout(run, space, workload)
+    return round(run.now() - start, 1)
+
+
+def kafka_rollout_drill(run: Run) -> None:
+    """New limits restart the brokers one by one while a producer writes."""
+    roll(run, KAFKA, unlimited=True)
+    wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
+    start_producer(run, "rollout", -1)
+    run.deps.sleep(10.0)
+    seconds = roll(run, KAFKA)
+    wait_for(run, "the replicas in sync", lambda: replicated(run), 300)
+    stop_producer(run, "rollout")
+    counts = acknowledged(run, "rollout")
+    pause = longest_pause(run, "rollout")
+    run.record("kafka rollout", **counts, seconds=seconds, longest_pause=pause)
+    expect(counts["failed"] == 0, f"messages failed during the rollout: {counts}")
 
 
 def refused_write(run: Run) -> str:
@@ -1209,6 +1277,73 @@ def failover_drill(run: Run) -> None:
     run.record("cache primary killed", no_writes_seconds=away, key_kept=True)
 
 
+# Per store of Valkey: the user, the beginning of its keys and where it writes.
+WRITERS = {
+    "cache": ("user-service", "us:rollout:", "$host"),
+    "history": ("notification-service", "nh:{drill}:rollout:", "valkey-history"),
+}
+
+
+def start_writer(run: Run, store: str) -> None:
+    """Write numbered keys in the background and note what the store took."""
+    user, prefix, host = WRITERS[store]
+    find = valkey(
+        "valkey-sentinel", "sentinel get-master-addr-by-name valkey", user, 26379
+    )
+    look = f"host=$({find} | head -n 1 | cut -d . -f 1);" if store == "cache" else ""
+    script = (
+        "rm -f /tmp/rollout.*; (n=0; while [ ! -e /tmp/rollout.stop ]; do"
+        f" n=$((n + 1)); {look}"
+        f' if [ "$({valkey(host, f"set {prefix}$n 1", user)})" = OK ];'
+        ' then echo "$(date +%s) $n" >> /tmp/rollout.log; fi; sleep 0.2; done;'
+        " echo $n > /tmp/rollout.done) > /dev/null 2>&1 &"
+    )
+    done, text = run.shell(user, VALKEY_CLIENT, script)
+    expect(done, f"the writer of the {store} did not start: {text}")
+
+
+def written_keys(run: Run, store: str) -> dict[str, Any]:
+    """Stop the writer of a store and compare its notes with the keys that are there."""
+    user, prefix, _host = WRITERS[store]
+
+    def ended() -> bool:
+        return run.shell(user, VALKEY_CLIENT, "test -f /tmp/rollout.done")[0]
+
+    run.shell(user, VALKEY_CLIENT, "touch /tmp/rollout.stop")
+    wait_for(run, f"the end of the writer of the {store}", ended, 60)
+    host = primary(run) if store == "cache" else "valkey-history"
+    exists = valkey(host, 'exists "$@"', user)
+    script = (
+        f"echo tried $(cat /tmp/rollout.done); {PAUSE} /tmp/rollout.log;"
+        f" echo kept $(cut -d ' ' -f 2 /tmp/rollout.log | sed 's/^/{prefix}/'"
+        f" | xargs -n 500 sh -c '{exists}' x)"
+    )
+    text = run.shell(user, VALKEY_CLIENT, script)[1]
+    found = re.search(r"tried (\d+)\s+lines (\d+) pause (\d+)\s+kept ([\d ]+)", text)
+    if not found:
+        raise pt.E2EError(f"the writer of the {store} has no result: {text[-1500:]}")
+    tried, wrote, pause = map(int, found.groups()[:3])
+    kept = sum(map(int, found.group(4).split()))
+    facts = {"acknowledged": wrote, "failed": tried - wrote, "lost": wrote - kept}
+    return {**facts, "longest_pause": pause}
+
+
+def valkey_rollout_drill(run: Run) -> None:
+    """New limits restart both stores and Sentinel at once while services write."""
+    roll(run, VALKEY, unlimited=True)
+    wait_history(run)
+    for store in WRITERS:
+        start_writer(run, store)
+    run.deps.sleep(10.0)
+    seconds = roll(run, VALKEY)
+    wait_history(run)
+    found = {store: written_keys(run, store) for store in WRITERS}
+    run.record("valkey rollout", seconds=seconds, **found)
+    for store, facts in found.items():
+        expect(facts["acknowledged"] > 0, f"the {store} took no key: {facts}")
+        expect(facts["lost"] == 0, f"the {store} lost keys in the rollout: {facts}")
+
+
 # The command of docs/valkey.md, "Fill the history again". It logs in with the
 # certificate of the broker, so nobody needs a password.
 REPLAY_HISTORY = (
@@ -1394,13 +1529,15 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("history", lambda run, _chart: history_drill(run)),
     ("promotion", lambda run, _chart: promotion_drill(run)),
     ("memory", lambda run, _chart: memory(run)),
+    ("kafka-rollout", lambda run, _chart: kafka_rollout_drill(run)),
+    ("valkey-rollout", lambda run, _chart: valkey_rollout_drill(run)),
     ("restore", restore_drill),
 )
 
 NO_JOBS = "!batch.kubernetes.io/job-name"
 WITHOUT_TOPICS = {
     *("policy", "valkey-isolation", "valkey-metrics", "valkey-login"),
-    *("failover", "promotion", "memory"),
+    *("failover", "promotion", "memory", "valkey-rollout"),
 }
 
 

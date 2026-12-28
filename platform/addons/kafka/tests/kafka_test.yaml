@@ -40,7 +40,7 @@ tests:
         template: templates/statefulset.yaml
       - equal: {path: "spec.template.spec.topologySpreadConstraints[0].whenUnsatisfiable", value: ScheduleAnyway}
         template: templates/statefulset.yaml
-      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: "4"}
+      - equal: {path: "spec.template.spec.containers[0].resources.limits.cpu", value: 4500m}
         template: templates/statefulset.yaml
       - equal: {path: spec.maxUnavailable, value: 1}
         template: templates/pdb.yaml

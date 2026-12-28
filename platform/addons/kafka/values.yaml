@@ -72,7 +72,7 @@ resources:
   broker:
     requests: {cpu: 200m, memory: 1Gi}
     # 447m at rest on the slowest node (2026-12-28), more while a broker starts or catches up.
-    limits: {cpu: "4", memory: 1280Mi}
+    limits: {cpu: 4500m, memory: 1280Mi}
   exporter:
     requests: {cpu: 10m, memory: 32Mi}
     limits: {cpu: 500m, memory: 64Mi}

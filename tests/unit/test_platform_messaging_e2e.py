@@ -112,6 +112,8 @@ class Cluster:
             (r"memory.current", str(300 * 1024**2)),
             (r"no-label .*nc -z|9095", 1),
             (r"counts", "counts 6000 0 1 0"),
+            (r"grep producer_send_success", "lines 6000 pause 2400\n"),
+            (r"rollout\.done\); awk", "tried 9\nlines 7 pause 3\nkept 5 2\n"),
             (r"wc -l", lambda _c: next(self.outbox)),
             (r"grep '\^event-'", "\n".join(f"event-{n}" for n in range(10))),
             (r"must-fail", "org.apache.kafka.common.errors.TimeoutException: x"),
@@ -481,6 +483,19 @@ FAILURES = [
     ("valkey-isolation", r"ca.crt get x", "", "without a login works"),
     ("broker", r"nohup", 1, "the producer did not start"),
     ("broker", r"counts", "", "no counts"),
+    ("kafka-rollout", r"rollout\.pid\)", 1, "the producer ended too early"),
+    ("kafka-rollout", r"grep producer_send_success", "", "no pause"),
+    ("kafka-rollout", r"counts", "counts 9 0 0 1", "messages failed during the"),
+    ("valkey-rollout", r"nohup|while ", 1, "the writer of the cache did not start"),
+    ("valkey-rollout", r"\); awk", "", "the writer of the cache has no result"),
+    (
+        *("valkey-rollout", r"-client .*\); awk"),
+        *("tried 9\nlines 0 pause 0\nkept 0", "the cache took no key"),
+    ),
+    (
+        *("valkey-rollout", r"notification-service valkey-client .*\); awk"),
+        *("tried 9\nlines 9 pause 0\nkept 8", "the history lost keys in the rollout"),
+    ),
     ("broker", r"counts", "counts 0 0 0 0", "nothing was written"),
     ("quorum", r"must-fail", "", "with one broker succeeded"),
     ("quorum", r"must-fail", f"{me.NO_ANSWER} 143", "for another reason"),
@@ -615,6 +630,39 @@ def test_no_sealed_secret_of_prod_reaches_the_cluster(
         ["kafka"],
     ]
     assert not any("SealedSecret" in text or "AgBx" in text for text in applied)
+
+
+def test_a_rollout_goes_from_no_limit_to_the_limits_of_the_chart(
+    cluster: Cluster, run: Any
+) -> None:
+    pod = {
+        "topologySpreadConstraints": [{"maxSkew": 1}],
+        "containers": [{"resources": {"limits": {"cpu": "2", "memory": "1Gi"}}}],
+    }
+    store = {"kind": "StatefulSet", "spec": {"template": {"spec": pod}}}
+    items = [store, {"kind": "Service", "spec": {}}]
+    applied: list[Any] = []
+
+    def keep(command: str) -> str:
+        text = command.partition("--- input\n")[2]
+        applied.append([json.loads(item) for item in text.split("\n---\n")])
+        return ""
+
+    cluster.add(r"helm template ", "\n---\n".join(json.dumps(item) for item in items))
+    cluster.add(r"apply -f -", keep)
+    me.kafka_rollout_drill(run)
+    (before, service), after = applied
+    assert before["spec"]["template"]["spec"] == {
+        "containers": [{"resources": {"limits": {"memory": "1Gi"}}}]
+    }
+    assert after == [store, service] == items
+    waits = [i for i, call in enumerate(cluster.calls) if "rollout status" in call]
+    start, stop = (
+        next(i for i, call in enumerate(cluster.calls) if text in call)
+        for text in ("--max-messages -1", "kill $(cat")
+    )
+    assert waits[0] < start < waits[1] < stop
+    assert run.evidence[0]["longest_pause"] == pytest.approx(2.4)
 
 
 def test_a_pod_that_is_gone_or_ends_is_not_ready(cluster: Cluster, run: Any) -> None:

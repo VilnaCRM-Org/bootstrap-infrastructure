@@ -14,8 +14,8 @@ is on in test and prod; [Turn it on](#turn-it-on) has the order.
 
 Test has one pod per store and no Sentinel.
 
-Each container of a store may use at most 2 CPUs. On 2026-12-28 the busiest one, a Sentinel, used 0.23
-at rest. A change of a limit restarts the pods; in test the cache is empty afterwards.
+A pod of the cache or the history may use at most 2 CPUs and a Sentinel 2.3. On 2026-12-28 the
+busiest ones used 0.17 and 0.23 at rest. A change of a limit restarts the pods; in test the cache is empty afterwards.
 
 - Only TLS works, on 6379 (Sentinel: 26379). Every service has its own user and password; the
   user `default` is off.

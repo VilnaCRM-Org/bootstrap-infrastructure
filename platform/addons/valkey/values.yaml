@@ -90,7 +90,7 @@ resources:
   sentinel:
     requests: {cpu: 10m, memory: 16Mi}
     # 230m at rest on the slowest node. A slow Sentinel starts a failover that nobody needs.
-    limits: {cpu: "2", memory: 64Mi}
+    limits: {cpu: 2300m, memory: 64Mi}
   exporter:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {cpu: 500m, memory: 64Mi}

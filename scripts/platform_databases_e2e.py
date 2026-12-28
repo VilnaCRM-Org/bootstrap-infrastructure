@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Drills of the add-on databases on a disposable k3d cluster (S2.3, S25.1 to S25.3).
 
-It creates a cluster with one node and a throwaway sealing key, seals one random
+It creates a cluster with three nodes and a throwaway sealing key, seals one random
 password per login, installs Sealed Secrets and the add-on with the values of ``local``
 and checks what the plan promises:
 
@@ -14,10 +14,12 @@ and checks what the plan promises:
 * ``session``: the gateway has a real session on ``pg-rw`` and none through the Pooler;
 * ``pooler``: PgBouncer shares its connections by transaction, with prepared statements;
 * ``rights``: the runtime login of the gateway has only the rights that its owner gives;
+* ``rollout``: new limits restart three instances while a service writes, once with each
+  way to replace the primary, and the drill measures how long nobody can write;
 * ``certificate``: a certificate of another authority goes on and is renewed while no
   instance restarts, and a client can verify both addresses with that authority.
 
-It needs Docker and about 3 GB of memory. The cluster is always deleted, except with
+It needs Docker and about 4 GB of memory. The cluster is always deleted, except with
 ``--keep``. The drills print no password and put none into a Secret: a client gets it on
 its standard input. The results go to ``.artifacts/platform-databases/evidence.json``.
 """
@@ -155,6 +157,31 @@ DENIED = (
     "SET ROLE iam_owner",
 )
 NO_RIGHT = re.compile("permission denied|must be owner")
+# $1 is the connection and $2 the address. Every row gets its own session. A line of
+# the log is the time in milliseconds and the row that the server confirmed.
+WRITER = r"""
+IFS= read -r PGPASSWORD; export PGPASSWORD PGCONNECT_TIMEOUT=2
+rm -f "/tmp/$2".*
+(
+  n=0
+  while [ ! -e "/tmp/$2.stop" ]; do
+    n=$((n + 1))
+    row="INSERT INTO drill_rollout VALUES ('$2', $n)"
+    timeout 5 psql -XAtq -v ON_ERROR_STOP=1 "$1" -c "$row" \
+      && echo "$(date +%s%3N) $n" >> "/tmp/$2.log"
+    sleep 0.1
+  done
+  echo "$n" > "/tmp/$2.done"
+) > /dev/null 2>&1 &
+"""
+STOP = """
+touch "/tmp/$1.stop"
+until [ -e "/tmp/$1.done" ]; do sleep 0.2; done
+echo "tried $(cat "/tmp/$1.done")"
+cat "/tmp/$1.log"
+"""
+# How the operator may replace the primary after the standbys.
+METHODS = ("restart", "switchover")
 SETTINGS = (
     "data_checksums",
     "io_method",
@@ -682,6 +709,112 @@ def certificate_drill(
     run.record("certificate", unchanged=len(after))
 
 
+def three_instances(run: Run, overlay: dict[str, Any]) -> dict[str, Any]:
+    """Return the cluster ``pg`` with the instances of prod, without its backup."""
+    what = ("get", "cluster.postgresql.cnpg.io", "pg", "-n", SPACE)
+    certified = "certificates" in run.kube.json(*what)["spec"]
+    cluster = {**overlay["cluster"], "certificate": {"enabled": certified}}
+    cluster |= {"instances": 3, "synchronousStandbys": 1, "antiAffinity": "required"}
+    # The chart gives no standbys without a backup, so it is taken out only here.
+    pair = {"crt": "unused", "key": "unused"}
+    sealed = {"id": "unused", "secret": "unused", "sse-key": "unused"}
+    endpoint = "https://drill.invalid"
+    more = {
+        "cluster": cluster,
+        "backup": {"endpoint": endpoint, "encryptedCredentials": sealed},
+        "plugin": {"encryptedTls": {"server": pair, "client": pair}},
+    }
+    items = render(run, SPACE, {**overlay, **more})
+    found = next(item for item in items if item["kind"] == "Cluster")
+    del found["spec"]["plugins"]
+    return found
+
+
+def unlimited(cluster: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the cluster as it was before the limit of the CPU and the spread."""
+    found: dict[str, Any] = json.loads(json.dumps(cluster))
+    del found["spec"]["topologySpreadConstraints"]
+    del found["spec"]["resources"]["limits"]["cpu"]
+    return found
+
+
+def replace_cluster(run: Run, cluster: Mapping[str, Any], method: str) -> float:
+    """Apply the cluster and return the seconds until every instance is a new one."""
+    spec = {**cluster["spec"], "primaryUpdateMethod": method}
+    limit = spec["resources"]["limits"].get("cpu")
+    start = run.now()
+    server_apply(run, [{**cluster, "spec": spec}])
+
+    def rolled() -> bool:
+        argv = ("-n", SPACE, "-l", "cnpg.io/cluster=pg,cnpg.io/podRole=instance")
+        limits = [
+            container["resources"].get("limits", {}).get("cpu")
+            for pod in run.kube.json("get", "pods", *argv)["items"]
+            for container in pod["spec"]["containers"]
+            if container["name"] == "postgres"
+        ]
+        what = ("get", "cluster.postgresql.cnpg.io", "pg", "-n", SPACE)
+        status = run.kube.json(*what)["status"]
+        healthy = status["phase"] == "Cluster in healthy state"
+        ready = status.get("readyInstances") == spec["instances"]
+        return healthy and ready and limits == [limit] * spec["instances"]
+
+    wait_for(run, f"the rollout with {method}", rolled, run.kube.timeout)
+    return round(run.now() - start, 1)
+
+
+def written_rows(
+    run: Run, values: Mapping[str, Any], login: str, address: str
+) -> dict[str, Any]:
+    """Stop a writer and compare its log with the rows that are there."""
+    done, text = client(run, values, login, STOP, address)
+    expect(done, f"the writer on {address} did not end: {text}")
+    lines = re.findall(r"^(\d+) (\d+)$", text, re.MULTILINE)
+    expect(len(lines) > 1, f"nothing was written on {address}: {text[-1500:]}")
+    target = connection(login, DIRECT, place(values, login).database)
+    sql = "SELECT address || ' has ' || id FROM drill_rollout"
+    done, rows = client(run, values, login, PSQL, target, sql)
+    expect(done, f"cannot read the rows of {address}: {rows}")
+    kept = set(re.findall(rf"^{address} has (\d+)$", rows, re.MULTILINE))
+    times = [int(time) for time, _row in lines]
+    pauses = [after - before for before, after in zip(times, times[1:])]
+    tried = re.search(r"^tried (\d+)$", text, re.MULTILINE)
+    return {
+        "acknowledged": len(lines),
+        "failed": int(tried[1]) - len(lines) if tried else None,
+        "lost": len({row for _time, row in lines} - kept),
+        "longest_pause": max(pauses) / 1000,
+    }
+
+
+def rollout_drill(run: Run, values: Mapping[str, Any], overlay: dict[str, Any]) -> None:
+    """New limits restart three instances while a service writes on both addresses."""
+    login = min(owners(values).values())
+    own = place(values, login).database
+    cluster = three_instances(run, overlay)
+    target = connection(login, DIRECT, own)
+    table = "CREATE TABLE drill_rollout (address text, id int)"
+    done, text = client(run, values, login, PSQL, target, table)
+    expect(done, f"{login} cannot make its table: {text}")
+    for method in METHODS:
+        replace_cluster(run, unlimited(cluster), method)
+        for address in ADDRESSES:
+            target = connection(login, address, own)
+            done, text = client(run, values, login, WRITER, target, address)
+            expect(done, f"the writer on {address} did not start: {text}")
+        run.deps.sleep(10.0)
+        seconds = replace_cluster(run, cluster, method)
+        run.deps.sleep(5.0)
+        for address in ADDRESSES:
+            facts = written_rows(run, values, login, address)
+            name = f"rollout with {method}"
+            run.record(name, address=address, seconds=seconds, **facts)
+            expect(facts["lost"] == 0, f"{address} lost rows with {method}: {facts}")
+        clean = (PSQL, connection(login, DIRECT, own), "TRUNCATE drill_rollout")
+        done, text = client(run, values, login, *clean)
+        expect(done, f"cannot empty the table: {text}")
+
+
 Drill = Callable[[Run, Mapping[str, Any], dict[str, Any]], None]
 DRILLS: tuple[tuple[str, Drill], ...] = (
     ("settings", settings_drill),
@@ -691,6 +824,8 @@ DRILLS: tuple[tuple[str, Drill], ...] = (
     ("pooler", pooler_drill),
     ("rights", rights_drill),
     ("certificate", certificate_drill),
+    # Three instances from here on.
+    ("rollout", rollout_drill),
     # Last, so that it also sees what the other drills and the operator left behind.
     ("secrets", secrets_drill),
 )
@@ -740,7 +875,7 @@ def execute(cfg: pt.E2EConfig, deps: pt.Deps, only: Sequence[str]) -> None:
     (cfg.repo / ARTIFACT_DIR / "evidence.json").unlink(missing_ok=True)
     try:
         state.tools = pt._install_tools(cfg, deps)
-        pt._create_cluster(cfg, deps, state, pt._node_image(cfg.repo, cfg.cluster))
+        pme.create_cluster(cfg, deps, state, "")
         kubeconfig = str(cfg.kubeconfig)
         kube = pt.Kube(state.tools["kubectl"], kubeconfig, deps.runner, cfg.timeout)
         kube = replace(kube, sleep=deps.sleep, monotonic=deps.monotonic)
