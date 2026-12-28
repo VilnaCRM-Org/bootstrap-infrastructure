@@ -19,22 +19,23 @@ PSQL = """#!/bin/bash
 target="$4" statement="${@: -1}"
 [[ $target == *"sslmode=require"* ]] || exit 9
 host=${target#host=}; host=${host%% *}
-user=${target#*user=}; user=${user%% *}
-[ "$PGPASSWORD" = "password-of-$user" ] || exit 8
-[ -e "$FAKE/$host.$user.down" ] && exit 2
+base=${target#*dbname=}; base=${base%% *}
+[[ $target == *" user=owner-of-$base "* ]] || exit 7
+[ "$PGPASSWORD" = "password-of-$base" ] || exit 8
+[ -e "$FAKE/$host.$base.down" ] && exit 2
 [ "$statement" = "select 1" ] || echo "$statement" >>"$FAKE/asked"
-if [ -e "$FAKE/$host.$user.restarts" ] && [ "$statement" != "select 1" ]; then
-  rm "$FAKE/$host.$user.restarts"
+if [ -e "$FAKE/$host.$base.restarts" ] && [ "$statement" != "select 1" ]; then
+  rm "$FAKE/$host.$base.restarts"
   echo "half an answer"
   exit 2
 fi
-[ -e "$FAKE/$host.$user.broken" ] && [[ $statement != *pg_class* ]] && exit 1
+[ -e "$FAKE/$host.$base.broken" ] && [[ $statement != *pg_class* ]] && exit 1
 case $statement in
   "select 1") echo 1 ;;
-  *pg_class*) cut -d' ' -f1 "$FAKE/$host.$user" 2>/dev/null || true ;;
+  *pg_class*) cut -d' ' -f1 "$FAKE/$host.$base" 2>/dev/null || true ;;
   *)
     table=${statement##*from }
-    grep "^${table% t} " "$FAKE/$host.$user" | cut -d' ' -f2-
+    grep "^${table% t} " "$FAKE/$host.$base" | cut -d' ' -f2-
     ;;
 esac
 """
@@ -56,6 +57,8 @@ def run(tmp_path: Path):
         login = tmp_path / "logins" / name
         login.mkdir(parents=True)
         (login / "password").write_text(f"password-of-{name}", encoding="utf-8")
+        # The owner of a database may have another name (`owner` in the values).
+        (login / "username").write_text(f"owner-of-{name}", encoding="utf-8")
 
     def call(files: dict[str, str], compare: str = "true", wait: str = "5"):
         for name, text in files.items():

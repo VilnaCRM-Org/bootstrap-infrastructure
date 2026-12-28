@@ -54,6 +54,11 @@ rules:
   - apiGroups: [argoproj.io]
     resources: [experiments]
     verbs: [list, watch]
+  # Only the gateway: it reads its passwords once at its start, so a changed one needs a
+  # restart (`spec.restartAt`). An eviction respects the PodDisruptionBudget.
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -15,6 +15,26 @@ tests:
     asserts:
       - contains: {path: "spec.template.spec.containers[0].args", content: -retentionPeriod=3d}
       - equal: {path: spec.template.spec.securityContext.runAsNonRoot, value: true}
+  - it: Argo CD never deletes the store
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/store.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+  - it: the policies that guard the store stay with it, the way of the gateway does not
+    values: [../values.yaml, ../values-test.yaml]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: &kept
+          path: metadata.annotations
+          value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+        documentSelector: {path: metadata.name, value: default-deny}
+      - equal: *kept
+        documentSelector: {path: metadata.name, value: victoria-logs}
+      - notExists: {path: metadata.annotations}
+        documentSelector: {path: metadata.name, value: victoria-logs-gateway}
   - it: keeps logs for 2 days in test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/store.yaml

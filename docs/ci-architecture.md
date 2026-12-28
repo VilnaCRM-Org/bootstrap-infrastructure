@@ -39,6 +39,7 @@ Docker-backed pull request checks use the same Docker workspace and the same
 | `cross-service-e2e.yml` | `scripts/cross_service_e2e.py` | The [suite across the services](test-gates.md#cross-service-suite-s363) in test. Off by default |
 | `arm64-images.yml` | `scripts/arm64_images.py` | Starts the base images on arm64, only when their fixtures change |
 | `messaging-e2e.yml` | `make test-platform-messaging` | Messaging drills (k3d), the drills of [Kafka](kafka.md#drills) and Valkey, about half an hour. Runs on pull requests that change the two add-ons and by `workflow_dispatch`. Not a required check |
+| `prune-e2e.yml` | `scripts/platform_prune_e2e.py` | Prune drill (k3d): Argo CD keeps the stateful objects of the add-ons ([Prune drill](platform-guardrails.md#prune-drill)). Runs on pull requests that change an add-on and by `workflow_dispatch`. Not a required check |
 | `databases-e2e.yml` | `make test-platform-databases` | Database drills (k3d), the [drills](databases.md#drills) of the logins and the Pooler, a few minutes. Runs on pull requests that change the add-ons databases or sealed-secrets and by `workflow_dispatch`. Not a required check |
 | `scorecard.yml` | OpenSSF Scorecard | Runs the scheduled Scorecard repository-health check (dispatch-guarded) |
 | `service-publish.yml`, `service-ci.yml`, `service-rules.yml`, `release-pr.yml`, `promote.yml`, `service-rollback.yml` | the scripts that each names | The release of a service ([Service release](service-release.md), [Service publish](service-publish.md)) |
@@ -272,7 +273,7 @@ on the same head SHA. To get the full run, mark the PR ready for review.
 
 `nightly-clusters.yml` ("Nightly Clusters") runs at 00:50 UTC (04:50 in Tbilisi) on
 `main` (issue #951): the Argo CD e2e, the client bundle and the install, all on
-`kind`, and the four scenarios of the [local cluster](local-cluster.md) on k3d. Its `Nightly gate` job lets a scheduled run go on only when `main`
+`kind`, and the five scenarios of the [local cluster](local-cluster.md) on k3d. Its `Nightly gate` job lets a scheduled run go on only when `main`
 changed since the last green scheduled run of this workflow; a failed API call lets
 it go on. A run by hand (`gh workflow run nightly-clusters.yml`) always goes on, and
 is limited to the [dispatch allowlist](dispatch-guards.md). These faults are

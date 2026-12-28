@@ -4,7 +4,7 @@ cluster:
   enabled: true
 databases:
   core: {encryptedPassword: AgCore=, copy: {encryptedPassword: AgCoreCopy=}}
-  gateway: {encryptedPassword: AgGateway=}
+  gateway: {encryptedPassword: AgGateway=, runtime: {encryptedPassword: AgRuntime=}}
   users: {encryptedPassword: AgUsers=, copy: {encryptedPassword: AgUsersCopy=}}
 backup:
   endpoint: https://store.example.com

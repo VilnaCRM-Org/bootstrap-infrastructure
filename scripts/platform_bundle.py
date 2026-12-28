@@ -70,11 +70,12 @@ EXCLUDED = {
     "databases": "the databases of our own backend services",
     "holding-page": "only for our own domains",
     "mail-test": "a mail catcher only for our own test cluster",
-    "kafka": "the event bus of our own backend services",
+    "logs": "the log store of our own clusters; its collector reads files of the node",
     "release-report": "shows our own release automation what runs",
     "status-page": "only for our own test cluster",
     "valkey": "the cache of our own backend services",
 }
+PRIORITIES = "priority-classes.yaml"
 # Files of the bundle besides the chart: the name in the bundle and the source.
 FILES = {
     "README.md": GUIDE,
@@ -88,6 +89,8 @@ FILES = {
     "platform/signing/trusted_root.json": "platform/signing/trusted_root.json",
     SIGNERS: SIGNERS,
     "service-namespace.yaml": f"{CHART}/service-namespace.yaml",
+    # Kafka and the Jobs of a service name these classes. Ours come with Argo CD.
+    PRIORITIES: f"{ADDONS}/argocd/templates/priorityclasses.yaml",
 }
 RUNBOOKS = ("runbooks/etcd-restore.md", "runbooks/sealing-key.md")
 CLOUD_CREDENTIALS = re.compile(

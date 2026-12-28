@@ -8,7 +8,7 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.13.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.14.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
@@ -18,7 +18,8 @@ class `databases` to the namespace `databases` in test too, and 0.12.0 adds, all
 default, the egress classes `mail` and `logs` ([Backend launch](backend-launch.md#the-mail-catcher)),
 `contentSmoke` (S36.2, S36.4), the shadow canary (S37.7), a migration Job, workers and a
 flags ConfigMap (S7.5) and the route registration (S7.7). 0.13.0 sets
-`followRedirects: false` in the ServiceMonitor. A published version never
+`followRedirects: false` in the ServiceMonitor. 0.14.0 gives each hook Job
+[a new name per release](#names-of-the-hook-jobs). A published version never
 changes.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
@@ -249,7 +250,7 @@ tests select them by kind, not by position.
 | AnalysisTemplate `error-rate`, `latency-p95`, `restarts` | Only with `analysis.enabled`. Their names do not contain the service name, because a namespace holds one service. |
 | HTTPRoute `<name>-synthetic`, ConfigMap `<name>-load`, AnalysisTemplate `synthetic-load` | Only with `syntheticLoad.enabled`. |
 | CronJob `<name>-load` | Only with `syntheticLoad.continuous`. |
-| Job `<name>-migrate` | Only with `migration.enabled`. Hook `PreSync` of Argo CD. |
+| Job `<name>-migrate-<hash>` | Only with `migration.enabled`. Hook `PreSync` of Argo CD, see [Names of the hook Jobs](#names-of-the-hook-jobs). |
 | Deployment, HorizontalPodAutoscaler and PodDisruptionBudget `<name>-<worker>` | For each entry of `workers`. The budget only when the worker may have 2 or more pods. |
 | ConfigMap `<name>-flags` | Only with `flagsConfigMap.enabled`. |
 | ConfigMap `<name>-routes`, AnalysisTemplate `route-register` | Only with `routeRegister.enabled`. |
@@ -414,7 +415,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS34 | `canary.fastRollbackMinutes` needs `canary.trafficRouting.enabled`. | `canary.fastRollbackMinutes needs canary.trafficRouting.enabled; with one Service the old pods would still get requests` |
 | VS35 | With `analysis.enabled`, `analysis.errorRatioCap` is at least `analysis.maxErrorRatio`, and `analysis.latencyCapSeconds` is at least `analysis.maxLatencyFactor` times `analysis.latencyFloorSeconds`. | `analysis.errorRatioCap (%v) must be at least analysis.maxErrorRatio (%v)` or `analysis.latencyCapSeconds (%v) must be at least analysis.maxLatencyFactor * analysis.latencyFloorSeconds` |
 | VS36 | In the namespaces `kafka` and `kafka-test`, `kafka.enabled` is true. | `the namespace %q belongs to Kafka; only a chart with kafka.enabled may be installed there` |
-| VS37 | With `kafka.enabled`, `name` has at most 50 characters. | `name %q is too long for the objects provision-<name> and kafka-user-<name>` |
+| VS37 | With `kafka.enabled`, `name` has at most 42 characters. | `name %q is too long for the Job provision-<name>-<10 characters>; use at most 42 characters` |
 | VS38 | No topic and no user is declared twice. | `kafka.topics: %s is declared twice` or `kafka.users: %s is declared twice` |
 | VS39 | A topic begins with a prefix of the service and is named `<context>.<stream>.v<major>`, with `.retry` or `.dlq` after it if needed. `legacyTopics` are excepted. | `kafka.topics: %s does not begin with a prefix of %s (%s)` or `kafka.topics: %s must be named ...` |
 | VS40 | There is at least one user. A user has the name of the service or begins with one of its prefixes, and has a key in `sealedUsers.platform`. | `kafka.users is empty; ...`, `kafka.users: %s does not begin with a prefix of %s` or `kafka.sealedUsers.platform has no password of %s` |
@@ -430,7 +431,7 @@ word. The effective container port is `containerPort`, or `port` when
 | VS50 | `<name>-<worker>` has at most 63 characters. | `workers[%d].name gives the name %q, which is longer than 63 characters` |
 | VS51 | Each worker name is used once. | `workers[%d].name %q is used more than once` |
 | VS52 | `workers[].maxReplicas` is at least `replicas`. | `workers[%d].maxReplicas (%d) must be at least replicas (%d)` |
-| VS53 | With `migration.enabled` the name has at most 55 characters. | `name %q is too long for the migration Job; use at most 55 characters` |
+| VS53 | With `migration.enabled` the name has at most 44 characters. | `name %q is too long for the migration Job <name>-migrate-<10 characters>; use at most 44 characters` |
 | VS54 | `phase: expand` has no `removes`. | `migration.phase expand must not remove anything, and migration.removes names %s; remove it in a later release with the phase contract` |
 | VS55 | `phase: contract` has `removes`. | `migration.phase contract must name in migration.removes what it takes away` |
 | VS56 | No entry of `removes` is in `codeNeeds`. | `migration.removes takes %q away, which migration.codeNeeds still names; expand first, and contract only when no running release needs it` |
@@ -1170,7 +1171,42 @@ until nobody would go back to release 1.
 - **A migration must be safe to run again.** The Job itself does not retry (`backoffLimit: 0`), but
   Argo CD repeats a failed sync up to five times within about three minutes. Each time a new Job
   replaces the failed one, and its log is gone. So use a transaction, or steps that look
-  first (`ADD COLUMN IF NOT EXISTS`).
+  first (`ADD COLUMN IF NOT EXISTS`). The last failed Job
+  [stays for a day](#names-of-the-hook-jobs).
+- Give the migration its own timeout, shorter than `activeDeadlineSeconds`. At that limit
+  Kubernetes deletes the pod, and its log is gone.
+
+### Names of the hook Jobs
+
+Argo CD finds a hook by its name, in a cache that is about 0.1 s late. When an earlier sync
+had a Job with the same name, Argo CD can take the result of that one for the new Job, and
+then a broken hook counts as Succeeded
+([issue 923](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/923),
+[argo-cd 10077](https://github.com/argoproj/argo-cd/issues/10077), not fixed yet). So the Jobs
+`<name>-migrate-<hash>` and `provision-<name>-<hash>` get a new name with each release. The
+hash is 10 characters of a SHA-256 over the version of the service chart, all values and the
+spec of the Job. The same input gives the same name.
+
+So a release is new when one of these differs. Every published image has another digest, and
+the digest is a value. A change of only another template of the chart, for example in a
+checkout on the [local cluster](local-cluster.md), keeps the name.
+
+| Sync | By which Job Argo CD can judge it |
+| --- | --- |
+| A new release | Only by its own: no Job had this name before |
+| The same release again, or a rollback to it, after a sync that succeeded | By its own. Argo CD deletes the old Job at the end of that sync (`HookSucceeded`). Only a sync that starts in the next few seconds, before the Job is gone, can still be judged by it, or hang |
+| The same release again after a sync that failed or was cancelled, also an automatic retry | By its own, or by the Job of that sync, which is still there. If that one failed, the new sync is refused too: try again. If it completed, the new sync passes, and Argo CD deletes the new Job, even while it runs. To be sure, delete the old Job before the new sync |
+
+So after a full sync, Succeeded means that a Job with this image, these values and this spec
+completed, but in the last two cases not always the newest one. A sync of selected resources,
+or with the strategy `apply`, runs no hook at all: do not release that way.
+
+A failed Job stays, because the policy has no `HookFailed`. Its log stays too, unless the Job ran
+into `activeDeadlineSeconds`: then Kubernetes deletes the pod. The Job is deleted after
+a day (`ttlSecondsAfterFinished`), or failed releases would fill the
+[quota of Jobs](platform-tenancy.md#jobs-in-a-namespace) of the namespace. When the quota is
+full all the same, the Job of the next release is refused with `exceeded quota`. Then, while
+no sync runs, delete the failed Jobs.
 
 ### Workers
 
@@ -1223,7 +1259,7 @@ A rollback runs the steps of the older version, with its older routes. With
 A service that uses [Kafka](kafka.md) declares its topics, users and ACLs in its own chart.
 Argo CD installs the chart a second time in the namespace `kafka` (test: `kafka-test`). There
 the library renders only three objects: the ConfigMap with the declaration, the SealedSecret
-`kafka-user-<name>` with the passwords, and the Job `provision-<name>`, which applies them in
+`kafka-user-<name>` with the passwords, and the Job `provision-<name>-<hash>`, which applies them in
 every sync. In the namespace of the service nothing changes, except that
 `kafka.sealedUsers.service` adds the SealedSecret with the same passwords for the pods.
 
@@ -1251,7 +1287,8 @@ The rules VS36 to VS42 find a mistake early. They are no protection, because a s
 change its own chart: the Job compares every line with
 `platform/addons/kafka/files/grants.yaml`, and the admission policy `vilna-kafka-tenant`
 admits no other Job. To see before a release whether a foreign topic is granted, pass the key
-`grants` of that file as `kafka.grants`.
+`grants` of that file as `kafka.grants`. The job [`Kafka grants`](service-release.md#kafka-grants)
+of `service-ci.yml` compares them on each pull request of a service.
 
 No tenant has `kafka: true` yet. [Kafka](kafka.md#turn-it-on) has the order.
 
@@ -1335,12 +1372,31 @@ cosign on the runner.
 | 0.8.0 | `sha256:f599c192599aeb64b4e3d67b6fe2a4fff79f931d0575ef9fd3cfc0b9e177f572` | The one of the website and the CRM |
 | 0.9.0 | `sha256:df92899a9707d96e6ab42e6a4e88a7c472ee6a54dee3e235fccc927bf0a4ba11` | Adds `kafka` |
 | 0.9.1 | `sha256:b5f4060147d1d749922d2b9bcfa29d3c5abe81973d9fda18e1fc99231324f671` | Only for a service with the class `databases`; the others need no upgrade |
-| 0.12.0 | `sha256:4708df543b4864fe5f8c3cfbb817e7a569d3de3fc4771c3dcbae6ea9d3f8995f` | The current one, read from GHCR on 2026-12-27 |
-| 0.13.0 | In the summary of the publish job after the merge | Only for a service with `metrics.serviceMonitor.enabled`: the platform refuses the older ServiceMonitor |
+| 0.12.0 | `sha256:4708df543b4864fe5f8c3cfbb817e7a569d3de3fc4771c3dcbae6ea9d3f8995f` | The one of user-service |
+| 0.13.0 | `sha256:c749e98e09d4971d5d1e41fc2922280ff9f83dc8cd91816ad046bdccb78c3b4a` | The current one, read from GHCR on 2026-12-27. Only for a service with `metrics.serviceMonitor.enabled`: the platform refuses the older ServiceMonitor |
+| 0.14.0 | In the summary of the publish job after the merge | For a service with `migration` or `kafka`: [Upgrade to 0.14.0](#upgrade-to-0140) |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway
 of the edge.
+
+### Upgrade to 0.14.0
+
+The Jobs of `migration` and `kafka` get [a new name with each release](#names-of-the-hook-jobs).
+Argo CD deletes them after a success, and Kubernetes deletes a failed one after a day. The new
+name is longer, so `name` may have at most 44 characters with `migration` (before: 55) and at
+most 42 with `kafka` (before: 50). Without both the manifests are the same as with 0.13.0.
+
+The Job of the older version, `<name>-migrate` or `provision-<name>`, stays, because Argo CD
+does not delete a hook that is no longer in the chart. Delete it by hand after the first
+successful sync with 0.14.0. When the deletion hangs, a finalizer of Argo CD is still there:
+
+```bash
+kubectl -n <namespace> patch job <job> --type=merge -p '{"metadata":{"finalizers":null}}'
+```
+
+The admission policy of Kafka [admits both names](admission-policies.md#kafka-provision), so
+each service can upgrade when it wants.
 
 ### Upgrade to 0.13.0
 

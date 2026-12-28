@@ -29,7 +29,8 @@ every topic needs a `retention.ms` or `retention.bytes` that fits.
 
 `platform/addons/kafka/files/grants.yaml` says who owns which names. It is the only place
 that opens a topic to another service. The `kafka-provision` Job refuses everything that is
-not in it, before it changes anything.
+not in it, before it changes anything. A pull request of a service learns it earlier, from the job
+[`Kafka grants`](service-release.md#kafka-grants).
 
 | Name | Rule | Example |
 | --- | --- | --- |
@@ -72,6 +73,9 @@ except the write of the unread counts of notification-service (story record, fol
   the timeout is longer than the change of the leader. A write that still fails has an unknown
   result: Kafka may have stored it. So the producer sends the same event with the same `id` again,
   and the outbox keeps it until Kafka has acknowledged it.
+- A producer also closes and flushes with a time limit. An idempotent producer needs an ID, which the
+  brokers give out only while most controllers live. Without them the console producer of Kafka 4.3.2
+  asked for it again and again, past its delivery timeout, and never ended.
 - Only additive changes are allowed. `make test-platform-versions` compares the schema with
   the base branch and fails on anything else. A breaking change is a new file
   `v2.schema.json` and new topics `….v2`; the producer writes both until no consumer reads
@@ -82,7 +86,9 @@ except the write of the unread counts of notification-service (story record, fol
 
 Argo CD installs the chart of a service twice: as `<service>` in its own namespace, and as
 `<service>-kafka` in the namespace of Kafka (test: `<service>-test-kafka` in `kafka-test`). There the library chart renders only a
-ConfigMap, a SealedSecret and the Job `provision-<service>`, a hook that runs in every sync.
+ConfigMap, a SealedSecret and the Job `provision-<service>-<hash>`, a hook that runs in every sync
+([why the hash](vilna-service-chart.md#names-of-the-hook-jobs); before library chart 0.14.0 the name has none).
+From 0.14.0 on a failed Job stays for a day; before, until the next sync replaces it.
 The script `files/provision.sh`, the grants and the password of the administrator belong to
 the add-on. The Job:
 
@@ -210,6 +216,9 @@ Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/
 Then run the drills again (`make test-platform-messaging`), look at the checks of the table once more, and do the same in prod with `values-prod.yaml`, the
 namespaces `kafka` and `valkey` and the keys `authorities.<store>.prod`. The namespaces, the
 certificates and the copy of prod are prepared.
+
+From library chart 0.14.0 on Argo CD deletes the Job of step 8 after a success. Then look at the last sync of
+its Application instead: it must be `Succeeded`.
 
 The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
 name of its repository counts: `api-gateway-service-test-kafka`. It comes from the ApplicationSet

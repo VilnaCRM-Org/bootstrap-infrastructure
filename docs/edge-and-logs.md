@@ -12,7 +12,7 @@ off, no values file of the edge turns on an access log, and the rest of this pag
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
-| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read) |
+| Log store and collector | `platform/addons/logs` | cluster | [Remove the log store](#remove-the-log-store), after [the gateway](#let-the-api-gateway-read) |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |
 | The same way in prod, through a proxy with a login | `proxy.enabled` of that chart | cluster, one pod | `false` |
@@ -21,6 +21,46 @@ off, no values file of the edge turns on an access log, and the rest of this pag
 A unit test says for each part whether it is on or off, in `tests/unit/test_platform_logs.py` or
 `tests/unit/test_contabo_clusters_edge_switches_program.py`. The pull request that turns a part on
 changes that test too.
+
+### Remove the log store
+
+Turn off the gateway and its reading first. Then:
+
+1. Merge `enabled: false`. **This alone stops nothing:** the chart then renders no object, and Argo CD does not empty an
+   Application by itself ([why](platform-tree.md#turn-it-off)).
+2. Start a sync with prune by hand. It removes the collector and the way of the gateway:
+
+   ```bash
+   kubectl --context <cluster-context> -n argocd patch application logs --type merge -p '{"operation":{"initiatedBy":{"username":"owner"},"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   ```
+
+3. Check that only the StatefulSet `victoria-logs` and the policies `default-deny` and `victoria-logs` are left. They stay,
+   because the store has no login:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs get daemonset,deployment,statefulset,networkpolicy
+   ```
+
+4. To delete the store with its lines too, [approve it](admission-policies.md#deleting-what-holds-data), and delete the
+   policies last:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs annotate statefulset victoria-logs vilna.io/delete-approved=true
+   ```
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete statefulset victoria-logs --cascade=foreground --wait
+   ```
+
+   Only when that has worked:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete pvc data-victoria-logs-0
+   ```
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete networkpolicy default-deny victoria-logs
+   ```
 
 After the way back of the log chart, delete `/var/lib/vector-logs` on each node: it holds the read
 positions and the lines that were still waiting.
@@ -274,12 +314,13 @@ The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks f
 ## Turn on the log store
 
 The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. Do these steps in this
-order, each in a pull request of its own, first for test. Argo CD tries a failed sync five times in 155 seconds and then
+order, each in a pull request of its own, first for test. Test took steps 1 and 2 in one merge; if the add-on is then
+faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes them one by one. Argo CD tries a failed sync five times in 155 seconds and then
 waits for the next commit, so a later step must find the earlier one in the cluster. The exact lines are in
 [the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
 
 1. The namespace `logs`, in the add-on `namespaces` and in `platform/projects/addon-namespaces.yaml`. Its Pod Security level
-   must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. So PT014 needs
+   must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. PT014 has
    a reviewed exception for this one name. Wait until the namespace exists.
 2. The add-on: its pin, its share of the memory and its entry in `platform/addon-exemptions.yaml`, because the collector runs as
    root to read the log files. A newer image must be 14 days old. Check that both pods are ready and that a search finds lines.
