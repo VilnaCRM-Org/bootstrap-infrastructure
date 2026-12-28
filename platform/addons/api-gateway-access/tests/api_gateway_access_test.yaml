@@ -6,10 +6,6 @@ tests:
     values: [../values.yaml]
     asserts:
       - hasDocuments: {count: 0}
-  - it: renders nothing in prod
-    values: [../values.yaml, ../values-prod.yaml]
-    asserts:
-      - hasDocuments: {count: 0}
   - it: opens the API server only to pods with the label, in the namespace of the gateway
     values: [../values.yaml, ../values-test.yaml]
     set: {enabled: true}

@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:7497c027325bf7145f0f01bbf10b28dbbb41e2671a2666e730d4a2635175ee5a
+      digest: sha256:7e8d7c530275bc562e81d9f74f4dc02724d02e91d7683a67e67b71c2819f5f0b
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -381,7 +381,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:45c73f8bbf73c788767678fef750d21400827bbe6b86164628d9c0ffc548f746
+      digest: sha256:a06703199bbcba89e3ae8a9484a25714e9e1d13cb589f11c460532110d608fa4
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -469,7 +469,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:bc72564b47693bd3cdfdfa1c75c9d35e91d7700e48f54ce9a0822c048842d2c7
+      digest: sha256:ad59a0f1f51084c1813d303f263106effad8922f4ff25aa8ade1e49bb3572e3d
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -633,7 +633,7 @@ addons:
       path: platform/addons/api-gateway-access
       upstream: false
       version: 0.1.0
-      digest: sha256:a06018fca8bd0afc64bde7a2deca543226bef755efeac8753a351c20c084d9d9
+      digest: sha256:ec4110919025506de7ee5beaea0a625b6747d26c453aac9f4d6426f8700a5b5f
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -646,7 +646,7 @@ addons:
       path: platform/addons/api-gateway-secrets
       upstream: false
       version: 0.1.0
-      digest: sha256:841f03807111519b0bcac96c38cc6c0c6c8bda78721d45e15bcf2f6a72ca1cf2
+      digest: sha256:3abf468e43cf39ac2f9afee14cd08d510bfaaac225d1d5f765fb9816a5ad095b
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28

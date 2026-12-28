@@ -468,6 +468,42 @@ prod:
     metadata: {name: kube-state-metrics, namespace: user-service}
     roleRef: *pods-ref
     subjects: *kube-state-metrics
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: argo-rollouts-api-gateway}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: argo-rollouts-api-gateway}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-operator, namespace: api-gateway}
+    rules: *operator-rules
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-operator, namespace: api-gateway}
+    roleRef: *operator-ref
+    subjects: *operator
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: observability-scrape, namespace: api-gateway}
+    rules: *targets
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: observability-scrape, namespace: api-gateway}
+    roleRef: *targets-ref
+    subjects: *vmagent
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata: {name: kube-state-metrics, namespace: api-gateway}
+    rules: *workloads
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata: {name: kube-state-metrics, namespace: api-gateway}
+    roleRef: *pods-ref
+    subjects: *kube-state-metrics
   - *scrape-databases-role
   - *scrape-databases-binding
   - apiVersion: rbac.authorization.k8s.io/v1
