@@ -1,0 +1,29 @@
+# Copy of the database backups into the locked bucket `backups-pg-locked`
+# (docs/backup-copy.md). It has its own namespace, so that no pod there can read a login of
+# the databases, and nothing of the databases can read the token of the copy.
+enabled: false
+image:
+  repository: docker.io/library/python
+  tag: 3.14.10-alpine3.24
+  digest: sha256:5862d971d1f0ae26b258cefa4e893556b1d3aba81bd2ff30888704ad378bab67
+backupCopy:
+  # The second switch, because the CronJob needs the sealed values below.
+  enabled: false
+  # Cloudflare account; not secret.
+  accountId: ""
+  # One CronJob for each bucket. Twice an hour keeps every copy younger than an hour.
+  # The snapshots of etcd are copied by .github/workflows/backup-copy.yml: a token that
+  # reads them must not be in the cluster, because they hold every Secret.
+  buckets:
+    backups-pg: {schedule: "27,57 * * * *"}
+  # The largest object, 5 GiB, lies here for a moment.
+  scratch: 6Gi
+  # Sealed for the namespace and the Secret `backup-copy` (docs/backup-copy.md, "Owner
+  # steps"). The key is the one that encrypts the backups. While the copy is on, a missing
+  # value stops the render, so that nothing is changed or deleted.
+  encrypted:
+    SOURCE_ACCESS_KEY_ID: ""
+    SOURCE_SECRET_ACCESS_KEY: ""
+    COPY_ACCESS_KEY_ID: ""
+    COPY_SECRET_ACCESS_KEY: ""
+    BACKUP_SSE_KEY: ""

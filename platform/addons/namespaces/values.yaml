@@ -20,6 +20,9 @@ namespaces:
     enabled: false
   argo-rollouts-user-service:
     enabled: false
+  # Only in prod (docs/backup-copy.md).
+  backup-copy:
+    enabled: false
   cert-manager:
     enabled: false
   cluster-view:

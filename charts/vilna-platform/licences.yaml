@@ -40,6 +40,7 @@ images:
   docker.io/library/python: {licence: Python-2.0, bundle: true}
   docker.io/apache/kafka: {licence: Apache-2.0, bundle: true}
   docker.io/danielqsj/kafka-exporter: {licence: Apache-2.0, bundle: true}
+  docker.io/oliver006/redis_exporter: {licence: MIT, bundle: false, reason: "Metrics of the cache of our own backend services"}
   docker.io/valkey/valkey: {licence: BSD-3-Clause, bundle: false, reason: "Cache of our own backend services"}
   ghcr.io/cloudnative-pg/cloudnative-pg: {licence: Apache-2.0, bundle: false, reason: "Databases of our own backend services"}
   ghcr.io/cloudnative-pg/postgresql: {licence: PostgreSQL, bundle: false, reason: "Databases of our own backend services"}
@@ -60,6 +61,7 @@ charts:
 languages:
   Go:
     - docker.io/danielqsj/kafka-exporter
+    - docker.io/oliver006/redis_exporter
     - quay.io/argoproj/argocd
     - quay.io/argoproj/argo-rollouts
     - quay.io/jetstack/cert-manager-controller

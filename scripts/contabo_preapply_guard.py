@@ -274,6 +274,7 @@ R2_MAIN_BUCKETS = frozenset(
         "backups-pg",
         "log-archive",
         "backups-copy-locked",
+        "backups-pg-locked",
         "pulumi-state-backup",
         "key-escrow",
     }
@@ -290,6 +291,7 @@ R2_STACK_BUCKETS = {
 R2_BUCKET_LOCKS: dict[str, dict[str, Any]] = {
     "log-archive": {"type": "Age", "maxAgeSeconds": 400 * 86400},
     "backups-copy-locked": {"type": "Age", "maxAgeSeconds": 30 * 86400},
+    "backups-pg-locked": {"type": "Age", "maxAgeSeconds": 30 * 86400},
     "key-escrow": {"type": "Indefinite"},
 }
 R2_LOCK_RULE_ID = "whole-bucket"

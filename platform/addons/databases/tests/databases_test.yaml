@@ -273,7 +273,7 @@ tests:
     template: templates/tls-copy.yaml
     documentSelector: {path: kind, value: CronJob}
     asserts:
-      - equal: {path: spec.schedule, value: '4-59/10 * * * *'}
+      - equal: {path: spec.schedule, value: "3-59/10 * * * *"}
       - equal: {path: spec.concurrencyPolicy, value: Forbid}
       - equal: {path: spec.jobTemplate.spec.template.spec.serviceAccountName, value: tls-copy}
       - equal: {path: spec.jobTemplate.spec.template.spec.securityContext.runAsNonRoot, value: true}

@@ -31,10 +31,28 @@ secrets:
   acl: valkey-acl
   # Keys tls.crt, tls.key and ca.crt.
   tls: valkey-tls
+  # Key `password` of the user of the metrics, letters and digits only. Only with the exporter.
+  exporter: valkey-exporter
+# Metrics about memory and replicas for the add-on observability (docs/valkey.md, "Metrics").
+# A CronJob adds its user to the running servers, so switching it on restarts no store. image
+# repository, tag and digest equal the pin addons.valkey.
+exporter:
+  # Goes on together with `sealed.exporter`.
+  enabled: false
+  image:
+    repository: docker.io/oliver006/redis_exporter
+    tag: v1.100.0
+    digest: sha256:726d1dfe7f19aba7118541081a4991e367f6e6fda012756ab3cea3a3a9852ea9
 # What kubeseal prints for each key of `secrets.acl`: `platform` and every user of `users`.
 # It is not a secret. Empty: the add-on creates no Secret.
 sealed:
   acl: {}
+  # The same for the key `password` of `secrets.exporter`.
+  exporter: ""
+# A sealed value that is emptied by mistake takes no login away: Argo CD keeps the
+# SealedSecret, and with it the Secret, until a person deletes it.
+sealedAnnotations:
+  argocd.argoproj.io/sync-options: Prune=false,Delete=false
 # Copies the Secret `secrets.tls` from `cert-manager` into this namespace. Off: a person or
 # the operator of the cluster creates it.
 tlsCopy:
@@ -67,3 +85,9 @@ resources:
   sentinel:
     requests: {cpu: 10m, memory: 16Mi}
     limits: {memory: 64Mi}
+  exporter:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 64Mi}
+  exporterUser:
+    requests: {cpu: 10m, memory: 16Mi}
+    limits: {memory: 32Mi}

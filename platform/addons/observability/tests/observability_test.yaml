@@ -5,6 +5,7 @@ templates:
   - templates/kube-state-metrics.yaml
   - templates/kafka.yaml
   - templates/messaging.yaml
+  - templates/valkey.yaml
   - templates/metrics.yaml
   - templates/networkpolicy.yaml
   - templates/rbac.yaml
@@ -495,6 +496,49 @@ tests:
         documentSelector: {path: kind, value: Deployment}
       - lengthEqual: {path: 'spec.groups[0].rules', count: 6}
         template: templates/messaging.yaml
+  - it: the target valkey asks every pod of both stores and brings a Role there
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {targets: [{namespace: valkey, ports: [9121]}]}
+    asserts:
+      - lengthEqual: {path: spec.endpoints, count: 4}
+        template: templates/valkey.yaml
+        documentSelector: {path: kind, value: ServiceMonitor}
+      - equal: {path: 'spec.endpoints[3].params.target', value: ["rediss://valkey-history-1.valkey.svc.cluster.local:6379"]}
+        template: templates/valkey.yaml
+        documentSelector: {path: kind, value: ServiceMonitor}
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 5}
+        template: templates/valkey.yaml
+        documentSelector: {path: kind, value: PrometheusRule}
+      - containsDocument: {apiVersion: rbac.authorization.k8s.io/v1, kind: Role, name: observability-scrape, namespace: valkey, any: true}
+        template: templates/rbac.yaml
+  - it: a store with one pod has no alert about a replica
+    values: [../values.yaml, ../values-test.yaml]
+    set: {targets: [{namespace: valkey-test, ports: [9121]}]}
+    template: templates/valkey.yaml
+    documentSelector: {path: kind, value: PrometheusRule}
+    asserts:
+      - lengthEqual: {path: 'spec.groups[0].rules', count: 3}
+  - it: without the target valkey nothing asks the stores
+    values: [../values.yaml, ../values-prod.yaml]
+    template: templates/valkey.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: refuses the target valkey without its stores
+    values: [../values.yaml, ../values-prod.yaml]
+    set: {messaging: [], targets: [{namespace: valkey, ports: [9121]}]}
+    template: templates/valkey.yaml
+    asserts:
+      - failedTemplate: {errorMessage: the target valkey needs the stores valkey and valkey-history in messaging}
+  - it: one cluster has one Valkey
+    values: [../values.yaml, ../values-local.yaml]
+    set:
+      targets: [{namespace: valkey, ports: [9121]}, {namespace: valkey-test, ports: [9121]}]
+      messaging:
+        - {namespace: valkey, name: valkey, replicas: 1, minReady: 1}
+        - {namespace: valkey-test, name: valkey, replicas: 1, minReady: 1}
+    template: templates/metrics.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "targets must name one Valkey: a cluster runs valkey or valkey-test"}
   - it: the target kafka brings the metrics of its topics, their alerts and a Role there
     values: [../values.yaml, ../values-prod.yaml, ../../../../tests/fixtures/platform/observability/messaging-values.yaml]
     asserts:
