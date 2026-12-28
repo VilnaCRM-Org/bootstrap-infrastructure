@@ -137,6 +137,7 @@ def pin_problems(pins: list[dict[str, str]]) -> set[str]:
         values["plugin"]["image"],
         # Only a variable of the plugin names it, so PV020 does not see it.
         values["plugin"]["sidecarImage"],
+        values["tlsCopy"]["image"],
     ]
     refs = {f"{i['repository']}:{i['tag']}@{i['digest']}" for i in images}
     operator = values["cloudnative-pg"]["image"]
