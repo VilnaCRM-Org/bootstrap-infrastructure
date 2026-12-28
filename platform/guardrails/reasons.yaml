@@ -275,6 +275,10 @@ rbac:
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
+    object: Role/logs/sealed-secrets-unseal
+    allow: [secret-read]
+    reason: *unseal
+  - addon: sealed-secrets
     object: Role/valkey-test/sealed-secrets-unseal
     allow: [secret-read]
     reason: *unseal

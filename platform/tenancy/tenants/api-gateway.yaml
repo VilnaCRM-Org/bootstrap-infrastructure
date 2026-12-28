@@ -18,7 +18,6 @@ tenant:
   syntheticLoad:
     test: true
     prod: true
-  # Prod stays off until the launch there (docs/backend-launch.md).
   deploy:
     test: true
-    prod: false
+    prod: true

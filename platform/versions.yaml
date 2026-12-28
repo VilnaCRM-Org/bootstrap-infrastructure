@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:bd929f81ad1c5f3e2d2e374bc1bfc79195d65da4ba6c9fa54b6f8aac265643d4
+      digest: sha256:b90ba342804ed782a5a20980d1068c9b6f7809db7a194e5542b186bd31144b1e
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -474,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:42ca67adb86c22a0b505e73f0729f3e8083c09cafbbcd07fdeba81d15b558116
+      digest: sha256:6743a7ea4850c6630cccb1200c846e8c475ed589823126303c9d5e165582b2d3
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -535,7 +535,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:db611d744b05a6a494e261cf7f8ef4a11b1295da4c8665052064c3d05d29e9b6
+      digest: sha256:dd55e2d5084c1017e0a6e67b82e1c80a3a0730bddbcf5ff53e1f5bcdf02025df
     released: 2026-11-30
     adopted: 2026-12-27
     images:

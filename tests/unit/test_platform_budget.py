@@ -68,6 +68,7 @@ def test_a_cronjob_counts_with_its_pods(more: Any, pods: int) -> None:
         ("valkey", "test", "enabled=true"),
         ("kafka", "test", "exporter.enabled=true"),
         ("kafka", "prod", "exporter.enabled=true"),
+        ("databases", "prod", "restore.enabled=true"),
     ],
 )
 def test_the_stores_fit_their_share_when_all_is_on(
