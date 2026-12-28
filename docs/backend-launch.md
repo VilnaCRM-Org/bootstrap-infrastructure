@@ -83,15 +83,20 @@ Switch it on in this order:
    start. A value that was sealed before is opened as soon as the controller has the rights. Done in both environments.
 3. The owner seals each value and puts it into `secrets.<name>.encrypted` of
    `platform/addons/api-gateway-secrets/values-test.yaml`. `sealing-test.crt` is the public certificate of the controller
-   ([how to get it](platform-tree.md#switch-on-order)). The command reads the value from the standard input. End with Ctrl-D
-   twice and without Enter, or a line break becomes part of the password:
+   ([how to get it](platform-tree.md#switch-on-order)). Take the script of api-gateway-service, in an up-to-date checkout of
+   its `main`. It makes every password itself, checks the certificate and prints only sealed values:
 
    ```bash
-   kubeseal --raw --scope strict --cert sealing-test.crt --namespace api-gateway-secrets --name iam-valkey --from-file=/dev/stdin
+   scripts/service/seal-values.py --env test --cert sealing-test.crt
    ```
 
-   The two passwords of the database have a [command of their own](databases.md#owner-steps), because each has two forms.
-4. For prod the owner does step 3 with `values-prod.yaml` and the certificate of prod.
+   It prints 15 lines for test, and all of them belong together, because some passwords have two forms. **Never mix two runs.**
+   Four go into `deploy/chart/values-test.yaml` of api-gateway-service. Eleven go into this repository: eight into
+   `api-gateway-secrets`, two into `databases` (the present value of `gateway` is replaced) and one into `valkey`, each in its
+   `values-test.yaml`. Merge the eleven together with the switch in test (step 4 of
+   [the gateway in test](#the-gateway-in-test)): before it, Sealed Secrets may not open the eight.
+4. For prod the owner does step 3 with `--env prod`, the certificate of prod and `values-prod.yaml`. It prints two lines more,
+   for the login of the log store: one for `api-gateway-secrets`, one for `logs`.
 
 ## Rights at the Kubernetes API
 
@@ -290,6 +295,8 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    lists `api-gateway-test`. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
+   After the merge, **restart the three StatefulSets of Valkey in test one after the other**: Valkey reads the new login only when
+   it starts ([Secrets](valkey.md#secrets)). Until then no pod of the gateway becomes ready.
 5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
