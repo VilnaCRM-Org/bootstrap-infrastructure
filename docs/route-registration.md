@@ -1,15 +1,16 @@
 # Route registration
 
 How the routes of a service get into the API gateway (S7.7 of issue #307), and what the
-`api-gateway-service` repository must build for it. **Nothing here is switched on.**
+`api-gateway-service` repository must build for it. The platform admits the client in test and
+prod. user-service switches its Job on with a release of its own.
 
 | Part | Where | State |
 | --- | --- | --- |
 | The Job, after `setWeight: 100` | Library chart, [`routeRegister`](vilna-service-chart.md#route-registration-s77) | Ready, off |
 | Network: port 8081 of the gateway from the pods of the Job | `platform/tenancy`, class `gateway-control` | Active with the tenant of the gateway. The tenant of the service needs the class in `egress`; user-service has it |
-| Admission of the Job and its pod | `images.routes` in `platform/addons/admission-policies` | Ready, off: the list is empty |
+| Admission of the Job and its pod | `images.routes` in `platform/addons/admission-policies` | On in test and prod, for one image and one command |
 | Tenant of the gateway, its right to create `tokenreviews` and its way to the API server | [Backend launch](backend-launch.md) | On, with the [platform parts of the gateway](backend-launch.md#the-gateway-in-test), in test and prod |
-| The client, and the gateway that accepts the token (S16.7) | Repository `api-gateway-service` | Open |
+| The client `service route-register`, and the gateway that accepts the token (S16.7) | Repository `api-gateway-service` | Released |
 
 ## What the client must do
 
@@ -49,6 +50,10 @@ policy admits no Secret in this Job.
 
 ## Switch it on
 
+Steps 1 and 2 are done for test and prod in one change. Nothing uses the
+entry in prod until a release of user-service has the Job in its prod values, and such a release
+reaches prod only after it worked in test. So step 5 still holds for what runs.
+
 1. `api-gateway-service` publishes an image with the client, and the gateway runs in
    test.
 2. The owner agrees to the entry. In `platform/addons/admission-policies/values-test.yaml`:
@@ -58,11 +63,11 @@ policy admits no Secret in this Job.
      mode: Deny
      routes:
        images: [ghcr.io/vilnacrm-org/api-gateway-service@sha256:<digest>]
-       command: [<the command of the client>]
+       command: [/app/service, route-register]
    ```
 
-   Then write the new chart digest into `platform/versions.yaml`. Unit tests ask for
-   an empty list, so change them in the same pull request.
+   Then write the new chart digest into `platform/versions.yaml`. A unit test pins the entry,
+   so change it in the same pull request.
    Merge the first entry while no service has `routeRegister` on and no canary runs: for a moment
    the policy of the load may already leave these Jobs out when the new policy is not active yet.
 3. When the policy is synced, set `routeRegister` in the values of the service: the same image and
@@ -71,6 +76,11 @@ policy admits no Secret in this Job.
 4. Release the service twice, or register its first routes by hand: Argo Rollouts runs no steps
    for the first version.
 5. When it works in test, do steps 2 and 3 for prod.
+
+**A new release of the gateway does not need a new entry.** The digest is the version of the client,
+not of the running gateway: the services keep the listed client while the gateway moves on. A new
+entry is needed only when the client itself must change: the management API changes in a way that the
+old client does not understand, or the image has a vulnerability that matters for the Job.
 
 For a new image of the client add the new digest first, then move the services. Remove the old
 digest at least an hour after the last Job with it: a finished Job stays for an hour, and the policy also

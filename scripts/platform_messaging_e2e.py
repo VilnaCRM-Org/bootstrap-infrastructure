@@ -1107,6 +1107,14 @@ def run_cronjob(run: Run, name: str, number: int) -> str:
     return run.kube.run("logs", "-n", VALKEY, f"job/{job}")
 
 
+def pause_cronjob(run: Run, name: str, paused: bool) -> None:
+    """Stop or resume the schedule of a CronJob of Valkey; a Job that runs may end."""
+    patch = json.dumps({"spec": {"suspend": paused}})
+    run.kube.run("patch", "cronjob", "-n", VALKEY, name, "-p", patch)
+    active = ("get", "cronjob", "-n", VALKEY, name, "-o", "jsonpath={.status.active}")
+    wait_for(run, f"the end of {name}", lambda: not run.kube.run(*active).strip(), 430)
+
+
 def valkey_login_drill(run: Run) -> None:
     """A Job gives the running cache and its Sentinels the login of the gateway."""
     sentinels = [f"valkey-sentinel-{i}" for i in (0, 1, 2)]
@@ -1121,6 +1129,8 @@ def valkey_login_drill(run: Run) -> None:
     patch = json.dumps({"stringData": {"_sealed": mark}})
     run.kube.run("patch", "secret", "-n", VALKEY, "valkey-acl", "-p", patch)
     service = "api-gateway-service"
+    # A scheduled run would give the login back before the first run of the drill.
+    pause_cronjob(run, "gateway-login", True)
     for pod, port in ports.items():
         script = (
             'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert '
@@ -1132,6 +1142,7 @@ def valkey_login_drill(run: Run) -> None:
     first, second = (run_cronjob(run, "gateway-login", number) for number in (1, 2))
     expect(first.count(": changed") == len(ports), f"the first run: {first}")
     expect(second.count(": no change") == len(ports), f"the second run: {second}")
+    pause_cronjob(run, "gateway-login", False)
     for pod, port in ports.items():
         text = ask(run, service, pod, "ping", port)
         expect(text == "PONG", f"{pod}: the login does not work: {text}")

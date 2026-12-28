@@ -3562,17 +3562,18 @@ def test_public_hosts_without_a_backend_are_ready_but_in_no_stack_file() -> None
         text = (root / f"Pulumi.{name}.yaml").read_text(encoding="utf-8")
         zone = yaml.safe_load(text)["config"]["contabo-clusters:zeroTrust"]
         assert not set(zone["publicHosts"]["hosts"]) & set(later)
-        # Prepared and off: the login of the host api in test, and none in prod.
+        # The login of the host api comes first in test, and prod has none.
         login = zone["publicHosts"].get("apiLogin")
         assert login == (
             None
             if name == "main"
             else {
-                "enabled": False,
+                "enabled": True,
                 "teamDomain": zone["statusPage"]["teamDomain"],
             }
         )
-        assert guard.parse_stack_config(text, name).api_access_team is None
+        team = guard.parse_stack_config(text, name).api_access_team
+        assert (team is None) == (name == "main")
 
 
 API_TEAM = "example-team.cloudflareaccess.com"

@@ -130,6 +130,7 @@ def test_pyproject_declares_quality_tooling_contracts() -> None:
         "_flag_file",
         "_flag_kill_shape",
         "_flag_rules",
+        "_gateway_probe",
         "_json_schema",
         "_holds",
         "_release_change",
