@@ -2,10 +2,13 @@
 
 For package 6 of the [plan](plan.md). The branch has the add-on `platform/addons/logs`, its project, the proxy for prod, the rule
 in PT017 that `gateway.enabled` is never on in prod, the tests and [the runbook](../../docs/edge-and-logs.md#turn-on-the-log-store).
-The parts below are **not** in it: files of package 6, and two exceptions that need a yes of the owner. Until step 2 is applied, the
+The parts below are **not** in it: files of package 6, and two exceptions that the owner has approved. Until step 2 is applied, the
 checks of the tree fail on this branch, because an add-on without a pin is refused.
 
-## Needs a yes of the owner
+## Approved by the owner
+
+The owner approved both exceptions on 2026-12-28, in the session that wrote this file. Steps 1 and 2 may be applied; the pull
+requests still need the usual review and the merge by the owner.
 
 1. **PT014 lets the namespace `logs` have the Pod Security level `privileged`** (step 1). The collector mounts three directories
    of the node, and also `baseline` refuses that: a server dry run on k3s 1.34 named `hostPath volumes`. Every other
