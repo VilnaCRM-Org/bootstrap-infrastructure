@@ -63,6 +63,7 @@ FORMS = (
     "mask word: a password with a sign that ends other values",
     "mask word: a password with a backslash",
     "mask a key that comes twice",
+    "mask the message of an exception about a token, and keep its class",
     "mask the result of a call, also when its name is kept elsewhere",
     "keep the stack trace of a PHP error about a token",
     "keep the name of a Secret that Kubernetes does not find",
@@ -120,6 +121,8 @@ def test_the_records_run_in_ci_with_the_configuration_that_is_deployed() -> None
     files = "/logs/files/collect.yaml /logs/files/archive.yaml"
     assert f"test {files} /logs/tests/vector.yaml /masking.json" in target
     assert f"python3 ./{RECORDS.relative_to(ROOT)} > " in target
+    # The rules before these, on the same lines: nothing that they hid may come out.
+    assert "\tpython3 ./tests/docker/logs/masking_compare.py\n" in target + "\n"
     tenancy = makefile.split("\ntest-platform-tenancy:")[1].split("\n\n")[0]
     for name in ("logs", "logs-split", "logs-reader"):
         assert f"$(MAKE) test-platform-{name}\n" in tenancy

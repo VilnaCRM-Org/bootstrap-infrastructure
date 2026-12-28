@@ -183,6 +183,7 @@ test-platform-tree: ## Check the platform tree offline (PT001-PT014, PT017), siz
 test-platform-logs: ## Run the pipeline and the alerts of the add-on logs in Vector and vmalert-tool, without a network.
 	mkdir -p $(OBSERVABILITY_RULES)
 	python3 ./tests/docker/logs/masking_cases.py > $(OBSERVABILITY_RULES)/masking.json
+	python3 ./tests/docker/logs/masking_compare.py
 	docker run --rm --network none -e VECTOR_NODE_NAME=node-test -v "$(CURDIR)/$(PLATFORM_LOGS):/logs:ro" \
 		-v "$(CURDIR)/$(OBSERVABILITY_RULES)/masking.json:/masking.json:ro" \
 		$(VECTOR_IMAGE) test /logs/files/collect.yaml /logs/files/archive.yaml /logs/tests/vector.yaml /masking.json

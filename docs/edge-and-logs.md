@@ -237,10 +237,11 @@ the key.
   and also in JSON inside a text. In a text everything behind the name goes, up to the end of the line, as soon as a sign such as `=`, `:`, `(` or a quote, or a
   flag with a value, follows it. So put the useful text **before** a name such as `token` or `session`, or into a field of its own.
 - Four forms with such a name stay, because an incident needs them and they hold no value: a place in the source (`token.rs:42`), a frame of a stack trace
-  without arguments, the class of an exception, and the name of a Secret in a message of Kubernetes. A sentence without a sign (`the token is expired`) stays too.
+  without arguments, the namespaces before a PHP class, and the name of a Secret in a message of Kubernetes. A sentence without a sign (`the token is expired`)
+  stays too. The message behind `InvalidTokenException:` goes, and the class stays.
 - The fields of a line that went through these rules are in the order of the alphabet.
-- 6000 random lines with secrets in changing signs, quotes and up to three levels of escapes go through the running collector
-  (`make test-platform-logs-split`), and none may bring its secret out. The seed is fixed, so a failure can be repeated.
+- 6000 random lines with secrets in changing signs, quotes and up to three levels of escapes go through the rules, and none may bring its secret out. The seed is
+  fixed, so a failure can be repeated. `tests/docker/logs/masking_compare.py` also runs the rules that were live before on the same lines: what they hid must stay hidden.
 - `mask` is the version of these rules. After a new rule raise it in `files/collect.yaml` and `files/reader.yaml`: lines from before stay in the store until they
   expire, but no [reader](kube-access.md#logs) sees them.
 - Two copies on the node itself are not filtered: the files of the containers under

@@ -29,6 +29,7 @@ ARGON = "$".join(("", "argon2id", "v=19", "m=65536,t=2,p=1", "MARK", "MARK"))
 BCRYPT = "$".join(("", "2y", "12", "MARK" * 3))
 FAILED = "query failed"
 KEY_MARK = "[key]"
+SECRET_MARK = "[secret]"
 HOST = "x.test"
 MASKS = ("secret", "hash", "token", "phone", "mail", "key")
 
@@ -154,14 +155,14 @@ HEADERS = [
     {"name": "Authorization", "value": "MARK"},
     {"name": "set-cookie", "value": 'a=MARK; b="MARK"'},
 ]
-PHP_ERROR = (
-    r"Uncaught PHP Exception App\User\Exception\InvalidTokenException: "
-    '"Token expired" at /srv/app/src/ConfirmTokenCommandHandler.php line 42\n'
-    r"#0 /srv/app/src/CommandBus.php(33): App\User\PasswordHasher->hash()"
-    "\n#1 /srv/app/vendor/MessageBus.php(70): "
-    r"Symfony\Messenger\Envelope->last()"
-    "\n#2 {main}"
-)
+PHP_ERROR = {
+    "class": "App\\User\\Token\\InvalidTokenException",
+    "message": "Refresh token is expired",
+    "file": "/srv/app/src/ConfirmTokenCommandHandler.php:42",
+    "trace": "#0 /srv/app/src/CommandBus.php(33): App\\User\\PasswordHasher->hash()\n"
+    "#1 /srv/app/vendor/MessageBus.php(70): Symfony\\Messenger\\Envelope->last()\n"
+    "#2 {main}",
+}
 LINES: tuple[Line, ...] = (
     (
         "mask header list: names and values",
@@ -285,15 +286,15 @@ LINES: tuple[Line, ...] = (
     # The rest of a line behind a name goes, except these forms that name no value.
     (
         "keep the stack trace of a PHP error about a token",
-        json.dumps({"message": PHP_ERROR, "level": 500}),
-        ["[secret]"],
-        ["InvalidTokenException", "Token expired", "CommandBus.php(33)", "->hash()"]
-        + ["ConfirmTokenCommandHandler.php line 42", "Envelope->last()"],
+        json.dumps({"level": 500, "context": {"exception": PHP_ERROR}}),
+        [SECRET_MARK],
+        ["InvalidTokenException", "expired", "CommandBus.php(33)", "->hash()"]
+        + ["ConfirmTokenCommandHandler.php:42", "Envelope->last()"],
     ),
     (
         "keep the name of a Secret that Kubernetes does not find",
         'MountVolume failed: secret "pg-server-tls" not found (retry 3)',
-        ["[secret]"],
+        [SECRET_MARK],
         ["pg-server-tls", "not found (retry 3)"],
     ),
     (
@@ -306,7 +307,13 @@ LINES: tuple[Line, ...] = (
         "mask the result of a call, also when its name is kept elsewhere",
         "User::getPassword() = MARK",
         ["MARK"],
-        ["[secret]"],
+        [SECRET_MARK],
+    ),
+    (
+        "mask the message of an exception about a token, and keep its class",
+        "Uncaught App\\User\\InvalidTokenException: MARK",
+        ["MARK"],
+        ["InvalidTokenException [secret]"],
     ),
     (
         "mask a key that comes twice",
@@ -372,6 +379,16 @@ WAYS = (
     "signing_key=x&MARK",
     json.dumps({"body": json.dumps({"password": 'x"MARK'})}),
     "INFO " + json.dumps({"body": json.dumps({"password": 'x"MARK'})}),
+    "ALTER USER x PASSWORD E'MARK'",
+    "ALTER USER x PASSWORD U&'MARK'",
+    '{"password=MARK":""}',
+    '{"body":{"a=1&token=MARK":1}}',
+    "App\\token=MARK",
+    "InvalidTokenException: MARK",
+    "db_pass1=MARK",
+    "user_passcode: MARK",
+    "userSid=MARK",
+    "\x1b[3mpass\x1b[0m=MARK",
 )
 # Every name of a secret goes through every form.
 NAMES = (
@@ -438,7 +455,7 @@ DECISION = {
 
 # Pieces for random lines. None of them, in any order, may bring MARK out.
 BEFORE = ("", "x ", "ERROR [n=1] ", "\\n", "\\\\t", "a\\r\\n", '"', '\\"', "{", "db.")
-BEFORE += ("X_", "(")
+BEFORE += ("X_", "(", "App\\", "\\", "user", "my-", "\x1b[3m", "\\u001b[0m")
 BETWEEN = ("=", ": ", ":", " = ", " => ", "] => ", '"]=>', " -> ", "->", " | ")
 BETWEEN += ("|", "/")
 BETWEEN += ("%3D", " is: ", " was = ", "\\n: ", "\\t=", "(", "[", "<", "{", "&", ",")
@@ -446,6 +463,8 @@ BETWEEN += (";", " : ")
 WRAPS = ("{}", "Some({})", 'Secret("{}")', 'string(4) "{}"', "[{}", "<{}>", '\\"{}\\"')
 WRAPS += ("'{}'", "`{}`", "$${}$$", "E'{}'", "&{}", 'Ok(Some("{}"))')
 WRAPS += (" \\n {}", "b'{}'")
+# The text forms of SQL and of some languages, right behind a name.
+PREFIXED = (" E'{}'", " U&'{}'", " N'{}'", " b'{}'", ' X"{}"', " $${}$$", ' "{}"')
 SIGNS = ("", " ", "|", "&", ";", ",", "}", ")", "]", '"', "'", "\\", "\\n", ": ", "=")
 SIGNS += (".", "!", "#")
 TAILS = ("", " done", ", n=7", "; x: MARK", '", "n": 7}', "\\nMARK", " token MARK")
@@ -465,6 +484,8 @@ def shaped(rng: random.Random, name: str, value: str) -> Any:
             ["x", name, held, value],
             {"args": ["run", f"--{name}", value]},
             {"msg": f"{name}={value}"},
+            {f"{name}={value}": held},
+            {"a": [{f"x=1&{name}={value}": 1}]},
         ]
     )
 
@@ -478,12 +499,33 @@ def random_lines(count: int = 6000) -> list[str]:
         value = "".join(rng.choice(["MARK", "x", *SIGNS]) for _ in range(4)) + "MARK"
         text = rng.choice(BEFORE) + name + rng.choice(BETWEEN)
         text += rng.choice(WRAPS).format(value) + rng.choice(TAILS)
+        if number % 5 == 0:
+            text = rng.choice(BEFORE) + name + rng.choice(PREFIXED).format(value)
         flag = f"run --{name} {rng.choice(WRAPS).format(value)}{rng.choice(TAILS)}"
         document = rng.choice([shaped(rng, name, value), {"msg": text}, [text], flag])
         for _ in range(rng.randrange(4)):
             document = {rng.choice(["body", "msg", "n"]): json.dumps(document)}
         inner = document if isinstance(document, str) else json.dumps(document)
         found.append([text, inner, f"INFO got {inner}"][number % 3])
+    return found
+
+
+def related(count: int = 3000) -> list[str]:
+    """Names of secrets with other letters and digits around them.
+
+    Nobody can list every such name, so these lines are only compared: what the rules
+    before hid must stay hidden (masking_compare.py).
+    """
+    rng = random.Random(994)  # nosec B311 - made-up lines
+    letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789__--"
+    found = []
+    for _ in range(count):
+        front, back = (
+            "".join(rng.choice(letters) for _ in range(rng.randrange(4)))
+            for _ in range(2)
+        )
+        name = rng.choice([str.lower, str.upper, str])(rng.choice(NAMES))
+        found.append(rng.choice(FORMS).format(front + name + back))
     return found
 
 
