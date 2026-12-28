@@ -642,7 +642,7 @@ addons:
       path: platform/addons/release-report
       upstream: false
       version: 0.1.0
-      digest: sha256:da7b51a2cde854360e0b1f930ec37a2df3391fcc69377a8434232516cae89186
+      digest: sha256:22afbcce5f9971ecc42120636704718ff6499762b23ad0f73250265deb8e4976
     released: 2026-11-15
     adopted: 2026-12-27
     images:

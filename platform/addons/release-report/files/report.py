@@ -22,7 +22,7 @@ SECRETS = Path("/var/run/secrets/release-report")
 # The folder that the server publishes, and the path of a report in it.
 PUBLIC = Path("/report")
 REPORT = "platform/release/{service}.json"
-# Touched in every round, also in one without an answer: the probes of the pod read its age.
+# Touched in every round, also in one without an answer. The probes read its age.
 ALIVE = ".alive"
 SCHEMA = 1
 TIMEOUT_SECONDS = 5
