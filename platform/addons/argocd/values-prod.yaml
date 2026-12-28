@@ -3,7 +3,7 @@ argo-cd:
   metricsReader:
     enabled: true
   releaseReport:
-    applications: [user-service-prod]
+    applications: [user-service-prod, api-gateway-prod]
   controller:
     replicas: 1
   repoServer:

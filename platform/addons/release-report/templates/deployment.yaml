@@ -36,7 +36,7 @@ spec:
           command: [python3, -I, -B, /app/report.py]
           env:
             - name: REPORT_SERVICES
-              value: {{ join " " .Values.services | quote }}
+              value: {{ include "release-report.services" . | quote }}
             - name: REPORT_ENVIRONMENT
               value: {{ .Values.environment | quote }}
             - name: REPORT_INTERVAL_SECONDS

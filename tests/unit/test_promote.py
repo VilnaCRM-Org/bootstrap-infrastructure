@@ -463,8 +463,8 @@ def dark(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
             raise probe.StateError("no report")
         return set(world.serves.split())
 
-    def check_route(root: Path, env: str) -> None:
-        assert (root, env) == (world.root, "test")
+    def check_route(root: Path, service: str, env: str) -> None:
+        assert (root, service, env) == (world.root, "user-service", "test")
 
     monkeypatch.setattr(pm, "running", running)
     monkeypatch.setattr(pm, "check_route", check_route)
@@ -541,6 +541,20 @@ def test_a_site_that_is_down_fails_the_run_whatever_prod_had(world: World) -> No
     world.serves = None
     assert world.run() == 1
     assert f"test does not serve {C3}" in world.text
+
+
+def test_every_service_has_the_gate_of_its_own_chart(
+    dark: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert set(dg.GAPS) == set(pm.REPORTED)
+    assert dg.GAPS == {
+        "user-service": dg.dark_gap,
+        "api-gateway-service": dg.library_gap,
+    }
+    # The same chart, read by the gate of the gateway, does not pass.
+    monkeypatch.setitem(dg.GAPS, "user-service", dg.library_gap)
+    assert soaked(dark) is None
+    assert "the chart does not pin vilna-service" in dark.text
 
 
 def test_a_site_needs_no_availability_record(world: World) -> None:

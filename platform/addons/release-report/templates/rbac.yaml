@@ -16,10 +16,8 @@ subjects:
     name: traefik
     namespace: {{ .Values.gateway.namespace | quote }}
 {{- range $service := .Values.services }}
-{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $service) }}
-{{- fail (printf "services: %q is no name of a service" $service) }}
-{{- end }}
-{{- $namespace := ternary $service (printf "%s-test" $service) (eq $.Values.environment "prod") }}
+{{- $tenant := include "release-report.tenant" (list $ $service) }}
+{{- $namespace := ternary $tenant (printf "%s-test" $tenant) (eq $.Values.environment "prod") }}
 ---
 # Read-only: the pods and nothing else. A change here must also change
 # platform/rbac/release-report.yaml (PT015). The right to read the state of the deployment
