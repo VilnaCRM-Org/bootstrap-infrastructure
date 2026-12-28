@@ -215,7 +215,8 @@ metadata:
   labels:
     {{- $userLabels | nindent 4 }}
 spec:
-  schedule: "*/10 * * * *"
+  # Apart from tls-copy and the Jobs that start every 5 minutes.
+  schedule: "8-59/10 * * * *"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
   successfulJobsHistoryLimit: 1

@@ -675,7 +675,7 @@ addons:
       path: platform/addons/kafka
       upstream: false
       version: 0.1.0
-      digest: sha256:feeb3a4462f2d9160fb9726629a2ef0ff135eef8f4e9796149f53311e77a8a37
+      digest: sha256:06e65180fb674296d3f576d1a48db9a7682ca048c7f31d5204c32f99b3633790
     released: 2026-10-20
     adopted: 2026-12-23
     images:
@@ -694,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:ef06707437ac9aadfd07cb6a5f2195eb77eaa7e3da7a973d5f129de994daa0a0
+      digest: sha256:16ac05068e7b32b726cccfab037156a5390c266605297c7bbfe2bc2256fea38c
     released: 2026-12-13
     adopted: 2026-12-27
     images:
@@ -736,7 +736,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:466a75fa110bf53d3f9bd1cea3aa1c342a87b2be21f500185460201d5ba74629
+      digest: sha256:1b768088c5fe043db87ee43fc4d3e0723c1e98eabbd8e2ba8a857849fe646472
     released: 2026-12-09
     adopted: 2026-12-27
     images:

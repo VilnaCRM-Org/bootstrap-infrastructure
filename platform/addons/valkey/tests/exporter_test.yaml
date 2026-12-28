@@ -53,6 +53,7 @@ tests:
             - secret: {name: valkey-exporter, items: [{key: password, path: exporter/password}]}
             - secret: {name: valkey-tls, items: [{key: ca.crt, path: ca/ca.crt}]}
       - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.schedule, value: "8-59/10 * * * *"}
       - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
   - it: refuses an exporter without a digest
     set: {exporter.image.digest: ""}

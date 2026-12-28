@@ -15,7 +15,7 @@ backupCopy:
   # The snapshots of etcd are copied by .github/workflows/backup-copy.yml: a token that
   # reads them must not be in the cluster, because they hold every Secret.
   buckets:
-    backups-pg: {schedule: "13,43 * * * *"}
+    backups-pg: {schedule: "27,57 * * * *"}
   # The largest object, 5 GiB, lies here for a moment.
   scratch: 6Gi
   # Sealed for the namespace and the Secret `backup-copy` (docs/backup-copy.md, "Owner
