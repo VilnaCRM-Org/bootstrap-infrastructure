@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import subprocess
 import sys
@@ -109,18 +110,63 @@ def test_stateful_objects_need_both_keep_options(
 # ------------------------------------------------------------ the whole command
 
 
-class Runner:
-    """Stands in for helm and trivy."""
+def good_workload() -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return a Deployment that lacks nothing, and its PodDisruptionBudget."""
+    chosen = {"matchLabels": {"app": "good"}}
+    app = {
+        "name": "app",
+        "securityContext": {"runAsNonRoot": True},
+        "readinessProbe": {"tcpSocket": {"port": 1}},
+        "livenessProbe": {"tcpSocket": {"port": 1}},
+        "resources": {
+            "requests": {"cpu": "10m", "memory": "64Mi"},
+            "limits": {"cpu": "1", "memory": "64Mi"},
+        },
+    }
+    pod = {
+        "containers": [app],
+        "automountServiceAccountToken": False,
+        "topologySpreadConstraints": [
+            {"topologyKey": "kubernetes.io/hostname", "labelSelector": chosen}
+        ],
+    }
+    template = {"metadata": {"labels": {"app": "good"}}, "spec": pod}
+    limits = {"selector": copy.deepcopy(chosen), "maxUnavailable": 1}
+    return (
+        obj(
+            "apps/v1", "Deployment", "good", spec={"replicas": 2, "template": template}
+        ),
+        obj("policy/v1", "PodDisruptionBudget", "good", spec=limits),
+    )
 
-    def __init__(self, docs: list[dict[str, Any]], ids: tuple[str, ...] = ()) -> None:
-        self.docs, self.ids, self.skip = docs, ids, False
+
+class Runner:
+    """Stands in for helm and trivy. ``prod`` replaces what only prod renders."""
+
+    def __init__(
+        self,
+        docs: list[dict[str, Any]],
+        ids: tuple[str, ...] = (),
+        *,
+        prod: list[dict[str, Any]] | None = None,
+        alone: bool = False,
+    ) -> None:
+        self.ids, self.skip = ids, False
+        # Every add-on needs a workload.
+        more = [] if alone else [*good_workload()]
+        self.docs = [*docs, *more]
+        self.prod = self.docs if prod is None else [*prod, *more]
 
     def __call__(self, argv: list[str], **_kwargs: Any) -> Any:
         if argv[1] == "template":
-            return subprocess.CompletedProcess(argv, 0, yaml.safe_dump_all(self.docs))
+            is_prod = any(item.endswith("values-prod.yaml") for item in argv)
+            docs = copy.deepcopy(self.prod if is_prod else self.docs)
+            return subprocess.CompletedProcess(argv, 0, yaml.safe_dump_all(docs))
         failed = [{"ID": item} for item in self.ids]
-        results = [{"Target": "test/demo.yaml", "Misconfigurations": failed}]
-        results.append({"Target": "prod/demo.yaml"})
+        results = [
+            {"Target": f"{env}/demo.yaml", "Misconfigurations": failed}
+            for env in gr.ENVIRONMENTS
+        ]
         text = json.dumps({"Results": None if self.skip else results})
         return subprocess.CompletedProcess(argv, 0, text)
 
@@ -165,7 +211,7 @@ def test_a_new_wildcard_cluster_role_fails(repo: Path, capsys: Capture) -> None:
     assert run(repo, Runner([bad])) == 1
     lines = capsys.readouterr().err.splitlines()
     assert [line.split(": ", 2)[1:] for line in lines] == [
-        ["ClusterRole/demo", f"{risk} without a recorded reason"]
+        ["ClusterRole/demo", f"{risk} without a recorded reason (test, prod)"]
         for risk in ("cluster-wide", "secret-read", "wildcard")
     ]
     assert all(line.startswith("GR001 platform/addons/demo") for line in lines)
@@ -211,10 +257,10 @@ def test_a_workload_without_a_property_fails(repo: Path, capsys: Capture) -> Non
     assert run(repo, runner) == 1
     assert capsys.readouterr().err.splitlines() == [
         "GR006 platform/addons/demo workloads: Deployment/x: liveness:app"
-        " without a recorded reason",
+        " without a recorded reason (test, prod)",
         # Only prod has more than one node.
         "GR007 platform/addons/demo workloads: Deployment/x: single-replica"
-        " without a recorded reason",
+        " without a recorded reason (prod)",
     ]
     entry = {"addon": "demo", "object": "Deployment/*", "reason": REASON}
     reasons(repo, workloads=[entry | {"allow": ["liveness:app", "single-replica"]}])
@@ -224,6 +270,109 @@ def test_a_workload_without_a_property_fails(repo: Path, capsys: Capture) -> Non
     reasons(repo, workloads=[entry | {"allow": more}])
     assert run(repo, runner) == 1
     assert capsys.readouterr().err.startswith("GR005 ")
+
+
+@pytest.mark.parametrize(
+    ("break_it", "risk"),
+    [
+        (
+            lambda pod, _: pod["containers"][0]["resources"]["limits"].pop("cpu"),
+            "GR006: cpu-limit:app",
+        ),
+        (
+            lambda pod, _: pod["containers"][0]["resources"].update(
+                limits={"cpu": "0", "memory": "64Mi"}
+            ),
+            "GR006: cpu-limit:app",
+        ),
+        (
+            lambda pod, _: pod["containers"][0]["resources"].update(
+                limits={"cpu": "1"}
+            ),
+            "GR006: memory-limit:app",
+        ),
+        (
+            lambda _, budget: budget["selector"]["matchLabels"].clear(),
+            "GR007: no-budget",
+        ),
+        (lambda _, budget: budget.update(maxUnavailable=0), "GR007: bad-budget"),
+        (lambda pod, _: pod.pop("topologySpreadConstraints"), "GR007: no-spread"),
+        (
+            lambda pod, _: pod["topologySpreadConstraints"][0].update(
+                labelSelector={"matchLabels": {"app": "typo"}}
+            ),
+            "GR007: no-spread",
+        ),
+        (lambda pod, _: pod["containers"].clear(), "GR006: no-containers"),
+    ],
+)
+def test_the_command_refuses_a_good_workload_that_loses_one_property(
+    repo: Path, capsys: Capture, break_it: Any, risk: str
+) -> None:
+    app, budget = good_workload()
+    break_it(app["spec"]["template"]["spec"], budget["spec"])
+    assert run(repo, Runner([app, budget], alone=True)) == 1
+    (line,) = capsys.readouterr().err.splitlines()
+    rule, name = risk.split(": ")
+    assert line.startswith(f"{rule} ")
+    assert f"Deployment/good: {name} without a recorded reason (" in line
+
+
+def test_the_command_refuses_a_render_without_a_workload(
+    repo: Path, capsys: Capture
+) -> None:
+    config = obj("v1", "ConfigMap")
+    good = [*good_workload()]
+    where = "GR006 platform/addons/demo workloads: renders no workload in"
+    for runner, envs in (
+        (Runner([config], alone=True), ["prod", "test"]),
+        (Runner(good, prod=[config], alone=True), ["prod"]),
+        (Runner([config], prod=good, alone=True), ["test"]),
+        (Runner([], alone=True), ["prod", "test"]),
+    ):
+        assert run(repo, runner) == 1
+        lines = capsys.readouterr().err.splitlines()
+        expected = [f"{where} {env}, so nothing here was checked" for env in envs]
+        assert lines == expected
+
+
+def test_an_add_on_without_workloads_is_named_and_keeps_none(
+    repo: Path, capsys: Capture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gr, "NO_WORKLOADS", frozenset({"demo"}))
+    assert run(repo, Runner([obj("v1", "ConfigMap")], alone=True)) == 0
+    assert run(repo, Runner([])) == 1
+    assert "take it out of NO_WORKLOADS" in capsys.readouterr().err
+
+
+def test_a_reason_for_test_does_not_hide_a_gap_in_prod(
+    repo: Path, capsys: Capture
+) -> None:
+    app, budget = good_workload()
+    bare = copy.deepcopy(app)
+    del bare["spec"]["template"]["spec"]["containers"][0]["livenessProbe"]
+    entry = {"addon": "demo", "object": "Deployment/good", "reason": REASON}
+    entry |= {"allow": ["liveness:app"]}
+    only_test = Runner([bare, budget], prod=[app, budget], alone=True)
+    both = Runner([bare, budget], alone=True)
+
+    # A reason that only test needs has to say so ...
+    reasons(repo, workloads=[entry])
+    assert run(repo, both) == 0
+    assert run(repo, only_test) == 1
+    assert "only test needs this reason: add `env: test`" in capsys.readouterr().err
+    # ... and then it covers no other environment.
+    reasons(repo, workloads=[entry | {"env": "test"}])
+    assert run(repo, only_test) == 0
+    assert run(repo, both) == 1
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.endswith("liveness:app without a recorded reason (prod)")
+    # One entry for each environment is fine, and a word that is none is not.
+    reasons(repo, workloads=[entry | {"env": env} for env in ("test", "prod")])
+    assert run(repo, both) == 0
+    reasons(repo, workloads=[entry | {"env": "production"}])
+    assert run(repo, both) == 1
+    assert "env is one of test, prod, or not there" in capsys.readouterr().err
 
 
 def test_a_critical_finding_fails(repo: Path, capsys: Capture) -> None:

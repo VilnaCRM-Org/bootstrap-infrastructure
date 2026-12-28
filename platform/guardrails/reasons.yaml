@@ -97,6 +97,7 @@ rbac:
       (docs/release-report.md). It reads no Secret and writes nothing.
   - addon: argocd
     object: RoleBinding/status-page-reader
+    env: test
     allow:
       - binds:Role/status-page-reader:ServiceAccount/status-page/status-page
     reason: The status page reads the state of the Applications (docs/status-page.md).
@@ -180,6 +181,7 @@ rbac:
       Secret.
   - addon: edge
     object: ClusterRole/edge-traefik-test
+    env: test
     allow: [cluster-wide, secret-read]
     reason: &traefik >-
       Applies only in a namespace whose owner binds it (docs/edge.md). Traefik loads no
@@ -252,6 +254,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/core-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -260,6 +263,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/notification-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -268,10 +272,12 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/user-service-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
     object: Role/kafka-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -280,6 +286,7 @@ rbac:
     reason: *unseal
   - addon: sealed-secrets
     object: Role/valkey-test/sealed-secrets-unseal
+    env: test
     allow: [secret-read]
     reason: *unseal
   - addon: sealed-secrets
@@ -500,6 +507,7 @@ workloads:
     reason: *stores
   - addon: kafka
     object: StatefulSet/kafka-test/kafka
+    env: test
     allow: [cpu-limit:kafka]
     reason: *stores
   - addon: valkey
