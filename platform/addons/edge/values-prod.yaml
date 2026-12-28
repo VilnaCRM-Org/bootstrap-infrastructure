@@ -39,6 +39,10 @@ traefik:
   podDisruptionBudget:
     enabled: true
     minAvailable: 1
+  # A lost server is given up after 30 seconds instead of 300 (S29.3, docs/runbooks/node-loss.md).
+  tolerations:
+    - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
+    - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30}
   affinity:
     podAntiAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:

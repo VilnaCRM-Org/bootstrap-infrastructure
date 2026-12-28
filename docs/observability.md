@@ -295,6 +295,15 @@ messaging:
   - {namespace: valkey, name: valkey-history, replicas: 2, minReady: 1}
 ```
 
+The target `{namespace: kafka, ports: [9308]}` (`kafka-test` in test) reads the
+[exporter](kafka.md#alerts) of the add-on kafka and adds two alerts. vmagent needs the Role
+`observability-scrape` there, which also belongs into `platform/rbac/observability.yaml`.
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `KafkaUnderReplicatedPartitions` | A partition has too few replicas in sync for 10 minutes | warning |
+| `MetricsSourceMissing`, job `kafka-exporter` | No topic is measured for 15 minutes | warning |
+
 ### Certificates
 
 The group `certificates` and the ServiceMonitor of cert-manager exist only while `targets` has
@@ -431,7 +440,7 @@ it is off, a canary of a quiet site pauses.
 Perses shows three kinds of dashboards from `platform/addons/observability/dashboards`: the
 platform, the edge, and one for each entry of `services` and of `workloads`. They are on in test and in
 prod. Git is the only place to change one: Perses refuses every write, and its data is an empty
-volume. There is no dashboard for databases, Kafka or cost yet, because nothing reports those.
+volume. There is no dashboard for databases, Kafka or cost yet.
 
 No address leads to Perses, and its NetworkPolicy admits nobody. With kube credentials:
 

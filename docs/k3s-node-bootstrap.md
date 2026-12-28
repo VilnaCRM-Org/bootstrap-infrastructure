@@ -501,15 +501,12 @@ and fixture evidence.
   it in its log, passes it as `--repo-revision` (first boot clones that exact
   revision) and the `apply-report` comment shows it as `revision=`.
 
-## Upgrade seam (system-upgrade-controller)
+## Upgrade seam
 
-Until that controller exists, upgrades go by hand: [Upgrade k3s](runbooks/k3s-upgrade.md).
+Upgrades go by hand: [Upgrade k3s](runbooks/k3s-upgrade.md). There is no upgrade controller; the owner accepted that on 2026-12-26.
 
-`pulumi/clusters/k3s-pin.json` is the only version source. A later
-system-upgrade-controller Plan reads it, so every upgrade is a pin bump and a
-later join uses the same pin. RI016 refuses a join unless the pin equals the
-`k3sVersion` of the newest verified done report of every verified peer. After a
-pin bump and a controller upgrade those reports still show the old version, so
-RI016 refuses joins until the controller story writes an upgrade record that
-RI016 reads, or relaxes RI016 to "pin >= newest report version and the cluster
-upgraded".
+`pulumi/clusters/k3s-pin.json` is the only version source, so every upgrade is a pin bump and a
+later join uses the same pin. RI016 refuses a join unless the pin equals the k3s
+version of every verified peer. That is the `k3sVersion` of its newest verified
+done report, or a newer version whose `prod.done` stands in
+[the record of upgrades](k3s-upgrades.md): an upgrade writes no done report.
