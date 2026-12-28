@@ -25,6 +25,7 @@ tests:
         documentSelector: {path: metadata.namespace, value: user-service-test}
   - it: prod seals six Secrets for itself and one copy for user-service
     values: [../values.yaml, ../values-prod.yaml]
+    set: {databases.gateway.runtime.encryptedPassword: ""}
     template: templates/secrets.yaml
     asserts:
       - hasDocuments: {count: 7}
@@ -135,11 +136,11 @@ tests:
     asserts:
       - equal: {path: spec.password, value: {mode: secret, secret: users-login}}
         documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: users}
-      # Two Pooler pods with 20 and 5 connections, and 5 direct ones.
-      - equal: {path: spec.connectionLimit, value: 55}
+      # Two Pooler pods with 20 connections, and 5 direct ones.
+      - equal: {path: spec.connectionLimit, value: 45}
         documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: users}
-      - equal: {path: spec.connectionLimit, value: 30}
-        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: gateway}
+      - equal: {path: spec.connectionLimit, value: 40}
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: iam-runtime}
       - equal: {path: spec.owner, value: users}
         documentSelector: {path: "$[?(@.kind == 'Database')].metadata.name", value: users}
   - it: the gateway has an owner for its migration and a login for its service
@@ -200,23 +201,27 @@ tests:
         documentSelector: {path: kind, value: Cluster}
       - equal: {path: spec.template.metadata.annotations, value: {vilnacrm.io/server-certificate: pg-server-tls}}
         documentSelector: {path: kind, value: Pooler}
-  - it: prod keeps its cluster, its logins and its Pooler as they are
+  - it: prod has the certificate and the two logins of the gateway, like test
     values: [../values.yaml, ../values-prod.yaml]
     asserts:
-      - hasDocuments: {count: 0}
+      - hasDocuments: {count: 7}
         template: templates/tls-copy.yaml
-      - notExists: {path: spec.certificates}
+      - equal: {path: spec.certificates.serverTLSSecret, value: pg-server-tls}
         template: templates/cluster.yaml
         documentSelector: {path: kind, value: Cluster}
-      - notExists: {path: spec.template.metadata.annotations}
+      - equal: {path: spec.instances, value: 3}
+        template: templates/cluster.yaml
+        documentSelector: {path: kind, value: Cluster}
+      - equal: {path: spec.pgbouncer.parameters.reserve_pool_size, value: "0"}
         template: templates/cluster.yaml
         documentSelector: {path: kind, value: Pooler}
-      - equal: {path: spec.pgbouncer.parameters.reserve_pool_size, value: "5"}
-        template: templates/cluster.yaml
-        documentSelector: {path: kind, value: Pooler}
-      - equal: {path: spec, value: {cluster: {name: pg}, name: gateway, owner: gateway}}
+      - equal: {path: spec.owner, value: iam_owner}
         template: templates/cluster.yaml
         documentSelector: {path: "$[?(@.kind == 'Database')].metadata.name", value: gateway}
+      # The old login stays as a role that nobody can log in with (docs/databases.md).
+      - equal: {path: spec.login, value: false}
+        template: templates/cluster.yaml
+        documentSelector: {path: "$[?(@.kind == 'DatabaseRole')].metadata.name", value: gateway}
   - it: the Pooler keeps the contract of user-service
     values: [../values.yaml, ../values-test.yaml, on.yaml]
     template: templates/cluster.yaml

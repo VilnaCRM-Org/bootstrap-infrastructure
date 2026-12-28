@@ -24,6 +24,28 @@ storeCertificates:
     dnsNames:
       - "*.valkey.svc"
       - "*.valkey.svc.cluster.local"
+  # PostgreSQL and its Pooler; it is no client of another store.
+  - name: pg-server-tls
+    commonName: pg-rw
+    namespace: databases
+    clientAuth: false
+    dnsNames:
+      - pg-rw
+      - pg-rw.databases
+      - pg-rw.databases.svc
+      - pg-rw.databases.svc.cluster.local
+      - pg-ro
+      - pg-ro.databases
+      - pg-ro.databases.svc
+      - pg-ro.databases.svc.cluster.local
+      - pg-r
+      - pg-r.databases
+      - pg-r.databases.svc
+      - pg-r.databases.svc.cluster.local
+      - pg-pooler
+      - pg-pooler.databases
+      - pg-pooler.databases.svc
+      - pg-pooler.databases.svc.cluster.local
 cert-manager:
   replicaCount: 2
   podDisruptionBudget:

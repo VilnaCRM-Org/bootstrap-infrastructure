@@ -80,7 +80,7 @@ tests:
     values: [../values-prod.yaml]
     set: {enabled: true}
     asserts:
-      - hasDocuments: {count: 6}
+      - hasDocuments: {count: 9}
       - equal:
           path: spec.dnsNames
           value: [kafka.kafka.svc, kafka.kafka.svc.cluster.local, "*.kafka-headless.kafka.svc.cluster.local"]
@@ -93,3 +93,7 @@ tests:
           path: subjects
           value: [{kind: ServiceAccount, name: tls-copy, namespace: valkey}]
         documentSelector: {path: '$[?(@.kind == "RoleBinding")].metadata.name', value: valkey-tls-read}
+      - equal:
+          path: subjects
+          value: [{kind: ServiceAccount, name: tls-copy, namespace: databases}]
+        documentSelector: {path: '$[?(@.kind == "RoleBinding")].metadata.name', value: pg-server-tls-read}

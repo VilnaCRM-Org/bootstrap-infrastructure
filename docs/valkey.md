@@ -87,7 +87,7 @@ when it starts:
 ## The login of the gateway
 
 A new login of `api-gateway-service` needs no restart and nobody with access to the cluster. The CronJob `gateway-login`
-(`gatewayLogin.enabled`, on in test) runs every 10 minutes. It logs in as `platform` to each pod of the cache, in prod
+(`gatewayLogin.enabled`, on in test and prod) runs every 10 minutes. It logs in as `platform` to each pod of the cache, in prod
 to the three Sentinels too, and sets this one user with the hash of `valkey-acl` and the rules of the ConfigMap `valkey`. These
 are what a server reads when it starts, so a restarted pod has the same user. The history does not know the gateway, so the Job
 never goes there.

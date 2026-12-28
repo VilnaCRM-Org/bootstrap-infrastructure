@@ -192,7 +192,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:c683521b36e22b3e9d69e94862522469d1d8027d35205968bf917e26e7173448
+      digest: sha256:7e2fe7658c6fe68cfcfb953d9aed7c7f9e24dc4c322f5e9d998ac7e27a9dbea9
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -235,7 +235,7 @@ addons:
       path: platform/addons/cert-manager
       # renovate: datasource=helm registryUrl=https://charts.jetstack.io depName=cert-manager addon=cert-manager
       version: v1.21.4
-      digest: sha256:ac0769cd9aeaf2f6cfa6ba4b9692eff1f7eb6520f3e257ee9025b05fd6acf6a1
+      digest: sha256:9c1a430d2505ccf7aaed973a518586976259529688ecc7bd4f668d0f5c82d7f9
     released: 2026-12-17
     adopted: 2026-12-27
     images:
@@ -262,7 +262,7 @@ addons:
       path: platform/addons/sealed-secrets
       # renovate: datasource=helm registryUrl=https://bitnami.github.io/sealed-secrets depName=sealed-secrets addon=sealed-secrets
       version: 2.22.0
-      digest: sha256:7497c027325bf7145f0f01bbf10b28dbbb41e2671a2666e730d4a2635175ee5a
+      digest: sha256:7e8d7c530275bc562e81d9f74f4dc02724d02e91d7683a67e67b71c2819f5f0b
     released: 2026-10-26
     adopted: 2026-12-23
     images:
@@ -307,7 +307,7 @@ addons:
       path: platform/addons/databases
       # renovate: datasource=helm registryUrl=https://cloudnative-pg.github.io/charts depName=cloudnative-pg addon=databases
       version: 0.30.0
-      digest: sha256:eb50367cd365ef17cf6b6d9cd79e7501b1ac2f4dacbc3d5f63271a91643c78d2
+      digest: sha256:c42a8d6211ea005738b939463b9af30521c30aff0866b7390cf94dd6268efa01
     # CloudNativePG 1.31.0, the youngest part.
     released: 2026-12-10
     adopted: 2026-12-24
@@ -386,7 +386,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:5b684ae42cbb38a8ee4a40d5f925d126f635b45bf3a96b3af493662cd4914669
+      digest: sha256:395c967c57ae431966372045e1964e17a1aa33dc5d618646b65659a2051d4ed0
     released: 2026-11-18
     adopted: 2026-12-23
     images:
@@ -474,7 +474,7 @@ addons:
       path: platform/addons/observability
       # renovate: datasource=helm registryUrl=https://victoriametrics.github.io/helm-charts depName=victoria-metrics-operator addon=observability
       version: 0.69.0
-      digest: sha256:5452a3777e1ebdc2bf70c6c3f02d1bc47dc87a1b1d3d4f1158b9a798a3c85660
+      digest: sha256:22275140218fed3871195b8b1a8c753aa4db2ea421f45fa0c3cd1f2daa990097
     released: 2026-11-27
     adopted: 2026-12-22
     images:
@@ -535,7 +535,7 @@ addons:
       path: platform/addons/logs
       upstream: false
       version: 0.1.0
-      digest: sha256:3cf9e892ddca652978297f0b17542307c69338f78f566f0890d4760f4a7ae1ea
+      digest: sha256:afb9e45d7781f8f8ea04ef958966ff6226996bf22b14106629a48d78e4a89109
     released: 2026-11-30
     adopted: 2026-12-27
     images:
@@ -573,7 +573,7 @@ addons:
       path: platform/addons/edge
       # renovate: datasource=helm registryUrl=https://traefik.github.io/charts depName=traefik addon=edge
       version: 43.3.1
-      digest: sha256:6a31d7a4f61cc9096aacf15b51ef4c9ce315039c38cf0d5d9698d6cd90d52b4a
+      digest: sha256:972b07a343be4839c4eff458ea6764aff50555fb5c9bb9d3ba2b77abc12af084
     released: 2026-12-17
     adopted: 2026-12-22
     images:
@@ -661,7 +661,7 @@ addons:
       path: platform/addons/api-gateway-access
       upstream: false
       version: 0.1.0
-      digest: sha256:ff6834791df00a120bee6a4818131dfe8c37264906ffc8b8b91b265453a7ed32
+      digest: sha256:1ef200a24b4117118bf2fde29ac263df784578cf75875d28158d1b9271b09442
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -674,7 +674,7 @@ addons:
       path: platform/addons/api-gateway-secrets
       upstream: false
       version: 0.1.0
-      digest: sha256:aa7bdd303da06074b9cfd02b286bd205c3b9019426d35cc7ac813c061b6a40b8
+      digest: sha256:9c42799dda2b528acf74f8f1b990318c02b2505c6a5839757cc16846d40f55c3
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -726,7 +726,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:bb819f3294ac6a9d8fd2079597032dfd244d54f23b8154975f6ebddb02641851
+      digest: sha256:bf89f50e5602ecad249007c38556bc62f328d2f583ed4dfb9162bcfe8ab926af
     released: 2026-12-13
     adopted: 2026-12-27
     images:

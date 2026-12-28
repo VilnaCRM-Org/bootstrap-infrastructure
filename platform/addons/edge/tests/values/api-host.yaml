@@ -1,6 +1,5 @@
-# Admits the gateway as the owner of the public host `api` of prod, on top of
-# values-prod.yaml, as values-test.yaml does for test. Not used by any cluster: docs/edge.md,
-# "The host api", says when these lines are copied to values-prod.yaml.
+# The lines that admit the gateway as the owner of the public host `api` of prod. They also stand
+# in values-prod.yaml (docs/edge.md, "The host api").
 # scripts/platform_edge.py checks the edge with this file.
 gateway:
   listeners:

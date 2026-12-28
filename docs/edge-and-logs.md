@@ -331,7 +331,7 @@ The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks f
 
 The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. Do these steps in this
 order, each in a pull request of its own, first for test. Test took steps 1 and 2 in one merge; if the add-on is then
-faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes them one by one. Argo CD tries a failed sync five times in 155 seconds and then
+faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes two merges (step 4). Argo CD tries a failed sync five times in 155 seconds and then
 waits for the next commit, so a later step must find the earlier one in the cluster. The exact lines are in
 [the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
 
@@ -344,7 +344,9 @@ waits for the next commit, so a later step must find the earlier one in the clus
    `targets`, and `logs` in `watch` and in `watchNamespaces` of the operator, with the project and
    `platform/rbac/observability.yaml` (PT008, PT015). This restarts the operator and probably vmagent, so follow
    [the rule for the canaries](backend-launch.md#switch-on-the-metrics). Check the alerts.
-4. The same in prod, with `enabled: true` in `values-prod.yaml` last, after some days in test.
+4. The same in prod. Its namespace came first, with the platform parts of the gateway. The rest is one merge, the switch of
+   [the gateway in prod](backend-launch.md#the-gateway-in-prod): each part waits until the others are there. The project of Sealed Secrets
+   already allows `logs`, so no sync of it can be refused.
 
 Search from an admin machine, through Cloudflare Access:
 
@@ -412,8 +414,8 @@ query still costs the store memory, as in test.
 1. The add-on is on in prod ([above](#turn-on-the-log-store)), and Sealed Secrets works in the namespace `logs` (step 2 of
    [the archive](#turn-on-the-archive)).
 2. The owner makes the password and seals it twice, with the certificate of prod: for the proxy and for the
-   gateway. The first line that it prints is `proxy.encryptedPassword`, the second belongs to the values of
-   `api-gateway-secrets`. Nothing prints the password:
+   gateway. The first line that it prints is `proxy.encryptedPassword`, the second is
+   `secrets.iam-control-log-store.encrypted` of `api-gateway-secrets`. Nothing prints the password:
 
    ```bash
    (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in logs/victoria-logs-gateway-login api-gateway-secrets/iam-control-log-store; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-prod.crt --from-file=/dev/stdin; echo; done)

@@ -67,5 +67,5 @@ regexes = ['''(?m)^    "api-gateway-service": "ce11984b069bac87febcd72ca5cd207c8
 description = "Sealed Secrets values: encrypted for the cluster, made to be committed. The whole line must be one"
 condition = "AND"
 regexTarget = "line"
-paths = ['''^platform/addons/(databases|kafka|valkey)/values-(test|prod)[.]yaml$''']
+paths = ['''^platform/addons/(databases|kafka|logs|valkey)/values-(test|prod)[.]yaml$''']
 regexes = ['''(?m)^ +[A-Za-z][A-Za-z0-9.-]*: Ag[A-D][A-Za-z0-9+/]{700,}={0,2}(  # owner step [0-9])?$''']

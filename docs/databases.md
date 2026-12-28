@@ -41,7 +41,7 @@ reaches the service:
 | --- | --- | --- |
 | user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs Sealed Secrets on |
 | core-service | The same way: `databases.core.copy` becomes the Secret `pg-role-core` in the namespace of the service | Ready; needs the same. Whether the service gets a second login for its migrations, so that the running service does not own its tables, is open: decide it before sealing |
-| api-gateway | [Two logins](#the-two-logins-of-the-gateway), in test; prod still has the one login `gateway`. A sealed copy of each password, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is on in test, without a value yet, and off in prod ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its passwords through the Kubernetes API |
+| api-gateway | [Two logins](#the-two-logins-of-the-gateway). A sealed copy of each password, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is on, with the sealed values ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its passwords through the Kubernetes API |
 
 ### The two logins of the gateway
 
@@ -73,11 +73,10 @@ it during a rollout of the service.
 with. A later pull request takes it out of the list; then Argo CD deletes the object and the
 operator drops the role. That fails, and changes nothing else, while the role owns something:
 `gateway` owns nothing once the database and its schema belong to `iam_owner`. **Do it only after
-prod has switched and synced with `retired: [gateway]`**: else the old object stays in prod with
+prod has synced with `retired: [gateway]`**: else the old object stays in prod with
 its login, because it carries `Prune=false`. A table
 that `gateway` made itself would stay with it, so nothing may use the database `gateway` before
-the change. The gateway does not run in prod yet; look before the switch that the database has
-no table.
+the change.
 
 A [restore](runbooks/postgres-restore.md) to a time before the change has the database of the old
 owner; the check of the copy then fails for `gateway`.
@@ -87,7 +86,7 @@ owner; the check of the copy then fails for `gateway`.
 The operator signs the server with a CA of its own that lives 90 days. A client cannot pin that,
 so with it `sslmode=require` is all there is. With `cluster.certificate.enabled` the cluster and
 the Pooler use `pg-server-tls` from the private CA of [cert-manager](kafka.md#how-the-certificate-gets-there),
-the same CA as for Kafka and Valkey. **On in test, off in prod.**
+the same CA as for Kafka and Valkey.
 
 | Part | Where |
 | --- | --- |
@@ -125,19 +124,11 @@ token of the operator, whose account has many rights in this namespace. The time
 seconds of the first sync, and the image and the script are pinned. Nothing else can start a pod
 with that account except who may already change this namespace.
 
-### Switch the gateway and the certificate on in prod
+### The switch in prod
 
-Only after both have worked in test. One pull request, no order between the parts:
-
-1. `platform/addons/cert-manager/values-prod.yaml`: the entry `pg-server-tls` of
-   `values-test.yaml` without a change, and its reader in the `prod` list of
-   `platform/rbac/cert-manager.yaml`.
-2. `platform/addons/databases/values-prod.yaml`: take out the lines "until test" (`owner`,
-   `direct`, `runtime`, `retired`, `reserve_pool_size`) and set `cluster.certificate.enabled:
-   true`; the `prod` list of `platform/rbac/databases.yaml` becomes the one of `test`.
-3. `platform/tenancy/values.yaml`: the CA of prod as `authorities.databases.prod`, and the
-   recorded renders.
-4. The digests in `platform/versions.yaml`.
+One merge brings the certificate, the CA for the services and the two logins, after both have worked in test. PostgreSQL does
+not restart. The Pooler rolls one pod after the other, so a service through it sees some refused connections for a few
+seconds and tries again. **Look before the merge that the database `gateway` of prod has no table.**
 
 If the certificate is not there within 15 minutes, `tls-copy-now` fails and the sync ends before
 the cluster changes: PostgreSQL goes on as before. Fix the cause and sync again.
@@ -227,15 +218,14 @@ uv run python ./scripts/platform_databases.py size
 ```
 
 `make test-platform-tree` runs it too. It adds up the limits of the logins, which are the
-direct connections plus the pool of each Pooler pod (20 in test, 25 in prod), and the memory at `max_connections`: 3 MiB per
+direct connections plus the pool of each Pooler pod (20), and the memory at `max_connections`: 3 MiB per
 connection (2.5 MB measured), `shared_buffers`, `work_mem` for 16 queries and the autovacuum
 workers. Over a limit it fails and names the service to shrink.
 
 | | core | gateway | users | Sum with reserve | Memory |
 | --- | --- | --- | --- | --- | --- |
 | Test | 25 | 10 + 40 | 25 | 110 of 150 | 962 of 1,024 MiB |
-| Prod | 55 | 30 | 55 | 150 of 150 | 962 of 1,024 MiB |
-| Prod with the two logins | 45 | 10 + 40 | 45 | 150 of 150 | 962 of 1,024 MiB |
+| Prod | 45 | 10 + 40 | 45 | 150 of 150 | 962 of 1,024 MiB |
 
 The gateway got its 20 more connections from the reserve of the Pooler, 5 per service and pod.
 PgBouncer uses a reserve only when a client has waited for 3 seconds. Without it a client waits

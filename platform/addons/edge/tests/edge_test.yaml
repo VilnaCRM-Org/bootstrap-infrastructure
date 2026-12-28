@@ -14,7 +14,7 @@ tests:
       - equal: {path: metadata.name, value: edge}
       - equal: {path: metadata.namespace, value: edge}
       - equal: {path: spec.gatewayClassName, value: traefik}
-      - lengthEqual: {path: spec.listeners, count: 3}
+      - lengthEqual: {path: spec.listeners, count: 4}
       - equal:
           path: "spec.listeners[?(@.name == 'apex')]"
           value:
@@ -31,11 +31,12 @@ tests:
                     - {key: kubernetes.io/metadata.name, operator: In, values: [holding-page, release-report, website]}
       - equal: {path: "spec.listeners[?(@.name == 'www')].hostname", value: www.vilnacrm.com}
       - equal: {path: "spec.listeners[?(@.name == 'app')].hostname", value: app.vilnacrm.com}
+      - equal: {path: "spec.listeners[?(@.name == 'api')].hostname", value: api.vilnacrm.com}
   - it: with TLS each host has an HTTPS listener with the same owners
     values: [../values.yaml, ../values-prod.yaml, values/no-load.yaml, values/origin-tls.yaml]
     template: templates/gateway.yaml
     asserts:
-      - lengthEqual: {path: spec.listeners, count: 6}
+      - lengthEqual: {path: spec.listeners, count: 8}
       - equal:
           path: "spec.listeners[?(@.name == 'app-tls')]"
           value:
@@ -108,6 +109,7 @@ tests:
             - to: [{ipBlock: {cidr: 10.89.0.1/32}}, {ipBlock: {cidr: 10.89.0.2/32}}, {ipBlock: {cidr: 10.89.0.3/32}}]
               ports: [{protocol: TCP, port: 6443}]
             - to:
+                - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: api-gateway}}
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: crm}}
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: holding-page}}
                 - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: release-report}}
@@ -159,12 +161,14 @@ tests:
       - equal:
           path: "spec.listeners[?(@.name == 'api')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
           value: [api-gateway-test]
-  - it: prod has no host of the API yet
+  - it: only the gateway of prod may own the host of the API there
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/gateway.yaml
     documentSelector: {path: metadata.name, value: edge}
     asserts:
-      - notContains: {path: spec.listeners, content: {name: api}, any: true}
+      - equal:
+          path: "spec.listeners[?(@.name == 'api')].allowedRoutes.namespaces.selector.matchExpressions[0].values"
+          value: [api-gateway]
   - it: a pod in the cluster cannot name a client address, the tunnel can
     values: [../values.yaml, ../values-test.yaml]
     documentSelector: {path: kind, value: Deployment}
@@ -175,8 +179,8 @@ tests:
       - contains:
           path: "spec.template.spec.containers[0].args"
           content: "--entryPoints.web.http.middlewares=drop-forwarded@file"
-  - it: the prepared host of prod drops the client address of the load as well
-    values: [../values.yaml, ../values-prod.yaml, values/api-host.yaml]
+  - it: prod drops the client address of the load as well
+    values: [../values.yaml, ../values-prod.yaml]
     documentSelector: {path: kind, value: Deployment}
     asserts:
       - contains:
@@ -205,9 +209,9 @@ tests:
     template: templates/gateway.yaml
     documentSelector: {path: metadata.name, value: edge}
     asserts:
-      - lengthEqual: {path: spec.listeners, count: 3}
+      - lengthEqual: {path: spec.listeners, count: 4}
       - notContains: {path: spec.listeners, content: {port: 8001}, any: true}
-  - it: the Gateway of the load admits only the website and the CRM
+  - it: the Gateway of the load admits only the services with a load
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/gateway.yaml
     documentSelector: {path: metadata.name, value: edge-load}
@@ -225,8 +229,8 @@ tests:
                 from: Selector
                 selector:
                   matchExpressions:
-                    - {key: kubernetes.io/metadata.name, operator: In, values: [website, crm]}
-  - it: only the load pods of the website and the CRM reach the port of the load
+                    - {key: kubernetes.io/metadata.name, operator: In, values: [website, crm, api-gateway]}
+  - it: only the load pods of the services reach the port of the load
     values: [../values.yaml, ../values-prod.yaml]
     template: templates/networkpolicy.yaml
     asserts:
@@ -239,6 +243,8 @@ tests:
               - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: website}}
                 podSelector: {matchLabels: {vilna.io/egress-synthetic-load: "true"}}
               - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: crm}}
+                podSelector: {matchLabels: {vilna.io/egress-synthetic-load: "true"}}
+              - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: api-gateway}}
                 podSelector: {matchLabels: {vilna.io/egress-synthetic-load: "true"}}
 
   - it: the only cluster-wide binding does not reach Secrets

@@ -1,4 +1,5 @@
-# Client switch edge.mode=hostPort, on top of an environment's values.
+# Client switch edge.mode=hostPort, on top of an environment's values. No tunnel sets the client
+# address here, so both entry points drop it.
 edge:
   mode: hostPort
 traefik:
@@ -9,6 +10,10 @@ traefik:
   ports:
     web:
       hostPort: 80
+      http:
+        middlewares: [drop-forwarded@file, drop-client-address@file]
     websecure:
       enabled: true
       hostPort: 443
+      http:
+        middlewares: [drop-forwarded@file, drop-client-address@file]

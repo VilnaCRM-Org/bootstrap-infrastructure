@@ -9,6 +9,8 @@ targets:
     ports: [8082]
   - namespace: argo-rollouts
     ports: [8090]
+  - namespace: argo-rollouts-api-gateway
+    ports: [8090]
   - namespace: argo-rollouts-crm
     ports: [8090]
   - namespace: argo-rollouts-user-service
@@ -19,16 +21,23 @@ targets:
     ports: [9187]
   - namespace: edge
     ports: [9100]
+  # 8081 is `iam-control`.
+  - namespace: api-gateway
+    ports: [9092, 8081]
   - namespace: user-service
     ports: [9090, 9091]
 # The backend services (docs/backend-launch.md, "Switch on the metrics").
-watch: [user-service]
+watch: [user-service, api-gateway]
 victoria-metrics-operator:
-  watchNamespaces: [observability, user-service]
+  watchNamespaces: [observability, user-service, api-gateway]
+# The gateway has a route of the edge, so it is in `services`.
 workloads: [user-service]
 metrics:
   clients:
     - namespace: argo-rollouts
+      podLabels:
+        app.kubernetes.io/name: argo-rollouts
+    - namespace: argo-rollouts-api-gateway
       podLabels:
         app.kubernetes.io/name: argo-rollouts
     - namespace: argo-rollouts-crm
@@ -50,6 +59,9 @@ services:
     namespace: website
   - name: crm
     namespace: crm
+  # The name of its Rollout, for which its canary analysis asks.
+  - name: iam-gateway
+    namespace: api-gateway
 # Nobody is notified until the owner step of docs/observability.md is done.
 alertmanager:
   receiver: none
