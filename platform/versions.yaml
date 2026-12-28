@@ -736,7 +736,7 @@ addons:
       path: platform/addons/backup-copy
       upstream: false
       version: 0.1.0
-      digest: sha256:1b768088c5fe043db87ee43fc4d3e0723c1e98eabbd8e2ba8a857849fe646472
+      digest: sha256:3eed92536c5c07f27c1e88bcb976cbdc08a465e0b4d1b60c36224df87a9c6275
     released: 2026-12-09
     adopted: 2026-12-27
     images:

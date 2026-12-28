@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -311,10 +312,21 @@ def test_the_locked_buckets_exist_and_the_databases_have_their_own() -> None:
 
 
 def test_the_addon_holds_the_scripts_and_no_reader_of_etcd() -> None:
-    """The cluster runs what the tests run; a pinned chart may hold no links."""
+    """The cluster runs what the tests run; a pinned chart may hold no links.
+
+    Its pod gets finished key pairs, so the exchange of a Cloudflare token stays out.
+    """
     for name in ("backup_copy.py", "r2_objects.py", "_sigv4.py"):
-        copied = (ADDON / "files" / name).read_bytes()
-        assert copied == (ROOT / "scripts" / name).read_bytes(), f"copy {name} again"
+        script = (ROOT / "scripts" / name).read_text("utf-8")
+        if name == "r2_objects.py":
+            exchange = inspect.getsource(r2.pair_of_token) + "\n\n"
+            for part in (exchange, "import json\n", f'API = "{r2.API}"\n'):
+                assert script.count(part) == 1
+                script = script.replace(part, "")
+        copied = (ADDON / "files" / name).read_text("utf-8")
+        assert copied == script, f"copy {name} again"
+    chart = (ADDON / "templates/backup-copy.yaml").read_text("utf-8")
+    assert "CLOUDFLARE_API_TOKEN" not in chart
     values = yaml.safe_load((ADDON / "values.yaml").read_text("utf-8"))["backupCopy"]
     assert set(values["buckets"]) == {"backups-pg"}
 

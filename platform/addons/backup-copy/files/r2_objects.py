@@ -13,7 +13,6 @@ import contextlib
 import datetime
 import hashlib
 import http.client
-import json
 import os
 import re
 import shutil
@@ -27,7 +26,6 @@ from typing import Any
 
 from _sigv4 import canonical_path, canonical_query, sigv4_signature
 
-API = "https://api.cloudflare.com/client/v4/accounts/{account}/tokens/verify"
 ENDPOINT = "https://{account}.r2.cloudflarestorage.com"
 REGION = "auto"
 TIMEOUT = 300
@@ -92,23 +90,6 @@ def customer_key_headers(key: str | None) -> dict[str, str]:
         f"{prefix}-key": key,
         f"{prefix}-key-md5": base64.b64encode(digest).decode(),
     }
-
-
-def pair_of_token(
-    account: str, token: str, opener: Opener | None = None
-) -> tuple[str, str]:
-    """Return the S3 key pair of a Cloudflare token: its id and its SHA-256."""
-    if not ACCOUNT.fullmatch(account):
-        raise R2Error("the account id is not valid")
-    request = urllib.request.Request(
-        API.format(account=account), headers={"Authorization": f"Bearer {token}"}
-    )
-    try:
-        with (opener or default_opener())(request, timeout=TIMEOUT) as response:
-            name = json.loads(response.read())["result"]["id"]
-    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
-        raise R2Error("Cloudflare does not confirm the token") from None
-    return str(name), hashlib.sha256(token.encode()).hexdigest()
 
 
 def file_md5(path: Path) -> bytes:

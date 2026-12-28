@@ -136,10 +136,10 @@ SealedSecrets `valkey-acl` and `valkey-exporter`, so an emptied value also takes
 **To take the access away**, for example after a leak. The order matters: while the CronJob is on, it adds the user again within
 10 minutes.
 
-1. Set `exporter.enabled: false`, take the target away, and wait for the sync. This must show no CronJob and no Job (test: `-n valkey-test`):
+1. Set `exporter.enabled: false`, take the target away, and wait for the sync. This must show nothing, also no pod (test: `-n valkey-test`):
 
    ```bash
-   kubectl get cronjobs,jobs -n valkey -l app.kubernetes.io/name=exporter-user
+   kubectl get cronjobs,jobs,pods -n valkey -l app.kubernetes.io/name=exporter-user
    ```
 
 2. The user stays in the running servers until they restart, so remove it. Each pod answers `1`. In test use `-n valkey-test`, and only `valkey-0` and `valkey-history-0`:

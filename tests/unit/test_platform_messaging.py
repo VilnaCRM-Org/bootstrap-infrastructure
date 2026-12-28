@@ -7,7 +7,6 @@ tools of Kafka, so the rights of every service entry are checked without a clust
 
 from __future__ import annotations
 
-import hashlib
 import importlib
 import os
 import re
@@ -608,7 +607,8 @@ def test_the_metrics_get_one_user_with_two_rights(
     metrics_user: Callable[..., tuple[int, str, list[str]]], tmp_path: Path
 ) -> None:
     code, text, changes = metrics_user("valkey-0", "valkey-history-0")
-    digest = hashlib.sha256(PASSWORD.encode()).hexdigest()
+    # printf %s "$PASSWORD" | sha256sum
+    digest = "06d0fefb1dec95440c204430f4071dec05f9bf467031409aa3262b7c2031216c"
     rule = f"acl setuser exporter reset on #{digest} +info +cluster|info"
     assert (code, text) == (0, "valkey-0: changed\nvalkey-history-0: changed\n")
     # Only this user, so no login of a service can change.
