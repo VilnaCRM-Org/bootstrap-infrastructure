@@ -43,7 +43,7 @@ has the public keys of the tokens. Its namespace has a route, and Traefik v3.8.3
 routes. The owner accepted that only while no Secret is there ([ADR-52](edge.md#access-of-traefik)). Taking this right from
 Traefik does not work: without it, it loads no route at all.
 
-**The owner chose option 1 on 2026-12-26.** Its platform side is on, in test with the sealed values, in prod without one yet. Options 2 and 3 are not built.
+**The owner chose option 1 on 2026-12-26.** Its platform side is on and has the sealed values, in test and in prod. Options 2 and 3 are not built.
 
 | Option | How | Risk and cost |
 | --- | --- | --- |

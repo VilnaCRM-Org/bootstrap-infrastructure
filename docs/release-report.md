@@ -20,8 +20,9 @@ service can say it. user-service is the first one. The owner decided this way fo
 | `digests` | Every image of the service in its pods, also in one that starts or stops. Two of them are a canary. Pods of a Job do not count, because they serve nobody |
 | `healthy` | `true` only when all of this is true: the Application is Synced and Healthy, its last operation succeeded or was about another release, its last whole sync was of exactly this chart and image, and only this image runs |
 
-**The smoke test is a part of `healthy`.** The chart runs it as a Job after the sync (`PostSync`), and Argo CD writes a sync
-into the history of the Application only when these Jobs succeeded too. Prod has no such Job; there the analysis of the
+**The smoke test is a part of `healthy` only for user-service in test.** Its chart runs it there as a Job after the sync (`PostSync`), and
+Argo CD writes a sync into the history of the Application only when these Jobs succeeded too. api-gateway-service has no such Job, so its
+`healthy` says nothing about a smoke test. Prod has none for any service; there the analysis of the
 canary decides ([gates](service-release.md#a-service-without-a-public-page)).
 
 When anything is unclear, the file is removed and the address answers 404. The log of the container `reporter` says why.
