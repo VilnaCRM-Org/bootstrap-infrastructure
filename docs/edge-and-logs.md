@@ -291,11 +291,12 @@ Peak memory with a limit of 256 MiB and 600 MiB of old logs on each node:
 
 | Start | Before | Now |
 | --- | --- | --- |
-| Store, three nodes at once, long lines too | killed again and again | 201 MiB |
+| Store, three nodes at once | killed again and again | 181 MiB; 184 with lines of 12 KiB |
 | Vector | 254 MiB, killed twice in 30 seconds on 8 threads | 136 MiB; 159 with lines of 12 KiB |
 | Lines that arrived, one node | 1.2 of 3.4 million after 90 seconds; a killed store loses what it has only in memory | all 3422906 |
 
-`make test-platform-logs-start` repeats a smaller start in about 30 seconds. Run it after a change of the images, the limits or
+These are single measurements, not upper bounds. `make test-platform-logs-start` repeats a smaller start in about 30 seconds;
+there the store held 162 to 169 MiB in nine runs, and the test fails above 218. Run it after a change of the images, the limits or
 the threads. On a node with a backlog the last lines arrive after a minute or two. A collector that fills its queue
 faster than the store takes it still drops new lines, and the alert for dropped lines tells it.
 

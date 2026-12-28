@@ -63,7 +63,7 @@ spec:
             - name: GOMAXPROCS
               value: {{ .Values.store.threads | quote }}
             - name: GOMEMLIMIT
-              value: {{ .Values.store.memoryTarget }}
+              value: {{ .Values.store.memoryTarget | quote }}
           ports:
             - name: http
               containerPort: 9428

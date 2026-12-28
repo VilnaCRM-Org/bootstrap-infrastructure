@@ -72,7 +72,7 @@ tests:
     template: templates/store.yaml
     documentSelector: {path: kind, value: StatefulSet}
     asserts:
-      - equal: {path: "spec.template.spec.containers[0].env", value: [{name: GOMAXPROCS, value: "2"}, {name: GOMEMLIMIT, value: 180MiB}]}
+      - equal: {path: "spec.template.spec.containers[0].env", value: [{name: GOMAXPROCS, value: "2"}, {name: GOMEMLIMIT, value: 140MiB}]}
       - equal: {path: "spec.template.spec.containers[0].resources.limits.memory", value: 256Mi}
   # The namespace is privileged for the collector, so Pod Security stops none of these.
   - it: only the collector has directories of the node, and nothing has more rights over it

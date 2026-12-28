@@ -17,9 +17,10 @@ store:
     tag: v1.55.0
     digest: sha256:7bec543b83cbff641e4b568c6f28d8e9cd779e4eab3add9f8806c32af23ea1e1
   # With these two a first start with full nodes stays below the limit. The target is what
-  # the runtime of Go keeps to; change it together with the limit, at about 70 % of it.
+  # the runtime of Go keeps to; change it together with the limit, at about 55 % of it,
+  # because the process held up to 45 MiB more than the target.
   threads: 2
-  memoryTarget: 180MiB
+  memoryTarget: 140MiB
   resources:
     requests:
       cpu: 20m
