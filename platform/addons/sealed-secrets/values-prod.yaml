@@ -13,6 +13,7 @@ sealed-secrets:
     - observability
     - databases
     - kafka
+    - logs
     - valkey
     - api-gateway-secrets
     - core-service

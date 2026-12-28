@@ -40,7 +40,7 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # one has.
 # In prod three brokers request 3557 with the Job that copies the certificate and with
 # their metrics, which are off (plan 2400), the pods of Valkey 671 with their metrics,
-# which are off (638), and the databases 2181 with the sidecars, and 604 more for the
+# which are off (638), and the databases 2215 with the sidecars, and 604 more for the
 # copy of a restore. The scratch cluster of restore-drill needs the same 604 for some
 # minutes a week.
 SHARES = {
@@ -52,7 +52,7 @@ SHARES = {
     "argo-rollouts-user-service": 270,
     "cert-manager": 270,
     "cloudflared": 135,
-    "databases": 2790,
+    "databases": 2825,
     "edge": 210,
     "kafka": 3560,
     "logs": 390,
