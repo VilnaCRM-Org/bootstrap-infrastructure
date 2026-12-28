@@ -32,6 +32,8 @@ platform pass after each one.
 | 5 | `main` | Sealed Secrets and metrics for `logs` in prod | `sealed-secrets` `sha256:5be19e5c2dc668dd238692a19a0c0567aab330a4015913cf7ad3c13687841e3a`, `observability` `sha256:db12348eacdfac735042010c93c7a65d5550e876f48eb457f9519f9a359ce2bb` |
 | 6 | `main` | `values-prod.yaml` of the add-on: `enabled: true`, `proxy.enabled: true` and `proxy.encryptedPassword`, which the owner makes ([how](../../docs/edge-and-logs.md#the-proxy-of-prod)). Also the row of prod in `test_only_test_opens_the_log_store_without_a_login` | printed then |
 
+Steps 5 and 6 are one merge, together with the switch of the gateway in prod (row G of the plan).
+
 A digest is right only while no other pull request changes the same add-on.
 
 ### Step 1
