@@ -2,8 +2,8 @@
 
 Issues 470, 689, 690, 692, 694, 697 and 698 (S9.3, S36.7, S36.8, S36.10, S36.12, S36.15 and
 S36.16). **Only the country block is on in the stack files**; it was
-[applied](#apply-the-country-block) to test and prod on 2026-12-27. The add-on `logs` is on in the values of test. In prod it is
-off, no values file of the edge turns on an access log, and the rest of this page is off too. The state of each story and the open decisions are in
+[applied](#apply-the-country-block) to test and prod on 2026-12-27. The add-on `logs` is on in the values of test and,
+with the proxy, of prod. No values file of the edge turns on an access log, and the rest of this page is off too. The state of each story and the open decisions are in
 [the status table](../specs/issue-307-k8s-native-platform/edge-logs-status.md).
 
 | Part | Switch | Runs at | Way back |
@@ -329,22 +329,21 @@ The policy is `scripts/k3s_audit_policy.yaml`. It has less than the story asks f
 
 ## Turn on the log store
 
-The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. Do these steps in this
-order, each in a pull request of its own, first for test. Test took steps 1 and 2 in one merge; if the add-on is then
-faster than its namespace, a [manual sync](platform-tree.md#if-the-first-sync-fails) helps. Prod takes them one by one. Argo CD tries a failed sync five times in 155 seconds and then
-waits for the next commit, so a later step must find the earlier one in the cluster. The exact lines are in
-[the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
+The add-on is `platform/addons/logs`, and Argo CD deploys it with its pin in `platform/versions.yaml`. First
+test, then prod. **All parts for one cluster fit into one merge** ([why](#one-merge-for-prod)); test took two. The exact
+lines are in [the hand-over](../specs/issue-356-api-gateway-launch/logs-handover.md).
 
 1. The namespace `logs`, in the add-on `namespaces` and in `platform/projects/addon-namespaces.yaml`. Its Pod Security level
    must be `privileged`, because the collector reads directories of the node; `baseline` refuses that too. PT014 has
-   a reviewed exception for this one name. Wait until the namespace exists.
+   a reviewed exception for this one name.
 2. The add-on: its pin, its share of the memory and its entry in `platform/addon-exemptions.yaml`, because the collector runs as
    root to read the log files. A newer image must be 14 days old. Check that both pods are ready and that a search finds lines.
 3. Observability ([a namespace must exist before it is named](observability.md)): `{namespace: logs, ports: [9428, 9598]}` in
    `targets`, and `logs` in `watch` and in `watchNamespaces` of the operator, with the project and
    `platform/rbac/observability.yaml` (PT008, PT015). This restarts the operator and probably vmagent, so follow
    [the rule for the canaries](backend-launch.md#switch-on-the-metrics). Check the alerts.
-4. The same in prod, with `enabled: true` in `values-prod.yaml` last, after some days in test.
+4. After some days in test without an alert prod gets the same, and [the proxy](#the-proxy-of-prod) with Sealed Secrets for the namespace `logs`, in the one merge of
+   [row 3 of the launch](backend-launch.md#the-gateway-in-prod).
 
 Search from an admin machine, through Cloudflare Access:
 
@@ -367,6 +366,41 @@ status page shows them ([Observability](observability.md#who-sees-an-alert)).
 When the collector is down, programs go on, and it reads the rest later, also from a rotated
 file. Lines are lost when the node has compressed or deleted their file in the meantime, or
 when nothing was written to it for 24 hours. The node keeps one rotated container log uncompressed.
+
+### One merge for prod
+
+The parts wait for each other inside the cluster, so none needs a merge of its own. Argo CD has one Application for each add-on
+and starts them in any order, up to about three minutes apart; sync waves order only the objects of one Application. An
+Application that comes too early tries again five times in 155 seconds.
+
+| Part | Needs | When it is too early | Own merge? |
+| --- | --- | --- | --- |
+| Namespace `logs` | nothing | | no |
+| Store, collector, proxy | the namespace | The sync fails and is tried again. The network policies have a wave of their own before the store, so it never runs without them | no |
+| Sealed Secrets for `logs` | the namespace and its project, which `root` syncs | The sync fails. Its new pod may already replace the old one and stop until the namespace is there. **Opened Secrets stay**; no new value is opened in that time | no |
+| Pod of the proxy | its Secret, from Sealed Secrets | The pod waits and starts when the Secret is there | no |
+| Metrics and alerts | the namespace | The sync fails and is tried again. The new pod of the operator may also stop until then; vmagent, the store of the metrics and the alerts work on | no |
+| `iam-control` in `deploy.prod` | all of these | It is not ready | yes, for [another reason](backend-launch.md#the-gateway-in-prod): the branch `deploy/prod` |
+
+So the merge is safe in any order. It was played on 2026-12-28 on a k3d cluster with three nodes, the Argo CD of this repository and
+the values of prod, cut to the add-ons that take part:
+
+| Order | All Healthy after |
+| --- | --- |
+| Nobody helps, Argo CD asks Git by itself | 265 s |
+| Three random orders | 82 to 100 s, counted from a start by hand |
+| The namespace two minutes after the rest | 227 s |
+| The namespace does not come at all, so every try fails (after 327 s); then a later commit brings it | 30 s after that commit, counted from a start by hand |
+
+**If an Application is not Synced ten minutes after the merge, its five tries are used up.** Any later commit on `main` starts it again, or a
+[manual sync](platform-tree.md#if-the-first-sync-fails). With the times at which Argo CD asks Git this is rare, about 1 merge in 700 by
+calculation. Prod shows it to nobody without `kubectl`, so follow the merge with another commit after
+15 minutes ([why](observability.md#after-a-merge-that-also-changes-a-project)).
+
+**What restarts:** the operator of the monitoring, kube-state-metrics, the dashboards and Sealed Secrets, each once. vmagent, the
+store of the metrics, vmalert and Alertmanager kept their pods in each run. The platform parts of the gateway restart these anyway, so
+the log store adds none in the same merge. In a merge of its own it restarts the operator and Sealed Secrets once more. [The rule for the
+canaries](backend-launch.md#switch-on-the-metrics) stays.
 
 ## Let the API gateway read
 
@@ -409,8 +443,7 @@ and a filter in the request can only narrow it. The network policy admits only `
 and not `iam-control`. The login goes through the cluster without TLS, so use the password nowhere else. A heavy
 query still costs the store memory, as in test.
 
-1. The add-on is on in prod ([above](#turn-on-the-log-store)), and Sealed Secrets works in the namespace `logs` (step 2 of
-   [the archive](#turn-on-the-archive)).
+1. The add-on is on in prod, and Sealed Secrets works in the namespace `logs`. Both come in the same merge as step 3.
 2. The owner makes the password and seals it twice, with the certificate of prod: for the proxy and for the
    gateway. The first line that it prints is `proxy.encryptedPassword`, the second is
    `secrets.iam-control-log-store.encrypted` of `api-gateway-secrets`. Nothing prints the password:
@@ -466,12 +499,12 @@ Only prod has the bucket ([R2 buckets](r2-buckets.md)). Every kind but `app` goe
 1. The owner creates an R2 token `log-archive-writer` with **Object Read & Write** on the bucket
    `log-archive` only. Cloudflare has no token that can only write. The lock of the bucket keeps
    this token from changing or deleting a line for 400 days; it can read the archive.
-2. Sealed Secrets must be on ([Platform tree](platform-tree.md#sealed-secrets)). Let it work in
+2. Sealed Secrets must be on ([Platform tree](platform-tree.md#sealed-secrets)). Prod has the next part since
+   [the proxy](#the-proxy-of-prod). Let it work in
    the namespace: add `logs` to its `additionalNamespaces`, to `platform/rbac/sealed-secrets.yaml`
    and to the destinations of `platform/projects/addon-sealed-secrets.yaml`, with the entry in
    `ADDON_EXTRA_NAMESPACES` of `scripts/platform_tree.py`. The controller does not start
-   while a namespace of that list is missing, so `logs` must exist first in every environment
-   where Sealed Secrets is on.
+   while a namespace of that list is missing. Opened Secrets stay, but no new value is opened until then.
 3. The owner seals the token with strict scope for the name `log-archive-r2` and the namespace
    `logs`, with the keys `access-key-id` and `secret-access-key`.
 4. In `values-prod.yaml` set `archive.encryptedAccessKeyId` and

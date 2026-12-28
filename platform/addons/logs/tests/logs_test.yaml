@@ -23,18 +23,28 @@ tests:
       - equal:
           path: metadata.annotations
           value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
-  - it: the policies that guard the store stay with it, the way of the gateway does not
+  - it: the policies that guard the store come before it and stay with it, the way of the gateway does not
     values: [../values.yaml, ../values-test.yaml]
     template: templates/networkpolicy.yaml
     asserts:
       - equal: &kept
           path: metadata.annotations
-          value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false"}
+          value: {argocd.argoproj.io/sync-options: "Prune=false,Delete=false", argocd.argoproj.io/sync-wave: "-1"}
         documentSelector: {path: metadata.name, value: default-deny}
       - equal: *kept
         documentSelector: {path: metadata.name, value: victoria-logs}
       - notExists: {path: metadata.annotations}
         documentSelector: {path: metadata.name, value: victoria-logs-gateway}
+  - it: the policies come before the store in prod too
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal: &first {path: 'metadata.annotations["argocd.argoproj.io/sync-wave"]', value: "-1"}
+        documentSelector: {path: metadata.name, value: default-deny}
+      - equal: *first
+        documentSelector: {path: metadata.name, value: victoria-logs}
+      - notExists: {path: 'metadata.annotations["argocd.argoproj.io/sync-wave"]'}
+        template: templates/store.yaml
+        documentSelector: {path: kind, value: StatefulSet}
   - it: keeps logs for 2 days in test
     values: [../values.yaml, ../values-test.yaml]
     template: templates/store.yaml

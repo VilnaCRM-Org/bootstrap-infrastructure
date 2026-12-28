@@ -1,8 +1,8 @@
 """Unit tests of the add-on logs and of the prepared edge access log.
 
-The add-on is on in test only, and the access log is off (docs/edge-and-logs.md). ``make
-test-platform-logs`` runs the pipeline and the alerts; here are the facts that more than
-one file states.
+The add-on is on, in prod with its proxy, and the access log is off
+(docs/edge-and-logs.md). ``make test-platform-logs`` runs the pipeline and
+the alerts; here are the facts that more than one file states.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ def _access_log() -> dict[str, Any]:
     return values["traefik"]["accessLog"]
 
 
-def test_only_test_has_the_log_store_and_opens_it_without_a_login() -> None:
+def test_only_test_opens_the_log_store_without_a_login() -> None:
     switches = {}
     for name in ("values", "values-local", "values-test", "values-prod"):
         values = _yaml(CHART / f"{name}.yaml")
@@ -38,7 +38,7 @@ def test_only_test_has_the_log_store_and_opens_it_without_a_login() -> None:
         "values": [False, False, False],
         "values-local": [False, False, False],
         "values-test": [True, True, False],
-        "values-prod": [False, False, False],
+        "values-prod": [True, False, True],
     }
 
 

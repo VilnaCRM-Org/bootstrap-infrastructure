@@ -7,6 +7,12 @@ store:
   # guard it: the store has no login.
   annotations:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
+  # Its policies come in a wave before it. After an error Argo CD goes on with the next kind,
+  # but not with the next wave, so a namespace that comes in the middle of a sync never gets
+  # the store without them.
+  policyAnnotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    argocd.argoproj.io/sync-wave: "-1"
   # FR-50: 3d in prod, 2d in test.
   retention: 2d
   storage: 2Gi

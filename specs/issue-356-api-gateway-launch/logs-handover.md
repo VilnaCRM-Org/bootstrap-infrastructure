@@ -2,7 +2,8 @@
 
 For package 6 of the [plan](plan.md). The branch has the add-on `platform/addons/logs`, its project, the proxy for prod, the rule
 in PT017 that `gateway.enabled` is never on in prod, the tests and [the runbook](../../docs/edge-and-logs.md#turn-on-the-log-store).
-**Steps 1 and 2 below are done with pull request 990.** The others follow; their digests must be computed again.
+**Steps 1 and 2 below are done with pull request 990, step 3 with 992, steps 4 to 6 in one merge with 993** ([why](../../docs/edge-and-logs.md#one-merge-for-prod)).
+The digests below are those of the first try; `platform/versions.yaml` has the right ones.
 
 ## Approved by the owner
 
@@ -17,7 +18,7 @@ requests still need the usual review and the merge by the owner.
 
 ## Steps
 
-One pull request for each step, in this order. Each waits until the one before is in the cluster. After each patch run
+In this order, but not each in a merge of its own. After each patch run
 `make test-platform-versions` and copy the digest that it prints. All steps were tried in this order on a copy of the tree: the
 checks of the tree, the exemptions, the memory, the tenancy and the metrics, the chart tests and the unit tests of the
 platform pass after each one.
@@ -29,7 +30,7 @@ platform pass after each one.
 | 3 | `main` | Metrics and alerts in test. Restarts the operator and probably vmagent | `observability` `sha256:40d7a3a037cf020625d9872baeeeb6de9350dbb94afad7d0c57f6db4d255162f` |
 | 4 | `main`, after some days in test | Namespace in prod | `namespaces` `sha256:628347f2e7720de08f581a311eccc7b34a9aee7f7d92e17beda86c377167aab6` |
 | 5 | `main` | Sealed Secrets and metrics for `logs` in prod | `sealed-secrets` `sha256:5be19e5c2dc668dd238692a19a0c0567aab330a4015913cf7ad3c13687841e3a`, `observability` `sha256:db12348eacdfac735042010c93c7a65d5550e876f48eb457f9519f9a359ce2bb` |
-| 6 | `main` | `values-prod.yaml` of the add-on: `enabled: true`, `proxy.enabled: true` and `proxy.encryptedPassword`, which the owner makes ([how](../../docs/edge-and-logs.md#the-proxy-of-prod)). Also the row of prod in `test_only_test_has_the_log_store_and_opens_it_without_a_login` | printed then |
+| 6 | `main` | `values-prod.yaml` of the add-on: `enabled: true`, `proxy.enabled: true` and `proxy.encryptedPassword`, which the owner makes ([how](../../docs/edge-and-logs.md#the-proxy-of-prod)). Also the row of prod in `test_only_test_opens_the_log_store_without_a_login` | printed then |
 
 A digest is right only while no other pull request changes the same add-on.
 

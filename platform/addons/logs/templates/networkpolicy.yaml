@@ -7,7 +7,7 @@ kind: NetworkPolicy
 metadata:
   name: default-deny
   annotations:
-    {{- toYaml .Values.store.annotations | nindent 4 }}
+    {{- toYaml .Values.store.policyAnnotations | nindent 4 }}
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -17,7 +17,7 @@ kind: NetworkPolicy
 metadata:
   name: victoria-logs
   annotations:
-    {{- toYaml .Values.store.annotations | nindent 4 }}
+    {{- toYaml .Values.store.policyAnnotations | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
