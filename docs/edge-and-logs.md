@@ -12,7 +12,7 @@ off, no values file of the edge turns on an access log, and the rest of this pag
 | Cache rules of the frontends | `contabo-clusters:edgeCdn` | Cloudflare | `enabled: false` |
 | Audit log of the API server | `contabo-clusters:apiAudit` | node, at its next reinstall | remove the key, reinstall |
 | Access log of the edge | `traefik.accessLog` of the edge add-on | Traefik | remove the values |
-| Log store and collector | `platform/addons/logs` | cluster | `enabled: false`, after [the gateway](#let-the-api-gateway-read). The store and its two network policies [stay](#remove-the-log-store) |
+| Log store and collector | `platform/addons/logs` | cluster | [Remove the log store](#remove-the-log-store), after [the gateway](#let-the-api-gateway-read) |
 | Reading the blocked requests from Cloudflare | `blocks.enabled` of that chart | cluster, one pod | `false` |
 | Way for `iam-control` of the API gateway to the log store, test only | `gateway.enabled` of that chart | network policy | `false`, see [below](#let-the-api-gateway-read) |
 | The same way in prod, through a proxy with a login | `proxy.enabled` of that chart | cluster, one pod | `false` |
@@ -24,17 +24,43 @@ changes that test too.
 
 ### Remove the log store
 
-`enabled: false` stops the collector and closes the way of the gateway. The StatefulSet `victoria-logs` and the policies
-`default-deny` and `victoria-logs` stay, because the store has no login. A person then removes them, the store with its lines
-first:
+Turn off the gateway and its reading first. Then:
 
-```bash
-kubectl -n logs delete statefulset,pvc -l app.kubernetes.io/name=victoria-logs --cascade=foreground --wait
-```
+1. Merge `enabled: false`. **This alone stops nothing:** the chart then renders no object, and Argo CD does not empty an
+   Application by itself ([why](platform-tree.md#turn-it-off)).
+2. Start a sync with prune by hand. It removes the collector and the way of the gateway:
 
-```bash
-kubectl -n logs delete networkpolicy default-deny victoria-logs
-```
+   ```bash
+   kubectl --context <cluster-context> -n argocd patch application logs --type merge -p '{"operation":{"initiatedBy":{"username":"owner"},"sync":{"prune":true,"syncOptions":["ServerSideApply=true"]}}}'
+   ```
+
+3. Check that only the StatefulSet `victoria-logs` and the policies `default-deny` and `victoria-logs` are left. They stay,
+   because the store has no login:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs get daemonset,deployment,statefulset,networkpolicy
+   ```
+
+4. To delete the store with its lines too, [approve it](admission-policies.md#deleting-what-holds-data), and delete the
+   policies last:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs annotate statefulset victoria-logs vilna.io/delete-approved=true
+   ```
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete statefulset victoria-logs --cascade=foreground --wait
+   ```
+
+   Only when that has worked:
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete pvc data-victoria-logs-0
+   ```
+
+   ```bash
+   kubectl --context <cluster-context> -n logs delete networkpolicy default-deny victoria-logs
+   ```
 
 After the way back of the log chart, delete `/var/lib/vector-logs` on each node: it holds the read
 positions and the lines that were still waiting.
