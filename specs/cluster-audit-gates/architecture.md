@@ -2,8 +2,8 @@
 
 ## The check
 
-`scripts/platform_workloads.py` reads the rendered objects of an add-on and names what each workload
-lacks. `scripts/platform_guardrails.py` compares that with `workloads` in
+`scripts/platform_workloads.py` reads the rendered objects of an add-on as pods, and
+`scripts/platform_workload_risks.py` names what each of them lacks. `scripts/platform_guardrails.py` compares that with `workloads` in
 `platform/guardrails/reasons.yaml`, as it does for RBAC. The job and the Make target stay the same.
 
 - **A custom resource counts as its pods**, because the operator makes them later: `Cluster`,
@@ -33,9 +33,9 @@ a node; that is allowed for limits.
 | cloudflared | 24m | 2 | In the path of each request, TLS and QUIC |
 | VictoriaMetrics | 349m | 4 | Queries of rules and canaries at the same time |
 | Argo CD controller, repo-server | 23m, 29m | 4, 2 | A sync of all Applications; four renders at once |
-| Kafka (second part) | 447m | 4 | Start of the JVM, copies to a broker that comes back |
+| Kafka (second part) | 447m | 4.5 | Start of the JVM, copies to a broker that comes back |
 | PostgreSQL (second part) | 162m | 4 | Parallel queries, vacuum |
-| Valkey, Sentinel (second part) | 168m, 230m | 2 | One thread and the threads for TLS |
+| Valkey, Sentinel (second part) | 168m, 230m | 2, 2.3 | One thread and the threads for TLS |
 | pgbouncer (second part) | 21m for the pod | 1 | It has one thread |
 | The rest | up to 153m | 500m to 2 | At least ten times the use |
 
@@ -76,15 +76,26 @@ adds about 0.8 GB in test for services that do not run yet, so about 4.2 GB stay
 
 ## The second part: the stores
 
-A changed pod template restarts a store, so the stores have a pull request of their own, on top of
-the first. It has three commits that can be merged one by one, in this order:
+A changed pod template restarts a store. Each store is an Argo CD Application of its own, and sync waves do
+not order one Application after another, so one merge would restart all three at the same time. This
+repository allows only squash merges, so the commits of one pull request cannot be merged one by one either.
 
-| Step | What restarts in prod | What clients notice |
+So there are three pull requests, each on `main`. The first opens when the first part is live, and each next
+one when the store before it is healthy. Until then the draft #1002 holds all three, only to run the drills.
+Nobody merges it.
+
+| Pull request | Its files, with its entries in `platform/guardrails/reasons.yaml` and its digest in `platform/versions.yaml` |
+| --- | --- |
+| 1. Kafka | `platform/addons/kafka`, `docs/kafka.md`, the drill `kafka-rollout` |
+| 2. Valkey | `platform/addons/valkey`, `docs/valkey.md`, the drill `valkey-rollout` |
+| 3. PostgreSQL | `platform/addons/databases`, `docs/databases.md`, the drill `rollout` |
+
+| Pull request | What restarts in prod | What clients notice |
 | --- | --- | --- |
 | 1. Kafka | The three brokers, one at a time, 60 seconds apart | Two of three copies are enough for a write. A producer sends some messages again: when a broker crashed in the E2E, 9 of 6000 failed and none was lost |
 | 2. Valkey | The cache, its Sentinels and the history, each one pod at a time. The three sets restart side by side | The cache changes its primary: about 7 seconds without writes in the E2E, then a new connection. The history has no automatic failover: some seconds without it when its primary restarts |
 | 3. PostgreSQL | Both standbys, then the primary; the two pooler pods one at a time | Open connections break once at the primary and once at each pooler pod; seconds without writes |
 
 In test each store has one pod, so each is away for some seconds to a minute, and the cache starts empty.
-**Never at the same time as a canary.** Wait until all is healthy before the next step.
-**Way back:** revert the commit of the step. That restarts the same pods once more, in the same way.
+**Never at the same time as a canary.** Wait until all is healthy before the next one.
+**Way back:** revert the pull request. That restarts the same pods once more, in the same way.

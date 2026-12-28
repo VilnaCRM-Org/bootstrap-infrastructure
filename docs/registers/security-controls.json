@@ -212,7 +212,7 @@
       "status": "active",
       "evidence": [
         {
-          "file": "scripts/platform_workloads.py",
+          "file": "scripts/platform_workload_risks.py",
           "contains": "def workload_risks("
         },
         {
