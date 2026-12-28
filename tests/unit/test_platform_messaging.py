@@ -793,3 +793,137 @@ def test_the_metrics_change_nothing_that_runs_in_a_store(env: str) -> None:
         "CronJob",
         "exporter-user",
     ) not in off
+
+
+# ------------------------------------------------- login of the gateway in the cache
+
+# Keeps the user of each pod as the last command wrote it.
+FAKE_ACL = """#!/bin/sh
+echo "$*" >> "$FAKE/log"
+pod="${3%%.*}"
+case "$*" in
+  *"-h away.example"*) exit 1 ;;
+  *"acl getuser"*) cat "$FAKE/user-$pod" 2>/dev/null || true ;;
+  *"-h refuses.example"*) echo "ERR modifier '#$HASH'" >&2; exit 1 ;;
+  *"acl setuser"*) echo "$*" > "$FAKE/user-$pod"; echo OK ;;
+esac
+"""
+HASH = "0a" * 32
+MARK = "1b" * 32
+CACHE_RULES = "resetchannels ~rl:* -@all +@read"
+SENTINEL_RULES = "resetkeys resetchannels &+switch-master -@all +hello"
+
+
+@pytest.fixture
+def gateway_login(tmp_path: Path) -> Callable[..., tuple[int, str, list[str]]]:
+    """Run the real gateway-login.sh; return its exit code, output and changes."""
+    tools = {"valkey-cli": FAKE_ACL, "timeout": '#!/bin/sh\nshift\nexec "$@"\n'}
+    # Sealed Secrets opens the newest value while the script waits.
+    tools["sleep"] = '#!/bin/sh\n[ ! -f "$FAKE/next" ] || mv "$FAKE/next" "$MARKED"\n'
+    for name, text in tools.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    for name in ("acl", "rules"):
+        (tmp_path / name).mkdir()
+    marked = tmp_path / "acl/_sealed"
+    marked.write_text(MARK, encoding="utf-8")
+    (tmp_path / "acl/platform").write_text("p" * 24, encoding="utf-8")
+    (tmp_path / "acl/api-gateway-service").write_text(HASH, encoding="utf-8")
+    for name, rules in {"cache": CACHE_RULES, "sentinel": SENTINEL_RULES}.items():
+        text = f"user-service +get\napi-gateway-service {rules}\n"
+        (tmp_path / f"rules/{name}.users").write_text(text, encoding="utf-8")
+
+    def run(*pods: str, sealed: str = MARK) -> tuple[int, str, list[str]]:
+        env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "FAKE": str(tmp_path)}
+        env |= {"SECRETS": str(tmp_path), "RULES": str(tmp_path / "rules")}
+        env |= {"DOMAIN": "example", "LOGIN": "api-gateway-service"}
+        env |= {"SEALED": sealed, "MARKED": str(marked), "HASH": HASH}
+        argv = ["sh", str(VALKEY / "files/gateway-login.sh"), *pods]
+        done = subprocess.run(  # nosec B603
+            argv, env=env, capture_output=True, text=True, check=False, timeout=60
+        )
+        log = tmp_path / "log"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.is_file() else []
+        text = done.stdout + done.stderr
+        assert HASH not in text and "p" * 24 not in text + "".join(lines)
+        return done.returncode, text, [x for x in lines if "acl setuser" in x]
+
+    return run
+
+
+def test_the_gateway_gets_its_login_with_the_rules_of_the_start(
+    gateway_login: Callable[..., tuple[int, str, list[str]]],
+) -> None:
+    pods = ("valkey-0", "valkey-sentinel-2")
+    code, text, changes = gateway_login(*pods)
+    assert (code, text) == (0, "valkey-0: changed\nvalkey-sentinel-2: changed\n")
+    user = f"acl setuser api-gateway-service reset on #{HASH}"
+    assert [line.partition("--no-auth-warning ")[2] for line in changes] == [
+        f"{user} {CACHE_RULES}",
+        f"{user} {SENTINEL_RULES}",
+    ]
+    assert "-p 6379" in changes[0] and "-p 26379" in changes[1]
+    same = "valkey-0: no change\nvalkey-sentinel-2: no change\n"
+    assert gateway_login(*pods)[:2] == (0, same)
+
+
+def test_the_gateway_waits_until_its_sealed_login_is_open(
+    gateway_login: Callable[..., tuple[int, str, list[str]]], tmp_path: Path
+) -> None:
+    code, text, changes = gateway_login("valkey-0", sealed="2c" * 32)
+    assert (code, changes) == (1, []) and "is not open yet" in text
+    (tmp_path / "next").write_text("2c" * 32, encoding="utf-8")
+    assert gateway_login("valkey-0", sealed="2c" * 32)[0] == 0
+    # A Secret that a person made has no mark.
+    (tmp_path / "acl/_sealed").unlink()
+    assert gateway_login("valkey-0", sealed="")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("file", "text"),
+    [
+        ("acl/platform", "p" * 23),
+        ("acl/platform", "p" * 24 + ";"),
+        ("acl/api-gateway-service", ""),
+        ("acl/api-gateway-service", HASH.upper()),
+        ("acl/api-gateway-service", HASH + "0"),
+        ("rules/sentinel.users", "user-service +get\n"),
+        ("rules/cache.users", "api-gateway-service\n"),
+    ],
+)
+def test_a_bad_login_of_the_gateway_changes_nothing(
+    gateway_login: Callable[..., tuple[int, str, list[str]]],
+    tmp_path: Path,
+    file: str,
+    text: str,
+) -> None:
+    (tmp_path / file).write_text(text, encoding="utf-8")
+    code, output, _changes = gateway_login("valkey-0")
+    assert code == 1 and "nothing was changed" in output
+    assert not (tmp_path / "log").exists()
+
+
+def test_one_server_without_the_login_fails_the_job_only(
+    gateway_login: Callable[..., tuple[int, str, list[str]]],
+) -> None:
+    code, text, _changes = gateway_login("away", "refuses", "valkey-1")
+    assert code == 1 and "valkey-1: changed" in text
+    assert "away does not answer" in text and "refuses refused the login" in text
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+@pytest.mark.parametrize("env", ["test", "prod"])
+def test_the_login_of_the_gateway_restarts_no_store(env: str) -> None:
+    def render(on: str) -> dict[tuple[str, str], Any]:
+        argv = ["helm", "template", "valkey", str(VALKEY)]
+        argv += ["--values", str(VALKEY / f"values-{env}.yaml")]
+        argv += ["--set", f"gatewayLogin.enabled={on}"]
+        text = subprocess.run(argv, capture_output=True, text=True, check=True).stdout
+        items = [item for item in yaml.safe_load_all(text) if item]
+        return {(item["kind"], item["metadata"]["name"]): item for item in items}
+
+    off, on = render("false"), render("true")
+    changed = {key for key in on if on[key] != off.get(key)}
+    assert set(off) <= set(on)
+    assert changed & set(off) == {("SealedSecret", "valkey-acl")}
+    assert ("CronJob", "gateway-login") in changed
