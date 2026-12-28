@@ -280,7 +280,9 @@ LINES: tuple[Line, ...] = (
         ["110.1.x.x", "100.10.x.x", "11.10.x.x", "128.0.x.x", "172.16.x.x"],
     ),
 )
-# Each way to write a value that a rule once let through, or could.
+# Each way to write a value that a rule once let through, or could. These and the names
+# below are too many for `vector test`, which starts anew for each case, so
+# split_lines.py sends them through the running collector.
 WAYS = (
     '{"rawHeaders":["Host","x","Authorization","Bearer MARKMARKMARK"]}',
     '["x-session-id","MARK","api_key","MARK"]',
@@ -314,6 +316,25 @@ WAYS = (
     "signature=MARK&x=1",
     "ALTER USER x PASSWORD 'MARK'",
     "PASSWORD $$MARK$$",
+)
+# Every name of a secret goes through every form.
+NAMES = (
+    "password passwd db_password passphrase pwd db_pass pass sid otp csrf private_key "
+    "ENCRYPTION_KEY enc-key signing_key master_key jwt_key app_key access-key auth_key "
+    "x-auth-key api_key apikey X-Api-Key client_secret SECRET_VALUE token refreshToken "
+    "authorization cookie set-cookie credentials signature session session_id "
+    "session-id sessid"
+).split()
+FORMS = (
+    "{}=MARK",
+    "{}: MARK",
+    "'{}' => 'MARK'",
+    '{{"n":1,"{}":"MARK"}}',
+    '{{"note":"{{\\"{}\\":\\"MARK\\"}}"}}',
+    '["host","x","{}","MARK","accept"]',
+    '{{"name":"{}","value":"MARK"}}',
+    '[("host", "x"), ("{}", "MARK")]',
+    "run --{} MARK",
 )
 # What an incident needs. No rule may touch these.
 KEPT = {
@@ -353,6 +374,11 @@ DECISION = {
     "status": 403,
     "client_address": "203.0.113.9",
 }
+
+
+def named() -> list[str]:
+    """Each way of WAYS, and each name of a secret in each form."""
+    return [*WAYS, *(form.format(name) for name in NAMES for form in FORMS)]
 
 
 def quoted(text: str) -> str:
@@ -402,7 +428,6 @@ def cases() -> list[Any]:
         text = f"query failed trace_id={TRACE} {plain}"
         found.append(judged(f"mask {kind}: text", text, gone, [*always, *stay]))
     found += [judged(name, line, gone, stay) for name, line, gone, stay in LINES]
-    found += [judged(f"mask way: {line}", line, ["MARK"], []) for line in WAYS]
     line = "WARN client=203.0.113.9 user=jane@example.test token=MARK timeout"
     found += [
         judged(

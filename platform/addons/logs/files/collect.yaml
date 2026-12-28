@@ -214,7 +214,9 @@ transforms:
         text = replace(text, r'\b(?:gh[opsur]_|github_pat_|glpat-|hvs\.|xox[abpr]-|xapp-|[rs]k_(?:live|test)_|sk-(?:ant|proj)-|npm_|whsec_|dop_v1_|AIza|SG\.|AKIA|ASIA)[A-Za-z0-9_.-]{8,}', "[token]")
         text = replace(text, r'(?P<scheme>[a-z][a-z0-9+.-]*:(?:\\?/){2})[^\s/@"]+@', "${scheme}[login]@")
         text = replace(text, r'(?i)(?P<name>[?&](?:code|key|otp|sig)=)[^\s&"\x27]+', "${name}[secret]")
-        text = replace(text, r'(?i)(?P<name>--?[a-z-]*(?:password|token|secret|api-?key)[a-z-]*)\s+[^\s=:]\S*', "${name} [secret]")
+        # The names of a secret. VRL cannot join patterns, so the list stands in three rules: a flag,
+        # a pair of a list, and a key with a value. tests/unit/test_log_masking.py keeps it the same.
+        text = replace(text, r'(?i)(?P<name>--?[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid)[a-z0-9_-]*)\s+[^\s=:]\S*', "${name} [secret]")
         # The digest of a password, and every SHA-256: user-service names a cache key after
         # the digest of a mail address and stores tokens as one. Of the digest of an image
         # 12 digits stay, enough to find it.
@@ -230,7 +232,7 @@ transforms:
         # Pairs of a header list, flat, nested or as tuples: "cookie","..." and
         # {"name":"cookie","value":"..."}. A text before a colon is the next key of an object, so
         # "reason":"token_expired","status":403 stays.
-        text = replace(text, r'(?i)(?P<name>["\x27][a-z0-9_-]*(?:cookie|authorization|token|secret|passw(?:or)?d|api[_-]?key|session)[a-z0-9_-]*\\?["\x27]\s*,\s*(?:\\?["\x27]value\\?["\x27]\s*:\s*)?)(?:\\"[^"]*?\\"|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\[[^\]]*\]?|\\?["\x27][^"\x27]*$)(?P<next>\s*(?:[^\s:]|$))', "${name}[secret]${next}")
+        text = replace(text, r'(?i)(?P<name>["\x27][a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid)[a-z0-9_-]*\\?["\x27]\s*,\s*(?:\\?["\x27]value\\?["\x27]\s*:\s*)?)(?:\\"[^"]*?\\"|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\[[^\]]*\]?|\\?["\x27][^"\x27]*$)(?P<next>\s*(?:[^\s:]|$))', "${name}[secret]${next}")
         # Values that may hold spaces: pass phrases, names, numbers in groups. Without quotes such a
         # value goes on up to the next key, a quote, one of ; | & } before a space, or the end. A
         # password may hold any character, so inside a word nothing ends it. A match takes the
@@ -241,7 +243,7 @@ transforms:
         }
         # The value is a list, an object, a text in quotes, or one word. A nested
         # object, or a list or a text without its end, goes up to the end of the line.
-        text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app)[_-]?key|secret|token|api[_-]?key|access[_-]?key|authorization|cookie|credential|signature|session_?id|sessid)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27\\].*|[^\s,;&}"\x27]+)', "${name}[secret]")
+        text = replace(text, r'(?i)(?P<name>[a-z0-9_-]*(?:passw(?:or)?d|passphrase|pwd|_pass|\b(?:pass|sid|otp|csrf)\b|(?:private|encryption|enc|signing|master|jwt|app|access|auth|api)[_-]?key|secret|token|authorization|cookie|credential|signature|session|sessid)[a-z0-9_-]*\\?["\x27]?\]?\s*(?:=>|[=:])\s*)(?:\[(?:"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|[^\]"\x27])*\]|\{[^{}]*\}|"(?:[^"\\]|\\.)*"|\x27(?:[^\x27\\]|\\.)*\x27|\\".*?\\"|[\[{"\x27\\].*|[^\s,;&}"\x27]+)', "${name}[secret]")
         text = replace(text, r'(?i)\b[a-z0-9._%+-]+(?:@|%40|\\u0040)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*\b', "[mail]")
         # A phone number in the international form. Without the plus it looks like any number.
         text = replace(text, r'\+[1-9](?:[ ().-]{0,2}\d){7,14}\b', "[phone]")

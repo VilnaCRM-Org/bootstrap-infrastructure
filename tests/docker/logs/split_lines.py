@@ -1,4 +1,4 @@
-"""Lines in pieces, as the collector gets them from the container runtime.
+"""Lines in pieces, and every name of a secret, through the collector as it runs.
 
 Runs the pinned Vector with ``files/collect.yaml`` on files that grow, change their
 names and are read again after a restart. A line that does not come as one whole piece
@@ -19,6 +19,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from masking_cases import named
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = ROOT / "platform/addons/logs/files/collect.yaml"
@@ -111,6 +113,7 @@ def prepare(pods: Path) -> None:
     write(pods, "whole", LOG, start("whole"), ("F", AFTER))
     write(pods, "streams", LOG, start("streams"), ("F", AFTER))
     write(pods, "streams", LOG, ("F", "MARK"), ("F", AFTER), stream="stderr")
+    write(pods, "names", LOG, start("names"), *(("F", text) for text in named()))
     # Two files of one container, read in turns: the old one ends inside a line, and
     # the new one goes on with it. Both are larger than one turn of the reader.
     noise = [("F", NOISE)] * 200
@@ -127,6 +130,20 @@ def run(folder: Path, image: str) -> None:
     argv += [f"{CONFIG}:/etc/vector/collect.yaml:ro", "--volume"]
     argv += [f"{folder}/console.yaml:/etc/vector/console.yaml:ro", "--volume"]
     docker(*argv, "/vector-data-dir", image, "--config-dir", "/etc/vector")
+
+
+def names() -> list[str]:
+    """Every name of a secret in every form, through the collector as it runs."""
+    sent = named()
+    deadline = time.monotonic() + SECONDS
+    found: list[str] = []
+    while time.monotonic() < deadline and len(found) <= len(sent):
+        time.sleep(1)
+        found = messages().get("names", [])
+    pairs = zip(sent, found[1:], strict=False)
+    clear = [text for text, line in pairs if "MARK" in line or "[secret]" not in line]
+    lost = len(sent) + 1 - len(found)
+    return [f"in clear text: {clear}, lost: {lost}"] if clear or lost else []
 
 
 def grow(pods: Path) -> list[str]:
@@ -177,7 +194,7 @@ def main() -> int:
         folder.chmod(0o755)
         prepare(folder / "pods")
         run(folder, image)
-        found = [*grow(folder / "pods"), *restart(folder / "pods")]
+        found = [*names(), *grow(folder / "pods"), *restart(folder / "pods")]
         text = json.dumps(messages())
         found += ["a part of a withheld line came out"] if "MARK" in text else []
     finally:

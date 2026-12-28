@@ -142,6 +142,14 @@ def test_nothing_goes_around_the_rules() -> None:
     assert "reroute_dropped" not in judge
 
 
+def test_every_rule_for_names_knows_the_same_names() -> None:
+    """A flag, a pair of a list, and a key with a value."""
+    config = load(LOGS / "files/collect.yaml")
+    program = config["transforms"]["container_lines"]["source"]
+    lists = re.findall(r"\(\?:(passw[^\n]*?\|sessid)\)", program)
+    assert len(lists) == 3 and len(set(lists)) == 1
+
+
 def test_readers_get_only_lines_of_the_current_rules() -> None:
     """So lines from before a new rule stay closed, whatever the order of the merges."""
     config = load(LOGS / "files/collect.yaml")
