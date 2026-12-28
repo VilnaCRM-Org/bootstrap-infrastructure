@@ -23,7 +23,7 @@ them still needs and from whom, and the order in which they are switched on in t
 
 | Part | State after the merge |
 | --- | --- |
-| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except both of user-service (since step 9 and the [launch in prod](#user-service-to-prod)) `deploy.test` of api-gateway (since [step 4 there](#the-gateway-in-test)) and its `deploy.prod` (since step 5 of [the gateway in prod](#the-gateway-in-prod)) |
+| Four tenants | Argo CD creates eight namespaces, `<service>` and `<service>-test`, on **both** clusters, as for every tenant: quota, limits and network policies. No pod runs there. `deploy.test` and `deploy.prod` are `false`, except both of user-service (since step 9 and the [launch in prod](#user-service-to-prod)), `deploy.test` of api-gateway (since [step 4 there](#the-gateway-in-test)) and its `deploy.prod` (since step 5 of [the gateway in prod](#the-gateway-in-prod)) |
 | Projects | Eight new Argo CD projects for the services and seven for the add-ons |
 | Traefik | May read the two gateway namespaces, their Secrets included, as in every namespace with routes. None may be there |
 | Admission policies | Bindings of the new controllers and of the gateway, each only in its own namespaces; the binding of Traefik only in the namespaces with routes; no Secret in `api-gateway` and `api-gateway-test`; in test one more image for every service namespace, Schemathesis by digest; a new policy against [renamed metrics](observability.md#metrics-of-the-pods) |
