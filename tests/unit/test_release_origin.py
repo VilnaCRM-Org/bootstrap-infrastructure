@@ -206,6 +206,25 @@ def test_merges_of_the_owner_and_the_two_apps_without_code_pass() -> None:
     assert history.check() == 5
 
 
+def test_the_history_may_start_at_a_merge_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The baseline of the gateway has two parents; no commit after it may have them."""
+    base = ro.BASELINES["api-gateway-service"]
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "REPO", "VilnaCRM-Org/api-gateway-service")
+    monkeypatch.setattr(module, "BASE", base)
+    history = History()
+    assert history.check() == 0
+    history.merge()
+    assert history.commits[0]["parents"] == [{"sha": base}]
+    assert history.check() == 1
+    history.merge()
+    history.commits[1]["parents"].append({"sha": "9" * 40})
+    with pytest.raises(ro.OriginError, match="is not a single step after"):
+        history.check()
+
+
 def test_every_page_of_a_long_history_is_checked() -> None:
     history = History()
     for _ in range(101):
@@ -700,9 +719,8 @@ def test_a_merger_of_one_service_is_not_trusted_for_another(
 
 def test_the_lists_are_short_and_hold_no_app() -> None:
     owner = {9444106: "Kravalg"}
-    assert ro.MERGERS == {"website": owner, "crm": owner, "user-service": owner}
+    services = ("website", "crm", "user-service", "api-gateway-service")
+    assert ro.MERGERS == dict.fromkeys(services, owner)
     assert all(rr.SHA_RE.fullmatch(sha) for sha in ro.BASELINES.values())
     assert set(ro.BASELINES) == set(ro.MERGERS)
-    # Until the owner names both, no release of the gateway passes.
-    assert "api-gateway-service" not in {*ro.MERGERS, *ro.BASELINES}
     assert web.GITHUB_API == "https://api.github.com"

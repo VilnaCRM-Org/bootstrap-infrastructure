@@ -1,0 +1,84 @@
+suite: login of the gateway in the running servers
+templates:
+  - templates/gateway-login.yaml
+  - templates/sealedsecret.yaml
+release: {name: valkey, namespace: valkey}
+values: [../values-prod.yaml]
+set: {gatewayLogin.enabled: true}
+tests:
+  - it: is off with the base values and together with the stores
+    template: templates/gateway-login.yaml
+    set: {enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: leaves no mark in the Secret while it is off
+    set: {gatewayLogin.enabled: false}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/gateway-login.yaml
+      - notExists: {path: spec.template.data}
+        template: templates/sealedsecret.yaml
+  - it: asks the cache and the Sentinels of prod, never the history
+    template: templates/gateway-login.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command
+          value: [/bin/sh, /app/gateway-login.sh, valkey-0, valkey-1, valkey-sentinel-0, valkey-sentinel-1, valkey-sentinel-2]
+      - equal: {path: spec.concurrencyPolicy, value: Forbid}
+      - equal: {path: spec.schedule, value: "6-59/10 * * * *"}
+  - it: asks the one pod of the cache of test
+    template: templates/gateway-login.yaml
+    values: [../values-test.yaml]
+    set: {replicas: 1}
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal: {path: metadata.namespace, value: valkey-test}
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].command', value: [/bin/sh, /app/gateway-login.sh, valkey-0]}
+  - it: mounts two keys of the logins with their mark, and no login of another service
+    template: templates/gateway-login.yaml
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes[2].projected.sources
+          value:
+            - secret:
+                name: valkey-acl
+                items:
+                  - {key: platform, path: acl/platform}
+                  - {key: api-gateway-service, path: acl/api-gateway-service}
+                  - {key: _sealed, path: acl/_sealed}
+            - secret: {name: valkey-tls, items: [{key: ca.crt, path: ca/ca.crt}]}
+      - equal: {path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken, value: false}
+      - equal: {path: 'spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
+  - it: waits for the mark that the SealedSecret writes
+    set: {sealed.acl: {platform: AgA, user-service: AgB, core-service: AgC, api-gateway-service: AgD, notification-service: AgE}}
+    asserts:
+      - equal: {path: spec.template.data, value: {_sealed: &mark 20ed0e518c86cb5c7bda1c4fa628d782ac9b472d8879896c3859a7432e8c4265}}
+        template: templates/sealedsecret.yaml
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: {name: SEALED, value: *mark}
+        template: templates/gateway-login.yaml
+        documentSelector: {path: kind, value: CronJob}
+  - it: waits for nothing when a person made the Secret
+    template: templates/gateway-login.yaml
+    set: {sealed.acl: null}
+    documentSelector: {path: kind, value: CronJob}
+    asserts:
+      - contains: {path: 'spec.jobTemplate.spec.template.spec.containers[0].env', content: {name: SEALED, value: ""}}
+      - lengthEqual: {path: 'spec.jobTemplate.spec.template.spec.volumes[2].projected.sources[0].secret.items', count: 2}
+  - it: lets nobody into the Job that holds the password of the platform
+    template: templates/gateway-login.yaml
+    documentSelector: {path: '$[?(@.kind == "NetworkPolicy")].metadata.name', value: gateway-login}
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 3}
+      - equal: {path: 'spec.egress[1]', value: {to: [{podSelector: {matchLabels: {app.kubernetes.io/name: valkey}}}], ports: [{protocol: TCP, port: 6379}]}}
+      - equal: {path: 'spec.egress[2]', value: {to: [{podSelector: {matchLabels: {app.kubernetes.io/name: valkey-sentinel}}}], ports: [{protocol: TCP, port: 26379}]}}
+  - it: refuses to run without the user
+    template: templates/gateway-login.yaml
+    set: {sealed.acl: null, users.cache: [{name: user-service, keys: ['us:*']}]}
+    asserts:
+      - failedTemplate: {errorPattern: gatewayLogin needs the user api-gateway-service}

@@ -17,7 +17,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | The four sealed values of Kafka in its own chart, the public key of user-service, its first administrator, its first image and the first reviewed commit |
+| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its first published image and its first administrator |
 
 ## What the merge does
 
@@ -31,7 +31,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed, 0.13.0 too. 0.14.0 follows with the merge that adds it. No service uses one of them before its own pull request |
-| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service has one, and a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
+| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service and api-gateway-service have one; only user-service has a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
 `vilna-service` and the network rules use this name. Its repository, chart and image are `api-gateway-service`.
@@ -102,7 +102,7 @@ Switch it on in this order:
    ```
 4. For prod the owner does step 3 with `--env prod`, the certificate of prod and `values-prod.yaml`. It prints two lines more,
    for the login of the log store: one for `api-gateway-secrets`, one for `logs`. The lines go into the merge of row 3 of
-   [the gateway in prod](#the-gateway-in-prod). It makes a new login for Valkey too, so row 3b follows.
+   [the gateway in prod](#the-gateway-in-prod). It makes a new login for Valkey too; row 3a checks it.
 
 ## Rights at the Kubernetes API
 
@@ -135,7 +135,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | Platform: the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed for them | ready. `authorities` is filled for test and prod. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
 | `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart; the policy requires it | The policy and the library chart (0.13.0) are ready. **A service with a ServiceMonitor of its own must set it, or Argo CD cannot sync it.** Open in user-service, notification-service, core-service and the gateway |
-| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | user-service: set. The others: open |
+| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | user-service and api-gateway-service: set. The others: open |
 | Promotion to prod: `promote.yml` and `service-rollback.yml` | Platform | user-service: ready, off, by its [image digest](service-release.md#a-service-without-a-public-page). The other three: open, not needed for test |
 | Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | ready in the library chart, off ([Route registration](route-registration.md)). The client and the gateway that accepts the token are open. Until then the gateway has no route to a service. core-service only after its issues are closed |
 | Time of the arm64 build: emulated, with a limit of 60 minutes, never timed | Each service times it. Platform offers a native runner if it is too slow | open |
@@ -197,7 +197,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | Its metrics are read: 9092 of the gateway, 8081 of `iam-control` | Platform | ready. 8081 is also the control API, which asks every caller for a token. Besides the services only the namespace `observability` gets there |
 | Its rights at the Kubernetes API and the way there | Platform | ready, [`api-gateway-access`](#rights-at-the-kubernetes-api) |
 | Valkey user `api-gateway-service`, keys `rl:*`, `valkey-0.valkey-test.svc.cluster.local:6379` with TLS | Platform | ready, [off](valkey.md) |
-| Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [Databases](databases.md#the-two-logins-of-the-gateway): 40 and 10 connections. The passwords come through [`api-gateway-secrets`](#decision-secrets-of-the-gateway) | on; the owner seals the passwords |
+| Database `gateway` at `pg-rw.databases.svc:5432` with two logins, `iam_runtime` and `iam_owner`, and more than 34 connections: three `iam-control` pods of a rollout hold 34 | [Databases](databases.md#the-two-logins-of-the-gateway): 40 and 10 connections. The passwords come through [`api-gateway-secrets`](#decision-secrets-of-the-gateway) | on, with the sealed passwords |
 | ConfigMap with the CA of the database. The gateway checks the server name (`verify-full`) | [`databases-ca`](databases.md#certificate-of-the-server) with the key `ca.crt`. The gateway must use this name instead of `iam-database-ca` | on |
 | Log store at `victoria-logs.logs.svc:9428` | [Edge and logs](edge-and-logs.md#turn-on-the-log-store). The tenant may go there, class `logs` | in test on, with `iam-control` as the only reader besides the monitoring. Prod gets a proxy with a login. Without a store `iam-control` does not become ready |
 | Its decision Service on port 9091 for other services | Platform, when the first service needs it | not needed now |
@@ -303,28 +303,29 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    status page. No pod of the gateway runs there, so none of it has an effect yet. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
-   After the merge, **restart `valkey` and `valkey-history` in `valkey-test`, one after the other**: Valkey reads the new login only
-   when it starts ([Secrets](valkey.md#secrets)), and until then no pod of the gateway becomes ready. First wait until the Application
-   of Valkey is Synced and Healthy and the SealedSecret `valkey-acl` says Synced for its newest generation. Each has one pod, so
-   the services of test lose the store for a moment, and the cache starts empty.
+   **Then look at the status page of test:** `root`, `sealed-secrets`, `observability` and `status-page` must be Synced at the merged commit.
+   The merge changes their projects too, and an add-on that comes before its project waits for the next commit on `main`
+   ([why](observability.md#after-a-merge-that-also-changes-a-project)). Any merge that is due anyway starts it again.
+   Valkey does not restart: the CronJob `gateway-login` gives the running cache the new login of the gateway
+   ([how](valkey.md#the-login-of-the-gateway)). Before step 5, its newest Job in `valkey-test` must be complete and younger than the sync,
+   at most 20 minutes after the merge. Until then no pod of the gateway becomes ready.
 5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
 
 ### The gateway in prod
 
-Row 3 may follow as soon as the first release runs in test and its checks pass. It changes nothing in test, so the second release may
+Row 3 may follow as soon as the first release runs in test and its checks pass. In test it changes only one network rule of user-service, so the second release may
 run there meanwhile. The promotion (row 4) still needs the second release, healthy in test for 30 minutes. Each merge waits until every Application of the one before is Healthy.
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
 | 1 | Nobody | The namespaces `api-gateway-secrets` and `argo-rollouts-api-gateway` came with the switch in test | Both exist in prod | |
 | 2 | Owner | The values of prod sealed with the certificate of prod, in the pull request of row 3 | The offline checks pass | Revert |
-| 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. PostgreSQL, Kafka and Valkey do not restart. The Pooler does, one pod after the other, so user-service may see refused connections for a few seconds ([the switch](databases.md#the-switch-in-prod)). It also creates the empty namespace `logs` | All Applications of prod are Healthy, and user-service answers | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
-| 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then the [remaining steps of the log store](edge-and-logs.md#turn-on-the-log-store) for prod, each in a merge of its own. The one for the metrics restarts the monitoring again | `iam-control` can read through the proxy | [Remove the log store](edge-and-logs.md#remove-the-log-store) |
-| 3b | Owner chooses the time | Restart `valkey`, `valkey-history` and `valkey-sentinel` of prod, one after the other, when the SealedSecret `valkey-acl` says Synced for its newest generation. Valkey reads the new login of the gateway only when it starts ([Secrets](valkey.md#secrets)). **The other services lose their connections for a moment.** Before row 5, or no pod of the gateway becomes ready | All pods of `valkey` are Ready | Restart again after a revert of the value |
+| 3 | Claude, owner merges | The platform parts in prod, one merge. **It restarts the monitoring and Traefik of prod**, so no canary may run there at the merge and for 20 minutes after it. PostgreSQL, Kafka and Valkey do not restart. The Pooler does, one pod after the other, so user-service may see refused connections for a few seconds ([the switch](databases.md#the-switch-in-prod)). It also creates the empty namespace `logs` and lets the project of Sealed Secrets use it, so that row 5 does not depend on the order of the syncs | All Applications of prod are Healthy, `root` is Synced at the merged commit, and user-service answers | Revert, but never a namespace of `additionalNamespaces` that holds an opened value |
+| 3a | Nobody | Nothing to do and no restart: the CronJob `gateway-login` gives the running cache and its Sentinels the new login of the gateway ([how](valkey.md#the-login-of-the-gateway)). The other services keep their connections. Row 5 waits for it, or no pod of the gateway becomes ready | At most 20 minutes after row 3: the newest Job `gateway-login-…` in `valkey` is complete and younger than the sync, and the pods of `valkey` have the same age as before | Revert the value; the next Job sets the old login |
 | 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
-| 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
+| 5 | Claude, owner merges | `deploy.prod: true` in the tenant, with the [log store](edge-and-logs.md#turn-on-the-log-store) of prod, its proxy and its metrics. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)). **Never in one merge with row 3:** Sealed Secrets starts only when the namespace `logs` exists. It restarts Sealed Secrets, the operator of the monitoring and probably vmagent of prod, so no canary may run there at the merge and for 20 minutes after it. No store restarts | `root`, `sealed-secrets` and `observability` are Synced at the merged commit; if one is not, the next commit on `main` starts it again ([why](observability.md#after-a-merge-that-also-changes-a-project)). The Application `logs` is Healthy, then `api-gateway-prod` and `api-gateway-service-kafka` too, and the pods run the promoted digest. `iam-control` becomes ready only after the proxy. A request to the proxy without a login gets a 401 | `deploy.prod: false` stops the updates and keeps what runs. Only after the gateway is off: [remove the log store](edge-and-logs.md#remove-the-log-store). Never take `logs` out of `additionalNamespaces` before |
 | 6 | Claude, owner merges | The public host, first in test, then in prod, each in a pull request of its own ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
 
 ### The log store

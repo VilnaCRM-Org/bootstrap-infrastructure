@@ -41,7 +41,7 @@ reaches the service:
 | --- | --- | --- |
 | user-service | The owner seals the same password twice more: as `databases.users.copy`, which this add-on puts as the Secret `pg-role-users` into the namespace of the service for the migration, and inside the `DATABASE_URL` that user-service seals itself (owner step 4) | Ready; needs Sealed Secrets on |
 | core-service | The same way: `databases.core.copy` becomes the Secret `pg-role-core` in the namespace of the service | Ready; needs the same. Whether the service gets a second login for its migrations, so that the running service does not own its tables, is open: decide it before sealing |
-| api-gateway | [Two logins](#the-two-logins-of-the-gateway). A sealed copy of each password, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is on, without a value yet ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its passwords through the Kubernetes API |
+| api-gateway | [Two logins](#the-two-logins-of-the-gateway). A sealed copy of each password, but in a namespace of its own, `api-gateway-secrets`. The namespace of the gateway has routes, so Traefik reads its Secrets (ADR-52). The owner chose this on 2026-12-26 | The add-on `api-gateway-secrets` is on, with the sealed values ([Backend launch](backend-launch.md#decision-secrets-of-the-gateway)). The gateway must first read its passwords through the Kubernetes API |
 
 ### The two logins of the gateway
 

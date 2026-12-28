@@ -219,8 +219,8 @@ tenant. Without the load the canary in prod gets no requests, and its analysis c
 **Nothing measures `iam-control`.** Only `iam-gateway` has an analysis. A release whose `iam-control` gets ready but answers
 wrongly passes every gate here. After an aborted canary of `iam-gateway` it also keeps the new image until the watch ends.
 
-It is refused until the owner has named its first reviewed commit and its mergers in `scripts/_release_origin.py`. The first
-promotion soaks 30 minutes, as for every service without `deploy/prod`.
+Its first reviewed commit and its merger are in `scripts/_release_origin.py`. Merge its pull requests as a squash, or the check
+refuses the release. The first promotion soaks 30 minutes, as for every service without `deploy/prod`.
 
 `service-rollback.yml` works the same for both. The records of prod decide, and no public page is asked.
 
