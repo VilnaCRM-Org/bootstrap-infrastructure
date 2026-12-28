@@ -89,18 +89,24 @@ together, that only Traefik reaches the guard, that it reaches nothing, and that
 
 ## Client address
 
-A backend may read the client address when all of these hold (owner, 2026-12-26; ADR-52, open point 1):
+On 2026-12-23 the owner [accepted](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/375#issuecomment-8010038738)
+that a backend reads the client address from `CF-Connecting-IP` (decision 8 of
+[Closing M-Web](m-web-closing.md); ADR-52, open point 1). Traefik v3.8.3 has no built-in
+way to copy one header into another, so the edge does not overwrite a client-address
+header, as S3.1 first asked. The website is static and does not use the address.
+
+**A backend may trust the address only when all of these hold:**
 
 - it reads only `CF-Connecting-IP`, never `X-Real-IP` or `X-Forwarded-For`;
 - the edge runs in tunnel mode, where its NetworkPolicy admits only the connector;
 - the NetworkPolicy of the backend admits only the Traefik pods;
-- a request without the header has no client address. It never falls back to another header, and it still counts against a
-  limit that all such requests share: `Connection: CF-Connecting-IP` makes Traefik drop the header, so a client may be able to
-  hide its address;
 - the proof in its environment has passed ([Prove the client address](#prove-the-client-address-of-the-gateway)).
 
-Traefik v3.8.3 has no built-in way to copy one header into another. So the edge does not write the header: it keeps
-the one of the tunnel and drops every other one. With the listener `api`, the entry point of the load drops it, because a load
+A request without the header has no client address. The backend never falls back to another header, and counts the request
+against a limit that all such requests share: `Connection: CF-Connecting-IP` makes Traefik drop the header, so a client may be
+able to hide its address.
+
+With the listener `api`, the entry point of the load drops the header, because a load
 pod could write any address into it. The render fails, and ED012 reports it, when the load keeps the header or the tunnel
 loses it. Outside tunnel mode every entry point must drop it.
 
@@ -114,6 +120,8 @@ What a backend gets:
 | `CF-Connecting-IP` through the tunnel | Passed on. Cloudflare sets it; that it replaces a client-sent value through the real tunnel is still to be proven. |
 | `True-Client-IP` | Passed on as the client sent it. No backend may read it. |
 | `CF-Connecting-IP` from a load pod | Dropped where the listener `api` exists. Aliases such as `CF_Connecting_IP` are dropped at every entry point. |
+
+The header check has not run in test or prod yet, so the last condition is open everywhere.
 
 The trust rests on the edge NetworkPolicy: in tunnel mode
 only pods labelled `app.kubernetes.io/name: cloudflared` in namespace
@@ -524,9 +532,9 @@ state of `main`.
 - **A restarted Traefik can answer 404 or 503 for a moment.** Its readiness check
   `/ping` answers before the routes are loaded. The first check waits 10 seconds,
   which makes this less likely and does not rule it out. Step 6 above measures it.
-- **S3.1 differs from its text.** The edge does not overwrite the client-address header. It keeps the one of the
-  tunnel and drops the others, as the owner decided on 2026-12-26 (ADR-52, open point 1). It stays open until the
-  [proof from outside](#prove-the-client-address-of-the-gateway) has passed.
+- **No backend may trust a client-address header yet.** The owner accepted
+  `CF-Connecting-IP` instead of the header that S3.1 asked for, with the four conditions
+  of [Client address](#client-address). The [proof from outside](#prove-the-client-address-of-the-gateway) is still open.
 - **`CF-Connecting-IP` is worth as much as the namespace `cloudflared`.** A pod there with the label of the connector can
   write any address.
 - The [HTTPS listeners](#https-to-the-origin) are off. The website does not need them:

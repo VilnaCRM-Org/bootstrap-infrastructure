@@ -78,9 +78,14 @@ def _bun_lock(text: str) -> Names:
 
 
 def _pnpm_lock(text: str) -> Names:
-    document = yaml.safe_load(text)
-    for key in _keys(document, "packages"):
-        yield re.sub(r"(?<=.)(?:@|/\d).*", "", key.lstrip("/"))
+    # pnpm 12 writes two documents: its own dependencies and those of the project.
+    for document in yaml.safe_load_all(text):
+        if document is None:
+            continue
+        if not isinstance(document, Mapping):
+            raise ValueError("a lock file of pnpm is a map")
+        for key in _keys(document, "packages"):
+            yield re.sub(r"(?<=.)(?:@|/\d).*", "", key.lstrip("/"))
 
 
 def _yarn_lock(text: str) -> Names:

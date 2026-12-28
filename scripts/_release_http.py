@@ -145,9 +145,12 @@ class GitHub:
         # A service owns this path, so it may be a folder or hold any bytes. One refused
         # service must not stop the run for the others.
         try:
+            # GitHub sends a file over 1 MB with the encoding "none" and no content.
+            if document.get("encoding", "base64") != "base64":
+                raise NotTextError(f"{path} of {repo}")
             text = base64.b64decode(document["content"]).decode()
             return text, str(document["sha"])
-        except (KeyError, TypeError, ValueError):
+        except (AttributeError, KeyError, TypeError, ValueError):
             raise NotTextError(f"{path} of {repo}") from None
 
 

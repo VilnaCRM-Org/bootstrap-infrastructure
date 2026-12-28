@@ -46,6 +46,6 @@ The script reads and changes no cluster. The commands for a server are in
 
 ## Why no upgrade controller
 
-S4.5 names Plans of the system-upgrade-controller. Proposed instead: the runbook and this
-record. The controller needs a privileged pod with access to the root of each host, for four servers and
-a few upgrades a year. It also cannot wait two weeks or take a snapshot by itself. The owner decides.
+S4.5 named Plans of the system-upgrade-controller. The owner chose the runbook and this
+record instead on 2026-12-27. The controller needs a privileged pod with access to the root of each host, for four servers and
+a few upgrades a year. It also cannot wait two weeks or take a snapshot by itself.
