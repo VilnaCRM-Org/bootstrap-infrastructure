@@ -1,0 +1,53 @@
+# On top of docker-compose.yml of user-service: the workers, keys made by prove.py, and no
+# port on the host.
+x-service: &service
+  image: ${CHECK_USER_SERVICE_IMAGE}
+  networks: [default, check]
+  restart: unless-stopped
+  environment: &environment
+    APP_ENV: dev
+    FRONTEND_BASE_URL: https://app.vilnacrmtest.com
+    # The addresses that Docker gives to its networks.
+    GATEWAY_TRUSTED_CIDRS: 172.16.0.0/12,192.168.0.0/16
+    MAIL_PAYLOAD_ENCRYPTION_KEY: ${CHECK_MAIL_KEY}
+    JWT_PRIVATE_KEY_FILE: /keys/jwt.key
+    JWT_PUBLIC_KEY_FILE: /keys/jwt.pem
+    OAUTH_PRIVATE_KEY_FILE: /keys/jwt.key
+    OAUTH_PUBLIC_KEY_FILE: /keys/jwt.pem
+  volumes: ["${CHECK_STATE}/keys:/keys:ro"]
+services:
+  app:
+    <<: *service
+    ports: !reset []
+    networks:
+      default: {}
+      check: {aliases: [user-service-web]}
+  migrate:
+    image: ${CHECK_USER_SERVICE_IMAGE}
+    environment: {APP_ENV: dev}
+  outbox-relay:
+    <<: *service
+    command: [outbox-relay]
+    depends_on: {app: {condition: service_healthy}}
+    environment: &worker
+      <<: *environment
+      DATABASE_URL: postgres://app:local-dev-only@database:5432/app
+      VALKEY_URL: redis://valkey:6379/0
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+  mail-relay:
+    <<: *service
+    command: [mail-relay]
+    depends_on: {app: {condition: service_healthy}}
+    environment: *worker
+  mailpit:
+    ports: !reset []
+    networks: [default, check]
+  database: {ports: !reset []}
+  valkey: {ports: !reset []}
+  kafka: {ports: !reset []}
+  minio: {ports: !reset []}
+  flags: {ports: !reset []}
+networks:
+  check: {external: true, name: "${CHECK_NETWORK}"}

@@ -296,6 +296,25 @@ objects:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
+      name: egress-gateway-check
+      namespace: probe-svc
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-gateway-check: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: api-gateway
+          ports:
+            - protocol: TCP
+              port: 8080
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
       name: egress-external
       namespace: probe-svc
     spec:
@@ -584,6 +603,25 @@ objects:
           ports:
             - protocol: TCP
               port: 8081
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: egress-gateway-check
+      namespace: probe-svc-test
+    spec:
+      podSelector:
+        matchLabels:
+          vilna.io/egress-gateway-check: 'true'
+      policyTypes:
+        - Egress
+      egress:
+        - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: api-gateway-test
+          ports:
+            - protocol: TCP
+              port: 8080
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:

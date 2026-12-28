@@ -378,6 +378,24 @@ def test_t12_gateway_render_has_only_the_expected_rules() -> None:
     }
 
 
+def test_only_the_gateway_of_test_admits_the_check() -> None:
+    found = [
+        doc
+        for name in PASS
+        for doc in yaml.safe_load_all(PASS[name])
+        if doc["metadata"]["name"] == tpt.GATEWAY_CHECK
+    ]
+    (policy,) = found
+    assert policy["metadata"]["namespace"] == "api-gateway-test"
+    (rule,) = policy["spec"]["ingress"]
+    assert [item["port"] for item in rule["ports"]] == [8080]
+    (peer,) = rule["from"]
+    assert peer["podSelector"]["matchLabels"] == {
+        "vilna.io/egress-gateway-check": "true"
+    }
+    assert peer["namespaceSelector"]["matchLabels"]["vilna.io/env"] == "test"
+
+
 def test_tn002_duplicate_object_and_quota_kinds(site: Path) -> None:
     objects = [doc for doc in yaml.safe_load_all(PASS["website"]) if doc]
     duplicate = copy.deepcopy(objects[2])

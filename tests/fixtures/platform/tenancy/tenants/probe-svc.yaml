@@ -15,6 +15,7 @@ tenant:
     - mail
     - logs
     - gateway-control
+    - gateway-check
     - external
   kafka: true
   gateway: false

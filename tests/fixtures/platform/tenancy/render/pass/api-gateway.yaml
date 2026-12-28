@@ -372,6 +372,27 @@ objects:
   - apiVersion: networking.k8s.io/v1
     kind: NetworkPolicy
     metadata:
+      name: ingress-gateway-check
+      namespace: api-gateway-test
+    spec:
+      podSelector: {}
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels:
+                  vilna.io/tier: service
+                  vilna.io/env: test
+              podSelector:
+                matchLabels:
+                  vilna.io/egress-gateway-check: 'true'
+          ports:
+            - protocol: TCP
+              port: 8080
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
       name: egress-services
       namespace: api-gateway-test
     spec:

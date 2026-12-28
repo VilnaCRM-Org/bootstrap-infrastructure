@@ -8,7 +8,7 @@ empty), Service, Gateway API `HTTPRoute` (only when `httpRoute.enabled`), Argo
 Rollouts `Rollout`, HorizontalPodAutoscaler (only when `autoscaling.enabled`)
 and PodDisruptionBudget. With `runtimeConfig.enabled` the Rollout also gets a
 `runtime-config` init container. Later stories add more components. The chart
-version is 0.14.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
+version is 0.15.0: 0.2.0 added `priorityClassName` (S38.5), 0.3.0 added
 `runtimeConfig` and `httpRoute` (S7.8), 0.4.0 added `egress`,
 `platformObjects` and `peerDiscovery` (S7.3), 0.5.0 added `configFiles` (S7.14),
 0.6.0 added weighted canary traffic, canary analysis, a ServiceMonitor and a
@@ -19,7 +19,8 @@ default, the egress classes `mail` and `logs` ([Backend launch](backend-launch.m
 `contentSmoke` (S36.2, S36.4), the shadow canary (S37.7), a migration Job, workers and a
 flags ConfigMap (S7.5) and the route registration (S7.7). 0.13.0 sets
 `followRedirects: false` in the ServiceMonitor. 0.14.0 gives each hook Job
-[a new name per release](#names-of-the-hook-jobs). A published version never
+[a new name per release](#names-of-the-hook-jobs). 0.15.0 adds the
+[gateway check](gateway-check.md), off by default. A published version never
 changes.
 
 The library has no cloud, cluster or registry dependency. Everything here runs
@@ -142,6 +143,7 @@ must name the current library version.
 | `workers` | array | yes | Default empty, at most 20. `name`, `command`, `replicas`, `resources` are required; `maxReplicas`, `egress`, `envFromSecrets`, `terminationGracePeriodSeconds` are optional. See [Workers](#workers). Rules VS50 to VS52. |
 | `flagsConfigMap` | object | yes | Off. `flags` becomes the file `flags.yaml`. See [Flags in a ConfigMap](#flags-in-a-configmap). |
 | `routeRegister` | object | yes | Off. `image`, `command`, `gatewayUrl`, `audience`, `routes`, `resources`. See [Route registration](#route-registration-s77). Rules VS57 to VS60 and VS62. |
+| `gatewayCheck` | object | yes | Off, test only. `host`, `origin`, `gatewayUrl`, `mailCatcherUrl`, `resources`. See [Gateway check](gateway-check.md). Rules VS61 and VS63 to VS66. |
 | `peerDiscovery` | object | yes | `enabled` (default `false`). Renders a namespaced read-only Role on EndpointSlices and mounts the pod token. |
 | `kafka` | object | yes | Default `enabled: false`. See [Topics, users and ACLs in Kafka](#topics-users-and-acls-in-kafka-s76). Rules VS36 to VS42. |
 | `kafka.image` | object | yes | `repository` and `digest` of the add-on Kafka. The admission policy admits only this one. |
@@ -254,6 +256,7 @@ tests select them by kind, not by position.
 | Deployment, HorizontalPodAutoscaler and PodDisruptionBudget `<name>-<worker>` | For each entry of `workers`. The budget only when the worker may have 2 or more pods. |
 | ConfigMap `<name>-flags` | Only with `flagsConfigMap.enabled`. |
 | ConfigMap `<name>-routes`, AnalysisTemplate `route-register` | Only with `routeRegister.enabled`. |
+| ConfigMap `<name>-gateway-check`, Job `<name>-gateway-check-<hash>` | Only with `gatewayCheck.enabled`. Hook `PostSync` of Argo CD. |
 | ServiceMonitor, PrometheusRule | `monitoring.coreos.com/v1`, only with `metrics.serviceMonitor.enabled` and `prometheusRule.enabled`. |
 
 The pod meets the admission baseline: digest-pinned image, resource requests,
@@ -439,8 +442,12 @@ word. The effective container port is `containerPort`, or `port` when
 | VS58 | `routeRegister.routes` is not empty. | `routeRegister.enabled needs routeRegister.routes, the content of deploy/routes/<service>.json` |
 | VS59 | `routeRegister.image` is set. | `routeRegister.enabled needs routeRegister.image with repository and digest` |
 | VS60 | `serviceAccount.create` is true. | `routeRegister.enabled needs serviceAccount.create true; the gateway trusts the ServiceAccount of the service, never the namespace default` |
-| VS61 | `workers`, `migration` and `routeRegister` are not used with `platformObjects.enabled`. | `workers, migration and routeRegister cannot be combined with platformObjects.enabled; the network policies of the chart do not cover their pods` |
+| VS61 | `workers`, `migration`, `routeRegister` and `gatewayCheck` are not used with `platformObjects.enabled`. | `workers, migration, routeRegister and gatewayCheck cannot be combined with platformObjects.enabled; the network policies of the chart do not cover their pods` |
 | VS62 | `routeRegister.gatewayUrl` does not name the gateway of the other environment. | `routeRegister.gatewayUrl %q is the gateway of the other environment; namespace %q needs the one in %s` |
+| VS63 | With `gatewayCheck.enabled` the name has at most 38 characters. | `name %q is too long for the Job <name>-gateway-check-<10 characters>; use at most 38 characters` |
+| VS64 | `gatewayCheck.host` and `gatewayCheck.origin` are set. | `gatewayCheck.enabled needs gatewayCheck.host and gatewayCheck.origin, the names of the API and of the app in test` |
+| VS65 | The namespace ends in `-test`. | `gatewayCheck.enabled is for test only; it creates accounts and reads the mail catcher, and namespace %q is not a -test namespace` |
+| VS66 | The library is the subchart `vilna-service`. | `gatewayCheck.enabled needs the library as the subchart "vilna-service", which holds the script` |
 
 The same port number on TCP and UDP is allowed: VS02 and VS03 key on port plus
 protocol. VS06 compares the metrics port as TCP.
@@ -462,7 +469,8 @@ objects and only labels the pods:
 - The egress labels are reserved: `commonLabels` rejects any key `vilna.io/egress`
   or `vilna.io/egress-*`, so a label cannot be set around the `egress` values.
 - The route-register Job label `vilna.io/egress-gateway-control` belongs to the
-  Job of the [route registration](#route-registration-s77).
+  Job of the [route registration](#route-registration-s77), and
+  `vilna.io/egress-gateway-check` to the [gateway check](gateway-check.md).
 
 A client cluster without `platform/tenancy` sets `platformObjects.enabled: true`.
 The library then also renders, for this service's pods only (selector labels):
@@ -1183,7 +1191,7 @@ had a Job with the same name, Argo CD can take the result of that one for the ne
 then a broken hook counts as Succeeded
 ([issue 923](https://github.com/VilnaCRM-Org/bootstrap-infrastructure/issues/923),
 [argo-cd 10077](https://github.com/argoproj/argo-cd/issues/10077), not fixed yet). So the Jobs
-`<name>-migrate-<hash>` and `provision-<name>-<hash>` get a new name with each release. The
+`<name>-migrate-<hash>`, `provision-<name>-<hash>` and `<name>-gateway-check-<hash>` get a new name with each release. The
 hash is 10 characters of a SHA-256 over the version of the service chart, all values and the
 spec of the Job. The same input gives the same name.
 
@@ -1375,6 +1383,7 @@ cosign on the runner.
 | 0.12.0 | `sha256:4708df543b4864fe5f8c3cfbb817e7a569d3de3fc4771c3dcbae6ea9d3f8995f` | The one of user-service |
 | 0.13.0 | `sha256:c749e98e09d4971d5d1e41fc2922280ff9f83dc8cd91816ad046bdccb78c3b4a` | The current one, read from GHCR on 2026-12-27. Only for a service with `metrics.serviceMonitor.enabled`: the platform refuses the older ServiceMonitor |
 | 0.14.0 | In the summary of the publish job after the merge | For a service with `migration` or `kafka`: [Upgrade to 0.14.0](#upgrade-to-0140) |
+| 0.15.0 | In the summary of the publish job after the merge | For a service with the [gateway check](gateway-check.md) |
 
 A published version never changes. A service moves to a newer one with a pull request of
 its own. The website needs 0.8.0 or newer: with 0.7.0 its synthetic load does not fit the Gateway

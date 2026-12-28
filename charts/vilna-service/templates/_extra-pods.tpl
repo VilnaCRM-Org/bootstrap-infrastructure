@@ -55,12 +55,12 @@ securityContext:
     type: RuntimeDefault
 {{- end -}}
 
-{{/* VS50 to VS62. */}}
+{{/* VS50 to VS66. */}}
 {{- define "vilna-service.validateextra" -}}
 {{- $v := .v -}}
 {{- $seen := dict -}}
-{{- if and $v.platformObjects.enabled (or $v.workers $v.migration.enabled $v.routeRegister.enabled) -}}
-{{- fail "vilna-service: workers, migration and routeRegister cannot be combined with platformObjects.enabled; the network policies of the chart do not cover their pods" -}}
+{{- if and $v.platformObjects.enabled (or $v.workers $v.migration.enabled $v.routeRegister.enabled $v.gatewayCheck.enabled) -}}
+{{- fail "vilna-service: workers, migration, routeRegister and gatewayCheck cannot be combined with platformObjects.enabled; the network policies of the chart do not cover their pods" -}}
 {{- end -}}
 {{- range $i, $worker := $v.workers -}}
 {{- $full := printf "%s-%s" $v.name $worker.name -}}
@@ -110,6 +110,20 @@ securityContext:
 {{- $host := trimPrefix "http://" $v.routeRegister.gatewayUrl | splitList ":" | first | splitList "." -}}
 {{- if and (gt (len $host) 1) (eq (index $host 1 | default "") $other) -}}
 {{- fail (printf "vilna-service: routeRegister.gatewayUrl %q is the gateway of the other environment; namespace %q needs the one in %s" $v.routeRegister.gatewayUrl .root.Release.Namespace (ternary "api-gateway-test" "api-gateway" $test)) -}}
+{{- end -}}
+{{- end -}}
+{{- if $v.gatewayCheck.enabled -}}
+{{- if gt (len $v.name) 38 -}}
+{{- fail (printf "vilna-service: name %q is too long for the Job <name>-gateway-check-<10 characters>; use at most 38 characters" $v.name) -}}
+{{- end -}}
+{{- if not (and $v.gatewayCheck.host $v.gatewayCheck.origin) -}}
+{{- fail "vilna-service: gatewayCheck.enabled needs gatewayCheck.host and gatewayCheck.origin, the names of the API and of the app in test" -}}
+{{- end -}}
+{{- if not (hasSuffix "-test" .root.Release.Namespace) -}}
+{{- fail (printf "vilna-service: gatewayCheck.enabled is for test only; it creates accounts and reads the mail catcher, and namespace %q is not a -test namespace" .root.Release.Namespace) -}}
+{{- end -}}
+{{- if not (index .root.Subcharts "vilna-service") -}}
+{{- fail "vilna-service: gatewayCheck.enabled needs the library as the subchart \"vilna-service\", which holds the script" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

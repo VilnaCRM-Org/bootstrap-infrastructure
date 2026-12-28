@@ -1,0 +1,9 @@
+# expect-error: vilna-service: gatewayCheck.enabled needs gatewayCheck.host and gatewayCheck.origin
+vilna-service:
+  name: user-service
+  image:
+    repository: ghcr.io/vilnacrm-org/user-service
+    digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  gatewayCheck:
+    enabled: true
+    host: api.example.com
