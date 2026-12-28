@@ -10,7 +10,7 @@ and in the pre-apply guard. Memory is per node; M is measured, E is an estimate.
 
 | Story | Criterion | State | What is there, what is missing | Memory per node |
 | --- | --- | --- | --- | --- |
-| S9.3 logs | line with trace id searchable | prepared | add-on `platform/addons/logs`, on in test and off in prod, tested in a local k3s. The owner approved the Pod Security level on 2026-12-28 (proposal 9). Not seen on the cluster of test yet. System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
+| S9.3 logs | line with trace id searchable | on, not yet seen to work | add-on `platform/addons/logs`, on in test and prod, tested in a local k3s. The owner approved the Pod Security level on 2026-12-28 (proposal 9). Not seen on the cluster of test yet. System logs are not collected (proposal 10) | store 10 to 28 MiB, 156 in a burst (M), one node only |
 | | from the text of the story: the store takes the push of the API gateway | partly | the owner decided against the push. Network rule `gateway.enabled` for the reading of `iam-control`, on in test and refused in prod; a query of its form worked with the store (M). Needs changes in api-gateway-service (`docs/edge-and-logs.md`, "Let the API gateway read") | not measured under its load |
 | | Vector down: pods go on, alert | prepared | pod kept running, lines caught up, also from a rotated file; alert rule tested, but no alert reaches a person yet (`docs/observability.md`) | Vector 60 MiB, 171 in a burst (M), every node |
 | S36.7 WAF | probe gets 403 and a log line | partly | the free managed rules of Cloudflare are on (S36.9); own probe rule prepared; the line comes with S36.10 | 0 |

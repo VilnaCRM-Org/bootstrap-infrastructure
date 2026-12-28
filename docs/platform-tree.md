@@ -474,8 +474,8 @@ Four parts bring secrets into a cluster (S4.3, S4.11, S3.2). The
   the upstream rights it would make a key that nobody has a copy of. Its rights include the
   other Secrets of `kube-system`, because RBAC cannot limit a list to a label.
 - **It works only in the namespaces of `additionalNamespaces`** (`cert-manager` and
-  `observability`, in test also `kafka-test` and `valkey-test`, in prod `kafka` and `valkey`, in both also those of
-  `user-service`, `notification-service` and `core-service`, everywhere also `databases`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
+  `observability`, in test also `kafka-test` and `valkey-test`, in prod `kafka`, `valkey` and `logs`, in both also those of
+  `user-service`, `notification-service` and `core-service`, everywhere also `databases`, and in test and prod `api-gateway-secrets`). For another one, change that list and `platform/rbac/sealed-secrets.yaml`
   in one reviewed pull request. No namespace with routes may be in it (ADR-52). All of them
   must exist: without one of them the controller does not start, and nothing unseals.
 - **Scope is strict:** a SealedSecret unseals only under its own name in its own namespace.

@@ -105,8 +105,9 @@ After a merge with a new value, this must be seen within 20 minutes in Argo CD o
 the newest Job `gateway-login-…` is complete and started after the sync. A complete Job means that every server has the login,
 so nobody needs its log. The pods of the stores have the same age as before.
 
-**Way back:** revert the sealed value, and the next Job sets the old login again. `gatewayLogin.enabled: false` stops the
-CronJob; the servers keep the login that they have.
+**Way back:** revert the sealed value, and the next Job sets the old login again. Only when that Job is complete may
+`gatewayLogin.enabled: false` stop the CronJob. Both in one merge leave the new login in the running servers, and a server that
+restarts has the old one.
 
 **After a leak** the new login is not enough, because open connections stay. When the Job is complete, run
 `CLIENT KILL USER api-gateway-service` as `platform` on each pod of the cache and each Sentinel. To shut the user out, first set
