@@ -2,3 +2,14 @@
 messaging:
   - {namespace: kafka, name: kafka, replicas: 3, minReady: 2}
   - {namespace: valkey, name: valkey, replicas: 2, minReady: 1}
+# A list replaces the one of prod, so its other entries stand here too.
+targets:
+  - {namespace: argocd, ports: [8082]}
+  - {namespace: argo-rollouts, ports: [8090]}
+  - {namespace: argo-rollouts-crm, ports: [8090]}
+  - {namespace: argo-rollouts-user-service, ports: [8090]}
+  - {namespace: cloudflared, ports: [2000]}
+  - {namespace: databases, ports: [9187]}
+  - {namespace: edge, ports: [9100]}
+  - {namespace: user-service, ports: [9090, 9091]}
+  - {namespace: valkey, ports: [9121]}

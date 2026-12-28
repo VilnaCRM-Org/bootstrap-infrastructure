@@ -38,9 +38,10 @@ SYSTEM_MEMORY = {"test": 2_350_000_000, "prod": 1_034_000_000}
 # cluster-view, mail-test and the controllers argo-rollouts-crm and
 # argo-rollouts-user-service, which get what the first one has.
 # In prod three brokers request 3255 with the Job
-# that copies the certificate (plan 2400), the pods of Valkey 620 (600), and the
-# databases 2181 with the sidecars, and 604 more for the copy of a restore. The scratch
-# cluster of restore-drill needs the same 604 for some minutes a week.
+# that copies the certificate (plan 2400), the pods of Valkey 654 with their metrics,
+# which are off (600), and the databases 2181 with the sidecars, and 604 more for the
+# copy of a restore. The scratch cluster of restore-drill needs the same 604 for some
+# minutes a week.
 SHARES = {
     "argocd": 450,
     "backup-copy": 70,
@@ -62,7 +63,7 @@ SHARES = {
     "status-page": 140,
     "uptime-page": 45,
     "cluster-view": 105,
-    "valkey": 625,
+    "valkey": 660,
 }
 # Add-ons whose pods may set no request. Their share is the least that counts for them.
 WITHOUT_REQUESTS = frozenset({"argocd"})

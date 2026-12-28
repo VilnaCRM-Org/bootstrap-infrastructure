@@ -193,6 +193,8 @@ def store_needs(root: Path, env: str, there: set[str]) -> dict[str, Any]:
                 f"{name} needs sealed.{gap}": store["sealed"][gap],
                 f"{name} needs its certificate": store["tlsCopy"]["enabled"],
             }
+            if store.get("exporter", {}).get("enabled"):
+                needs[f"{name} needs sealed.exporter"] = store["sealed"].get("exporter")
             for other in ("sealed-secrets", "cert-manager"):
                 on = values_of(root, other, env)["enabled"]
                 needs[f"{name} needs {other}"] = on
@@ -312,6 +314,9 @@ def test_the_order_is_checked(tmp_path: Path) -> None:
     images = tmp_path / "cert-manager/values.yaml"
     images.write_text(safe, "utf-8")
     assert order_problems(tmp_path, "test") == []
+    edit("kafka", exporter=on)
+    assert order_problems(tmp_path, "test") == ["kafka needs sealed.exporter"]
+    edit("kafka", exporter={"enabled": False})
     tenants = tmp_path.parent / "tenancy/tenants"
     tenants.mkdir(parents=True)
     tenant: dict[str, Any] = {"name": "x", "kafka": True, "egress": []}

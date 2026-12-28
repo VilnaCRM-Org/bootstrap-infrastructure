@@ -71,6 +71,7 @@ from [cert-manager](kafka.md#how-the-certificate-gets-there).
 | Secret | Keys |
 | --- | --- |
 | `valkey-acl` | `platform`: a password of at least 24 letters and digits for replication and Sentinel. One key per user of `users`: the SHA-256 of its password in lowercase hex |
+| `valkey-exporter` | `password`, 24 to 128 letters and digits, only for the [metrics](#metrics). From `sealed.exporter` |
 | `valkey-tls` | `tls.crt`, `tls.key`, `ca.crt`, for `*.valkey.svc` and `*.valkey.svc.cluster.local` (test: `valkey-test`) |
 
 The passwords of the services are only in their own namespaces. A pod reads the Secrets only
@@ -90,7 +91,61 @@ one list for both. In step 7 set `sealed.acl` and `enabled: true` in
 `valkey` and `valkey-history` to `messaging` of the add-on observability. Test first, prod later.
 
 The [alerts](kafka.md#alerts) tell when pods are missing. They do not see how full a store
-is; that needs an exporter, which must come before the first real data in prod.
+is; that needs the [metrics](#metrics), which must come before the first real data in prod.
+
+## Metrics
+
+Built, and off in test and prod until the owner has sealed a password. They tell how full each
+store is and whether its replica follows; the alerts are in [Observability](observability.md#metrics-of-valkey).
+
+**No store restarts, not when they go on and not when they go off.** The Deployment `valkey-exporter` asks each pod as the
+user `exporter`, which may run only `INFO` and `CLUSTER INFO`: it sees no key and no value. A
+running server does not know this user. So the CronJob `exporter-user` logs in to each pod every 10 minutes as `platform` and adds it
+when it is missing or its password is another one. It writes no other user. After the restart of a pod its metrics are missing for up to
+10 minutes; the alert about missing metrics waits 20.
+
+`/scrape` has no login; the NetworkPolicy admits only vmagent.
+
+### Switch the metrics on
+
+The stores may be running. Test first; prod after a day without a false alarm.
+
+1. **Owner:** seal a password that nobody needs to know. The output may be committed. In prod use `--namespace valkey` and the certificate of
+   the sealing key of prod, `sealing-prod.crt`:
+
+   ```bash
+   (p=$(openssl rand -hex 24) || exit 1; printf %s "$p" | kubeseal --raw --scope strict --namespace valkey-test --name valkey-exporter --cert sealing-test.crt --from-file=/dev/stdin)
+   ```
+
+2. One pull request, here for test (prod: `values-prod.yaml`, namespace `valkey`):
+   - `platform/addons/valkey/values-test.yaml`: `sealed.exporter` and `exporter.enabled: true`.
+   - `platform/addons/observability/values-test.yaml`: `{namespace: valkey-test, ports: [9121]}` in `targets`.
+   - `platform/rbac/observability.yaml`: the Role and the RoleBinding `observability-scrape` in that namespace, like those of `databases`.
+   - The digests of both add-ons in `platform/versions.yaml`.
+3. Must be seen within 15 minutes:
+   - The pods of the stores have the same age as before.
+   - The newest Job `exporter-user-…` is complete. Its log has one line for each pod, `changed` the first time and `no change` after that.
+   - No alert `MetricsSourceMissing` with `job="valkey-exporter"` fires after 20 minutes.
+
+A wrong or emptied value does no harm to the services: the Job refuses it before its first connection. Argo CD never deletes the
+SealedSecrets `valkey-acl` and `valkey-exporter`, so an emptied value also takes no login away.
+
+**New password:** seal a new one, merge it, and when the Secret has changed, restart the exporter:
+`kubectl rollout restart -n valkey deployment/valkey-exporter`. The next Job replaces the old password, which then no longer works.
+
+**To take the access away**, set `exporter.enabled: false`, take the target away, and wait for the sync. The user stays in the running
+servers until they restart. After a leak remove it at once, in test from `valkey-0` and `valkey-history-0`:
+
+```bash
+for p in valkey-0 valkey-1 valkey-history-0 valkey-history-1; do kubectl exec -n valkey "$p" -- sh -c 'REDISCLI_AUTH="$(cat /run/valkey/password)" valkey-cli --tls --cacert /etc/valkey/tls/ca.crt --user platform --no-auth-warning acl deluser exporter'; done
+```
+
+Each pod answers `1`. Then delete the SealedSecret `valkey-exporter` by hand.
+
+Tried with the pinned images. On 2026-12-27 with the scripts of prod in containers: the user came without a restart, the second
+run changed nothing, a restarted pod got it back, its user was refused every read, write and administrative command that was tried, and the other
+users stayed the same. On 2026-12-28 the drill `valkey-metrics` passed on three k3s nodes with the network policies. It first failed:
+the network rules of a new pod come some seconds late, so the Job now asks each pod up to 6 times.
 
 ## Promote the history
 
@@ -160,6 +215,8 @@ Measured on 2026-12-24 on a GitHub runner ([run 51480668220](https://github.com/
 | The history restarts | The data is kept |
 | Both volumes of the history are lost | 10 of 10 events are back from Kafka after 46.1 s, with the command above; the read marks are gone |
 | The replica of the history is promoted | Writes work 0.4 s after the command; the key is kept |
+
+The drill `valkey-metrics` came later; its result is in [Metrics](#metrics).
 
 A stand-in read the events from Kafka, from `iam.events.v1`, and not the notification-service from
 `notifications`. A replica that has just

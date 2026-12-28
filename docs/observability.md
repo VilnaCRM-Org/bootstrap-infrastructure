@@ -295,6 +295,19 @@ messaging:
   - {namespace: valkey, name: valkey-history, replicas: 2, minReady: 1}
 ```
 
+### Metrics of Valkey
+
+The target `{namespace: valkey, ports: [9121]}` (`valkey-test` in test) reads the
+[exporter](valkey.md#metrics) of the add-on valkey, once for each pod of `valkey` and `valkey-history` in
+`messaging`, and adds these alerts. vmagent needs the Role `observability-scrape` there, which also belongs into
+`platform/rbac/observability.yaml`.
+
+| Alert | Fires when | Severity |
+| --- | --- | --- |
+| `ValkeyNearlyFull` | A store uses more than 80% of its `maxmemory` for 5 minutes. When it is full, it refuses every write | warning |
+| `ValkeyReplicaMissing` | The replica of a store is gone or does not follow for 10 minutes. Not in test, which has no replica | warning |
+| `MetricsSourceMissing`, job `valkey-exporter` | A pod is not measured for 20 minutes | warning |
+
 ### Certificates
 
 The group `certificates` and the ServiceMonitor of cert-manager exist only while `targets` has

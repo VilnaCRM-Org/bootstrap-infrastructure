@@ -185,8 +185,8 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # those of the services behind it.
 # `databases` puts one sealed password into those of core-service and user-service
 # (ADDON_FOREIGN_OBJECTS).
-# `restore-drill` works in the namespace of the database operator, and `cluster-dns` keeps
-# the second pod of the CoreDNS of k3s (ADDON_FOREIGN_OBJECTS).
+# `restore-drill` works in the namespace of the database operator, and `cluster-dns`
+# keeps the second pod of the CoreDNS of k3s (ADDON_FOREIGN_OBJECTS).
 # `sealed-secrets` reads its key in `kube-system` and unseals in the others, and
 # `replicator` writes its copies in `edge`. `kafka` and `valkey` use the second
 # namespace only in test (TEST_NAMESPACE_ADDONS).

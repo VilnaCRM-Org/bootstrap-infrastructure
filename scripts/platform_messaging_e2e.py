@@ -47,6 +47,8 @@ VALKEY_USERS = (*SERVICES, "core-service")
 KAFKA = "kafka"
 KAFKA_TEST = "kafka-test"
 VALKEY = "valkey"
+VALKEY_EXPORTER = "valkey-exporter"
+VALKEY_EXPORTER_ON = "tests/fixtures/platform/valkey-exporter.yaml"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
 VALKEY_LABELS = {
@@ -257,7 +259,8 @@ def pinned_image(repo: Path, addon: str) -> str:
 def install_secrets(run: Run) -> None:
     """Create the namespaces, the throwaway Secrets and the client pods."""
     names = {name for users in KAFKA_USERS.values() for name in users}
-    for name in ("admin", "platform", *sorted(names), *VALKEY_USERS):
+    platform = ("admin", "platform", VALKEY_EXPORTER)
+    for name in (*platform, *sorted(names), *VALKEY_USERS):
         run.tokens.setdefault(name, secrets.token_hex(20))
     tls = make_certificates(run)
     run.apply(namespace(KAFKA, {}), namespace(VALKEY, {}))
@@ -270,6 +273,7 @@ def install_secrets(run: Run) -> None:
         secret(KAFKA, "kafka-admin", {"password": run.tokens["admin"]}),
         secret(VALKEY, "valkey-tls", tls[VALKEY]),
         secret(VALKEY, "valkey-acl", {**acl, "platform": run.tokens["platform"]}),
+        secret(VALKEY, VALKEY_EXPORTER, {"password": run.tokens[VALKEY_EXPORTER]}),
     )
     for service, users in KAFKA_USERS.items():
         keys = {user: run.tokens[user] for user in users}
@@ -338,8 +342,10 @@ def install_addons(run: Run) -> None:
 
 def render_addon(run: Run, name: str, env: str) -> str:
     """Render one add-on, switched on."""
-    runner = run.deps.runner
-    return pt.render_enabled_addon(run.cfg.repo, name, env, run.helm, runner)
+    runner, repo = run.deps.runner, run.cfg.repo
+    # No environment has the exporter on until the owner seals its password.
+    extra = [repo / VALKEY_EXPORTER_ON] if name == VALKEY else []
+    return pt.render_enabled_addon(repo, name, env, run.helm, runner, extra)
 
 
 def apply_store(run: Run, name: str) -> None:
@@ -1045,6 +1051,55 @@ def valkey_isolation_drill(run: Run) -> None:
     run.record("valkey isolation", allowed=len(allowed), refused=names)
 
 
+def store_metrics(run: Run, pod: str) -> str:
+    """Return what the exporter says about one pod of a store.
+
+    The API server asks from the node, which the network policies always let in.
+    """
+    path = f"/api/v1/namespaces/{VALKEY}/services/{VALKEY_EXPORTER}:9121/proxy/scrape"
+    target = f"rediss://{pod}.valkey.svc.cluster.local:6379"
+    return run.attempt("get", "--raw", f"{path}?target={target}")[1]
+
+
+def valkey_metrics_drill(run: Run) -> None:
+    """The Job gives running stores the user of the metrics; nothing restarts."""
+    pods = [f"{name}-{i}" for name in ("valkey", "valkey-history") for i in (0, 1)]
+    argv = (
+        "get",
+        "pods",
+        "-n",
+        VALKEY,
+        *pods,
+        "-o",
+        "jsonpath={.items[*].metadata.uid}",
+    )
+    before = run.kube.run(*argv)
+    for number in (1, 2):
+        job = f"exporter-user-{number}"
+        run.kube.run("create", "job", "-n", VALKEY, job, "--from=cronjob/exporter-user")
+        run.kube.run(
+            "wait",
+            "-n",
+            VALKEY,
+            f"job/{job}",
+            "--for=condition=Complete",
+            "--timeout=300s",
+        )
+        text = run.kube.run("logs", "-n", VALKEY, f"job/{job}")
+    expect(text.count(": no change") == len(pods), f"the second run changed: {text}")
+    for pod in pods:
+        text = store_metrics(run, pod)
+        for metric in ("redis_up 1", "redis_memory_max_bytes 1"):
+            expect(f"\n{metric}" in text, f"{pod}: {metric} is missing")
+    expect(run.kube.run(*argv) == before, "a pod of a store was replaced")
+    page = (
+        f"timeout 5 wget -qO- http://{VALKEY_EXPORTER}.valkey.svc.cluster.local:9121/"
+    )
+    done, _text = run.shell("user-service", VALKEY_CLIENT, page)
+    expect(not done, "a service reads the metrics")
+    run.record("valkey metrics", pods=len(pods), restarted=0)
+
+
 def failover_drill(run: Run) -> None:
     """The primary of the cache dies; Sentinel promotes the replica with the data."""
     old = primary(run)
@@ -1218,6 +1273,7 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
     ("policy", policy_drill),
     ("isolation", lambda run, _chart: isolation_drill(run)),
     ("valkey-isolation", lambda run, _chart: valkey_isolation_drill(run)),
+    ("valkey-metrics", lambda run, _chart: valkey_metrics_drill(run)),
     ("broker", lambda run, _chart: broker_drill(run)),
     ("quorum", lambda run, _chart: quorum_drill(run)),
     ("volume", lambda run, _chart: volume_drill(run)),
@@ -1229,7 +1285,9 @@ DRILLS: tuple[tuple[str, Callable[[Run, Path], None]], ...] = (
 )
 
 NO_JOBS = "!batch.kubernetes.io/job-name"
-WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
+WITHOUT_TOPICS = {
+    *("policy", "valkey-isolation", "valkey-metrics", "failover", "promotion", "memory")
+}
 
 
 def run_drills(run: Run, only: Iterable[str] = ()) -> None:

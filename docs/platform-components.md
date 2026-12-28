@@ -12,6 +12,7 @@
 | `docker.io/grafana/k6` | 1.8.3 | AGPL-3.0-only | no: Synthetic load of our own website, off in the chart vilna-service by default |
 | `docker.io/library/python` | 3.14.10-alpine3.24 | Python-2.0 | yes |
 | `docker.io/nginxinc/nginx-unprivileged` | 1.30.6-alpine-slim | BSD-2-Clause | no: Proxy of the uptime page of our own domains |
+| `docker.io/oliver006/redis_exporter` | v1.100.0 | MIT | no: Metrics of the cache of our own backend services |
 | `docker.io/persesdev/perses` | v0.55.1-distroless | Apache-2.0 | yes |
 | `docker.io/prom/alertmanager` | v0.34.2 | Apache-2.0 | yes |
 | `docker.io/prom/blackbox-exporter` | v0.28.0 | Apache-2.0 | yes |
@@ -60,6 +61,7 @@ The licence is that of the program, not of every package in its image.
 | `docker.io/grafana/k6` | Go | - |
 | `docker.io/library/python` | Python | Runs the small status page of our own test cluster and the refresher of the feature flags |
 | `docker.io/nginxinc/nginx-unprivileged` | C | Proxy in front of the uptime page of our own services; not in the bundle |
+| `docker.io/oliver006/redis_exporter` | Go | - |
 | `docker.io/persesdev/perses` | Go | - |
 | `docker.io/prom/alertmanager` | Go | - |
 | `docker.io/prom/blackbox-exporter` | Go | - |

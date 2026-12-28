@@ -89,6 +89,9 @@ class Cluster:
             (r"get pod -n .*-o json", self.pod),
             (r"get pods -n kafka -o json", self.pods("kafka-0", "kafka-client")),
             (r"get pods -n valkey -o json", self.pods("valkey-0", "valkey-sentinel-0")),
+            (r"logs -n valkey job/exporter-user-2", "valkey-0: no change\n" * 4),
+            (r"get --raw .*:9121/proxy", "#\nredis_up 1\nredis_memory_max_bytes 1e+08"),
+            (r"valkey-exporter\.valkey\.svc", 1),
             (r"memory.current", str(300 * 1024**2)),
             (r"no-label .*nc -z|9095", 1),
             (r"counts", "counts 6000 0 1 0"),
@@ -302,6 +305,22 @@ def test_without_the_topics_the_drills_stop(
     assert me.main(["--root", str(repo)], deps) == 1
     assert "provision: " in capsys.readouterr().err
     assert [item["drill"] for item in evidence(repo)["results"]] == ["start"]
+
+
+@pytest.mark.parametrize(
+    ("pattern", "answer", "problem"),
+    [
+        (r"job/exporter-user-2", "valkey-0: changed\n", "the second run changed"),
+        (r"get --raw .*valkey-history-1", "\nredis_up 0\n", "history-1: redis_up 1"),
+        (r"valkey-exporter\.valkey\.svc", "metrics", "a service reads the metrics"),
+    ],
+)
+def test_metrics_of_valkey_that_are_wrong_fail(
+    cluster: Cluster, run: Any, pattern: str, answer: str, problem: str
+) -> None:
+    cluster.add(pattern, answer)
+    with pytest.raises(pt.E2EError, match=problem):
+        me.valkey_metrics_drill(run)
 
 
 @pytest.mark.parametrize("answer", ["", f"{me.NO_ANSWER} 143"])
