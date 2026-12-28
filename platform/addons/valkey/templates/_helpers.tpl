@@ -55,6 +55,16 @@ every changed key of every service, whatever the key patterns of the user say.
 -@all +@read +@write +hello +auth +ping +echo +quit +reset +select +command +client|id +client|getname +client|setname +client|setinfo +client|reply +client|no-touch +@transaction +@scripting -@admin -@dangerous -scan -randomkey -dbsize -function -script|flush -script|kill +info
 {{- end -}}
 
+{{/*
+Names the sealed values of `sealed.acl`, which are public. The opened Secret carries it as the
+key `_sealed`, so a Job can tell the newest one from the one before without the API server.
+*/}}
+{{- define "valkey.sealedMark" -}}
+{{- if and .Values.gatewayLogin.enabled .Values.sealed.acl -}}
+{{- toJson .Values.sealed.acl | sha256sum -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "valkey.labels" -}}
 app.kubernetes.io/name: {{ .name }}
 app.kubernetes.io/instance: {{ .root.Release.Name }}

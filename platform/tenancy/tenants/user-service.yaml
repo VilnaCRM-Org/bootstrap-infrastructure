@@ -5,7 +5,7 @@ tenant:
     from: api-gateway
     ports: [8080]
   scrapePorts: [9090, 9091]
-  egress: [databases, kafka, valkey, flags, external, mail]
+  egress: [databases, kafka, valkey, flags, external, mail, gateway-control]
   # True only when Kafka runs: docs/kafka.md, "Turn it on".
   kafka: true
   gateway: false
