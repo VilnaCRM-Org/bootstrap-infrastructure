@@ -205,7 +205,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:6cce613e0072395f686df3ec224824637e29fcb946bfe048df0b6bcc763896fd
+      digest: sha256:63442b4076277a60a30f4068282b95575e50f6655661d6fab085155061919066
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -698,7 +698,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:651e39ea148c234d3ebb29f20a55e569bcf566b5a0bf727c7b487d2ca04990b9
+      digest: sha256:fbca962d903b553e810fafa029e5335a85022293aea68280b15421ba017b8ba5
     released: 2026-12-09
     adopted: 2026-12-23
     images:

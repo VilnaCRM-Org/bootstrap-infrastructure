@@ -221,14 +221,18 @@ errors of visitors. Only Argo CD writes ConfigMaps there, from reviewed commits.
 ### kafka-provision
 
 `vilna-kafka-tenant` protects the namespaces `kafka` and `kafka-test` (S5.3). The Job
-`provision-<service>` of a service chart holds the password of the
+`provision-<service>-<hash>` of a service chart holds the password of the
 [Kafka](kafka.md#kafka-provision) administrator, and the project of Argo CD limits only the
 kinds of its objects. So for every object that Argo CD writes there for another Application
 than `kafka`, the policy admits only:
 
-- the ConfigMap and the Job `provision-<service>` and the SealedSecret
-  `kafka-user-<service>`, where the Application is `<service>-kafka` or
-  `<service>-test-kafka`;
+- the ConfigMap `provision-<service>`, the Job `provision-<service>-<hash>` and the
+  SealedSecret `kafka-user-<service>`, where the Application is `<service>-kafka` or
+  `<service>-test-kafka`. The hash is exactly 10 hexadecimal characters
+  ([why](vilna-service-chart.md#names-of-the-hook-jobs)). The Job may also be
+  `provision-<service>`, because library charts before 0.14.0 name it so. This second name goes
+  away when no service pins one of them and no such Job is left. The policy does not limit how
+  many Jobs with a hash one release makes;
 - in that Job one container with an image from `images.kafka`, exactly the script of the
   add-on, only the variable `SERVICE`, the ServiceAccount `kafka-provision` without a token,
   and exactly the seven volumes of the library chart at their paths;

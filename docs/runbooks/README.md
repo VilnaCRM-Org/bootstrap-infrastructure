@@ -17,6 +17,7 @@ server of Contabo or the real Cloudflare zone. **Lab** means containers. A lab d
 | k3s upgrade | [k3s-upgrade.md](k3s-upgrade.md) | `@Kravalg` | never | 2026-12-23 |
 | Grow rule | [grow-rule.md](grow-rule.md) | `@Kravalg` | never | 2026-12-23 |
 | PostgreSQL restore | [postgres-restore.md](postgres-restore.md) | `@Kravalg` | never | 2026-12-26 |
+| Restore drill of `users` in test | [users-restore-drill.md](users-restore-drill.md) | `@Kravalg` | never | 2026-12-27 |
 | PostgreSQL weekly drill | [postgres-restore-drill.md](postgres-restore-drill.md) | `@Kravalg` | never | 2026-12-23 |
 | PostgreSQL upgrade | [postgres-upgrade.md](postgres-upgrade.md) | `@Kravalg` | never | 2026-12-26 |
 | Failed certificate | [failed-certificate.md](failed-certificate.md) | `@Kravalg` | never | never |

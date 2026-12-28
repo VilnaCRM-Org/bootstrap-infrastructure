@@ -82,7 +82,9 @@ except the write of the unread counts of notification-service (story record, fol
 
 Argo CD installs the chart of a service twice: as `<service>` in its own namespace, and as
 `<service>-kafka` in the namespace of Kafka (test: `<service>-test-kafka` in `kafka-test`). There the library chart renders only a
-ConfigMap, a SealedSecret and the Job `provision-<service>`, a hook that runs in every sync.
+ConfigMap, a SealedSecret and the Job `provision-<service>-<hash>`, a hook that runs in every sync
+([why the hash](vilna-service-chart.md#names-of-the-hook-jobs); before library chart 0.14.0 the name has none).
+From 0.14.0 on a failed Job stays for a day; before, until the next sync replaces it.
 The script `files/provision.sh`, the grants and the password of the administrator belong to
 the add-on. The Job:
 
@@ -214,6 +216,9 @@ Steps 5 and 7 also give the sealed Secret its class and date in `docs/registers/
 Then run the drills again (`make test-platform-messaging`), look at the checks of the table once more, and do the same in prod with `values-prod.yaml`, the
 namespaces `kafka` and `valkey` and the keys `authorities.<store>.prod`. The namespaces, the
 certificates and the copy of prod are prepared.
+
+From library chart 0.14.0 on Argo CD deletes the Job of step 8 after a success. Then look at the last sync of
+its Application instead: it must be `Succeeded`.
 
 The second Application is `<service>-test-kafka`, in prod `<service>-kafka`. For the gateway the
 name of its repository counts: `api-gateway-service-test-kafka`. It comes from the ApplicationSet
