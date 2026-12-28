@@ -72,7 +72,8 @@ traefik:
   the same namespaces. The connector is refused.
 - With the host `api`, this entry point drops `CF-Connecting-IP` ([Client address](#client-address)). A load
   request to the gateway therefore has no client address, and all of them share one limit of the gateway.
-  It must allow more than the load, which is at most 10 requests in a second.
+  It must allow more than the load. Each load Job sends at most 10 requests in a second by default, and in test up to three
+  Jobs overlap with `continuous`, so there it must allow more than 30.
 - Each of these namespaces needs its side as well: `syntheticLoad` of the tenant
   ([Platform tenancy](platform-tenancy.md)).
 
