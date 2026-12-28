@@ -25,11 +25,14 @@ Two pods must be `Running`, on two servers.
 
 ## Way back
 
-`enabled: false` in `values-prod.yaml`. Both pods stay until somebody scales them down:
+1. `enabled: false` in `values-prod.yaml`.
+2. A manual sync of the Application `cluster-dns` with prune ([Turn it off](platform-tree.md#turn-it-off), step 2). Argo CD does not
+   remove the last objects of an add-on by itself, and while the autoscaler stays, it sets CoreDNS back to two pods.
+3. Both pods stay until somebody scales them down:
 
-```bash
-kubectl -n kube-system scale deployment coredns --replicas=1
-```
+   ```bash
+   kubectl -n kube-system scale deployment coredns --replicas=1
+   ```
 
 ## What is proven
 
