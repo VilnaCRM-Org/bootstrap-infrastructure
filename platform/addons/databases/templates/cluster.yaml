@@ -114,7 +114,6 @@ spec:
     name: pg
   name: {{ . }}
   login: false
-  connectionLimit: 0
   databaseRoleReclaimPolicy: delete
   password:
     mode: setNull

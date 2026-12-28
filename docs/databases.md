@@ -74,12 +74,14 @@ connections during a rollout. The other 6 are what `iam-bootstrap` keeps open; i
 to 10, and with all pods at their limit the last 4 are refused and it tries again. Do not run
 it during a rollout of the service.
 
-**An old login goes in two steps.** A name in `retired` stays as a role without login, password
-or connections. A later pull request takes it out of the list; then Argo CD deletes the object
-and the operator drops the role. That fails, and changes nothing else, while the role owns
+**An old login goes in two steps.** A name in `retired` stays as a role that nobody can log in
+with. A later pull request takes it out of the list; then Argo CD deletes the object and the
+operator drops the role. **Not before prod has switched and synced with `retired: [gateway]`**:
+else the old object stays in prod with its login, because it carries `Prune=false`. That fails, and changes nothing else, while the role owns
 something: `gateway` owns nothing once the database and its schema belong to `iam_owner`. A table
 that `gateway` made itself would stay with it, so nothing may use the database `gateway` before
-the change. In prod nothing has.
+the change. The gateway does not run in prod yet; look before the switch that the database has
+no table.
 
 A [restore](runbooks/postgres-restore.md) to a time before the change has the database of the old
 owner; the check of the copy then fails for `gateway`.
@@ -116,7 +118,8 @@ So:
 - **The Pooler reads the files only when it starts.** After a renewal it shows the old certificate
   until its next restart. A service with `sslmode=require` does not notice. Before a service uses
   `verify-full` on `pg-pooler`, somebody must restart the Pooler within the 30 days after each
-  renewal (`kubectl rollout restart -n databases deployment/pg-pooler`).
+  renewal (`kubectl rollout restart -n databases deployment/pg-pooler`). No alert reminds of it; add one
+  before the first such service.
 - **For a new CA** put the old and the new certificate into `authorities.databases` first, and
   restart the Pooler right after the change.
 
@@ -141,8 +144,15 @@ Only after both have worked in test. One pull request, no order between the part
 4. The digests in `platform/versions.yaml`.
 
 If the certificate is not there within 15 minutes, `tls-copy-now` fails and the sync ends before
-the cluster changes: PostgreSQL goes on as before. Fix the cause and sync again. The way back is
-`cluster.certificate.enabled: false`.
+the cluster changes: PostgreSQL goes on as before. Fix the cause and sync again.
+
+The way back:
+
+- **Certificate:** `cluster.certificate.enabled: false`. First take every service back from
+  `verify-full` to `require`: the CA of the operator is not in `databases-ca`, so they would all
+  be refused.
+- **Logins: a revert is not enough.** Git would give the database back to `gateway`, but the
+  schema and the tables stay with `iam_owner`, and both new logins stay. Correct forward instead.
 
 **The AppProject of this add-on stays as it is.** It lets the add-on write all its kinds in the
 namespaces of core-service and user-service, not only the copies. An Application of its own for the
@@ -210,8 +220,9 @@ runs one drill.
 | `secrets` | Each password is in exactly the Secrets that `databases` names, in a search through all Secrets of the cluster, and there is no Secret of a superuser (S2.3, S25.2) |
 
 What the drills do not prove: backups, which need an object store; more than one instance or Pooler
-pod; Argo CD applying the add-on; and the copy of the password for the gateway, which belongs to
-another add-on ([Databases and logins](#databases-and-logins)).
+pod; Argo CD applying the add-on; the Job `tls-copy` with its rights (the drill `certificate`
+writes the Secret itself; the run of 2026-12-27 used the Job); and the copy of the passwords for
+the gateway, which belongs to another add-on ([Databases and logins](#databases-and-logins)).
 
 ## Connection and memory sizing
 

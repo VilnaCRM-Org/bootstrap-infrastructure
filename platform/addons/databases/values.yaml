@@ -58,7 +58,8 @@ cluster:
 # `public`, and gets every other right from the owner. Its Secret is `<name>-runtime-login`.
 # Until its password is sealed, it exists and nobody can log in with it.
 # `retired` names old logins of the service: they stay without a login or a password. Taken out
-# of the list in a later change, Argo CD deletes them.
+# of the list in a later change, Argo CD deletes them. Only after every environment has them
+# as retired (docs/databases.md): else the old login keeps working there.
 databases:
   core:
     namespace: core-service

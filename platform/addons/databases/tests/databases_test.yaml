@@ -183,7 +183,7 @@ tests:
     asserts:
       - equal:
           path: spec
-          value: {cluster: {name: pg}, name: gateway, login: false, connectionLimit: 0, databaseRoleReclaimPolicy: delete, password: {mode: setNull}}
+          value: {cluster: {name: pg}, name: gateway, login: false, databaseRoleReclaimPolicy: delete, password: {mode: setNull}}
       - equal: {path: metadata.annotations, value: {argocd.argoproj.io/sync-wave: "3"}}
   - it: a runtime login through the Pooler does not render
     values: [../values.yaml, ../values-test.yaml, on.yaml]
