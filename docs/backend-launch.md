@@ -94,7 +94,12 @@ Switch it on in this order:
    Four go into `deploy/chart/values-test.yaml` of api-gateway-service. Eleven go into this repository: eight into
    `api-gateway-secrets`, two into `databases` (the present value of `gateway` is replaced) and one into `valkey`, each in its
    `values-test.yaml`. Merge the eleven together with the switch in test (step 4 of
-   [the gateway in test](#the-gateway-in-test)): before it, Sealed Secrets may not open the eight.
+   [the gateway in test](#the-gateway-in-test)): before it, Sealed Secrets may not open the eight. The same commit needs the new
+   digests of these three charts in `platform/versions.yaml`:
+
+   ```bash
+   for a in api-gateway-secrets databases valkey; do uv run python scripts/platform_versions.py digest --chart "platform/addons/$a"; done
+   ```
 4. In prod the same steps follow with `values-prod.yaml` and the certificate of prod.
 
 ## Rights at the Kubernetes API
@@ -294,8 +299,10 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    lists `api-gateway-test`. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
-   After the merge, **restart the three StatefulSets of Valkey in test one after the other**: Valkey reads the new login only when
-   it starts ([Secrets](valkey.md#secrets)). Until then no pod of the gateway becomes ready.
+   After the merge, **restart `valkey` and `valkey-history` in `valkey-test`, one after the other**: Valkey reads the new login only
+   when it starts ([Secrets](valkey.md#secrets)), and until then no pod of the gateway becomes ready. First wait until the Application
+   of Valkey is Synced and Healthy and the SealedSecret `valkey-acl` says Synced for its newest generation. Each has one pod, so
+   the services of test lose the store for a moment, and the cache starts empty.
 5. The first release.
 6. The first administrator, with the Job `iam-bootstrap`. Then the public name, after the
    [decisions](#owner-decisions) about the client address and about who may reach it.
