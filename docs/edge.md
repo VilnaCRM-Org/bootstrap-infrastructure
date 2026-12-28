@@ -19,7 +19,7 @@ The Gateway is `edge` in namespace `edge`, in both environments.
 | `apex` | `vilnacrmtest.com` | `vilnacrm.com` | `holding-page` and the website namespace |
 | `www` | `www.vilnacrmtest.com` | `www.vilnacrm.com` | `holding-page` and the website namespace |
 | `app` | `app.vilnacrmtest.com` | `app.vilnacrm.com` | `holding-page` and the namespace of the CRM |
-| `api`, in test only ([The host api](#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com`, prepared | `api-gateway-test`; in prod `api-gateway` |
+| `api` ([The host api](#the-host-api)) | `api.vilnacrmtest.com` | `api.vilnacrm.com` | `api-gateway-test`; in prod `api-gateway` |
 
 The website namespace is `website-test` in test and `website` in prod, that of the CRM `crm-test` and `crm`. The CRM
 serves `app` in both. The holding page may take it back ([CRM launch](crm-launch.md#holding-page-back)).
@@ -64,7 +64,7 @@ traefik:
   render fails outside the mode `tunnel` and with a hostPort.
 - A second Gateway, `edge-load`, has the only listener on this port. Only the
   namespaces of the services in `gateway.loadNamespaces` may attach to it: the website
-  and the CRM, and in test the gateway, which owns the host `api` there. The listener has no host, so a wrong route of one service could take
+  and the CRM, and the gateway, which owns the host `api`. The listener has no host, so a wrong route of one service could take
   the load of the other; its canary would then pause. The public Gateway `edge` stays as it is, so a route that
   names `edge` without a `sectionName` never attaches to the load. Traefik serves only the
   Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
@@ -130,7 +130,8 @@ fails when they do not match.
 
 Complete examples are in `platform/addons/edge/tests/values/`. In the two client
 modes the NetworkPolicy admits every source, so `CF-Connecting-IP` must not be
-trusted there. `hostPort` mode also needs a namespace `edge` without the Pod
+trusted there. Both client switches also need `drop-client-address@file` on `web` and `websecure`, or the render fails.
+`hostPort` mode also needs a namespace `edge` without the Pod
 Security level `baseline` or `restricted`, which both forbid hostPort.
 
 ## HTTPS to the origin
@@ -419,8 +420,8 @@ uv run python scripts/api_address_probe.py check --record api-address.json --log
 
 ### The host api
 
-In test the edge has the listener `api`, and only `api-gateway-test` may attach a route. In prod it has none:
-`platform/addons/edge/tests/values/api-host.yaml` holds the lines, and the check of the edge renders and tests them on every pull request.
+The edge has the listener `api`, and only `api-gateway-test`, in prod `api-gateway`, may attach a route.
+`platform/addons/edge/tests/values/api-host.yaml` holds the same lines for the check of the edge.
 The name does not resolve before [Cloudflare](cloudflare-access.md#the-host-api) has it, in either environment.
 
 **Traefik loads no route at all, of any host, until it can read every namespace in its list.** So for each environment:
@@ -430,8 +431,7 @@ The name does not resolve before [Cloudflare](cloudflare-access.md#the-host-api)
    [status page](status-page.md) shows it.
 2. **No canary runs, and none starts until 20 minutes after the new pod.** The change restarts Traefik once. Follow
    [Restart Traefik](#restart-traefik), with its measurement from outside.
-3. For prod: copy the lines of `api-host.yaml` to `platform/addons/edge/values-prod.yaml`, keep the file, because the check
-   reads it, and correct the unit test that expects no such listener. Do it only after test has worked.
+3. Prod gets the listener only after test has worked.
 4. After the restart every host that worked before still answers. If one does not, revert the change: the Gateway loses
    the listener and Traefik the namespace.
 

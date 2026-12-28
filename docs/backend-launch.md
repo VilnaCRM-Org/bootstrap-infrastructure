@@ -415,8 +415,8 @@ Step 5 needs only the certificate from the escrow file, so it can run beside ste
 
 ## The host api
 
-The edge of test has the listener for `api.vilnacrmtest.com`, and only `api-gateway-test` may own the host. The name does not
-resolve: no stack file lists the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
+The edge has the listener for `api.vilnacrmtest.com` and, in prod, `api.vilnacrm.com`. Only the gateway may own the host. The names
+do not resolve: no stack file lists the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
 [Cloudflare Access](cloudflare-access.md#the-host-api) how the name is opened: in test for the team only, in prod only after the yes
 of the owner.
 

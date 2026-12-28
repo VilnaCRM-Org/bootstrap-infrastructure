@@ -1,10 +1,16 @@
-# Client switch edge.mode=serviceLB, on top of an environment's values.
+# Client switch edge.mode=serviceLB, on top of an environment's values. No tunnel sets the client
+# address here, so both entry points drop it.
 edge:
   mode: serviceLB
 traefik:
   ports:
+    web:
+      http:
+        middlewares: [drop-forwarded@file, drop-client-address@file]
     websecure:
       enabled: true
+      http:
+        middlewares: [drop-forwarded@file, drop-client-address@file]
   service:
     spec:
       type: LoadBalancer
