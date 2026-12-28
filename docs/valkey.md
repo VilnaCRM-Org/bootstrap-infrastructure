@@ -108,6 +108,10 @@ so nobody needs its log. The pods of the stores have the same age as before.
 **Way back:** revert the sealed value, and the next Job sets the old login again. `gatewayLogin.enabled: false` stops the
 CronJob; the servers keep the login that they have.
 
+**After a leak** the new login is not enough, because open connections stay. When the Job is complete, run
+`CLIENT KILL USER api-gateway-service` as `platform` on each pod of the cache and each Sentinel. To shut the user out, first set
+`gatewayLogin.enabled: false` and wait until no Job runs, then `ACL DELUSER api-gateway-service`: the Job would bring it back.
+
 Why not a restart through Git, with an annotation on the pods: in test it empties the cache. In prod every service loses its
 connections, and it takes three merges, each after a look whether the SealedSecret is open. Each later password would need them again.
 

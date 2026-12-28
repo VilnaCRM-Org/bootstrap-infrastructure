@@ -17,7 +17,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | user-service | Tenant, controller, Sealed Secrets, mail catcher, Schemathesis, metrics of its pods, release check | Databases, Kafka, Valkey, flags; merge of its pull request, its sealed values; first reviewed commit |
 | notification-service | Tenant, controller, Sealed Secrets, metrics of its pods, release check | Kafka with the right to read `notifications` and the topic of core-service, another place for its unread count, Valkey history; merge of its pull request, its sealed values; first reviewed commit |
 | core-service | Tenant with port 9090, controller, Sealed Secrets, metrics of its pods, release check | Databases with two logins, Valkey; public key of user-service, sealed values; first reviewed commit |
-| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | The four sealed values of Kafka in its own chart, the public key of user-service, its first administrator, its first image and the first reviewed commit |
+| api-gateway | Tenant with `deploy.test` on, controller, host `api`, load, recording rules, rights at the Kubernetes API, Jobs and monitoring in its project, a place for its secrets, two database logins, log store. [What is on](#the-gateway-in-test) | Its first published image and its first administrator |
 
 ## What the merge does
 
@@ -31,7 +31,7 @@ them still needs and from whom, and the order in which they are switched on in t
 | Sealed Secrets | The namespaces of three services are listed. The add-on is on in test and prod |
 | Observability, edge | They render the same objects as before |
 | Library chart `vilna-service` | Version 0.12.0 with the egress classes `mail` and `logs` is published and signed, 0.13.0 too. 0.14.0 follows with the merge that adds it. No service uses one of them before its own pull request |
-| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service has one, and a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
+| `release-pr.yml` | A manual run may name the four repositories. It refuses each one until its reviewed baseline is set. user-service and api-gateway-service have one; only user-service has a schedule. The check also knows the version lines of `Cargo.toml` and `Cargo.lock`, for every service |
 
 **The gateway has two names.** Its tenant, namespace and Application are `api-gateway`, because the plan, the chart
 `vilna-service` and the network rules use this name. Its repository, chart and image are `api-gateway-service`.
@@ -135,7 +135,7 @@ State: **ready** = in this repository, off; **ready, off** = the same, and it ne
 | ConfigMaps `kafka-ca` and `valkey-ca` in the namespace of the service | Platform: the tenancy chart writes them for each tenant with the egress class, from `authorities` in `platform/tenancy/values.yaml`. No replicator is needed for them | ready. `authorities` is filled for test and prod. The [certificates](#owner-decisions) come from a private authority on each cluster |
 | A setting for the private CA of Valkey. Without it a service trusts only public roots and cannot connect | user-service, notification-service, core-service; the gateway has it | open |
 | `followRedirects: false` in each endpoint of a ServiceMonitor | The services and the library chart; the policy requires it | The policy and the library chart (0.13.0) are ready. **A service with a ServiceMonitor of its own must set it, or Argo CD cannot sync it.** Open in user-service, notification-service, core-service and the gateway |
-| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | user-service: set. The others: open |
+| `BASELINES` and `MERGERS` in `scripts/_release_origin.py`. Without them no release pull request opens | Owner names the [first reviewed commit](#owner-decisions) | user-service and api-gateway-service: set. The others: open |
 | Promotion to prod: `promote.yml` and `service-rollback.yml` | Platform | user-service: ready, off, by its [image digest](service-release.md#a-service-without-a-public-page). The other three: open, not needed for test |
 | Routes in the gateway: the Job `route-register` (S7.7 of the plan) applies `deploy/routes/<service>.json` | Platform, in the library chart. The gateway admits its account with `serviceAccounts` | ready in the library chart, off ([Route registration](route-registration.md)). The client and the gateway that accepts the token are open. Until then the gateway has no route to a service. core-service only after its issues are closed |
 | Time of the arm64 build: emulated, with a limit of 60 minutes, never timed | Each service times it. Platform offers a native runner if it is too slow | open |
@@ -303,6 +303,9 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
    status page. No pod of the gateway runs there, so none of it has an effect yet. **It restarts the monitoring and Traefik of test**, so no canary of the website, the CRM or user-service may
    run there at the merge and for 20 minutes after it. The Applications `api-gateway-test` and `api-gateway-service-test-kafka` appear
    only with the first release. Way back: `deploy.test: false` stops the updates and keeps what runs.
+   **Then look at the status page of test:** `root`, `sealed-secrets`, `observability` and `status-page` must be Synced at the merged commit.
+   The merge changes their projects too, and an add-on that comes before its project waits for the next commit on `main`
+   ([why](observability.md#after-a-merge-that-also-changes-a-project)). Any merge that is due anyway starts it again.
    Valkey does not restart: the CronJob `gateway-login` gives the running cache the new login of the gateway
    ([how](valkey.md#the-login-of-the-gateway)). Before step 5, its newest Job in `valkey-test` must be complete and younger than the sync,
    at most 20 minutes after the merge. Until then no pod of the gateway becomes ready.
