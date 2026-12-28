@@ -577,7 +577,7 @@ What a host answers after the apply, while it has no backend:
 
 | Request | Answer |
 | --- | --- |
-| `api` or `shadow-api`, any path | 404 with the text `404 page not found`, from Traefik: the edge has no listener for the host |
+| `api` or `shadow-api`, any path | 404 with the text `404 page not found`, from Traefik: no route for the host. The edge of test has a listener for `api`, for the gateway only |
 | `flags`, an OFREP evaluation path | The same 404 from Traefik |
 | `flags`, any other path | 404 without a text, from the connector |
 
@@ -653,8 +653,8 @@ request of CORS never carries one. Tests from outside that need this ask the own
 **Prod, one pull request, only after the yes of the owner to the public name:** the listener is in prod, the gateway serves
 its reviewed list of routes, and test has worked. Read the [decision record on Coraza](../specs/issue-356-api-gateway-launch/coraza.md)
 first. Then add `api` to `hosts`. The preview shows the same two steps for `main`. After the `up`,
-[prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, take the host back**,
-because every limit per address could then be passed by.
+[prove the client address](edge.md#prove-the-client-address-of-the-gateway) at once. **If the proof fails, take away the route of the
+gateway** (way back below), because every limit per address could then be passed by.
 
 Way back, in both: `api` cannot simply leave `hosts`, since its record is protected. **Take away the route of the gateway first:** the
 host answers 404, and no other host is touched. The listener can go later; that [restarts Traefik](edge.md#restart-traefik) for all hosts. To remove the name, use the steps for a record above.
