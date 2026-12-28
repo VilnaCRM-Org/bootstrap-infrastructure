@@ -313,7 +313,8 @@ Steps 1 and 2 stand alone. The release (step 5) waits for the open rows of the t
 
 ### The gateway in prod
 
-Only after the first release has worked in test. Each merge waits until every Application of the one before is Healthy.
+Row 3 may follow as soon as the first release runs in test and its checks pass. It changes nothing in test, so the second release may
+run there meanwhile. The promotion (row 4) still needs the second release, healthy in test for 30 minutes. Each merge waits until every Application of the one before is Healthy.
 
 | # | Who | Do | Must be seen | Way back |
 | --- | --- | --- | --- | --- |
