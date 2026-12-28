@@ -70,9 +70,9 @@ traefik:
   Gateways in `traefik.providers.kubernetesGateway.gateways`; both are always listed.
 - The NetworkPolicy admits only pods labelled `vilna.io/egress-synthetic-load: "true"` of
   the same namespaces. The connector is refused.
-- With the host `api`, this entry point drops `CF-Connecting-IP` ([Client address](#client-address)), so all load counts as one
-  client for a rate limit by address in the gateway. Such a limit must allow more than the load: at most 10 requests in a second. A load
+- With the host `api`, this entry point drops `CF-Connecting-IP` ([Client address](#client-address)). A load
   request to the gateway therefore has no client address, and all of them share one limit of the gateway.
+  It must allow more than the load, which is at most 10 requests in a second.
 - Each of these namespaces needs its side as well: `syntheticLoad` of the tenant
   ([Platform tenancy](platform-tenancy.md)).
 
