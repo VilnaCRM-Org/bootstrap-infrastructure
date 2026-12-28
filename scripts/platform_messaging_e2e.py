@@ -1225,9 +1225,6 @@ def metrics_drill(run: Run) -> None:
         size = f"--replicas={count}"
         run.kube.run("scale", "-n", KAFKA, BROKERS, size)
 
-    # The CronJob made the user in brokers that ran without it.
-    source = f"--from=cronjob/{EXPORTER_USER}"
-    run.kube.run("create", "job", "-n", KAFKA, EXPORTER_USER, source)
     # The exporter ends while no broker answers, and each restart waits longer.
     wait_for(run, "the metrics", lambda: under_replicated(run) == 0, 400)
     try:
@@ -1273,11 +1270,23 @@ NO_JOBS = "!batch.kubernetes.io/job-name"
 WITHOUT_TOPICS = {"policy", "valkey-isolation", "failover", "promotion", "memory"}
 
 
+def make_exporter_user(run: Run) -> None:
+    """Start the CronJob at once: the brokers run without the user of the exporter.
+
+    The exporter is not Ready before that, and each of its restarts waits longer.
+    """
+    limit = f"--timeout={run.kube.timeout}s"
+    run.kube.run("rollout", "status", "-n", KAFKA, BROKERS, limit)
+    source = f"--from=cronjob/{EXPORTER_USER}"
+    run.kube.run("create", "job", "-n", KAFKA, EXPORTER_USER, source)
+
+
 def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     """Install everything and run the drills in their order."""
     install_secrets(run)
     install_addons(run)
     chart = stage_consumer(run)
+    make_exporter_user(run)
     for service in (KAFKA, *VALKEY_USERS):
         # Without the pods of Jobs: tls-copy runs every ten minutes, and a pod that has
         # ended is never Ready again.

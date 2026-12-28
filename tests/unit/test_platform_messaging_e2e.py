@@ -488,6 +488,10 @@ def test_the_drills_do_not_wait_for_a_pod_that_has_ended(
     waits = [call for call in cluster.calls if " wait pod " in call]
     assert len(waits) == 1 + len(me.VALKEY_USERS)
     assert all("-l !batch.kubernetes.io/job-name " in call for call in waits)
+    # Without its user the exporter is never Ready, so the Job comes before the waits.
+    made = next(n for n, c in enumerate(cluster.calls) if "create job -n kafka" in c)
+    assert "rollout status -n kafka statefulset/kafka" in cluster.calls[made - 1]
+    assert made < cluster.calls.index(waits[0])
 
 
 def test_no_sealed_secret_of_prod_reaches_the_cluster(
