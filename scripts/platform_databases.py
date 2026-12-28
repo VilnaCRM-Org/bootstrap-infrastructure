@@ -99,8 +99,33 @@ def mebibytes(text: object) -> float:
     return int(found[1]) * _UNITS[found[2].upper()]
 
 
+@dataclass(frozen=True)
+class Login:
+    """One login of a service, as the helper ``databases.logins`` renders it."""
+
+    name: str
+    database: str
+    # The namespace of the service, and the Secret in ``databases`` with the password.
+    space: str
+    secret: str
+    runtime: bool = False
+
+
+def logins(values: Mapping[str, Any]) -> list[Login]:
+    """The logins of every service; the owner of a database comes first."""
+    found = []
+    for name, entry in values["databases"].items():
+        space = entry["namespace"]
+        owner = entry.get("owner") or name
+        found.append(Login(owner, name, space, f"{name}-login"))
+        if runtime := entry.get("runtime"):
+            secret = f"{name}-runtime-login"
+            found.append(Login(runtime["login"], name, space, secret, True))
+    return found
+
+
 def login_limit(database: Mapping[str, Any], pooler: Mapping[str, Any]) -> int:
-    """The connection limit of one login, as templates/_helpers.tpl renders it."""
+    """The connection limit of an owner, as templates/_helpers.tpl renders it."""
     sizes = pooler["parameters"]
     per_pod = int(sizes["default_pool_size"]) + int(sizes["reserve_pool_size"])
     pooled = int(pooler["instances"]) * per_pod if database["pooled"] else 0
@@ -148,12 +173,16 @@ def size(values: Mapping[str, Any], env: str) -> Sizing:
         + mebibytes(settings["maintenance_work_mem"])
         * int(settings["autovacuum_max_workers"])
     )
-    logins = {
-        name: login_limit(database, values["pooler"])
-        for name, database in values["databases"].items()
-    }
+    limits = {}
+    for login in logins(values):
+        database = values["databases"][login.database]
+        limits[login.name] = (
+            int(database["runtime"]["direct"])
+            if login.runtime
+            else login_limit(database, values["pooler"])
+        )
     limit = mebibytes(cluster["resources"]["limits"]["memory"])
-    return Sizing(env, logins, connections, needed, limit)
+    return Sizing(env, limits, connections, needed, limit)
 
 
 def load(root: Path, env: str) -> dict[str, Any]:

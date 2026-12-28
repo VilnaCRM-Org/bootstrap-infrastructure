@@ -1,10 +1,13 @@
 {{- if .Values.enabled }}
 # The store has no login, so these policies are its access control. A person reads logs
-# with `kubectl port-forward`, which comes from the node.
+# with `kubectl port-forward`, which comes from the node. The first two stay as long as the
+# store does, also when the add-on is off.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny
+  annotations:
+    {{- toYaml .Values.store.annotations | nindent 4 }}
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -13,6 +16,8 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: victoria-logs
+  annotations:
+    {{- toYaml .Values.store.annotations | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
@@ -24,13 +29,18 @@ spec:
             matchLabels:
               {{- include "logs.collectorLabels" . | nindent 14 }}
         {{- include "logs.scraper" . | nindent 8 }}
+        {{- if .Values.proxy.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "logs.proxyLabels" . | nindent 14 }}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 9428
 {{- if .Values.gateway.enabled }}
 ---
-# iam-control reads the decisions of the gateway, in test only: in prod the owner wants a
-# proxy with a login. A policy cannot separate paths, so it can also write to the store.
+# iam-control reads the decisions of the gateway, in test only: prod has the proxy of
+# gateway-proxy.yaml. A policy cannot separate paths, so it can also write to the store.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -220,8 +220,8 @@ Continuous integration runs automatically on every pull request. You can also va
 - [Second CoreDNS pod](cluster-dns.md) describes how prod keeps finding names when a server is lost.
 - [Edge](edge.md) describes the Traefik edge behind the tunnel: the Gateway for
   routes, exposure modes, the hostPort policy and the enable order.
-- [Edge protection and logs](edge-and-logs.md) describes the country block at Cloudflare and,
-  prepared and off, more Cloudflare rules, access log, log store, archive and API audit log.
+- [Edge protection and logs](edge-and-logs.md) describes the country block at Cloudflare,
+  the log store of test and, prepared but off, more Cloudflare rules, access log, archive and API audit log.
 - [Phase gates](phase-gates.md) describes the state of each story, the gates of the phases and
   the lists of issues to close.
 - [Switching on prod](prod-switch-on.md) is the ordered list of the platform switches for prod.

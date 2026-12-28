@@ -33,6 +33,8 @@ The others name the digests and texts they need in their hand-over.
 | 3 | **Database** | S2.4 (399), S25.3 (619), S16.8 (547) | `platform/addons/databases`, `platform/tenancy/values.yaml` (`authorities.databases`), `scripts/platform_tenancy.py` | Database `gateway` with `iam_owner` and `iam_runtime`, at least 40 connections for the second; ConfigMap `databases-ca`; proven in the k3d database drill. No change restarts or replaces the running cluster of prod |
 | 4 | **Edge and public host** | S16.5 (544), S16.11 (550), S36.7 | `platform/addons/edge`, `pulumi/clusters`, `docs/edge.md` | Listener `api` in test, then prod; `CF-Connecting-IP` is trusted only from the tunnel and a forged header is proven to be ignored; the public host prepared for both stacks and off; test behind Cloudflare Access; the decision record on Coraza for the host `api` |
 | 5 | **Release and promotion** | S8.4 to S8.8 for this service, S16.2 (541), S16.14 (553) | `scripts/_release_*.py`, `scripts/promote.py`, `release-pr.yml`, `promote.yml`, `service-rollback.yml`, `platform/addons/release-report`, `platform/rbac` | The gateway releases, promotes and rolls back by its image digest like user-service; the names `api-gateway` and `api-gateway-service` are told apart everywhere; the baseline stays empty until the owner names it |
+| 7 | **Backups** | Locked copy, restore drill | branch `claude/gateway-backups` | The locked copy and a tried restore exist, and CoreDNS has two pods. Needed only for the public name |
+| 8 | **Alerts** | Exporters, receiver, checks from outside | branch `claude/gateway-alerts` | Somebody gets an alert of prod. Needed only for the public name |
 | 6 | **Platform switch and integration** | S16.3 (542), S16.7 (546), S16.10 (549), S16.16 (555) | tenant, `argo-rollouts-api-gateway`, `api-gateway-access`, `api-gateway-secrets`, `sealed-secrets`, `observability`, `kafka/files/grants.yaml`, `platform/versions.yaml`, docs | Merges packages 2 to 5 into the pull requests below; Kafka grants, metrics on 9092 and 8081, eviction right for the controller, admission of the Jobs `iam-migrate`, `iam-bootstrap` and `route-register` |
 
 ## Pull requests, as few as the order allows
@@ -40,13 +42,13 @@ The others name the digests and texts they need in their hand-over.
 | | Pull request | Contains | Must be seen before the next one |
 | --- | --- | --- | --- |
 | A | api-gateway-service: ready for the platform | Package 1 | Image and chart are published and signed |
-| B | bootstrap: gateway in test, part 1 | Namespaces, projects, log store, database, controller, edge listener, release code | All Applications of test are Healthy |
+| B | bootstrap: gateway in test, part 1 | Namespaces, Kafka grants, controller with the eviction right, access and Roles; log store; database with two logins and the CA. The release code follows in a pull request of its own | All Applications of test are Healthy |
 | C | api-gateway-service and bootstrap: sealed values of test and prod | Only ciphertext, made by the owner | The offline checks pass |
-| D | bootstrap: `deploy.test: true`, `kafka: true` | The switch, metrics | Release 1 runs in test and its checks pass |
+| D | bootstrap: `deploy.test: true`, `kafka: true` | The switch, metrics, Sealed Secrets for `api-gateway-secrets` (its controller starts only when that namespace exists), the listener `api` of test, the empty namespaces of prod. Restarts the monitoring and Traefik of test | Release 1 runs in test and its checks pass |
 | E | Release 1, then release 2 | Written by the robot | Release 2 was healthy in test for 30 minutes |
 | F | bootstrap: the same platform parts in prod | After D has worked. Restarts the monitoring and Traefik: no canary may run | All Applications of prod are Healthy |
 | G | bootstrap: `deploy.prod: true` | One switch, last. **Never before `deploy/prod` exists in api-gateway-service** | The pods run the promoted digest: **dark** |
-| H | bootstrap: public host | DNS and listener, first test, then prod | The probe of S16.11 passes from outside: **public** |
+| H | bootstrap: public host | Packages 7 and 8, then DNS, first test, then prod | The probe of S16.11 passes from outside: **public** |
 
 ## Only the owner can do
 

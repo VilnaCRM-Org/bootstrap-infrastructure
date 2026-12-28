@@ -35,6 +35,11 @@ namespaces:
     enabled: false
   holding-page:
     enabled: false
+  # The collector mounts log directories of the node, which only this level allows
+  # (PRIVILEGED_NAMESPACES of scripts/platform_tree.py, docs/edge-and-logs.md).
+  logs:
+    enabled: false
+    podSecurity: privileged
   # Only in test: PT017 refuses it in prod (docs/backend-launch.md).
   mail-test:
     enabled: false

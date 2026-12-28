@@ -359,7 +359,7 @@ def test_a_lost_fix_needs_a_line_in_the_exceptions(
 
 def test_parity_waits_for_the_signature(capsys: pytest.CaptureFixture[str]) -> None:
     assert pg.main(["parity"]) == 1
-    assert "the owner has not signed the 20 exceptions" in capsys.readouterr().out
+    assert "the owner has not signed the 22 exceptions" in capsys.readouterr().out
 
 
 def test_write_makes_both_pages(directory: Path) -> None:

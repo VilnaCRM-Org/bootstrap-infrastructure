@@ -4,7 +4,7 @@
 
 | Component | Version | Licence | In the client bundle |
 | --- | --- | --- | --- |
-| `docker.io/apache/kafka` | 4.3.2 | Apache-2.0 | no: Event bus of our own backend services |
+| `docker.io/apache/kafka` | 4.3.2 | Apache-2.0 | yes |
 | `docker.io/axllent/mailpit` | v1.34.1 | MIT | no: Mail catcher of our own test cluster |
 | `docker.io/bitnami/sealed-secrets-controller` | 0.41.2 | Apache-2.0 | yes |
 | `docker.io/cloudflare/cloudflared` | 2026.12.0 | Apache-2.0 | yes |
@@ -25,6 +25,7 @@
 | `docker.io/victoriametrics/vmagent` | v1.157.0 | Apache-2.0 | yes |
 | `docker.io/victoriametrics/vmalert` | v1.157.0 | Apache-2.0 | yes |
 | `docker.io/victoriametrics/vmalert-tool` | v1.157.0 | Apache-2.0 | no: Runs the rule tests in CI |
+| `docker.io/victoriametrics/vmauth` | v1.157.0 | Apache-2.0 | no: Log store of our own clusters |
 | `ecr-public.aws.com/docker/library/redis` | 8.6.4-alpine | RSALv2 OR SSPL-1.0 OR AGPL-3.0-only | no: Cache of our own Argo CD; Redis 8 has no permissive licence |
 | `ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi` | v0.18.0 | Apache-2.0 | yes |
 | `ghcr.io/cloudnative-pg/cloudnative-pg` | 1.31.0 | Apache-2.0 | no: Databases of our own backend services |
@@ -36,6 +37,7 @@
 | `ghcr.io/skyhook-io/radar` | 1.23.1 | Apache-2.0 | no: Read-only view of our own clusters |
 | `ghcr.io/static-web-server/static-web-server` | 2.44.3 | MIT OR Apache-2.0 | no: Holding and status page of our own domains |
 | `ghcr.io/twin/gatus` | v5.38.0 | Apache-2.0 | no: Uptime page of our own domains |
+| `ghcr.io/vectordotdev/vector` | 0.63.0-distroless-static | MPL-2.0 | no: Log store of our own clusters |
 | `quay.io/argoproj/argo-rollouts` | v1.10.2 | Apache-2.0 | yes |
 | `quay.io/argoproj/argocd` | v3.6.3 | Apache-2.0 | no: A client uses Helm or its own Argo CD |
 | `quay.io/jetstack/cert-manager-acmesolver` | v1.21.4 | Apache-2.0 | yes |
@@ -43,6 +45,7 @@
 | `quay.io/jetstack/cert-manager-controller` | v1.21.4 | Apache-2.0 | yes |
 | `quay.io/jetstack/cert-manager-webhook` | v1.21.4 | Apache-2.0 | yes |
 | `quay.io/mittwald/kubernetes-replicator` | v2.12.6 | Apache-2.0 | yes |
+| `quay.io/victoriametrics/victoria-logs` | v1.55.0 | Apache-2.0 | no: Log store of our own clusters |
 | `registry.k8s.io/kube-state-metrics/kube-state-metrics` | v2.20.0 | Apache-2.0 | yes |
 | gateway-api (definitions) | - | Apache-2.0 | yes |
 | prometheus-operator-crds (definitions) | - | Apache-2.0 | yes |
@@ -73,6 +76,7 @@ The licence is that of the program, not of every package in its image.
 | `docker.io/victoriametrics/vmagent` | Go | - |
 | `docker.io/victoriametrics/vmalert` | Go | - |
 | `docker.io/victoriametrics/vmalert-tool` | Go | - |
+| `docker.io/victoriametrics/vmauth` | Go | - |
 | `ecr-public.aws.com/docker/library/redis` | C | Argo CD needs a Redis and is tested with this one; only a cache on our own clusters |
 | `ghcr.io/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi` | Go | - |
 | `ghcr.io/cloudnative-pg/cloudnative-pg` | Go | - |
@@ -84,6 +88,7 @@ The licence is that of the program, not of every package in its image.
 | `ghcr.io/skyhook-io/radar` | Go | - |
 | `ghcr.io/static-web-server/static-web-server` | Rust | - |
 | `ghcr.io/twin/gatus` | Go | - |
+| `ghcr.io/vectordotdev/vector` | Rust | - |
 | `quay.io/argoproj/argo-rollouts` | Go | - |
 | `quay.io/argoproj/argocd` | Go | - |
 | `quay.io/jetstack/cert-manager-acmesolver` | Go | - |
@@ -91,4 +96,5 @@ The licence is that of the program, not of every package in its image.
 | `quay.io/jetstack/cert-manager-controller` | Go | - |
 | `quay.io/jetstack/cert-manager-webhook` | Go | - |
 | `quay.io/mittwald/kubernetes-replicator` | Go | - |
+| `quay.io/victoriametrics/victoria-logs` | Go | - |
 | `registry.k8s.io/kube-state-metrics/kube-state-metrics` | Go | - |

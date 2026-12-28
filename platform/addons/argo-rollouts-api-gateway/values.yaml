@@ -1,7 +1,6 @@
 # The Argo Rollouts controller of the service api-gateway, a copy of the add-on argo-rollouts
-# (a unit test compares the two). Off in every environment until the launch of the service
-# (docs/backend-launch.md); an environment turns it on together with its namespace in
-# platform/addons/namespaces.
+# (a unit test compares the two). An environment turns it on after its namespace in
+# platform/addons/namespaces exists (docs/backend-launch.md).
 enabled: false
 # API server endpoints that the NetworkPolicy allows; set per environment, the
 # render fails when it is empty.

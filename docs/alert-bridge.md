@@ -132,7 +132,7 @@ First in test. Every step is a reviewed pull request, except those of the owner.
    `alert-bridge`, like the [token of the zone](platform-tree.md#switch-on-order). Nobody else sees the key. The SealedSecret goes
    into the chart.
 6. **Values of the bridge:** `enabled: true`, `environment`, and the image with its digest. For the counts of the log lines, once
-   the add-on `platform-logs` runs: `logs.enabled: true`, and the NetworkPolicy of that add-on must admit this namespace.
+   the add-on `logs` runs: `logs.enabled: true`, and the NetworkPolicy of that add-on must admit this namespace.
 7. **Values of `observability`:** `{namespace: alert-bridge, ports: [8081]}` in `targets` and `alertmanager.issues.enabled: true`.
    The render refuses the second without the first.
 8. **Prove it:** an alert that fires in test must have an issue. `AlertsReachNobody` ends by itself.

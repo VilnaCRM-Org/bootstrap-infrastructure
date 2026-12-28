@@ -864,10 +864,11 @@ def refused_write(run: Run) -> str:
         "acks=all", "acks=all --command-property enable.idempotence=false"
     )
     text = run.shell("user-service", KAFKA_CLIENT, command)[1]
-    failed = re.search(r"(\w+Exception)", text)
+    # A refused login or a wrong option also ends in an exception, but proves nothing.
+    failed = re.search(r"((?:NotEnoughReplicas\w*|Timeout)Exception)", text)
     if failed:
         return failed.group(1)
-    outcome = "succeeded" if written(text) else "got no answer"
+    outcome = "succeeded" if written(text) else "failed for another reason"
     raise pt.E2EError(f"a write with one broker {outcome}: {text[-1500:]}")
 
 
@@ -1118,20 +1119,32 @@ def failover_drill(run: Run) -> None:
     """The primary of the cache dies; Sentinel promotes the replica with the data."""
     old = primary(run)
     expect(ask(run, "user-service", old, "set us:kept 1") == "OK", "cannot write")
+
+    def copied() -> bool:
+        return "state=online" in ask(run, "user-service", old, "info replication")
+
+    wait_for(run, "the replica of the cache", copied, 60)
     run.deps.sleep(2.0)
     start = run.now()
     kill(run, VALKEY, old)
+    writers: list[str] = []
 
     def writes() -> bool:
         new = primary(run)
         if new in ("", old):
             return False
+        writers.append(new)
         return ask(run, "user-service", new, "set us:after 1") == "OK"
 
     wait_for(run, "the next write to the cache", writes, 120)
     away = round(run.now() - start, 1)
-    kept = ask(run, "user-service", primary(run), "get us:kept")
-    expect(kept == "1", f"the key is gone after the failover: {kept}")
+    # Not from a second question to Sentinel: one of the three can still name the old
+    # pod, which is back by then, empty.
+    new = writers[-1]
+    kept = ask(run, "user-service", new, "get us:kept")
+    if kept != "1":
+        state = ask(run, "user-service", new, "info replication")
+        raise pt.E2EError(f"the key is gone after the failover: {new}: {kept}: {state}")
     wait_for(run, old, lambda: pod_ready(run, VALKEY, old), 180)
 
     def follows() -> bool:
