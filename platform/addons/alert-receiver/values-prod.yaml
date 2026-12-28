@@ -1,0 +1,2 @@
+# Off until the owner has sealed the webhook of this cluster (docs/observability.md).
+enabled: false

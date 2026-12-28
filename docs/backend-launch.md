@@ -306,7 +306,7 @@ Only after the first release has worked in test. Each merge waits until every Ap
 | 3a | Owner, then Claude | The password of the proxy, sealed ([how](edge-and-logs.md#the-proxy-of-prod)). Then the [remaining steps of the log store](edge-and-logs.md#turn-on-the-log-store) for prod, each in a merge of its own. The one for the metrics restarts the monitoring again | `iam-control` can read through the proxy | [Remove the log store](edge-and-logs.md#remove-the-log-store) |
 | 4 | Owner | Promote the release. The branch `deploy/prod` of api-gateway-service appears | `git ls-remote https://github.com/VilnaCRM-Org/api-gateway-service deploy/prod` shows one line | |
 | 5 | Claude, owner merges | `deploy.prod: true` in the tenant, alone. **Never before step 4:** without the branch the updates of every service stop, the website too ([why](platform-tenancy.md#switching-a-service-on-and-off)) | `api-gateway-prod` and `api-gateway-service-kafka` are Healthy, and the pods run the promoted digest | `deploy.prod: false` stops the updates and keeps what runs |
-| 6 | Claude, owner merges | The public host, first in test, then in prod ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
+| 6 | Claude, owner merges | The public host, first in test, then in prod, each in a pull request of its own ([the host api](#the-host-api)) | The probe from outside passes | Take away the route of the gateway: the host answers 404. The record of the host is protected, so it cannot simply leave the stack file ([the way back](cloudflare-access.md#the-host-api)) |
 
 ### The log store
 
@@ -418,6 +418,17 @@ The edge has the listener for `api.vilnacrmtest.com` and, in prod, `api.vilnacrm
 do not resolve: no stack file lists the host. [Edge](edge.md#the-host-api) says what must exist before a listener, and
 [Cloudflare Access](cloudflare-access.md#the-host-api) how the name is opened: in test for the team only, in prod only after the yes
 of the owner.
+
+Before the name in prod:
+
+- the gateway runs there, and in test the name has worked;
+- somebody gets the [alerts of prod](observability.md#slack), and package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md)
+  (locked copy, tried restore, second CoreDNS pod) is there;
+- conditions 1 to 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met;
+- a baseline of the gateway is written down here: p95 and error ratio under the synthetic load, with the date and the digest.
+
+After each apply, run the [checks of the gateway](cloudflare-access.md#api-gateway). They need `GET /api/health` and
+`GET /version.json` as anonymous routes and `GET /api/users` as a route with a login.
 
 ## The mail catcher
 

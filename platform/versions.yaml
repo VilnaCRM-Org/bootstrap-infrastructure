@@ -654,6 +654,19 @@ addons:
         # renovate: datasource=docker depName=ghcr.io/static-web-server/static-web-server addon=release-report
         tag: 2.44.3
         digest: sha256:ccf2d666ffe5f8ef2ec96bc40f07757605998c04b78f7d8fdb98a584dd4f5717
+  alert-receiver:
+    chart:
+      name: alert-receiver
+      source: local
+      path: platform/addons/alert-receiver
+      upstream: false
+      version: 0.1.0
+      digest: sha256:2e9cfab83b5b0bf739a3d5b161d5c61950699357895e83c5c234cd02b2b2f929
+    # Own chart without images; released is the date of the pinned Kubernetes
+    # 1.34.13, the only upstream it depends on.
+    released: 2026-10-28
+    adopted: 2026-12-27
+    images: []
   api-gateway-access:
     chart:
       name: api-gateway-access

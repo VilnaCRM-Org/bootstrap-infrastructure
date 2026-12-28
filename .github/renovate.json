@@ -151,6 +151,11 @@
       "matchFileNames": ["platform/versions.yaml"]
     },
     {
+      "groupName": "platform addon alert-receiver",
+      "matchDepTypes": ["alert-receiver"],
+      "matchFileNames": ["platform/versions.yaml"]
+    },
+    {
       "groupName": "platform addon api-gateway-access",
       "matchDepTypes": ["api-gateway-access"],
       "matchFileNames": ["platform/versions.yaml"]

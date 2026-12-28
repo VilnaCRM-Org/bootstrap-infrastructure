@@ -167,7 +167,13 @@ ROLLOUTS_SERVICES: dict[str, str] = {
 SEALED_SERVICES = ("core-service", "notification-service", "user-service")
 # Local add-ons that run no pod, so their pin has no image (PT009).
 ADDONS_WITHOUT_IMAGE = frozenset(
-    {"namespaces", "admission-policies", "api-gateway-access", "api-gateway-secrets"}
+    {
+        "namespaces",
+        "admission-policies",
+        "alert-receiver",
+        "api-gateway-access",
+        "api-gateway-secrets",
+    }
 )
 # Extra destination namespaces per add-on dir (reviewed policy). Each controller of
 # ROLLOUTS_SERVICES writes one Role and RoleBinding in the namespace whose Rollouts it
@@ -175,6 +181,8 @@ ADDONS_WITHOUT_IMAGE = frozenset(
 # `observability` writes Roles in the namespaces that it scrapes, `status-page` in
 # those that it reports on (their Roles in `argocd` are part of the add-on `argocd`),
 # and so does `release-report`.
+# `alert-receiver` puts one sealed address into that of Alertmanager
+# (ADDON_FOREIGN_OBJECTS).
 # `api-gateway-access` writes the rights of the gateway in its own namespaces and in
 # those of the services behind it.
 # `databases` puts one sealed password into those of core-service and user-service
@@ -187,6 +195,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
         addon: (service, f"{service}-test")
         for addon, service in ROLLOUTS_SERVICES.items()
     },
+    "alert-receiver": ("observability",),
     "api-gateway-access": (
         "api-gateway",
         "api-gateway-test",
@@ -257,6 +266,7 @@ ADDON_EXTRA_NAMESPACES: dict[str, tuple[str, ...]] = {
 # The only objects besides RBAC that an add-on may write outside its own namespace
 # (PT015). platform/rbac/<dir>.yaml pins the spec of a NetworkPolicy.
 ADDON_FOREIGN_OBJECTS: dict[str, frozenset[str]] = {
+    "alert-receiver": frozenset({"SealedSecret/observability/alertmanager-slack"}),
     # The way of the gateway to the API server.
     "api-gateway-access": frozenset(
         {
@@ -280,6 +290,9 @@ TEST_NAMESPACE_ADDONS = frozenset({"kafka", "valkey"})
 # password has that an add-on seals for the namespace of a service.
 ROUTES_FILE = f"{ADDONS_DIR}/admission-policies/values.yaml"
 SEALED_COPY_TYPE = "kubernetes.io/basic-auth"
+# The reviewed exceptions, which hold no password: the add-on that reads each one has
+# the same namespace in every cluster and reads another key.
+SEALED_OPAQUE = frozenset({"SealedSecret/observability/alertmanager-slack"})
 SEALED_SCOPES = ("cluster-wide", "namespace-wide", "patch", "managed")
 # Add-ons whose rendered RBAC must equal platform/rbac/<dir>.yaml (PT015).
 RBAC_DIR = "platform/rbac"
@@ -3266,15 +3279,42 @@ def _route_findings(root: Path) -> list[Finding]:
     ]
 
 
+def _other_environment(namespace: str, env: str) -> bool:
+    return env != "local" and namespace.endswith("-test") != (env == "test")
+
+
+def _bare_address(doc: Mapping[Any, Any]) -> bool:
+    """Whether an exception of ``SEALED_OPAQUE`` holds its one key and no extras."""
+    spec = doc["spec"]
+    template = spec["template"]
+    return (
+        spec.keys() == {"encryptedData", "template"}
+        and (spec["encryptedData"] or {}).keys() == {"url"}
+        and template.keys() == {"metadata", "type"}
+        and (template["metadata"] or {}).keys() == {"name", "namespace"}
+    )
+
+
 def _sealed_copy_problem(doc: Mapping[Any, Any], env: str) -> str | None:
     """Why a password that is sealed for a service is wrong (PT019)."""
     meta = doc["metadata"]
     template = _dig(doc, "spec", "template") or {}
-    if env != "local" and str(meta["namespace"]).endswith("-test") != (env == "test"):
+    opaque = f"SealedSecret/{meta['namespace']}/{meta.get('name')}" in SEALED_OPAQUE
+    if not opaque and _other_environment(str(meta["namespace"]), env):
         return f"belongs to the other environment, not to {env}"
-    if template.get("type") != SEALED_COPY_TYPE:
-        return f"must become a Secret of the type {SEALED_COPY_TYPE}"
-    notes = {**(meta.get("annotations") or {})}
+    want = "Opaque" if opaque else SEALED_COPY_TYPE
+    if template.get("type") != want:
+        return f"must become a Secret of the type {want}"
+    return _sealed_content_problem(doc, opaque)
+
+
+def _sealed_content_problem(doc: Mapping[Any, Any], opaque: bool) -> str | None:
+    template = doc["spec"]["template"]
+    if not (template.get("data") or {}).keys() <= {"username"}:
+        return "must hold nothing but the username in plain text"
+    if opaque and not _bare_address(doc):
+        return "must hold the sealed key url, a name and a namespace, and nothing else"
+    notes = {**(doc["metadata"].get("annotations") or {})}
     notes.update(_dig(template, "metadata", "annotations") or {})
     if any(f"sealedsecrets.bitnami.com/{scope}" in notes for scope in SEALED_SCOPES):
         return "must keep the strict scope of its sealed value"

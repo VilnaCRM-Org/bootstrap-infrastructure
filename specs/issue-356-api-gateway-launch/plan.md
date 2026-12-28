@@ -48,7 +48,11 @@ The others name the digests and texts they need in their hand-over.
 | E | Release 1, then release 2 | Written by the robot | Release 2 was healthy in test for 30 minutes |
 | F | bootstrap: the same platform parts in prod | After D has worked. Restarts the monitoring and Traefik: no canary may run | All Applications of prod are Healthy |
 | G | bootstrap: `deploy.prod: true` | One switch, last. **Never before `deploy/prod` exists in api-gateway-service** | The pods run the promoted digest: **dark** |
-| H | bootstrap: public host | Packages 7 and 8, then DNS, first test, then prod | The probe of S16.11 passes from outside: **public** |
+| H1 | bootstrap: before the public host | Package 8 with the Slack receiver off, the checks from outside, and the login of `api` in test. Publishes nothing | The stack `rehearsal` is applied: `zt-app-api` exists |
+| 7 | bootstrap: package 7, a pull request of its own | The locked copy, a tried restore and the second CoreDNS pod | All Applications of prod are Healthy, and a restore was tried |
+| 8 | bootstrap: the receiver on, two small pull requests for each cluster | The sealed Slack address, then `receiver: slack` ([steps](../../docs/observability.md#slack)) | A test alert of prod arrived in Slack |
+| H2 | bootstrap: `api` in test, behind the login | One host in the stack `rehearsal`. The gateway runs in test | The site probe is good, and conditions 1 to 3 of [Coraza](coraza.md#conditions) are met |
+| H3 | bootstrap: `api` in prod | One host in the stack `main`. After G, 7, 8 and H2, and after a baseline of the gateway (p95 and error ratio, with date and digest) is recorded | The client address is proven at once, and the site probe is good: **public** |
 
 ## Only the owner can do
 

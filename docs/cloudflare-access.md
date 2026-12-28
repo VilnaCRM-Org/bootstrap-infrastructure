@@ -581,8 +581,9 @@ What a host answers after the apply, while it has no backend:
 | `flags`, an OFREP evaluation path | The same 404 from Traefik |
 | `flags`, any other path | 404 without a text, from the connector |
 
-The site probe (`contabo-site-probe.yml`) asks the uptime page, the hosts with a page (apex, `www`, `app`) and `/version.json` of
-`api`. The story that opens `shadow-api` or `flags` also adds its check.
+The site probe (`contabo-site-probe.yml`) asks the uptime page, the hosts with a page (apex, `www`, `app`) and `api`, which must
+answer like the [API gateway](#api-gateway). So list `api` only when the gateway answers. The story that opens another
+host also adds its check.
 
 Rollback: set `serve: false`, preview, approved `up`. The ingress tunnel then
 answers 404 for every host and DNS is untouched.
@@ -624,7 +625,7 @@ without a change to the token.
 
 ### The host api
 
-S16.5 and S16.11. Prepared and off in both stacks. In prod `api.vilnacrm.com` is public. In test only the team may reach
+S16.5 and S16.11. In test the login exists, but the name does not yet. In prod it is prepared and off; once it is on, `api.vilnacrm.com` is public. In test only the team may reach
 `api.vilnacrmtest.com`, through Cloudflare Access (owner, 2026-12-26).
 
 `zeroTrust.publicHosts.apiLogin` holds exactly two keys, `enabled` and `teamDomain`. With `enabled: true` Pulumi declares
@@ -637,7 +638,7 @@ refuse:
 The record of the host waits for the application. The tunnel rule carries the login check with the audience of exactly this
 application, so the connector refuses a request without a login even if the application disappears.
 
-**Test, two pull requests.** The guard refuses a route in the same apply that creates its application, because the
+**Test, two pull requests, each applied before the next one.** The guard refuses a route in the same apply that creates its application, because the
 audience is not known yet:
 
 1. `apiLogin.enabled: true`. The preview shows one create, `zt-app-api`. Approved `up`.
@@ -785,7 +786,7 @@ The same steps, with these differences:
 `contabo-site-probe.yml` asks every published name from outside, without a secret (issue
 392). Its schedule asks for two runs an hour; GitHub can start them late or drop some, so a
 short outage can pass unseen. The list comes from the stack files, so a new host is probed
-when its switch is merged. A served public host must answer 200, `api` on `/version.json`, and so must `uptime.vilnacrm.com` while the test
+when its switch is merged. A served public host must answer 200, `api` of prod like the [API gateway](#api-gateway), and so must `uptime.vilnacrm.com` while the test
 stack has its route. A `kube-<node>`, `status` or `cluster`
 host, and `api` in test, must send a visitor without a login to the login page of our own Access team. For `cluster` the 401 of
 managed OAuth is good as well; it does not name the team. Its path `/mcp-readonly` is asked too. The
@@ -800,6 +801,50 @@ state backup was good in the last 30 hours. If somebody disables this workflow i
 nothing reports it.
 
 By hand: `uv run python scripts/contabo_site_probe.py pulumi/clusters/Pulumi.*.yaml`.
+
+### API gateway
+
+These checks start by themselves with the first stack file that has `api` in `publicHosts.hosts`. They only
+read, and send no password. Every answer must have the header `X-IAM-Policy-Version`, which the gateway adds, and must
+come through Cloudflare and not from a cache.
+
+| Request | Good answer |
+| --- | --- |
+| A path that does not exist | 404 of the gateway |
+| `GET /api/health`, a route of user-service without a login | 204 |
+| `GET /api/users` without a login | 401 |
+| The same with a forged `X-Forwarded-For`, `X-Real-IP`, `True-Client-IP` and `Forwarded` | 401 |
+| The same with a forged `CF-Connecting-IP` | 401, or 403 of Cloudflare itself |
+
+**The last two do not prove that a forged address is ignored.** They show that it opens nothing and breaks nothing. No answer
+says which address the gateway believes; its access log does. The proof is
+[Prove the client address of the gateway](edge.md#prove-the-client-address-of-the-gateway), directly after the apply in prod. In
+test, a member sees the own address in that log before prod opens
+([conditions](../specs/issue-356-api-gateway-launch/coraza.md#conditions)).
+
+The routes that the gateway has for user-service must have `GET /api/health` and `GET /version.json` as anonymous and
+`GET /api/users` with a login. Its reviewed lists for test and prod have all three.
+
+Prod by hand:
+
+```bash
+uv run python scripts/gateway_smoke.py prod
+```
+
+In test `api` must be behind the Access login, which has to be declared before the host is listed. The scheduled probe
+counts it as good only when it asks for the login of our team; a gateway open to everyone is a problem. A person who may log in
+runs all checks. Log in first:
+
+```bash
+cloudflared access login --quiet https://api.vilnacrmtest.com
+```
+
+```bash
+CF_ACCESS_TOKEN="$(cloudflared access token -app=https://api.vilnacrmtest.com)" uv run python scripts/gateway_smoke.py test
+```
+
+The token is your own login. `--quiet` keeps the first command from printing it, and the script sends it only to this host and
+never prints it.
 
 ## Follow-ups
 
