@@ -108,7 +108,8 @@ If the pod of a drill is evicted or crashes, its scratch cluster stays until the
 that sync the drill **goes on**, because Argo CD does not remove the last objects of an add-on by itself. If a scratch cluster is left, delete it: `kubectl -n databases delete cluster pg-drill-latest`. **Never `pg`.**
 
 **No alarm reaches a person yet.** A failed drill is a failed Job. The issue and the page come from the alert bridge, S9.11. Until
-then add an alert on `kube_job_status_failed` for these jobs or look every week.
+then add an alert on `kube_job_status_failed` for these jobs or look within a day of each drill:
+then its pod is deleted. After that a `lastSuccessfulTime` of the CronJob that is missing or older than its `lastScheduleTime` means that the last drill failed.
 
 **A decision for the owner:** the weekly drill on the *test* cluster with the backups of *prod* (S38.8) puts personal data of
 prod on the test server. The safe default is that each cluster restores its own backups.

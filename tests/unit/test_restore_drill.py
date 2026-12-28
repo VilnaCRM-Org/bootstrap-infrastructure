@@ -114,18 +114,32 @@ def test_a_difference_fails_the_database(
     assert problem in out
 
 
-def test_a_row_that_came_and_went_during_the_drill_is_no_difference(
+@pytest.mark.parametrize(
+    ("source", "found", "writes", "result"),
+    [
+        ((0, 0), (1, 9), 6, ([], 0)),
+        ((50, 1), (51, 9), 6, ([], 0)),
+        ((50, 1), (50, 1), 6, ([], 1)),
+        ((50, 1), (51, 9), 4, (["q differs: 51 rows, the source has 50"], 0)),
+        ((50, 1), (0, 0), 6, (["q differs: 0 rows, the source has 50"], 0)),
+    ],
+)
+def test_a_row_that_came_and_went_excuses_a_difference_but_no_empty_copy(
     tmp_path: Path,
+    source: tuple[int, int],
+    found: tuple[int, int],
+    writes: int,
+    result: tuple[list[str], int],
 ) -> None:
-    """The source looks the same before and after, but the copy caught the row."""
-    write(tmp_path, rd.SOURCE, {"q": (0, 0)}, writes=4)
-    write(tmp_path, rd.RESTORED, {"q": (1, 9)})
-    write(tmp_path, rd.SOURCE_AFTER, {"q": (0, 0)}, writes=6)
+    """The source looks the same before and after, but its counter may have moved."""
+    write(tmp_path, rd.SOURCE, {"q": source}, writes=4)
+    write(tmp_path, rd.RESTORED, {"q": found})
+    write(tmp_path, rd.SOURCE_AFTER, {"q": source}, writes=writes)
     states = [
         rd.read_state(tmp_path / label / "core.tsv")
         for label in (rd.SOURCE, rd.RESTORED, rd.SOURCE_AFTER)
     ]
-    assert rd.compare(*states) == ([], 0)
+    assert rd.compare(*states) == result
 
 
 @pytest.mark.parametrize(

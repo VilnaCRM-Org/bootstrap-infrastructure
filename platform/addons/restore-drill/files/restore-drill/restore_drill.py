@@ -99,6 +99,30 @@ def restored_problems(state: State) -> list[str]:
     return problems
 
 
+def compare_tables(
+    before: State, restored: State, after: State
+) -> tuple[list[str], int]:
+    """Compare each table that has a fixed value, as `compare` returns it."""
+    problems = []
+    equal = 0
+    for name, wanted in before.tables.items():
+        found = restored.tables.get(name)
+        if found is None and name in after.tables:
+            problems.append(f"{name} is missing")
+        elif after.tables.get(name) != wanted:
+            continue  # it changed during the drill, so there is no fixed value
+        elif found == wanted:
+            equal += 1
+        elif found != (0, 0) and after.writes[name] != before.writes[name]:
+            continue  # a row came and went; no reason for an empty copy
+        else:
+            problems.append(
+                f"{name} differs: {found[0] if found else 0} rows, "
+                f"the source has {wanted[0]}"
+            )
+    return problems, equal
+
+
 def compare(before: State, restored: State, after: State) -> tuple[list[str], int]:
     """Return the problems of one database and the number of tables that were equal."""
     problems = restored_problems(restored)
@@ -109,23 +133,8 @@ def compare(before: State, restored: State, after: State) -> tuple[list[str], in
     behind = before.lsn - restored.lsn
     if behind > SEGMENT:
         problems.append(f"the restored state is {behind} bytes of WAL behind")
-    equal = 0
-    for name, wanted in before.tables.items():
-        found = restored.tables.get(name)
-        if found is None and name in after.tables:
-            problems.append(f"{name} is missing")
-        elif (after.tables.get(name), after.writes.get(name)) != (
-            wanted,
-            before.writes[name],
-        ):
-            continue  # it changed during the drill, so there is no fixed value
-        elif found != wanted:
-            problems.append(
-                f"{name} differs: {found[0] if found else 0} rows, "
-                f"the source has {wanted[0]}"
-            )
-        else:
-            equal += 1
+    different, equal = compare_tables(before, restored, after)
+    problems += different
     emptied = came_back_empty(before, restored, after)
     if equal:  # a queue can be empty for a moment
         for problem in emptied:

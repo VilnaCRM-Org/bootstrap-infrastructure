@@ -89,4 +89,4 @@ private addresses are allowed in the network policies, throw-away passwords, no 
 | The last message of the pod | Held the seconds and one line for each database, in the passed drills and in the failed one |
 | Started by its schedule, 17 minutes after the hour | **Passed** without a person, restored in 50 s |
 | The restore container killed in the middle of a drill | No verdict, and the scratch cluster stayed. With `ttlSecondsAfterFinished` it went by itself: tried with 60 s, the add-on has a day |
-| A row added after the first read and deleted before the last | **Passed.** The table counted as written to, although both reads saw no row. The copy did not hold the row this time; a unit test covers that case |
+| A row added after the first read and deleted before the last | **Passed.** The copy held the row, the source showed none in both reads |
