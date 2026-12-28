@@ -188,10 +188,11 @@ Secret `kafka-user-<service>` in the namespace `kafka`. Argo CD runs the Job in 
 runs it again only when its name is new or the Job is gone.** The name changes with the values and the version
 of the service chart, but not with the grants of the bundle, and before library chart 0.14.0 it never changes
 (`provision-<service>`). So delete the Job before each `helm upgrade` of that second release. Its label finds it
-under every name:
+under every name, and `foreground` waits until its pods are gone, so that an old one writes nothing after the
+new one:
 
 ```bash
-kubectl -n kafka delete job -l app.kubernetes.io/name=<service>
+kubectl -n kafka delete job -l app.kubernetes.io/name=<service> --cascade=foreground
 ```
 
 Then wait until the new one has ended:
@@ -311,15 +312,16 @@ kubectl -n <namespace> get secret <name> -o jsonpath='{.metadata.resourceVersion
   `additionalNamespaces` of `sealed-secrets` has both namespaces: otherwise the password changes in Kafka and
   never reaches the service. Then, with Helm:
 
-  1. Update the release `<service>-kafka` and wait for the Secret `kafka-user-<service>` in `kafka`.
+  1. Update the release `<service>-kafka` and wait for the Secret `kafka-user-<service>` in `kafka`. This may
+     already start a Job, which reads the old password or the new one.
   2. Delete the Job of the service, update the same release once more and wait for the new Job, with the
      commands of [Kafka](#kafka). Only this Job surely reads the new password and sets it in Kafka.
   3. Update the release of the service, wait for the Secret `kafka-user-<service>` in its namespace and
      restart its pods.
 
-  Between steps 2 and 3 the service cannot open a new connection. Do them right after each other, and let only
-  one person at a time change this password. At the end check that the new pods connect to Kafka: their log
-  must not show `SaslAuthenticationException` or another refused login. If it does, the two copies differ.
+  From step 1 until the end of step 3 the service may be unable to open a new connection. Do the steps right
+  after each other, and let only one person at a time change this password. At the end check that the new pods
+  connect to Kafka: their log must not show `SaslAuthenticationException` or another refused login. If it does, the two copies differ.
   Seal one new password for both and start again at step 1.
 
 ## Test that NetworkPolicy works
