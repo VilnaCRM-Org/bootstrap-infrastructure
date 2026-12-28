@@ -97,7 +97,7 @@ the same CA as for Kafka and Valkey. **On in test, off in prod.**
 | Part | Where |
 | --- | --- |
 | The certificate, one year, renewed 30 days before its end | `storeCertificates` of the add-on cert-manager; its names are those of the Services `pg-rw`, `pg-ro`, `pg-r` and `pg-pooler` |
-| The copy into `databases`, every 10 minutes and once in every sync before the cluster changes | The CronJob `tls-copy` and the Job `tls-copy-now` |
+| The copy into `databases`, every 10 minutes (3, 13, …) and once in every sync before the cluster changes | The CronJob `tls-copy` and the Job `tls-copy-now` |
 | The CA for the services | `authorities.databases` of `platform/tenancy/values.yaml`: every service with the egress class `databases` has the ConfigMap `databases-ca` with the key `ca.crt` |
 
 A client then connects with `sslmode=verify-full` and `sslrootcert` on that file.
