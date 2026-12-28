@@ -23,6 +23,7 @@ resources:
   - addon-replicator.yaml
   - addon-databases.yaml
   - addon-holding-page.yaml
+  - addon-alert-receiver.yaml
   - addon-api-gateway-access.yaml
   - addon-api-gateway-secrets.yaml
   - addon-mail-test.yaml

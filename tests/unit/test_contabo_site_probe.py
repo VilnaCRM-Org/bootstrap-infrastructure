@@ -114,7 +114,7 @@ def test_public_hosts_count_only_while_they_are_served() -> None:
     on = {"enabled": True, "serve": True, "hosts": list(probe.guard.PUBLIC_KEYS)}
     public = [t for t in _targets(_config("main", on), "main") if not t.login]
     assert public == [
-        probe.Target("api.vilnacrm.com", False, path="/version.json"),
+        probe.Target("api.vilnacrm.com", False, gateway=True),
         probe.Target("app.vilnacrm.com", False),
         probe.Target("vilnacrm.com", False),
         probe.Target("www.vilnacrm.com", False),
@@ -134,6 +134,26 @@ def test_the_api_of_test_must_ask_for_a_login_as_soon_as_it_has_a_name() -> None
 
     assert found() == []
     assert found("api") == [probe.Target(host, True)]
+
+
+def test_the_gateway_of_test_must_ask_for_the_login() -> None:
+    """An open gateway is no good answer there; the guard refuses it without a login."""
+    team = "team.cloudflareaccess.com"
+    on = {"hosts": ["apex", "api"], "apiLogin": {"enabled": True, "teamDomain": team}}
+    config = probe.guard.parse_stack_config(_config("rehearsal", on), "rehearsal")
+    teams = probe.access_teams([config])
+    host = "api.vilnacrmtest.com"
+    (found,) = [t for t in probe.targets(config, teams) if t.host == host]
+    assert (found.login, found.gateway) == (True, False)
+    assert probe.problem(_opener(200), found) is not None
+    login_page = f"https://{found.team}.cloudflareaccess.com/x"
+    assert probe.problem(_opener(302, login_page), found) is None
+
+
+def test_the_gateway_has_its_own_checks(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probe.gateway, "problem", lambda _, host: f"asked {host}")
+    target = probe.Target("api.a.test", False, gateway=True)
+    assert probe.problem(_opener(200), target) == "asked api.a.test"
 
 
 @pytest.mark.parametrize("enabled", [True, False])
@@ -253,7 +273,8 @@ def test_a_short_failure_is_tried_again() -> None:
 def test_main_reports_every_host(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(probe, "time", types.SimpleNamespace(sleep=lambda _: None))
+    clock = types.SimpleNamespace(sleep=lambda _: None, monotonic=lambda: 0.0)
+    monkeypatch.setattr(probe, "time", clock)
     monkeypatch.setattr(probe, "default_opener", lambda: _opener(200))
     path = str(STACKS / "Pulumi.rehearsal.yaml")
     assert probe.main([path]) == 1
@@ -266,6 +287,72 @@ def test_main_reports_every_host(
     monkeypatch.setattr(probe, "targets", lambda *_: [])
     assert probe.main([path]) == 1
     assert "no published host" in capsys.readouterr().out
+
+
+def test_a_late_run_asks_no_more_and_still_reports(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    asked: list[str] = []
+    seconds = iter([0.0, 1.0, probe.BUDGET + 1.0, probe.BUDGET + 2.0])
+
+    def no_answer(opener: object, target: probe.Target) -> str:
+        asked.append(target.host)
+        return "TimeoutError"
+
+    clock = types.SimpleNamespace(sleep=lambda _: None, monotonic=lambda: next(seconds))
+    monkeypatch.setattr(probe, "time", clock)
+    monkeypatch.setattr(probe, "problem", no_answer)
+    hosts = [probe.Target("a.test", False), probe.Target("b.test", False)]
+    monkeypatch.setattr(probe, "targets", lambda *_: hosts)
+    assert probe.main([str(STACKS / "Pulumi.rehearsal.yaml")]) == 1
+    assert asked == ["a.test"]
+    out = capsys.readouterr().out
+    assert "- a.test: TimeoutError" in out
+    assert "- b.test: not asked, the run took too long" in out
+
+
+def test_an_outage_of_the_first_cluster_leaves_time_for_the_second(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now, asked = [0.0], []
+
+    def advance(seconds: float) -> None:
+        now[0] += seconds
+
+    def no_answer(opener: object, target: probe.Target) -> str:
+        asked.append((target.host, now[0]))
+        advance(probe.TIMEOUT)
+        return "TimeoutError"
+
+    clock = types.SimpleNamespace(sleep=advance, monotonic=lambda: now[0])
+    monkeypatch.setattr(probe, "time", clock)
+    monkeypatch.setattr(probe, "problem", no_answer)
+    monkeypatch.setattr(
+        probe,
+        "targets",
+        lambda config, _: [
+            probe.Target(f"{config.stack}-{i}.test", False) for i in range(20)
+        ],
+    )
+    files = [str(STACKS / f"Pulumi.{name}.yaml") for name in ("rehearsal", "main")]
+    assert probe.main(files) == 1
+    first, second = (
+        [at for host, at in asked if host.startswith(name)]
+        for name in ("rehearsal", "main")
+    )
+    last = probe.PAUSE + probe.TIMEOUT
+    assert max(first) <= probe.BUDGET / 2 + last
+    assert min(second) <= probe.BUDGET / 2 + last
+    assert probe.BUDGET / 2 < max(second) <= probe.BUDGET + last
+
+
+def test_the_job_has_time_left_to_write_its_issue() -> None:
+    text = (STACKS.parents[1] / ".github/workflows/contabo-site-probe.yml").read_text(
+        encoding="utf-8"
+    )
+    limit = yaml.safe_load(text)["jobs"]["probe"]["timeout-minutes"] * 60
+    last = probe.PAUSE + len(probe.gateway.CHECKS) * probe.gateway.TIMEOUT
+    assert probe.BUDGET + last <= limit - 240
 
 
 def test_workflow_watches_the_schedules_without_a_secret() -> None:

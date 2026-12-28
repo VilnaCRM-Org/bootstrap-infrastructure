@@ -48,7 +48,12 @@ The others name the digests and texts they need in their hand-over.
 | E | Release 1, then release 2 | Written by the robot | Before F: release 1 runs in test and its checks pass. Before the promotion: release 2 was healthy in test for 30 minutes |
 | F | bootstrap: the same platform parts in prod | Needs only release 1: that one proves the logins, the certificates, Kafka, Valkey and the sealed values, and nothing of the gateway runs in prod yet. In test it changes only one network rule of user-service, so release 2 may run beside it. Restarts the monitoring and Traefik: no canary may run | All Applications of prod are Healthy |
 | G | bootstrap: `deploy.prod: true`, with the log store of prod and its proxy | One merge, last. It restarts Sealed Secrets and the operator of the monitoring in prod, no store. **Never before `deploy/prod` exists in api-gateway-service** | The pods run the promoted digest: **dark** |
-| H | bootstrap: public host | Packages 7 and 8, then DNS, first test, then prod | The probe of S16.11 passes from outside: **public** |
+| H1 | bootstrap: before the public host | Package 8 with the Slack receiver off, the checks from outside, and the login of `api` in test. Publishes nothing | The stack `rehearsal` is applied: `zt-app-api` exists |
+| 7 | bootstrap: package 7, a pull request of its own | The locked copy, a tried restore and the second CoreDNS pod | All Applications of prod are Healthy, and a restore was tried |
+| 8 | bootstrap: the receiver on, test completely before prod | The sealed address of test comes with H1 and its receiver with H2. For prod two small pull requests: `alert-receiver` on, then `receiver: slack` ([steps](../../docs/observability.md#slack)) | A test alert of prod arrived in Slack |
+| 8a | bootstrap: the exporters of Kafka and Valkey | Both are built and off, and wait for the sealed passwords ([Kafka](../../docs/kafka.md#switch-the-metrics-on), [Valkey](../../docs/valkey.md#switch-the-metrics-on)) | Both are Healthy in prod, or the owner opens the name without them |
+| H2 | bootstrap: `api` in test, behind the login | One host in the stack `rehearsal`. The gateway runs in test | The site probe is good, and conditions 1 to 3 of [Coraza](coraza.md#conditions) are met |
+| H3 | bootstrap: `api` in prod | One host in the stack `main`. After G, 7, 8, 8a and H2, after an administrator signed in in test over the reviewed list only, and after a baseline of the gateway (p95 and error ratio, with date and digest) is recorded | The client address is proven at once, and the site probe is good: **public** |
 
 ## Only the owner can do
 
