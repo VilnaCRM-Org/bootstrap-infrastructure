@@ -60,7 +60,7 @@ The add-on `api-gateway-secrets` has the rights and a place for each sealed valu
 | Account | May read |
 | --- | --- |
 | `iam-gateway` | `iam-gateway`, `iam-gateway-bootstrap`, `iam-valkey` |
-| `iam-control` | `iam-control`, `iam-control-access-log`, `iam-control-database`, `iam-control-probe` |
+| `iam-control` | `iam-control`, `iam-control-access-log`, `iam-control-database`, `iam-control-probe`, and in prod `iam-control-log-store` |
 | `iam-bootstrap` | `iam-control`, `iam-control-access-log`, `iam-control-database` |
 | `iam-migrate` | `iam-migrate-database` |
 

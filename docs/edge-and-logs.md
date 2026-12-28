@@ -370,8 +370,8 @@ query still costs the store memory, as in test.
 1. The add-on is on in prod ([above](#turn-on-the-log-store)), and Sealed Secrets works in the namespace `logs` (step 2 of
    [the archive](#turn-on-the-archive)).
 2. The owner makes the password and seals it twice, with the certificate of prod: for the proxy and for the
-   gateway. The first line that it prints is `proxy.encryptedPassword`, the second belongs to the values of
-   `api-gateway-secrets`. Nothing prints the password:
+   gateway. The first line that it prints is `proxy.encryptedPassword`, the second is
+   `secrets.iam-control-log-store.encrypted` of `api-gateway-secrets`. Nothing prints the password:
 
    ```bash
    (set -o pipefail; p=$(openssl rand -hex 32) || exit 1; for t in logs/victoria-logs-gateway-login api-gateway-secrets/iam-control-log-store; do printf %s "$p" | kubeseal --raw --scope strict --namespace "${t%/*}" --name "${t#*/}" --cert sealing-prod.crt --from-file=/dev/stdin; echo; done)
