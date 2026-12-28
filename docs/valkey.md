@@ -157,6 +157,8 @@ Tried with the pinned images. On 2026-12-27 with the scripts of prod in containe
 run changed nothing, a restarted pod got it back, its user was refused every read, write and administrative command that was tried, and the other
 users stayed the same. On 2026-12-28 the drill `valkey-metrics` passed on three k3s nodes with the network policies. It first failed:
 the network rules of a new pod come some seconds late, so the Job now asks each pod up to 6 times.
+The drill reads the metrics from a pod with the name and namespace of vmagent. Through the API server it worked only when the exporter
+ran on the same node as the API server.
 
 ## Promote the history
 

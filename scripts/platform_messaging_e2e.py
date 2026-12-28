@@ -51,6 +51,8 @@ VALKEY_EXPORTER = "valkey-exporter"
 VALKEY_EXPORTER_ON = "tests/fixtures/platform/valkey-exporter.yaml"
 KAFKA_CLIENT = "kafka-client"
 VALKEY_CLIENT = "valkey-client"
+OBSERVABILITY = "observability"
+SCRAPER = "vmagent"
 VALKEY_LABELS = {
     "vilna.io/egress-valkey": "true",
     "vilna.io/egress-valkey-history": "true",
@@ -286,6 +288,11 @@ def install_secrets(run: Run) -> None:
         run.apply(service_namespace(service), secret(service, "drill-client", data))
         run.apply(client_pod(service, VALKEY_CLIENT, image, VALKEY_LABELS))
     install_clients(run, KAFKA, ("admin",), tls[KAFKA]["ca.crt"])
+    # Stands for vmagent, the only pod that the exporter lets in.
+    data = {"ca.crt": tls[VALKEY]["ca.crt"]}
+    labels = {"app.kubernetes.io/name": SCRAPER}
+    run.apply(namespace(OBSERVABILITY, {}), secret(OBSERVABILITY, "drill-client", data))
+    run.apply(client_pod(OBSERVABILITY, SCRAPER, image, labels))
 
 
 def service_namespace(service: str) -> dict[str, Any]:
@@ -1067,13 +1074,15 @@ def valkey_isolation_drill(run: Run) -> None:
 
 
 def store_metrics(run: Run, pod: str) -> str:
-    """Return what the exporter says about one pod of a store.
+    """Return what the exporter tells vmagent about one pod of a store.
 
-    The API server asks from the node, which the network policies always let in.
+    Not through the API server: the network policy lets it in only when the exporter
+    runs on its node.
     """
-    path = f"/api/v1/namespaces/{VALKEY}/services/{VALKEY_EXPORTER}:9121/proxy/scrape"
+    page = f"http://{VALKEY_EXPORTER}.{VALKEY}.svc.cluster.local:9121/scrape"
     target = f"rediss://{pod}.valkey.svc.cluster.local:6379"
-    return run.attempt("get", "--raw", f"{path}?target={target}")[1]
+    script = f"timeout 15 wget -qO- '{page}?target={target}'"
+    return run.shell(OBSERVABILITY, SCRAPER, script)[1]
 
 
 def valkey_metrics_drill(run: Run) -> None:
@@ -1105,7 +1114,8 @@ def valkey_metrics_drill(run: Run) -> None:
     for pod in pods:
         text = store_metrics(run, pod)
         for metric in ("redis_up 1", "redis_memory_max_bytes 1"):
-            expect(f"\n{metric}" in text, f"{pod}: {metric} is missing")
+            said = [line for line in text.splitlines() if "error" in line.lower()]
+            expect(f"\n{metric}" in text, f"{pod}: {metric} is missing: {said[-3:]}")
     expect(run.kube.run(*argv) == before, "a pod of a store was replaced")
     page = (
         f"timeout 5 wget -qO- http://{VALKEY_EXPORTER}.valkey.svc.cluster.local:9121/"
@@ -1322,7 +1332,7 @@ def run_drills(run: Run, only: Iterable[str] = ()) -> None:
     install_secrets(run)
     install_addons(run)
     chart = stage_consumer(run)
-    for service in (KAFKA, *VALKEY_USERS):
+    for service in (KAFKA, OBSERVABILITY, *VALKEY_USERS):
         # Without the pods of Jobs: tls-copy runs every ten minutes, and a pod that has
         # ended is never Ready again.
         pods = ("pod", "-l", NO_JOBS, "-n", service, "--for=condition=Ready")
