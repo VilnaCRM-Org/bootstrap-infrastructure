@@ -243,6 +243,10 @@ Memory of the add-on per environment:
 
 Measured at rest: about 0.25 GiB with one instance and 0.65 GiB with three.
 
+An instance may use at most 4 CPUs, a Pooler pod 1. On 2026-12-28 the busiest instance used 0.16 at
+rest. A change of a limit restarts the standbys, then the primary. With one instance, as in test,
+there is no Service `pg-ro`.
+
 | | Test | Prod |
 | --- | --- | --- |
 | Plan for all data of the environment | 1.85 GB | 5.5 GB, also for Kafka and Valkey |

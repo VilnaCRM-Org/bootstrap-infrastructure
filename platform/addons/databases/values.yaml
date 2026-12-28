@@ -31,7 +31,9 @@ cluster:
     requests:
       cpu: 100m
       memory: 512Mi
+    # 162m at rest on the slowest node (2026-12-28).
     limits:
+      cpu: "4"
       memory: 1Gi
   # Sized for the memory limit above and checked by scripts/platform_databases.py.
   parameters:
@@ -106,7 +108,9 @@ pooler:
     requests:
       cpu: 20m
       memory: 32Mi
+    # pgbouncer has one thread.
     limits:
+      cpu: "1"
       memory: 128Mi
   # The contract of user-service (docs/databases.md, "Pooler").
   parameters:
@@ -143,7 +147,9 @@ backup:
     requests:
       cpu: 20m
       memory: 64Mi
+    # It compresses the backup and the log of changes.
     limits:
+      cpu: "1"
       memory: 384Mi
 
 # A restore into a second cluster, `pg-restore`, and a Job that compares it with `pg`
