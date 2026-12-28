@@ -419,11 +419,14 @@ file of test lists the host; the name of prod does not resolve. [Edge](edge.md#t
 [Cloudflare Access](cloudflare-access.md#the-host-api) how the name is opened: in test for the team only, in prod only after the yes
 of the owner.
 
-Before the name in prod:
+The apply publishes the name, and it runs before the merge. So before the apply of the name in prod:
 
 - the gateway runs there, and in test the name has worked;
 - somebody gets the [alerts of prod](observability.md#slack), and package 7 of the [plan](../specs/issue-356-api-gateway-launch/plan.md)
   (locked copy, tried restore, second CoreDNS pod) is there;
+- the exporters of [Kafka](kafka.md#alerts) and [Valkey](valkey.md) run in prod, or the owner has written here that the name opens without them;
+- in test, an administrator signs in through `api.vilnacrmtest.com`, and a sign-in path of user-service that is not in the reviewed
+  list answers 404 of the gateway;
 - conditions 1 to 3 of the [decision on Coraza](../specs/issue-356-api-gateway-launch/coraza.md#conditions) are met;
 - a baseline of the gateway is written down here: p95 and error ratio under the synthetic load, with the date and the digest.
 
