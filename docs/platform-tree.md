@@ -216,6 +216,11 @@ The run:
    (k3d without traefik). Parallel runs don't collide.
    The Docker network of the cluster must lie inside `apiServer.cidrs` of the
    `values-local.yaml` files, or argo-rollouts and observability never get ready.
+   The public registry of AWS, where Argo CD gets Redis, often refuses a GitHub runner
+   (429). So the node first asks `mirror.gcr.io` and Docker Hub for the same digest, and
+   then AWS. The containerd of kind cannot rewrite the path of an image, so on kind the
+   run copies Redis from the first of the two that answers. The digest is pinned, so a
+   mirror cannot change the image.
 3. Copies the working tree's `platform/`, the S4.2 fixture sources and the
    tenancy fixture sources into a throwaway git repository, in a fixed order:
    copy, then `platform_tenancy.py stage` (steps 1-3: fixture tenants,
