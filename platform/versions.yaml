@@ -386,7 +386,7 @@ addons:
       path: platform/addons/argo-rollouts-api-gateway
       # renovate: datasource=helm registryUrl=https://argoproj.github.io/argo-helm depName=argo-rollouts addon=argo-rollouts-api-gateway
       version: 2.43.12
-      digest: sha256:8772de0885fd7dcfc15e5dcb50230fd0490d73c16f663c4c54a1804997cc34ef
+      digest: sha256:395c967c57ae431966372045e1964e17a1aa33dc5d618646b65659a2051d4ed0
     released: 2026-11-18
     adopted: 2026-12-23
     images:
