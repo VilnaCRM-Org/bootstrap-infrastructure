@@ -1,8 +1,8 @@
 # vmalert-tool tests of the rules in platform/addons/observability/templates/rules.yaml,
 # rendered for the environment test. The label values have the form that Traefik v3.8.3
-# builds (docs/observability.md). `crm` has rules before its first release: while Traefik
-# is measured its two counts are 0, and its ratio and latency stay absent, so that a canary
-# is inconclusive. Each expectation names its series.
+# builds (docs/observability.md). `crm` and `iam-gateway` have rules before their first
+# release: while Traefik is measured their two counts are 0, and their ratio and latency stay
+# absent, so that a canary is inconclusive. Each expectation names its series.
 rule_files:
   - rules.yaml
 evaluation_interval: 1m
@@ -45,6 +45,12 @@ tests:
           - labels: 'service:http_requests:rate5m{service="crm",revision="canary",source="visitors"}'
             value: 0
           - labels: 'service:http_requests:rate5m{service="crm",revision="stable",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="stable",source="visitors"}'
             value: 0
           - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
             value: 10
@@ -187,6 +193,11 @@ tests:
               summary: No metrics from argo-rollouts-metrics; nobody is told about a canary that waits.
           - exp_labels:
               severity: warning
+              job: argo-rollouts-api-gateway-metrics
+            exp_annotations:
+              summary: No metrics from argo-rollouts-api-gateway-metrics; nobody is told about a canary that waits.
+          - exp_labels:
+              severity: warning
               job: argo-rollouts-crm-metrics
             exp_annotations:
               summary: No metrics from argo-rollouts-crm-metrics; nobody is told about a canary that waits.
@@ -237,6 +248,10 @@ tests:
           - labels: 'service:http_errors:increase15m{service="crm",revision="canary",source="synthetic"}'
             value: 0
           - labels: 'service:http_errors:increase15m{service="crm",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="canary",source="visitors"}'
             value: 0
           - labels: 'service:http_errors:increase15m{service="website",revision="canary",source="synthetic"}'
             value: 0
@@ -320,6 +335,18 @@ tests:
             value: 0
           - labels: 'service:http_requests:rate5m{service="crm",revision="stable",source="visitors"}'
             value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="all",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="stable",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_requests:rate5m{service="iam-gateway",revision="stable",source="visitors"}'
+            value: 0
           - labels: 'service:http_requests:rate5m{service="website",revision="all",source="synthetic"}'
             value: 0
           - labels: 'service:http_requests:rate5m{service="website",revision="all",source="visitors"}'
@@ -346,6 +373,18 @@ tests:
           - labels: 'service:http_errors:increase15m{service="crm",revision="stable",source="synthetic"}'
             value: 0
           - labels: 'service:http_errors:increase15m{service="crm",revision="stable",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="all",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="all",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="canary",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="canary",source="visitors"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="stable",source="synthetic"}'
+            value: 0
+          - labels: 'service:http_errors:increase15m{service="iam-gateway",revision="stable",source="visitors"}'
             value: 0
           - labels: 'service:http_errors:increase15m{service="website",revision="all",source="synthetic"}'
             value: 0
