@@ -184,7 +184,9 @@ jobs:
 ```
 
 It runs code of the pull request, so it takes no secret, its token only reads, and it refuses
-`pull_request_target`. A hook that runs after the installation counts too. The service needs
+`pull_request_target`. A hook that runs after the installation counts too. The script also
+looks at each hook Job itself, because Argo CD can miss a failure when the Job has a fixed name. A
+Job that Argo CD has deleted after a success counts as done. The service needs
 its entries in `local/services.yaml` and in the tenancy catalog. A service behind the edge may have no Job at all, see
 [Platform tenancy](platform-tenancy.md).
 
@@ -198,10 +200,18 @@ make stack-install SERVICE=crm STACK_NAME=pr HTTP_PORT=8090 REGISTRY_PORT=5113
 
 - Unit tests: `tests/unit/test_platform_local*.py`, part of `make test-platform-tree`.
 - `Nightly Clusters` runs `tests/e2e/local_cluster_e2e.py` on clean GitHub runners: a full
-  start, Tilt with a test service, three installs that must fail, and the whole product with
-  stand-ins for the services without an image. A failure opens an issue. It runs only when `main` changed.
+  start, Tilt with a test service, three installs that must fail, the whole product with
+  stand-ins for the services without an image, and the hook Jobs. A failure opens an issue. It runs only when `main` changed.
 - `local-cluster.yml` runs the full start on a pull request that changes a file of the local
   cluster itself. It is informational. A change of `platform/` is tested at night.
+- The scenario `hooks` proves that Argo CD judges a new release by its own hook Job
+  ([why](vilna-service-chart.md#names-of-the-hook-jobs)). For 90 seconds it syncs releases
+  whose migration Job works and fails in turn, as a PreSync and as a Sync hook, and compares
+  each verdict of Argo CD with the Job of that release. The Jobs come from the real library
+  chart. The same Jobs with the old fixed name run beside them. The test passes only when at
+  least one sync there is Succeeded although its own Job is not, and when no verdict is wrong
+  with the library chart. To show the fault in every run it sets the cache of Argo CD to 10 s
+  instead of 0.1 s.
 
 ## When something does not work
 

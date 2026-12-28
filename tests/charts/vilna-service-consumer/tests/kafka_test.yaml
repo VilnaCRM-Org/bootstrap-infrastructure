@@ -45,16 +45,41 @@ tests:
       namespace: kafka
     documentSelector: {path: kind, value: Job}
     asserts:
-      - equal: {path: metadata.name, value: provision-user-service}
+      # Issue 923. The hash also changes with the defaults of the library; then put it here once.
+      - equal: {path: metadata.name, value: &name provision-user-service-0d0e7decb6}
       - equal: {path: 'metadata.annotations["argocd.argoproj.io/hook"]', value: Sync}
+      # Not HookFailed: the log of a failed Job must stay.
       - equal:
           path: 'metadata.annotations["argocd.argoproj.io/hook-delete-policy"]'
-          value: BeforeHookCreation
+          value: HookSucceeded,BeforeHookCreation
+      - equal: {path: spec.ttlSecondsAfterFinished, value: 86400}
       - equal: {path: spec.template.spec.serviceAccountName, value: kafka-provision}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
       - equal:
           path: spec.template.spec.containers[0].env
           value: [{name: SERVICE, value: user-service}]
+      # The ConfigMap keeps its name.
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: declaration, configMap: {name: provision-user-service}}
+  - it: gives the Job another name when the declaration changes
+    release:
+      namespace: kafka
+    set:
+      vilna-service.kafka.topics: [{name: user.events.v1, partitions: 6}]
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - notEqual: {path: metadata.name, value: *name}
+      - matchRegex: {path: metadata.name, pattern: "^provision-user-service-[0-9a-f]{10}$"}
+  - it: takes the longest name that leaves room for the hash
+    release:
+      namespace: kafka
+    set:
+      vilna-service.name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      vilna-service.kafka.topicPrefixes: [user.]
+    documentSelector: {path: kind, value: Job}
+    asserts:
+      - matchRegex: {path: metadata.name, pattern: "^provision-a{42}-[0-9a-f]{10}$"}
   - it: refuses a chart without Kafka in the namespace of Kafka
     release:
       namespace: kafka

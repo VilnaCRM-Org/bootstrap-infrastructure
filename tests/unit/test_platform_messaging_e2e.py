@@ -43,13 +43,14 @@ def rendered_job(command: str) -> str:
     """Return what the library chart renders in the namespace of Kafka."""
     service = re.findall(r"template (\S+)", command)[0]
     name = f"provision-{service}"
+    job = f"{name}-0123456789"
     items: list[dict[str, Any]] = [
         {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name}},
         {"apiVersion": "b/v1", "kind": "SealedSecret", "metadata": {"name": "s"}},
         {
             "apiVersion": "batch/v1",
             "kind": "Job",
-            "metadata": {"name": name, "annotations": {"hook": "Sync"}},
+            "metadata": {"name": job, "annotations": {"hook": "Sync"}},
             "spec": {"template": {"spec": JOB_SPEC}},
         },
     ]
@@ -83,7 +84,7 @@ class Cluster:
             (r"helm template admission-policies", rendered_policies),
             (r"helm template \S*-service", rendered_job),
             (r"get job .*-o json", self.job),
-            (r"logs -n kafka job/provision-(\S+)", self.job_log),
+            (r"logs -n kafka job/provision-\S+-[0-9a-f]{10}$", self.job_log),
             (r"--dry-run=server", self.admission),
             (r"get pod -n \S+ kafka-[12]$", 1),
             (r"get pod -n .*-o json", self.pod),
@@ -150,7 +151,7 @@ class Cluster:
 
     def job_log(self, command: str) -> str:
         """Report changes the first time and none the second time."""
-        name = command.rpartition("provision-")[2]
+        name = command.rpartition("provision-")[2][:-11]
         self.jobs[name] = count = self.jobs.get(name, 0) + 1
         if name == "user-service" and count in (3, 4, 5):
             return "problem: x\nnothing was changed\n"
@@ -160,7 +161,7 @@ class Cluster:
         """Admit the objects that the drill tries first."""
         count = self.jobs["dry"] = self.jobs.get("dry", 0) + 1
         assert "--- input" in command
-        admitted = 2 + len(me.platform_objects()) + len(me.unseal_objects())
+        admitted = 3 + len(me.platform_objects()) + len(me.unseal_objects())
         return "" if count <= admitted else 1
 
     def pod(self, _command: str) -> str:

@@ -192,7 +192,7 @@ addons:
       path: platform/addons/namespaces
       upstream: false
       version: 0.1.0
-      digest: sha256:335294bf33e01d134df7db2fe14e026f654205f99cea7da3f6776bd82220ed6d
+      digest: sha256:81e9b32031217a37ff5c6beb0ef5e65a0221c7fc4c14b278babd28f7daac3760
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -205,7 +205,7 @@ addons:
       path: platform/addons/admission-policies
       upstream: false
       version: 0.1.0
-      digest: sha256:2b38e80284936b63574613f866c50590a90b40c4518d1a9a3f7b6ab38afcdccb
+      digest: sha256:2a7c050f236158eca4d62bc11b72a9eafcfd86d3561e40af82e56f5faccef335
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
@@ -694,7 +694,7 @@ addons:
       path: platform/addons/valkey
       upstream: false
       version: 0.1.0
-      digest: sha256:1c10f2799f5eb458cd435489ce03ab90a3424322ea7bfe23d792528d9ae84193
+      digest: sha256:ef06707437ac9aadfd07cb6a5f2195eb77eaa7e3da7a973d5f129de994daa0a0
     released: 2026-12-13
     adopted: 2026-12-27
     images:
@@ -738,7 +738,7 @@ addons:
       version: 0.1.0
       digest: sha256:06ee6b1694310940310d382882b45cec6acccd83335db668a9218bed28af18aa
     released: 2026-12-09
-    adopted: 2026-12-28
+    adopted: 2026-12-27
     images:
       - name: docker.io/library/python
         # renovate: datasource=docker depName=docker.io/library/python addon=backup-copy
@@ -755,7 +755,7 @@ addons:
     # Own chart without images; released is the date of the pinned Kubernetes
     # 1.34.13, the only upstream it depends on.
     released: 2026-10-28
-    adopted: 2026-12-28
+    adopted: 2026-12-27
     images: []
   restore-drill:
     chart:
@@ -766,7 +766,7 @@ addons:
       version: 0.1.0
       digest: sha256:09893240abceccf7e9656ad4314f658ca3c58d6d8e340e9cd209a2fefbf8bf39
     released: 2026-12-10
-    adopted: 2026-12-28
+    adopted: 2026-12-27
     images:
       - name: docker.io/library/python
         # renovate: datasource=docker depName=docker.io/library/python addon=restore-drill
