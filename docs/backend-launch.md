@@ -80,7 +80,7 @@ Switch it on in this order:
    `platform/addons/sealed-secrets/values-test.yaml`, in `ADDON_EXTRA_NAMESPACES["sealed-secrets"]` of
    `scripts/platform_tree.py`, in the destinations of `platform/projects/addon-sealed-secrets.yaml` and in
    `platform/rbac/sealed-secrets.yaml`. Without the namespace the controller does not
-   start. A value that was sealed before is opened as soon as the controller has the rights.
+   start. A value that was sealed before is opened as soon as the controller has the rights. Done in test.
 3. The owner seals each value and puts it into `secrets.<name>.encrypted` of
    `platform/addons/api-gateway-secrets/values-test.yaml`. `sealing-test.crt` is the public certificate of the controller
    ([how to get it](platform-tree.md#switch-on-order)). The command reads the value from the standard input. End with Ctrl-D
