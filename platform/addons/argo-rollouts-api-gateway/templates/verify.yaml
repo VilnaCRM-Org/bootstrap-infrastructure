@@ -41,8 +41,7 @@ kind: CronJob
 metadata:
   name: inconclusive-reaper
 spec:
-  # Not on a full five minutes: the other Jobs of the platform start there.
-  schedule: "2-59/5 * * * *"
+  schedule: "*/5 * * * *"
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 200
   successfulJobsHistoryLimit: 1
